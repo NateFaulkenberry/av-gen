@@ -951,6 +951,54 @@ TEST_CASE("End to end: a procedural request runs Houdini for the OBJ, Blender fo
     CHECK_FALSE(r.rig.resultOf("toolu_h1").is_null());
 }
 
+TEST_CASE("End to end: one art delegation's Houdini keeps its scene between calls, a second delegation starts "
+          "clean, and the end of the request ends the Houdini",
+          "[integration][ai][claude][art][houdini][houdini-session]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("session");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "rocks.json").string()}});
+    REQUIRE(saved.success);
+    r.rig.script({
+        delegate("The art agent builds over two calls; a second art delegation looks too.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_s1", "houdini.run", json{{"code", "setvar base mountain\npid\n"}}),
+                                                      agentCall("toolu_s2", "houdini.run", json{{"code", "getvar base\npid\n"}})})),
+                              delegation("toolu_B", "art",
+                                         json::array({agentCall("toolu_s3", "houdini.run", json{{"code", "getvar base\npid\n"}})}),
+                                         json{{"delayMs", 2000}})})),
+        fake::Turn{"Built."},
+    });
+    auto task = r.plane.submit("a procedural mountain");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    auto value = [&](const std::string& id, const std::string& op) {
+        for (const json& st : r.rig.resultOf(id).at("result").at("output").at("steps")) {
+            if (st.value("op", "") == op) {
+                return std::make_pair(st.value("ok", false), st.value("value", std::string{}));
+            }
+        }
+        return std::make_pair(false, std::string{});
+    };
+    INFO(r.rig.resultOf("toolu_s1").dump());
+    INFO(r.rig.resultOf("toolu_s2").dump());
+    INFO(r.rig.resultOf("toolu_s3").dump());
+    REQUIRE(r.rig.resultOf("toolu_s2").value("success", false));
+    CHECK(value("toolu_s2", "getvar") == std::make_pair(true, std::string("mountain")));
+    CHECK(value("toolu_s2", "pid").second == value("toolu_s1", "pid").second);
+    REQUIRE(r.rig.resultOf("toolu_s3").value("success", false));
+    CHECK(value("toolu_s3", "getvar").first == false);
+    CHECK(value("toolu_s3", "pid").second != value("toolu_s1", "pid").second);
+    // The request is over: no Houdini is left holding a licence seat.
+    const pid_t last = std::stoi(value("toolu_s3", "pid").second);
+    REQUIRE(r.waitFor([&] { return r.plane.artLane().houdini().sessionPid() == -1; }));
+    CHECK((::kill(last, 0) != 0 && errno == ESRCH));
+}
+
 TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",
           "[integration][ai][claude][art][houdini][adr3092]") {
     if (!ai::artSandboxSupported()) {

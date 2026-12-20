@@ -110,8 +110,9 @@ AgentRole artRole(const ArtApps& apps) {
         // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).
         const AppStatus* h = apps.find("houdini");
         const bool glb = h->capabilities.value("gltfExport", false);
-        prompt += "- Your Houdini tools run a fresh windowless Houdini (hython) for each call, in the same sandbox: "
-                  "houdini_run takes one self-contained `hou` script that builds its SOP network (or opens the .hip* "
+        prompt += "- Your Houdini tools run a windowless Houdini (hython) in the same sandbox: houdini_run runs a `hou` "
+                  "script, and your runs share one Houdini, so the scene and your variables last between them until "
+                  "your work on the request ends (build a SOP network over several short runs, or open the .hip* "
                   "Studio kept under art/src/houdini/); assign a dict to `result`. Use Houdini for procedural, rule-made forms "
                   "(terrain, rocks, scattering, fracture, many variations). Look nodes, parameters and the hou API up "
                   "with houdini_search_docs and houdini_read_doc rather than guessing; the houdini-authoring skill has "

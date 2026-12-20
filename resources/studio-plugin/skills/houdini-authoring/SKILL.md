@@ -9,9 +9,18 @@ Marker: AVGEN-SKILL houdini-authoring
 
 ## What a run is
 
-`houdini.run` starts a fresh Houdini with no window (`hython`, Python 3 with `hou` imported), runs your script, and
-ends it. Nothing survives between runs except files. Every run starts from an empty scene, or from the `.hip*` you name
-with `hipFile`. Studio runs it inside a sandbox:
+`houdini.run` runs your script in a Houdini with no window (`hython`, Python 3 with `hou` imported). **Your runs share
+one Houdini**: the scene, and the variables your scripts define, last from one run to the next while you work on the
+request. Build a network over several short runs, and check it between them (`node.geometry()`, `node.errors()`).
+
+- The result's `session.started` is true when the run began in a new, empty Houdini: your first run, a run with
+  `fresh: true`, or the run after one that was stopped (past its time, cut off by a show) or after Houdini quit. Then
+  nothing you built earlier is there: rebuild it, or load the kept scene with `hipFile`.
+- `hipFile` loads a `.hip*` under the project, replacing the current scene.
+- When your work on the request ends, Houdini ends too. The next request starts empty, so everything worth keeping must
+  be in files (the kept source below, `art/work`, `art/out`).
+
+Studio runs it inside a sandbox:
 
 - It may write only under the project's `art/` folder, and read the project.
 - No network. No GPU, so **OpenCL nodes fail**: Vellum solvers, OpenCL options on Pyro and other solvers, Copernicus,
@@ -22,8 +31,9 @@ with `hipFile`. Studio runs it inside a sandbox:
 **The asset's source is always kept.** Pass `asset: "<asset>"` (or let the files the run wrote into `art/out` or
 `art/work/<asset>/` name it). After a run that finished, Studio keeps the script as `art/src/houdini/<asset>.py`, the
 source of truth, and the scene Houdini saved at the end beside it, as `<asset>.hipnc` (`.hiplc` on Indie, `.hip` on a
-full licence). The result's `source` names both. To revise the asset, edit the script, or open the scene with
-`hipFile`.
+full licence). The result's `source` names both. The `.py` holds that one run's script, so when you built the asset
+over several runs, the saved scene is its full source. To revise the asset, open the scene with `hipFile`, or run the
+script again.
 
 ## What the script has
 

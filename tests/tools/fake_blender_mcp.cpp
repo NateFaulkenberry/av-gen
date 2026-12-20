@@ -31,7 +31,8 @@
 //
 // As Houdini's hython (`<runner.py> <request.json>`, ADR-3092): reads the request Studio wrote ({mode, code, result, art,
 // hip}), runs the script file in the same language, and writes the runner's result.json: {ok, result: {steps},
-// error, capabilities, version}. The licence is the word in a file `fake-licence` beside the executable it was started
+// error, capabilities, version, session: {pid, calls}}. As a session (`<runner.py> --serve`), it reads one request path
+// per line on descriptor 3 and answers each the same way, keeping its variables between them, until stdin closes. The licence is the word in a file `fake-licence` beside the executable it was started
 // as: `apprentice` (the default: no glTF export), `indie` (glTF allowed), or `none` (prints Houdini's no-licence line and
 // exits 3, as hython does). Given `saveHip`, a finished script's scene is "saved" there with the licence's extension
 // (.hipnc, .hiplc, .hip) and reported as `hipSaved`. Three more ops, for Houdini's scripts:
@@ -41,6 +42,9 @@
 //   gpu                    open the GPU (IOKit, the first IOAccelerator): the sandbox decides
 //   need <path>            fail unless the file is there (a step that needs an earlier one's output); relative: the art
 //                          folder's
+//   setvar <name> <value>  keep a value for the session's later calls     getvar <name>  report it (fails when unset)
+//   needvar <name>         fail unless an earlier call of this session set it
+//   pid                    report this process's pid                       die <code>     exit at once, mid-call
 
 #include <nlohmann/json.hpp>
 
@@ -53,6 +57,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -111,6 +116,7 @@ json step(const std::string& op, const std::string& path, bool ok, int err) {
 }
 
 std::string gArtFolder; // the prelude's AVGEN_ART, for relative paths
+std::map<std::string, std::string> gVars; // setvar/getvar: what survives between the calls of one hython session
 
 std::string resolved(const std::string& path) {
     if (path.empty() || path.front() == '/' || gArtFolder.empty()) {
@@ -363,6 +369,30 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                 failed = true;
                 failure = "the file " + arg + " is not there";
             }
+        } else if (op == "setvar") {
+            std::string value;
+            words >> value;
+            gVars[arg] = value;
+            steps.push_back(step(op, arg, true, 0));
+        } else if (op == "getvar") {
+            const auto it = gVars.find(arg);
+            json st = step(op, arg, it != gVars.end(), ENOENT);
+            st["value"] = it != gVars.end() ? it->second : std::string();
+            steps.push_back(st);
+        } else if (op == "needvar") {
+            const bool there = gVars.contains(arg);
+            steps.push_back(step(op, arg, there, ENOENT));
+            if (!there) {
+                failed = true;
+                failure = "no variable '" + arg + "': the scene of an earlier run is not here";
+            }
+        } else if (op == "pid") {
+            json st = step(op, "self", true, 0);
+            st["value"] = std::to_string(::getpid());
+            steps.push_back(st);
+        } else if (op == "die") {
+            std::cout.flush();
+            ::_exit(std::atoi(arg.c_str()));
         } else if (op == "env") {
             const char* v = std::getenv(arg.c_str());
             json st = step(op, arg, v != nullptr, ENOENT);
@@ -533,28 +563,21 @@ int actAsBlender(int argc, char** argv) {
 
 } // namespace
 
-// As hython: the runner's request in, its result file out.
-int actAsHython(char** argv) {
-    const std::string self = argv[0];
-    const std::string dir = self.find('/') == std::string::npos ? "." : self.substr(0, self.find_last_of('/'));
+// As hython: the licence beside the executable, then the runner's request in and its result file out.
+std::string fakeLicence(const char* self) {
+    const std::string path = self;
+    const std::string dir = path.find('/') == std::string::npos ? "." : path.substr(0, path.find_last_of('/'));
     std::string licence = "apprentice";
-    {
-        std::ifstream in(dir + "/fake-licence");
-        if (in) {
-            in >> licence;
-        }
+    std::ifstream in(dir + "/fake-licence");
+    if (in) {
+        in >> licence;
     }
-    if (licence == "none") {
-        std::cout << "No licenses could be found to run this application.\n";
-        std::cout.flush();
-        return 3;
-    }
-    std::ifstream reqIn(argv[2]);
-    const json req = json::parse(reqIn, nullptr, false);
-    if (!req.is_object()) {
-        std::cerr << "fake hython: no request\n";
-        return 2;
-    }
+    return licence;
+}
+
+// One request: run its script (unless it is the probe), save the scene when asked, and write the result through a
+// temporary file and a rename, as the runner does.
+void serveRequest(const json& req, const std::string& licence, int calls) {
     gArtFolder = req.value("art", std::string{});
     const bool apprentice = licence == "apprentice";
     json doc{{"ok", true},
@@ -572,7 +595,9 @@ int actAsHython(char** argv) {
         if (failed) {
             doc["error"] = failure;
         }
+        doc["session"] = json{{"pid", ::getpid()}, {"calls", calls}};
         std::cout << "fake hython ran " << steps.size() << " step(s)\n";
+        std::cout.flush();
     }
     // The runner saves the scene after a script that finished, under the extension the licence writes (ADR-3091).
     if (doc.value("ok", false) && req.contains("saveHip") && req["saveHip"].is_string()) {
@@ -583,8 +608,55 @@ int actAsHython(char** argv) {
             doc["hipSaved"] = hip;
         }
     }
-    std::ofstream out(req.value("result", std::string{}));
-    out << doc.dump();
+    const std::string result = req.value("result", std::string{});
+    {
+        std::ofstream out(result + ".tmp");
+        out << doc.dump();
+    }
+    std::rename((result + ".tmp").c_str(), result.c_str());
+}
+
+int actAsHython(char** argv) {
+    const std::string licence = fakeLicence(argv[0]);
+    if (licence == "none") {
+        std::cout << "No licenses could be found to run this application.\n";
+        std::cout.flush();
+        return 3;
+    }
+    // A session: one request path per line on descriptor 3, until it closes (stdin is /dev/null, as for the runner).
+    if (std::string(argv[2]) == "--serve") {
+        FILE* requests = ::fdopen(3, "r");
+        if (requests == nullptr) {
+            std::cerr << "fake hython: no request pipe\n";
+            return 2;
+        }
+        (void)::fcntl(3, F_SETFD, FD_CLOEXEC);
+        char* buffer = nullptr;
+        std::size_t capacity = 0;
+        int calls = 0;
+        while (::getline(&buffer, &capacity, requests) > 0) {
+            std::string line = buffer;
+            while (!line.empty() && line.back() == '\n') {
+                line.pop_back();
+            }
+            std::ifstream reqIn(line);
+            const json req = json::parse(reqIn, nullptr, false);
+            if (!req.is_object()) {
+                std::cerr << "fake hython: no request at " << line << "\n";
+                continue;
+            }
+            serveRequest(req, licence, ++calls);
+        }
+        std::free(buffer);
+        return 0;
+    }
+    std::ifstream reqIn(argv[2]);
+    const json req = json::parse(reqIn, nullptr, false);
+    if (!req.is_object()) {
+        std::cerr << "fake hython: no request\n";
+        return 2;
+    }
+    serveRequest(req, licence, 1);
     return 0;
 }
 

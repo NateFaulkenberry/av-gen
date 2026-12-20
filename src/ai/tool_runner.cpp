@@ -671,7 +671,8 @@ json ToolRunner::invokeArt(const api::AttachCall& call, const std::string& deleg
         return off.toWire();
     }
     const auto cancelled = [&] { return task.cancel().cancelled() || call.cancel.cancelled() || artCut_.load(); };
-    api::CallResult r = lane->call(call.tool, call.arguments, cancelled);
+    // ADR-3122: the delegation owns the application's session (Houdini keeps its scene between its calls).
+    api::CallResult r = lane->call(call.tool, call.arguments, cancelled, task.id() + "/" + delegation);
     json produced = r.success ? r.result.value("produced", json::array())
                               : (r.error && r.error->details.is_object() ? r.error->details.value("produced", json::array())
                                                                          : json::array());
@@ -1176,6 +1177,13 @@ void ToolRunner::close(bool commit, TaskOutcome& outcome, const std::string& why
         }
         task_.reset();
         held_ = false;
+    }
+    // ADR-3122: the request is over, so no application keeps its session (Houdini's scene, its licence seat).
+    if (std::shared_ptr<ArtLane> lane = [&] {
+            const std::lock_guard lock(mutex_);
+            return artLane_;
+        }()) {
+        lane->endSessions();
     }
     if (task != nullptr) {
         task->setHold(std::nullopt);

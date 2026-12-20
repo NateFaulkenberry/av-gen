@@ -2,7 +2,8 @@
 
 // Houdini on the art lane (ADR-3092): the art agent's `houdini.*` tools.
 //
-//   houdini.run          one Python script in a fresh, windowless Houdini (`hython`) per call, inside the art sandbox
+//   houdini.run          a Python script in a windowless Houdini (`hython`) inside the art sandbox; one Houdini serves an
+//                        art delegation's calls, so its scene and variables last between them (the session)
 //   houdini.search_docs  the Houdini install's own help (the `hou` API, every node, VEX), searched by Studio itself
 //   houdini.read_doc     one page of it
 //
@@ -12,6 +13,12 @@
 // (IOKit), the shell may run (the Karma ROP starts husk through it), only hython, hython3.13 and husk may run from the
 // install, and the person's Houdini preferences are never opened. Houdini's preferences, caches and temporary files live in
 // the scratch folder; `HOUDINI_NOHKEY` keeps a failed licence check from opening the License Administrator.
+//
+// The session (ADR-3122): one Houdini per art delegation, fed one request at a time on a pipe of its own (descriptor 3;
+// stdin is /dev/null, so a program the script starts cannot read a request). It ends when the request
+// ends (`endSession`), after `idleTimeout` with no call, when a call is cut off, cancelled or runs past its time, when
+// Houdini dies, and on `stop()`. A call from another delegation, or with `fresh`, starts a new one: a reset is a new
+// process, never a cleared scene, so nothing of one request reaches the next.
 //
 // The licence decides what may leave Houdini. On Apprentice, glTF export is not allowed (OBJ is): the status's
 // capabilities say so, the runner's `avgen_export_glb` refuses, and the agent takes the OBJ to Blender for the GLB.
@@ -26,6 +33,7 @@
 #include <sys/types.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -99,6 +107,7 @@ struct HoudiniConfig {
     std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
     std::chrono::milliseconds maxCallTimeout{std::chrono::minutes{15}};
     std::chrono::milliseconds probeTimeout{std::chrono::minutes{2}};
+    std::chrono::milliseconds idleTimeout{std::chrono::minutes{10}}; // a session with no call this long is ended
     bool probeLicence = true; // read the licence once per configuration, in the background
     bool operator==(const HoudiniConfig&) const = default;
 };
@@ -117,10 +126,16 @@ public:
     // `houdini.run`, `houdini.search_docs`, `houdini.read_doc` for the open project. `cancelled` is polled: when it turns
     // true the run's process group is killed.
     [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,
-                                       const std::filesystem::path& project, const std::function<bool()>& cancelled);
-    // Any thread: kills a running hython (and the husk it started) now. True when one was running.
+                                       const std::filesystem::path& project, const std::function<bool()>& cancelled,
+                                       const std::string& owner = {});
+    // Ends the session's Houdini, if there is one (the request it belonged to is over).
+    void endSession();
+    // The session's Houdini (its process group), or -1. Tests.
+    [[nodiscard]] pid_t sessionPid() const;
+    // Any thread: kills a hython that is running a call (and the husk it started) now; the session goes with it. True
+    // when one was running.
     bool cancelRunning();
-    // Ends any run and the probe, and removes the scratch folder.
+    // Ends any run, the session and the probe, and removes the scratch folder.
     void stop();
     // Tests: waits for the licence probe to finish; the scratch folder of this configuration.
     void waitForProbe();
@@ -132,8 +147,27 @@ private:
     [[nodiscard]] Result<std::filesystem::path> profileFor(const std::filesystem::path& project);
     void probe(HoudiniConfig config, std::filesystem::path scratch);
     api::CallResult run(const nlohmann::json& arguments, const std::filesystem::path& project,
-                        const std::function<bool()>& cancelled);
+                        const std::function<bool()>& cancelled, const std::string& owner);
     void learnFromResult(const nlohmann::json& result);
+    // The session's process is gone (or was never there): forget it. Kills and reaps it first when it is alive.
+    void endSessionLocked();
+    void watch();
+
+    // The session: one Houdini serving one art delegation's calls (under mutex_).
+    struct Session {
+        pid_t pid = -1;     // its process group
+        int input = -1;     // its request pipe (descriptor 3 in Houdini): one request path per line
+        std::string owner;  // the art delegation it serves
+        std::filesystem::path project;
+        std::filesystem::path log; // its stdout and stderr; each call reads the part written during it
+        int calls = 0;
+        bool busy = false;  // a call is running in it
+        std::chrono::steady_clock::time_point lastUsed{};
+    };
+    Session session_;
+    int sessions_ = 0;
+    std::thread watchdog_;          // ends an idle session
+    std::condition_variable wake_; // with mutex_
 
     mutable std::mutex mutex_;
     HoudiniConfig config_;

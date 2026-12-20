@@ -15,6 +15,8 @@
 #include <regex>
 #include <sstream>
 
+#include <condition_variable>
+
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -208,6 +210,83 @@ ProcessEnd runGroup(const std::vector<std::string>& argv, const std::vector<std:
     return end;
 }
 
+// The descriptor a session reads its requests from. Not stdin: a program the script starts (a shell, say) would read
+// stdin, wait on it and eat the next request. Stdin is /dev/null, as for a one-shot run.
+constexpr int kRequestFd = 3;
+
+// A sandboxed process in a group of its own that reads requests on `kRequestFd`: stdout and stderr appended to `output`.
+// The pipe's write end is returned (no SIGPIPE: a write to a dead session fails with EPIPE).
+struct Spawned {
+    pid_t pid = -1;
+    int input = -1;
+};
+Result<Spawned> spawnServing(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
+                             const fs::path& output) {
+    int fds[2] = {-1, -1};
+    if (::pipe(fds) != 0) {
+        return fail("cannot make a pipe for Houdini: {}", std::strerror(errno));
+    }
+    (void)::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, fds[0], kRequestFd);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+#if defined(__APPLE__) && defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+    posix_spawn_file_actions_addchdir(&actions, cwd.c_str());
+#else
+    posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
+#endif
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    short flags = POSIX_SPAWN_SETPGROUP;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+    posix_spawnattr_setflags(&attr, flags);
+    posix_spawnattr_setpgroup(&attr, 0);
+    std::vector<std::string> a = argv;
+    std::vector<std::string> e = env;
+    std::vector<char*> ca;
+    for (std::string& s : a) {
+        ca.push_back(s.data());
+    }
+    ca.push_back(nullptr);
+    std::vector<char*> ce;
+    for (std::string& s : e) {
+        ce.push_back(s.data());
+    }
+    ce.push_back(nullptr);
+    pid_t pid = -1;
+    const int rc = ::posix_spawn(&pid, a[0].c_str(), &actions, &attr, ca.data(), ce.data());
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    ::close(fds[0]);
+    if (rc != 0) {
+        ::close(fds[1]);
+        return fail("cannot start '{}': {}", a[0], std::strerror(rc));
+    }
+#ifdef F_SETNOSIGPIPE
+    (void)::fcntl(fds[1], F_SETNOSIGPIPE, 1);
+#endif
+    return Spawned{pid, fds[1]};
+}
+
+// The bytes of `path` from `offset`, at most `cap` (the last `cap` when there are more).
+std::string readFrom(const fs::path& path, std::uintmax_t offset, std::size_t cap) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    in.seekg(static_cast<std::streamoff>(offset));
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.size() > cap) {
+        text = text.substr(text.size() - cap);
+    }
+    return text;
+}
+
 std::atomic<int> gScratchCounter{0};
 
 } // namespace
@@ -262,27 +341,38 @@ std::vector<std::string> houdiniEnvironment(const fs::path& scratch, const fs::p
 }
 
 const std::string& houdiniRunnerSource() {
-    static const std::string source = R"AVGENPY(# AV Gen Studio's Houdini runner: one script in a fresh, windowless Houdini (hython), inside the art sandbox.
-# Studio writes this file, the request and the script into the lane's scratch folder and runs
-#   hython <this file> <request.json>
-# The request names the script, the result file, the project's art/ folder and an optional .hip* to load first.
+    static const std::string source = R"AVGENPY(# AV Gen Studio's Houdini runner: scripts in a windowless Houdini (hython), inside the art sandbox.
+# Studio writes this file into the lane's scratch folder and runs either
+#   hython <this file> <request.json>    once: the licence probe
+#   hython <this file> --serve           a session: one request path per line on descriptor 3, until it closes
+# A request names the script, the result file, the project's art/ folder, an optional .hip* to load first and where to
+# save the finished scene. The scene and the script's variables last from one request of a session to the next.
 import json as _avgen_json
 import math as _avgen_math
 import os as _avgen_os
 import sys as _avgen_sys
 import traceback as _avgen_tb
 
-_avgen_req = _avgen_json.load(open(_avgen_sys.argv[1]))
+_avgen_serving = _avgen_sys.argv[1] == "--serve"
+_avgen_req = None if _avgen_serving else _avgen_json.load(open(_avgen_sys.argv[1]))
 
 
 def _avgen_write(doc):
-    with open(_avgen_req["result"], "w") as f:
+    # Through a temporary file and a rename: Studio never reads half a result.
+    _avgen_sys.stdout.flush()
+    _avgen_sys.stderr.flush()
+    path = _avgen_req["result"]
+    with open(path + ".tmp", "w") as f:
         _avgen_json.dump(doc, f, default=str)
+    _avgen_os.replace(path + ".tmp", path)
 
 
 try:
     import hou
 except Exception:
+    if _avgen_serving:
+        print(_avgen_tb.format_exc())
+        raise SystemExit(4)
     _avgen_write({"ok": False, "stage": "start", "error": _avgen_tb.format_exc()})
     raise SystemExit(4)
 
@@ -298,20 +388,23 @@ AVGEN_CAPABILITIES = {
 }
 _avgen_version = hou.applicationVersionString()
 
-if _avgen_req.get("mode") == "probe":
+if not _avgen_serving:
     _avgen_write({"ok": True, "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
     raise SystemExit(0)
 
-AVGEN_ART = _avgen_req["art"]
-AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
-AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
-AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
-AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src", "houdini")
-for _d in (AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC):
-    _avgen_os.makedirs(_d, exist_ok=True)
-_avgen_os.chdir(AVGEN_ART)
-if _avgen_req.get("hip"):
-    hou.hipFile.load(_avgen_req["hip"], suppress_save_prompt=True, ignore_load_warnings=True)
+AVGEN_ART = AVGEN_OUT = AVGEN_PREVIEW = AVGEN_WORK = AVGEN_SRC = ""
+
+
+def _avgen_folders(art):
+    global AVGEN_ART, AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC
+    AVGEN_ART = art
+    AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
+    AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
+    AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
+    AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src", "houdini")
+    for d in (AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC):
+        _avgen_os.makedirs(d, exist_ok=True)
+    _avgen_os.chdir(AVGEN_ART)
 
 
 def _avgen_sop(node):
@@ -398,19 +491,14 @@ def avgen_preview(node, asset, size=384, samples=16):
     return _avgen_rel(path)
 
 
+# The script's globals: one dict for the whole session, so what one call defines the next can use.
 _avgen_globals = {
     "__name__": "__main__",
     "hou": hou,
-    "AVGEN_ART": AVGEN_ART,
-    "AVGEN_OUT": AVGEN_OUT,
-    "AVGEN_PREVIEW": AVGEN_PREVIEW,
-    "AVGEN_WORK": AVGEN_WORK,
-    "AVGEN_SRC": AVGEN_SRC,
     "AVGEN_CAPABILITIES": AVGEN_CAPABILITIES,
     "avgen_export_obj": avgen_export_obj,
     "avgen_export_glb": avgen_export_glb,
     "avgen_preview": avgen_preview,
-    "result": None,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.
 if _avgen_apprentice or _avgen_licence.startswith("edu"):
@@ -419,24 +507,47 @@ elif _avgen_licence.startswith("indie"):
     _avgen_hip_ext = ".hiplc"
 else:
     _avgen_hip_ext = ".hip"
-_avgen_code = open(_avgen_req["code"]).read()
-try:
-    exec(compile(_avgen_code, "<houdini.run>", "exec"), _avgen_globals)
-except BaseException:
-    _avgen_write({"ok": False, "stage": "script", "error": _avgen_tb.format_exc(limit=-8),
-                  "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
-    raise SystemExit(0)
-_avgen_done = {"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
-               "version": _avgen_version}
-# The finished scene, kept as the asset's editable source (Studio moves it into art/src/houdini).
-if _avgen_req.get("saveHip"):
+
+
+def _avgen_serve():
+    _avgen_folders(_avgen_req["art"])
+    _avgen_globals.update({"AVGEN_ART": AVGEN_ART, "AVGEN_OUT": AVGEN_OUT, "AVGEN_PREVIEW": AVGEN_PREVIEW,
+                           "AVGEN_WORK": AVGEN_WORK, "AVGEN_SRC": AVGEN_SRC, "result": None})
     try:
-        _avgen_hip = _avgen_req["saveHip"] + _avgen_hip_ext
-        hou.hipFile.save(file_name=_avgen_hip, save_to_recent_files=False)
-        _avgen_done["hipSaved"] = _avgen_hip
+        if _avgen_req.get("hip"):
+            hou.hipFile.load(_avgen_req["hip"], suppress_save_prompt=True, ignore_load_warnings=True)
+        code = open(_avgen_req["code"]).read()
+        exec(compile(code, "<houdini.run>", "exec"), _avgen_globals)
     except BaseException:
-        _avgen_done["hipError"] = _avgen_tb.format_exc(limit=-2)
-_avgen_write(_avgen_done)
+        _avgen_write({"ok": False, "stage": "script", "error": _avgen_tb.format_exc(limit=-8),
+                      "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
+        return
+    done = {"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
+            "version": _avgen_version}
+    # The finished scene, kept as the asset's editable source (Studio moves it into art/src/houdini).
+    if _avgen_req.get("saveHip"):
+        try:
+            hip = _avgen_req["saveHip"] + _avgen_hip_ext
+            hou.hipFile.save(file_name=hip, save_to_recent_files=False)
+            done["hipSaved"] = hip
+        except BaseException:
+            done["hipError"] = _avgen_tb.format_exc(limit=-2)
+    _avgen_write(done)
+
+
+# Requests come on descriptor 3, which nothing the script starts inherits (stdin is /dev/null).
+_avgen_os.set_inheritable(3, False)
+_avgen_requests = _avgen_os.fdopen(3, "r")
+while True:
+    _avgen_line = _avgen_requests.readline()
+    if not _avgen_line:
+        break
+    try:
+        _avgen_req = _avgen_json.load(open(_avgen_line.strip()))
+    except BaseException:
+        print("AV Gen: unreadable request " + _avgen_line.strip())
+        continue
+    _avgen_serve()
 )AVGENPY";
     return source;
 }
@@ -640,6 +751,63 @@ void HoudiniLane::configure(HoudiniConfig config) {
             probe_ = std::thread([this, c = config_, s = scratch_] { probe(c, s); });
         }
     }
+    watchdog_ = std::thread([this] { watch(); });
+}
+
+// Ends a session nobody has called for `idleTimeout`, so its licence seat and memory come back.
+void HoudiniLane::watch() {
+    std::unique_lock lock(mutex_);
+    while (!stopping_.load()) {
+        if (session_.pid > 0 && !session_.busy) {
+            const auto idle = std::chrono::steady_clock::now() - session_.lastUsed;
+            if (idle >= config_.idleTimeout) {
+                log::info("ai: Houdini: the session had no call for {} s; ending it",
+                          std::chrono::duration_cast<std::chrono::seconds>(config_.idleTimeout).count());
+                endSessionLocked();
+                continue;
+            }
+            wake_.wait_for(lock, config_.idleTimeout - idle);
+        } else {
+            wake_.wait(lock);
+        }
+    }
+}
+
+void HoudiniLane::endSessionLocked() {
+    if (session_.pid > 0) {
+        {
+            const std::lock_guard handle(handleMutex_);
+            (void)::killpg(session_.pid, SIGKILL);
+            if (running_ == session_.pid) {
+                running_ = -1;
+            }
+        }
+        int status = 0;
+        while (::waitpid(session_.pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+    if (session_.input >= 0) {
+        ::close(session_.input);
+    }
+    session_ = Session{};
+}
+
+void HoudiniLane::endSession() {
+    const std::lock_guard lock(mutex_);
+    if (session_.busy) {
+        // A call is running in it: kill it; the call reaps it and says the scene is gone.
+        const std::lock_guard handle(handleMutex_);
+        if (session_.pid > 0) {
+            (void)::killpg(session_.pid, SIGKILL);
+        }
+        return;
+    }
+    endSessionLocked();
+}
+
+pid_t HoudiniLane::sessionPid() const {
+    const std::lock_guard lock(mutex_);
+    return session_.pid;
 }
 
 HoudiniConfig HoudiniLane::config() const {
@@ -703,7 +871,15 @@ void HoudiniLane::stop() {
     stopping_.store(true);
     (void)cancelRunning();
     waitForProbe();
+    {
+        const std::lock_guard lock(mutex_);
+        wake_.notify_all();
+    }
+    if (watchdog_.joinable()) {
+        watchdog_.join();
+    }
     const std::lock_guard lock(mutex_);
+    endSessionLocked();
     if (!scratch_.empty()) {
         std::error_code ec;
         fs::remove_all(scratch_, ec);
@@ -828,7 +1004,7 @@ void HoudiniLane::probe(HoudiniConfig config, fs::path scratch) {
 }
 
 api::CallResult HoudiniLane::call(const std::string& tool, const json& arguments, const fs::path& project,
-                                  const std::function<bool()>& cancelled) {
+                                  const std::function<bool()>& cancelled, const std::string& owner) {
     if (const AppStatus s = status(); !s.available) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, s.reason,
                                                   "make the asset with another application (Blender) instead", nullptr});
@@ -862,12 +1038,13 @@ api::CallResult HoudiniLane::call(const std::string& tool, const json& arguments
             return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                                                       "the person must open or create a project first", nullptr});
         }
-        return run(arguments, project, cancelled);
+        return run(arguments, project, cancelled, owner);
     }
     return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not a Houdini tool", tool), "", nullptr});
 }
 
-api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project, const std::function<bool()>& cancelled) {
+api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project, const std::function<bool()>& cancelled,
+                                 const std::string& owner) {
     std::unique_lock lock(mutex_);
     if (auto s = ensureScratchLocked(); !s) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, s.error().message, "", nullptr});
@@ -923,19 +1100,108 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         timeout = std::min(config_.maxCallTimeout,
                            std::chrono::milliseconds{static_cast<std::int64_t>(arguments.at("timeoutSeconds").get<double>() * 1000.0)});
     }
-    const std::vector<std::string> argv =
-        sandboxedArgv(*profile, {config_.hython.string(), (scratch_ / "runner.py").string(), (job / "request.json").string()});
-    const unsigned cores = std::max(2u, std::thread::hardware_concurrency());
-    const std::vector<std::string> env = houdiniEnvironment(scratch_, config_.hython, static_cast<int>(cores) - 2);
+    // The session (ADR-3122): this delegation's Houdini, else a new one. Another delegation's, a different project's,
+    // one that died, or `fresh`: a new process.
+    if (session_.pid > 0) {
+        int status = 0;
+        if (::waitpid(session_.pid, &status, WNOHANG) == session_.pid) {
+            session_.pid = -1; // reaped: died while idle
+            endSessionLocked();
+        }
+    }
+    const bool fresh = arguments.value("fresh", false);
+    if (session_.pid > 0 && (fresh || session_.owner != owner || session_.project != realProject)) {
+        endSessionLocked();
+    }
+    bool started = false;
+    if (session_.pid < 0) {
+        const std::vector<std::string> argv =
+            sandboxedArgv(*profile, {config_.hython.string(), (scratch_ / "runner.py").string(), "--serve"});
+        const unsigned cores = std::max(2u, std::thread::hardware_concurrency());
+        const std::vector<std::string> env = houdiniEnvironment(scratch_, config_.hython, static_cast<int>(cores) - 2);
+        const fs::path sessionLog = scratch_ / fmt::format("session-{}.log", ++sessions_);
+        auto spawned = spawnServing(argv, env, realProject / "art", sessionLog);
+        if (!spawned) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
+                                                      "Houdini could not be started: " + spawned.error().message, "",
+                                                      nullptr});
+        }
+        session_.pid = spawned->pid;
+        session_.input = spawned->input;
+        session_.owner = owner;
+        session_.project = realProject;
+        session_.log = sessionLog;
+        session_.calls = 0;
+        started = true;
+    }
+    session_.busy = true;
+    const int calls = ++session_.calls;
+    const pid_t pid = session_.pid;
+    const int input = session_.input;
+    const fs::path sessionLog = session_.log;
+    std::error_code sizeEc;
+    const std::uintmax_t logFrom = fs::exists(sessionLog, sizeEc) ? fs::file_size(sessionLog, sizeEc) : 0;
+    {
+        const std::lock_guard handle(handleMutex_);
+        running_ = pid;
+    }
     lock.unlock();
 
     const ArtFolderState before = scanArtFolder(realProject);
     const auto began = std::chrono::steady_clock::now();
-    const ProcessEnd end = runGroup(argv, env, realProject / "art", job / "output.txt", timeout, cancelled, running_, handleMutex_);
+    const fs::path resultFile = job / "result.json";
+    ProcessEnd end;
+    end.how = ProcessEnd::How::Exited;
+    bool died = false;
+    const std::string line = (job / "request.json").string() + "\n";
+    if (::write(input, line.data(), line.size()) != static_cast<ssize_t>(line.size())) {
+        died = true; // the session is gone (EPIPE)
+    }
+    const auto deadline = began + timeout;
+    while (!died) {
+        if (fs::exists(resultFile, sizeEc)) {
+            break;
+        }
+        int status = 0;
+        if (::waitpid(pid, &status, WNOHANG) == pid) {
+            died = true;
+            end.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+            const std::lock_guard l(mutex_);
+            session_.pid = -1; // reaped
+            break;
+        }
+        if (cancelled && cancelled()) {
+            end.how = ProcessEnd::How::Cancelled;
+            break;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            end.how = ProcessEnd::How::TimedOut;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    // Killed from another thread (Stop, a show) while it ran: that is a cancel, not a crash.
+    if (died && cancelled && cancelled()) {
+        end.how = ProcessEnd::How::Cancelled;
+    }
+    const bool lost = died || end.how != ProcessEnd::How::Exited;
+    {
+        const std::lock_guard l(mutex_);
+        session_.busy = false;
+        session_.lastUsed = std::chrono::steady_clock::now();
+        if (lost) {
+            endSessionLocked(); // the scene is gone with the process
+        }
+        {
+            const std::lock_guard handle(handleMutex_);
+            running_ = -1;
+        }
+        wake_.notify_all();
+    }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::vector<std::string> removed;
     std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
-    const std::string log = tidyLog(readText(job / "output.txt", kOutputCap));
+    const std::string log = tidyLog(readFrom(sessionLog, logFrom, kOutputCap));
     const json doc = json::parse(readText(job / "result.json"), nullptr, false);
     // ADR-3091 (amended): a finished run that made an asset keeps its source in art/src/houdini: the script, the source
     // of truth, and the scene Houdini saved under the licence's extension.
@@ -987,14 +1253,17 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Houdini could not be started: " + end.message,
                                                   "", std::move(details)});
     case ProcessEnd::How::Cancelled:
-        return api::CallResult::refused(ToolError{ToolErrorCode::Cancelled, "'houdini.run' was cut off: AV Gen stopped the Houdini run",
+        return api::CallResult::refused(ToolError{ToolErrorCode::Cancelled,
+                                                  "'houdini.run' was cut off: AV Gen stopped Houdini, and its scene is gone",
                                                   "do not retry it now", std::move(details)});
     case ProcessEnd::How::TimedOut:
         return api::CallResult::refused(
             ToolError{ToolErrorCode::Busy,
-                      fmt::format("'houdini.run' ran past {} s and was stopped",
+                      fmt::format("'houdini.run' ran past {} s and was stopped; Houdini's scene is gone, so the next "
+                                  "run starts from an empty scene",
                                   std::chrono::duration_cast<std::chrono::seconds>(timeout).count()),
-                      "split the work into shorter runs, or ask for a longer one with timeoutSeconds (at most 900)",
+                      "split the work into shorter runs, or ask for a longer one with timeoutSeconds (at most 900); "
+                      "rebuild what the next run needs, or open the kept .hip file with hipFile",
                       std::move(details)});
     case ProcessEnd::How::Exited:
         break;
@@ -1007,8 +1276,12 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     }
     if (!doc.is_object()) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Internal,
-                                                  fmt::format("Houdini ended (exit {}) without a result", end.exitCode),
-                                                  "read the log; simplify the script", std::move(details)});
+                                                  fmt::format("Houdini ended (exit {}) without a result, and its scene "
+                                                              "is gone",
+                                                              end.exitCode),
+                                                  "read the log; simplify the script; the next run starts from an empty "
+                                                  "scene",
+                                                  std::move(details)});
     }
     if (!doc.value("ok", false)) {
         std::string error = doc.value("error", std::string("the script failed"));
@@ -1030,6 +1303,7 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
                     {"removed", removed},
                     {"seconds", seconds},
                     {"source", source},
+                    {"session", json{{"started", started}, {"calls", calls}}},
                     {"log", log}};
     if (doc.contains("hipError")) {
         r.result["sceneError"] = doc["hipError"];

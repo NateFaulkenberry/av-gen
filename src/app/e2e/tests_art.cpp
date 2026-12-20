@@ -50,7 +50,8 @@ void addArtTests(std::vector<TestDef>& out) {
         T("regress.art-houdini-chain", "regress", "A procedural request goes Houdini OBJ, Blender GLB, import")
             .screen("Create > composer")
             .component("the art agent's Houdini and Blender tools")
-            .expect("typing the request and pressing Send runs houdini.run (art/work/e2e_rocks/e2e_rocks.obj), then "
+            .expect("typing the request and pressing Send runs houdini.run twice, the second building on the first's "
+                    "scene (art/work/e2e_rocks/e2e_rocks.obj), then "
                     "blender.run from that OBJ (art/out/e2e_rocks.glb), then asset.import; the model is in "
                     "assets/models/, each application's source is in art/src/<app>/, and Studio logged no error")
             .tag("regress")
@@ -65,7 +66,8 @@ void addArtTests(std::vector<TestDef>& out) {
                      "houdini.run, blender.run and asset.import to finish", 90.0)
             .check("Houdini made the OBJ, Blender the GLB, and the import landed",
                    [](Driver& d) -> std::optional<std::string> {
-                       for (const char* id : {"e2e_art_houdini", "e2e_art_blender", "e2e_art_import"}) {
+                       for (const char* id :
+                            {"e2e_art_houdini_base", "e2e_art_houdini", "e2e_art_blender", "e2e_art_import"}) {
                            const json r = resultOf(d, id);
                            if (r.value("isError", true)) {
                                return fmt::format("{} failed: {}", id, r.dump().substr(0, 600));
