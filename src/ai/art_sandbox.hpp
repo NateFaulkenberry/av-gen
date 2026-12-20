@@ -14,8 +14,10 @@
 //            localhost ports a lane names (Houdini's licence server)
 //   signals  only to the run's own processes; never to Studio or any other process of the person's (ADR-3090)
 //   never    `<home>/.claude`, `<home>/Library/Keychains` and `/Library/Keychains` (no read, no write, whatever any rule
-//            above says), the Security server's Mach services (the Keychain's other door), and any further folder a
-//            lane names (Houdini's own preferences)
+//            above says), the Security server's Mach services (the Keychain's other door), the preferences daemon
+//            cfprefsd (preference saves go through it, not through a file the run opens, and it writes the person's
+//            real ~/Library/Preferences whatever HOME says), and any further folder a lane names (Houdini's own
+//            preferences)
 //   gpu      open, unless a lane asks for it closed (Houdini runs without it; Blender cannot, see below)
 //
 // What it cannot do: stop Blender using the GPU. Blender probes Metal at start-up and crashes when IOKit is denied, so

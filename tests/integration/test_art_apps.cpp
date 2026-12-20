@@ -5,7 +5,9 @@
 //   - the sandbox's per-application openings: a localhost licence port (only that port), the GPU denied, a further
 //     never-open folder; and what it refuses to express;
 //   - NEGATIVE, against the real sandbox: a connect to a port the profile does not name is refused while the named one
-//     connects, and a never-open folder stays closed even inside a readable root.
+//     connects, and a never-open folder stays closed even inside a readable root;
+//   - NEGATIVE, against the real sandbox and the real cfprefsd: a run cannot save a preference into the person's
+//     ~/Library/Preferences through the daemon (a positive control saves one outside the sandbox first).
 
 #include "ai/agent_roles.hpp"
 #include "ai/art_apps.hpp"
@@ -14,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -21,9 +24,11 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <pwd.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 extern char** environ;
@@ -262,4 +267,80 @@ TEST_CASE("Negative: under the art sandbox only the named localhost port connect
     REQUIRE(closed);
     std::ofstream(profile, std::ios::trunc) << *closed;
     CHECK(nc(allowed.port) != 0);
+}
+
+TEST_CASE("Negative: under the art sandbox a run cannot save a preference into the person's ~/Library/Preferences",
+          "[ai][art][adr3091][security]") {
+#if !defined(AVGEN_PREF_WRITER)
+    SKIP("no preference writer on this platform");
+#else
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    // A preference goes to the cfprefsd daemon, which writes the plist itself: no file rule of the run's covers it, and
+    // the daemon writes into the account's real home whatever HOME says. So the file is checked in the real one.
+    const passwd* pw = ::getpwuid(::getuid());
+    REQUIRE(pw != nullptr);
+    const std::string domain = "com.avgen.test.sandboxprefs." + std::to_string(::getpid());
+    const fs::path plist = fs::path(pw->pw_dir) / "Library" / "Preferences" / (domain + ".plist");
+    const auto exists = [&] {
+        // The daemon writes the file soon after the save returns, not always before.
+        for (int i = 0; i < 20; ++i) {
+            if (fs::exists(plist)) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return false;
+    };
+    const auto forget = [&] {
+        pid_t pid = -1;
+        const std::string d = domain;
+        char* argv[] = {const_cast<char*>("/usr/bin/defaults"), const_cast<char*>("delete"), const_cast<char*>(d.c_str()),
+                        nullptr};
+        if (::posix_spawn(&pid, argv[0], nullptr, nullptr, argv, environ) == 0) {
+            int status = 0;
+            ::waitpid(pid, &status, 0);
+        }
+        std::error_code ec;
+        fs::remove(plist, ec);
+    };
+    forget();
+    REQUIRE_FALSE(fs::exists(plist));
+
+    // Positive control, outside the sandbox: the same program saves it, so the check below can see a write.
+    {
+        pid_t pid = -1;
+        const std::string tool = AVGEN_PREF_WRITER;
+        char* argv[] = {const_cast<char*>(tool.c_str()), const_cast<char*>(domain.c_str()), nullptr};
+        REQUIRE(::posix_spawn(&pid, argv[0], nullptr, nullptr, argv, environ) == 0);
+        int status = 0;
+        ::waitpid(pid, &status, 0);
+        CHECK((WIFEXITED(status) && WEXITSTATUS(status) == 0));
+        CHECK(exists());
+        forget();
+        REQUIRE_FALSE(fs::exists(plist));
+    }
+
+    const fs::path root = freshDir("prefs");
+    ai::ArtSandbox box;
+    box.home = root / "home";
+    box.project = root / "home" / "proj";
+    box.art = box.project / "art";
+    box.scratch = root / "scratch";
+    for (const fs::path& p : {box.art, box.scratch}) {
+        fs::create_directories(p);
+    }
+    box.executables = {AVGEN_PREF_WRITER};
+    auto text = ai::artSandboxProfile(box);
+    REQUIRE(text);
+    const fs::path profile = box.scratch / "p.sb";
+    std::ofstream(profile) << *text;
+    const int rc = runUnder(profile, {AVGEN_PREF_WRITER, domain});
+    CHECK(rc == 3); // the save did not reach the daemon
+    CHECK_FALSE(exists());
+    forget();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+#endif
 }
