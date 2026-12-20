@@ -158,7 +158,7 @@ material fits (the skills say so; rendering a library material stays the first c
   `[ERROR][Cooker]Compositing: Unknown filter entry UID` and still exits 0 with an `.sbsar`; a missing package names
   the bundle's full path. Studio keeps the error lines and their continuations, drops the tool prefixes and the
   generic lines, writes paths relative to the project (Designer's packages folder as `sbs://`), shows at most three
-  problems of 160 characters, and treats any `[ERROR]` line as a failed compile, removing the material it wrote.
+  problems of 160 characters, and (at first) treated any `[ERROR]` line as a failed compile, removing the material it wrote; the last amendment below replaces that with a check of the material.
 
 Proof: `tests/unit/test_designer_lane.cpp` (the reader and the reference rules with their lines, the measured cooker
 texts tidied, HTML to text, the tool table); `tests/integration/test_designer_lane.cpp` against the sandbox with the
@@ -170,3 +170,37 @@ the change. The hidden `[.substance-designer]` case writes two graphs from the r
 uniform node; Designer's `clouds_1` as a node behind an exposed setting), compiles them with the real cooker, renders
 them with the real renderer on the CPU (the colour reaches the pixels; the setting changes the height map), checks the
 three real failures read short, and deletes everything it made.
+
+## Amendment (2026-12-20): a cooker error is not a failed compile; what the material does is
+The owner asked whether an error can be accepted when the material still works, and to take any valid work. Measured on
+Designer 16.1.2 (a catalogue of 20 real error cases, in the review notes `07-cook-errors.md`):
+
+- Most real mistakes already fail by themselves, with a non-zero exit and no `.sbsar` (an unknown filter, a bad value, a
+  missing package, a type mismatch, a graph with no outputs). Studio fails those as before.
+- The cooker exits 0, writes an `.sbsar` and prints an `[ERROR]` for a connection to a node that is not there. What the
+  material then does depends on where the connection was: in the node that feeds an output, that output is wired to
+  nothing and renders as transparent black (RGBA, every channel zero; a real black map is opaque) and, when it was the
+  graph's only output, the graph's settings vanish from the material; in a node that feeds nothing, the material is
+  complete and renders correctly. A missing output bridge writes a package `sbsrender` calls invalid. The error text
+  names no graph or node, so it cannot be attributed; a render can.
+- A setting that is simply unused is dropped from the material with no message at all, so "a declared setting is missing"
+  is not a sign of damage.
+
+The rule: when the cooker exits 0 with an `.sbsar` and prints `[ERROR]` or `[WARNING]` lines (a library node asked for an
+output it lacks only warns, and renders blank), Studio asks the material itself.
+`sbsrender info` must read it, and each graph is rendered at 16 x 16 on the CPU in the same sandbox; a graph is working
+when every output it lists comes back as an image that is not the wired-to-nothing placeholder. A graph the cooker left
+out of the material counts as broken. If every graph works, the material is kept and the error lines come back as
+`warnings`. If some work, Studio compiles a copy of the source without the broken graphs (beside the source, deleted
+after; the agent's source is untouched), checks that copy the same way, keeps it and returns `graphs` (kept) and
+`droppedGraphs` (name and what was wrong). If none works, or the checks fail, the material is removed and the call fails
+with the cooker's short error plus what was wrong. A clean compile has no extra renders. Unused graph inputs that Designer drops silently are not looked for, and a graph that
+renders opaque black because a setting name did not match is kept with its warning (black is a legal map).
+
+Proof: the stand-in cooker now loses an output the way the real one does (a blank RGBA output, settings dropped when all
+outputs are lost, a connection in an unrelated node harmless); the integration case "designer.cook keeps what works when
+the cooker prints an error" covers error-but-valid kept with a warning, a lost only output failing, a two-graph package
+kept either way round with the dropped graph named and the material rendering, both graphs lost failing, and a clean
+compile with no warnings; it failed against the old rule (an error removed the material). The hidden real case repeats
+them with the real cooker and renderer.
+
