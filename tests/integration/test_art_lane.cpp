@@ -1026,6 +1026,34 @@ TEST_CASE("blender.run keeps the asset's source as art/src/blender/<asset>.blend
     lane.stop();
 }
 
+TEST_CASE("blender.run returns a script's result whatever its JSON type, and refuses one json cannot hold",
+          "[ai][art][adr3091]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("blenderesult");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    const auto run = [&](const char* code) { return lane.call("blender.run", json{{"code", code}}, [] { return false; }); };
+    const api::CallResult str = run("result \"done\"\n");
+    INFO(str.toWire().dump());
+    REQUIRE(str.success);
+    CHECK(str.result.at("output").at("result") == "done");
+    const api::CallResult list = run("result [1, 2]\n");
+    REQUIRE(list.success);
+    CHECK(list.result.at("output").at("result") == json::array({1, 2}));
+    const api::CallResult dict = run("result {\"a\": 1}\n");
+    REQUIRE(dict.success);
+    CHECK(dict.result.at("output").at("result") == json{{"a", 1}});
+    const api::CallResult bad = run("resultbad x\n");
+    REQUIRE_FALSE(bad.success);
+    CHECK(bad.toWire().dump().find("JSON-serialisable") != std::string::npos);
+    lane.stop();
+}
+
 TEST_CASE("Stop mid-run kills Blender with the rest of the iteration", "[integration][ai][claude][art][adr2419]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");

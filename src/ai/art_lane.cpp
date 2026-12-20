@@ -36,7 +36,7 @@ constexpr std::size_t kOutputCap = 32u << 10;
 // blender-mcp's own CLI timeout is 120 s; a call that outlives the lane's is killed with its group.
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
-    "full `bpy`; assign a JSON-serialisable dict to `result` to return data. It can write ONLY under the project's art/ "
+    "full `bpy`; assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part) and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/). Every run starts from an empty scene (or the .blend you name under the project) and "
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
@@ -74,6 +74,23 @@ except Exception:
 _avgen_bpy.ops.wm.save_as_mainfile(filepath={}, copy=True, compress=True)
 )PY",
                        json(file.string()).dump());
+}
+
+// Appended after the agent's script on every blender.run. blender-mcp returns `result` as structured content, which must
+// be an object, so a plain string, number or list would be an error or lost. Anything JSON can hold that is not a dict
+// is wrapped under a key Studio unwraps (outputOf); a value JSON cannot hold stops the run with a plain refusal.
+std::string resultEpilogue() {
+    return R"PY(
+# ---- AV Gen: let `result` be any JSON value ----
+if "result" in globals():
+    import json as _avgen_json
+    try:
+        _avgen_json.dumps(result)
+    except (TypeError, ValueError) as _avgen_e:
+        raise TypeError("`result` must be JSON-serialisable (dict, list, str, number, bool or None): " + str(_avgen_e))
+    if not isinstance(result, dict):
+        result = {"_avgen_value": result}
+)PY";
 }
 
 json blendFileSchema(const char* what) {
@@ -191,11 +208,25 @@ json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& ble
 }
 
 // What blender-mcp answered, as data: its structured content when it gave one, else its text (capped).
+json unwrapValue(json out) {
+    const auto unwrap = [](json& v) {
+        if (v.is_object() && v.size() == 1 && v.contains("_avgen_value")) {
+            json inner = std::move(v["_avgen_value"]);
+            v = std::move(inner);
+        }
+    };
+    unwrap(out);
+    if (out.is_object() && out.contains("result")) {
+        unwrap(out["result"]);
+    }
+    return out;
+}
+
 json outputOf(const json& result) {
     if (result.contains("structuredContent") && !result["structuredContent"].is_null()) {
         const json& s = result["structuredContent"];
         if (s.dump().size() <= kOutputCap) {
-            return s;
+            return unwrapValue(s);
         }
     }
     std::string text;
@@ -1076,7 +1107,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
             std::error_code rm;
             fs::remove(sourceBlend, rm);
             fs::remove(scratch_ / "source.blend1", rm);
-            mcpArgs["code"] = mcpArgs["code"].get<std::string>() + "\n" + sourceEpilogue(sourceBlend);
+            mcpArgs["code"] = mcpArgs["code"].get<std::string>() + "\n" + resultEpilogue() + sourceEpilogue(sourceBlend);
         }
     } else {
         mcpArgs = mcpArguments(*spec, arguments, {}, {});
