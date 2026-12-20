@@ -3188,12 +3188,15 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             // the source transform (the layer's "make this thing 0.45 m tall" scale), so the bounds
             // have to travel through the same matrix.
             const glm::mat4 srcMatrix = object.sourceTransform.matrix();
+            // A model drawn as one object per material bends about the whole model's frame (every part the same).
+            const glm::vec3 frameMin = object.windFrame ? object.windFrame->first : mesh->boundsMin;
+            const glm::vec3 frameMax = object.windFrame ? object.windFrame->second : mesh->boundsMax;
             float lo = std::numeric_limits<float>::max();
             float hi = std::numeric_limits<float>::lowest();
             for (int corner = 0; corner < 8; ++corner) {
-                const glm::vec3 c((corner & 1) != 0 ? mesh->boundsMax.x : mesh->boundsMin.x,
-                                  (corner & 2) != 0 ? mesh->boundsMax.y : mesh->boundsMin.y,
-                                  (corner & 4) != 0 ? mesh->boundsMax.z : mesh->boundsMin.z);
+                const glm::vec3 c((corner & 1) != 0 ? frameMax.x : frameMin.x,
+                                  (corner & 2) != 0 ? frameMax.y : frameMin.y,
+                                  (corner & 4) != 0 ? frameMax.z : frameMin.z);
                 const float y = (srcMatrix * glm::vec4(c, 1.0f)).y;
                 lo = std::min(lo, y);
                 hi = std::max(hi, y);

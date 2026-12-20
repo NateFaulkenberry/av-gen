@@ -550,8 +550,14 @@ struct ObjectUniforms {
     glm::vec4 refraction1{0.0f};
     // ADR-1873: x = 1 when the frame's corruption displaces this entity, y = its echo copy (0 the surface itself).
     glm::vec4 corrupt{0.0f};
+    // A model swaying as one tree (scene::Entity::Sway): the species response wind::motionResponse resolves per draw,
+    // and the model's one bend frame. swayGain.w is the gate; 0 and `meshSwayOffset` returns before reading the rest.
+    glm::vec4 swayRoot{0.0f};   // xyz = the model's root in world space, w = its height (m)
+    glm::vec4 swayGain{0.0f};   // x = steady gain, y = gust gain, z = flutter gain, w = 1 when it sways
+    glm::vec4 swayTiming{0.0f}; // x = delay (s), y = flutter omega (rad/s), z = bend curve, w = bend limit
+    glm::vec4 swayRandom{0.0f}; // the model's four randoms; w = amplitude variance
 };
-static_assert(sizeof(ObjectUniforms) == 576);
+static_assert(sizeof(ObjectUniforms) == 640);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);
 static_assert(offsetof(ObjectUniforms, prevModel) == 128);

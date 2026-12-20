@@ -360,6 +360,68 @@
       "type": "object",
       "x-avgen-unknownKeys": "drop"
     },
+    "motion": {
+      "additionalProperties": true,
+      "description": "Sway in the scene wind: the whole model bends about its root, every mesh of it together; copies apart sway out of step. On a gltf or group node, or in a procedural block (a scatter of a model). Live as nodes/<name>/sway/<key> on a node.",
+      "properties": {
+        "amplitudeVariance": {
+          "description": "How much one copy's sway differs from the next (+- fraction).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "bendCurve": {
+          "description": "Where along its height it bends: 1 the whole stem, 3 mostly the tip.",
+          "type": "number"
+        },
+        "bendLimit": {
+          "description": "Most the tip may travel, as a fraction of its height.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "damping": {
+          "description": "How fast it settles: low keeps ringing, 1 stops at once.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "gustResponse": {
+          "description": "How much of a gust it takes on top of the steady flow.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "mass": {
+          "description": "Greater than 0. Weight at the tip: rings slower. With stiffness it sets the sway's rate.",
+          "type": "number"
+        },
+        "preset": {
+          "description": "Start from a whole tree's sway: a slow lean of about 4% of its height at unit wind, soft limit 12%. The keys beside it override it. Saved as the numbers.",
+          "enum": [
+            "tree"
+          ],
+          "type": "string"
+        },
+        "simulate": {
+          "description": "Scatters only: which plants near the camera are simulated rather than evaluated.",
+          "x-avgen-untyped": true
+        },
+        "stiffness": {
+          "description": "Greater than 0. Bends less and rings faster.",
+          "type": "number"
+        },
+        "tipAmplitude": {
+          "description": "Tip travel at unit wind, as a fraction of its height.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "windSensitivity": {
+          "description": "How much of the wind it catches; 0 (the default) stands still.",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "drop"
+    },
     "node": {
       "additionalProperties": true,
       "anyOf": [
@@ -402,6 +464,9 @@
               "description": "glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: {asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, antiTiling, rock slope [low, high]). Written by material.set_textures.",
               "x-avgen-untyped": true
             },
+            "motion": {
+              "$ref": "#/$defs/motion"
+            },
             "waterMaterials": {
               "description": "ADR-2020: glTF material name -> water.",
               "x-avgen-untyped": true
@@ -413,6 +478,9 @@
           "properties": {
             "kind": {
               "const": "group"
+            },
+            "motion": {
+              "$ref": "#/$defs/motion"
             }
           }
         },
@@ -685,7 +753,7 @@
           "x-avgen-untyped": true
         },
         "motion": {
-          "x-avgen-untyped": true
+          "$ref": "#/$defs/motion"
         },
         "name": {
           "type": "string"

@@ -4737,6 +4737,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             obj.windShape = glm::vec4(1.0f / std::max(w.radius, 1e-3f), w.strength, w.branch, w.foliage);
             obj.windTune = glm::vec4(w.trunk, w.flutter, w.lag, windPrevTime_);
         }
+        // A model swaying as one tree: the species response, once per draw, and the model's shared frame.
+        if (entity.sway.active && entity.sway.motion.active() && scene.environment.wind.active()) {
+            const scene::Entity::Sway& sw = entity.sway;
+            const wind::MotionResponse r = wind::motionResponse(scene.environment.wind, sw.motion);
+            obj.swayRoot = glm::vec4(sw.root, sw.height);
+            obj.swayGain = glm::vec4(r.steadyGain, r.gustGain, r.flutterGain, 1.0f);
+            obj.swayTiming = glm::vec4(r.swayDelay, r.flutterOmega, r.bendCurve, r.bendLimit);
+            obj.swayRandom = glm::vec4(sw.random.x, sw.random.y, sw.random.z, r.amplitudeVariance);
+            obj.windTune.w = windPrevTime_; // the previous frame's time, for the velocity target
+        }
         // ADR-376: the energy shares the wind body's frame, so it is only meaningful when that
         // frame exists -- an energy pulse needs to know where the root and the crown are.
         if (entity.energy.active() && entity.wind.height > 0.0f) {

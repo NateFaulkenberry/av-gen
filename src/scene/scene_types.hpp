@@ -533,6 +533,17 @@ struct Entity {
         [[nodiscard]] bool active() const { return strength > 0.0f; }
     };
     WindBody wind;
+    // A model swaying as one tree (CompositionNode::motion): the species controls, and the frame they bend about --
+    // the same root and height on every mesh of the model, measured from its combined bounds, so they stay joined.
+    // `random` decorrelates one tree from the next (amplitude and flutter phase); the field does the rest.
+    struct Sway {
+        bool active = false;
+        glm::vec3 root{0.0f};
+        float height = 1.0f;
+        glm::vec4 random{0.5f};
+        wind::VegetationMotion motion;
+    };
+    Sway sway;
     // ADR-376: what the tree does when it is not moving. Shares `wind`'s origin/height/radius --
     // one body, one frame, so the two cannot disagree about where the tree is. Both intensities
     // default to 0, which is the state of every entity in every scene that has not asked.

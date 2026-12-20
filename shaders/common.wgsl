@@ -287,6 +287,11 @@ struct ObjectUniforms {
     refraction1: vec4<f32>,
     // ADR-1873: x = 1 when the frame's corruption displaces this entity, y = its echo copy (0 the surface itself).
     corrupt: vec4<f32>,
+    // A model swaying as one tree (ObjectUniforms::swayRoot..swayRandom); swayGain.w is the gate.
+    swayRoot: vec4<f32>,       // xyz = the model's root in world space, w = its height
+    swayGain: vec4<f32>,       // x = steady, y = gust, z = flutter gain, w = 1 when it sways
+    swayTiming: vec4<f32>,     // x = delay (s), y = flutter omega, z = bend curve, w = bend limit
+    swayRandom: vec4<f32>,     // the model's randoms (x and z read); w = amplitude variance
 };
 
 // ADR-703 (FXL): one owner's folded effect state, 16 lanes. Mirrors world::EntityFxRecord; the
@@ -873,16 +878,34 @@ fn meshWindOffset(worldPos: vec3<f32>, t: f32) -> vec3<f32> {
 // The mesh vertex stage in three parts, so an entry point that moves the vertex further (pbr.wgsl's
 // `vs_entity`, for the Effect Library's per-entity displacement) runs exactly this arithmetic and
 // only adds to it: where the vertex is now, where it was last frame, and the output from the two.
+// A model swaying as one tree: the scatter's species bend (wind_field.wgsl's windBend + bendDisplacement, the same
+// arithmetic a procedural instance runs), sampled once at the model's root and profiled by height above it in world
+// space. One frame for every mesh of the model, so they bend as one body. A pure function of (uniforms, position, t).
+fn meshSwayOffset(worldPos: vec3<f32>, t: f32) -> vec3<f32> {
+    if (object.swayGain.w <= 0.0 || frame.windDir.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let root = object.swayRoot.xyz;
+    let height = max(object.swayRoot.w, 1e-4);
+    let w = windSampleAt(root, t - object.swayTiming.x);
+    let bend = windBend(w, object.swayGain, object.swayTiming, object.swayRandom.w, object.swayRandom, t);
+    let plant = vec4<f32>(root.y, 1.0 / height, height, object.swayRandom.w);
+    return bendDisplacement(worldPos.y, bend, object.swayTiming, plant, 1.0);
+}
+
 fn meshWorld(in: VertexIn) -> vec4<f32> {
     let world = object.model * vec4<f32>(in.position, 1.0);
-    return vec4<f32>(world.xyz + meshWindOffset(world.xyz, frame.params.x), world.w);
+    return vec4<f32>(world.xyz + meshWindOffset(world.xyz, frame.params.x) + meshSwayOffset(world.xyz, frame.params.x),
+                     world.w);
 }
 
 // The velocity target needs where this vertex was, which for a swaying mesh is not where the
 // previous model matrix alone puts it (ADR-035).
 fn meshPrevWorld(in: VertexIn) -> vec4<f32> {
     let prevWorld = object.prevModel * vec4<f32>(in.position, 1.0);
-    return vec4<f32>(prevWorld.xyz + meshWindOffset(prevWorld.xyz, object.windTune.w), prevWorld.w);
+    return vec4<f32>(prevWorld.xyz + meshWindOffset(prevWorld.xyz, object.windTune.w) +
+                         meshSwayOffset(prevWorld.xyz, object.windTune.w),
+                     prevWorld.w);
 }
 
 fn meshVertexOut(in: VertexIn, world: vec4<f32>, prevWorld: vec4<f32>) -> VertexOut {

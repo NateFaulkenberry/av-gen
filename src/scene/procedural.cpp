@@ -4085,6 +4085,10 @@ Result<ProceduralGeometry> ProceduralGeometry::fromJson(const json& root) {
         if (!root.at("motion").is_object()) {
             return fail("'motion' must be an object");
         }
+        if (const json& mj = root.at("motion");
+            mj.contains("preset") && (!mj.at("preset").is_string() || mj.at("preset").get<std::string>() != "tree")) {
+            return fail("motion.preset must be \"tree\"");
+        }
         g.motion = wind::motionFromJson(root.at("motion"), g.motion);
         if (!(g.motion.stiffness > 0.0f) || !(g.motion.mass > 0.0f) || g.motion.damping < 0.0f ||
             g.motion.windSensitivity < 0.0f || g.motion.tipAmplitude < 0.0f || !(g.motion.bendLimit >= 0.0f)) {
