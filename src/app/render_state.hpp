@@ -23,12 +23,14 @@ namespace avgen::app {
 // prevent. This is what the program is *doing*, not how good a frame is.
 enum class RenderActivity : std::uint8_t {
     Interactive,       // an author at the editor; the viewport is the product
-    OfflineRaster,     // app::RenderJob is stepping; the deliverable is the product
+    OfflineRaster,     // the operator's own render (Render panel or queue) is stepping; the deliverable is the product
+    ApiRaster,         // a render someone else asked for (an agent's, Create's review set, any API client) is stepping
 };
 
 [[nodiscard]] constexpr const char* renderActivityName(RenderActivity a) {
     switch (a) {
     case RenderActivity::OfflineRaster: return "offline render";
+    case RenderActivity::ApiRaster: return "background render";
     case RenderActivity::Interactive: break;
     }
     return "interactive";
@@ -43,16 +45,34 @@ struct ViewportPolicy {
     // failure than the one this file exists to fix. The field is here so that invariant is written
     // down somewhere a change has to argue with, rather than being true by accident.
     bool drawUi = true;
+    // The world is drawn at a reduced cadence (`kReducedDrawIntervalMs`), not every frame: a render nobody at the editor
+    // started is running, and the viewport must still show the scene as agents change it, but not at full cost.
+    bool reducedRate = false;
 };
+
+// ADR-364 (amended): 8 fps. A render started by an agent or by Create's review set shares the GPU with the viewport.
+// 125 ms between world frames leaves nearly all of the device to the render, and still gives about 8 chances a second
+// for a newly placed model to be loaded and its compressed textures swapped in (both happen inside the world draw).
+inline constexpr double kReducedDrawIntervalMs = 125.0;
+
 
 // ADR-3063: `watched` is whether anything shows the world this frame (a canvas, Perform's preview, an output, the
 // projector, a share). An unwatched world is not drawn: its frame would go nowhere.
 [[nodiscard]] constexpr ViewportPolicy viewportPolicyFor(RenderActivity activity, bool suspendSetting,
                                                         bool watched = true) {
     ViewportPolicy p;
-    p.drawWorld = watched && (activity == RenderActivity::Interactive || !suspendSetting);
+    // The operator's own render suspends the world when the setting says so; a background render never does, it only
+    // reduces the rate.
+    p.drawWorld = watched && (activity != RenderActivity::OfflineRaster || !suspendSetting);
+    p.reducedRate = p.drawWorld && activity == RenderActivity::ApiRaster;
     p.drawUi = true;
     return p;
+}
+
+// Whether this frame draws the world: always at full rate; at the reduced rate once the interval has passed since the
+// last world frame that was drawn.
+[[nodiscard]] constexpr bool worldDrawDue(const ViewportPolicy& policy, double msSinceLastWorldFrame) {
+    return policy.drawWorld && (!policy.reducedRate || msSinceLastWorldFrame >= kReducedDrawIntervalMs);
 }
 
 // ADR-3060: the live editor's frames are split into command buffers at the pass boundaries, with the offline cloud

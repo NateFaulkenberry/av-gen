@@ -995,6 +995,7 @@ private:
     int liveRungSettledFrames_ = 0;
     // ADR-3063: the world was drawn into nothing anyone could see (Overview, Home): frames skipped.
     std::uint64_t viewportFramesUnwatched_ = 0;
+    std::chrono::steady_clock::time_point lastWorldFrameAt_{}; // ADR-364: the reduced-rate cadence's last drawn frame
     std::uint64_t worldFramesDrawn_ = 0; // frames the world was recorded in (the E2E reads it)
     bool viewportWasUnwatched_ = false;
     // ADR-1083: the ladder rung last applied to the renderer, and what it was applied under. A

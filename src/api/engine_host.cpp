@@ -272,6 +272,16 @@ bool EngineHost::jobInLoop() {
     return std::any_of(pending_.begin(), pending_.end(), [](const std::unique_ptr<Pending>& p) { return !p->held; });
 }
 
+bool EngineHost::operatorJobInLoop() {
+    if (!jobInLoop()) {
+        return false;
+    }
+    if (active_) {
+        return active_->local;
+    }
+    return std::any_of(pending_.begin(), pending_.end(), [](const std::unique_ptr<Pending>& p) { return p->local && !p->held; });
+}
+
 Result<void> EngineHost::ensureBackend() {
     if (backend_) {
         return {};

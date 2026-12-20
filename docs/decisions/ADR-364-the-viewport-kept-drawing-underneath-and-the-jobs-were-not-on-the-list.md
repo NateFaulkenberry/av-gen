@@ -122,3 +122,30 @@ the next lever and it is not pulled on a guess.
 would freeze playback under somebody who only wanted a render in the background. The scene work
 inside it is real cost and is the obvious next candidate; it needs a measurement first, and the
 machine has two other agents on it.
+
+## Amendment (2026-12-20, eng/create-inspect-sync): only the operator's own render suspends the viewport
+
+**What happened.** In a real Studio run Create's engine agent placed two large models (about 40 MB each, 2048 px
+textures) and the owner, looking at Inspect, saw nothing for about five minutes. The viewport's texture cache
+files (`.avgen/gpu-textures/*.astc`, ADR-3124) all appeared in the 25 seconds after the review renders finished. The
+cause: Studio chose `RenderActivity::OfflineRaster` when ANY job was in the host's loop (`EngineHost::jobInLoop`),
+and an agent's renders and Create's review renders (ADR-2277) are host jobs like the Render panel's. With
+`suspendViewportDuringRender` on (the default) the world was not drawn, and a model is loaded and its textures
+uploaded inside the world draw (`SceneRenderer::render`), so nothing a tool placed during those renders reached the
+viewport until the last one ended. The E2E `regress.agent-model-shows-during-render` showed it: 0 world frames in 2.8
+s after the model appeared, viewport suspended.
+
+**Decision.**
+
+1. `EngineHost::operatorJobInLoop()` is the operator's own job (Studio's Render panel and queue, the `local` jobs). Only it
+   is `RenderActivity::OfflineRaster`, and only it is subject to `suspendViewportDuringRender`.
+2. A job anyone else asked for (an agent, Create's review set, any API client) is the new `RenderActivity::ApiRaster`:
+   the world is still drawn, at a reduced cadence of one frame per `kReducedDrawIntervalMs` = 125 ms (8 fps).
+   8 fps leaves nearly all of the device to the render (a full-rate viewport is the cost this ADR removed), and still
+   gives eight chances a second for a newly placed model to load and for compressed textures to swap in. A frame that
+   is not due leaves the last picture on the canvas and is not counted as suspended; the interface still draws every
+   frame.
+3. Job submission is unchanged; only the viewport's frames are fewer. The scene list never depended on the draw.
+
+Tests: `test_render_settings.cpp` (the policy and the cadence), `test_api_jobs.cpp` (`operatorJobInLoop`), E2E
+`regress.agent-model-shows-during-render`.

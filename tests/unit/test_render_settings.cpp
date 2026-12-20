@@ -622,6 +622,31 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
         CHECK_FALSE(viewportPolicyFor(RenderActivity::OfflineRaster, true).drawWorld);
     }
 
+    SECTION("a render someone else started (an agent's, Create's review set) draws the world at a reduced rate") {
+        for (const bool suspend : {false, true}) {
+            INFO("suspend=" << suspend);
+            const auto p = viewportPolicyFor(RenderActivity::ApiRaster, suspend);
+            CHECK(p.drawWorld); // the setting is the operator's own render's; it never blanks this one
+            CHECK(p.reducedRate);
+            CHECK(p.drawUi);
+        }
+        CHECK_FALSE(viewportPolicyFor(RenderActivity::ApiRaster, true, false).drawWorld); // unwatched: still nothing
+        CHECK_FALSE(viewportPolicyFor(RenderActivity::Interactive, true).reducedRate);
+        CHECK_FALSE(viewportPolicyFor(RenderActivity::OfflineRaster, false).reducedRate);
+    }
+
+    SECTION("the reduced cadence draws once 125 ms have passed, and full rate always draws") {
+        using avgen::app::worldDrawDue;
+        const auto reduced = viewportPolicyFor(RenderActivity::ApiRaster, true);
+        CHECK_FALSE(worldDrawDue(reduced, 0.0));
+        CHECK_FALSE(worldDrawDue(reduced, 16.0));
+        CHECK_FALSE(worldDrawDue(reduced, 124.0));
+        CHECK(worldDrawDue(reduced, 125.0));
+        CHECK(worldDrawDue(reduced, 500.0));
+        CHECK(worldDrawDue(viewportPolicyFor(RenderActivity::Interactive, true), 0.0));
+        CHECK_FALSE(worldDrawDue(viewportPolicyFor(RenderActivity::OfflineRaster, true), 1000.0)); // suspended
+    }
+
     SECTION("THE CONTROL: with the setting off, a render changes nothing") {
         // "The live view keeps playing" is a shipped, documented behaviour and this is the arm that
         // proves it is still reachable. Without it, a policy that suspended unconditionally would
@@ -632,7 +657,7 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
     SECTION("the interface is drawn in every case there is") {
         // Progress and Cancel live in it. A render nobody can stop is a worse failure than a
         // viewport that costs too much.
-        for (const RenderActivity a : {RenderActivity::Interactive, RenderActivity::OfflineRaster}) {
+        for (const RenderActivity a : {RenderActivity::Interactive, RenderActivity::OfflineRaster, RenderActivity::ApiRaster}) {
             for (const bool suspend : {false, true}) {
                 INFO(avgen::app::renderActivityName(a) << ", suspend=" << suspend);
                 CHECK(viewportPolicyFor(a, suspend).drawUi);

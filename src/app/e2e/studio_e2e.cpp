@@ -363,6 +363,12 @@ ui::inspect::InspectWorkspace* Driver::inspect() { return app_.inspect_.get(); }
 std::uint64_t Driver::worldFramesDrawn() const { return app_.worldFramesDrawn_; }
 
 bool Driver::worldUnwatched() const { return app_.viewportWasUnwatched_; }
+bool Driver::renderJobInLoop() const { return app_.host_ != nullptr && app_.host_->jobInLoop(); }
+bool Driver::worldSuspended() const { return app_.viewportSuspended_; }
+bool Driver::sceneHasNode(const std::string& name) {
+    return app_.engine_ != nullptr && app_.engine_->composition() != nullptr &&
+           app_.engine_->composition()->findNode(name) != nullptr;
+}
 ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &app_.panel_->sequence : nullptr; }
 Engine* Driver::engine() { return app_.engine_.get(); }
 std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }

@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -82,6 +83,101 @@ std::string fakeClaudeLog(Driver& d) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 } // namespace
+
+namespace {
+
+// A GLB with one quad and three 2048 px embedded textures (a stand-in for a big model: a few seconds to decode and
+// upload), generated here so no asset is needed. Returns an error text, empty when written.
+std::string writeTexturedGlb(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bin;
+    const auto append = [&](const void* data, std::size_t bytes) {
+        const std::size_t at = bin.size();
+        const auto* p = static_cast<const std::uint8_t*>(data);
+        bin.insert(bin.end(), p, p + bytes);
+        while (bin.size() % 4 != 0) {
+            bin.push_back(0);
+        }
+        return at;
+    };
+    const std::vector<float> positions = {-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0};
+    const std::vector<float> normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const std::vector<float> uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+    const std::vector<std::uint16_t> indices = {0, 1, 2, 0, 2, 3};
+    const std::size_t posAt = append(positions.data(), positions.size() * 4);
+    const std::size_t nrmAt = append(normals.data(), normals.size() * 4);
+    const std::size_t uvAt = append(uvs.data(), uvs.size() * 4);
+    const std::size_t idxAt = append(indices.data(), indices.size() * 2);
+    nlohmann::json images = nlohmann::json::array();
+    nlohmann::json views = {{{"buffer", 0}, {"byteOffset", posAt}, {"byteLength", 48}},
+                            {{"buffer", 0}, {"byteOffset", nrmAt}, {"byteLength", 48}},
+                            {{"buffer", 0}, {"byteOffset", uvAt}, {"byteLength", 32}},
+                            {{"buffer", 0}, {"byteOffset", idxAt}, {"byteLength", 12}}};
+    for (int t = 0; t < 3; ++t) {
+        const std::uint32_t size = 2048;
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(size) * size * 4);
+        std::uint32_t h = 2166136261u + static_cast<std::uint32_t>(t);
+        for (std::size_t i = 0; i < rgba.size(); i += 4) {
+            h = h * 1664525u + 1013904223u;
+            const std::uint32_t x = static_cast<std::uint32_t>(i / 4) % size;
+            const std::uint32_t y = static_cast<std::uint32_t>(i / 4) / size;
+            rgba[i] = static_cast<std::uint8_t>(x / 8 + ((h >> 24) & 15));
+            rgba[i + 1] = static_cast<std::uint8_t>(y / 8 + ((h >> 20) & 15));
+            rgba[i + 2] = static_cast<std::uint8_t>(96 + t * 40 + ((h >> 16) & 15));
+            rgba[i + 3] = 255;
+        }
+        const auto png = assets::encodePng(size, size, rgba);
+        if (!png) {
+            return "encodePng: " + png.error().message;
+        }
+        const std::size_t at = append(png->data(), png->size());
+        views.push_back({{"buffer", 0}, {"byteOffset", at}, {"byteLength", png->size()}});
+        images.push_back({{"bufferView", 4 + t}, {"mimeType", "image/png"}});
+    }
+    nlohmann::json doc = {
+        {"asset", {{"version", "2.0"}}},
+        {"scene", 0},
+        {"scenes", {{{"nodes", {0}}}}},
+        {"nodes", {{{"mesh", 0}, {"name", "quad"}}}},
+        {"meshes", {{{"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}, {"material", 0}}}}}}},
+        {"materials", {{{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 0}}}, {"metallicRoughnessTexture", {{"index", 1}}}}},
+                        {"normalTexture", {{"index", 2}}}}}},
+        {"textures", {{{"source", 0}}, {{"source", 1}}, {{"source", 2}}}},
+        {"images", images},
+        {"samplers", nlohmann::json::array()},
+        {"buffers", {{{"byteLength", bin.size()}}}},
+        {"bufferViews", views},
+        {"accessors", {{{"bufferView", 0}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}, {"min", {-1, 0, 0}}, {"max", {1, 2, 0}}},
+                       {{"bufferView", 1}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}},
+                       {{"bufferView", 2}, {"componentType", 5126}, {"count", 4}, {"type", "VEC2"}},
+                       {{"bufferView", 3}, {"componentType", 5123}, {"count", 6}, {"type", "SCALAR"}}}}};
+    std::string json = doc.dump();
+    while (json.size() % 4 != 0) {
+        json.push_back(' ');
+    }
+    std::vector<std::uint8_t> glb;
+    const auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            glb.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFF));
+        }
+    };
+    u32(0x46546C67u);
+    u32(2);
+    u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
+    u32(static_cast<std::uint32_t>(json.size()));
+    u32(0x4E4F534Au);
+    glb.insert(glb.end(), json.begin(), json.end());
+    u32(static_cast<std::uint32_t>(bin.size()));
+    u32(0x004E4942u);
+    glb.insert(glb.end(), bin.begin(), bin.end());
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    return out ? std::string{} : std::string("could not write " + path.string());
+}
+
+} // namespace
+
 
 namespace {
 
@@ -1308,6 +1404,71 @@ void addRegressTests(std::vector<TestDef>& out) {
                 })
                 .check("no error logged", noErrorsLogged)
                 .take());
+    }
+
+    // An agent's scene edit shows in the viewport while a render job (the review set, an agent's render) runs: the
+    // viewport was suspended for ANY job in the host's loop, so a model placed meanwhile was not drawn or uploaded
+    // until the last render ended (ADR-364 suspends for the operator's own render only).
+    {
+        auto atNode = std::make_shared<std::uint64_t>(0);
+        auto startedAt = std::make_shared<std::chrono::steady_clock::time_point>();
+        auto jobAtNode = std::make_shared<bool>(false);
+        T t("regress.agent-model-shows-during-render", "regress",
+            "A model an agent places while renders run is drawn by the viewport at a reduced rate");
+        t.screen("Create, Inspect")
+            .component("the viewport policy, the agent's scene edits")
+            .expect("while the host renders a long 4K sequence for Claude, the engine agent adds a textured model; the node "
+                    "is in the scene at once and, before the renders end, the viewport draws the world at the reduced "
+                    "cadence (not zero frames, not every frame): it is not suspended for a render the operator did not start")
+            .tag("regress")
+            .tag("real-input")
+            .tag("ai")
+            .step("needs a project", needProject)
+            .step("a textured model in the project", [](Driver& d) {
+                const std::string err = writeTexturedGlb(d.projectFile().parent_path() / "assets" / "models" / "isync-tree.glb");
+                return err.empty() ? StepResult::done() : StepResult::fail(err);
+            });
+        chatSend(t, "Place the textured tree while renders run")
+            .step("watch it in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .waitFor("the node is in the scene", [](Driver& d) { return d.sceneHasNode("isync_tree"); },
+                     "the engine agent's scene.create_node", 60.0)
+            .step("note the moment", [atNode, startedAt, jobAtNode](Driver& d) {
+                *atNode = d.worldFramesDrawn();
+                *startedAt = std::chrono::steady_clock::now();
+                *jobAtNode = d.renderJobInLoop();
+                return StepResult::done();
+            })
+            .waitFor("two seconds pass or the renders end",
+                     [startedAt](Driver& d) {
+                         return !d.renderJobInLoop() ||
+                                std::chrono::steady_clock::now() - *startedAt > std::chrono::seconds(2);
+                     },
+                     "two seconds", 30.0)
+            .check("the renders were still running (the test's set-up)", [jobAtNode](Driver& d) -> std::optional<std::string> {
+                if (!*jobAtNode || !d.renderJobInLoop()) {
+                    return std::string("no render job was in the loop when the model appeared and two seconds later: "
+                                       "the renders are too short for this test");
+                }
+                return std::nullopt;
+            })
+            .check("the viewport drew the world meanwhile, at the reduced rate",
+                   [atNode, startedAt](Driver& d) -> std::optional<std::string> {
+                       const std::uint64_t drawn = d.worldFramesDrawn() - *atNode;
+                       const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - *startedAt).count();
+                       // 8 fps is about 16 frames in 2 s; allow a slow frame or two. It must also be well under the UI's
+                       // own rate (it is a reduction, not a full-rate draw).
+                       if (d.worldSuspended() || drawn < 6) {
+                           return fmt::format("{} world frame(s) drawn in {:.1f} s after the model appeared while a render ran "
+                                              "(suspended: {})",
+                                              drawn, seconds, d.worldSuspended());
+                       }
+                       if (static_cast<double>(drawn) > seconds * 14.0) {
+                           return fmt::format("{} world frames in {:.1f} s: not the reduced rate", drawn, seconds);
+                       }
+                       return std::nullopt;
+                   })
+            .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
     }
 }
 

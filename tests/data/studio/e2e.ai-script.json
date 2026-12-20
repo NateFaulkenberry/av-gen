@@ -612,6 +612,59 @@
           "text": "The crate's rusty maps are ready in art/work/e2e_crate/maps."
         }
       ]
+    },
+    {
+      "contains": "Place the textured tree while renders run",
+      "turns": [
+        {
+          "text": "Rendering a long 4K sequence of the scene.",
+          "toolCalls": [
+            {
+              "id": "isc0",
+              "name": "render.start",
+              "arguments": {
+                "range": "0:3",
+                "fps": 30,
+                "width": 3840,
+                "height": 2160,
+                "output": "png",
+                "path": "renders/isync-seq"
+              }
+            }
+          ]
+        },
+        {
+          "text": "The engine agent places the tree.",
+          "delegations": [
+            {
+              "id": "toolu_isync_eng",
+              "agent": "engine",
+              "description": "Place the textured tree",
+              "toolCalls": [
+                {
+                  "id": "isn1",
+                  "name": "scene.create_node",
+                  "delayMs": 1500,
+                  "arguments": {
+                    "name": "isync_tree",
+                    "asset": "assets/models/isync-tree.glb",
+                    "position": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "scale": 1
+                  }
+                }
+              ],
+              "text": "The tree is placed."
+            }
+          ]
+        },
+        {
+          "text": "The tree is in the scene."
+        }
+      ]
     }
   ]
 }
