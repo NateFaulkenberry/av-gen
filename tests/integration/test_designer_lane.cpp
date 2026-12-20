@@ -180,6 +180,40 @@ std::string tintGraph(const std::string& extraDependency = {}, const std::string
            "<format v=\"0\"/><usertag v=\"\"/></rootOutput></rootOutputs></root>\n</graph>\n</content>\n</package>\n";
 }
 
+std::string replaceAll(std::string text, const std::string& from, const std::string& to) {
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+// A second graph for tintGraph's package, called `name`, its nodes numbered 5000 higher so the two do not share a uid.
+// With `lost`, the connection into its output points at a node it does not have.
+std::string secondGraph(const std::string& name, bool lost = false) {
+    const std::string whole = tintGraph();
+    std::string g = whole.substr(whole.find("<graph>"), whole.find("</graph>") + 8 - whole.find("<graph>"));
+    g = replaceAll(g, "<identifier v=\"tint\"/>", "<identifier v=\"" + name + "\"/>");
+    for (const int n : {1000, 1001, 1100, 1200, 1201, 1210, 1300}) {
+        g = replaceAll(g, fmt::format("v=\"{}\"", n), fmt::format("v=\"{}\"", n + 5000));
+    }
+    return lost ? replaceAll(g, "<connRef v=\"6200\"/>", "<connRef v=\"4242\"/>") : g;
+}
+std::string withGraph(const std::string& package, const std::string& graph) {
+    return replaceAll(package, "</content>", graph + "\n</content>");
+}
+// A node that feeds nothing, connected to a node the graph does not have: the cooker's error, and no harm done.
+std::string withDeadNode(const std::string& package) {
+    return replaceAll(package, "</compNodes>",
+                      "<compNode><uid v=\"1400\"/><connections><connection><identifier v=\"inputNodeOutput\"/>"
+                      "<connRef v=\"4242\"/><connRefOutput v=\"1201\"/></connection></connections><GUILayout>"
+                      "<gpos v=\"176 200 0\"/></GUILayout><compOutputs><compOutput><uid v=\"1401\"/><comptype v=\"1\"/>"
+                      "</compOutput></compOutputs><compImplementation><compFilter><filter v=\"blur\"/><parameters/>"
+                      "</compFilter></compImplementation></compNode>\n</compNodes>");
+}
+std::string lostConnection(const std::string& package) {
+    return replaceAll(package, "<connRef v=\"1200\"/>", "<connRef v=\"4242\"/>");
+}
+
 std::string dependencyOn(const std::string& filename) {
     return "<dependency><filename v=\"" + filename + "\"/><uid v=\"77\"/><type v=\"package\"/><fileUID v=\"0\"/>"
            "<versionUID v=\"0\"/></dependency>";
@@ -819,6 +853,92 @@ TEST_CASE("designer.cook compiles a graph in the project into art/materials; a b
     REQUIRE_FALSE(unknown.success);
     CHECK(unknown.error->message.find("Unknown filter entry UID") != std::string::npos);
     CHECK_FALSE(fs::exists(project / "art/materials/unwired/unwired.sbsar"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.cook keeps what works when the cooker prints an error: checked by rendering every graph, the broken "
+          "ones named and dropped, nothing usable fails",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("cook_errors");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    const auto cook = [&](const std::string& name, const std::string& xml) {
+        const api::CallResult r = lane.call("designer.cook", json{{"name", name}, {"xml", xml}}, project, kNever);
+        INFO(name << " " << r.toWire().dump());
+        return r;
+    };
+    const auto graphsOf = [&](const std::string& name) {
+        const api::CallResult info = lane.call("designer.info", json{{"material", "art/materials/" + name + "/" + name + ".sbsar"}},
+                                               project, kNever);
+        std::vector<std::string> names;
+        if (info.success) {
+            for (const json& g : info.result.at("graphs")) {
+                names.push_back(g.at("graph"));
+            }
+        }
+        return names;
+    };
+
+    // An error in a node that feeds nothing: the material works, so it is kept, and the error comes back as a warning.
+    const api::CallResult dead = cook("dead_node", withDeadNode(tintGraph()));
+    REQUIRE(dead.success);
+    CHECK(dead.result.at("warnings").get<std::string>().find("Unknown filter entry UID") != std::string::npos);
+    CHECK_FALSE(dead.result.contains("droppedGraphs"));
+    CHECK(fs::is_regular_file(project / "art/materials/dead_node/dead_node.sbsar"));
+    CHECK(graphsOf("dead_node") == std::vector<std::string>{"tint"});
+    // A clean compile has no warnings at all.
+    const api::CallResult clean = cook("clean", tintGraph());
+    REQUIRE(clean.success);
+    CHECK_FALSE(clean.result.contains("warnings"));
+
+    // The graph's only output is wired to nothing: nothing usable came out, the material is removed, the error is said.
+    const api::CallResult lost = cook("lost", lostConnection(tintGraph()));
+    REQUIRE_FALSE(lost.success);
+    CHECK(lost.error->message.find("Unknown filter entry UID") != std::string::npos);
+    CHECK(lost.error->message.find("not connected to anything") != std::string::npos);
+    CHECK_FALSE(fs::exists(project / "art/materials/lost/lost.sbsar"));
+
+    // A package of two graphs, one of them broken: the other is kept, and the broken one is named, whichever comes first.
+    for (const bool brokenFirst : {false, true}) {
+        const std::string name = brokenFirst ? "partial_first" : "partial_second";
+        const std::string xml = brokenFirst ? withGraph(lostConnection(tintGraph()), secondGraph("second"))
+                                            : withGraph(tintGraph(), secondGraph("second", true));
+        const api::CallResult r = cook(name, xml);
+        REQUIRE(r.success);
+        const std::string keep = brokenFirst ? "second" : "tint";
+        const std::string drop = brokenFirst ? "tint" : "second";
+        CHECK(r.result.at("graphs") == json::array({keep}));
+        REQUIRE(r.result.at("droppedGraphs").size() == 1);
+        CHECK(r.result.at("droppedGraphs")[0].at("graph") == drop);
+        CHECK(r.result.at("droppedGraphs")[0].at("why").get<std::string>().find("not connected") != std::string::npos);
+        CHECK(r.result.at("warnings").get<std::string>().find("Unknown filter entry UID") != std::string::npos);
+        // The material holds only the working graph and renders; the agent's source keeps both, to fix.
+        CHECK(graphsOf(name) == std::vector<std::string>{keep});
+        CHECK(readFile(project / "art/src/designer" / (name + ".sbs")) == xml);
+        CHECK_FALSE(fs::exists(project / "art/src/designer" / ("." + name + ".kept.sbs")));
+        const api::CallResult rendered = lane.call(
+            "designer.render", json{{"material", "art/materials/" + name + "/" + name + ".sbsar"}, {"name", name}, {"size", 32}},
+            project, kNever);
+        INFO(rendered.toWire().dump());
+        CHECK(rendered.success);
+    }
+    // Both broken: nothing is kept.
+    const api::CallResult both = cook("both", withGraph(lostConnection(tintGraph()), secondGraph("second", true)));
+    REQUIRE_FALSE(both.success);
+    CHECK_FALSE(fs::exists(project / "art/materials/both/both.sbsar"));
+    // Two good graphs and a dead node's error: everything is kept.
+    const api::CallResult twoGood = cook("two_good", withGraph(withDeadNode(tintGraph()), secondGraph("second")));
+    REQUIRE(twoGood.success);
+    CHECK_FALSE(twoGood.result.contains("droppedGraphs"));
+    CHECK(graphsOf("two_good") == std::vector<std::string>{"tint", "second"});
     lane.stop();
     fs::remove_all(root);
 }
@@ -1824,6 +1944,13 @@ TEST_CASE("Real Substance 3D Designer: graphs written from the format reference,
     const bool differ = heights[0] != heights[1]; // compared outside CHECK: Catch would print every byte
     CHECK(differ); // the exposed setting reaches the library node
 
+    // A library node asked for an output it does not have only warns, yet the output is wired to nothing: not kept.
+    const api::CallResult noOutput = call("designer.cook", json{{"name", "sky_nope"}, {"xml", replaceAll(cloudsXml, "<identifier v=\"Clouds\"/></outputBridging>", "<identifier v=\"Nope\"/></outputBridging>")}});
+    REQUIRE_FALSE(noOutput.success);
+    WARN("a library output that is not there: " << noOutput.error->message);
+    CHECK(noOutput.error->message.find("not connected to anything") != std::string::npos);
+    CHECK_FALSE(fs::exists(project / "art/materials/sky_nope/sky_nope.sbsar"));
+
     // A failed compile, briefly: the reader's complaint with its line and column, then the cooker's own error at exit 0.
     std::string broken = tintGraph();
     const std::string widget = "<defaultWidget><name v=\"color\"/><options/></defaultWidget>";
@@ -1840,7 +1967,31 @@ TEST_CASE("Real Substance 3D Designer: graphs written from the format reference,
     REQUIRE_FALSE(unknown.success);
     WARN("and for a connection to no node: " << unknown.error->message);
     CHECK(unknown.error->message.find("Unknown filter entry UID") != std::string::npos);
+    CHECK(unknown.error->message.find("not connected to anything") != std::string::npos);
     CHECK_FALSE(fs::exists(project / "art/materials/unwired/unwired.sbsar"));
+    // The same error where it does no harm (a node that feeds nothing): the material works and is kept, with the error as a
+    // warning; and in a package of two graphs the working one is kept and the broken one named, whichever comes first.
+    const api::CallResult deadNode = call("designer.cook", json{{"name", "dead_node"}, {"xml", withDeadNode(tintGraph())}});
+    REQUIRE(deadNode.success);
+    CHECK(deadNode.result.at("warnings").get<std::string>().find("Unknown filter entry UID") != std::string::npos);
+    CHECK(call("designer.render", json{{"material", "art/materials/dead_node/dead_node.sbsar"}, {"name", "dead_node"}, {"size", 32}})
+              .success);
+    for (const bool brokenFirst : {false, true}) {
+        const std::string name = brokenFirst ? "partial_first" : "partial_second";
+        const api::CallResult part = call("designer.cook",
+                                          json{{"name", name}, {"xml", brokenFirst ? withGraph(lostConnection(tintGraph()), secondGraph("second"))
+                                                                                   : withGraph(tintGraph(), secondGraph("second", true))}});
+        REQUIRE(part.success);
+        CHECK(part.result.at("graphs") == json::array({brokenFirst ? "second" : "tint"}));
+        REQUIRE(part.result.at("droppedGraphs").size() == 1);
+        CHECK(part.result.at("droppedGraphs")[0].at("graph") == (brokenFirst ? "tint" : "second"));
+        CHECK(call("designer.render", json{{"material", "art/materials/" + name + "/" + name + ".sbsar"}, {"name", name}, {"size", 32}})
+                  .success);
+    }
+    CHECK_FALSE(call("designer.cook", json{{"name", "both_lost"},
+                                           {"xml", withGraph(lostConnection(tintGraph()), secondGraph("second", true))}})
+                    .success);
+    CHECK_FALSE(fs::exists(project / "art/materials/both_lost/both_lost.sbsar"));
     // A Designer package that does not exist, named as the graph names it.
     const api::CallResult nopkg = call("designer.cook", json{{"name", "nopkg"}, {"xml", tintGraph(dependencyOn("sbs://no_such_graph.sbs"))}});
     REQUIRE_FALSE(nopkg.success);

@@ -120,6 +120,12 @@ the package itself (`?himself`) or a file inside the project below the graph's f
 absolute path outside the project. A compile that fails says why in a line or two (often with the line and column):
 fix that, cook again.
 
+A compile can also come back as a success with `warnings`: the compiler reported an error, but the material was rendered
+and works, so it is kept; read the warnings, they often name a node you left connected to nothing. If the package has
+several graphs and only some work, the result lists `graphs` (the ones kept in the material) and `droppedGraphs` (each with
+what was wrong); your source still holds the broken ones, so fix them and cook again. If nothing works the call fails with
+the compiler's error and what was wrong.
+
 ### The smallest working graph
 
 One colour setting, one uniform-colour node, one base-colour output (compiled and rendered on Designer 16):

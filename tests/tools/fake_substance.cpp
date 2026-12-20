@@ -6,7 +6,8 @@
 // A "material" (.sbsar) here is a JSON file the test writes:
 //
 //   {"graphs": [{"url": "pkg://stone", "inputs": [{"id": "rough", "type": "FLOAT1"}], "presets": ["Wet"],
-//                "outputs": [{"id": "basecolor", "usage": "baseColor"}, {"id": "mask"}]}],
+//                "outputs": [{"id": "basecolor", "usage": "baseColor"}, {"id": "mask", "blank": true}]}],
+//                                               (blank: the output renders as transparent black, RGBA, as a lost one does)
 //    "normal": "directx" | "opengl" | "flat",   the convention of the normal map it writes (default directx)
 //    "sleepMs": 0,                              wait this long before writing anything (cancel tests)
 //    "exit": 0,                                 exit with this code after the report (0: none)
@@ -25,7 +26,9 @@
 //                                failures are the real one's words: a <defaultWidget> without <options> is "invalid
 //                                member defaultWidget (line=L, column=C)" with exit 6; a <connRef> to a node the graph
 //                                does not have is "[ERROR][Cooker]Compositing: Unknown filter entry UID" with exit 0
-//                                (the real one still writes the .sbsar)
+//                                (the real one still writes the .sbsar: when the connection is in the node that feeds an
+//                                output, that output renders as transparent black, and a graph with all its outputs so
+//                                lost loses its settings; in any other node it harms nothing)
 //   substance3d_baker <Baker> --inputs <mesh> --output_path <dir> --output_name <n> --output_size W,H ...   writes a
 //                                grey <dir>/<n>.png
 //
@@ -109,12 +112,13 @@ void pngChunk(std::string& out, const char* type, const std::string& data) {
 }
 
 // An 8-bit RGB PNG with stored (uncompressed) deflate blocks: no zlib needed, and every decoder reads it.
-std::string pngBytes(int w, int h, const std::vector<std::uint8_t>& rgb) {
+std::string pngBytes(int w, int h, const std::vector<std::uint8_t>& rgb, bool rgba = false) {
+    const int ch = rgba ? 4 : 3;
     std::string raw;
-    raw.reserve(static_cast<std::size_t>(h) * (w * 3 + 1));
+    raw.reserve(static_cast<std::size_t>(h) * (w * ch + 1));
     for (int y = 0; y < h; ++y) {
         raw.push_back('\0');
-        raw.append(reinterpret_cast<const char*>(rgb.data()) + static_cast<std::size_t>(y) * w * 3, static_cast<std::size_t>(w) * 3);
+        raw.append(reinterpret_cast<const char*>(rgb.data()) + static_cast<std::size_t>(y) * w * ch, static_cast<std::size_t>(w) * ch);
     }
     std::string z = "\x78\x01";
     for (std::size_t at = 0; at < raw.size();) {
@@ -138,7 +142,7 @@ std::string pngBytes(int w, int h, const std::vector<std::uint8_t>& rgb) {
     std::string ihdr;
     putBE(ihdr, static_cast<std::uint32_t>(w));
     putBE(ihdr, static_cast<std::uint32_t>(h));
-    ihdr += std::string("\x08\x02\x00\x00\x00", 5);
+    ihdr += std::string(rgba ? "\x08\x06\x00\x00\x00" : "\x08\x02\x00\x00\x00", 5);
     pngChunk(out, "IHDR", ihdr);
     pngChunk(out, "IDAT", z);
     pngChunk(out, "IEND", "");
@@ -411,7 +415,11 @@ int sbsrender(const std::vector<std::string>& args) {
             }
             const std::string usage = o.value("usage", std::string{});
             const std::string path = outDir + "/" + id + ".png";
-            if (!writeFile(path, pngBytes(size, size, mapPixels(usage, size, size, material, values)))) {
+            // An output wired to nothing is what the real renderer writes for it: transparent black, RGBA.
+            const bool blank = o.value("blank", false);
+            const std::vector<std::uint8_t> pixels = blank ? std::vector<std::uint8_t>(static_cast<std::size_t>(size) * size * 4, 0)
+                                                           : mapPixels(usage, size, size, material, values);
+            if (!writeFile(path, pngBytes(size, size, pixels, blank))) {
                 std::cerr << "[ERROR][sbsrender] Result cannot be saved\n";
                 return 47;
             }
@@ -482,6 +490,7 @@ int sbscooker(const std::vector<std::string>& args) {
             inputs.push_back(json{{"id", valueOf(text, "identifier", p, gEnd)}, {"type", t == kTypes.end() ? "STRING" : t->second}});
         }
         json outputs = json::array();
+        std::map<std::string, std::size_t> byUid; // a graph output's uid -> its place in `outputs`
         for (std::size_t o = text.find("<graphoutput>", g); o != std::string::npos && o < gEnd;
              o = text.find("<graphoutput>", o + 1)) {
             const std::size_t oEnd = text.find("</graphoutput>", o);
@@ -490,15 +499,33 @@ int sbscooker(const std::vector<std::string>& args) {
             if (usage != std::string::npos && usage < oEnd) {
                 out["usage"] = valueOf(text, "name", usage, oEnd);
             }
+            byUid[valueOf(text, "uid", o, oEnd)] = outputs.size();
             outputs.push_back(out);
         }
-        // Every connection is to a node of this graph.
+        // Every connection is to a node of this graph. As the real cooker does: it prints the error and exits 0; a
+        // connection in the node that feeds an output leaves that output wired to nothing (it renders blank), and a graph
+        // with every output so lost is pruned of its settings. A connection in some other node harms nothing.
+        std::size_t lost = 0;
         for (std::size_t c = text.find("<connRef v=\"", g); c != std::string::npos && c < gEnd; c = text.find("<connRef v=\"", c + 1)) {
             const std::string uid = valueOf(text, "connRef", c, gEnd);
-            if (text.find("<compNode><uid v=\"" + uid + "\"/>", g) == std::string::npos &&
-                text.find("<paramNode><uid v=\"" + uid + "\"/>", g) == std::string::npos) {
-                unknownNode = true;
+            if (text.find("<compNode><uid v=\"" + uid + "\"/>", g) != std::string::npos ||
+                text.find("<paramNode><uid v=\"" + uid + "\"/>", g) != std::string::npos) {
+                continue;
             }
+            unknownNode = true;
+            const std::size_t nodeStart = text.rfind("<compNode>", c);
+            const std::size_t nodeEnd = text.find("</compNode>", c);
+            const std::size_t bridge = text.find("<compOutputBridge>", nodeStart);
+            if (bridge != std::string::npos && bridge < nodeEnd) {
+                const auto at = byUid.find(valueOf(text, "output", bridge, nodeEnd));
+                if (at != byUid.end() && !outputs[at->second].value("blank", false)) {
+                    outputs[at->second]["blank"] = true;
+                    ++lost;
+                }
+            }
+        }
+        if (!outputs.empty() && lost == outputs.size()) {
+            inputs = json::array();
         }
         graphs.push_back(json{{"url", "pkg://" + id}, {"inputs", inputs}, {"outputs", outputs}, {"presets", json::array()}});
     }

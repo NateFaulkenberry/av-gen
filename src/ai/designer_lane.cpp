@@ -1025,8 +1025,26 @@ Result<void> checkSbsGraph(std::string_view xml, const fs::path& sbsFile, const 
     return {};
 }
 
+// The identifiers of the graphs a .sbs holds, in order.
+static std::vector<std::string> graphIdsOf(const std::string& xml) {
+    std::vector<std::string> ids;
+    for (std::size_t at = xml.find("<graph>"); at != std::string::npos; at = xml.find("<graph>", at + 1)) {
+        const std::size_t end = xml.find("</graph>", at);
+        const std::size_t tag = xml.find("<identifier v=\"", at);
+        if (tag == std::string::npos || (end != std::string::npos && tag > end)) {
+            continue;
+        }
+        const std::size_t from = tag + 15;
+        const std::size_t close = xml.find('"', from);
+        if (close != std::string::npos && close > from) {
+            ids.push_back(xml.substr(from, close - from));
+        }
+    }
+    return ids;
+}
+
 std::string tidyCookerMessage(const std::string& out, const std::string& err, const fs::path& project,
-                              const fs::path& packages) {
+                              const fs::path& packages, bool withWarnings) {
     // The error blocks: a line tagged [ERROR], and the untagged lines that continue it.
     struct Kept {
         std::string text;
@@ -1055,7 +1073,7 @@ std::string tidyCookerMessage(const std::string& out, const std::string& err, co
         std::string line = raw;
         bool detail = true;
         if (std::regex_search(line, m, kTag, std::regex_constants::match_continuous)) {
-            inError = lower(m.str(1)) == "[error]";
+            inError = lower(m.str(1)) == "[error]" || (withWarnings && lower(m.str(1)) == "[warning]");
             line = line.substr(static_cast<std::size_t>(m.length(0)));
             detail = !line.empty() && std::isspace(static_cast<unsigned char>(line.front()));
         }
@@ -1077,6 +1095,8 @@ std::string tidyCookerMessage(const std::string& out, const std::string& err, co
                 line.erase(at, std::strlen(noise));
             }
         }
+        static const std::regex kCount{R"( \[\d+\]$)"}; // the warning's own copy of a line ends with a count
+        line = std::regex_replace(line, kCount, "");
         if (lower(line).rfind("reading xml error:", 0) == 0) {
             line = trim(line.substr(18));
         }
@@ -1525,7 +1545,9 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "Studio keeps as art/src/designer/<name>.sbs, the source; or name one already under art/src with sbs. Only for "
          "a surface no library material can make. Studio checks the XML first (well-formed, at most 2 MB, files only "
          "from Designer's own packages, sbs://, or inside the project); a graph that does not compile comes back with "
-         "the compiler's reason, often with the line and column.",
+         "the compiler's reason, often with the line and column. When the compiler reports an error but the material "
+         "still renders, it is kept and the errors come back as warnings; graphs of a package that do not work are "
+         "dropped and named in droppedGraphs, the working ones kept in graphs.",
          false, true},
         {"designer.bake_mesh_maps", "Bake maps from a model",
          "Bake ambient occlusion, curvature, thickness, world-space normals or position from a model in the project (GLB, "
@@ -1843,6 +1865,78 @@ Result<std::vector<SbsarGraph>> DesignerLane::infoFor(const fs::path& sbsar, con
     const std::lock_guard lock(mutex_);
     info_[sbsar.string()] = CachedInfo{static_cast<std::uintmax_t>(st.st_size), modified, *graphs};
     return *graphs;
+}
+
+Result<DesignerLane::CookVerdict> DesignerLane::verifyMaterial(const fs::path& sbsar, const fs::path& project,
+                                                               const std::function<bool()>& cancelled) {
+    auto graphs = infoFor(sbsar, project, cancelled);
+    if (!graphs) {
+        return std::unexpected(graphs.error());
+    }
+    fs::path dir;
+    {
+        const std::lock_guard lock(mutex_);
+        if (auto s = ensureScratchLocked(); !s) {
+            return std::unexpected(s.error());
+        }
+        dir = scratch_ / "verify" / fmt::format("{}", ++runs_);
+    }
+    std::error_code ec;
+    CookVerdict verdict;
+    for (const SbsarGraph& g : *graphs) {
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        // The smallest size the renderer takes (16 x 16), every output of the graph, its settings at their defaults.
+        auto run = runTool("sbsrender",
+                           {"render", "--engine", "neon", "--output-bit-depth", "8", "--output-format", "png", "--output-name",
+                            "{outputNodeName}", "--input-graph", g.url, "--cpu-count", "2", "--memory-budget", "2000",
+                            "--set-value", "$outputsize@4,4", "--output-path", dir.string(), sbsar.string()},
+                           project, cancelled);
+        if (!run) {
+            fs::remove_all(dir, ec);
+            return std::unexpected(run.error());
+        }
+        if (run->cutOff || run->timedOut) {
+            fs::remove_all(dir, ec);
+            return fail(run->cutOff ? "cut off" : "the check render ran too long");
+        }
+        std::string why;
+        auto outputs = run->exitCode == 0 ? parseSbsrenderResult(run->out) : Result<std::vector<RenderedOutput>>{};
+        if (run->exitCode != 0) {
+            why = "it could not be rendered";
+        } else if (!outputs) {
+            why = "it could not be rendered";
+        } else {
+            for (const SbsarOutput& want : g.outputs) {
+                const auto at = std::find_if(outputs->begin(), outputs->end(), [&](const RenderedOutput& o) { return o.id == want.id; });
+                if (at == outputs->end() || !inside(resolvedPath(at->file), resolvedPath(dir))) {
+                    why = fmt::format("its output '{}' was not made", want.id);
+                    break;
+                }
+                auto img = loadMap(resolvedPath(at->file));
+                if (!img || img->width == 0 || img->data.size() < 4) {
+                    why = fmt::format("its output '{}' could not be read", want.id);
+                    break;
+                }
+                // What the renderer writes for an output that is wired to nothing: transparent black, every channel zero.
+                // A real map that is black is opaque, so it is not mistaken for this.
+                if (std::all_of(img->data.begin(), img->data.end(), [](std::uint8_t b) { return b == 0; })) {
+                    why = fmt::format("its output '{}' is not connected to anything", want.id);
+                    break;
+                }
+            }
+            if (why.empty() && g.outputs.empty()) {
+                why = "it has no outputs";
+            }
+        }
+        if (why.empty()) {
+            verdict.good.push_back(g.name);
+        } else {
+            verdict.bad.emplace_back(g.name, why);
+        }
+    }
+    fs::remove_all(dir, ec);
+    return verdict;
 }
 
 Result<fs::path> DesignerLane::resolveMaterial(const std::string& ref, const fs::path& project) const {
@@ -2590,22 +2684,94 @@ api::CallResult DesignerLane::cook(const json& arguments, const fs::path& projec
     const fs::path packages = designerResources(resolvedPath(config().app)) / "packages";
     const std::string why = tidyCookerMessage(run->out, run->err, project, packages);
     const fs::path sbsar = project / outRel / (stem + ".sbsar");
-    // An error the cooker prints is a failed compile even when it exits 0 (it does, for a connection to a node the graph
-    // lacks): the material it wrote would render wrong, so it is not kept.
-    if (run->exitCode != 0 || !fs::is_regular_file(sbsar, ec) || !why.empty()) {
+    const auto failed = [&](const std::string& message) {
         dropProduced();
-        return refused(ToolErrorCode::InvalidArguments,
-                       why.empty() ? fmt::format("the graph did not compile (the compiler stopped with code {})", run->exitCode)
-                                   : "the graph did not compile: " + why,
-                       "fix the graph in the source and compile it again",
+        return refused(ToolErrorCode::InvalidArguments, message, "fix the graph in the source and compile it again",
                        json{{"source", sbsRel.generic_string()}, {"produced", json::array()}});
+    };
+    if (run->exitCode != 0 || !fs::is_regular_file(sbsar, ec)) {
+        return failed(why.empty() ? fmt::format("the graph did not compile (the compiler stopped with code {})", run->exitCode)
+                                  : "the graph did not compile: " + why);
+    }
+    // The cooker prints an error and still exits 0 for a graph it only half understood (a connection to a node that is
+    // not there). Whether the material is usable is not in the message: it is what the material does, so each graph is
+    // rendered once, small, and the ones whose outputs come out are kept.
+    json dropped = json::array();
+    std::vector<std::string> keptGraphs;
+    // What it printed: errors, tidied; or, with none, its warnings (a library node asked for an output it does not have
+    // only warns, and the output is then blank).
+    const std::string note = why.empty() ? tidyCookerMessage(run->out, run->err, project, packages, true) : why;
+    if (!note.empty()) {
+        auto verdict = verifyMaterial(sbsar, project, cancelled);
+        if (!verdict) {
+            if (cancelled && cancelled()) {
+                dropProduced();
+                return refused(ToolErrorCode::Cancelled, "designer.cook was cut off: AV Gen stopped the Designer run",
+                               "do not retry it now", json{{"cutOff", true}, {"produced", json::array()}, {"source", sbsRel.generic_string()}});
+            }
+            return failed("the graph did not compile: " + note);
+        }
+        // A graph the compiler left out of the material is as lost as one that renders nothing.
+        for (const std::string& id : graphIdsOf(text)) {
+            const bool listed = std::any_of(verdict->good.begin(), verdict->good.end(), [&](const std::string& g) { return g == id; }) ||
+                                std::any_of(verdict->bad.begin(), verdict->bad.end(), [&](const auto& b) { return b.first == id; });
+            if (!listed) {
+                verdict->bad.emplace_back(id, "the compiler left it out");
+            }
+        }
+        if (verdict->good.empty()) {
+            std::string detail;
+            for (const auto& [graph, what] : verdict->bad) {
+                detail += fmt::format(" '{}': {}.", graph, what);
+            }
+            return failed("the graph did not compile: " + note + (detail.empty() ? std::string{} : ". Nothing usable came out:" + detail));
+        }
+        if (!verdict->bad.empty()) {
+            // Compile again without the broken graphs, so the material holds only graphs that work. The source the agent
+            // wrote is left as it is, to fix; the copy sits beside it so its relative dependencies still resolve.
+            std::string trimmed = text;
+            for (const auto& [graph, what] : verdict->bad) {
+                const std::string tag = "<identifier v=\"" + graph + "\"/>";
+                for (std::size_t at = trimmed.find("<graph>"); at != std::string::npos; at = trimmed.find("<graph>", at + 1)) {
+                    const std::size_t end = trimmed.find("</graph>", at);
+                    const std::size_t id = trimmed.find(tag, at);
+                    if (end != std::string::npos && id != std::string::npos && id < end) {
+                        trimmed.erase(at, end + 8 - at);
+                        break;
+                    }
+                }
+                dropped.push_back(json{{"graph", graph}, {"why", what}});
+            }
+            const fs::path copy = full.parent_path() / ("." + stem + ".kept.sbs");
+            {
+                std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+                out << trimmed;
+            }
+            auto again = runTool("sbscooker", {"--output-path", resolvedPath(project / outRel).string(), "--output-name", stem,
+                                               copy.string()},
+                                 project, cancelled);
+            fs::remove(copy, ec);
+            if (!again || again->cutOff || again->exitCode != 0 || !fs::is_regular_file(sbsar, ec)) {
+                return failed("the graph did not compile: " + note);
+            }
+            auto second = verifyMaterial(sbsar, project, cancelled);
+            if (!second || !second->bad.empty() || second->good.empty()) {
+                return failed("the graph did not compile: " + note);
+            }
+            keptGraphs = second->good;
+            produced = producedFiles(project, before, scanArtFolder(project), &removed);
+        }
     }
     api::CallResult r;
     r.result = json{{"material", (outRel / (stem + ".sbsar")).generic_string()},
                     {"source", sbsRel.generic_string()},
                     {"produced", producedJson(produced)}};
-    if (const std::string warnings = problemsOf(run->out, run->err); !warnings.empty()) {
-        r.result["warnings"] = warnings;
+    if (!note.empty()) {
+        r.result["warnings"] = note; // what the compiler said about a material that was checked and works
+    }
+    if (!dropped.empty()) {
+        r.result["graphs"] = keptGraphs;
+        r.result["droppedGraphs"] = dropped;
     }
     r.summary = fmt::format("compiled {} into {}", sbsRel.generic_string(), (outRel / (stem + ".sbsar")).generic_string());
     return r;

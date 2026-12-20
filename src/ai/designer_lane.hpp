@@ -136,9 +136,11 @@ inline constexpr std::size_t kSbsMaxBytes = 2u << 20;
                                          const std::filesystem::path& project);
 // sbscooker's complaint, short: its error lines without the tool's own prefixes and the lines it adds after every
 // failure, paths made relative to the project (and Designer's packages folder written sbs://), at most three lines and
-// a few hundred characters, with the line and column when it gave them. Empty when it printed no error.
+// a few hundred characters, with the line and column when it gave them. Empty when it printed no error (or, with
+// `withWarnings`, no error or warning).
 [[nodiscard]] std::string tidyCookerMessage(const std::string& out, const std::string& err, const std::filesystem::path& project,
-                                            const std::filesystem::path& packages = {});
+                                            const std::filesystem::path& packages = {},
+                                            bool withWarnings = false);
 
 // ---- Designer's bundled docs ------------------------------------------------------------------------------------------
 
@@ -254,6 +256,14 @@ private:
     [[nodiscard]] Result<std::vector<SbsarGraph>> infoFor(const std::filesystem::path& sbsar,
                                                          const std::filesystem::path& project,
                                                          const std::function<bool()>& cancelled);
+    // What a compiled material does when it is used: every graph in it rendered at the smallest size, each of its outputs
+    // read back. A graph is `good` when all of its outputs came out as images; `bad` lists the others with what was wrong.
+    struct CookVerdict {
+        std::vector<std::string> good;
+        std::vector<std::pair<std::string, std::string>> bad; // graph name, what was wrong
+    };
+    [[nodiscard]] Result<CookVerdict> verifyMaterial(const std::filesystem::path& sbsar, const std::filesystem::path& project,
+                                                    const std::function<bool()>& cancelled);
     [[nodiscard]] Result<std::filesystem::path> resolveMaterial(const std::string& ref,
                                                                const std::filesystem::path& project) const;
     api::CallResult listMaterials(const nlohmann::json& arguments, const std::filesystem::path& project) const;
