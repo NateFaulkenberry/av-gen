@@ -54,6 +54,12 @@ script again.
   as fog: `art/out/<asset>.density.f32` and `art/out/<asset>.volume.json` (its resolution, bounds, peak, and the scene
   blocks that place it). The active region plus an empty border is read densely and averaged down until every axis
   fits (at most 128). Returns the files;
+- `avgen_export_heightfield(node, asset, size=1024, layer="height")`: a Heightfield SOP's `height` layer (`size` pixels
+  on the long side, at most 2048) as the engine's terrain height: `art/out/<asset>.height.png`, a 16-bit greyscale
+  PNG, row 0 at -Z and column 0 at -X, black the lowest point and white the highest. Returns a dict: `image`,
+  `resolution`, `size` (metres, x and z), `center`, `heightRange`, `baseHeight` (the height of black), `imageHeight`
+  (metres from black to white) and `patch`, the keys the engine agent sets on the terrain's `world`. Build the
+  heightfield centred on the origin; a `center` far from `[0, 0]` is reported in `warnings`;
 - `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -99,6 +105,10 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `volumevop`/`vdbsmooth`, keep the voxel size modest (a 128-voxel span is the most the engine holds), then
   `avgen_export_volume(vdb_node, "cloud")`. Static only: one frame. Report the `.volume.json`; the engine agent places
   it.
+- **Terrain:** `hf = geo.createNode("heightfield")`, shape it (`heightfield_noise`, `heightfield_erode`, ...; list the
+  parameter names first), set the display flag on the last node, then `avgen_export_heightfield(last, "island")`.
+  Scatter on the same heightfield by turning it into polygons with a `convertheightfield` node, so the points stand on
+  the ground the engine will draw.
 - **A small fixed set (tens of copies) baked into one model:** `copytopoints` with **pack off**, so the copies are
   real geometry in one GLB.
 - **Real units:** metres, Y up. Scale in Houdini, not later.

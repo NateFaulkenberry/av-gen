@@ -2,12 +2,14 @@
 #include "assets/image.hpp"
 
 #include "assets/exr.hpp"
+#include "world/world_map.hpp"
 
 #include <stb_image.h>
 #include <stb_image_write.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
@@ -158,6 +160,51 @@ Result<scene::TextureData> loadImage(const std::filesystem::path& path, bool srg
         return decodeHdrFile(path, std::move(name));
     }
     return decodeLdrFile(path, srgb, std::move(name));
+}
+
+Result<std::shared_ptr<const world::HeightImage>> loadHeightImage(const std::filesystem::path& path) {
+    constexpr int kMaxSide = 8192;
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+    auto out = std::make_shared<world::HeightImage>();
+    if (ext == ".exr") {
+        auto tex = readExr(path);
+        if (!tex) {
+            return std::unexpected(tex.error());
+        }
+        if (tex->width > static_cast<std::uint32_t>(kMaxSide) || tex->height > static_cast<std::uint32_t>(kMaxSide)) {
+            return fail("height image '{}': {}x{} is larger than {}x{}", path.string(), tex->width, tex->height, kMaxSide, kMaxSide);
+        }
+        const std::span<const float> px = floatPixels(*tex);
+        out->width = tex->width;
+        out->height = tex->height;
+        out->samples.resize(static_cast<std::size_t>(out->width) * out->height);
+        for (std::size_t i = 0; i < out->samples.size(); ++i) {
+            const float v = px[i * 4];
+            out->samples[i] = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+        }
+        return std::shared_ptr<const world::HeightImage>(std::move(out));
+    }
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    if (stbi_info(path.string().c_str(), &width, &height, &channels) == 0) {
+        return fail("height image '{}': cannot read it: {}", path.string(), failureReason());
+    }
+    if (width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide) {
+        return fail("height image '{}': {}x{} is outside 1..{} on a side", path.string(), width, height, kMaxSide);
+    }
+    StbiPtr<stbi_us> pixels(stbi_load_16(path.string().c_str(), &width, &height, &channels, 1));
+    if (!pixels) {
+        return fail("height image '{}': cannot decode it: {}", path.string(), failureReason());
+    }
+    out->width = static_cast<std::uint32_t>(width);
+    out->height = static_cast<std::uint32_t>(height);
+    out->samples.resize(static_cast<std::size_t>(width) * height);
+    for (std::size_t i = 0; i < out->samples.size(); ++i) {
+        out->samples[i] = static_cast<float>(pixels.get()[i]) / 65535.0f;
+    }
+    return std::shared_ptr<const world::HeightImage>(std::move(out));
 }
 
 Result<ImageFacts> probeImage(const std::filesystem::path& path) {

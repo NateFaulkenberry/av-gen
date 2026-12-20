@@ -730,8 +730,9 @@ float WorldMap::heightUncached(glm::vec2 p) const {
     float base = octaveSum(p, layers, seed, erosion);
     if (image && imageBlend > 0.0f) {
         const glm::vec2 uv = (p - min()) / glm::max(size, glm::vec2(1e-6f));
-        // v is flipped: image row 0 is the top of the map, which is -Z.
-        const float painted = image->bilinear(glm::vec2(uv.x, 1.0f - uv.y)) * imageHeight;
+        // Image row 0 is the north edge of the map, which is -Z, and column 0 the west edge, -X: the picture
+        // read as a plan with +X to the right and -Z up, which is how Houdini's heightfield looks from above.
+        const float painted = image->bilinear(uv) * imageHeight;
         base = glm::mix(base, painted, glm::clamp(imageBlend, 0.0f, 1.0f));
     }
 
@@ -932,6 +933,9 @@ Result<void> WorldMap::validate() const {
     }
     if (erosion < 0.0f || erosion > 1.0f) {
         return fail("world '{}': erosion must be in [0, 1]", name);
+    }
+    if (!(imageHeight > 0.0f) || imageHeight > 100000.0f) {
+        return fail("world '{}': imageHeight must be in (0, 100000] metres", name);
     }
     if (imageBlend < 0.0f || imageBlend > 1.0f) {
         return fail("world '{}': imageBlend must be in [0, 1]", name);

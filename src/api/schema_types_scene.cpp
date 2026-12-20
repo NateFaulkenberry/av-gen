@@ -499,11 +499,39 @@ json nodeDef() {
                           "antiTiling, rock slope [low, high]). Written by material.set_textures.")}};
     json group = {{"kind", constant("group")}, {"motion", ref("motion")}};
     json procedural = {{"kind", constant("procedural")}};
+    // A terrain's `world` block is the geography. Only the keys a painted or Houdini-made height needs are typed
+    // here; layers, features, biomes and the rest stay the world file's own.
+    json terrain = {{"kind", constant("terrain")},
+                    {"world",
+                     object({{"name", string()},
+                             {"seed", atLeast(integer("Unsigned"), 0)},
+                             {"size", anyOf({atLeast(number(), 1e-6), numbers(2)},
+                                            "Metres the world covers, centred on the node's origin: a number or [x, z]")},
+                             {"erosion", range(number(), 0, 1)},
+                             {"moistureReach", number()},
+                             {"lowlandMoisture", range(number(), 0, 1)},
+                             {"baseHeight", number("Metres added to every height; with a height image, the world height of black")},
+                             {"seaLevel", number("Metres; the global water plane")},
+                             {"heightImage",
+                              string("A greyscale image in the project (16-bit PNG, or EXR: its R channel) read as the "
+                                     "ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans "
+                                     "`imageHeight` metres above `baseHeight`. Terrain heights, materials, ecology, the "
+                                     "camera floor and the fog all follow it. A file that cannot be read refuses the load")},
+                             {"imageHeight", range(number("Metres the image's 0..1 spans"), 0.001, 100000)},
+                             {"imageBlend", range(number("0 ignores the image, 1 replaces the noise layers with it"), 0, 1)},
+                             {"layers", untyped("Noise layers; at imageBlend 1 they no longer shape the ground.")},
+                             {"features", untyped("Rivers, lakes, clearings, hills: still applied over a height image.")},
+                             {"biomes", untyped()}},
+                            "drop")}};
     json typedKinds = json::array({
         json{{"properties", gltf}, {"description", "gltf: a glTF asset."}},
         json{{"properties", group}, {"description", "group: an empty transform that parents other nodes."}},
         json{{"properties", procedural}, {"description", "procedural: geometry from the `procedural` block."}},
-        json{{"properties", {{"kind", kindsExcept({NodeKind::Gltf, NodeKind::Group, NodeKind::Procedural})}}},
+        json{{"properties", terrain},
+             {"x-avgen-untyped", true},
+             {"description", "terrain: the ground, from the `world` block (typed here: the keys a height image needs) and the "
+                             "node's other blocks (`terrain`, `ecology`, `water`, ...), which are not typed."}},
+        json{{"properties", {{"kind", kindsExcept({NodeKind::Gltf, NodeKind::Group, NodeKind::Procedural, NodeKind::Terrain})}}},
              {"x-avgen-untyped", true},
              {"description", "Every other kind: its own blocks (world, terrain, scatter, particles, ...) are not typed."}},
     });

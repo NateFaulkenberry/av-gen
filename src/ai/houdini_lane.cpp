@@ -576,6 +576,88 @@ def avgen_export_volume(node, asset, field="density", max_resolution=128):
     with open(meta, "w") as f:
         _avgen_json.dump(desc, f, indent=1)
     return [_avgen_rel(meta), rel_raw]
+AVGEN_MAX_HEIGHTFIELD_SIZE = 2048
+
+
+def _avgen_png16(path, width, height, values):
+    """Write `values` (row-major, 0..65535, row 0 first) as a 16-bit greyscale PNG, through a temporary file."""
+    import struct
+    import zlib
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        rows += struct.pack(">%dH" % width, *values[y * width:(y + 1) * width])
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 16, 0, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    _avgen_os.replace(path + ".tmp", path)
+
+
+def avgen_export_heightfield(node, asset, size=1024, layer="height"):
+    """Write a Heightfield SOP's `height` layer as the engine's terrain height: art/out/<asset>.height.png, a 16-bit
+    greyscale PNG, row 0 at -Z and column 0 at -X, black the lowest height and white the highest. `size` is the
+    long side in pixels (16 to 2048); the other side keeps the heightfield's proportion. Returns a dict: `image`
+    (relative to the project), `resolution`, `size` (metres, [x, z]), `center` ([x, z]; keep it at [0, 0]),
+    `heightRange`, `baseHeight` (the height of black), `imageHeight` (metres from black to white), `warnings` and `patch`:
+    the keys for the terrain node's `world` block, which the engine agent sets."""
+    geo = _avgen_sop(node).geometry()
+    vol = None
+    for prim in geo.prims():
+        if isinstance(prim, hou.Volume) and prim.attribValue("name") == layer:
+            vol = prim
+            break
+    if vol is None:
+        raise ValueError("%r has no heightfield layer %r: use the output of a Heightfield node (its layers are `height` "
+                         "and `mask`)" % (node, layer))
+    size = max(16, min(int(size), AVGEN_MAX_HEIGHTFIELD_SIZE))
+    bb = vol.boundingBox()
+    lo, hi = bb.minvec(), bb.maxvec()
+    sx, sz = hi[0] - lo[0], hi[2] - lo[2]
+    if sx <= 0 or sz <= 0:
+        raise ValueError("%r: the heightfield has no extent in x and z" % (node,))
+    res = vol.resolution()
+    # `bb` runs between the first and last voxel centres, so the heightfield's own extent is one voxel more: pixel
+    # corners sit on that extent, and a position within half a voxel of the edge reads the edge voxel.
+    vx, vz = sx / max(res[0] - 1, 1), sz / max(res[1] - 1, 1)
+    ex, ez = sx + vx, sz + vz
+    x0, z0 = lo[0] - 0.5 * vx, lo[2] - 0.5 * vz
+    if ex >= ez:
+        w, h = size, max(2, int(round(size * ez / ex)))
+    else:
+        w, h = max(2, int(round(size * ex / ez))), size
+    y = bb.center()[1]
+    sample = vol.sample
+    heights = []
+    for j in range(h):
+        z = min(max(z0 + ez * j / (h - 1), lo[2]), hi[2])
+        for i in range(w):
+            x = min(max(x0 + ex * i / (w - 1), lo[0]), hi[0])
+            heights.append(sample(hou.Vector3(x, y, z)))
+    hmin, hmax = min(heights), max(heights)
+    sx, sz = ex, ez
+    span = max(hmax - hmin, 1e-3)
+    values = [int(round((v - hmin) / span * 65535.0)) for v in heights]
+    path = _avgen_os.path.join(AVGEN_OUT, asset + ".height.png")
+    _avgen_png16(path, w, h, values)
+    _avgen_handoff(asset, [path], "heightfield %gx%g m, heights %g to %g m" % (sx, sz, hmin, hmax))
+    center = [x0 + ex / 2.0, z0 + ez / 2.0]
+    warnings = []
+    if abs(center[0]) > 0.5 or abs(center[1]) > 0.5:
+        warnings.append("the heightfield is centred on (%g, %g), not the origin: the engine's terrain is centred on its "
+                        "node, so move the heightfield (and anything scattered on it) to the origin in Houdini" %
+                        (center[0], center[1]))
+    rel = _avgen_rel(path)
+    rnd = lambda v: round(float(v), 4)
+    return {"image": rel, "resolution": [w, h], "size": [rnd(sx), rnd(sz)], "center": [rnd(center[0]), rnd(center[1])],
+            "heightRange": [rnd(hmin), rnd(hmax)], "baseHeight": rnd(hmin), "imageHeight": rnd(span),
+            "warnings": warnings,
+            "patch": {"heightImage": rel, "imageHeight": rnd(span), "imageBlend": 1.0, "baseHeight": rnd(hmin),
+                      "size": [rnd(sx), rnd(sz)]}}
 
 
 def avgen_preview(node, asset, size=384, samples=16):
@@ -618,6 +700,7 @@ _avgen_globals = {
     "avgen_export_glb": avgen_export_glb,
     "avgen_export_points": avgen_export_points,
     "avgen_export_volume": avgen_export_volume,
+    "avgen_export_heightfield": avgen_export_heightfield,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.

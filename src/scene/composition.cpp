@@ -16517,6 +16517,20 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                                     map.error().message);
                     }
                     node.worldMap = std::move(*map);
+                    // A painted or Houdini-made height image: read it here, from the project, and measure the map
+                    // again with it in place (the parser measured the height range without it). A file that cannot be
+                    // read is an error at load: a terrain that quietly falls back to its noise is the failure this
+                    // key exists to end.
+                    if (!node.worldMap.heightImage.empty()) {
+                        const std::filesystem::path imagePath = registry.resolve(node.worldMap.heightImage);
+                        auto image = assets::loadHeightImage(imagePath);
+                        if (!image) {
+                            return fail("scene file '{}': node '{}': world heightImage: {}", scenePath.string(),
+                                        node.name, image.error().message);
+                        }
+                        node.worldMap.image = std::move(*image);
+                        node.worldMap.prepare();
+                    }
                 } else {
                     node.worldMap = world::defaultWorld();
                 }

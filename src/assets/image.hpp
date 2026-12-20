@@ -8,9 +8,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
+
+namespace avgen::world {
+struct HeightImage;
+}
 
 namespace avgen::assets {
 
@@ -53,6 +58,12 @@ Result<std::vector<std::uint8_t>> encodePng(std::uint32_t width, std::uint32_t h
 // Radiance HDR, float RGBA (alpha ignored). `rgba` must hold width * height * 4 floats.
 Result<void> writeHdr(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
                       std::span<const float> rgba);
+
+// A terrain height image: one greyscale channel read as 0..1 over the whole world extent (world::HeightImage). A PNG is
+// read at its full depth (a 16-bit PNG keeps its 65,536 steps: 9 mm over 600 m); an 8-bit PNG or JPEG is accepted and
+// coarser; an EXR is read as its R channel, so a float file can carry the heights exactly. Values are not rescaled, they
+// are clamped to 0..1. Row 0 is the north edge (-Z), column 0 the west edge (-X). At most 8192 x 8192.
+Result<std::shared_ptr<const world::HeightImage>> loadHeightImage(const std::filesystem::path& path);
 
 // Convenience accessors for TextureData.
 std::span<const float> floatPixels(const scene::TextureData& texture); // empty unless Rgba32Float

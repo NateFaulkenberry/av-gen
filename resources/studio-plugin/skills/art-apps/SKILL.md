@@ -99,6 +99,18 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    copies into one model. In your final paragraph, name each GLB with its placements file: the engine agent places
    each pair with `scene.create_node {kind: "scatter"}`, drawn as GPU instances. Placements are positions, rotations
    and sizes, not geometry, so this holds on Apprentice too.
+8. **Terrain from Houdini** (hills, valleys, a basin, erosion: ground that is more than the engine's noise). Build the
+   heightfield in `houdini.run` (a `heightfield` node, shaped with `heightfield_noise`, `heightfield_erode`, masks and
+   so on, centred on the origin, in metres), then `avgen_export_heightfield(node, "<asset>")`. It writes
+   `art/out/<asset>.height.png` (16-bit, row 0 at -Z, column 0 at -X) and returns the image path, `size`, `baseHeight`,
+   `imageHeight` and a ready `patch`. You do not change the scene: in your final report, give the engine agent the
+   result's `patch` verbatim and say which terrain node it is for. The engine agent applies it with `document.patch`
+   to that node's `world` block (`/nodes/<i>/world`: `heightImage`, `imageHeight`, `baseHeight`, `size`, `imageBlend`
+   1), after `document.schema {pointer: "/nodes/*/world"}`. Then the engine's own ground, ground and rock materials,
+   plants and trees from `world.generate`, the camera floor and the ground-following fog all follow it, and Houdini's
+   scatter points, made on the same heightfield, stand on it. Rivers, lakes and clearings the scene already has are
+   still applied on top of the image. Say if you could not use Houdini and what you did instead; do not draw ground in
+   Python.
 7. **Wear that follows one model** (Painter's job when Painter is not offered). `designer.bake_mesh_maps` the model
    (`ambientOcclusion`, `curvature`, and `worldNormal` and `position` for triplanar grunge); `designer.render` a
    generator (`painter:generators/mg_metal_edge_wear`, `mg_dirt`, `mg_dripping_rust`) with those bakes as `inputs` and
