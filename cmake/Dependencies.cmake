@@ -171,6 +171,41 @@ if(AVGEN_ENABLE_UBSAN AND NOT AVGEN_ENABLE_ASAN AND NOT MSVC)
     endforeach()
 endif()
 
+# ---- astc-encoder (ASTC texture compression for GPU textures) --------------------------------------
+# ADR-3124 (owner-approved for roadmap E2, 2026-12-20). ARM's reference ASTC encoder, Apache-2.0. Fetched by CPM from
+# the release archive, pinned by version and by the archive's SHA-256, never vendored. Only the core codec library is
+# compiled, from its own source list, with this target rather than its CMakeLists: that one builds a macOS universal
+# binary (x86_64 SSE/AVX2 slices beside arm64) by default, and the command-line tool with its bundled image libraries.
+# One ISA is chosen here and nothing is detected at run time: NEON on arm64 (every Apple silicon Mac has it), the
+# portable scalar path anywhere else. Third-party code: no engine warning flags.
+CPMAddPackage(
+    NAME astcenc
+    VERSION 5.7.1
+    URL https://github.com/ARM-software/astc-encoder/archive/refs/tags/5.7.1.tar.gz
+    URL_HASH SHA256=37ff3928c4c156fb3ac0d1adb5df144ff9c5cdbc8a8e1ffeb20229cc7f35c767
+    DOWNLOAD_ONLY YES)
+set(_avgen_astcenc_sources "")
+foreach(_f averages_and_directions block_sizes color_quantize color_unquantize compress_symbolic compute_variance
+           decompress_symbolic diagnostic_trace entry find_best_partitioning ideal_endpoints_and_weights image
+           integer_sequence mathlib mathlib_softfloat partition_tables percentile_tables pick_best_endpoint_format
+           quantization symbolic_physical weight_align weight_quant_xfer_tables)
+    list(APPEND _avgen_astcenc_sources "${astcenc_SOURCE_DIR}/Source/astcenc_${_f}.cpp")
+endforeach()
+add_library(astcenc STATIC EXCLUDE_FROM_ALL ${_avgen_astcenc_sources})
+unset(_avgen_astcenc_sources)
+target_include_directories(astcenc SYSTEM PUBLIC "${astcenc_SOURCE_DIR}/Source")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64" OR CMAKE_OSX_ARCHITECTURES MATCHES "^arm64$")
+    target_compile_definitions(astcenc PRIVATE ASTCENC_NEON=1 ASTCENC_SVE=0 ASTCENC_SSE=0 ASTCENC_AVX=0
+                                               ASTCENC_POPCNT=0 ASTCENC_F16C=0)
+else()
+    target_compile_definitions(astcenc PRIVATE ASTCENC_NEON=0 ASTCENC_SVE=0 ASTCENC_SSE=0 ASTCENC_AVX=0
+                                               ASTCENC_POPCNT=0 ASTCENC_F16C=0)
+endif()
+if(NOT MSVC)
+    target_compile_options(astcenc PRIVATE -w)
+endif()
+add_library(astcenc::astcenc ALIAS astcenc)
+
 # ---- OpenImageDenoise (path-tracer denoise) ----------------------------------------------------
 # ADR-353. Prebuilt macOS arm64 archive, SHA256-pinned, exactly as Dawn is -- and for a sharper
 # reason than Dawn's. OIDN's CPU device cannot be built from source without TWO things this project

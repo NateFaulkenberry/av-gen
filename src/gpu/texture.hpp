@@ -6,6 +6,10 @@
 #include "core/error.hpp"
 #include "scene/scene.hpp"
 
+namespace avgen::assets {
+struct CompressedTexture;
+}
+
 #include <webgpu/webgpu_cpp.h>
 
 #include <array>
@@ -36,6 +40,17 @@ Result<GpuTexture> uploadTexture(Context& context, const scene::TextureData& dat
 // 4096); a smaller image is resampled up bilinearly. No images: one 1x1 layer of `fill`. A float image is refused.
 Result<GpuTexture> uploadTextureArray(Context& context, const std::vector<const scene::TextureData*>& layers, bool srgb,
                                       const std::array<std::uint8_t, 4>& fill, const char* label);
+
+// ADR-3124: uploads an ASTC 4x4 texture (every level it holds) as ASTC4x4UnormSrgb or ASTC4x4Unorm. Errors: the device
+// was not given TextureCompressionASTC, a level of the wrong size.
+Result<GpuTexture> uploadCompressedTexture(Context& context, const assets::CompressedTexture& texture, const char* label);
+// The same as a 2D array, one layer each; every layer must have the same size, level count and colour space.
+Result<GpuTexture> uploadCompressedTextureArray(Context& context, const std::vector<const assets::CompressedTexture*>& layers,
+                                                const char* label);
+// The bytes a texture of this format and size holds with `mipLevels` levels and `layers` layers (8-bit RGBA, RGBA16F,
+// RGBA32F and ASTC 4x4; 0 for any other format). For the renderer's own count of what its material textures hold.
+std::uint64_t textureBytes(wgpu::TextureFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t mipLevels,
+                           std::uint32_t layers = 1);
 
 // Uploads an Rgba32Float image as RGBA16Float (filterable on every backend) with a mip chain.
 Result<GpuTexture> uploadTextureAsHalf(Context& context, const scene::TextureData& data, bool mips = true);

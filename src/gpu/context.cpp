@@ -188,7 +188,18 @@ Result<std::unique_ptr<Context>> Context::create(const ContextDesc& desc) {
     // ---- device ----
     ctx->caps_.rg11b10Renderable = ctx->adapter_.HasFeature(wgpu::FeatureName::RG11B10UfloatRenderable);
 
+    // ADR-3124: compressed texture families. ASTC is requested when present (texture maps upload as ASTC 4x4); the rest
+    // are recorded, once, at info level -- the answer decides what a texture cache can be on this machine.
+    ctx->caps_.textureCompressionAstc = ctx->adapter_.HasFeature(wgpu::FeatureName::TextureCompressionASTC);
+    ctx->caps_.textureCompressionBc = ctx->adapter_.HasFeature(wgpu::FeatureName::TextureCompressionBC);
+    ctx->caps_.textureCompressionEtc2 = ctx->adapter_.HasFeature(wgpu::FeatureName::TextureCompressionETC2);
+    log::info("adapter compressed textures: ASTC {}, BC {}, ETC2 {}", ctx->caps_.textureCompressionAstc ? "yes" : "no",
+              ctx->caps_.textureCompressionBc ? "yes" : "no", ctx->caps_.textureCompressionEtc2 ? "yes" : "no");
+
     std::vector<wgpu::FeatureName> features;
+    if (ctx->caps_.textureCompressionAstc) {
+        features.push_back(wgpu::FeatureName::TextureCompressionASTC);
+    }
     if (ctx->caps_.rg11b10Renderable) {
         features.push_back(wgpu::FeatureName::RG11B10UfloatRenderable);
     }

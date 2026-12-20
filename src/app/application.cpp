@@ -8439,6 +8439,23 @@ int Application::runLive() {
                 log::info("live anti-aliasing: {}", settings_.liveAntialias ? "fxaa" : "off");
             }
         }
+        // ADR-3124: compressed material textures, in Studio's interactive viewport only (offline renders keep RGBA8 so a
+        // sequence never changes mid-render). The cache lives in the open project's hidden folder when the session may
+        // write the project (never an example's folder); otherwise results stay in memory. A show pauses encoding.
+        if (store_ != nullptr) {
+            static const bool disabledByEnv = [] {
+                const char* v = std::getenv("AVGEN_TEXTURE_COMPRESSION");
+                return v != nullptr && std::string_view(v) == "0";
+            }();
+            rendering::TextureCompressionSettings tc = renderer_->textureCompression();
+            tc.enabled = !disabledByEnv;
+            const ui::session::ProjectView& project = store_->session.project;
+            tc.cacheDir = project.open() && project.writable && !project.folder.empty()
+                              ? assets::projectTextureCacheDir(std::filesystem::path(project.folder))
+                              : std::filesystem::path{};
+            tc.encodingAllowed = !(host_ != nullptr ? host_->local().showState() : currentShowState()).active;
+            renderer_->setTextureCompression(tc);
+        }
         // ---- the live quality ladder (§15-§17, ADR-1080..1085) ----------------------------------
         //
         // Applied here, after `renderWidth_`/`renderHeight_` are settled, because the scale is a

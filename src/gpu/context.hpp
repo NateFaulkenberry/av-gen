@@ -48,6 +48,12 @@ struct Capabilities {
     // the adapter says no, so this cap changes a cost and never a picture.
     bool rg11b10Renderable = false;
     bool sharedTextureIOSurface = false;   // SharedTextureMemoryIOSurface + SharedFenceMTLSharedEvent
+    // ADR-3124: the block-compressed texture families the adapter exposes. Only ASTC is requested on the device (the
+    // texture cache encodes nothing else), so `textureCompressionAstc` is the one a caller may create a texture in;
+    // the other two are recorded for the log and the probe test. This Dawn pin has no ASTC HDR feature at all.
+    bool textureCompressionAstc = false;
+    bool textureCompressionBc = false;      // reported, not requested
+    bool textureCompressionEtc2 = false;    // reported, not requested
     wgpu::Limits limits{};
 };
 

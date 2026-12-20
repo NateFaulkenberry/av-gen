@@ -3044,9 +3044,140 @@ void SceneRenderer::uploadTerrainHeight(const scene::Scene& scene) {
     terrainHeightField_ = ground.field.get();
 }
 
+bool SceneRenderer::compressionActive() const {
+    return compressionSettings_.enabled && context_.capabilities().textureCompressionAstc;
+}
+
+void SceneRenderer::setTextureCompression(const TextureCompressionSettings& settings) {
+    if (settings == compressionSettings_) {
+        return;
+    }
+    const bool wasActive = compressionActive();
+    compressionSettings_ = settings;
+    if (compressionActive() && (!compressor_ || compressor_->quality() != settings.quality)) {
+        compressor_ = std::make_unique<assets::TextureCompressor>(
+            assets::TextureCompressor::Options{settings.cacheDir, settings.quality, 0});
+        compressorGeneration_ = ~0ull;
+    }
+    if (compressor_) {
+        compressor_->setCacheDir(settings.cacheDir);
+        compressor_->setEncodingAllowed(settings.encodingAllowed);
+    }
+    if (wasActive != compressionActive()) {
+        // Turned on: every texture is keyed and requested at the next upload. Turned off: back to RGBA8.
+        textureVersion_ = ~0ull;
+        programTextureVersion_ = ~0ull;
+    }
+}
+
+TextureCompressionStats SceneRenderer::textureCompressionStats() const {
+    TextureCompressionStats s;
+    for (std::size_t i = 0; i < textures_.size(); ++i) {
+        const gpu::GpuTexture& t = textures_[i];
+        if (!t.valid()) {
+            continue;
+        }
+        ++s.materialTextures;
+        if (i < textureSlots_.size()) {
+            s.eligibleTextures += textureSlots_[i].eligible ? 1u : 0u;
+            s.compressedTextures += textureSlots_[i].compressed ? 1u : 0u;
+        }
+        s.materialTextureBytes += gpu::textureBytes(t.format, t.width, t.height, t.mipLevels);
+    }
+    for (const gpu::GpuTexture* a : {&programTexturesSrgb_, &programTexturesLinear_}) {
+        if (a->valid()) {
+            s.materialTextureBytes +=
+                gpu::textureBytes(a->format, a->width, a->height, a->mipLevels, a->texture.GetDepthOrArrayLayers());
+        }
+    }
+    s.programArraysCompressed = (programSrgbSlot_.compressed ? 1u : 0u) + (programLinearSlot_.compressed ? 1u : 0u);
+    s.pending = compressor_ ? compressor_->stats().pending : 0;
+    return s;
+}
+
+void SceneRenderer::waitForTextureCompression() {
+    if (compressor_) {
+        compressor_->waitIdle();
+    }
+}
+
+void SceneRenderer::retainCompressedKeys() {
+    if (!compressor_) {
+        return;
+    }
+    std::vector<Hash128> keep;
+    for (const TextureSlot& slot : textureSlots_) {
+        if (slot.eligible) {
+            keep.push_back(slot.key);
+        }
+    }
+    keep.insert(keep.end(), programSrgbSlot_.keys.begin(), programSrgbSlot_.keys.end());
+    keep.insert(keep.end(), programLinearSlot_.keys.begin(), programLinearSlot_.keys.end());
+    compressor_->retain(keep);
+}
+
+void SceneRenderer::pollCompressedTextures() {
+    if (!compressor_ || !compressionActive()) {
+        return;
+    }
+    const std::uint64_t generation = compressor_->generation();
+    if (generation == compressorGeneration_) {
+        return;
+    }
+    compressorGeneration_ = generation;
+    bool changed = false;
+    for (std::size_t i = 0; i < textureSlots_.size() && i < textures_.size(); ++i) {
+        TextureSlot& slot = textureSlots_[i];
+        if (!slot.eligible || slot.compressed) {
+            continue;
+        }
+        if (const auto ready = compressor_->find(slot.key)) {
+            auto tex = gpu::uploadCompressedTexture(context_, *ready, "material-texture-astc");
+            if (tex) {
+                textures_[i] = std::move(*tex);
+                slot.compressed = true;
+                changed = true;
+            } else {
+                log::warn("compressed texture {} not uploaded: {}", i, tex.error().message);
+                slot.eligible = false;
+            }
+        }
+    }
+    const auto swapArray = [&](ProgramArraySlot& slot, gpu::GpuTexture& target, const char* label) {
+        if (slot.keys.empty() || slot.compressed) {
+            return;
+        }
+        std::vector<std::shared_ptr<const assets::CompressedTexture>> held;
+        std::vector<const assets::CompressedTexture*> layers;
+        for (const Hash128& key : slot.keys) {
+            auto ready = compressor_->find(key);
+            if (!ready) {
+                return; // an array swaps whole
+            }
+            layers.push_back(ready.get());
+            held.push_back(std::move(ready));
+        }
+        auto tex = gpu::uploadCompressedTextureArray(context_, layers, label);
+        if (!tex) {
+            log::warn("compressed texture array '{}' not uploaded: {}", label, tex.error().message);
+            slot.keys.clear();
+            return;
+        }
+        target = std::move(*tex);
+        slot.compressed = true;
+        changed = true;
+    };
+    swapArray(programSrgbSlot_, programTexturesSrgb_, "program-textures-srgb-astc");
+    swapArray(programLinearSlot_, programTexturesLinear_, "program-textures-linear-astc");
+    if (changed) {
+        materialBindGroups_.clear(); // the groups hold the RGBA8 views
+    }
+}
+
 void SceneRenderer::uploadTextures(const scene::Scene& scene) {
     if (&scene == textureScene_ && scene.identity == textureIdentity_ &&
         scene.textureVersion == textureVersion_ && textures_.size() == scene.textures.size()) {
+        pollCompressedTextures();
         return;
     }
     // TEMPORARY (ui-responsiveness phase 2): same shape as the mesh probe above.
@@ -3054,13 +3185,54 @@ void SceneRenderer::uploadTextures(const scene::Scene& scene) {
     probe2::frame().texturesUploaded += scene.textures.size();
     textures_.clear();
     textures_.reserve(scene.textures.size());
+    textureSlots_.assign(scene.textures.size(), TextureSlot{});
+    // ADR-3124: a texture any material reads as its normal map is encoded as one (more effort, never sRGB).
+    std::vector<bool> isNormal(scene.textures.size(), false);
+    const bool compress = compressionActive();
+    if (compress) {
+        const auto mark = [&](const scene::Material& m) {
+            if (m.normalTexture.valid() && m.normalTexture.texture < isNormal.size()) {
+                isNormal[m.normalTexture.texture] = true;
+            }
+        };
+        for (const auto& e : scene.entities) {
+            mark(e.material);
+        }
+        for (const auto& p : scene.procedurals) {
+            mark(p.material);
+        }
+        for (const auto& o : scene.sdfs) {
+            mark(o.material);
+        }
+    }
     for (std::size_t i = 0; i < scene.textures.size(); ++i) {
         // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
-        if (scene.textures[i].isHdr()) {
+        const scene::TextureData& data = scene.textures[i];
+        if (data.isHdr()) {
             textures_.push_back(gpu::GpuTexture{});
             continue;
         }
-        auto tex = gpu::uploadTexture(context_, scene.textures[i], true);
+        if (compress && assets::compressible(data)) {
+            const assets::TextureRole role = isNormal[i] && data.format != scene::TextureFormat::Rgba8Srgb
+                                                 ? assets::TextureRole::Normal
+                                                 : assets::defaultRole(data);
+            TextureSlot& slot = textureSlots_[i];
+            slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
+            slot.eligible = true;
+            auto ready = compressor_->find(slot.key);
+            if (!ready) {
+                ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
+            }
+            if (ready) {
+                if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
+                    textures_.push_back(std::move(*tex));
+                    slot.compressed = true;
+                    continue;
+                }
+                slot.eligible = false;
+            }
+        }
+        auto tex = gpu::uploadTexture(context_, data, true);
         if (!tex) {
             log::warn("texture {} not uploaded: {}", i, tex.error().message);
             textures_.push_back(gpu::GpuTexture{});
@@ -3073,10 +3245,12 @@ void SceneRenderer::uploadTextures(const scene::Scene& scene) {
     textureIdentity_ = scene.identity;
     textureVersion_ = scene.textureVersion;
     stats_.textures = static_cast<std::uint32_t>(textures_.size());
+    retainCompressedKeys();
 }
 
 void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     if (programTexturesSrgb_.valid() && scene.programTextureVersion == programTextureVersion_) {
+        pollCompressedTextures();
         return;
     }
     if (!programTextureSampler_) {
@@ -3091,6 +3265,8 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     }
     std::vector<const scene::TextureData*> srgb;
     std::vector<const scene::TextureData*> linear;
+    std::vector<std::shared_ptr<const scene::TextureData>> srgbImages;
+    std::vector<std::shared_ptr<const scene::TextureData>> linearImages;
     programTextureLayers_.clear();
     for (const scene::ProgramTexture& t : scene.programTextures) {
         if (t.image == nullptr || !t.image->valid() || t.image->isHdr()) {
@@ -3099,9 +3275,11 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
         auto& list = t.srgb ? srgb : linear;
         programTextureLayers_[t.key] = static_cast<int>(list.size());
         list.push_back(t.image.get());
+        (t.srgb ? srgbImages : linearImages).push_back(t.image);
     }
     auto s = gpu::uploadTextureArray(context_, srgb, true, {255, 255, 255, 255}, "program-textures-srgb");
     auto l = gpu::uploadTextureArray(context_, linear, false, {128, 128, 255, 255}, "program-textures-linear");
+    bool uploaded = s && l;
     if (!s || !l) {
         log::warn("program textures not uploaded: {} -- texture ops read colour 1 and a flat normal (ADR-1642)",
                   !s ? s.error().message : l.error().message);
@@ -3113,6 +3291,38 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     programTexturesLinear_ = std::move(*l);
     programTextureVersion_ = scene.programTextureVersion;
     materialBindGroups_.clear(); // every group binds the arrays
+    // ADR-3124: an array is requested for compression when every layer is compressible and all are one size (an array
+    // has one format and one size; the RGBA8 path resamples, the compressed one does not). It swaps in whole.
+    programSrgbSlot_ = {};
+    programLinearSlot_ = {};
+    if (uploaded && compressionActive()) {
+        const auto request = [&](const std::vector<std::shared_ptr<const scene::TextureData>>& images, bool isSrgb,
+                                 ProgramArraySlot& slot) {
+            if (images.empty()) {
+                return;
+            }
+            for (const auto& img : images) {
+                if (!assets::compressible(*img) || img->width != images.front()->width ||
+                    img->height != images.front()->height ||
+                    (img->format == scene::TextureFormat::Rgba8Srgb) != isSrgb) {
+                    return;
+                }
+            }
+            for (const auto& img : images) {
+                const assets::TextureRole role = assets::defaultRole(*img);
+                const Hash128 key = assets::compressionKey(*img, {role, compressionSettings_.quality});
+                slot.keys.push_back(key);
+                if (!compressor_->find(key)) {
+                    compressor_->request(key, img, role);
+                }
+            }
+        };
+        request(srgbImages, true, programSrgbSlot_);
+        request(linearImages, false, programLinearSlot_);
+        compressorGeneration_ = ~0ull; // some may be ready already: the poll below swaps them in
+        pollCompressedTextures();
+    }
+    retainCompressedKeys();
 }
 
 const gpu::GpuTexture& SceneRenderer::textureOrDefault(const scene::TextureRef& ref,
