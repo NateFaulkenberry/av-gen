@@ -42,6 +42,14 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "assets/asset_registry.hpp"
+#include "core/time.hpp"
+#include "params/modulation.hpp"
+#include "params/parameter_set.hpp"
+#include "scene/composition.hpp"
+#include "scene/procedural.hpp"
+#include "world/terrain_query.hpp"
+#include <set>
 
 extern char** environ;
 
@@ -897,6 +905,115 @@ result = {"full": full, "small": small}
     if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
         std::ofstream(fs::path(keep) / "real-volume.json") << r.toWire().dump(2);
         fs::copy_file(project / "art" / "out" / "dust.volume.json", fs::path(keep) / "dust.volume.json",
+                      fs::copy_options::overwrite_existing);
+    }
+    lane.stop();
+}
+
+// ---- terrain from Houdini ---------------------------------------------------------------------------------------------
+
+namespace {
+
+ai::HoudiniConfig realConfig(const fs::path& root) {
+    const char* realHomeEnv = std::getenv("HOME");
+    REQUIRE(realHomeEnv != nullptr);
+    ai::HoudiniConfig c;
+    c.hython = std::getenv("AVGEN_TEST_HYTHON");
+    c.home = realHomeEnv;
+    c.tempParent = root;
+    c.callTimeout = std::chrono::minutes{10};
+    return c;
+}
+
+void keepResult(const char* file, const api::CallResult& r, double seconds) {
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / file) << json{{"run", r.toWire()}, {"seconds", seconds}}.dump(2);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Real Houdini terrain: avgen_export_heightfield writes the height image the engine reads as the ground",
+          "[.houdini][ai][art][houdini][terrain][adr3143]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realterrain");
+    ai::HoudiniLane lane;
+    lane.configure(realConfig(root));
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "island")
+hf = geo.createNode("heightfield")
+for k, v in (("sizex", 200.0), ("sizey", 200.0), ("gridspacing", 1.0)):
+    hf.parm(k).set(v)
+noise = geo.createNode("heightfield_noise")
+noise.setInput(0, hf)
+noise.setDisplayFlag(True)
+noise.setRenderFlag(True)
+info = avgen_export_heightfield(noise, "island", size=256)
+vol = [p for p in noise.geometry().prims() if p.attribValue("name") == "height"][0]
+bb = vol.boundingBox()
+probe = []
+for (x, z) in ((-60.0, 40.0), (0.0, 0.0), (33.0, -71.0), (80.0, 80.0), (-90.0, -90.0)):
+    probe.append([x, z, vol.sample(hou.Vector3(x, bb.center()[1], z))])
+result = {"info": info, "probe": probe}
+)PY",
+                                    json{{"asset", "island"}});
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO(r.toWire().dump().substr(0, 6000));
+    REQUIRE(r.success);
+    const json& out = r.result.at("output");
+    const json& info = out.at("info");
+
+    // The helper's own report.
+    CHECK(info.at("image") == "art/out/island.height.png");
+    CHECK(info.at("resolution") == json::array({256, 256}));
+    CHECK(info.at("size") == json::array({200.0, 200.0})); // the heightfield node was 200 m square
+    CHECK(info.at("warnings").empty());
+    CHECK(info.at("patch").at("heightImage") == "art/out/island.height.png");
+    CHECK(info.at("patch").at("imageBlend") == 1.0);
+    CHECK(info.at("imageHeight").get<double>() > 1.0);
+    REQUIRE(fs::exists(project / "art" / "out" / "island.height.png"));
+
+    // Loaded as the engine's ground: the heights Houdini's volume gave at five places come back from the terrain.
+    assets::AssetRegistry registry(project);
+    json world = info.at("patch");
+    world["name"] = "island";
+    world["layers"] = json::array();
+    world["features"] = json::array();
+    const json doc{{"format", "avgen-scene"}, {"version", 1}, {"name", "island"},
+                   {"nodes", json::array({json{{"name", "ground"}, {"kind", "terrain"},
+                                               {"terrain", {{"chunkSize", 50.0}, {"resolution", 8}, {"lodLevels", 1}}},
+                                               {"world", world}}})}};
+    auto comp = scene::Composition::fromJson(doc, registry);
+    const std::string why = comp.has_value() ? std::string() : comp.error().message;
+    INFO(why);
+    REQUIRE(comp.has_value());
+    params::ParameterSet params;
+    params::Modulator modulator;
+    (*comp)->attach(params, modulator);
+    FrameTime t;
+    (*comp)->update(t);
+    const world::TerrainQuery q = (*comp)->terrainQuery();
+    REQUIRE(q.valid());
+    const double range = info.at("imageHeight").get<double>();
+    double worst = 0.0;
+    for (const json& p : out.at("probe")) {
+        const float expected = p[2].get<float>();
+        const float got = q.heightAt({p[0].get<float>(), p[1].get<float>()});
+        worst = std::max(worst, static_cast<double>(std::abs(expected - got)));
+    }
+    INFO("worst height error against Houdini's volume: " << worst << " m over a range of " << range);
+    CHECK(worst < 0.02 * range + 0.02); // a 256-pixel image of a 200 m field, bilinear, 16 bit
+    keepResult("real-terrain.json", r, seconds);
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        fs::copy_file(project / "art" / "out" / "island.height.png", fs::path(keep) / "island.height.png",
                       fs::copy_options::overwrite_existing);
     }
     lane.stop();

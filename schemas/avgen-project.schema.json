@@ -510,6 +510,95 @@
           }
         },
         {
+          "description": "terrain: the ground, from the `world` block (typed here: the keys a height image needs) and the node's other blocks (`terrain`, `ecology`, `water`, ...), which are not typed.",
+          "properties": {
+            "kind": {
+              "const": "terrain"
+            },
+            "world": {
+              "additionalProperties": true,
+              "properties": {
+                "baseHeight": {
+                  "description": "Metres added to every height; with a height image, the world height of black",
+                  "type": "number"
+                },
+                "biomes": {
+                  "x-avgen-untyped": true
+                },
+                "erosion": {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "features": {
+                  "description": "Rivers, lakes, clearings, hills: still applied over a height image.",
+                  "x-avgen-untyped": true
+                },
+                "heightImage": {
+                  "description": "A greyscale image in the project (16-bit PNG, or EXR: its R channel) read as the ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans `imageHeight` metres above `baseHeight`. Terrain heights, materials, ecology, the camera floor and the fog all follow it. A file that cannot be read refuses the load",
+                  "type": "string"
+                },
+                "imageBlend": {
+                  "description": "0 ignores the image, 1 replaces the noise layers with it",
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "imageHeight": {
+                  "description": "Metres the image's 0..1 spans",
+                  "maximum": 100000.0,
+                  "minimum": 0.001,
+                  "type": "number"
+                },
+                "layers": {
+                  "description": "Noise layers; at imageBlend 1 they no longer shape the ground.",
+                  "x-avgen-untyped": true
+                },
+                "lowlandMoisture": {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "moistureReach": {
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "seaLevel": {
+                  "description": "Metres; the global water plane",
+                  "type": "number"
+                },
+                "seed": {
+                  "description": "Unsigned",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "size": {
+                  "anyOf": [
+                    {
+                      "minimum": 1e-06,
+                      "type": "number"
+                    },
+                    {
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ],
+                  "description": "Metres the world covers, centred on the node's origin: a number or [x, z]"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "drop"
+            }
+          },
+          "x-avgen-untyped": true
+        },
+        {
           "description": "Every other kind: its own blocks (world, terrain, scatter, particles, ...) are not typed.",
           "properties": {
             "kind": {
@@ -521,7 +610,6 @@
                 "field",
                 "spline",
                 "sdf",
-                "terrain",
                 "city"
               ],
               "type": "string"
