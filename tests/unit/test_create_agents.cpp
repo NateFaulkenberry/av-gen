@@ -15,6 +15,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "ui/workspace/result_viewer_logic.hpp"
+
+#include <fstream>
 #include <memory>
 
 using namespace avgen;

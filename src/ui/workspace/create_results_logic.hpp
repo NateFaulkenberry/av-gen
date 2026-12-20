@@ -35,6 +35,11 @@ struct ResultCard {
                            // job feed's source ("You"); may be ""
     std::string actor;     // `provenance.actor.role` as the engine recorded it ("" when it recorded none)
     bool art = false;      // ADR-2420: an agent's own file (an art preview), not a render job
+    // A reference picture kept in the project (references/web, references/boards): not a render and not the agent's own
+    // work. `source` says where it came from: the host the image was fetched from, or "Board of 4" for a board.
+    bool reference = false;
+    std::string source;
+    std::string sourceUrl; // the full address, for the viewer's caption and the tooltip ("" for a board)
     std::string at;        // when the job was made (ISO-8601)
     ResultKind kind = ResultKind::Still;
     std::string image;     // a PNG to show (the capture, or a sequence's first frame); "" for a video
@@ -89,6 +94,14 @@ struct IterationWindow {
 };
 // Every iteration's window, oldest first. An iteration with no outcome ends where the next one starts.
 [[nodiscard]] std::vector<IterationWindow> iterationWindows(const IterationLog& log);
+
+// The reference pictures in the project's `references/web` (each fetched image, with its `.source.json` note) and
+// `references/boards` (a board's picture, with its note), as result cards: one per picture, titled by its file stem, made
+// at the note's `fetchedAt`, `source` the host it came from. The card's job is "ref:<path from the project>", so a note
+// pinned on it stays with the file. `windows` puts each in the iteration it was fetched during (""/0 when none holds
+// it). Pictures without a readable note are still cards (source ""). Tolerant: a note that does not parse is ignored.
+[[nodiscard]] std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
+                                                     const std::vector<IterationWindow>& windows);
 
 enum class ResultFilter : std::uint8_t { Everything, Stills, Clips, ThisIteration };
 [[nodiscard]] const char* filterLabel(ResultFilter f);

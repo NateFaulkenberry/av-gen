@@ -197,3 +197,28 @@ policy refused; past the cap declared and streamed (a 2 MB test cap; the release
 BVH, text and texture, dropped a script, an executable and a fake GLB, left no executable bit, refused zip-slip and an
 absolute entry with nothing written anywhere, refused a zip with no model, and left no temporary archive; every role may
 call it, it is a network tool, and a session without the permission is refused.
+
+## Amendment (2026-12-20): a fetched image is a result card, and a board puts several on one picture
+
+Create's Results rail now lists the project's reference pictures beside the renders and the agents' previews, so the person
+can open one and put a note on it like any result.
+
+- **Which files.** Each PNG or JPEG under `references/web/` (a fetched image) and `references/boards/` (a board) is one
+  card. The card reads the picture's `<name>.source.json`: its `fetchedAt` places it in the iteration it was made during
+  (else under Other results), and the host of `finalUrl` (else `url`) is shown on the card, with the whole address in
+  the tooltip and the viewer's caption ("Reference from img.example.org"). A board's card says "Board of N". A badge
+  "Reference" on the thumbnail tells it from a render. A picture with no note is still a card, without a source.
+- **Why the disk, not the delegation record.** `reference.fetch_image` is an engine session call, not an art-lane call, so
+  no `produced` list names its file; the folders are the source of truth. They are read at most once a second. Each
+  card's id is `ref:<path from the project>`, so a note pinned on it stays with the file and nothing is listed twice.
+- **`reference.board {images, name?, title?, columns?}`** (a CPU job, the art agent and the others may call it) puts 2 to 16
+  images already under `references/` on one contact sheet of 256 px tiles, `references/boards/<name>.png`, with
+  `<name>.source.json` (`board: true`, the title and each member's path and source address). It sits under
+  `references/`, not `art/preview/`, because a board is reference material the project keeps and carries through Save As,
+  not the art agent's own work; the art lane's folder is for what Blender, Houdini and Designer produce. A name already
+  taken gets `-2`, `-3`.
+
+ADR-2420's `preview/` rule is unchanged: Designer's render now writes `art/preview/<name>_designer.png` (the material on a
+lit plane and each map, `assets/contact_sheet.hpp`), and a Blender script calls the prelude's `avgen_preview(name,
+target, turntable)`, a Workbench render of the scene, an object or eight views around it, so both arrive as `produced`
+files and become cards in their iteration.

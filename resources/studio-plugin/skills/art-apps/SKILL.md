@@ -37,6 +37,22 @@ Tie-breakers:
   settling for the wrong one. A rigged or animated model keeps its skeleton and clips only through the rigged-models
   helpers.
 
+## Showing the person what you made or found
+
+The person reviews art by looking at pictures in Create's Results and putting notes on them. So whenever you make or
+find something they should judge, put a picture of it there, as well as saying it in words:
+
+| What | How it becomes a card |
+|---|---|
+| A model or scene in Blender | call `avgen_preview(name, target, turntable)` in the `blender.run` script (art-handoff, "Previews"); `turntable=True` for eight views of one model |
+| A Houdini result | call `avgen_preview(node, asset)` in the `houdini.run` script |
+| A Substance material | `designer.render` writes `art/preview/<name>_designer.png` itself: the material on a lit plane and each of its maps |
+| A web reference | `reference.fetch_image` saves it as a card showing the site it came from; `reference.board` puts 2 to 16 saved references on one picture, for when the look is several images together |
+| How a model sits in the scene | `render.capture` |
+
+Make a new preview after each change worth seeing, with a new name, and say in your closing paragraph which pictures to
+open.
+
 ## The art/ folder (every application uses it the same way)
 
 ```
@@ -44,7 +60,7 @@ art/src/<app>/          editable sources, one folder per application (below)
 art/materials/<name>/   tileable texture maps not tied to one model (Designer), with their handoff.json
 art/work/<asset>/       what one application hands the next: <asset>.obj (or .glb, .fbx), maps/, handoff.json
 art/out/<asset>.glb     FINAL: the only model file asset.import takes
-art/preview/            small CPU previews: <asset>_<app>.png
+art/preview/            small pictures the person sees as cards in Create: <asset>_<app>.png
 ```
 
 **Sources and engine-ready files stay apart.** An asset's editable source goes in `art/src/<app>/`, never in `art/out`

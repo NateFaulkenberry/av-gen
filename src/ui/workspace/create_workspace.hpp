@@ -223,6 +223,10 @@ private:
     void drawResultsMenu(const std::string& whyNoReview);
     void drawCard(const ResultCard& card, float width);
     [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
+    // The reference pictures read from the project folder, kept for a second between reads (resultGroups runs every frame).
+    mutable std::filesystem::path referenceFolder_;
+    mutable std::chrono::steady_clock::time_point referencesRead_{};
+    mutable std::vector<ResultCard> referenceCache_;
     void drawDetails(ImGuiID dockspace);
     void drawNotConfigured(bool compact);
     void drawSteps(const Iteration& it);

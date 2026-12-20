@@ -132,6 +132,13 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             badge("DRAFT", p.draft, ImVec2(t0.x + 6.0f, t0.y + (card.kind == ResultKind::Clip ? 30.0f : 6.0f)), false);
         }
     }
+    if (card.reference) { // a picture kept for reference, not something the engine rendered
+        const char* badge = "Reference";
+        const ImVec2 sz = ImGui::CalcTextSize(badge);
+        dl->AddRectFilled(ImVec2(t0.x + 6.0f, t0.y + 6.0f), ImVec2(t0.x + 14.0f + sz.x, t0.y + 8.0f + sz.y),
+                          withAlpha(p.ground, 0.85f), 3.0f);
+        dl->AddText(ImVec2(t0.x + 10.0f, t0.y + 7.0f), p.agent, badge);
+    }
     if (card.kind == ResultKind::Clip) {
         const char* badge = "\xe2\x96\xb6 Clip";
         const ImVec2 sz = ImGui::CalcTextSize(badge);
@@ -144,7 +151,10 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f), card.present ? p.text : p.textMuted,
                     fitLine(card.title, width - 16.0f).c_str());
     }
-    const std::string by = fmt::format("{} \xc2\xb7 {}", card.author.empty() ? std::string("Earlier") : card.author,
+    const std::string by = fmt::format("{} \xc2\xb7 {}",
+                                       card.reference && !card.source.empty() ? card.source
+                                       : card.author.empty()                  ? std::string("Earlier")
+                                                                              : card.author,
                                        relativeTime(card.at, std::chrono::system_clock::now()));
     dl->AddText(ImVec2(at.x + 8.0f, at.y + thumbH + 6.0f + lineH), p.textMuted, fitLine(by, width - 16.0f).c_str());
     if (hovered) {
@@ -153,6 +163,9 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
             tip += "\nThe file is no longer on disk.";
         } else if (!why.empty()) {
             tip += "\n" + why;
+        }
+        if (card.reference && !card.sourceUrl.empty()) {
+            tip += "\nFrom " + card.sourceUrl;
         }
         if (card.draft) {
             tip += "\nA Draft view quick look: heavy features were reduced. It is not a final render.";

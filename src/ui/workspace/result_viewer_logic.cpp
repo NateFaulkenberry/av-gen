@@ -300,6 +300,9 @@ std::string cardNote(const ResultCard& card) {
     if (card.older) {
         return "older version";
     }
+    if (card.reference) {
+        return card.source.empty() ? std::string("Reference") : "Reference from " + card.source;
+    }
     return {};
 }
 

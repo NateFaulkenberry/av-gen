@@ -5,6 +5,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "assets/image.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/kit/icons.hpp"
@@ -816,6 +817,111 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .cleanup("Escape", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
+    // A reference picture the agent kept in the project (reference.fetch_image, reference.board) is a card in Create's
+    // rail like a render: it shows where it came from, opens in the viewer, and takes a note on its picture.
+    out.push_back(
+        T("regress.reference-card", "regress", "a fetched reference picture is a result card that opens and takes a note")
+            .screen("Create > Results")
+            .component("result card, result viewer, notes")
+            .expect("an image saved under the project's references/web with its source note is a card labelled Reference "
+                    "with the host it came from; a board in references/boards is one too; a click on the card shows it in "
+                    "the viewer, and a click on the picture then types and adds a note that stays on that picture")
+            .tag("real-input")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a fetched image and a board in the project's references",
+                  [](Driver& d) {
+                      const std::filesystem::path refs = d.projectFile().parent_path() / "references";
+                      std::error_code ec;
+                      std::filesystem::create_directories(refs / "web", ec);
+                      std::filesystem::create_directories(refs / "boards", ec);
+                      std::vector<std::uint8_t> px(96 * 54 * 4, 255);
+                      for (std::size_t i = 0; i < px.size(); i += 4) {
+                          px[i] = static_cast<std::uint8_t>((i / 4) % 96 * 2);
+                          px[i + 1] = static_cast<std::uint8_t>((i / 4) / 96 * 4);
+                          px[i + 2] = 120;
+                      }
+                      if (!assets::writePng(refs / "web" / "e2e-ref.png", 96, 54, px) ||
+                          !assets::writePng(refs / "boards" / "e2e-board.png", 96, 54, px)) {
+                          return StepResult::fail("could not write the pictures");
+                      }
+                      std::ofstream(refs / "web" / "e2e-ref.source.json")
+                          << nlohmann::json{{"url", "https://photos.example.org/p/42"},
+                                            {"finalUrl", "https://img.example.org/p/42.jpg"},
+                                            {"fetchedAt", "2026-12-08T10:00:30Z"}}.dump();
+                      std::ofstream(refs / "boards" / "e2e-board.source.json")
+                          << nlohmann::json{{"board", true}, {"fetchedAt", "2026-12-08T10:00:40Z"},
+                                            {"members", nlohmann::json::array({"a", "b"})}}.dump();
+                      return StepResult::done();
+                  })
+            .waitFor("both are cards in the rail",
+                     [](Driver& d) {
+                         if (d.create() == nullptr) {
+                             return false;
+                         }
+                         int found = 0;
+                         for (const auto& g : d.create()->results()) {
+                             for (const auto& c : g.cards) {
+                                 found += (c.job == "ref:references/web/e2e-ref.png" && c.reference &&
+                                           c.source == "img.example.org") ||
+                                          (c.job == "ref:references/boards/e2e-board.png" && c.reference &&
+                                           c.source == "Board of 2");
+                             }
+                         }
+                         return found == 2;
+                     },
+                     "a Reference card for the fetched image (img.example.org) and one for the board", 20.0)
+            .step("click the fetched image's card",
+                  [](Driver& d) {
+                      int index = 0;
+                      for (const auto& g : d.create()->results()) {
+                          for (const auto& c : g.cards) {
+                              if (c.job == "ref:references/web/e2e-ref.png") {
+                                  return d.click(withIndex(byId("###create.results", "##card"), index));
+                              }
+                              ++index;
+                          }
+                      }
+                      return StepResult::fail("the card is not in the rail");
+                  })
+            .waitFor("the viewer shows it as A",
+                     [](Driver& d) { return d.create()->viewer().state().a == "ref:references/web/e2e-ref.png"; },
+                     "the reference picture in the viewer (the click on its card)", 10.0)
+            .frames("the picture loads", 30)
+            .click("show one picture, not a comparison", exactly("###create.results", "Single"))
+            .frames("let the pane settle", 6)
+            .click("click the picture", byId("###create.results", "##stage"))
+            .frames("let the field open", 6)
+            .step("type the words",
+                  [](Driver& d) {
+                      return d.create()->notes().composing() ? d.typeText("more moss, less light")
+                                                             : StepResult::fail("a click on the reference picture opened no note field");
+                  })
+            .key("Enter adds it", "Enter")
+            .frames("settle", 6)
+            .check("the note is on the reference picture",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto live = d.create()->model().notes().live();
+                       for (const auto* n : live) {
+                           if (n->outputJob == "ref:references/web/e2e-ref.png") {
+                               return std::nullopt;
+                           }
+                       }
+                       return fmt::format("{} notes, none on the reference picture", live.size());
+                   })
+            .cleanup("remove the pictures",
+                     [](Driver& d) {
+                         std::error_code ec;
+                         const std::filesystem::path refs = d.projectFile().parent_path() / "references";
+                         std::filesystem::remove(refs / "web" / "e2e-ref.png", ec);
+                         std::filesystem::remove(refs / "web" / "e2e-ref.source.json", ec);
+                         std::filesystem::remove(refs / "boards" / "e2e-board.png", ec);
+                         std::filesystem::remove(refs / "boards" / "e2e-board.source.json", ec);
+                         return StepResult::done();
+                     })
             .take());
 
     // 4. Render's form rows clipped when the panels were narrow (the window small, or the dock splitters pulled in).

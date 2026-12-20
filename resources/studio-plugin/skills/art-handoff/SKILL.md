@@ -54,10 +54,24 @@ The engine agent finds a part by name, so names must be stable.
 
 ## Previews
 
-CPU only, small. Studio's prelude sets Cycles on the CPU, at most 32 samples and 512 pixels on the long side, and
-re-applies that after any file load. Write a preview PNG into `AVGEN_PREVIEW` (`art/preview/`). Never switch to the GPU,
-EEVEE or Workbench and never raise the size: the GPU belongs to the show. Keep each Blender run well under two minutes,
-and do not retry a run that was cut off by a show starting: say so.
+Every PNG you write into `AVGEN_PREVIEW` (`art/preview/`) becomes a card in Create's Results that the person can open
+and put notes on. Whenever you want them to see something, make a preview: do not describe it in words alone.
+
+In a `blender.run` script call `avgen_preview(name, target=None, turntable=False, size=512)`. It saves
+`art/preview/<name>.png` with Blender's Workbench engine (no lights to set up) and returns the path:
+
+- `avgen_preview("hull")` is the whole scene from the scene's camera, or from a camera it frames on everything when the
+  scene has none;
+- `avgen_preview("hull", target=obj)` frames one object (or a list of them);
+- `avgen_preview("hull_turn", target=obj, turntable=True)` is one sheet of eight views around it, for checking a model
+  from every side.
+
+Call it after the model is built and again after a change worth seeing, with a new name each time so the person can
+compare. It puts the scene's engine, camera and size back, so the rest of your script is unaffected.
+
+Otherwise Studio's prelude sets Cycles on the CPU, at most 32 samples and 512 pixels on the long side, and re-applies that
+after any file load. Do not raise the size and do not switch your own renders to the GPU or EEVEE: the GPU belongs to the
+show. Keep each Blender run well under two minutes, and do not retry a run that was cut off by a show starting: say so.
 
 ## The handoff
 

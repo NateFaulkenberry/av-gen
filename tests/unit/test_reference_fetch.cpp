@@ -924,3 +924,51 @@ TEST_CASE("reference.fetch_file: every role may call it, it is a network tool, a
     CHECK(r.at("code") == "PERMISSION_DENIED");
     CHECK(server.requests().empty());
 }
+
+TEST_CASE("reference.board puts saved reference images on one picture in references/boards/, with a note naming each source",
+          "[reference][board]") {
+    Server server("board");
+    Rig rig("board", server.policy());
+    const fs::path project = rig.create("Forest");
+    REQUIRE(rig.fetch(json{{"url", server.url("/ok.png")}, {"name", "bark"}}).at("code") == "none");
+    REQUIRE(rig.fetch(json{{"url", server.url("/ok.png")}, {"name", "moss"}}).at("code") == "none");
+    const auto board = [&](const json& args) {
+        const api::CallResult started = rig.s->call("reference.board", args);
+        if (!started.success) {
+            return json{{"code", code(started)}, {"message", started.error->message}};
+        }
+        const api::CallResult done = rig.s->call("job.wait", json{{"id", *started.job}, {"timeoutMs", 60000}});
+        REQUIRE(done.success);
+        INFO(done.result.dump(2));
+        REQUIRE(done.result.at("state") == "succeeded");
+        return json{{"code", "none"}, {"result", done.result.at("result")}};
+    };
+    const json made = board(json{{"images", json::array({"references/web/bark.png", "references/web/moss.png"})},
+                                 {"name", "tree bark"},
+                                 {"title", "bark and moss"}});
+    INFO(made.dump(2));
+    REQUIRE(made.at("code") == "none");
+    CHECK(made.at("result").at("relativePath") == "references/boards/tree bark.png");
+    CHECK(made.at("result").at("images") == 2);
+    const fs::path png = project / "references" / "boards" / "tree bark.png";
+    REQUIRE(fs::is_regular_file(png));
+    const json note = json::parse(slurp(project / "references" / "boards" / "tree bark.source.json"));
+    CHECK(note.at("board") == true);
+    CHECK(note.at("title") == "bark and moss");
+    REQUIRE(note.at("members").size() == 2);
+    CHECK(note.at("members")[0].at("path") == "references/web/bark.png");
+    CHECK(note.at("members")[0].at("host") == "localhost");
+    CHECK(slurp(project / "references" / "web" / "bark.png") == std::string(server.png.begin(), server.png.end()));
+
+    // The same name again: -2, nothing overwritten.
+    const json again = board(json{{"images", json::array({"references/web/bark.png", "references/web/moss.png"})},
+                                  {"name", "tree bark"}});
+    REQUIRE(again.at("code") == "none");
+    CHECK(again.at("result").at("relativePath") == "references/boards/tree bark-2.png");
+
+    // Only references, and 2 to 16 of them.
+    CHECK(board(json{{"images", json::array({"references/web/bark.png"})}}).at("code") == "INVALID_ARGUMENTS");
+    CHECK(board(json{{"images", json::array({"references/web/bark.png", "art/out/x.png"})}}).at("code") != "none");
+    CHECK(board(json{{"images", json::array({"references/web/bark.png", "../escape.png"})}}).at("code") != "none");
+    CHECK(filesIn(project / "references" / "boards").size() == 4);
+}
