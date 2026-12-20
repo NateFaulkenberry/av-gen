@@ -93,6 +93,11 @@ AgentRole artRole(const ArtApps& apps) {
                           "application for the job, exports a GLB, renders a small preview, and imports it into the "
                           "project.",
                           names);
+    if (apps.available("designer")) {
+        // Read by the orchestrator: maps for a model already in the scene come back as paths for it to apply.
+        description += " It also makes texture maps; for a model already in the scene it hands back their paths, which "
+                       "you (or the engine agent) put on with material.set_textures.";
+    }
     std::string prompt = fmt::format("You are AV Gen's art agent. You make and change 3D assets in {} and hand them to the "
                                      "project.\n",
                                      names);
@@ -137,9 +142,13 @@ AgentRole artRole(const ArtApps& apps) {
         prompt += "- Your designer tools render Substance materials (stone, metal, wood, fabric, ground, wear and dirt) "
                   "into texture maps, on the CPU in AV Gen's sandbox, with no window: designer_list_materials to find "
                   "one, designer_info for its settings (never guess a setting name), designer_render to write the maps "
-                  "into art/materials/<name>/ (or art/work/<asset>/maps/ for one model). Maps reach the engine on a "
-                  "model: build the material from them in Blender and export the GLB. The designer-authoring skill has "
-                  "the details.\n";
+                  "into art/materials/<name>/ (or art/work/<asset>/maps/ for one model). Wear that follows one model: "
+                  "designer_bake_mesh_maps, a generator in designer_render with the bakes as its image inputs, then "
+                  "designer_blend_maps to mix the clean and the worn material by its mask. For a model already in the "
+                  "scene, do not rebuild it: end your report with the map paths by slot and the model node and "
+                  "material each set is for; the orchestrator puts them on with material.set_textures. For a new "
+                  "model, build its material from the maps in Blender and export the GLB. The designer-authoring skill "
+                  "has the details.\n";
     }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "

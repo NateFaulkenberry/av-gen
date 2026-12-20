@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -120,6 +121,18 @@ ToolAnnotations writeAnnotations() {
     return withLive(a, LiveShow::Never, kLiveWhy);
 }
 
+// Writes maps in Studio itself, with no Designer process: seconds of CPU, so not during a show, and nothing to cut off.
+ToolAnnotations blendAnnotations() {
+    ToolAnnotations a;
+    a.mutatesSession = true; // files under art/, as for a render
+    a.idempotent = true;
+    a.undoable = false;
+    a.requiresMainThread = false;
+    a.expensive = true;
+    a.permissions = {"read", "write"};
+    return withLive(a, LiveShow::Never, "it writes texture maps for seconds; run it before or after the show");
+}
+
 ToolAnnotations infoAnnotations() {
     ToolAnnotations a;
     a.readOnly = true;
@@ -196,8 +209,10 @@ json inputSchemaFor(std::string_view tool) {
                               {"sbs"});
     }
     if (tool == "designer.bake_mesh_maps") {
-        json maps = schema::array(schema::string("A map", {"ambientOcclusion", "curvature", "thickness"}),
-                                  "Which maps (default ambientOcclusion and curvature)");
+        json maps = schema::array(
+            schema::string("A map", {"ambientOcclusion", "curvature", "thickness", "worldNormal", "position"}),
+            "Which maps (default ambientOcclusion and curvature). worldNormal and position feed a generator's "
+            "world_space_normals and position inputs (triplanar grunge).");
         return schema::object(
             {{"mesh", schema::string("The low-poly model to bake for, inside the project: GLB, FBX or OBJ with UVs "
                                      "(\"art/work/crate/mesh_low.glb\")")},
@@ -206,6 +221,26 @@ json inputSchemaFor(std::string_view tool) {
              {"maps", maps},
              {"size", schema::integer("Width and height in pixels, a power of two (default 1024)", kMinSize, kMaxSize)}},
             {"mesh", "asset"});
+    }
+    if (tool == "designer.blend_maps") {
+        const auto mapSet = [](const char* what) {
+            json set = schema::object({}, {}, true);
+            set["description"] = std::string(what) +
+                                 ": map name to PNG inside the project, as designer.render's result lists them (baseColor, "
+                                 "orm, normal, height, emissive, opacity)";
+            return set;
+        };
+        return schema::object(
+            {{"name", nameSchema("What to call the result: the start of every file name.")},
+             {"asset", nameSchema("Optional: the model the maps are for, so they go to art/work/<asset>/maps/ instead of "
+                                  "art/materials/<name>/.")},
+             {"under", mapSet("The map set where the mask is black")},
+             {"over", mapSet("The map set where the mask is white (the wear, the dirt)")},
+             {"mask", schema::string("A greyscale PNG inside the project, the size of the maps: a generator's output "
+                                     "(\"art/work/crate/maps/crate_wear_output.png\")")},
+             {"strength", schema::number("How much of the over set shows where the mask is white, 0..1 (default 1)", 0.0, 1.0)},
+             {"invert", schema::boolean("Swap black and white in the mask (default false)")}},
+            {"name", "under", "over", "mask"});
     }
     return schema::object({});
 }
@@ -657,10 +692,20 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "art/materials/<graph>/, which designer.info and designer.render then take.",
          false, true},
         {"designer.bake_mesh_maps", "Bake maps from a model",
-         "Bake ambient occlusion, curvature or thickness from a model in the project (GLB, FBX or OBJ with UVs), on the "
+         "Bake ambient occlusion, curvature, thickness, world-space normals or position from a model in the project (GLB, "
+         "FBX or OBJ with UVs), on the "
          "CPU, into art/work/<asset>/maps/<asset>_<map>.png. Feed them to a generator's image inputs with "
          "designer.render (edge wear, dirt in cavities) or use them directly in Blender.",
          false, true},
+        {"designer.blend_maps", "Mix two texture map sets by a mask",
+         "Mix two map sets by a greyscale mask: the under set where the mask is black, the over set where it is white "
+         "(the normal map renormalised), into <name>_<map>.png in art/work/<asset>/maps/ or art/materials/<name>/. For "
+         "wear that follows one model: bake ambientOcclusion and curvature with designer.bake_mesh_maps, render a "
+         "generator such as painter:generators/mg_metal_edge_wear or mg_dirt with them as image inputs and maps "
+         "[\"output\"], render the clean and the worn material at the same size, then blend them with the generator's "
+         "output as the mask. Every map must be the mask's size. Runs in AV Gen on the CPU; Studio keeps the settings "
+         "as art/src/designer/<name>.recipe.json.",
+         false, false},
     };
     return specs;
 }
@@ -684,7 +729,9 @@ std::vector<Tool> designerToolDefinitions() {
         t.definition.title = s.title;
         t.definition.description = s.description;
         t.definition.inputSchema = inputSchemaFor(s.name);
-        t.definition.annotations = !s.readOnly ? writeAnnotations() : s.launchesApp ? infoAnnotations() : listAnnotations();
+        t.definition.annotations = !s.readOnly ? (s.launchesApp ? writeAnnotations() : blendAnnotations())
+                                   : s.launchesApp ? infoAnnotations()
+                                                   : listAnnotations();
         t.execute = [name = s.name](const json&, ToolContext&) {
             return ToolResult::failure(ToolErrorCode::Unavailable,
                                        fmt::format("'{}' runs only on AV Gen Studio's art lane, for its art agent", name));
@@ -1009,6 +1056,9 @@ api::CallResult DesignerLane::call(const std::string& tool, const json& argument
         }
         if (tool == "designer.cook") {
             return cook(arguments, project, cancelled);
+        }
+        if (tool == "designer.blend_maps") {
+            return blend(arguments, project);
         }
         return bake(arguments, project, cancelled);
     } catch (const json::exception& e) {
@@ -1652,7 +1702,11 @@ api::CallResult DesignerLane::bake(const json& arguments, const fs::path& projec
     }
     static const std::map<std::string, std::string> kBakers{{"ambientOcclusion", "AmbientOcclusion.Raytraced"},
                                                              {"curvature", "Curvature.Raytraced"},
-                                                             {"thickness", "Thickness.Raytraced"}};
+                                                             {"thickness", "Thickness.Raytraced"},
+                                                             {"worldNormal", "Normal.TangentToWorld"},
+                                                             {"position", "Position.Rasterised"}};
+    // These two read the low model alone: they take no high-poly scene and refuse the option for one.
+    static const std::set<std::string> kLowOnly{"worldNormal", "position"};
     std::vector<std::string> maps{"ambientOcclusion", "curvature"};
     if (arguments.contains("maps")) {
         maps.clear();
@@ -1660,7 +1714,7 @@ api::CallResult DesignerLane::bake(const json& arguments, const fs::path& projec
             const std::string map = m.get<std::string>();
             if (!kBakers.contains(map)) {
                 return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a map the baker makes", map),
-                               "ambientOcclusion, curvature or thickness");
+                               "ambientOcclusion, curvature, thickness, worldNormal or position");
             }
             maps.push_back(map);
         }
@@ -1669,15 +1723,16 @@ api::CallResult DesignerLane::bake(const json& arguments, const fs::path& projec
     std::error_code ec;
     fs::create_directories(project / outRel, ec);
     const ArtFolderState before = scanArtFolder(project);
-    const int l = log2Size(size);
     json written = json::object();
     std::string problems;
     for (const std::string& map : maps) {
         const std::string fileStem = fmt::format("{}_{}", asset, map == "ambientOcclusion" ? "ao" : map);
         std::vector<std::string> args{kBakers.at(map), "--cpu", "--inputs", mesh->string(), "--output_path",
                                       resolvedPath(project / outRel).string(), "--output_name", fileStem,
-                                      "--output_format", "png", "--output_size", fmt::format("{},{}", l, l)};
-        if (high) {
+                                      "--output_format", "png", "--output_size", fmt::format("{},{}", size, size)};
+        if (kLowOnly.contains(map)) {
+            // nothing more: no high-poly scene
+        } else if (high) {
             args.insert(args.end(), {"--high_scene_paths", high->string()});
         } else {
             args.insert(args.end(), {"--use_lowdef_as_highdef", "true"});
@@ -1714,6 +1769,162 @@ api::CallResult DesignerLane::bake(const json& arguments, const fs::path& projec
         r.result["warnings"] = trim(problems);
     }
     r.summary = fmt::format("baked {} map{} for {}", written.size(), written.size() == 1 ? "" : "s", asset);
+    return r;
+}
+
+api::CallResult DesignerLane::blend(const json& arguments, const fs::path& project) const {
+    const std::string name = arguments.value("name", std::string{});
+    if (!std::regex_match(name, kNamePattern)) {
+        return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a usable name", name),
+                       "lower case letters, digits, '_' and '-', starting with a letter or digit");
+    }
+    const std::string asset = arguments.value("asset", std::string{});
+    if (!asset.empty() && !std::regex_match(asset, kNamePattern)) {
+        return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a usable asset name", asset));
+    }
+    for (const char* k : {"under", "over", "mask"}) {
+        if (!arguments.contains(k)) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is needed", k));
+        }
+    }
+    if (!arguments.at("under").is_object() || !arguments.at("over").is_object()) {
+        return refused(ToolErrorCode::InvalidArguments, "under and over are map sets: map name to PNG");
+    }
+    const double strength = arguments.value("strength", 1.0);
+    if (!(strength >= 0.0 && strength <= 1.0)) {
+        return refused(ToolErrorCode::OutOfRange, "strength is from 0 to 1");
+    }
+    const bool invert = arguments.value("invert", false);
+
+    // Every image is a PNG inside the project, and every one the mask's size.
+    const fs::path root = resolvedPath(project);
+    const auto image = [&](const std::string& field, const std::string& given) -> Result<scene::TextureData> {
+        const fs::path g{given};
+        const fs::path full = resolvedPath(g.is_absolute() ? g : root / g);
+        std::error_code ec;
+        if (!inside(full, root) || !fs::is_regular_file(full, ec) || lower(full.extension().string()) != ".png") {
+            return fail("{}: there is no PNG '{}' in the project", field, given);
+        }
+        auto t = loadMap(full);
+        if (!t) {
+            return fail("{}: '{}' cannot be read: {}", field, given, t.error().message);
+        }
+        if (t->format == scene::TextureFormat::Rgba32Float) {
+            return fail("{}: '{}' is not an 8-bit or 16-bit PNG", field, given);
+        }
+        return t;
+    };
+    static const std::vector<std::string> kMaps{"baseColor", "orm", "normal", "height", "emissive", "opacity"};
+    const auto known = [](const std::string& m) { return std::find(kMaps.begin(), kMaps.end(), m) != kMaps.end(); };
+    auto mask = image("mask", arguments.at("mask").get<std::string>());
+    if (!mask) {
+        return refused(ToolErrorCode::NotFound, mask.error().message);
+    }
+    std::map<std::string, scene::TextureData> under;
+    std::map<std::string, scene::TextureData> over;
+    for (auto* set : {&under, &over}) {
+        const char* field = set == &under ? "under" : "over";
+        for (const auto& [m, v] : arguments.at(field).items()) {
+            if (!known(m)) {
+                return refused(ToolErrorCode::InvalidArguments, fmt::format("{}: '{}' is not a map name", field, m),
+                               "baseColor, orm, normal, height, emissive or opacity");
+            }
+            auto t = image(fmt::format("{}/{}", field, m), v.get<std::string>());
+            if (!t) {
+                return refused(ToolErrorCode::NotFound, t.error().message);
+            }
+            if (t->width != mask->width || t->height != mask->height) {
+                return refused(ToolErrorCode::InvalidArguments,
+                               fmt::format("{}/{} is {}x{} and the mask is {}x{}", field, m, t->width, t->height,
+                                           mask->width, mask->height),
+                               "render both map sets at the mask's size, then blend");
+            }
+            (*set)[m] = std::move(*t);
+        }
+    }
+    if (under.empty()) {
+        return refused(ToolErrorCode::InvalidArguments, "the under set names no map");
+    }
+
+    const fs::path outRel = asset.empty() ? fs::path("art") / "materials" / name : fs::path("art") / "work" / asset / "maps";
+    const fs::path outDir = project / outRel;
+    std::error_code ec;
+    fs::create_directories(outDir, ec);
+    const ArtFolderState before = scanArtFolder(project);
+    const std::size_t pixels = static_cast<std::size_t>(mask->width) * mask->height;
+    json maps = json::object();
+    std::vector<std::string> notes;
+    for (const std::string& m : kMaps) {
+        const auto u = under.find(m);
+        if (u == under.end()) {
+            if (over.contains(m)) {
+                notes.push_back(fmt::format("over/{} has no under map to blend with and was left out", m));
+            }
+            continue;
+        }
+        scene::TextureData out = u->second;
+        if (const auto o = over.find(m); o != over.end()) {
+            const std::vector<std::uint8_t>& a = u->second.data;
+            const std::vector<std::uint8_t>& b = o->second.data;
+            for (std::size_t i = 0; i < pixels; ++i) {
+                double w = mask->data[i * 4] / 255.0;
+                w = (invert ? 1.0 - w : w) * strength;
+                if (m == "normal") {
+                    double n[3];
+                    for (int c = 0; c < 3; ++c) {
+                        const double na = a[i * 4 + c] / 127.5 - 1.0;
+                        const double nb = b[i * 4 + c] / 127.5 - 1.0;
+                        n[c] = na + (nb - na) * w;
+                    }
+                    const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    for (int c = 0; c < 3; ++c) {
+                        const double v = len > 1e-6 ? n[c] / len : (c == 2 ? 1.0 : 0.0);
+                        out.data[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(std::lround((v + 1.0) * 127.5), 0L, 255L));
+                    }
+                } else {
+                    for (int c = 0; c < 4; ++c) {
+                        const double v = a[i * 4 + c] + (b[i * 4 + c] - a[i * 4 + c]) * w;
+                        out.data[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+                    }
+                }
+            }
+        }
+        const std::string file = fmt::format("{}_{}.png", name, m);
+        if (auto w = savePng(outDir / file, out); !w) {
+            return refused(ToolErrorCode::Internal, "cannot write the maps: " + w.error().message);
+        }
+        maps[m] = (outRel / file).generic_string();
+    }
+
+    // The recipe is the source, as for a render: the call's arguments as given.
+    const fs::path recipeRel = fs::path("art") / "src" / "designer" / (name + ".recipe.json");
+    {
+        json replay = json::object();
+        for (const char* k : {"name", "asset", "under", "over", "mask", "strength", "invert"}) {
+            if (arguments.contains(k)) {
+                replay[k] = arguments.at(k);
+            }
+        }
+        fs::create_directories((project / recipeRel).parent_path(), ec);
+        std::ofstream out(project / recipeRel, std::ios::trunc);
+        out << json{{"tool", "designer.blend_maps"}, {"arguments", replay}, {"maps", maps}}.dump(2) << "\n";
+        if (!out) {
+            return refused(ToolErrorCode::Internal, "cannot write the recipe " + recipeRel.generic_string());
+        }
+    }
+    std::vector<std::string> removed;
+    const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
+    api::CallResult r;
+    r.result = json{{"maps", maps}, {"folder", outRel.generic_string()}, {"size", mask->width},
+                    {"produced", producedJson(produced)}, {"source", recipeRel.generic_string()}};
+    if (!notes.empty()) {
+        r.result["notes"] = notes;
+    }
+    std::string list;
+    for (const auto& [k, v] : maps.items()) {
+        list += (list.empty() ? "" : ", ") + k;
+    }
+    r.summary = fmt::format("blended {} in {}: {}", name, outRel.generic_string(), list);
     return r;
 }
 

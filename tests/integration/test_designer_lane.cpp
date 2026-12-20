@@ -9,6 +9,7 @@
 //     made, 8-bit asked for, maps written under the shared names, the normal map turned to OpenGL (measured), ORM packed,
 //     handoff.json and the produced files; a cut-off run leaves nothing behind;
 //   - designer.list_materials, designer.cook and designer.bake_mesh_maps;
+//   - designer.blend_maps: two map sets mixed by a mask (route 3's wear), checked pixel by pixel; what it refuses;
 //   - on the art lane: the tools are the art agent's alone, offered only while Designer can run, named in its role text
 //     with their skill; end to end with the fake `claude` (a tileable material rendered to art/materials and listed on
 //     the delegation), and a show that starts mid-render cuts it off with nothing left behind;
@@ -32,9 +33,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -762,8 +765,32 @@ TEST_CASE("designer.bake_mesh_maps bakes on the CPU into the asset's maps folder
     const json call = lastCall(lane);
     CHECK(call.at("args")[0] == "Curvature.Raytraced");
     CHECK(hasArgs(call, {"--cpu"}));
-    CHECK(hasArgs(call, {"--output_size", "6,6"}));
+    // The baker's size is in pixels (the renderer's is a power of two): a 64 px bake is 64 px wide.
+    CHECK(hasArgs(call, {"--output_size", "64,64"}));
     CHECK(hasArgs(call, {"--use_lowdef_as_highdef", "true"}));
+    {
+        auto ao = assets::loadImage(project / "art/work/crate/maps/crate_ao.png", false);
+        REQUIRE(ao);
+        CHECK(ao->width == 64);
+        CHECK(ao->height == 64);
+    }
+
+    // World-space normals and positions, the other inputs Painter's generators take (triplanar grunge). Those two
+    // bakers read the low model alone and refuse the high-poly option.
+    const api::CallResult extra = lane.call(
+        "designer.bake_mesh_maps",
+        json{{"mesh", "art/work/crate/mesh_low.glb"}, {"asset", "crate"}, {"size", 32},
+             {"maps", json::array({"worldNormal", "position"})}},
+        project, kNever);
+    INFO(extra.toWire().dump());
+    REQUIRE(extra.success);
+    CHECK(extra.result.at("maps").at("worldNormal") == "art/work/crate/maps/crate_worldNormal.png");
+    CHECK(extra.result.at("maps").at("position") == "art/work/crate/maps/crate_position.png");
+    CHECK(fs::is_regular_file(project / "art/work/crate/maps/crate_worldNormal.png"));
+    CHECK(fs::is_regular_file(project / "art/work/crate/maps/crate_position.png"));
+    const json last = lastCall(lane);
+    CHECK(last.at("args")[0] == "Position.Rasterised");
+    CHECK_FALSE(hasArgs(last, {"--use_lowdef_as_highdef", "true"}));
 
     const api::CallResult flat = lane.call("designer.bake_mesh_maps",
                                            json{{"mesh", "art/work/flat/mesh_low.glb"}, {"asset", "flat"}, {"size", 64}},
@@ -774,6 +801,133 @@ TEST_CASE("designer.bake_mesh_maps bakes on the CPU into the asset's maps folder
                           json{{"mesh", "art/work/crate/mesh_low.glb"}, {"asset", "crate"}, {"maps", json::array({"normal"})}},
                           project, kNever)
                     .success);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+namespace {
+// A flat 8-bit RGBA image of one colour, for blend inputs.
+void writeSolid(const fs::path& p, int w, int h, std::array<std::uint8_t, 4> c) {
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4);
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        std::copy(c.begin(), c.end(), px.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    REQUIRE(assets::writePng(p, w, h, px));
+}
+std::array<int, 4> pixelAt(const fs::path& p, int x, int y) {
+    auto img = assets::loadImage(p, false);
+    REQUIRE(img);
+    const std::size_t i = (static_cast<std::size_t>(y) * img->width + x) * 4;
+    return {img->data[i], img->data[i + 1], img->data[i + 2], img->data[i + 3]};
+}
+} // namespace
+
+TEST_CASE("designer.blend_maps: two map sets mixed by a mask, the normal renormalised, with the recipe; what it refuses",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("blend");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    const fs::path steel = project / "art" / "materials" / "steel";
+    const fs::path rust = project / "art" / "materials" / "rust";
+    const fs::path maps = project / "art" / "work" / "crate" / "maps";
+    fs::create_directories(steel);
+    fs::create_directories(rust);
+    fs::create_directories(maps);
+    writeSolid(steel / "steel_baseColor.png", 16, 16, {200, 10, 10, 255});
+    writeSolid(steel / "steel_orm.png", 16, 16, {255, 60, 250, 255});
+    writeSolid(steel / "steel_normal.png", 16, 16, {128, 128, 255, 255});
+    writeSolid(steel / "steel_height.png", 16, 16, {90, 90, 90, 255});
+    writeSolid(rust / "rust_baseColor.png", 16, 16, {10, 10, 200, 255});
+    writeSolid(rust / "rust_orm.png", 16, 16, {255, 240, 0, 255});
+    writeSolid(rust / "rust_normal.png", 16, 16, {255, 128, 128, 255}); // leaning hard to +x
+    {
+        // The generator's mask: black on the left half, white on the right.
+        std::vector<std::uint8_t> px(16 * 16 * 4, 255);
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                const std::size_t i = (static_cast<std::size_t>(y) * 16 + x) * 4;
+                px[i] = px[i + 1] = px[i + 2] = 0;
+            }
+        }
+        REQUIRE(assets::writePng(maps / "crate_wear_output.png", 16, 16, px));
+    }
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    const json under{{"baseColor", "art/materials/steel/steel_baseColor.png"},
+                     {"orm", "art/materials/steel/steel_orm.png"},
+                     {"normal", "art/materials/steel/steel_normal.png"},
+                     {"height", "art/materials/steel/steel_height.png"}};
+    const json over{{"baseColor", "art/materials/rust/rust_baseColor.png"},
+                    {"orm", "art/materials/rust/rust_orm.png"},
+                    {"normal", "art/materials/rust/rust_normal.png"}};
+    const json args{{"name", "crate_worn"}, {"asset", "crate"}, {"under", under}, {"over", over},
+                    {"mask", "art/work/crate/maps/crate_wear_output.png"}};
+    const api::CallResult r = lane.call("designer.blend_maps", args, project, kNever);
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    for (const char* m : {"baseColor", "orm", "normal", "height"}) {
+        INFO(m);
+        CHECK(r.result.at("maps").at(m) == fmt::format("art/work/crate/maps/crate_worn_{}.png", m));
+    }
+    const fs::path out = maps;
+    // Left: the under set; right: the over set.
+    CHECK(pixelAt(out / "crate_worn_baseColor.png", 2, 5) == std::array<int, 4>{200, 10, 10, 255});
+    CHECK(pixelAt(out / "crate_worn_baseColor.png", 12, 5) == std::array<int, 4>{10, 10, 200, 255});
+    CHECK(pixelAt(out / "crate_worn_orm.png", 12, 5) == std::array<int, 4>{255, 240, 0, 255});
+    // The height only the under set has is kept as it is.
+    CHECK(pixelAt(out / "crate_worn_height.png", 12, 5) == std::array<int, 4>{90, 90, 90, 255});
+    // The over set's normal, unit length after the mix.
+    const auto n = pixelAt(out / "crate_worn_normal.png", 12, 5);
+    CHECK(n[0] > 250);
+    CHECK(std::abs(n[2] - 128) <= 2);
+    // The recipe is the source, as for a render.
+    CHECK(r.result.at("source") == "art/src/designer/crate_worn.recipe.json");
+    const json recipe = json::parse(readFile(project / "art/src/designer/crate_worn.recipe.json"));
+    CHECK(recipe.at("tool") == "designer.blend_maps");
+    CHECK(recipe.at("arguments") == args);
+
+    SECTION("half strength: halfway on the right, the normal still unit length") {
+        json half = args;
+        half["strength"] = 0.5;
+        half["name"] = "crate_half";
+        const api::CallResult h = lane.call("designer.blend_maps", half, project, kNever);
+        INFO(h.toWire().dump());
+        REQUIRE(h.success);
+        const auto c = pixelAt(out / "crate_half_baseColor.png", 12, 5);
+        CHECK(std::abs(c[0] - 105) <= 1);
+        CHECK(std::abs(c[2] - 105) <= 1);
+        const auto hn = pixelAt(out / "crate_half_normal.png", 12, 5);
+        const double x = hn[0] / 127.5 - 1.0;
+        const double y = hn[1] / 127.5 - 1.0;
+        const double z = hn[2] / 127.5 - 1.0;
+        CHECK(std::abs(std::sqrt(x * x + y * y + z * z) - 1.0) < 0.03);
+    }
+    SECTION("inverted: the over set on the left") {
+        json inv = args;
+        inv["invert"] = true;
+        inv["name"] = "crate_inv";
+        REQUIRE(lane.call("designer.blend_maps", inv, project, kNever).success);
+        CHECK(pixelAt(out / "crate_inv_baseColor.png", 2, 5) == std::array<int, 4>{10, 10, 200, 255});
+    }
+    SECTION("refused: a size that does not match the mask, a path outside the project, an unknown map") {
+        writeSolid(rust / "rust_big.png", 32, 32, {1, 2, 3, 255});
+        json big = args;
+        big["over"]["baseColor"] = "art/materials/rust/rust_big.png";
+        const api::CallResult b = lane.call("designer.blend_maps", big, project, kNever);
+        REQUIRE_FALSE(b.success);
+        CHECK(b.error->message.find("32") != std::string::npos);
+        json outside = args;
+        outside["mask"] = "../secret.png";
+        CHECK_FALSE(lane.call("designer.blend_maps", outside, project, kNever).success);
+        json unknown = args;
+        unknown["over"]["sheen"] = "art/materials/rust/rust_baseColor.png";
+        CHECK_FALSE(lane.call("designer.blend_maps", unknown, project, kNever).success);
+        CHECK_FALSE(fs::exists(out / "crate_worn_sheen.png"));
+    }
     lane.stop();
     fs::remove_all(root);
 }
@@ -1162,6 +1316,81 @@ TEST_CASE("Real Substance 3D Designer: a material Painter installs, rendered on 
     REQUIRE(height);
     CHECK(normal->width == 256);
     CHECK(ai::measureNormalConvention(*normal, *height) == ai::NormalConvention::OpenGL);
+
+    SECTION("route 3: bake a model, drive Painter's edge-wear generator with the bakes, blend clean and rusty metal") {
+        // A UV sphere with UVs, written here: no model of anyone's.
+        fs::create_directories(project / "art" / "work" / "ball");
+        {
+            std::ofstream obj(project / "art" / "work" / "ball" / "ball.obj", std::ios::trunc);
+            const int nu = 32;
+            const int nv = 16;
+            for (int j = 0; j <= nv; ++j) {
+                for (int i = 0; i <= nu; ++i) {
+                    const double th = 3.14159265358979 * j / nv;
+                    const double ph = 2 * 3.14159265358979 * i / nu;
+                    obj << "v " << std::sin(th) * std::cos(ph) << " " << std::cos(th) << " " << std::sin(th) * std::sin(ph) << "\n";
+                    obj << "vt " << static_cast<double>(i) / nu << " " << 1.0 - static_cast<double>(j) / nv << "\n";
+                }
+            }
+            for (int j = 0; j < nv; ++j) {
+                for (int i = 0; i < nu; ++i) {
+                    const int a = j * (nu + 1) + i + 1;
+                    const int b = a + nu + 1;
+                    obj << "f " << a << "/" << a << " " << b << "/" << b << " " << b + 1 << "/" << b + 1 << "\n";
+                    obj << "f " << a << "/" << a << " " << b + 1 << "/" << b + 1 << " " << a + 1 << "/" << a + 1 << "\n";
+                }
+            }
+        }
+        const api::CallResult baked = lane.call(
+            "designer.bake_mesh_maps",
+            json{{"mesh", "art/work/ball/ball.obj"}, {"asset", "ball"}, {"size", 256},
+                 {"maps", json::array({"ambientOcclusion", "curvature", "worldNormal", "position"})}},
+            project, kNever);
+        INFO(baked.toWire().dump());
+        REQUIRE(baked.success);
+        auto ao = assets::loadImage(project / "art/work/ball/maps/ball_ao.png", false);
+        REQUIRE(ao);
+        CHECK(ao->width == 256); // the baker's size is in pixels
+
+        const api::CallResult wear = lane.call(
+            "designer.render",
+            json{{"material", "painter:generators/mg_metal_edge_wear"}, {"name", "ball_wear"}, {"asset", "ball"},
+                 {"size", 256}, {"maps", json::array({"output"})},
+                 {"inputs", {{"ambient_occlusion", "art/work/ball/maps/ball_ao.png"},
+                             {"curvature", "art/work/ball/maps/ball_curvature.png"},
+                             {"world_space_normals", "art/work/ball/maps/ball_worldNormal.png"},
+                             {"position", "art/work/ball/maps/ball_position.png"}}}},
+            project, kNever);
+        INFO(wear.toWire().dump());
+        REQUIRE(wear.success);
+        const std::string mask = wear.result.at("maps").at("output").get<std::string>();
+        json sets = json::object();
+        for (const char* m : {"metal_polished", "metal_rust"}) {
+            const api::CallResult one = lane.call(
+                "designer.render",
+                json{{"material", fmt::format("painter:materials/Metal/{}", m)}, {"name", m}, {"size", 256}}, project,
+                kNever);
+            INFO(one.toWire().dump());
+            REQUIRE(one.success);
+            sets[m] = one.result.at("maps");
+        }
+        const api::CallResult blended = lane.call(
+            "designer.blend_maps",
+            json{{"name", "ball_worn"}, {"asset", "ball"}, {"under", sets["metal_polished"]}, {"over", sets["metal_rust"]},
+                 {"mask", mask}},
+            project, kNever);
+        INFO(blended.toWire().dump());
+        REQUIRE(blended.success);
+        // Somewhere the wear shows and somewhere it does not: the result is neither material alone.
+        auto clean = assets::loadImage(project / sets["metal_polished"].at("baseColor").get<std::string>(), false);
+        auto rust = assets::loadImage(project / sets["metal_rust"].at("baseColor").get<std::string>(), false);
+        auto worn = assets::loadImage(project / blended.result.at("maps").at("baseColor").get<std::string>(), false);
+        REQUIRE(clean);
+        REQUIRE(rust);
+        REQUIRE(worn);
+        CHECK(worn->data != clean->data);
+        CHECK(worn->data != rust->data);
+    }
     lane.stop();
     fs::remove_all(root); // nothing rendered from Adobe's material is kept
 }

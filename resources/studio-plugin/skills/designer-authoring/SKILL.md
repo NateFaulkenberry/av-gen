@@ -1,6 +1,6 @@
 ---
 name: designer-authoring
-description: How to make texture maps with Substance 3D Designer's tools: find a material, read its settings, render tileable PBR maps into art/materials, bake mesh maps, and put the maps on a model. Read before any designer.* call.
+description: How to make texture maps with Substance 3D Designer's tools: find a material, read its settings, render tileable PBR maps into art/materials, bake mesh maps, wear that follows a model (bake, generator, blend_maps), and get the maps onto a model. Read before any designer.* call.
 ---
 
 # Substance materials with the designer tools
@@ -53,24 +53,43 @@ Substance materials write DirectX normal maps; Studio turns them to OpenGL and s
 
 ## Putting the maps on a model
 
-AV Gen reads textures from the model's own glTF materials, so the maps go on the model **in Blender**, then the GLB is
-exported and imported as usual (see the art-handoff skill):
+**A model already in the scene** (imported earlier, or the person's): do not rebuild it in Blender. You cannot change
+the scene yourself; the orchestrator (or the engine agent) puts the maps on with `material.set_textures`. Hand them
+over in your final report: the model node and the material name each set is for, the files by slot (`baseColor`,
+`orm`, `normal`, `emissive`; 8-bit PNGs, as Studio writes them), `normalConvention: opengl`, and for a tiling material
+the tiles per UV unit (`uvScale`, e.g. 4 for a 2 m tile on an 8 m floor).
+
+**A new model you are making:** the maps go on it **in Blender**, then the GLB is exported and imported as usual (see
+the art-handoff skill):
 
 - In `blender.run`, load the PNGs from the project's `art/` folder, build a Principled BSDF with base colour (sRGB), a
   Separate Color on the ORM map (G to Roughness, B to Metallic; the glTF exporter writes occlusion from a glTF Material
   Output's Occlusion socket, or skip it), and the normal map through a Normal Map node (non-colour).
 - For a tiling surface, scale the UVs (or a Mapping node) so a tile is a sensible size in metres, e.g. one tile per
   2 m of floor.
-- Export the GLB to `art/out/` and `asset.import` it. A PNG imported on its own is a texture asset, but no tool puts a
-  texture on an existing material's slot: put it on the model in Blender.
+- Export the GLB to `art/out/` and `asset.import` it.
 
 ## Baking for a model
 
-`designer.bake_mesh_maps` bakes ambient occlusion, curvature or thickness from a model in the project (GLB, FBX or OBJ
-with UVs) into `art/work/<asset>/maps/<asset>_ao.png` and so on. Feed them to a generator's image inputs with
-`designer.render`'s `inputs` (`mg_dirt`, edge wear and the like read `curvature` and `ambient_occlusion`), so dirt
-gathers in the cavities and wear shows on the edges of that model. Pass `high` to bake from a detailed version onto a
-simple one.
+`designer.bake_mesh_maps` bakes from a model in the project (GLB, FBX or OBJ with UVs) into
+`art/work/<asset>/maps/<asset>_<map>.png`: `ambientOcclusion` (written `_ao`), `curvature`, `thickness`, and
+`worldNormal` and `position`, which generators use for triplanar grunge. `size` is the maps' width in pixels. Pass
+`high` to bake AO, curvature or thickness from a detailed version onto a simple one.
+
+## Wear that follows the model (when Painter is not offered)
+
+1. `designer.bake_mesh_maps` with `maps: ["ambientOcclusion", "curvature", "worldNormal", "position"]` and a `size`.
+2. `designer.render` a generator with the bakes as `inputs` and `maps: ["output"]`, at the same `size` and with the
+   model's `asset`: `painter:generators/mg_metal_edge_wear` (edges), `mg_dirt` (cavities), `mg_dripping_rust`.
+   Its inputs are named `ambient_occlusion`, `curvature`, `world_space_normals`, `position`; `designer.info` lists its
+   settings (`Wear_Level`, `dirt_level`, ...). The result's `maps.output` is the mask.
+3. `designer.render` the clean material and the worn one at the same `size` (for example `metal_polished` and
+   `metal_rust`).
+4. `designer.blend_maps` with `under` the clean set's `maps`, `over` the worn set's, `mask` the generator's output,
+   and `asset`: the clean surface where the mask is black, the worn one where it is white. `strength` (0..1) and
+   `invert` adjust it. Every map must be the mask's size. It writes `<name>_<map>.png` and the recipe
+   `art/src/designer/<name>.recipe.json`.
+5. Put the result on the model as above.
 
 ## Your own graph
 
