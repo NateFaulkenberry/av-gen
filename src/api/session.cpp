@@ -1,5 +1,6 @@
 #include "api/session.hpp"
 #include "api/asset_root.hpp"
+#include "api/camera_route_tools.hpp"
 
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
@@ -251,6 +252,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerNavTools(registry);
     registerCrowdTools(registry);
     registerTimelineTools(registry);
+    registerCameraRouteTools(registry);
     registerDocumentTools(registry);
     registerMaterialTools(registry);
 }

@@ -41,8 +41,37 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   makes it, and re-makes it after a settings change (`director.stale` in `camera.get`; a patch of `/autoDirector` never re-cuts
   by itself); `camera.direct_disable` hands the camera back and keeps the cut, `camera.direct_resume` puts it back unchanged,
   and `camera.direct_discard` deletes it for good, so the person is asked first. None of them is allowed during a show. Shots and markers: `sequence.add_shot`,
-  `sequence.add_marker`. Keyframes: `sequencer.add_keyframe`.
+  `sequence.add_marker`. Keyframes: `sequencer.add_keyframe`. A long move through a scene is built with `camera.set_path`
+  and checked with `camera.check_route` (see "Flying a long camera route").
 - **Anything the tools do not cover** can be a `document.patch` on the scene or project document. See below.
+
+## Flying a long camera route
+
+For a move of a minute or more through a crowded scene (a forest, a village), do not key the camera point by point. Build it
+as a path, check it against the scene, then mend what it touches.
+
+1. **Walk the scene first.** `scene.get_summary` gives the nodes and their bounds; note where the trees, buildings and
+   open ground are, and the height of the ground along the way (the terrain's height, then the eye a person's height
+   above it, about 1.7 m, or higher for a rise).
+2. **Build the route.** `camera.set_path` takes the points in order, each `position` in metres. Give a `time` only where
+   the move must land on something (the music, a cut); everything else is spread by the `speed`. Use a `hold` for a pause
+   at a spot (a campfire at the end), and `ease` for a soft start and stop. The camera looks where it travels, a few
+   metres ahead, so the view turns with the path; give a point a `lookAt` only when the camera should turn away from the
+   road there (looking back at a ship it has just passed). Put points where the path turns, not along straight runs, and
+   keep the points of a bend a few metres apart so the curve does not swing wide of the gap you meant.
+3. **Check it.** `camera.check_route` flies the keys and lists where the eye comes within `radius` (default 0.3 m) of a
+   model, a scatter instance or the ground: the time, what it is, how close it got, and where. A route with no problems
+   still reports `minClearance`, the least room it had: if that is under a metre, widen it before a render shows it.
+   Trees are tested as boxes, so a wide crown counts as much as the trunk; name foliage-only layers in `ignore` if the
+   camera is meant to pass through leaves, and check again with a larger `radius` for the margin you want.
+4. **Mend, then check again.** For each problem at a time, find the path point either side of it (the `stops` that
+   `camera.set_path` returned give each point's time), move that point away from `what` by more than the shortfall, or
+   raise it over the obstacle, and call `camera.set_path` again with the whole list: it replaces the earlier keys. For a
+   ground problem, raise the points there. Repeat until `clear` is true, then look with `render.capture` at a few of the
+   times that were tight.
+
+A path that is `clear` has not been looked at: the check knows boxes and the ground, not what is in frame. Capture a frame
+or two before calling the move done.
 
 ## Keep the timeline organised
 

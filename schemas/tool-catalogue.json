@@ -14024,6 +14024,271 @@
     {
       "annotations": {
         "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "it walks every instance of the scene, which stalls the live frame",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and `to` and report where it comes within `radius` metres of a model, a scatter instance or the ground. Problems come as times: one per thing touched, in time order, with what it is, the closest the eye got (negative is inside) and where. `minClearance` is the least room the whole route had, so a route with no problems still says how tight it was. Models and scatter instances are tested as oriented boxes, so a tree's crown counts as much as its trunk: name foliage-only layers in `ignore` to fly through them. The same scene and route always give the same answer. Mend a problem by moving a camera.set_path point or raising `radius` and checking again.",
+      "domain": "camera",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "Start second (default 0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "ignore": {
+            "description": "Names whose boxes are not tested (foliage, mist cards)",
+            "items": {
+              "description": "A node or scatter layer name from scene.get_summary",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxProblems": {
+            "description": "The most problems to list (default 10)",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "radius": {
+            "description": "Clearance wanted around the eye, metres (default 0.3)",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "End second (default: the end of the camera's keys)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "camera_check_route",
+      "name": "camera.check_route",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "clear": {
+            "description": "True when nothing came within the radius",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "Seconds checked from"
+          },
+          "minClearance": {
+            "description": "{metres, time, kind, what, instance?, at}: the least room, or null when nothing was within 5 m of the whole route"
+          },
+          "notes": {
+            "description": "Things the check did not cover or assumed"
+          },
+          "problemCount": {
+            "description": "How many things the route touched"
+          },
+          "problems": {
+            "description": "[{time, until, kind: obstacle|ground, what, instance?, distance, at}] -- the first maxProblems, by time"
+          },
+          "tested": {
+            "description": "{boxes, layers, samples}"
+          },
+          "to": {
+            "description": "Seconds checked to"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "clear",
+          "problemCount",
+          "problems",
+          "tested"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Check the camera's route is clear"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes the camera the audience is watching",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Build the camera's move from control points and write it as ordinary keys on camera/position and camera/target, so every other tool and render sees a keyed camera. The path is a smooth curve through the points. Each point has a `position`; optionally a `time` (when the camera arrives), a `hold` (seconds standing still there) and a `lookAt`. Points without a time are reached at the cruise `speed` (metres per second), evenly along the path (`constantSpeed`, the default) or one control span per equal share of time (constantSpeed false). `ease` ramps the speed at the path's ends and at holds. The camera looks where it travels: the aim is `lookAheadMetres` further along the path (default 8), until a point's `lookAt` turns it to that spot. This replaces any keys the camera had on position and target, switches the camera to free mode, and is refused while a cinematic sequence owns the camera. Check the result with camera.check_route.",
+      "domain": "camera",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "constantSpeed": {
+            "description": "Even speed along the path (default true)",
+            "type": "boolean"
+          },
+          "ease": {
+            "description": "Speed ramps at the ends and at holds (default none)",
+            "enum": [
+              "none",
+              "in",
+              "out",
+              "inout"
+            ],
+            "type": "string"
+          },
+          "easeSeconds": {
+            "description": "Length of a ramp (default 2)",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "keyIntervalSeconds": {
+            "description": "Spacing of the keys written (default 0.2)",
+            "maximum": 10.0,
+            "minimum": 0.02,
+            "type": "number"
+          },
+          "lookAheadMetres": {
+            "description": "How far down the path the camera looks (default 8)",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "points": {
+            "description": "Control points, in order",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "hold": {
+                  "description": "Seconds standing still here",
+                  "maximum": 600.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "lookAt": {
+                  "description": "Look at this point while passing",
+                  "items": {
+                    "description": "metres",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "position": {
+                  "description": "Eye position",
+                  "items": {
+                    "description": "metres",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "time": {
+                  "description": "Seconds at which the camera arrives here",
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "position"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "minItems": 2,
+            "type": "array"
+          },
+          "speed": {
+            "description": "Cruise speed, metres per second (default 5)",
+            "maximum": 500.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "startTime": {
+            "description": "Seconds at which the first point is reached (default 0)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
+      "mcpName": "camera_set_path",
+      "name": "camera.set_path",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "endTime": {
+            "description": "Seconds the move ends"
+          },
+          "keys": {
+            "description": "Keys written on each of position and target"
+          },
+          "lengthMetres": {
+            "description": "Path length"
+          },
+          "modeChangedTo": {
+            "description": "free, when the camera was switched there"
+          },
+          "replacedKeys": {
+            "description": "Keys that were on position and target before"
+          },
+          "startTime": {
+            "description": "Seconds the move starts"
+          },
+          "stops": {
+            "description": "[{point, arrive, depart}] per control point, in seconds"
+          }
+        },
+        "required": [
+          "keys",
+          "startTime",
+          "endTime",
+          "lengthMetres",
+          "stops"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Author a camera path from points"
+    },
+    {
+      "annotations": {
+        "destructive": false,
         "deterministic": false,
         "executionClass": "read",
         "expensive": false,

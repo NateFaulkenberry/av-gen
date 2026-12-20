@@ -12,7 +12,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 
 - [asset](#asset) (8)
 - [audio](#audio) (5)
-- [camera](#camera) (9)
+- [camera](#camera) (11)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
@@ -324,6 +324,41 @@ Delete the director's cut: the Camera menu's Discard Director's Cut. The camera 
 Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"cut":{"description":"{steering, parked, hasCut, stale, mode, shots, summary}: the cut after the call"},"director":{"description":"camera.get's director block after the call"},"parkedTracks":{"description":"Camera tracks set aside (camera.direct_disable)","type":"integer"},"removed":{"description":"Items deleted (camera.direct_discard)","type":"integer"},"tracks":{"description":"Camera tracks installed or put back (camera.direct, camera.direct_resume)","type":"integer"}},"required":["cut","director"],"type":"object"}`
+
+### `camera.check_route`: Check the camera's route is clear
+
+MCP name `camera_check_route`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and `to` and report where it comes within `radius` metres of a model, a scatter instance or the ground. Problems come as times: one per thing touched, in time order, with what it is, the closest the eye got (negative is inside) and where. `minClearance` is the least room the whole route had, so a route with no problems still says how tight it was. Models and scatter instances are tested as oriented boxes, so a tree's crown counts as much as its trunk: name foliage-only layers in `ignore` to fly through them. The same scene and route always give the same answer. Mend a problem by moving a camera.set_path point or raising `radius` and checking again.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `from` | number |  | >= 0.0 | Start second (default 0) |
+| `ignore` | array of string |  |  | Names whose boxes are not tested (foliage, mist cards) |
+| `maxProblems` | integer |  | >= 1.0, <= 50.0 | The most problems to list (default 10) |
+| `radius` | number |  | >= 0.0, <= 50.0 | Clearance wanted around the eye, metres (default 0.3) |
+| `to` | number |  | >= 0.0 | End second (default: the end of the camera's keys) |
+
+Output schema: `{"additionalProperties":true,"properties":{"clear":{"description":"True when nothing came within the radius","type":"boolean"},"from":{"description":"Seconds checked from"},"minClearance":{"description":"{metres, time, kind, what, instance?, at}: the least room, or null when nothing was within 5 m of the whole route"},"notes":{"description":"Things the check did not cover or assumed"},"problemCount":{"description":"How many things the route touched"},"problems":{"description":"[{time, until, kind: obstacle|ground, what, instance?, distance, at}] -- the first maxProblems, by time"},"tested":{"description":"{boxes, layers, samples}"},"to":{"description":"Seconds checked to"}},"required":["from","to","clear","problemCount","problems","tested"],"type":"object"}`
+
+### `camera.set_path`: Author a camera path from points
+
+MCP name `camera_set_path`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Build the camera's move from control points and write it as ordinary keys on camera/position and camera/target, so every other tool and render sees a keyed camera. The path is a smooth curve through the points. Each point has a `position`; optionally a `time` (when the camera arrives), a `hold` (seconds standing still there) and a `lookAt`. Points without a time are reached at the cruise `speed` (metres per second), evenly along the path (`constantSpeed`, the default) or one control span per equal share of time (constantSpeed false). `ease` ramps the speed at the path's ends and at holds. The camera looks where it travels: the aim is `lookAheadMetres` further along the path (default 8), until a point's `lookAt` turns it to that spot. This replaces any keys the camera had on position and target, switches the camera to free mode, and is refused while a cinematic sequence owns the camera. Check the result with camera.check_route.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `constantSpeed` | boolean |  |  | Even speed along the path (default true) |
+| `ease` | string, one of `none`, `in`, `out`, `inout` |  |  | Speed ramps at the ends and at holds (default none) |
+| `easeSeconds` | number |  | >= 0.0, <= 60.0 | Length of a ramp (default 2) |
+| `keyIntervalSeconds` | number |  | >= 0.02, <= 10.0 | Spacing of the keys written (default 0.2) |
+| `lookAheadMetres` | number |  | >= 0.0, <= 500.0 | How far down the path the camera looks (default 8) |
+| `points` | array of object | yes |  | Control points, in order |
+| `speed` | number |  | >= 0.01, <= 500.0 | Cruise speed, metres per second (default 5) |
+| `startTime` | number |  | >= 0.0 | Seconds at which the first point is reached (default 0) |
+
+Output schema: `{"additionalProperties":true,"properties":{"endTime":{"description":"Seconds the move ends"},"keys":{"description":"Keys written on each of position and target"},"lengthMetres":{"description":"Path length"},"modeChangedTo":{"description":"free, when the camera was switched there"},"replacedKeys":{"description":"Keys that were on position and target before"},"startTime":{"description":"Seconds the move starts"},"stops":{"description":"[{point, arrive, depart}] per control point, in seconds"}},"required":["keys","startTime","endTime","lengthMetres","stops"],"type":"object"}`
 
 ## capability
 
