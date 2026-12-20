@@ -44,7 +44,8 @@ constexpr const char* kRunDescription =
     "art/src/blender/<asset>.blend (textures packed): name the asset with `asset`, else the GLB the run exported names "
     "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. For a model with an "
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
-    "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb). No network. The "
+    "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb); new clips with "
+    "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip. No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
@@ -941,6 +942,232 @@ def avgen_export_rigged(asset, variant=None, armature=None):
     return {"path": _avgen_rel(path), "clips": got["clips"], "joints": got["joints"], "skins": got["skins"],
             "added": sorted(set(got["clips"]) - source_clips)}
 )AVPY";
+constexpr const char* kRigClips = R"AVPY(# ---- AV Gen: authoring clips on an armature ----
+def avgen_new_clip(name, seconds=2.0, armature=None, fps=None):
+    """Start a new clip (an action) on the armature: every bone keyed at rest on the first frame, the scene's frame
+    range set to it. Key poses with avgen_key_rotation / avgen_key_location, then avgen_finish_clip."""
+    arm = _avgen_armature(armature)
+    scene = _avgen_bpy.context.scene
+    if fps:
+        scene.render.fps = int(fps)
+        scene.render.fps_base = 1.0
+    fps = scene.render.fps / scene.render.fps_base
+    if _avgen_bpy.data.actions.get(name) is not None:
+        raise ValueError("a clip named %r already exists: choose another name" % name)
+    action = _avgen_bpy.data.actions.new(name)
+    action.use_fake_user = True
+    end = 1 + max(1, int(round(seconds * fps)))
+    _avgen_set_action(arm, action)
+    for pb in arm.pose.bones:
+        pb.matrix_basis = _AvgenMatrix.Identity(4)
+        pb.rotation_mode = "QUATERNION"
+        pb.keyframe_insert("rotation_quaternion", frame=1, group=pb.name)
+        pb.keyframe_insert("location", frame=1, group=pb.name)
+    _avgen_set_action(arm, action)
+    action.use_frame_range = True
+    action.frame_start = 1
+    action.frame_end = end
+    scene.frame_start = 1
+    scene.frame_end = end
+    return action
+
+
+def _avgen_pb(arm, bone):
+    pb = arm.pose.bones.get(bone)
+    if pb is None:
+        raise ValueError("no bone %r in %s (avgen_bone_names lists them)" % (bone, arm.name))
+    return pb
+
+
+def avgen_key_rotation(bone, frame, degrees, armature=None):
+    """Key `bone` turned by `degrees` (x, y, z) about the SCENE's axes (Z up; a model imported from glTF faces -Y, so
+    a nod is about X, a head turn about Z, a tilt about Y), from its rest pose and relative to its parent."""
+    arm = _avgen_armature(armature)
+    pb = _avgen_pb(arm, bone)
+    x, y, z = (float(d) for d in degrees)
+    turn_world = _AvgenEuler((_avgen_math.radians(x), _avgen_math.radians(y), _avgen_math.radians(z)), "XYZ").to_quaternion()
+    arm_q = arm.matrix_world.to_quaternion()
+    rest_q = pb.bone.matrix_local.to_quaternion()
+    turn_arm = arm_q.inverted() @ turn_world @ arm_q
+    pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = rest_q.inverted() @ turn_arm @ rest_q
+    pb.keyframe_insert("rotation_quaternion", frame=frame, group=pb.name)
+
+
+def avgen_key_location(bone, frame, offset, armature=None):
+    """Key `bone` moved by `offset` (x, y, z metres along the scene's axes, Z up) from its rest position: a body bob,
+    the hips lowering to sit."""
+    arm = _avgen_armature(armature)
+    pb = _avgen_pb(arm, bone)
+    off_arm = arm.matrix_world.inverted().to_3x3() @ _AvgenVec(offset)
+    pb.location = pb.bone.matrix_local.to_3x3().inverted() @ off_arm
+    pb.keyframe_insert("location", frame=frame, group=pb.name)
+
+
+def avgen_finish_clip(action=None, loop=True, armature=None):
+    """Close a clip: for a loop the last frame repeats the first; the clip is kept as a muted NLA track on the
+    armature (so it is exported with every other clip) and the pose goes back to rest. Returns {clip, frames, seconds}."""
+    arm = _avgen_armature(armature)
+    ad = arm.animation_data
+    action = action if action is not None else (ad.action if ad else None)
+    if isinstance(action, str):
+        action = _avgen_bpy.data.actions[action]
+    if action is None:
+        raise ValueError("no clip to finish")
+    start, end = int(action.frame_start), int(action.frame_end)
+    if loop:
+        for fc in _avgen_fcurves(action):
+            if len(fc.keyframe_points):
+                first = min(fc.keyframe_points, key=lambda k: k.co[0])
+                fc.keyframe_points.insert(end, first.co[1])
+                fc.update()
+    _avgen_stash(arm, action)
+    ad = arm.animation_data
+    ad.action = None
+    for pb in arm.pose.bones:
+        pb.matrix_basis = _AvgenMatrix.Identity(4)
+    scene = _avgen_bpy.context.scene
+    fps = scene.render.fps / scene.render.fps_base
+    return {"clip": action.name, "frames": end - start + 1, "seconds": round((end - start) / fps, 3)}
+
+
+def avgen_clip_idle(name="Idle", bone="Spine", seconds=3.0, degrees=2.0, bob=0.01, root=None, armature=None):
+    """A breathing idle: `bone` (the chest or spine) rises and settles `degrees` about X, the root bone bobs `bob`
+    metres, looping. Returns avgen_finish_clip's answer."""
+    arm = _avgen_armature(armature)
+    act = avgen_new_clip(name, seconds, arm)
+    end = int(act.frame_end)
+    mid = 1 + (end - 1) // 2
+    avgen_key_rotation(bone, 1, (0, 0, 0), arm)
+    avgen_key_rotation(bone, mid, (-degrees, 0, 0), arm)
+    if root:
+        avgen_key_location(root, 1, (0, 0, 0), arm)
+        avgen_key_location(root, mid, (0, 0, bob), arm)
+    return avgen_finish_clip(act, True, arm)
+
+
+def avgen_clip_look_around(name="LookAround", bone="Head", seconds=4.0, degrees=40.0, armature=None):
+    """A look around: `bone` turns left, holds, turns right, holds, comes back (about the scene's Z), looping."""
+    arm = _avgen_armature(armature)
+    act = avgen_new_clip(name, seconds, arm)
+    end = int(act.frame_end)
+    f = lambda t: 1 + int(round((end - 1) * t))
+    for t, z in ((0.0, 0), (0.2, degrees), (0.4, degrees), (0.6, -degrees), (0.8, -degrees)):
+        avgen_key_rotation(bone, f(t), (0, 0, z), arm)
+    return avgen_finish_clip(act, True, arm)
+
+
+def avgen_preview_clip(clip, armature=None, frames=4, size=256, name=None):
+    """Render `frames` evenly spaced frames of a clip side by side into one PNG strip, art/preview/<name>.png (default
+    <armature>_<clip>), on the CPU at `size` pixels a frame, framed on the model from the front-right. Look at it before
+    you export. Returns the strip's path relative to the project."""
+    arm = _avgen_armature(armature)
+    action = _avgen_bpy.data.actions.get(clip) if isinstance(clip, str) else clip
+    if action is None:
+        raise ValueError("no clip %r" % (clip,))
+    scene = _avgen_bpy.context.scene
+    frames = max(1, min(int(frames), 8))
+    size = max(64, min(int(size), 256))
+    ad = arm.animation_data_create()
+    old_action = ad.action
+    mutes = [(t, t.mute) for t in ad.nla_tracks]
+    for t, _m in mutes:
+        t.mute = True
+    _avgen_set_action(arm, action)
+    meshes = _avgen_skinned_meshes(arm)
+    pts = []
+    for o in meshes or [arm]:
+        pts.extend(o.matrix_world @ _AvgenVec(c) for c in o.bound_box)
+    lo = _AvgenVec((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    hi = _AvgenVec((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    centre, extent = (lo + hi) / 2, max((hi - lo).length, 0.01)
+    cam_data = _avgen_bpy.data.cameras.new("_avgen_preview_cam")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = extent * 1.15
+    cam = _avgen_bpy.data.objects.new("_avgen_preview_cam", cam_data)
+    scene.collection.objects.link(cam)
+    direction = _AvgenVec((1.0, -1.6, 0.6)).normalized()
+    cam.location = centre + direction * extent * 3
+    cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+    sun_data = _avgen_bpy.data.lights.new("_avgen_preview_sun", "SUN")
+    sun_data.energy = 3.0
+    sun = _avgen_bpy.data.objects.new("_avgen_preview_sun", sun_data)
+    sun.rotation_euler = (0.8, 0.2, 0.6)
+    scene.collection.objects.link(sun)
+    world_made = scene.world is None
+    if world_made:
+        scene.world = _avgen_bpy.data.worlds.new("_avgen_preview_world")
+        scene.world.color = (0.35, 0.37, 0.4)
+    old = (scene.camera, scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage,
+           scene.render.filepath, scene.frame_current)
+    scene.camera = cam
+    scene.render.resolution_x = size
+    scene.render.resolution_y = size
+    scene.render.resolution_percentage = 100
+    try:
+        scene.cycles.samples = min(scene.cycles.samples, 8)
+    except Exception:
+        pass
+    start, end = int(action.frame_start), int(action.frame_end)
+    shots = []
+    tmp = _avgen_os.path.join(AVGEN_PREVIEW, ".avgen_strip")
+    _avgen_os.makedirs(tmp, exist_ok=True)
+    try:
+        for i in range(frames):
+            f = start + int(round((end - start) * i / max(1, frames)))
+            scene.frame_set(f)
+            scene.render.filepath = _avgen_os.path.join(tmp, "f%d.png" % i)
+            _avgen_bpy.ops.render.render(write_still=True)
+            shots.append(scene.render.filepath)
+        imgs = [_avgen_bpy.data.images.load(s) for s in shots]
+        w, h = imgs[0].size
+        strip = _avgen_bpy.data.images.new("_avgen_strip", w * len(imgs), h, alpha=True)
+        px = [0.0] * (w * len(imgs) * h * 4)
+        for k, im in enumerate(imgs):
+            src = list(im.pixels)
+            for row in range(h):
+                a = row * w * 4
+                b = (row * w * len(imgs) + k * w) * 4
+                px[b:b + w * 4] = src[a:a + w * 4]
+        strip.pixels = px
+        out_name = name or ("%s_%s" % (arm.name, action.name))
+        out_name = _avgen_re.sub(r"[^A-Za-z0-9_-]", "_", out_name)
+        out = _avgen_os.path.join(AVGEN_PREVIEW, out_name + ".png")
+        strip.filepath_raw = out
+        strip.file_format = "PNG"
+        strip.save()
+        for im in imgs:
+            _avgen_bpy.data.images.remove(im)
+        _avgen_bpy.data.images.remove(strip)
+    finally:
+        for s in shots:
+            try:
+                _avgen_os.remove(s)
+            except OSError:
+                pass
+        try:
+            _avgen_os.rmdir(tmp)
+        except OSError:
+            pass
+        (scene.camera, scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage,
+         scene.render.filepath, _f) = old
+        _avgen_bpy.data.objects.remove(cam)
+        _avgen_bpy.data.cameras.remove(cam_data)
+        _avgen_bpy.data.objects.remove(sun)
+        _avgen_bpy.data.lights.remove(sun_data)
+        if world_made:
+            w = scene.world
+            scene.world = None
+            _avgen_bpy.data.worlds.remove(w)
+        ad.action = old_action
+        for t, m in mutes:
+            t.mute = m
+        scene.frame_set(_f)
+        for pb in arm.pose.bones:
+            pb.matrix_basis = _AvgenMatrix.Identity(4)
+    return _avgen_rel(out)
+
+)AVPY";
 } // namespace
 // END rig helpers
 
@@ -977,7 +1204,7 @@ _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
 )PY",
                                             artFolder.string());
-    return prelude + kRigCore + "# ---- the art agent's script ----\n";
+    return prelude + kRigCore + kRigClips + "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------
