@@ -53,7 +53,8 @@ void addArtTests(std::vector<TestDef>& out) {
             .expect("typing the request and pressing Send runs houdini.run twice, the second building on the first's "
                     "scene (art/work/e2e_rocks/e2e_rocks.obj), then "
                     "blender.run from that OBJ (art/out/e2e_rocks.glb), then asset.import; the model is in "
-                    "assets/models/, each application's source is in art/src/<app>/, and Studio logged no error")
+                    "assets/models/, each application's source is in art/src/<app>/, the engine agent places it at "
+                    "Houdini's 12 placements with scene.create_node (scatter), and Studio logged no error")
             .tag("regress")
             .tag("art")
             .tag("last")
@@ -61,13 +62,13 @@ void addArtTests(std::vector<TestDef>& out) {
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .type("a message", byId(kThread, "##message"), "Make a procedural rock pile for the stage")
             .click("Send", exactly(kThread, "Send"))
-            .waitFor("the art agent's three calls answered",
-                     [](Driver& d) { return !resultOf(d, "e2e_art_import").is_null(); },
-                     "houdini.run, blender.run and asset.import to finish", 90.0)
+            .waitFor("the art agent's calls and the engine agent's placement answered",
+                     [](Driver& d) { return !resultOf(d, "e2e_place_scatter").is_null(); },
+                     "houdini.run, blender.run, asset.import and scene.create_node to finish", 120.0)
             .check("Houdini made the OBJ, Blender the GLB, and the import landed",
                    [](Driver& d) -> std::optional<std::string> {
-                       for (const char* id :
-                            {"e2e_art_houdini_base", "e2e_art_houdini", "e2e_art_blender", "e2e_art_import"}) {
+                       for (const char* id : {"e2e_art_houdini_base", "e2e_art_houdini", "e2e_art_blender",
+                                              "e2e_art_import", "e2e_place_scatter"}) {
                            const json r = resultOf(d, id);
                            if (r.value("isError", true)) {
                                return fmt::format("{} failed: {}", id, r.dump().substr(0, 600));
@@ -89,6 +90,12 @@ void addArtTests(std::vector<TestDef>& out) {
                            if (!fs::is_regular_file(p / source)) {
                                return fmt::format("no {}: the asset's source was not kept", source);
                            }
+                       }
+                       // ADR-3123: the engine agent placed the model at Houdini's twelve placements, one scatter.
+                       const json placed = resultOf(d, "e2e_place_scatter");
+                       const json result = placed.value("content", json::object()).value("result", json::object());
+                       if (result.value("instances", 0) != 12) {
+                           return fmt::format("the scatter did not place 12 rocks: {}", placed.dump().substr(0, 600));
                        }
                        return std::nullopt;
                    })

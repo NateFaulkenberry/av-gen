@@ -457,7 +457,7 @@
                   "id": "e2e_art_houdini",
                   "name": "houdini.run",
                   "arguments": {
-                    "code": "needvar rock_base\nobj work/e2e_rocks/e2e_rocks.obj\n",
+                    "code": "needvar rock_base\nobj work/e2e_rocks/e2e_rocks.obj\npoints out/e2e_rocks.points.json 12\n",
                     "asset": "e2e_rocks"
                   }
                 },
@@ -481,7 +481,31 @@
           ]
         },
         {
-          "text": "The rock pile is in the project as e2e_rocks."
+          "text": "Placing the rocks as a field.",
+          "delegations": [
+            {
+              "id": "e2e_place",
+              "agent": "engine",
+              "description": "Place the rock field",
+              "prompt": "Place e2e_rocks at the placements Houdini wrote.",
+              "text": "Placed e2e_rock_field: 12 rocks.",
+              "toolCalls": [
+                {
+                  "id": "e2e_place_scatter",
+                  "name": "scene.create_node",
+                  "arguments": {
+                    "name": "e2e_rock_field",
+                    "kind": "scatter",
+                    "asset": "assets/models/e2e_rocks.glb",
+                    "points": "art/out/e2e_rocks.points.json"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "The rock pile is in the project as e2e_rocks, placed twelve times as e2e_rock_field."
         }
       ]
     },

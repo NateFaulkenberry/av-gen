@@ -2285,17 +2285,17 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put an object in the scene: a glTF asset, or an empty Group to parent things to. `asset` is an asset://project/ id (what asset.import returns) or a path; a relative path resolves against the open project's folder, never the working directory. It is resolved against the folders this session may read, so a model that is not reachable is refused here rather than becoming a node that renders nothing. Reports the node's world bounds, read back from the built node.",
+      "description": "Put an object in the scene: a glTF asset, an empty Group to parent things to, or a scatter (one model copied to many placements). `asset` is an asset://project/ id (what asset.import returns) or a path; a relative path resolves against the open project's folder, never the working directory. It is resolved against the folders this session may read, so a model that is not reachable is refused here rather than becoming a node that renders nothing. A scatter takes `points`, a placements file ({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, metres, Y up, at most 65536; what Houdini's avgen_export_points writes): the model is drawn once per placement as GPU instances, culled off screen, each of its materials over the same placements, and the placements are saved in the scene. Reports the node's world bounds, read back from the built node.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "asset": {
-            "description": "asset://project/ id or path of the .gltf/.glb, for kind gltf",
+            "description": "asset://project/ id or path of the .gltf/.glb, for kind gltf and scatter",
             "type": "string"
           },
           "kind": {
-            "description": "gltf (default) or group",
+            "description": "gltf (default), group or scatter",
             "type": "string"
           },
           "name": {
@@ -2304,6 +2304,10 @@
           },
           "parent": {
             "description": "Parent node name; omit for the root",
+            "type": "string"
+          },
+          "points": {
+            "description": "For kind scatter: the placements file, a path (relative: the project's folder), such as art/out/<asset>.points.json",
             "type": "string"
           },
           "position": {
@@ -2387,8 +2391,12 @@
             ],
             "type": "object"
           },
+          "instances": {
+            "description": "For a scatter: how many placements it draws",
+            "type": "integer"
+          },
           "kind": {
-            "description": "gltf or group",
+            "description": "gltf, group or scatter",
             "type": "string"
           },
           "name": {
@@ -2401,6 +2409,14 @@
           },
           "parent": {
             "description": "Parent node name, empty for the root",
+            "type": "string"
+          },
+          "parts": {
+            "description": "For a scatter: the model's materials, each drawn over every placement",
+            "type": "integer"
+          },
+          "points": {
+            "description": "For a scatter: the placements file it was made from",
             "type": "string"
           },
           "warning": {
