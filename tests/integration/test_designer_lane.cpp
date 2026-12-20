@@ -92,6 +92,30 @@ fs::path fakeDesigner(const fs::path& root) {
     writeFile(app / "Contents" / "Info.plist",
               "<?xml version=\"1.0\"?>\n<plist><dict>\n<key>CFBundleShortVersionString</key>\n<string>16.1.2</string>\n"
               "</dict></plist>\n");
+    // Docs where Designer keeps its own, written here (none of Adobe's text): the format reference, long enough to be
+    // read in parts; a Python API page; a sample; a template with an icon; a library graph.
+    const fs::path res = app / "Contents" / "Resources";
+    std::string reference = "General\n=======\n\nA package holds graphs. A graph lists its paraminputs (settings) and "
+                            "its graphOutputs, each graphoutput with usages naming what the map is for.\n\n";
+    for (int i = 0; i < 400; ++i) {
+        reference += fmt::format("Filler paragraph {} about compNodes, connections and connRef values.\n", i);
+    }
+    reference += "END OF REFERENCE\n";
+    writeFile(res / "documentation" / "sbs_reference.md", reference);
+    writeFile(res / "documentation" / "pythonapi" / "html" / "pythonapi" / "api" / "sd" / "api" / "sdgraph.html",
+              "<!DOCTYPE html><html><head><title>SDGraph &mdash; Python API</title><style>.x{color:red}</style>"
+              "<script>var hidden = 1;</script></head><body><h1>SDGraph</h1><p>newNode makes a node &amp; returns "
+              "it.</p><pre>graph.newNode(\"sbs::compositing::uniform\")\ngraph.compute()</pre></body></html>");
+    writeFile(res / "documentation" / "pythonapi" / "html" / "genindex.html", "<html><body>newNode index</body></html>");
+    writeFile(res / "python" / "samples" / "sample_uniform.py", "# Builds a graph with one uniform colour node.\n");
+    writeFile(res / "templates" / "09_01_empty.sbs",
+              "<?xml version=\"1.0\" encoding=\"UTF-8\"?><package><identifier v=\"Unsaved Package\"/><content><graph>"
+              "<identifier v=\"empty\"/><attributes><icon><strdata v=\"" + std::string(3000, 'Q') +
+              "\"/></icon></attributes><graphOutputs/><compNodes/></graph></content></package>");
+    writeFile(res / "packages" / "my_noise.sbs",
+              "<?xml version=\"1.0\" encoding=\"UTF-8\"?><package><identifier v=\"my_noise\"/><content><graph>"
+              "<identifier v=\"my_noise\"/><attributes><description v=\"A soft cloudy noise.\"/></attributes>"
+              "<compNodes/></graph></content></package>");
     return app;
 }
 
@@ -127,6 +151,38 @@ json stoneMaterial(const std::string& normal = "directx", bool withHeight = true
                                          {"outputs", outputs},
                                          {"presets", json::array({"Wet Stone"})}}})},
                 {"normal", normal}};
+}
+
+// The smallest material graph, hand-written from the format reference: one colour setting (`color`, FLOAT4) feeding a
+// uniform colour node, wired to one output whose usage is baseColor, so designer.render maps it to <name>_baseColor.png.
+std::string tintGraph(const std::string& extraDependency = {}, const std::string& resource = {}) {
+    return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package>\n<identifier v=\"tint\"/>\n"
+                       "<formatVersion v=\"1.1.0.202601\"/><updaterVersion v=\"1.1.0.202601\"/>\n"
+                       "<fileUID v=\"{00000000-0000-0000-0000-000000000001}\"/><versionUID v=\"0\"/>\n<dependencies>") +
+           extraDependency + "</dependencies>\n<content>\n" + resource +
+           "<graph><identifier v=\"tint\"/><uid v=\"1000\"/><graphtype v=\"material\"/>\n"
+           "<paraminputs><paraminput><identifier v=\"color\"/><uid v=\"1001\"/><type v=\"2048\"/>"
+           "<defaultValue><constantValueFloat4 v=\"0.6 0.3 0.2 1\"/></defaultValue>"
+           "<defaultWidget><name v=\"color\"/><options/></defaultWidget></paraminput></paraminputs>\n"
+           "<graphOutputs><graphoutput><identifier v=\"basecolor\"/><uid v=\"1100\"/><usages><usage>"
+           "<components v=\"RGBA\"/><name v=\"baseColor\"/></usage></usages></graphoutput></graphOutputs>\n"
+           "<compNodes>\n<compNode><uid v=\"1200\"/><GUILayout><gpos v=\"-80 0 0\"/></GUILayout><compOutputs><compOutput>"
+           "<uid v=\"1201\"/><comptype v=\"1\"/></compOutput></compOutputs><compImplementation><compFilter>"
+           "<filter v=\"uniform\"/><parameters><parameter><name v=\"outputcolor\"/><paramValue><dynamicValue>"
+           "<rootnode v=\"1210\"/><paramNodes><paramNode><uid v=\"1210\"/><GUILayout><gpos v=\"0 0 0\"/></GUILayout>"
+           "<function v=\"get_float4\"/><type v=\"2048\"/><funcDatas><funcData><name v=\"get_float4\"/><constantValue>"
+           "<constantValueString v=\"color\"/></constantValue></funcData></funcDatas></paramNode></paramNodes>"
+           "</dynamicValue></paramValue></parameter></parameters></compFilter></compImplementation></compNode>\n"
+           "<compNode><uid v=\"1300\"/><connections><connection><identifier v=\"inputNodeOutput\"/>"
+           "<connRef v=\"1200\"/><connRefOutput v=\"1201\"/></connection></connections><GUILayout><gpos v=\"176 0 0\"/>"
+           "</GUILayout><compImplementation><compOutputBridge><output v=\"1100\"/></compOutputBridge></compImplementation>"
+           "</compNode>\n</compNodes>\n<baseParameters/>\n<root><rootOutputs><rootOutput><output v=\"1100\"/>"
+           "<format v=\"0\"/><usertag v=\"\"/></rootOutput></rootOutputs></root>\n</graph>\n</content>\n</package>\n";
+}
+
+std::string dependencyOn(const std::string& filename) {
+    return "<dependency><filename v=\"" + filename + "\"/><uid v=\"77\"/><type v=\"package\"/><fileUID v=\"0\"/>"
+           "<versionUID v=\"0\"/></dependency>";
 }
 
 // What the stand-in last recorded: {tool, args, steps}.
@@ -709,7 +765,7 @@ TEST_CASE("designer.list_materials: the project's and Painter's, by words and gr
     fs::remove_all(root);
 }
 
-TEST_CASE("designer.cook compiles a graph in the project into art/materials; a broken graph says why",
+TEST_CASE("designer.cook compiles a graph in the project into art/materials; a broken graph says why, briefly",
           "[ai][art][designer]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
@@ -718,8 +774,16 @@ TEST_CASE("designer.cook compiles a graph in the project into art/materials; a b
     const fs::path home = root / "home";
     const fs::path project = root / "proj";
     fs::create_directories(home);
-    writeFile(project / "art" / "src" / "designer" / "tiles.sbs", stoneMaterial().dump());
-    writeFile(project / "art" / "src" / "designer" / "broken.sbs", "BROKEN");
+    writeFile(project / "art" / "src" / "designer" / "tiles.sbs", tintGraph());
+    // A widget without its options: the cooker's reader refuses the member, naming the line (9) and column.
+    std::string broken = tintGraph();
+    const std::string widget = "<defaultWidget><name v=\"color\"/><options/></defaultWidget>";
+    broken.replace(broken.find(widget), widget.size(), "<defaultWidget><name v=\"color\"/></defaultWidget>");
+    writeFile(project / "art" / "src" / "designer" / "broken.sbs", broken);
+    // A connection to a node the graph does not have: the cooker says so and still exits 0.
+    std::string unwired = tintGraph();
+    unwired.replace(unwired.find("<connRef v=\"1200\"/>"), 19, "<connRef v=\"4242\"/>");
+    writeFile(project / "art" / "src" / "designer" / "unwired.sbs", unwired);
     ai::DesignerLane lane;
     lane.configure(fakeConfig(root, home));
 
@@ -727,16 +791,256 @@ TEST_CASE("designer.cook compiles a graph in the project into art/materials; a b
     INFO(r.toWire().dump());
     REQUIRE(r.success);
     CHECK(r.result.at("material") == "art/materials/tiles/tiles.sbsar");
+    CHECK(r.result.at("source") == "art/src/designer/tiles.sbs");
     CHECK(fs::is_regular_file(project / "art/materials/tiles/tiles.sbsar"));
     // The compiled material is one designer.info reads.
     const api::CallResult info = lane.call("designer.info", json{{"material", "art/materials/tiles/tiles.sbsar"}}, project, kNever);
     REQUIRE(info.success);
-    CHECK(info.result.at("graphs")[0].at("graph") == "stone");
+    CHECK(info.result.at("graphs")[0].at("graph") == "tint");
 
-    const api::CallResult broken = lane.call("designer.cook", json{{"sbs", "art/src/designer/broken.sbs"}}, project, kNever);
-    REQUIRE_FALSE(broken.success);
-    CHECK(broken.error->message.find("no input") != std::string::npos);
-    CHECK_FALSE(lane.call("designer.cook", json{{"sbs", "../elsewhere.sbs"}}, project, kNever).success);
+    const api::CallResult bad = lane.call("designer.cook", json{{"sbs", "art/src/designer/broken.sbs"}}, project, kNever);
+    INFO(bad.toWire().dump());
+    REQUIRE_FALSE(bad.success);
+    const std::string& m = bad.error->message;
+    // The cooker's own words, short: what it could not read and where, no tool prefix, no absolute path, and not the
+    // lines it adds after every failure.
+    CHECK(m.find("invalid member defaultWidget (line 9, column") != std::string::npos);
+    CHECK(m.find("art/src/designer/broken.sbs") != std::string::npos);
+    CHECK(m.find("[ERROR]") == std::string::npos);
+    CHECK(m.find(root.string()) == std::string::npos);
+    CHECK(m.find("built-in packages") == std::string::npos);
+    CHECK(m.find("Cooking fail") == std::string::npos);
+    CHECK(m.size() < 500);
+    CHECK_FALSE(fs::exists(project / "art/materials/broken/broken.sbsar"));
+
+    // An error the cooker prints while it still exits 0 is a failed compile: the half-made material is not kept.
+    const api::CallResult unknown = lane.call("designer.cook", json{{"sbs", "art/src/designer/unwired.sbs"}}, project, kNever);
+    INFO(unknown.toWire().dump());
+    REQUIRE_FALSE(unknown.success);
+    CHECK(unknown.error->message.find("Unknown filter entry UID") != std::string::npos);
+    CHECK_FALSE(fs::exists(project / "art/materials/unwired/unwired.sbsar"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.cook of a graph the agent writes: kept as art/src/designer/<name>.sbs, compiled, then read like any "
+          "material",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("author");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+
+    const std::string xml = tintGraph(dependencyOn("sbs://pattern_shape.sbs"));
+    const api::CallResult r = lane.call("designer.cook", json{{"name", "terracotta"}, {"xml", xml}}, project, kNever);
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    // The source is the graph as written, where every application keeps its source.
+    CHECK(r.result.at("source") == "art/src/designer/terracotta.sbs");
+    CHECK(readFile(project / "art/src/designer/terracotta.sbs") == xml);
+    CHECK(r.result.at("material") == "art/materials/terracotta/terracotta.sbsar");
+    const json call = lastCall(lane);
+    CHECK(call.at("tool") == "sbscooker");
+    CHECK(hasArgs(call, {"--output-name", "terracotta"}));
+
+    // The setting it exposes and the map it names are what designer.info and designer.render see.
+    const api::CallResult info = lane.call("designer.info", json{{"material", "art/materials/terracotta/terracotta.sbsar"}},
+                                           project, kNever);
+    INFO(info.toWire().dump());
+    REQUIRE(info.success);
+    const json g = info.result.at("graphs")[0];
+    CHECK(g.at("graph") == "tint");
+    REQUIRE(g.at("settings").size() == 1);
+    CHECK(g.at("settings")[0].at("id") == "color");
+    CHECK(g.at("settings")[0].at("type") == "FLOAT4");
+    CHECK(g.at("outputs")[0].at("usage") == "baseColor");
+    const api::CallResult rendered = lane.call(
+        "designer.render",
+        json{{"material", "art/materials/terracotta/terracotta.sbsar"}, {"name", "terracotta"}, {"size", 64},
+             {"params", {{"color", json::array({0.7, 0.35, 0.2, 1.0})}}}},
+        project, kNever);
+    INFO(rendered.toWire().dump());
+    REQUIRE(rendered.success);
+    CHECK(fs::is_regular_file(project / "art/materials/terracotta/terracotta_baseColor.png"));
+
+    // Writing it again under the same name replaces the source.
+    const std::string second = tintGraph();
+    REQUIRE(lane.call("designer.cook", json{{"name", "terracotta"}, {"xml", second}}, project, kNever).success);
+    CHECK(readFile(project / "art/src/designer/terracotta.sbs") == second);
+    // A graph beside it, referred to by its name, is inside the project.
+    writeFile(project / "art/src/designer/shared.sbs", tintGraph());
+    const api::CallResult local =
+        lane.call("designer.cook", json{{"name", "uses_shared"}, {"xml", tintGraph(dependencyOn("shared.sbs"))}}, project, kNever);
+    INFO(local.toWire().dump());
+    CHECK(local.success);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.cook refuses, before anything runs, a graph that escapes the project, refers outside it, is too big "
+          "or is not well-formed XML",
+          "[ai][art][designer][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("cookrefuse");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    writeFile(project / "art" / "materials" / "loose" / "loose.sbs", tintGraph());
+    writeFile(root / "outside.sbs", tintGraph());
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+
+    const auto refusal = [&](const json& args) {
+        const api::CallResult r = lane.call("designer.cook", args, project, kNever);
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->code != ai::ToolErrorCode::Internal);
+        return r.error->message;
+    };
+    // Paths: out of the project, a `..` back out of art/src, or a graph outside art/src.
+    CHECK(refusal(json{{"sbs", "../outside.sbs"}}).find("art/src") != std::string::npos);
+    CHECK(refusal(json{{"sbs", (root / "outside.sbs").string()}}).find("art/src") != std::string::npos);
+    CHECK(refusal(json{{"sbs", "art/src/designer/../../../../outside.sbs"}}).find("art/src") != std::string::npos);
+    CHECK(refusal(json{{"sbs", "art/materials/loose/loose.sbs"}}).find("art/src") != std::string::npos);
+    CHECK(refusal(json{{"name", "../escape"}, {"xml", tintGraph()}}).find("name") != std::string::npos);
+    CHECK(refusal(json{{"xml", tintGraph()}}).find("name") != std::string::npos);
+    CHECK(refusal(json{{"name", "both"}, {"xml", tintGraph()}, {"sbs", "art/src/designer/x.sbs"}}).find("either") !=
+          std::string::npos);
+
+    // References: only Designer's own packages, the package itself, or files inside the project.
+    CHECK(refusal(json{{"name", "dep_abs"}, {"xml", tintGraph(dependencyOn((root / "outside.sbs").string()))}})
+              .find("outside the project") != std::string::npos);
+    CHECK(refusal(json{{"name", "dep_up"}, {"xml", tintGraph(dependencyOn("../../../outside.sbs"))}}).find("..") !=
+          std::string::npos);
+    CHECK(refusal(json{{"name", "dep_pkg_up"}, {"xml", tintGraph(dependencyOn("sbs://../../secrets.sbs"))}}).find("..") !=
+          std::string::npos);
+    CHECK(refusal(json{{"name", "res_url"},
+                       {"xml", tintGraph({}, "<resource><identifier v=\"img\"/><filepath v=\"file:///etc/hosts\"/></resource>")}})
+              .find("file:") != std::string::npos);
+    CHECK(refusal(json{{"name", "res_abs"},
+                       {"xml", tintGraph({}, "<resource><identifier v=\"img\"/><filepath v=\"/etc/hosts\"/></resource>")}})
+              .find("outside the project") != std::string::npos);
+
+    // Size and form.
+    std::string big = tintGraph();
+    big.insert(big.find("</package>"), "<!--" + std::string(ai::kSbsMaxBytes, 'x') + "-->");
+    CHECK(refusal(json{{"name", "big"}, {"xml", big}}).find("MB") != std::string::npos);
+    std::string unclosed = tintGraph();
+    unclosed.erase(unclosed.find("</compNodes>"), 12);
+    const std::string malformed = refusal(json{{"name", "unclosed"}, {"xml", unclosed}});
+    CHECK(malformed.find("line") != std::string::npos);
+    CHECK(malformed.find("compNodes") != std::string::npos);
+    CHECK(refusal(json{{"name", "doctype"},
+                       {"xml", "<?xml version=\"1.0\"?>\n<!DOCTYPE package [<!ENTITY x SYSTEM \"file:///etc/hosts\">]>\n"
+                               "<package>&x;</package>\n"}})
+              .find("DOCTYPE") != std::string::npos);
+    CHECK(refusal(json{{"name", "notsbs"}, {"xml", "{\"graphs\": []}"}}).find("XML") != std::string::npos);
+    CHECK(refusal(json{{"name", "wrongroot"}, {"xml", "<?xml version=\"1.0\"?><graph/>"}}).find("package") != std::string::npos);
+    // An .sbs already under art/src is checked the same way.
+    writeFile(project / "art/src/designer/hand.sbs", tintGraph(dependencyOn("/etc/hosts")));
+    CHECK(refusal(json{{"sbs", "art/src/designer/hand.sbs"}}).find("outside the project") != std::string::npos);
+
+    // Nothing ran and nothing was written for any of them.
+    CHECK(lane.scratch().empty());
+    CHECK_FALSE(fs::exists(project / "art/src/designer/dep_abs.sbs"));
+    CHECK_FALSE(fs::exists(project / "art/src/designer/big.sbs"));
+    CHECK_FALSE(fs::exists(project / "art/src/designer/unclosed.sbs"));
+    CHECK_FALSE(fs::exists(project / "art/materials/hand"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.search_docs and designer.read_doc: Designer's own docs, searched and read in place, with no process",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("docs");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    const auto call = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, project, kNever);
+        INFO(r.toWire().dump());
+        return r;
+    };
+
+    // The format reference first for the words of the format.
+    const api::CallResult fmtHit = call("designer.search_docs", json{{"query", "graphoutput usages"}});
+    REQUIRE(fmtHit.success);
+    REQUIRE_FALSE(fmtHit.result.at("results").empty());
+    CHECK(fmtHit.result.at("results")[0].at("page") == "reference/sbs_reference");
+
+    // A Python API page, as text: no tags, scripts or styles, entities decoded, the code kept on its lines.
+    const api::CallResult py = call("designer.search_docs", json{{"query", "newNode"}});
+    REQUIRE(py.success);
+    REQUIRE(py.result.at("total") == 1); // the index page is not a page
+    const std::string pyPage = py.result.at("results")[0].at("page");
+    CHECK(pyPage == "python/api/sd/api/sdgraph");
+    const api::CallResult pyRead = call("designer.read_doc", json{{"page", pyPage}});
+    REQUIRE(pyRead.success);
+    const std::string text = pyRead.result.at("text");
+    CHECK(text.find("newNode makes a node & returns it.") != std::string::npos);
+    CHECK(text.find("graph.newNode(\"sbs::compositing::uniform\")\ngraph.compute()") != std::string::npos);
+    CHECK(text.find("<p>") == std::string::npos);
+    CHECK(text.find("hidden") == std::string::npos);
+    CHECK(text.find("color:red") == std::string::npos);
+    CHECK(pyRead.result.at("title").get<std::string>().find("SDGraph") == 0);
+
+    // One section only; the samples, the templates and the library graphs by name or description.
+    const api::CallResult samples = call("designer.search_docs", json{{"query", "uniform"}, {"section", "samples"}});
+    REQUIRE(samples.success);
+    REQUIRE_FALSE(samples.result.at("results").empty());
+    for (const json& hit : samples.result.at("results")) {
+        CHECK(hit.at("page").get<std::string>().rfind("samples/", 0) == 0);
+    }
+    const api::CallResult lib = call("designer.search_docs", json{{"query", "cloudy"}, {"section", "library"}});
+    REQUIRE(lib.success);
+    REQUIRE(lib.result.at("total") == 1);
+    CHECK(lib.result.at("results")[0].at("page") == "library/my_noise");
+    const api::CallResult libRead = call("designer.read_doc", json{{"page", "library/my_noise"}});
+    REQUIRE(libRead.success);
+    CHECK(libRead.result.at("text").get<std::string>().find("<identifier v=\"my_noise\"/>") != std::string::npos);
+    // A template reads as its XML, without the icon's data.
+    const api::CallResult tpl = call("designer.read_doc", json{{"page", "templates/09_01_empty"}});
+    REQUIRE(tpl.success);
+    CHECK(tpl.result.at("text").get<std::string>().find("<identifier v=\"empty\"/>") != std::string::npos);
+    CHECK(tpl.result.at("text").get<std::string>().find("QQQQQQQQ") == std::string::npos);
+
+    // A long page in parts.
+    const api::CallResult part1 = call("designer.read_doc", json{{"page", "reference/sbs_reference"}});
+    REQUIRE(part1.success);
+    REQUIRE(part1.result.at("nextOffset").is_number());
+    CHECK(part1.result.at("text").get<std::string>().find("END OF REFERENCE") == std::string::npos);
+    const api::CallResult part2 =
+        call("designer.read_doc", json{{"page", "reference/sbs_reference"}, {"offset", part1.result.at("nextOffset")}});
+    REQUIRE(part2.success);
+    CHECK(part2.result.at("text").get<std::string>().find("END OF REFERENCE") != std::string::npos);
+    CHECK(part2.result.at("nextOffset").is_null());
+
+    // Refusals: a page that is not there, a query with no words, a section that does not exist.
+    const api::CallResult missing = call("designer.read_doc", json{{"page", "reference/nothing"}});
+    REQUIRE_FALSE(missing.success);
+    CHECK(missing.error->message.find("designer.search_docs") != std::string::npos);
+    CHECK_FALSE(call("designer.read_doc", json{{"page", "../../../etc/hosts"}}).success);
+    CHECK_FALSE(call("designer.search_docs", json{{"query", " ,. "}}).success);
+    CHECK_FALSE(call("designer.search_docs", json{{"query", "x"}, {"section", "elsewhere"}}).success);
+
+    // No Designer process ran, nothing was written into the project, and no project is needed to read.
+    CHECK(lane.scratch().empty());
+    CHECK_FALSE(fs::exists(project / "art"));
+    CHECK(lane.call("designer.search_docs", json{{"query", "paraminputs"}}, fs::path{}, kNever).success);
     lane.stop();
     fs::remove_all(root);
 }
@@ -1030,6 +1334,11 @@ TEST_CASE("Designer on the art lane: its tools are the art agent's, offered whil
     CHECK(lane.offers("designer.render"));
     const auto roleOn = ai::agentRoles(s.apps, {}, true);
     CHECK(roleOn.back().prompt.find("designer_render") != std::string::npos);
+    // Authoring a graph: the docs tools and the cook of a graph it writes are named, with when to author at all.
+    CHECK(roleOn.back().prompt.find("designer_search_docs") != std::string::npos);
+    CHECK(roleOn.back().prompt.find("designer_cook") != std::string::npos);
+    CHECK(lane.offers("designer.search_docs"));
+    CHECK(lane.offers("designer.read_doc"));
     CHECK(std::find(roleOn.back().skills.begin(), roleOn.back().skills.end(), "avgen-studio:designer-authoring") !=
           roleOn.back().skills.end());
     CHECK(std::find(roleOn.front().skills.begin(), roleOn.front().skills.end(), "avgen-studio:designer-authoring") ==
@@ -1393,4 +1702,153 @@ TEST_CASE("Real Substance 3D Designer: a material Painter installs, rendered on 
     }
     lane.stop();
     fs::remove_all(root); // nothing rendered from Adobe's material is kept
+}
+
+TEST_CASE("Real Substance 3D Designer: graphs written from the format reference, compiled by its cooker and rendered on "
+          "the CPU; its docs read in place",
+          "[.substance-designer]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    if (named == nullptr || !ai::artSandboxSupported()) {
+        SKIP("AVGEN_TEST_SUBSTANCE_DESIGNER is not set");
+    }
+    const fs::path app = ai::locateDesigner(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    const fs::path root = freshDir("real_author");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const char* h = std::getenv("HOME");
+    REQUIRE(h != nullptr);
+    ai::DesignerLane lane;
+    ai::DesignerConfig c;
+    c.app = app;
+    c.home = fs::weakly_canonical(h);
+    c.tempParent = root;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    const auto call = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, project, kNever);
+        INFO(tool << " " << r.toWire().dump().substr(0, 4000));
+        return r;
+    };
+
+    // The installed docs: the format reference, a library graph by its name, a Python API page.
+    const api::CallResult ref = call("designer.search_docs", json{{"query", "paraminput defaultWidget"}, {"section", "reference"}});
+    REQUIRE(ref.success);
+    REQUIRE_FALSE(ref.result.at("results").empty());
+    CHECK(ref.result.at("results")[0].at("page") == "reference/sbs_reference");
+    const api::CallResult clouds = call("designer.search_docs", json{{"query", "clouds"}, {"section", "library"}});
+    REQUIRE(clouds.success);
+    bool found = false;
+    for (const json& hit : clouds.result.at("results")) {
+        found = found || hit.at("page") == "library/clouds_1";
+    }
+    CHECK(found);
+    const api::CallResult lib = call("designer.read_doc", json{{"page", "library/clouds_1"}});
+    REQUIRE(lib.success);
+    CHECK(lib.result.at("text").get<std::string>().find("<identifier v=\"Clouds\"/>") != std::string::npos);
+    const api::CallResult py = call("designer.search_docs", json{{"query", "SDSBSCompGraph newNode"}, {"section", "python"}});
+    REQUIRE(py.success);
+    CHECK_FALSE(py.result.at("results").empty());
+
+    // The smallest graph: one colour setting into a uniform node, one base-colour output.
+    const api::CallResult tint = call("designer.cook", json{{"name", "tint"}, {"xml", tintGraph()}});
+    REQUIRE(tint.success);
+    const api::CallResult info = call("designer.info", json{{"material", "art/materials/tint/tint.sbsar"}});
+    REQUIRE(info.success);
+    const json g = info.result.at("graphs")[0];
+    CHECK(g.at("graph") == "tint");
+    REQUIRE(g.at("settings").size() == 1);
+    CHECK(g.at("settings")[0].at("id") == "color");
+    CHECK(g.at("settings")[0].at("type") == "FLOAT4");
+    CHECK(g.at("outputs")[0].at("usage") == "baseColor");
+    const api::CallResult green = call("designer.render", json{{"material", "art/materials/tint/tint.sbsar"}, {"name", "tint"},
+                                                               {"size", 32},
+                                                               {"params", {{"color", json::array({0.1, 0.8, 0.2, 1.0})}}}});
+    REQUIRE(green.success);
+    auto base = assets::loadImage(project / "art/materials/tint/tint_baseColor.png", false);
+    REQUIRE(base);
+    CHECK(base->width == 32);
+    const std::uint8_t r0 = base->data[0];
+    const std::uint8_t g0 = base->data[1];
+    const std::uint8_t b0 = base->data[2];
+    INFO("pixel " << int(r0) << " " << int(g0) << " " << int(b0));
+    CHECK(g0 > 150);
+    CHECK(r0 < 100);
+    CHECK(b0 < 100);
+
+    // A library graph as a node, its setting exposed: Designer's clouds_1 behind a `disorder` setting, out as height.
+    const std::string cloudsXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package><identifier v=\"sky\"/>\n"
+        "<formatVersion v=\"1.1.0.202601\"/><updaterVersion v=\"1.1.0.202601\"/>\n"
+        "<fileUID v=\"{00000000-0000-0000-0000-000000000002}\"/><versionUID v=\"0\"/>\n"
+        "<dependencies><dependency><filename v=\"sbs://clouds_1.sbs\"/><uid v=\"77\"/><type v=\"package\"/>"
+        "<fileUID v=\"0\"/><versionUID v=\"0\"/></dependency></dependencies>\n"
+        "<content><graph><identifier v=\"sky\"/><uid v=\"1000\"/><graphtype v=\"material\"/>\n"
+        "<paraminputs><paraminput><identifier v=\"disorder\"/><uid v=\"1001\"/><type v=\"256\"/>"
+        "<defaultValue><constantValueFloat1 v=\"0\"/></defaultValue><defaultWidget><name v=\"slider\"/><options>"
+        "<option><name v=\"min\"/><value v=\"0\"/></option><option><name v=\"max\"/><value v=\"1\"/></option>"
+        "</options></defaultWidget></paraminput></paraminputs>\n"
+        "<graphOutputs><graphoutput><identifier v=\"height\"/><uid v=\"1100\"/><usages><usage><components v=\"RGBA\"/>"
+        "<name v=\"height\"/></usage></usages></graphoutput></graphOutputs>\n"
+        "<compNodes>\n<compNode><uid v=\"1200\"/><GUILayout><gpos v=\"-80 0 0\"/></GUILayout><compOutputs><compOutput>"
+        "<uid v=\"1201\"/><comptype v=\"2\"/></compOutput></compOutputs><compImplementation><compInstance>"
+        "<path v=\"pkg:///clouds_1?dependency=77\"/><parameters><parameter><name v=\"Disorder\"/><relativeTo v=\"0\"/>"
+        "<paramValue><dynamicValue><rootnode v=\"1210\"/><paramNodes><paramNode><uid v=\"1210\"/><GUILayout>"
+        "<gpos v=\"0 0 0\"/></GUILayout><function v=\"get_float1\"/><type v=\"256\"/><funcDatas><funcData>"
+        "<name v=\"get_float1\"/><constantValue><constantValueString v=\"disorder\"/></constantValue></funcData>"
+        "</funcDatas></paramNode></paramNodes></dynamicValue></paramValue></parameter></parameters><outputBridgings>"
+        "<outputBridging><uid v=\"1201\"/><identifier v=\"Clouds\"/></outputBridging></outputBridgings></compInstance>"
+        "</compImplementation></compNode>\n"
+        "<compNode><uid v=\"1300\"/><connections><connection><identifier v=\"inputNodeOutput\"/><connRef v=\"1200\"/>"
+        "<connRefOutput v=\"1201\"/></connection></connections><GUILayout><gpos v=\"176 0 0\"/></GUILayout>"
+        "<compImplementation><compOutputBridge><output v=\"1100\"/></compOutputBridge></compImplementation></compNode>\n"
+        "</compNodes>\n<baseParameters/>\n<root><rootOutputs><rootOutput><output v=\"1100\"/><format v=\"0\"/>"
+        "<usertag v=\"\"/></rootOutput></rootOutputs></root>\n</graph></content></package>\n";
+    const api::CallResult sky = call("designer.cook", json{{"name", "sky"}, {"xml", cloudsXml}});
+    REQUIRE(sky.success);
+    const api::CallResult skyInfo = call("designer.info", json{{"material", "art/materials/sky/sky.sbsar"}});
+    REQUIRE(skyInfo.success);
+    CHECK(skyInfo.result.at("graphs")[0].at("settings")[0].at("id") == "disorder");
+    CHECK(skyInfo.result.at("graphs")[0].at("outputs")[0].at("usage") == "height");
+    std::vector<std::vector<std::uint8_t>> heights;
+    for (const double disorder : {0.0, 0.8}) {
+        const std::string name = disorder == 0.0 ? "sky_calm" : "sky_wild";
+        const api::CallResult r = call("designer.render", json{{"material", "art/materials/sky/sky.sbsar"}, {"name", name},
+                                                               {"size", 64}, {"maps", json::array({"height"})},
+                                                               {"params", {{"disorder", disorder}}}});
+        REQUIRE(r.success);
+        auto hmap = assets::loadImage(project / "art/materials" / name / (name + "_height.png"), false);
+        REQUIRE(hmap);
+        heights.push_back(hmap->data);
+    }
+    const bool differ = heights[0] != heights[1]; // compared outside CHECK: Catch would print every byte
+    CHECK(differ); // the exposed setting reaches the library node
+
+    // A failed compile, briefly: the reader's complaint with its line and column, then the cooker's own error at exit 0.
+    std::string broken = tintGraph();
+    const std::string widget = "<defaultWidget><name v=\"color\"/><options/></defaultWidget>";
+    broken.replace(broken.find(widget), widget.size(), "<defaultWidget><name v=\"color\"/></defaultWidget>");
+    const api::CallResult bad = call("designer.cook", json{{"name", "broken"}, {"xml", broken}});
+    REQUIRE_FALSE(bad.success);
+    WARN("the real cooker's error, as the agent reads it: " << bad.error->message);
+    CHECK(bad.error->message.find("invalid member defaultWidget (line 9, column") != std::string::npos);
+    CHECK(bad.error->message.size() < 500);
+    CHECK(bad.error->message.find(root.string()) == std::string::npos);
+    std::string unwired = tintGraph();
+    unwired.replace(unwired.find("<connRef v=\"1200\"/>"), 19, "<connRef v=\"4242\"/>");
+    const api::CallResult unknown = call("designer.cook", json{{"name", "unwired"}, {"xml", unwired}});
+    REQUIRE_FALSE(unknown.success);
+    WARN("and for a connection to no node: " << unknown.error->message);
+    CHECK(unknown.error->message.find("Unknown filter entry UID") != std::string::npos);
+    CHECK_FALSE(fs::exists(project / "art/materials/unwired/unwired.sbsar"));
+    // A Designer package that does not exist, named as the graph names it.
+    const api::CallResult nopkg = call("designer.cook", json{{"name", "nopkg"}, {"xml", tintGraph(dependencyOn("sbs://no_such_graph.sbs"))}});
+    REQUIRE_FALSE(nopkg.success);
+    WARN("and for a missing package: " << nopkg.error->message);
+    CHECK(nopkg.error->message.find("sbs://no_such_graph.sbs") != std::string::npos);
+    CHECK(nopkg.error->message.find(app.string()) == std::string::npos);
+
+    lane.stop();
+    fs::remove_all(root); // every compiled material and map made with Designer's library is deleted
+    CHECK_FALSE(fs::exists(root));
 }

@@ -20,12 +20,15 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only) | Blender; or say it cannot be brought into the scene yet |
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
+| A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
 | Wear and dirt that follow one model's shape (edges, cavities) | Designer: `designer.bake_mesh_maps`, a generator in `designer.render`, then `designer.blend_maps` (chain 7) | Blender (bake AO, mix by hand) |
 | The person supplied a model | no application: `asset.import` | |
 
 Tie-breakers:
 
 - Use the fewest applications that reach the result. Do not chain for its own sake.
+- Render an existing Substance material before authoring one: author a Designer graph only when no library material
+  fits, even with its settings, seed and presets.
 - Prefer the application whose source stays editable for the next revision.
 - When a request is ambiguous, choose, and say why in one line of your final paragraph. Do not ask which application to use.
 

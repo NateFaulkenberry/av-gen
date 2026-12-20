@@ -3,7 +3,9 @@
 //   - reading `sbsrender info` (graphs, settings, outputs, presets) and `sbsrender render`'s report after its log lines;
 //   - the normal map's convention measured against the height map, both ways, and the flip to OpenGL;
 //   - packing occlusion, roughness and metallic into one ORM map, with glTF's defaults for a missing one;
-//   - the shared map names, and the tool table (schemas, annotations, text an agent reads).
+//   - the shared map names, and the tool table (schemas, annotations, text an agent reads);
+//   - an agent-written graph checked before it is compiled (form, size, the files it refers to), the cooker's complaint
+//     made short, and an HTML help page turned to text.
 
 #include "ai/designer_lane.hpp"
 
@@ -209,9 +211,10 @@ TEST_CASE("Shared map names for Substance's output usages", "[ai][art][designer]
 TEST_CASE("The designer tools: schemas, annotations, and text an agent reads with no development wording",
           "[ai][art][designer]") {
     const auto tools = ai::designerToolDefinitions();
-    REQUIRE(tools.size() == 6);
+    REQUIRE(tools.size() == 8);
     for (const char* name : {"designer.list_materials", "designer.info", "designer.render", "designer.cook",
-                             "designer.bake_mesh_maps", "designer.blend_maps"}) {
+                             "designer.bake_mesh_maps", "designer.blend_maps", "designer.search_docs",
+                             "designer.read_doc"}) {
         CHECK(ai::isDesignerTool(name));
     }
     CHECK_FALSE(ai::isDesignerTool("blender.run"));
@@ -240,4 +243,149 @@ TEST_CASE("The designer tools: schemas, annotations, and text an agent reads wit
     REQUIRE(blend != nullptr);
     CHECK_FALSE(blend->launchesApp);
     CHECK_FALSE(blend->readOnly);
+    // Reading Designer's docs starts no process and writes nothing: safe during a show.
+    for (const char* name : {"designer.search_docs", "designer.read_doc"}) {
+        INFO(name);
+        const ai::DesignerToolSpec* docs = ai::findDesignerTool(name);
+        REQUIRE(docs != nullptr);
+        CHECK(docs->readOnly);
+        CHECK_FALSE(docs->launchesApp);
+        for (const ai::Tool& t : tools) {
+            if (t.definition.name == name) {
+                CHECK(t.definition.annotations.liveShow == ai::LiveShow::Safe);
+            }
+        }
+    }
+    // designer.cook takes a path under art/src or a graph written through the call, with its name.
+    for (const ai::Tool& t : tools) {
+        if (t.definition.name == "designer.cook") {
+            const json& props = t.definition.inputSchema.at("properties");
+            CHECK(props.contains("sbs"));
+            CHECK(props.contains("xml"));
+            CHECK(props.contains("name"));
+            CHECK_FALSE(t.definition.inputSchema.contains("required"));
+        }
+    }
+}
+
+namespace {
+std::string graphWith(const std::string& inside) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package>\n<identifier v=\"g\"/>\n" + inside + "\n</package>\n";
+}
+} // namespace
+
+TEST_CASE("An agent-written .sbs is checked before it is compiled: form, size and every file it refers to",
+          "[ai][art][designer][security]") {
+    const std::filesystem::path project = "/Users/someone/proj";
+    const std::filesystem::path sbs = project / "art/src/designer/g.sbs";
+    CHECK(ai::checkSbsGraph(graphWith("<content/>"), sbs, project));
+    // Comments, CDATA, entities and both quote styles are XML.
+    CHECK(ai::checkSbsGraph(graphWith("<!-- note --><content><desc v='a &amp; b &#38; &#x26;'/><![CDATA[<x>]]></content>"),
+                            sbs, project));
+    // Designer's own packages and resources, the package itself, a file beside it, or one deeper in the project.
+    CHECK_FALSE(ai::checkSbsGraph(graphWith("<content><resource><filepath v=\"../../work/crate/maps/ao.png\"/></resource>"
+                                            "</content>"),
+                                  sbs, project)); // `..` is refused even when it would land inside
+    CHECK(ai::checkSbsGraph(graphWith("<dependencies><dependency><filename v=\"sbs://pattern_shape.sbs\"/></dependency>"
+                                      "<dependency><filename v=\"?himself\"/></dependency>"
+                                      "<dependency><filename v=\"shared.sbs\"/></dependency>"
+                                      "<dependency><filename v=\"/Users/someone/proj/art/src/designer/x.sbs\"/></dependency>"
+                                      "</dependencies><content><resource><filepath v=\"sbs://resources/perm.png\"/>"
+                                      "</resource><resource><filepath v=\"textures/ao.png\"/></resource></content>"),
+                            sbs, project));
+
+    const auto why = [&](const std::string& xml) {
+        const auto r = ai::checkSbsGraph(xml, sbs, project);
+        REQUIRE_FALSE(r);
+        return r.error().message;
+    };
+    CHECK(why(graphWith("<dependencies><dependency><filename v=\"/etc/x.sbs\"/></dependency></dependencies>"))
+              .find("outside the project") != std::string::npos);
+    CHECK(why(graphWith("<dependencies><dependency><filename v=\"/Users/someone/proj2/x.sbs\"/></dependency></dependencies>"))
+              .find("outside the project") != std::string::npos);
+    CHECK(why(graphWith("<content><resource><filepath v=\"file:///etc/hosts\"/></resource></content>")).find("file:") !=
+          std::string::npos);
+    CHECK(why(graphWith("<content><resource><filepath v=\"sbs://..\\..\\x.png\"/></resource></content>")).find("..") !=
+          std::string::npos);
+    CHECK(why(graphWith("<content><resource><filepath v=\"https://example.com/x.png\"/></resource></content>"))
+              .find("https:") != std::string::npos);
+    // A reference names its line.
+    CHECK(why(graphWith("<dependencies>\n<dependency>\n<filename v=\"../x.sbs\"/></dependency></dependencies>"))
+              .find("line 6") != std::string::npos);
+
+    // Form: the line of the first fault.
+    CHECK(why("<?xml version=\"1.0\"?>\n<package>\n<a>\n</b>\n</package>").find("line 4") != std::string::npos);
+    CHECK(why("<?xml version=\"1.0\"?>\n<package>\n<a v=x/>\n</package>").find("line 3") != std::string::npos);
+    CHECK(why("<?xml version=\"1.0\"?>\n<package>\n<a v=\"&bogus;\"/>\n</package>").find("line 3") != std::string::npos);
+    CHECK(why("<?xml version=\"1.0\"?>\n<package>\n<a>\n").find("never closed") != std::string::npos);
+    CHECK(why("<?xml version=\"1.0\"?><package/><package/>").find("one") != std::string::npos);
+    CHECK(why("<?xml version=\"1.0\"?><graph/>").find("<package>") != std::string::npos);
+    CHECK(why("<!DOCTYPE package><package/>").find("DOCTYPE") != std::string::npos);
+    CHECK(why("").find("empty") != std::string::npos);
+    CHECK(why(std::string(ai::kSbsMaxBytes + 1, ' ')).find("MB") != std::string::npos);
+}
+
+TEST_CASE("The cooker's complaint, short: its error lines, no prefixes, paths relative to the project, a few lines at most",
+          "[ai][art][designer]") {
+    const std::filesystem::path project = "/Users/someone/proj";
+    const std::filesystem::path packages = "/Applications/Designer.app/Contents/Resources/packages";
+    // What Designer 16.1.2's sbscooker printed for a widget without its options (measured), after a long log.
+    std::string out;
+    for (int i = 0; i < 200; ++i) {
+        out += "[INFO][SBSCooker] Loading package dependency " + std::to_string(i) + "\n";
+    }
+    const std::string err = "[WARNING][SBSDataControl/SBSImporter]Xml read error :\n"
+                            "Reading Xml Error: invalid member defaultWidget (line=21, column=48)\n"
+                            "[ERROR][SBSCooker]Fail to read package '/Users/someone/proj/art/src/designer/g.sbs' (uid=0)\n"
+                            "[ERROR][SBSCooker]      Xml read error :\n"
+                            "Reading Xml Error: invalid member defaultWidget (line=21, column=48)\n"
+                            "[ERROR][SBSCooker]      Failed to create package\n"
+                            "[ERROR][SBSCooker](Error 6) Cannot open the package\n"
+                            "[ERROR][SBSCooker]Cooking fail [Error 6]\n"
+                            "[ERROR][SBSCooker]Maybe built-in packages location is not found or some aliases are not defined.\n";
+    const std::string m = ai::tidyCookerMessage(out, err, project, packages);
+    INFO(m);
+    CHECK(m == "Fail to read package 'art/src/designer/g.sbs': invalid member defaultWidget (line 21, column 48)");
+
+    // A Designer package that does not exist is named as the graph names it.
+    const std::string missing = ai::tidyCookerMessage(
+        {},
+        "[ERROR][SBSCooker]The package /Applications/Designer.app/Contents/Resources/packages/does_not_exist.sbs could "
+        "not be found. The file may be missing, or an alias may be incorrectly specified.\n"
+        "[ERROR][SBSCooker](Error 6) Cannot open the package\n[ERROR][SBSCooker]Cooking fail [Error 6]\n",
+        project, packages);
+    INFO(missing);
+    CHECK(missing.find("The package sbs://does_not_exist.sbs could not be found.") == 0);
+    CHECK(missing.find("Cooking fail") == std::string::npos);
+
+    // Only the generic lines: they are what there is.
+    CHECK(ai::tidyCookerMessage({}, "[ERROR][SBSCooker]Cooking fail [Error 6]\n", project, packages) ==
+          "Cooking fail [Error 6]");
+    // Many error lines: the first three and a count of the rest.
+    std::string many;
+    for (int i = 0; i < 50; ++i) {
+        many += "[ERROR][Cooker]fault number " + std::to_string(i) + " " + std::string(30, 'z') + "\n";
+    }
+    const std::string capped = ai::tidyCookerMessage({}, many, project, packages);
+    CHECK(capped.find("fault number 0") != std::string::npos);
+    CHECK(capped.find("fault number 3 ") == std::string::npos);
+    CHECK(capped.find("47 more") != std::string::npos);
+    CHECK(capped.size() < 400);
+    // Nothing it said is an error: nothing to tidy.
+    CHECK(ai::tidyCookerMessage("all good\n", "[WARNING][Cooker]minor\n", project, packages).empty());
+}
+
+TEST_CASE("An HTML help page as text", "[ai][art][designer]") {
+    const std::string t = ai::htmlToText(
+        "<html><head><title>T</title><style>p{color:red}</style><script>var x = '<p>';</script></head>"
+        "<body><h1>Heading</h1><p>One &amp; two &lt;three&gt; &quot;four&quot; &#39;five&#39; &#x41;</p>"
+        "<ul><li>first</li><li>second</li></ul><pre>a = 1\n    b = 2</pre><p>tail</p></body></html>");
+    INFO(t);
+    CHECK(t.find("Heading\n") != std::string::npos);
+    CHECK(t.find("One & two <three> \"four\" 'five' A") != std::string::npos);
+    CHECK(t.find("first\n") != std::string::npos);
+    CHECK(t.find("a = 1\n    b = 2") != std::string::npos);
+    CHECK(t.find("color") == std::string::npos);
+    CHECK(t.find("var x") == std::string::npos);
+    CHECK(t.find("<") == t.find("<three>"));
 }

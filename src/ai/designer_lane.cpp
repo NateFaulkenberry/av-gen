@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -204,9 +205,29 @@ json inputSchemaFor(std::string_view tool) {
             {"material", "name"});
     }
     if (tool == "designer.cook") {
-        return schema::object({{"sbs", schema::string("An editable Designer graph inside the project "
-                                                      "(\"art/src/designer/tiles.sbs\")")}},
-                              {"sbs"});
+        return schema::object(
+            {{"name", nameSchema("With xml: the graph's name, so its source is art/src/designer/<name>.sbs and the "
+                                 "material art/materials/<name>/<name>.sbsar.")},
+             {"xml", schema::string("The whole graph as Designer's .sbs XML (<?xml ...?> then <package>), at most 2 MB. "
+                                    "The designer-authoring skill has a minimal graph; designer.read_doc has the format.")},
+             {"sbs", schema::string("Instead of name and xml: a graph already under art/src "
+                                    "(\"art/src/designer/tiles.sbs\")")}});
+    }
+    if (tool == "designer.search_docs") {
+        return schema::object(
+            {{"query", schema::string("Words to search for (\"paraminput defaultWidget\", \"compInstance outputBridging\", "
+                                      "\"clouds\")")},
+             {"section", schema::string("Optional: only this part of the docs",
+                                        {"reference", "python", "samples", "templates", "library"})},
+             {"maxResults", schema::integer("At most this many pages (default 10)", 1, 50)}},
+            {"query"});
+    }
+    if (tool == "designer.read_doc") {
+        return schema::object({{"page", schema::string("A page from designer.search_docs (\"reference/sbs_reference\", "
+                                                       "\"library/clouds_1\")")},
+                               {"offset", schema::integer("Optional: where to continue a long page (its nextOffset)", 0,
+                                                          100000000)}},
+                              {"page"});
     }
     if (tool == "designer.bake_mesh_maps") {
         json maps = schema::array(
@@ -662,6 +683,817 @@ std::string mapSuffixForUsage(std::string_view usage) {
     return {};
 }
 
+// ---- an agent-written graph -------------------------------------------------------------------------------------------
+
+namespace {
+
+struct XmlFault {
+    std::size_t line = 0;
+    std::string what;
+};
+
+// One reference an .sbs makes to a file: a dependency's filename or a resource's filepath, with its line.
+struct SbsReference {
+    std::string element;
+    std::string value;
+    std::size_t line = 0;
+};
+
+bool xmlNameChar(char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return std::isalnum(u) || c == '_' || c == '-' || c == '.' || c == ':' || u >= 0x80;
+}
+
+// `&...;` at text[i]: a known entity or a character reference. Returns its length, or 0 when it is not one.
+std::size_t entityLength(std::string_view text, std::size_t i) {
+    const std::size_t end = text.find(';', i);
+    if (end == std::string_view::npos || end - i > 12) {
+        return 0;
+    }
+    const std::string_view name = text.substr(i + 1, end - i - 1);
+    if (name == "amp" || name == "lt" || name == "gt" || name == "quot" || name == "apos") {
+        return end - i + 1;
+    }
+    if (name.size() >= 2 && name[0] == '#') {
+        const bool hex = name[1] == 'x' || name[1] == 'X';
+        const std::string_view digits = name.substr(hex ? 2 : 1);
+        if (digits.empty()) {
+            return 0;
+        }
+        for (const char c : digits) {
+            if (!(hex ? std::isxdigit(static_cast<unsigned char>(c)) : std::isdigit(static_cast<unsigned char>(c)))) {
+                return 0;
+            }
+        }
+        return end - i + 1;
+    }
+    return 0;
+}
+
+std::string decodeEntities(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '&') {
+            out += s[i];
+            continue;
+        }
+        const std::size_t n = entityLength(s, i);
+        if (n == 0) {
+            out += s[i];
+            continue;
+        }
+        const std::string_view name = s.substr(i + 1, n - 2);
+        if (name == "amp") {
+            out += '&';
+        } else if (name == "lt") {
+            out += '<';
+        } else if (name == "gt") {
+            out += '>';
+        } else if (name == "quot") {
+            out += '"';
+        } else if (name == "apos") {
+            out += '\'';
+        } else {
+            const bool hex = name[1] == 'x' || name[1] == 'X';
+            const unsigned long cp = std::strtoul(std::string(name.substr(hex ? 2 : 1)).c_str(), nullptr, hex ? 16 : 10);
+            if (cp < 0x80) {
+                out += static_cast<char>(cp);
+            } else if (cp < 0x800) {
+                out += static_cast<char>(0xC0 | (cp >> 6));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                out += static_cast<char>(0xE0 | (cp >> 12));
+                out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | (cp >> 18));
+                out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+                out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (cp & 0x3F));
+            }
+        }
+        i += n - 1;
+    }
+    return out;
+}
+
+// A strict, small XML reader: enough to say whether a file is well-formed, which element is the root, and what the
+// file-naming elements of an .sbs hold. No DOCTYPE, so no entity of the file's own: nothing is expanded or fetched.
+std::optional<XmlFault> scanXml(std::string_view x, std::string& root, std::vector<SbsReference>& refs) {
+    std::size_t line = 1;
+    std::size_t i = 0;
+    std::vector<std::string> stack;
+    bool rootSeen = false;
+    const auto advance = [&](std::size_t to) {
+        for (; i < to && i < x.size(); ++i) {
+            if (x[i] == '\n') {
+                ++line;
+            }
+        }
+    };
+    const auto fault = [&](std::string what) { return XmlFault{line, std::move(what)}; };
+    // A byte order mark is allowed.
+    if (x.substr(0, 3) == "\xEF\xBB\xBF") {
+        i = 3;
+    }
+    while (i < x.size()) {
+        const char c = x[i];
+        if (c != '<') {
+            if (c == '&') {
+                if (entityLength(x, i) == 0) {
+                    return fault("a '&' that starts no entity (write &amp;)");
+                }
+            } else if (stack.empty() && !std::isspace(static_cast<unsigned char>(c))) {
+                return fault("text outside the root element");
+            }
+            advance(i + 1);
+            continue;
+        }
+        const std::string_view rest = x.substr(i);
+        if (rest.substr(0, 4) == "<!--") {
+            const std::size_t end = x.find("-->", i + 4);
+            if (end == std::string_view::npos) {
+                return fault("a comment that is never closed");
+            }
+            advance(end + 3);
+            continue;
+        }
+        if (rest.substr(0, 9) == "<![CDATA[") {
+            if (stack.empty()) {
+                return fault("CDATA outside the root element");
+            }
+            const std::size_t end = x.find("]]>", i + 9);
+            if (end == std::string_view::npos) {
+                return fault("a CDATA section that is never closed");
+            }
+            advance(end + 3);
+            continue;
+        }
+        if (rest.substr(0, 2) == "<!") {
+            return fault(rest.substr(0, 9) == "<!DOCTYPE" ? "a DOCTYPE: an .sbs has none, and none is read"
+                                                          : "a declaration (<!...): an .sbs has none");
+        }
+        if (rest.substr(0, 2) == "<?") {
+            const std::size_t end = x.find("?>", i + 2);
+            if (end == std::string_view::npos) {
+                return fault("a processing instruction that is never closed");
+            }
+            advance(end + 2);
+            continue;
+        }
+        const bool closing = rest.substr(0, 2) == "</";
+        std::size_t j = i + (closing ? 2 : 1);
+        const std::size_t nameStart = j;
+        while (j < x.size() && xmlNameChar(x[j])) {
+            ++j;
+        }
+        const std::string name(x.substr(nameStart, j - nameStart));
+        if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])) || name[0] == '-' || name[0] == '.') {
+            return fault("a '<' that starts no element (write &lt;)");
+        }
+        if (closing) {
+            while (j < x.size() && std::isspace(static_cast<unsigned char>(x[j]))) {
+                ++j;
+            }
+            if (j >= x.size() || x[j] != '>') {
+                return fault(fmt::format("</{}> is not closed with '>'", name));
+            }
+            if (stack.empty() || stack.back() != name) {
+                return fault(stack.empty() ? fmt::format("</{}> closes nothing", name)
+                                           : fmt::format("</{}> where </{}> was expected", name, stack.back()));
+            }
+            stack.pop_back();
+            advance(j + 1);
+            continue;
+        }
+        if (stack.empty()) {
+            if (rootSeen) {
+                return fault("a second root element: an .sbs has one, <package>");
+            }
+            rootSeen = true;
+            root = name;
+        }
+        const std::size_t tagLine = line;
+        std::set<std::string> seen;
+        bool selfClosing = false;
+        for (;;) {
+            const std::size_t ws = j;
+            while (j < x.size() && std::isspace(static_cast<unsigned char>(x[j]))) {
+                ++j;
+            }
+            if (j >= x.size()) {
+                return fault(fmt::format("<{}> is never closed with '>'", name));
+            }
+            if (x[j] == '>') {
+                break;
+            }
+            if (x[j] == '/' && j + 1 < x.size() && x[j + 1] == '>') {
+                selfClosing = true;
+                ++j;
+                break;
+            }
+            if (j == ws) {
+                return fault(fmt::format("<{}> has no space before an attribute", name));
+            }
+            const std::size_t an = j;
+            while (j < x.size() && xmlNameChar(x[j])) {
+                ++j;
+            }
+            const std::string attr(x.substr(an, j - an));
+            if (attr.empty()) {
+                return fault(fmt::format("<{}> has a stray '{}'", name, std::string(1, x[j])));
+            }
+            while (j < x.size() && std::isspace(static_cast<unsigned char>(x[j]))) {
+                ++j;
+            }
+            if (j >= x.size() || x[j] != '=') {
+                return fault(fmt::format("the attribute {} of <{}> has no value", attr, name));
+            }
+            ++j;
+            while (j < x.size() && std::isspace(static_cast<unsigned char>(x[j]))) {
+                ++j;
+            }
+            if (j >= x.size() || (x[j] != '"' && x[j] != '\'')) {
+                return fault(fmt::format("the value of {} in <{}> is not in quotes", attr, name));
+            }
+            const char q = x[j];
+            const std::size_t vs = j + 1;
+            const std::size_t ve = x.find(q, vs);
+            if (ve == std::string_view::npos) {
+                return fault(fmt::format("the value of {} in <{}> is never closed", attr, name));
+            }
+            const std::string_view value = x.substr(vs, ve - vs);
+            for (std::size_t k = 0; k < value.size(); ++k) {
+                if (value[k] == '<') {
+                    return fault(fmt::format("a '<' inside the value of {} in <{}> (write &lt;)", attr, name));
+                }
+                if (value[k] == '&' && entityLength(value, k) == 0) {
+                    return fault(fmt::format("a '&' that starts no entity in the value of {} in <{}> (write &amp;)", attr, name));
+                }
+            }
+            if (!seen.insert(attr).second) {
+                return fault(fmt::format("<{}> has the attribute {} twice", name, attr));
+            }
+            // The elements that name a file: a dependency's filename, a resource's filepath (and any element that
+            // holds a URL to a file).
+            if (attr == "v" && ((name == "filename" && !stack.empty() && stack.back() == "dependency") ||
+                                (name == "filepath"))) {
+                refs.push_back(SbsReference{name, decodeEntities(value), tagLine});
+            } else if (attr == "v" && lower(std::string(value.substr(0, 5))) == "file:") {
+                refs.push_back(SbsReference{name, decodeEntities(value), tagLine});
+            }
+            j = ve + 1;
+        }
+        if (!selfClosing) {
+            stack.push_back(name);
+        }
+        advance(j + 1);
+    }
+    if (!stack.empty()) {
+        return fault(fmt::format("<{}> is never closed", stack.back()));
+    }
+    if (!rootSeen) {
+        return XmlFault{line, "no element at all"};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+Result<void> checkSbsGraph(std::string_view xml, const fs::path& sbsFile, const fs::path& project) {
+    if (xml.size() > kSbsMaxBytes) {
+        return fail("the graph is {:.1f} MB; designer.cook takes at most {} MB", static_cast<double>(xml.size()) / (1 << 20),
+                    kSbsMaxBytes >> 20);
+    }
+    if (trim(xml).empty()) {
+        return fail("the graph is empty");
+    }
+    if (trim(xml).front() != '<') {
+        return fail("the graph is not XML: an .sbs is the XML Designer saves, starting <?xml ...?> then <package>");
+    }
+    std::string root;
+    std::vector<SbsReference> refs;
+    if (const auto f = scanXml(xml, root, refs)) {
+        return fail("the graph is not well-formed XML: line {}: {}", f->line, f->what);
+    }
+    if (root != "package") {
+        return fail("the root element is <{}>; an .sbs has one root, <package>", root);
+    }
+    const fs::path proj = resolvedPath(project);
+    const fs::path base = resolvedPath(sbsFile).parent_path();
+    for (const SbsReference& r : refs) {
+        const std::string& v = r.value;
+        const auto refused = [&](const std::string& why) {
+            return fail("line {}: <{} v=\"{}\"> {}", r.line, r.element, v, why);
+        };
+        // A `..` step, either slash.
+        {
+            std::string norm = v;
+            std::replace(norm.begin(), norm.end(), '\\', '/');
+            std::istringstream parts(norm);
+            std::string part;
+            while (std::getline(parts, part, '/')) {
+                if (part == "..") {
+                    return refused("steps out with '..': refer to Designer's packages as sbs://<name>.sbs, or to a file "
+                                   "in the project from below the graph's folder");
+                }
+            }
+        }
+        if (v == "?himself" || v.empty()) {
+            continue;
+        }
+        const std::string scheme = lower(v.substr(0, v.find(':') == std::string::npos ? 0 : v.find(':') + 1));
+        if (scheme == "sbs:") {
+            if (v.rfind("sbs://", 0) != 0) {
+                return refused("is not a Designer package (sbs://<name>.sbs)");
+            }
+            continue;
+        }
+        if (!scheme.empty() && scheme.size() > 2) { // "c:" would be a drive, which macOS has not
+            return refused(fmt::format("refers through {}; only Designer's own packages (sbs://) and files in the project "
+                                       "are allowed",
+                                       scheme));
+        }
+        const fs::path given{v};
+        const fs::path full = resolvedPath(given.is_absolute() ? given : base / given);
+        if (!inside(full, proj)) {
+            return refused("is outside the project: only Designer's own packages (sbs://) and files in the project are "
+                           "allowed");
+        }
+    }
+    return {};
+}
+
+std::string tidyCookerMessage(const std::string& out, const std::string& err, const fs::path& project,
+                              const fs::path& packages) {
+    // The error blocks: a line tagged [ERROR], and the untagged lines that continue it.
+    struct Kept {
+        std::string text;
+        bool detail; // continues the line before it
+    };
+    std::vector<Kept> lines;
+    std::vector<Kept> generic;
+    bool inError = false;
+    std::istringstream all(err + "\n" + out);
+    std::string raw;
+    std::vector<std::pair<std::string, std::string>> paths; // prefix -> what to write instead
+    for (const fs::path& p : {resolvedPath(project), project}) {
+        if (!p.empty()) {
+            paths.emplace_back(p.string() + "/", "");
+        }
+    }
+    for (const fs::path& p : {resolvedPath(packages), packages}) {
+        if (!p.empty()) {
+            paths.emplace_back(p.string() + "/", "sbs://");
+        }
+    }
+    static const std::regex kTag{R"(^(\[[A-Za-z]+\])(\[[^\]]*\])*)"};
+    static const std::regex kLineCol{R"(\(line=(\d+), column=(\d+)\))"};
+    while (std::getline(all, raw)) {
+        std::smatch m;
+        std::string line = raw;
+        bool detail = true;
+        if (std::regex_search(line, m, kTag, std::regex_constants::match_continuous)) {
+            inError = lower(m.str(1)) == "[error]";
+            line = line.substr(static_cast<std::size_t>(m.length(0)));
+            detail = !line.empty() && std::isspace(static_cast<unsigned char>(line.front()));
+        }
+        if (!inError) {
+            continue;
+        }
+        line = trim(line);
+        if (line.empty()) {
+            continue;
+        }
+        for (const auto& [prefix, with] : paths) {
+            for (std::size_t at = line.find(prefix); at != std::string::npos; at = line.find(prefix, at + with.size())) {
+                line.replace(at, prefix.size(), with);
+            }
+        }
+        line = std::regex_replace(line, kLineCol, "(line $1, column $2)");
+        for (const char* noise : {" (uid=0)"}) {
+            for (std::size_t at = line.find(noise); at != std::string::npos; at = line.find(noise)) {
+                line.erase(at, std::strlen(noise));
+            }
+        }
+        if (lower(line).rfind("reading xml error:", 0) == 0) {
+            line = trim(line.substr(18));
+        }
+        // Lines the cooker adds after every failure say nothing about this one.
+        const std::string l = lower(line);
+        if (l.find("failed to create package") != std::string::npos || l.find("cannot open the package") != std::string::npos ||
+            l.find("cooking fail") != std::string::npos || l.find("built-in packages location") != std::string::npos ||
+            l.rfind("xml read error", 0) == 0) {
+            if (l.rfind("xml read error", 0) != 0) {
+                generic.push_back(Kept{line, false});
+            }
+            continue;
+        }
+        const bool seen = std::any_of(lines.begin(), lines.end(), [&](const Kept& k) { return k.text == line; });
+        if (!seen) {
+            lines.push_back(Kept{line, detail && !lines.empty()});
+        }
+    }
+    if (lines.empty()) {
+        lines = generic;
+    }
+    // At most three problems, each with its details.
+    std::string msg;
+    std::size_t problems = 0;
+    std::size_t total = 0;
+    for (const Kept& k : lines) {
+        total += k.detail ? 0 : 1;
+    }
+    for (const Kept& k : lines) {
+        if (!k.detail) {
+            ++problems;
+        }
+        if (problems > 3) {
+            break;
+        }
+        std::string t = k.text;
+        if (t.size() > 160) {
+            t = t.substr(0, 157) + "...";
+        }
+        msg += msg.empty() ? t : (k.detail ? ": " : "; ") + t;
+    }
+    if (total > 3) {
+        msg += fmt::format(" (and {} more)", total - 3);
+    }
+    return msg;
+}
+
+// ---- Designer's bundled docs ------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::size_t kDocPageCap = 24u << 10;
+
+// An .sbs as a page: icon and thumbnail data left out, one element per line from the graph level down.
+std::string sbsAsText(std::string text) {
+    static const std::regex kData{R"(<strdata v="[^"]{64,}"/>)"};
+    text = std::regex_replace(text, kData, "<strdata v=\"(image data left out)\"/>");
+    std::string out;
+    out.reserve(text.size() + text.size() / 16);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '<' && i > 0 && text[i - 1] == '>' && i + 1 < text.size() && text[i + 1] != '/') {
+            out += '\n';
+        }
+        out += text[i];
+    }
+    return out;
+}
+
+std::string firstMatch(const std::string& text, const std::regex& re) {
+    std::smatch m;
+    return std::regex_search(text, m, re) ? m.str(1) : std::string{};
+}
+
+} // namespace
+
+fs::path designerResources(const fs::path& app) { return app / "Contents" / "Resources"; }
+
+std::string htmlToText(std::string_view html) {
+    std::string out;
+    out.reserve(html.size() / 2);
+    bool pre = false;
+    bool space = false;
+    const auto newline = [&] {
+        while (!out.empty() && out.back() == ' ') {
+            out.pop_back();
+        }
+        if (!out.empty() && out.back() != '\n') {
+            out += '\n';
+        }
+        space = false;
+    };
+    std::size_t i = 0;
+    while (i < html.size()) {
+        if (html[i] == '<') {
+            const std::size_t end = html.find('>', i);
+            if (end == std::string_view::npos) {
+                break;
+            }
+            std::string tag = lower(std::string(html.substr(i + 1, end - i - 1)));
+            const bool closing = !tag.empty() && tag[0] == '/';
+            std::string name = tag.substr(closing ? 1 : 0);
+            name = name.substr(0, name.find_first_of(" \t\n/"));
+            if (!closing && (name == "script" || name == "style")) {
+                const std::size_t close = lower(std::string(html.substr(end))).find("</" + name);
+                i = close == std::string::npos ? html.size() : end + close;
+                const std::size_t gt = html.find('>', i);
+                i = gt == std::string_view::npos ? html.size() : gt + 1;
+                continue;
+            }
+            if (name == "pre") {
+                pre = !closing;
+                newline();
+            } else if (name == "br" || name == "p" || name == "div" || name == "li" || name == "tr" || name == "dt" ||
+                       name == "dd" || name == "table" || name == "ul" || name == "ol" || name == "dl" ||
+                       name == "section" || name == "title" ||
+                       (name.size() == 2 && name[0] == 'h' && std::isdigit(static_cast<unsigned char>(name[1])))) {
+                newline();
+            } else if (name == "td" || name == "th") {
+                out += ' ';
+            }
+            i = end + 1;
+            continue;
+        }
+        if (html[i] == '&') {
+            std::size_t n = entityLength(html, i);
+            std::string named;
+            if (n == 0) {
+                const std::size_t semi = html.find(';', i);
+                if (semi != std::string_view::npos && semi - i <= 8) {
+                    named = std::string(html.substr(i + 1, semi - i - 1));
+                    static const std::map<std::string, std::string> kNamed{
+                        {"nbsp", " "}, {"mdash", "—"}, {"ndash", "–"}, {"hellip", "…"}, {"para", "¶"},
+                        {"copy", "©"}, {"rsquo", "’"}, {"lsquo", "‘"}, {"rdquo", "”"},
+                        {"ldquo", "“"}};
+                    const auto it = kNamed.find(named);
+                    if (it != kNamed.end()) {
+                        out += it->second;
+                        space = false;
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+                out += '&';
+                ++i;
+                continue;
+            }
+            out += decodeEntities(html.substr(i, n));
+            space = false;
+            i += n;
+            continue;
+        }
+        const char c = html[i];
+        if (pre) {
+            out += c;
+        } else if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!out.empty() && out.back() != '\n' && !space) {
+                out += ' ';
+                space = true;
+            }
+        } else {
+            out += c;
+            space = false;
+        }
+        ++i;
+    }
+    // At most one blank line in a row.
+    std::string tidy;
+    tidy.reserve(out.size());
+    int newlines = 0;
+    for (const char c : out) {
+        newlines = c == '\n' ? newlines + 1 : 0;
+        if (newlines <= 2) {
+            tidy += c;
+        }
+    }
+    return trim(tidy);
+}
+
+const std::vector<std::string>& DesignerDocs::sections() {
+    static const std::vector<std::string> s{"reference", "python", "samples", "templates", "library"};
+    return s;
+}
+
+Result<void> DesignerDocs::load() {
+    // Under mutex_.
+    if (loaded_) {
+        return {};
+    }
+    std::error_code ec;
+    const auto add = [&](Page p) {
+        p.lower = lower(p.path + "\n" + p.title + "\n" + p.text);
+        byPath_[p.path] = pages_.size();
+        pages_.push_back(std::move(p));
+    };
+    const fs::path ref = dir_ / "documentation" / "sbs_reference.md";
+    if (fs::is_regular_file(ref, ec)) {
+        add(Page{"reference/sbs_reference", "The .sbs file format (XML)", ref, readCapped(ref, 4u << 20), {}, false});
+    }
+    const fs::path html = dir_ / "documentation" / "pythonapi" / "html";
+    if (fs::is_directory(html, ec)) {
+        static const std::regex kTitle{R"(<title>([^<]*)</title>)", std::regex::icase};
+        std::vector<fs::path> files;
+        for (fs::recursive_directory_iterator it(html, fs::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec)) {
+            if (ec) {
+                break;
+            }
+            const std::string first = it->path().lexically_relative(html).begin()->string();
+            if (it->is_directory() && (first == "_sources" || first == "_static" || first.front() == '.')) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (it->is_regular_file() && it->path().extension() == ".html") {
+                files.push_back(it->path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path& f : files) {
+            const fs::path rel = f.lexically_relative(html);
+            const std::string name = rel.generic_string();
+            if (name == "genindex.html" || name == "search.html" || name == "py-modindex.html") {
+                continue;
+            }
+            std::string relPath = fs::path(rel).replace_extension().generic_string();
+            if (relPath.rfind("pythonapi/", 0) == 0) {
+                relPath = relPath.substr(10);
+            }
+            const std::string raw = readCapped(f, 4u << 20);
+            add(Page{"python/" + relPath, htmlToText(firstMatch(raw, kTitle)), f, htmlToText(raw), {}, false});
+        }
+    }
+    const fs::path samples = dir_ / "python" / "samples";
+    if (fs::is_directory(samples, ec)) {
+        std::vector<fs::path> files;
+        for (const auto& e : fs::directory_iterator(samples, ec)) {
+            if (e.is_regular_file() && e.path().extension() == ".py" && e.path().filename() != "__init__.py") {
+                files.push_back(e.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path& f : files) {
+            add(Page{"samples/" + f.stem().string(), f.filename().string(), f, readCapped(f, 1u << 20), {}, false});
+        }
+    }
+    static const std::regex kGraphId{R"(<graph>\s*<identifier v="([^"]*)\")"};
+    static const std::regex kDescription{R"(<description v="([^"]*)\")"};
+    static const std::regex kLabel{R"(<label v="([^"]*)\")"};
+    const fs::path templates = dir_ / "templates";
+    if (fs::is_directory(templates, ec)) {
+        std::vector<fs::path> files;
+        for (const auto& e : fs::directory_iterator(templates, ec)) {
+            if (e.is_regular_file() && e.path().extension() == ".sbs") {
+                files.push_back(e.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path& f : files) {
+            Page p{"templates/" + f.stem().string(), {}, f, {}, {}, true};
+            const std::string head = readCapped(f, 64u << 10);
+            p.title = decodeEntities(firstMatch(head, kLabel));
+            p.lower = lower(p.path + "\n" + p.title + "\n" + decodeEntities(firstMatch(head, kDescription)) + "\n" +
+                            firstMatch(head, kGraphId));
+            byPath_[p.path] = pages_.size();
+            pages_.push_back(std::move(p));
+        }
+    }
+    const fs::path packages = dir_ / "packages";
+    if (fs::is_directory(packages, ec)) {
+        std::vector<fs::path> files;
+        for (fs::recursive_directory_iterator it(packages, fs::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec)) {
+            if (ec) {
+                break;
+            }
+            if (it->is_regular_file() && it->path().extension() == ".sbs") {
+                files.push_back(it->path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path& f : files) {
+            Page p{"library/" + f.lexically_relative(packages).replace_extension().generic_string(), {}, f, {}, {}, true};
+            // The graphs' names and the first description: what a search by surface or pattern needs, without reading
+            // the library's 127 MB.
+            const std::string head = readCapped(f, 64u << 10);
+            std::string ids;
+            for (std::sregex_iterator it(head.begin(), head.end(), kGraphId), end; it != end; ++it) {
+                ids += (*it)[1].str() + " ";
+            }
+            p.title = decodeEntities(firstMatch(head, kLabel));
+            p.lower = lower(p.path + "\n" + p.title + "\n" + ids + "\n" + decodeEntities(firstMatch(head, kDescription)));
+            byPath_[p.path] = pages_.size();
+            pages_.push_back(std::move(p));
+        }
+    }
+    if (pages_.empty()) {
+        return fail("Substance 3D Designer's documentation was not found in '{}'", dir_.string());
+    }
+    loaded_ = true;
+    return {};
+}
+
+Result<json> DesignerDocs::search(const std::string& query, const std::string& section, int maxResults) {
+    const std::lock_guard lock(mutex_);
+    if (!section.empty() && std::find(sections().begin(), sections().end(), section) == sections().end()) {
+        return fail("there is no section '{}': reference, python, samples, templates or library", section);
+    }
+    if (auto l = load(); !l) {
+        return std::unexpected(l.error());
+    }
+    std::vector<std::string> words;
+    {
+        std::string w;
+        for (const char c : query + " ") {
+            const auto u = static_cast<unsigned char>(c);
+            if (std::isalnum(u) || c == '_' || c == '.' || c == '$') {
+                w += static_cast<char>(std::tolower(u));
+            } else if (!w.empty()) {
+                while (!w.empty() && w.back() == '.') {
+                    w.pop_back();
+                }
+                if (!w.empty()) {
+                    words.push_back(w);
+                }
+                w.clear();
+            }
+        }
+    }
+    if (words.empty()) {
+        return fail("the query has no words");
+    }
+    struct Hit {
+        double score;
+        std::size_t page;
+    };
+    std::vector<Hit> hits;
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+        const Page& p = pages_[i];
+        if (!section.empty() && p.path.rfind(section + "/", 0) != 0) {
+            continue;
+        }
+        double score = 0;
+        bool all = true;
+        const std::string lowerTitle = lower(p.title);
+        for (const std::string& w : words) {
+            std::size_t count = 0;
+            for (std::size_t at = p.lower.find(w); at != std::string::npos && count < 20; at = p.lower.find(w, at + w.size())) {
+                ++count;
+            }
+            if (count == 0) {
+                all = false;
+                break;
+            }
+            score += static_cast<double>(count);
+            if (lowerTitle.find(w) != std::string::npos) {
+                score += 25;
+            }
+            if (p.path.find(w) != std::string::npos) {
+                score += 15;
+            }
+        }
+        if (all && score > 0) {
+            hits.push_back({score, i});
+        }
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+    json out = json::array();
+    for (std::size_t k = 0; k < hits.size() && static_cast<int>(k) < maxResults; ++k) {
+        const Page& p = pages_[hits[k].page];
+        std::string snippet;
+        if (!p.lazy) {
+            const std::string lowerText = lower(p.text);
+            const std::size_t at = lowerText.find(words.front());
+            if (at != std::string::npos) {
+                const std::size_t from = at > 120 ? at - 120 : 0;
+                snippet = p.text.substr(from, 300);
+            }
+        } else {
+            snippet = p.lower.substr(p.lower.find('\n') + 1, 300);
+        }
+        out.push_back(json{{"page", p.path}, {"title", p.title}, {"snippet", snippet}});
+    }
+    return json{{"results", out}, {"total", hits.size()}};
+}
+
+Result<json> DesignerDocs::page(const std::string& path, std::size_t offset) {
+    const std::lock_guard lock(mutex_);
+    if (auto l = load(); !l) {
+        return std::unexpected(l.error());
+    }
+    std::string key = path;
+    for (const char* ext : {".html", ".md", ".py", ".sbs"}) {
+        const std::size_t n = std::strlen(ext);
+        if (key.size() > n && key.compare(key.size() - n, n, ext) == 0) {
+            key.resize(key.size() - n);
+        }
+    }
+    const auto it = byPath_.find(key);
+    if (it == byPath_.end()) {
+        return fail("there is no page '{}' in Designer's docs: find one with designer.search_docs", path);
+    }
+    Page& p = pages_[it->second];
+    std::string text;
+    if (p.lazy) {
+        std::error_code ec;
+        const std::uintmax_t bytes = fs::file_size(p.file, ec);
+        // Read in place each time: the library is not kept in memory.
+        text = sbsAsText(readCapped(p.file, ec ? 0 : static_cast<std::size_t>(std::min<std::uintmax_t>(bytes, 32u << 20))));
+    } else {
+        text = p.text;
+    }
+    const std::size_t from = std::min(offset, text.size());
+    const std::string part = text.substr(from, kDocPageCap);
+    const std::size_t next = from + part.size();
+    return json{{"page", p.path}, {"title", p.title}, {"text", part},
+                {"nextOffset", next < text.size() ? json(next) : json(nullptr)}};
+}
+
 // ---- the tools --------------------------------------------------------------------------------------------------------
 
 const std::vector<DesignerToolSpec>& designerToolSpecs() {
@@ -688,8 +1520,12 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "a show starts.",
          false, true},
         {"designer.cook", "Compile a Designer graph",
-         "Compile an editable Designer graph (.sbs) inside the project into a material (.sbsar) in "
-         "art/materials/<graph>/, which designer.info and designer.render then take.",
+         "Compile an editable Designer graph (.sbs) into a material (.sbsar) in art/materials/<name>/, which "
+         "designer.info and designer.render then take. Either write the graph: name and xml (the whole .sbs XML), which "
+         "Studio keeps as art/src/designer/<name>.sbs, the source; or name one already under art/src with sbs. Only for "
+         "a surface no library material can make. Studio checks the XML first (well-formed, at most 2 MB, files only "
+         "from Designer's own packages, sbs://, or inside the project); a graph that does not compile comes back with "
+         "the compiler's reason, often with the line and column.",
          false, true},
         {"designer.bake_mesh_maps", "Bake maps from a model",
          "Bake ambient occlusion, curvature, thickness, world-space normals or position from a model in the project (GLB, "
@@ -706,6 +1542,17 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "output as the mask. Every map must be the mask's size. Runs in AV Gen on the CPU; Studio keeps the settings "
          "as art/src/designer/<name>.recipe.json.",
          false, false},
+        {"designer.search_docs", "Search Designer's docs",
+         "Search the docs Substance 3D Designer installs, read in place: the .sbs graph format reference, the Python "
+         "API, the Python samples that build graphs, the material templates and the library graphs (by name and "
+         "description). Use it before writing a graph for designer.cook. Answers page names to read with "
+         "designer.read_doc.",
+         true, false},
+        {"designer.read_doc", "Read a Designer docs page",
+         "One page of Designer's installed docs, as text: the format reference (reference/sbs_reference), a Python API "
+         "page, a sample, or a template or library graph's XML (templates/<name>, library/<name>) to model a graph on. "
+         "A long page comes in parts: pass nextOffset as offset.",
+         true, false},
     };
     return specs;
 }
@@ -794,6 +1641,7 @@ void DesignerLane::configure(DesignerConfig config) {
     config_ = std::move(config);
     bundled_ = bundled;
     info_.clear();
+    docs_ = config_.app.empty() ? nullptr : std::make_shared<DesignerDocs>(designerResources(resolvedPath(config_.app)));
 }
 
 DesignerConfig DesignerLane::config() const {
@@ -1037,12 +1885,19 @@ api::CallResult DesignerLane::call(const std::string& tool, const json& argument
         return refused(ToolErrorCode::Unavailable, "Substance 3D Designer is not available: " + s.reason,
                        "use Blender materials instead, and say why in the report");
     }
+    if (!arguments.is_object()) {
+        return refused(ToolErrorCode::InvalidArguments, "the arguments must be an object");
+    }
+    if (tool == "designer.search_docs" || tool == "designer.read_doc") {
+        try {
+            return docs(tool, arguments); // reads Designer's bundle only: no project needed
+        } catch (const json::exception& e) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("an argument has the wrong type: {}", e.what()));
+        }
+    }
     if (project.empty()) {
         return refused(ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                        "the person must open or create a project first");
-    }
-    if (!arguments.is_object()) {
-        return refused(ToolErrorCode::InvalidArguments, "the arguments must be an object");
     }
     try {
         if (tool == "designer.list_materials") {
@@ -1064,6 +1919,33 @@ api::CallResult DesignerLane::call(const std::string& tool, const json& argument
     } catch (const json::exception& e) {
         return refused(ToolErrorCode::InvalidArguments, fmt::format("an argument has the wrong type: {}", e.what()));
     }
+}
+
+api::CallResult DesignerLane::docs(const std::string& tool, const json& arguments) {
+    std::shared_ptr<DesignerDocs> docs;
+    {
+        const std::lock_guard lock(mutex_);
+        docs = docs_;
+    }
+    if (docs == nullptr) {
+        return refused(ToolErrorCode::Unavailable, "Substance 3D Designer's docs are not available");
+    }
+    const bool search = tool == "designer.search_docs";
+    if (!arguments.contains(search ? "query" : "page")) {
+        return refused(ToolErrorCode::InvalidArguments, search ? "give a query" : "give a page from designer.search_docs");
+    }
+    Result<json> r = search ? docs->search(arguments.at("query").get<std::string>(), arguments.value("section", std::string{}),
+                                           std::clamp(arguments.value("maxResults", 10), 1, 50))
+                            : docs->page(arguments.at("page").get<std::string>(),
+                                         arguments.value("offset", static_cast<std::size_t>(0)));
+    if (!r) {
+        return refused(ToolErrorCode::NotFound, r.error().message);
+    }
+    api::CallResult out;
+    out.result = std::move(*r);
+    out.summary = search ? fmt::format("{} page(s) of Designer's docs found", out.result.value("total", 0))
+                         : fmt::format("read '{}'", out.result.value("page", std::string{}));
+    return out;
 }
 
 api::CallResult DesignerLane::listMaterials(const json& arguments, const fs::path& project) const {
@@ -1613,22 +2495,75 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
 }
 
 api::CallResult DesignerLane::cook(const json& arguments, const fs::path& project, const std::function<bool()>& cancelled) {
-    if (!arguments.contains("sbs")) {
-        return refused(ToolErrorCode::InvalidArguments, "name an .sbs file in the project");
+    const bool byPath = arguments.contains("sbs");
+    const bool byText = arguments.contains("xml");
+    if (byPath == byText) {
+        return refused(ToolErrorCode::InvalidArguments,
+                       byPath ? "give either sbs (a graph already under art/src) or name and xml (a graph to write), not both"
+                              : "give either sbs (a graph under art/src) or name and xml (the graph's XML, which Studio "
+                                "keeps as art/src/designer/<name>.sbs)");
     }
     const fs::path root = resolvedPath(project);
-    const fs::path given{arguments.at("sbs").get<std::string>()};
-    const fs::path full = resolvedPath(given.is_absolute() ? given : root / given);
+    const fs::path srcRoot = root / "art" / "src";
+    fs::path full;
+    std::string text;
+    std::string stem;
     std::error_code ec;
-    if (!inside(full, root) || full.extension() != ".sbs" || !fs::is_regular_file(full, ec)) {
-        return refused(ToolErrorCode::NotFound, fmt::format("there is no .sbs '{}' in the project", given.string()));
+    if (byPath) {
+        const std::string given = arguments.at("sbs").get<std::string>();
+        const fs::path g{given};
+        full = resolvedPath(g.is_absolute() ? g : root / g);
+        if (!inside(full, srcRoot) || full.extension() != ".sbs") {
+            return refused(ToolErrorCode::InvalidArguments,
+                           fmt::format("'{}' is not an .sbs under the project's art/src folder", given),
+                           "write the graph with name and xml, or name one under art/src/designer/");
+        }
+        if (!fs::is_regular_file(full, ec)) {
+            return refused(ToolErrorCode::NotFound, fmt::format("there is no .sbs '{}' in the project", given));
+        }
+        if (fs::file_size(full, ec) > kSbsMaxBytes) {
+            return refused(ToolErrorCode::InvalidArguments,
+                           fmt::format("'{}' is larger than {} MB, the most designer.cook takes", given, kSbsMaxBytes >> 20));
+        }
+        text = readCapped(full, kSbsMaxBytes + 1);
+        stem = lower(full.stem().string());
+        if (!std::regex_match(stem, kNamePattern)) {
+            return refused(ToolErrorCode::InvalidArguments,
+                           fmt::format("'{}' is not a usable material name: rename the .sbs with lower case letters, digits, "
+                                       "'_' and '-'",
+                                       full.stem().string()));
+        }
+    } else {
+        stem = arguments.value("name", std::string{});
+        if (!std::regex_match(stem, kNamePattern)) {
+            return refused(ToolErrorCode::InvalidArguments,
+                           stem.empty() ? std::string("a graph written with xml needs a name")
+                                        : fmt::format("'{}' is not a usable name", stem),
+                           "lower case letters, digits, '_' and '-' (\"terracotta_tiles\")");
+        }
+        text = arguments.at("xml").get<std::string>();
+        full = srcRoot / "designer" / (stem + ".sbs");
     }
-    const std::string stem = lower(full.stem().string());
-    if (!std::regex_match(stem, kNamePattern)) {
-        return refused(ToolErrorCode::InvalidArguments,
-                       fmt::format("'{}' is not a usable material name: rename the .sbs with lower case letters, digits, "
-                                   "'_' and '-'",
-                                   full.stem().string()));
+    if (auto ok = checkSbsGraph(text, full, root); !ok) {
+        return refused(ToolErrorCode::InvalidArguments, ok.error().message, "fix the graph and compile it again");
+    }
+    const fs::path sbsRel = full.lexically_relative(root);
+    if (byText) {
+        fs::create_directories(full.parent_path(), ec);
+        const fs::path tmp = full.parent_path() / ("." + stem + ".sbs.tmp");
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out) {
+                fs::remove(tmp, ec);
+                return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", sbsRel.generic_string()));
+            }
+        }
+        fs::rename(tmp, full, ec);
+        if (ec) {
+            fs::remove(tmp, ec);
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", sbsRel.generic_string()));
+        }
     }
     const fs::path outRel = fs::path("art") / "materials" / stem;
     fs::create_directories(project / outRel, ec);
@@ -1640,27 +2575,39 @@ api::CallResult DesignerLane::cook(const json& arguments, const fs::path& projec
         return refused(ToolErrorCode::Internal, "Designer could not be started: " + run.error().message);
     }
     std::vector<std::string> removed;
-    const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
-    if (run->cutOff) {
+    std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
+    const auto dropProduced = [&] {
         for (const ProducedFile& f : produced) {
             fs::remove(project / f.path, ec);
         }
+        produced.clear();
+    };
+    if (run->cutOff) {
+        dropProduced();
         return refused(ToolErrorCode::Cancelled, "designer.cook was cut off: AV Gen stopped the Designer run", "do not retry it now",
-                       json{{"cutOff", true}, {"produced", json::array()}});
+                       json{{"cutOff", true}, {"produced", json::array()}, {"source", sbsRel.generic_string()}});
     }
-    const std::string problems = problemsOf(run->out, run->err);
+    const fs::path packages = designerResources(resolvedPath(config().app)) / "packages";
+    const std::string why = tidyCookerMessage(run->out, run->err, project, packages);
     const fs::path sbsar = project / outRel / (stem + ".sbsar");
-    if (run->exitCode != 0 || !fs::is_regular_file(sbsar, ec)) {
-        return refused(ToolErrorCode::Internal,
-                       fmt::format("the graph did not compile (exit {}){}", run->exitCode, problems.empty() ? "" : ": " + problems),
-                       "fix the graph and compile it again", json{{"produced", producedJson(produced)}});
+    // An error the cooker prints is a failed compile even when it exits 0 (it does, for a connection to a node the graph
+    // lacks): the material it wrote would render wrong, so it is not kept.
+    if (run->exitCode != 0 || !fs::is_regular_file(sbsar, ec) || !why.empty()) {
+        dropProduced();
+        return refused(ToolErrorCode::InvalidArguments,
+                       why.empty() ? fmt::format("the graph did not compile (the compiler stopped with code {})", run->exitCode)
+                                   : "the graph did not compile: " + why,
+                       "fix the graph in the source and compile it again",
+                       json{{"source", sbsRel.generic_string()}, {"produced", json::array()}});
     }
     api::CallResult r;
-    r.result = json{{"material", (outRel / (stem + ".sbsar")).generic_string()}, {"produced", producedJson(produced)}};
-    if (!problems.empty()) {
-        r.result["warnings"] = problems;
+    r.result = json{{"material", (outRel / (stem + ".sbsar")).generic_string()},
+                    {"source", sbsRel.generic_string()},
+                    {"produced", producedJson(produced)}};
+    if (const std::string warnings = problemsOf(run->out, run->err); !warnings.empty()) {
+        r.result["warnings"] = warnings;
     }
-    r.summary = fmt::format("compiled {}", (outRel / (stem + ".sbsar")).generic_string());
+    r.summary = fmt::format("compiled {} into {}", sbsRel.generic_string(), (outRel / (stem + ".sbsar")).generic_string());
     return r;
 }
 
@@ -1929,3 +2876,4 @@ api::CallResult DesignerLane::blend(const json& arguments, const fs::path& proje
 }
 
 } // namespace avgen::ai
+

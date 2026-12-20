@@ -18,8 +18,14 @@
 //                                the real one does; writes one PNG per requested output (all when none is named) at
 //                                2^L from `$outputsize@L,L`, prints log lines and then the real JSON report. An unknown
 //                                --set-value name is ignored, as the real one ignores it.
-//   sbscooker --output-path <dir> --output-name <stem> <file.sbs>   copies the .sbs (a material JSON as above) to
-//                                <dir>/<stem>.sbsar; a .sbs holding "BROKEN" fails with exit 1
+//   sbscooker --output-path <dir> --output-name <stem> <file.sbs>   reads the .sbs XML as the real one does, as far as
+//                                these tests need: each <graph>'s identifier, its <paraminput>s (type codes 256/512/
+//                                1024/2048 FLOAT1-4, 16/32 INTEGER1/2, 4 a bool, 1/2 IMAGE) and <graphoutput>s with
+//                                their usage, and writes them to <dir>/<stem>.sbsar as a material JSON (above). Its
+//                                failures are the real one's words: a <defaultWidget> without <options> is "invalid
+//                                member defaultWidget (line=L, column=C)" with exit 6; a <connRef> to a node the graph
+//                                does not have is "[ERROR][Cooker]Compositing: Unknown filter entry UID" with exit 0
+//                                (the real one still writes the .sbsar)
 //   substance3d_baker <Baker> --inputs <mesh> --output_path <dir> --output_name <n> --output_size W,H ...   writes a
 //                                grey <dir>/<n>.png
 //
@@ -42,6 +48,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -421,21 +428,88 @@ int sbsrender(const std::vector<std::string>& args) {
     return material.value("exit", 0);
 }
 
+// The `v` of the first <tag v="..."/> at or after `from`, or empty.
+std::string valueOf(const std::string& xml, const std::string& tag, std::size_t from, std::size_t to = std::string::npos) {
+    const std::size_t at = xml.find("<" + tag + " v=\"", from);
+    if (at == std::string::npos || at >= to) {
+        return {};
+    }
+    const std::size_t vs = at + tag.size() + 5;
+    return xml.substr(vs, xml.find('"', vs) - vs);
+}
+
+std::size_t lineAt(const std::string& text, std::size_t at) {
+    return 1 + static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
+}
+
 int sbscooker(const std::vector<std::string>& args) {
     const std::string dir = optionAfter(args, "--output-path");
     std::string stem = optionAfter(args, "--output-name");
     const std::string sbs = args.empty() ? std::string{} : args.back();
     const std::string text = slurp(sbs);
     record("sbscooker", args, json::array());
-    if (text.find("BROKEN") != std::string::npos) {
-        std::cerr << "[ERROR][sbscooker] the graph has a node with no input\n";
-        return 1;
+    // The real reader is strict about members: a widget has its options.
+    for (std::size_t at = text.find("<defaultWidget>"); at != std::string::npos; at = text.find("<defaultWidget>", at + 1)) {
+        const std::size_t end = text.find("</defaultWidget>", at);
+        if (end != std::string::npos && text.substr(at, end - at).find("<options") == std::string::npos) {
+            const std::size_t lineStart = text.rfind('\n', end);
+            const std::size_t column = end - (lineStart == std::string::npos ? 0 : lineStart + 1) + 1;
+            const std::string why = "Reading Xml Error: invalid member defaultWidget (line=" + std::to_string(lineAt(text, end)) +
+                                    ", column=" + std::to_string(column) + ")";
+            std::cerr << "[WARNING][SBSDataControl/SBSImporter]Xml read error :\n" << why << "\n"
+                      << "[ERROR][SBSCooker]Fail to read package '" << sbs << "' (uid=0)\n"
+                      << "[ERROR][SBSCooker]      Xml read error :\n" << why << "\n"
+                      << "[ERROR][SBSCooker]      Failed to create package\n"
+                      << "[ERROR][SBSCooker](Error 6) Cannot open the package\n"
+                      << "[ERROR][SBSCooker]Cooking fail [Error 6]\n"
+                      << "[ERROR][SBSCooker]Maybe built-in packages location is not found or some aliases are not defined.\n";
+            return 6;
+        }
+    }
+    json graphs = json::array();
+    bool unknownNode = false;
+    for (std::size_t g = text.find("<graph>"); g != std::string::npos; g = text.find("<graph>", g + 1)) {
+        const std::size_t gEnd = text.find("</graph>", g);
+        const std::string id = valueOf(text, "identifier", g, gEnd);
+        json inputs = json::array();
+        for (std::size_t p = text.find("<paraminput>", g); p != std::string::npos && p < gEnd;
+             p = text.find("<paraminput>", p + 1)) {
+            const std::string type = valueOf(text, "type", p, gEnd);
+            static const std::map<std::string, std::string> kTypes{
+                {"256", "FLOAT1"}, {"512", "FLOAT2"}, {"1024", "FLOAT3"}, {"2048", "FLOAT4"}, {"16", "INTEGER1"},
+                {"32", "INTEGER2"}, {"4", "INTEGER1"}, {"1", "IMAGE"}, {"2", "IMAGE"}};
+            const auto t = kTypes.find(type);
+            inputs.push_back(json{{"id", valueOf(text, "identifier", p, gEnd)}, {"type", t == kTypes.end() ? "STRING" : t->second}});
+        }
+        json outputs = json::array();
+        for (std::size_t o = text.find("<graphoutput>", g); o != std::string::npos && o < gEnd;
+             o = text.find("<graphoutput>", o + 1)) {
+            const std::size_t oEnd = text.find("</graphoutput>", o);
+            json out{{"id", valueOf(text, "identifier", o, oEnd)}};
+            const std::size_t usage = text.find("<usage>", o);
+            if (usage != std::string::npos && usage < oEnd) {
+                out["usage"] = valueOf(text, "name", usage, oEnd);
+            }
+            outputs.push_back(out);
+        }
+        // Every connection is to a node of this graph.
+        for (std::size_t c = text.find("<connRef v=\"", g); c != std::string::npos && c < gEnd; c = text.find("<connRef v=\"", c + 1)) {
+            const std::string uid = valueOf(text, "connRef", c, gEnd);
+            if (text.find("<compNode><uid v=\"" + uid + "\"/>", g) == std::string::npos &&
+                text.find("<paramNode><uid v=\"" + uid + "\"/>", g) == std::string::npos) {
+                unknownNode = true;
+            }
+        }
+        graphs.push_back(json{{"url", "pkg://" + id}, {"inputs", inputs}, {"outputs", outputs}, {"presets", json::array()}});
+    }
+    if (unknownNode) {
+        std::cerr << "[ERROR][Cooker]Compositing: Unknown filter entry UID\n";
     }
     if (stem.empty()) {
         stem = sbs.substr(sbs.find_last_of('/') + 1);
         stem = stem.substr(0, stem.find('.'));
     }
-    return writeFile(dir + "/" + stem + ".sbsar", text) ? 0 : 1;
+    return writeFile(dir + "/" + stem + ".sbsar", json{{"graphs", graphs}, {"normal", "opengl"}}.dump()) ? 0 : 1;
 }
 
 int baker(const std::vector<std::string>& args) {

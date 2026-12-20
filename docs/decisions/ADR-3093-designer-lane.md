@@ -130,3 +130,43 @@ Proof: `test_designer_lane.cpp` (a 64 px bake is 64 px; the two new bakes withou
 unlike the mask's, a path outside the project, an unknown map). Each failed before the change. The hidden
 `[.substance-designer]` case runs route 3 on the real tools: a generated sphere baked at 256 px, Painter's
 `mg_metal_edge_wear` driven by the bakes, polished and rusty metal blended by its mask, the result unlike either.
+
+## Amendment (2026-12-20): phase 2b, graphs the art agent writes
+
+The owner approved D11: the art agent may author its own Substance 3D Designer graphs. It does so only when no library
+material fits (the skills say so; rendering a library material stays the first choice).
+
+- **Designer's own docs, read in place.** `designer.search_docs` and `designer.read_doc` search and read what Designer
+  installs in its bundle's `Contents/Resources`: the `.sbs` format reference (`documentation/sbs_reference.md`), the
+  Python API (`documentation/pythonapi/html`, as text), the Python samples (`python/samples`), the material templates
+  (`templates`) and the library graphs (`packages`, searched by name, graph identifiers and first description, read
+  whole on request; icon data left out of a template or graph page). Studio reads them itself, as `houdini.search_docs`
+  reads Houdini's: no process, no network, nothing copied into the project or the repository. They are read-only and
+  Safe during a show, and need no open project.
+- **`designer.cook` takes a graph written through the call.** The art role has no Write tool (ADR-3086), so the graph
+  arrives as `name` and `xml`; Studio keeps it as `art/src/designer/<name>.sbs`, the source (ADR-3091's source-files
+  rule), and compiles it to `art/materials/<name>/<name>.sbsar`. `sbs` still names an existing graph, now only under
+  `art/src` (it took any project path before).
+- **Checked before any process.** Well-formed XML (a small strict reader in Studio: no DOCTYPE, so no entity is ever
+  expanded or fetched), one `<package>` root, at most 2 MB, and every file the graph names (a dependency's `filename`,
+  a resource's `filepath`, any `file:` value) is one of Designer's packages (`sbs://`), the package itself (`?himself`)
+  or a file inside the project; never a `..` step, another URL scheme, or an absolute path outside the project. The
+  refusal names the line. The Designer sandbox is unchanged: the cooker could not read outside the project and
+  Designer's bundle anyway; the check gives the agent a clear answer before a process starts.
+- **A failed compile is one short line.** Measured on Designer 16.1.2: the cooker prints a reader error with
+  `(line=L, column=C)` and then four lines it prints after every failure; a connection to a node the graph lacks prints
+  `[ERROR][Cooker]Compositing: Unknown filter entry UID` and still exits 0 with an `.sbsar`; a missing package names
+  the bundle's full path. Studio keeps the error lines and their continuations, drops the tool prefixes and the
+  generic lines, writes paths relative to the project (Designer's packages folder as `sbs://`), shows at most three
+  problems of 160 characters, and treats any `[ERROR]` line as a failed compile, removing the material it wrote.
+
+Proof: `tests/unit/test_designer_lane.cpp` (the reader and the reference rules with their lines, the measured cooker
+texts tidied, HTML to text, the tool table); `tests/integration/test_designer_lane.cpp` against the sandbox with the
+stand-in, whose cooker now reads the `.sbs` XML (graphs, settings by type code, outputs by usage) and fails with the
+real cooker's words: docs searched and read over a docs folder in the fake bundle with no process run; a written graph
+kept, compiled, then read by `designer.info` and rendered; both failure kinds short; every refusal (escapes, outside
+art/src, references outside, oversize, malformed, DOCTYPE, wrong root) with nothing run or written. Each failed before
+the change. The hidden `[.substance-designer]` case writes two graphs from the reference (a colour setting into a
+uniform node; Designer's `clouds_1` as a node behind an exposed setting), compiles them with the real cooker, renders
+them with the real renderer on the CPU (the colour reaches the pixels; the setting changes the height map), checks the
+three real failures read short, and deletes everything it made.
