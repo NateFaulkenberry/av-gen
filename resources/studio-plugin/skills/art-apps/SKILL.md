@@ -99,6 +99,13 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    copies into one model. In your final paragraph, name each GLB with its placements file: the engine agent places
    each pair with `scene.create_node {kind: "scatter"}`, drawn as GPU instances. Placements are positions, rotations
    and sizes, not geometry, so this holds on Apprentice too.
+   - **Keep it out of places** (a clearing, a village, a path): pass the zones as plain numbers to
+     `avgen_zone_mask(points, zones)` before the export. The houdini-authoring skill has the zone format and the
+     whole recipe (zones, several variants, a random turn and size per copy). Read the numbers from the scene first:
+     `document.get {document: "scene"}` lists each terrain's `world.features` (a `flat` feature's `path` and `width` is
+     a clearing or a road) and each node's `position` and `scale` (a village's footprint). Zones the scene does not
+     hold (a footprint the person described) you take from the request; the engine agent passes anything else in its
+     brief. One scatter node holds one model: several variants are several placements files, one per model.
 8. **Terrain from Houdini** (hills, valleys, a basin, erosion: ground that is more than the engine's noise). Build the
    heightfield in `houdini.run` (a `heightfield` node, shaped with `heightfield_noise`, `heightfield_erode`, masks and
    so on, centred on the origin, in metres), then `avgen_export_heightfield(node, "<asset>")`. It writes

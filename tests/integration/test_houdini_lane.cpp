@@ -1018,3 +1018,95 @@ result = {"info": info, "probe": probe}
     }
     lane.stop();
 }
+
+// ---- scatter that respects zones --------------------------------------------------------------------------------------
+
+namespace {
+
+bool inCircle(const json& e, double cx, double cz, double r) {
+    return std::hypot(e[0].get<double>() - cx, e[2].get<double>() - cz) < r;
+}
+
+} // namespace
+
+TEST_CASE("Real Houdini scatter: avgen_zone_mask keeps points out of circle, polygon and path zones",
+          "[.houdini][ai][art][houdini][scatter][zones][adr3143]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realzones");
+    ai::HoudiniLane lane;
+    lane.configure(realConfig(root));
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "field")
+grid = geo.createNode("grid")
+grid.parm("sizex").set(200)
+grid.parm("sizey").set(200)
+pts = geo.createNode("scatter::2.0")
+pts.setInput(0, grid)
+pts.parm("npts").set(6000)
+zones = [{"circle": [20.0, -30.0, 25.0]}, {"polygon": [[-60, 20], [-20, 20], [-20, 60], [-60, 60]]},
+         {"path": [[-90, -10], [0, 5], [90, 10]], "width": 10.0},
+         {"circle": [-70.0, -70.0, 15.0], "feather": 10.0}]
+zoned = avgen_zone_mask(pts, zones, seed=3)
+w = avgen_scatter_attributes(zoned, variants=3, scale=(0.8, 1.4), yaw=True, seed=5)
+files = avgen_export_points(w, "fern")
+result = {"files": files, "before": len(pts.geometry().points()), "after": len(w.geometry().points()),
+          "weights": [avgen_zone_weight(zones, *p) for p in ((20.0, -30.0), (-40.0, 40.0), (0.0, 5.0), (60.0, 80.0))]}
+)PY",
+                                    json{{"asset", "fern"}});
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO(r.toWire().dump().substr(0, 4000));
+    REQUIRE(r.success);
+    const json& out = r.result.at("output");
+    CHECK(out.at("weights") == json::array({0.0, 0.0, 0.0, 1.0}));
+    CHECK(out.at("after").get<int>() < out.at("before").get<int>());
+    CHECK(out.at("files").size() == 3);
+    std::size_t total = 0;
+    std::set<double> yaws;
+    double smallest = 1e9;
+    double largest = 0.0;
+    int nearFeather = 0;
+    for (const json& f : out.at("files")) {
+        std::ifstream in(project / f.get<std::string>());
+        const json file = json::parse(in);
+        const json& pts = file.at("points");
+        total += pts.size();
+        for (const json& e : pts) {
+            const double x = e[0].get<double>();
+            const double z = e[2].get<double>();
+            CHECK_FALSE(inCircle(e, 20.0, -30.0, 25.0));
+            CHECK_FALSE((x > -60 && x < -20 && z > 20 && z < 60));
+            // The track: a line from (-90, -10) to (0, 5) to (90, 10), 10 m across. Slanted, so a margin on the
+            // vertical distance; away from its rounded ends.
+            const double lineZ = x < 0 ? -10.0 + (x + 90.0) / 90.0 * 15.0 : 5.0 + x / 90.0 * 5.0;
+            if (std::abs(x) < 85.0) {
+                CHECK(std::abs(z - lineZ) > 4.0);
+            }
+            nearFeather += std::hypot(x + 70.0, z + 70.0) < 15.0 ? 1 : 0; // inside the feathered circle's disc
+            yaws.insert(std::round(e[4].get<double>() * 100.0));
+            smallest = std::min(smallest, e[7].get<double>());
+            largest = std::max(largest, e[7].get<double>());
+        }
+        // The scene's own reader takes the file.
+        auto pg = scene::ProceduralGeometry::fromJson(json{{"source", {{"kind", "mesh"}, {"asset", "fern.glb"}}},
+                                                           {"distribution", {{"kind", "points"}, {"points", pts}}}});
+        const std::string why = pg.has_value() ? std::string() : pg.error().message;
+        INFO(why);
+        CHECK(pg.has_value());
+    }
+    CHECK(total == static_cast<std::size_t>(out.at("after").get<int>()));
+    CHECK(nearFeather == 0); // a cleared disc with a feathered rim: nothing inside the disc itself
+    CHECK(yaws.size() > 20);
+    CHECK(smallest >= 0.79);
+    CHECK(largest <= 1.41);
+    CHECK(largest - smallest > 0.3);
+    keepResult("real-zones.json", r, seconds);
+    lane.stop();
+}

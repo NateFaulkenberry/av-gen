@@ -76,3 +76,10 @@ of numbers through a tool call.
   - `avgen_export_points` writes Copy to Points' rotation (N = +X is a quarter turn about +Y) and scale, split by
     variant (5,000 points);
   - a real Houdini, Blender and scatter chain places 2,000 stones.
+
+## Amendment (ADR-3143): zones
+
+`avgen_zone_mask(node, zones, seed=1)` thins points by circle, polygon and path zones given as numbers (with `feather`
+and `keep`), and the houdini-authoring recipe shows three variants with a turn about up and a size per copy. Variants stay
+one scatter node per model. The zone numbers come from `document.get` on the scene (a terrain's `flat` features, node
+positions) or from the request.

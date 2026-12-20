@@ -660,6 +660,124 @@ def avgen_export_heightfield(node, asset, size=1024, layer="height"):
                       "size": [rnd(sx), rnd(sz)]}}
 
 
+# The zone rule as source text: the Python SOP that thins points runs this same text.
+_AVGEN_ZONE_SOURCE = '''
+import math as _m
+
+
+def _seg_distance(x, z, a, b):
+    ax, az, bx, bz = a[0], a[1], b[0], b[1]
+    dx, dz = bx - ax, bz - az
+    t = 0.0 if dx == 0 and dz == 0 else max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+    return _m.hypot(x - (ax + t * dx), z - (az + t * dz))
+
+
+def _zone_signed_distance(zone, x, z):
+    # Metres from the zone's edge: negative inside, positive outside.
+    if "circle" in zone:
+        cx, cz, r = zone["circle"]
+        return _m.hypot(x - cx, z - cz) - r
+    if "polygon" in zone:
+        poly = zone["polygon"]
+        inside = False
+        edge = 1e30
+        for k in range(len(poly)):
+            a, b = poly[k], poly[(k + 1) % len(poly)]
+            edge = min(edge, _seg_distance(x, z, a, b))
+            if (a[1] > z) != (b[1] > z) and x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]:
+                inside = not inside
+        return -edge if inside else edge
+    if "path" in zone:
+        pts = zone["path"]
+        if len(pts) > 1:
+            d = min(_seg_distance(x, z, pts[k], pts[k + 1]) for k in range(len(pts) - 1))
+        else:
+            d = _m.hypot(x - pts[0][0], z - pts[0][1])
+        return d - 0.5 * float(zone.get("width", 2.0))
+    raise ValueError("a zone needs one of circle [x, z, radius], polygon [[x, z], ...] or path [[x, z], ...] with a "
+                     "width: got %r" % (sorted(zone),))
+
+
+def avgen_zone_weight(zones, x, z):
+    # The chance, 0 to 1, that a point at (x, z) is kept. A zone clears its area, or with "keep": true is the only
+    # place points stay; "feather" (metres) thins the edge instead of cutting it. Several zones multiply.
+    w = 1.0
+    for zone in zones:
+        d = _zone_signed_distance(zone, x, z)
+        f = max(float(zone.get("feather", 0.0)), 0.0)
+        if zone.get("keep"):
+            k = 1.0 if d <= 0 else (0.0 if f <= 0 or d >= f else 1.0 - d / f)
+        else:
+            k = 0.0 if d <= 0 else (1.0 if f <= 0 or d >= f else d / f)
+        w *= k * k * (3.0 - 2.0 * k)
+    return w
+
+
+def _zone_random(n, seed):
+    v = (n * 2654435761 + seed * 40503 + 12345) & 0xFFFFFFFF
+    v = ((v ^ (v >> 15)) * 2246822519) & 0xFFFFFFFF
+    v = ((v ^ (v >> 13)) * 3266489917) & 0xFFFFFFFF
+    return ((v ^ (v >> 16)) & 0xFFFFFFFF) / 4294967296.0
+'''
+exec(_AVGEN_ZONE_SOURCE, globals())
+
+
+def avgen_zone_mask(node, zones, seed=1):
+    """Thin a SOP's points by zones given as numbers (metres; x and z as in the engine's scene), after `node`: a new
+    Python SOP that deletes each point with the chance the zones give it (see avgen_zone_weight) and keeps that weight
+    in a float point attribute `zone`. Zones: {"circle": [x, z, radius]}, {"polygon": [[x, z], ...]},
+    {"path": [[x, z], ...], "width": metres}, each optionally with "feather": metres and "keep": true. Returns the new
+    node, to carry on from."""
+    src = _avgen_sop(node)
+    zones = [dict(z) for z in zones]
+    for z in zones:
+        _zone_signed_distance(z, 0.0, 0.0)  # a malformed zone fails here, not in a cook
+    mask = src.parent().createNode("python", "avgen_zone_mask")
+    mask.setInput(0, src)
+    code = (_AVGEN_ZONE_SOURCE + "\nZONES = " + repr(zones) + "\nSEED = " + repr(int(seed)) + "\n"
+            "geo = hou.pwd().geometry()\n"
+            "geo.addAttrib(hou.attribType.Point, 'zone', 1.0)\n"
+            "drop = []\n"
+            "for pt in geo.points():\n"
+            "    p = pt.position()\n"
+            "    w = avgen_zone_weight(ZONES, p[0], p[2])\n"
+            "    pt.setAttribValue('zone', w)\n"
+            "    if _zone_random(pt.number(), SEED) >= w:\n"
+            "        drop.append(pt)\n"
+            "geo.deletePoints(drop)\n")
+    mask.parm("python").set(code)
+    mask.setDisplayFlag(True)
+    mask.setRenderFlag(True)
+    return mask
+
+
+def avgen_scatter_attributes(node, variants=1, scale=(1.0, 1.0), yaw=True, seed=1):
+    """Give a SOP's points what avgen_export_points reads, at random: an integer `variant` from 0 to variants - 1 (one
+    model each), a `pscale` between scale[0] and scale[1], and with yaw a random turn about up in `orient`. Returns the new
+    node (a Python SOP after `node`), to carry on from."""
+    src = _avgen_sop(node)
+    lo, hi = float(scale[0]), float(scale[1])
+    mark = src.parent().createNode("python", "avgen_scatter_attributes")
+    mark.setInput(0, src)
+    code = (_AVGEN_ZONE_SOURCE + "\nVARIANTS = " + repr(max(int(variants), 1)) + "\nLO = " + repr(lo) + "\nHI = " +
+            repr(hi) + "\nYAW = " + repr(bool(yaw)) + "\nSEED = " + repr(int(seed)) + "\n"
+            "geo = hou.pwd().geometry()\n"
+            "geo.addAttrib(hou.attribType.Point, 'variant', 0)\n"
+            "geo.addAttrib(hou.attribType.Point, 'pscale', 1.0)\n"
+            "geo.addAttrib(hou.attribType.Point, 'orient', (0.0, 0.0, 0.0, 1.0))\n"
+            "for pt in geo.points():\n"
+            "    n = pt.number()\n"
+            "    pt.setAttribValue('variant', min(int(_zone_random(n, SEED * 3 + 1) * VARIANTS), VARIANTS - 1))\n"
+            "    pt.setAttribValue('pscale', LO + (HI - LO) * _zone_random(n, SEED * 3 + 2))\n"
+            "    if YAW:\n"
+            "        a = _zone_random(n, SEED * 3 + 3) * 6.283185307179586\n"
+            "        pt.setAttribValue('orient', (0.0, _m.sin(a / 2.0), 0.0, _m.cos(a / 2.0)))\n")
+    mark.parm("python").set(code)
+    mark.setDisplayFlag(True)
+    mark.setRenderFlag(True)
+    return mark
+
+
 def avgen_preview(node, asset, size=384, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
@@ -701,6 +819,9 @@ _avgen_globals = {
     "avgen_export_points": avgen_export_points,
     "avgen_export_volume": avgen_export_volume,
     "avgen_export_heightfield": avgen_export_heightfield,
+    "avgen_zone_mask": avgen_zone_mask,
+    "avgen_zone_weight": avgen_zone_weight,
+    "avgen_scatter_attributes": avgen_scatter_attributes,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.
