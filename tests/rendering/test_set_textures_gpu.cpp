@@ -239,3 +239,102 @@ TEST_CASE("Setting a baseColor texture on a model's material changes that materi
     CHECK(outside == 0);
     CHECK(gpu::hashImage(before) != gpu::hashImage(after));
 }
+
+// ---- E3: a terrain drawn from a ground material set ---------------------------------------------------------------
+
+namespace {
+
+struct TerrainFixture {
+    fs::path dir = testsupport::processTempDir() / "terrain_maps_gpu";
+    assets::AssetRegistry registry{dir};
+    params::ParameterSet params;
+    params::Modulator modulator;
+    std::unique_ptr<scene::Composition> comp;
+
+    explicit TerrainFixture(bool withMaps) {
+        fs::create_directories(dir / "art");
+        // a pure green tile: 8 x 8, with a darker stripe so the tiling is a picture and not a flat colour
+        std::vector<std::uint8_t> rgba;
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                const std::uint8_t g = y < 2 ? 140 : 255;
+                rgba.insert(rgba.end(), {std::uint8_t{0}, g, std::uint8_t{0}, std::uint8_t{255}});
+            }
+        }
+        REQUIRE(assets::writePng(dir / "art/green.png", 8, 8, rgba).has_value());
+        nlohmann::json terrain{{"name", "ground"}, {"kind", "terrain"}, {"world", {{"name", "small"}, {"size", {20, 20}}}},
+                               {"terrain", {{"chunkSize", 10.0}, {"resolution", 16}, {"lodLevels", 1}}},
+                               {"position", {0.0, 0.0, 0.0}}};
+        if (withMaps) {
+            terrain["materialTextures"] = {{"ground", {{"baseColor", {{"asset", "art/green.png"}}}, {"tileMetres", 2.0}}}};
+        }
+        const nlohmann::json document{
+            {"format", "avgen-scene"},
+            {"version", 1},
+            {"name", "terrain-maps"},
+            {"camera", {{"mode", 1}, {"position", {0.0, 40.0, 0.01}}, {"target", {0.0, 0.0, 0.0}}, {"fov", 45.0}}},
+            {"environment", {{"background", {0.0, 0.0, 0.0}}, {"intensity", 1.0}}},
+            {"nodes", {terrain}}};
+        auto loaded = scene::Composition::fromJson(document, registry);
+        if (!loaded) {
+            FAIL(loaded.error().message);
+        }
+        comp = std::move(*loaded);
+        comp->attach(params, modulator);
+        for (int i = 0; i < 3; ++i) {
+            params.resetFinals();
+            FrameTime t{};
+            t.renderTime = 1.0;
+            comp->update(t);
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("A terrain's ground maps change the terrain's pixels, as the image says, and nothing outside it",
+          "[gpu][material-textures][terrain-maps]") {
+    Harness h;
+    gpu::Image8 before;
+    gpu::Image8 after;
+    {
+        TerrainFixture f(false);
+        before = h.render(f.comp->scene());
+    }
+    {
+        TerrainFixture f(true);
+        after = h.render(f.comp->scene());
+        REQUIRE(f.comp->scene().programTextures.size() == 1);
+        // the program's own texture resolves to the table's key (a path lost between frames reads as white)
+        for (const auto& mp : f.comp->scene().materialPrograms) {
+            for (const auto& t : mp.textures) {
+                CHECK(scene::materialTextureKey(t) == f.comp->scene().programTextures[0].key);
+            }
+        }
+    }
+    // The terrain covers the middle of the frame (20 m seen from 40 m through a 45 degree lens: about 60 percent of the height).
+    const Rect middle{kWidth * 0.40f, kHeight * 0.30f, kWidth * 0.60f, kHeight * 0.70f};
+    const Rect corner{0.0f, 0.0f, kWidth * 0.12f, kHeight * 0.12f};
+    const glm::vec3 b = meanRgb(before, middle);
+    const glm::vec3 a = meanRgb(after, middle);
+    INFO("before " << b.x << "," << b.y << "," << b.z << "  after " << a.x << "," << a.y << "," << a.z);
+    CHECK(a.y > 2.0f * a.x); // green where the image is
+    CHECK(a.y > 2.0f * a.z);
+    CHECK_FALSE((b.y > 2.0f * b.x && b.y > 2.0f * b.z)); // and it was not before
+    CHECK(meanRgb(before, corner) == meanRgb(after, corner)); // the background does not move
+    std::size_t changed = 0;
+    std::size_t inCorner = 0;
+    for (std::uint32_t y = 0; y < kHeight; ++y) {
+        for (std::uint32_t x = 0; x < kWidth; ++x) {
+            if (pixelDelta(before, after, x, y) == 0) {
+                continue;
+            }
+            ++changed;
+            inCorner += corner.contains(x, y) ? 1 : 0;
+        }
+    }
+    INFO(changed << " pixels changed, " << inCorner << " in the empty corner");
+    CHECK(changed > 3000);
+    CHECK(inCorner == 0);
+    CHECK(gpu::hashImage(before) != gpu::hashImage(after));
+}

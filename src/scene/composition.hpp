@@ -344,6 +344,13 @@ struct CompositionNode {
         std::string baseColor, normal, orm, occlusion, roughness, metallic, emissive; // as written ("" = the asset's own)
         glm::vec2 uvScale{1.0f, 1.0f};  // tiles per UV unit, for a tileable material on a UV'd mesh
         bool normalDirectX = false;     // the normal map's green points down: flipped on load (glTF is OpenGL, Y+)
+        // Terrain nodes only (the sets are named "ground" and "rock"; maps baseColor, normal, orm): the ground is textured
+        // triplanar in world space. `tileMetres` is the size of one tile (0 = 4 m), `antiTiling` 0..1 the hex-tile blend
+        // that hides repetition (-1 = 0.6), `slope` (rock only) the slope range over which ground gives way to rock
+        // (x < 0 = 0.28..0.5).
+        float tileMetres = 0.0f;
+        float antiTiling = -1.0f;
+        glm::vec2 slope{-1.0f, -1.0f};
         [[nodiscard]] bool empty() const {
             return baseColor.empty() && normal.empty() && orm.empty() && occlusion.empty() && roughness.empty() &&
                    metallic.empty() && emissive.empty();

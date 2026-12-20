@@ -419,6 +419,26 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
                 j["materials"] = std::move(materials);
             }
         }
+        if (node.kind == scene::NodeKind::Terrain && !node.materialTextures.empty()) {
+            // The ground and rock maps material.set_textures gave this terrain.
+            json materials = json::array();
+            for (const auto& mt : node.materialTextures) {
+                json maps = json::object();
+                for (const auto& [slot, path] : {std::pair<const char*, const std::string*>{"baseColor", &mt.baseColor},
+                                                 {"normal", &mt.normal}, {"orm", &mt.orm}}) {
+                    if (!path->empty()) {
+                        maps[slot] = *path;
+                    }
+                }
+                json m{{"name", mt.material}, {"textures", std::move(maps)}};
+                m["tileMetres"] = mt.tileMetres > 0.0f ? mt.tileMetres : 4.0f;
+                if (mt.slope.x >= 0.0f) {
+                    m["slope"] = json::array({mt.slope.x, mt.slope.y});
+                }
+                materials.push_back(std::move(m));
+            }
+            j["materials"] = std::move(materials);
+        }
     }
     return j;
 }

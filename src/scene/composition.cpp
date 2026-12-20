@@ -662,12 +662,26 @@ json materialTexturesToJson(const std::vector<CompositionNode::MaterialTextures>
         if (set.normalDirectX) {
             one["normalConvention"] = "directx";
         }
+        if (set.tileMetres > 0.0f) {
+            one["tileMetres"] = set.tileMetres;
+        }
+        if (set.antiTiling >= 0.0f) {
+            one["antiTiling"] = set.antiTiling;
+        }
+        if (set.slope.x >= 0.0f) {
+            one["slope"] = json::array({set.slope.x, set.slope.y});
+        }
         out[set.material] = std::move(one);
     }
     return out;
 }
 
-Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(const json& j, const std::string& node) {
+// A terrain node's sets are these two and take these maps (the generated ground material reads three images' worth of
+// texture ops, four in all: kMaxMaterialTextureOps).
+constexpr int kTerrainMapBudget = kMaxMaterialTextureOps;
+
+Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(const json& j, const std::string& node,
+                                                                              bool terrain = false) {
     if (!j.is_object()) {
         return fail("node '{}': 'materialTextures' must be an object of glTF material name -> maps", node);
     }
@@ -679,8 +693,36 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
         }
         CompositionNode::MaterialTextures m;
         m.material = material;
+        if (terrain && material != "ground" && material != "rock") {
+            return fail("{}: a terrain's material sets are named \"ground\" and \"rock\"", where);
+        }
         for (const auto& [key, value] : mj.items()) {
-            if (key == "uvScale") {
+            if (terrain && (key == "uvScale" || key == "occlusion" || key == "roughness" || key == "metallic" || key == "emissive")) {
+                return fail("{}: '{}' does not apply to terrain; a terrain set takes baseColor, normal, orm, normalConvention, "
+                            "tileMetres, antiTiling and (rock) slope",
+                            where, key);
+            }
+            if (!terrain && (key == "tileMetres" || key == "antiTiling" || key == "slope")) {
+                return fail("{}: '{}' applies to terrain nodes only", where, key);
+            }
+            if (key == "tileMetres") {
+                if (!value.is_number() || !(value.get<float>() >= 0.1f && value.get<float>() <= 1000.0f)) {
+                    return fail("{}: 'tileMetres' must be a number from 0.1 to 1000", where);
+                }
+                m.tileMetres = value.get<float>();
+            } else if (key == "antiTiling") {
+                if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= 1.0f)) {
+                    return fail("{}: 'antiTiling' must be a number from 0 to 1", where);
+                }
+                m.antiTiling = value.get<float>();
+            } else if (key == "slope") {
+                if (material != "rock" || !value.is_array() || value.size() != 2 || !value[0].is_number() ||
+                    !value[1].is_number() || !(value[0].get<float>() >= 0.0f) || !(value[1].get<float>() > value[0].get<float>()) ||
+                    value[1].get<float>() > 4.0f) {
+                    return fail("{}: 'slope' belongs to \"rock\" and must be [low, high] with 0 <= low < high <= 4", where);
+                }
+                m.slope = glm::vec2(value[0].get<float>(), value[1].get<float>());
+            } else if (key == "uvScale") {
                 glm::vec2 scale{1.0f};
                 if (value.is_number()) {
                     scale = glm::vec2(value.get<float>());
@@ -715,6 +757,17 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
             return fail("{}: 'orm' is the packed map; it cannot be combined with occlusion, roughness or metallic", where);
         }
         out.push_back(std::move(m));
+    }
+    if (terrain) {
+        int maps = 0;
+        for (CompositionNode::MaterialTextures m : out) {
+            maps += int(!m.baseColor.empty()) + int(!m.normal.empty()) + int(!m.orm.empty());
+        }
+        if (maps > kTerrainMapBudget) {
+            return fail("node '{}': a terrain's ground and rock sets name {} maps; the ground material can read at most {} "
+                        "(for example ground colour, normal and ORM with rock colour, or both sets with colour and normal)",
+                        node, maps, kTerrainMapBudget);
+        }
     }
     return out;
 }
@@ -1994,7 +2047,7 @@ Result<void> Composition::setMaterialTexturesJson(const nlohmann::json& all) {
         if (findNode(name) == nullptr) {
             return fail("materialTextures: no node named '{}'", name);
         }
-        auto read = materialTexturesFromJson(block, name);
+        auto read = materialTexturesFromJson(block, name, findNode(name)->kind == NodeKind::Terrain);
         if (!read) {
             return std::unexpected(read.error());
         }
@@ -7602,7 +7655,15 @@ void Composition::rebuild() {
                       node.name, node.terrain.groundGlow, node.terrainMaterial.program,
                       node.terrainMaterial.program);
         }
-        if (node.kind != NodeKind::Terrain || !node.terrainMaterial.program.empty() || node.worldMap.biomes.empty()) {
+        const bool texturedGround = node.kind == NodeKind::Terrain && !node.materialTextures.empty();
+        if (texturedGround && !node.terrainMaterial.program.empty() && !node.terrainGroundWarned) {
+            nodePtr->terrainGroundWarned = true;
+            log::warn("terrain '{}': its ground and rock maps (materialTextures) do nothing while it draws with the authored "
+                      "program '{}'; clear the program to use them",
+                      node.name, node.terrainMaterial.program);
+        }
+        if (node.kind != NodeKind::Terrain || !node.terrainMaterial.program.empty() ||
+            (node.worldMap.biomes.empty() && !texturedGround)) {
             continue;
         }
         const auto install = [&](const std::string& name, MaterialProgram mp) {
@@ -7618,6 +7679,53 @@ void Composition::rebuild() {
                 materialPrograms_.push_back(std::move(mp));
             }
         };
+        if (texturedGround) {
+            const auto layerOf = [](const CompositionNode::MaterialTextures& m) {
+                world::TerrainMapLayer layer;
+                layer.baseColor = m.baseColor;
+                layer.normal = m.normal;
+                layer.orm = m.orm;
+                layer.normalDirectX = m.normalDirectX;
+                if (m.tileMetres > 0.0f) {
+                    layer.tileMetres = m.tileMetres;
+                }
+                if (m.antiTiling >= 0.0f) {
+                    layer.antiTiling = m.antiTiling;
+                }
+                return layer;
+            };
+            world::TerrainMapLayer groundLayer;
+            world::TerrainMapLayer rockLayer;
+            bool haveRock = false;
+            glm::vec2 slope{0.28f, 0.50f};
+            for (const CompositionNode::MaterialTextures& m : node.materialTextures) {
+                if (m.material == "ground") {
+                    groundLayer = layerOf(m);
+                } else if (m.material == "rock") {
+                    rockLayer = layerOf(m);
+                    haveRock = !m.empty();
+                    if (m.slope.x >= 0.0f) {
+                        slope = m.slope;
+                    }
+                }
+            }
+            if (node.terrain.groundGlow > 0.0f && !node.terrainGroundWarned) {
+                nodePtr->terrainGroundWarned = true;
+                log::warn("terrain '{}': its ground is drawn from its ground and rock maps, so groundGlow, its colour and "
+                          "groundMottle do nothing",
+                          node.name);
+            }
+            MaterialProgram textured = world::terrainTexturedMaterialProgram(
+                terrainGroundProgramName(node.name), groundLayer, haveRock ? &rockLayer : nullptr, slope);
+            // Resolved here, in the program the composition keeps: the per-frame copy of own programs' parameters
+            // (applyMaterialProgramParameters) rewrites the scene's copy from this one, and a path resolved only
+            // there would be lost on the next frame.
+            for (MaterialTexture& texture : textured.textures) {
+                texture.resolvedPath = registry_.resolve(texture.path).lexically_normal();
+            }
+            install(terrainGroundProgramName(node.name), std::move(textured));
+            continue;
+        }
         install(terrainGroundProgramName(node.name),
                 world::terrainMaterialProgram(node.worldMap.biomes, terrainGroundProgramName(node.name),
                                               node.terrain.groundMottle, node.terrain.groundGlow,
@@ -8485,7 +8593,7 @@ void Composition::rebuild() {
                 // only thing in the pipeline that knows this mesh is the ground -- downstream it
                 // is an entity with a mesh and a material program, and no consumer can recover it.
                 e.material.surfaceClass = SurfaceClass::Terrain;
-                if (e.material.program.empty() && !node.worldMap.biomes.empty()) {
+                if (e.material.program.empty() && (!node.worldMap.biomes.empty() || !node.materialTextures.empty())) {
                     e.material.program = prefixed(sanitise(prefix_), terrainGroundProgramName(node.name));
                 }
                 e.transform = nodeT;
@@ -15371,10 +15479,10 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 node.waterMaterialsJson = *it;
             }
             if (const auto it = item.find("materialTextures"); it != item.end()) {
-                if (node.kind != NodeKind::Gltf) {
-                    return fail("node '{}': 'materialTextures' applies to gltf nodes only", node.name);
+                if (node.kind != NodeKind::Gltf && node.kind != NodeKind::Terrain) {
+                    return fail("node '{}': 'materialTextures' applies to gltf and terrain nodes only", node.name);
                 }
-                auto read = materialTexturesFromJson(*it, node.name);
+                auto read = materialTexturesFromJson(*it, node.name, node.kind == NodeKind::Terrain);
                 if (!read) {
                     return std::unexpected(read.error());
                 }

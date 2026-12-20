@@ -71,8 +71,15 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
 4. **A surface on a model.** `designer.render` writes `art/materials/<name>/<name>_baseColor.png`, `_orm.png`,
    `_normal.png` (or, with `asset`, into `art/work/<asset>/maps/`). In `blender.run`, build the model's material from
    those PNGs, set the UV tiling, and export `art/out/<asset>.glb`; then `asset.import`. The engine reads textures only
-   from the model's own materials, so a map never goes straight to the engine. The designer-authoring skill has the
-   details.
+   from the model's own materials unless the engine assigns the maps (the next chain). The designer-authoring skill has
+   the details.
+5. **A tileable surface on the terrain, or on a model without a Blender round trip.** The engine can point a terrain's
+   ground and a steep-slope rock at maps in the project (`material.set_textures` on a terrain node, material `ground` or
+   `rock`, with `tileMetres` and a rock `slope`), and a model's material at maps the same way. That tool is the engine
+   agent's, not yours: render the set into `art/materials/<name>/` (baseColor, ORM, normal; seamless, ground at 2048 or
+   less), and say in your answer which set is meant for the ground and which for steep rock, the real-world size of one
+   tile in metres, and the normal convention. At most four maps are read across ground and rock together (for example
+   ground colour, normal and ORM plus rock colour), so name the four that matter most.
 
 **A Houdini Apprentice licence may not export glTF** (`capabilities.gltfExport` is false, and `avgen_export_glb`
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice

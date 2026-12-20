@@ -399,7 +399,7 @@
               "type": "object"
             },
             "materialTextures": {
-              "description": "glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: {asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. Written by material.set_textures.",
+              "description": "glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: {asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, antiTiling, rock slope [low, high]). Written by material.set_textures.",
               "x-avgen-untyped": true
             },
             "waterMaterials": {

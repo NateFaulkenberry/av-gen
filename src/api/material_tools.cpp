@@ -130,7 +130,13 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         "(default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a "
         "tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most "
         "8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes "
-        "nothing. The edit is one undo step and saves with the project.";
+        "nothing. The edit is one undo step and saves with the project. "
+        "A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, "
+        "triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default "
+        "[0.28, 0.5]). Slots are baseColor, normal and orm only (at most 4 maps across ground and rock, e.g. ground "
+        "colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres "
+        "(default 4), `antiTiling` 0..1 hides repetition (default 0.6). This replaces the terrain's biome colours and "
+        "groundGlow/groundMottle; clear: true on both sets brings them back.";
     tool.definition.inputSchema = schema::object(
         {{"node", schema::string("The glTF node's name")},
          {"material", schema::string("The material's name in that node's model")},
@@ -143,7 +149,10 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                                   {"emissive", file}},
                                  {}, true)}, // a slot that is not one is refused by the handler, with didYouMean
          {"normalConvention", schema::string("opengl (default) or directx", {"opengl", "directx"})},
-         {"uvScale", json{{"description", "Tiles per UV unit: a number, or [u, v]"}}},
+         {"uvScale", json{{"description", "Tiles per UV unit: a number, or [u, v] (models)"}}},
+         {"tileMetres", json{{"description", "Terrain: the size of one tile in metres (0.1 to 1000, default 4)"}}},
+         {"antiTiling", json{{"description", "Terrain: 0 to 1, how strongly repetition is hidden (default 0.6; 0 is a plain repeat)"}}},
+         {"slope", json{{"description", "Terrain rock only: [low, high] steepness over which ground gives way to rock (default [0.28, 0.5])"}}},
          {"clear", schema::boolean("Remove this material's textures, restoring the model's own")},
          {"dryRun", schema::boolean("Check only; change nothing")}},
         {"node", "material"});
@@ -154,6 +163,9 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
          {"cleared", schema::array(schema::string("slot"), "Slots this call emptied")},
          {"textures", schema::array(schema::string("slot"), "Every slot the material now takes from a map")},
          {"uvScale", json{{"description", "[u, v] when not 1"}}},
+         {"tileMetres", json{{"description", "Terrain tile size, when set"}}},
+         {"antiTiling", json{{"description", "Terrain, when set"}}},
+         {"slope", json{{"description", "Terrain rock, when set"}}},
          {"normalConvention", schema::string("opengl or directx")},
          {"warnings", schema::array(schema::string("warning"), "Things worth a look; the call still went ahead")},
          {"dryRun", schema::boolean("Nothing was changed")},
@@ -178,26 +190,27 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         if (node == nullptr) {
             std::vector<std::string> gltfNodes;
             for (const auto& n : comp->nodes()) {
-                if (n && n->kind == scene::NodeKind::Gltf) {
+                if (n && (n->kind == scene::NodeKind::Gltf || n->kind == scene::NodeKind::Terrain)) {
                     gltfNodes.push_back(n->name);
                 }
             }
             const auto near = nearNames(nodeName, gltfNodes);
             return refuse(ToolErrorCode::NotFound,
                           fmt::format("no node named '{}'{}", nodeName, near.empty() ? "" : "; did you mean " + quoted(near) + "?"),
-                          "scene.find_nodes {kind: gltf} lists the model nodes", json{{"didYouMean", near}});
+                          "scene.find_nodes {kind: gltf} or {kind: terrain} lists the nodes", json{{"didYouMean", near}});
         }
-        if (node->kind != scene::NodeKind::Gltf) {
+        if (node->kind != scene::NodeKind::Gltf && node->kind != scene::NodeKind::Terrain) {
             return refuse(ToolErrorCode::InvalidArguments,
-                          fmt::format("'{}' is a {} node; only a node made from a model has materials to re-texture",
+                          fmt::format("'{}' is a {} node; only a node made from a model, or a terrain, has materials to re-texture",
                                       nodeName, scene::nodeKindName(node->kind)),
-                          "pick a gltf node (scene.find_nodes {kind: gltf})");
+                          "pick a gltf node (scene.find_nodes {kind: gltf}) or a terrain");
         }
-        const std::vector<std::string> available = materialsOf(*node);
+        const bool terrain = node->kind == scene::NodeKind::Terrain;
+        const std::vector<std::string> available = terrain ? std::vector<std::string>{"ground", "rock"} : materialsOf(*node);
         if (std::ranges::find(available, material) == available.end()) {
             const auto near = nearNames(material, available);
             return refuse(ToolErrorCode::InvalidArguments,
-                          fmt::format("the model of '{}' has no material '{}'{}. Its materials: {}", nodeName, material,
+                          fmt::format("'{}' has no material '{}'{}. Its materials: {}", nodeName, material,
                                       near.empty() ? "" : "; did you mean " + quoted(near) + "?",
                                       available.empty() ? "none (the model names no materials)" : quoted(available)),
                           "use one of the model's own material names", json{{"field", "material"}, {"didYouMean", near}});
@@ -228,9 +241,26 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             set = scene::CompositionNode::MaterialTextures{};
             set.material = material;
         }
+        if (terrain && (args.contains("uvScale"))) {
+            return refuse(ToolErrorCode::InvalidArguments, "uvScale is for models; a terrain's tiling is tileMetres",
+                          "pass tileMetres, the size of one tile in metres (default 4)", json{{"field", "uvScale"}});
+        }
+        if (!terrain && (args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope"))) {
+            return refuse(ToolErrorCode::InvalidArguments, "tileMetres, antiTiling and slope are for a terrain's ground and rock",
+                          "use uvScale to tile a model's material", json{{"field", "tileMetres"}});
+        }
+        if (args.contains("slope") && material != "rock") {
+            return refuse(ToolErrorCode::InvalidArguments, "slope belongs to the rock set: it is where ground gives way to rock",
+                          "set it with material \"rock\"", json{{"field", "slope"}});
+        }
         if (args.contains("maps")) {
             const json& maps = args.at("maps");
             for (const auto& [slot, value] : maps.items()) {
+                if (terrain && (slot == "occlusion" || slot == "roughness" || slot == "metallic" || slot == "emissive")) {
+                    return refuse(ToolErrorCode::InvalidArguments,
+                                  fmt::format("a terrain set takes baseColor, normal and orm; '{}' is not one of them (put it in orm)", slot),
+                                  "name baseColor, normal or orm", json{{"field", "maps." + slot}});
+                }
                 if (std::ranges::find(kSlots, slot) == std::end(kSlots)) {
                     const auto near = nearNames(slot, std::vector<std::string>(std::begin(kSlots), std::end(kSlots)));
                     return refuse(ToolErrorCode::InvalidArguments,
@@ -335,11 +365,57 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                               json{{"field", "uvScale"}});
             }
         }
-        if (!clear && slotsGiven.empty() && clearedList.empty() && !args.contains("normalConvention") && !args.contains("uvScale")) {
+        if (args.contains("tileMetres")) {
+            const json& t = args.at("tileMetres");
+            if (!t.is_number() || !(t.get<float>() >= 0.1f && t.get<float>() <= 1000.0f)) {
+                return refuse(ToolErrorCode::OutOfRange, "tileMetres must be a number from 0.1 to 1000", "try 2 to 8",
+                              json{{"field", "tileMetres"}});
+            }
+            set.tileMetres = t.get<float>();
+        }
+        if (args.contains("antiTiling")) {
+            const json& t = args.at("antiTiling");
+            if (!t.is_number() || !(t.get<float>() >= 0.0f && t.get<float>() <= 1.0f)) {
+                return refuse(ToolErrorCode::OutOfRange, "antiTiling must be a number from 0 to 1", "try 0.6; 0 is a plain repeat",
+                              json{{"field", "antiTiling"}});
+            }
+            set.antiTiling = t.get<float>();
+        }
+        if (args.contains("slope")) {
+            const json& t = args.at("slope");
+            if (!t.is_array() || t.size() != 2 || !t[0].is_number() || !t[1].is_number() || !(t[0].get<float>() >= 0.0f) ||
+                !(t[1].get<float>() > t[0].get<float>()) || t[1].get<float>() > 4.0f) {
+                return refuse(ToolErrorCode::OutOfRange, "slope must be [low, high] with 0 <= low < high <= 4 (steepness; 0.28 to 0.5 is the default)",
+                              "e.g. [0.3, 0.6]", json{{"field", "slope"}});
+            }
+            set.slope = glm::vec2(t[0].get<float>(), t[1].get<float>());
+        }
+        if (terrain && !clear) { // the ground material reads at most this many maps in all
+            int maps = 0;
+            for (const auto& m : node->materialTextures) {
+                const auto& use = m.material == material ? set : m;
+                maps += int(!use.baseColor.empty()) + int(!use.normal.empty()) + int(!use.orm.empty());
+            }
+            bool present = false;
+            for (const auto& m : node->materialTextures) {
+                present = present || m.material == material;
+            }
+            if (!present) {
+                maps += int(!set.baseColor.empty()) + int(!set.normal.empty()) + int(!set.orm.empty());
+            }
+            if (maps > 4) {
+                return refuse(ToolErrorCode::OutOfRange,
+                              fmt::format("the ground and rock together would use {} maps; the ground material reads at most 4", maps),
+                              "for example ground colour, normal and ORM with rock colour, or both sets with colour and normal; "
+                              "clear a slot with null");
+            }
+        }
+        const bool terrainOnly = args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope");
+        if (!clear && slotsGiven.empty() && clearedList.empty() && !args.contains("normalConvention") && !args.contains("uvScale") && !terrainOnly) {
             return refuse(ToolErrorCode::InvalidArguments, "nothing to set: no maps, normalConvention, uvScale or clear given",
                           "pass maps {baseColor, orm, normal, emissive}, or clear: true");
         }
-        if (set.empty() && !clear && (args.contains("normalConvention") || args.contains("uvScale")) && slotsGiven.empty()) {
+        if (set.empty() && !clear && (args.contains("normalConvention") || args.contains("uvScale") || terrainOnly) && slotsGiven.empty()) {
             warnings.push_back("this material has no maps, so normalConvention and uvScale have nothing to apply to yet");
         }
 
@@ -374,6 +450,15 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             if (one.normalDirectX) {
                 single["normalConvention"] = "directx";
             }
+            if (one.tileMetres > 0.0f) {
+                single["tileMetres"] = one.tileMetres;
+            }
+            if (one.antiTiling >= 0.0f) {
+                single["antiTiling"] = one.antiTiling;
+            }
+            if (one.slope.x >= 0.0f) {
+                single["slope"] = json::array({one.slope.x, one.slope.y});
+            }
             block[material] = std::move(single);
         }
         const std::string pointer = fmt::format("/nodes/{}/materialTextures", index);
@@ -401,6 +486,15 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             out["uvScale"] = json::array({set.uvScale.x, set.uvScale.y});
         }
         out["normalConvention"] = set.normalDirectX ? "directx" : "opengl";
+        if (set.tileMetres > 0.0f) {
+            out["tileMetres"] = set.tileMetres;
+        }
+        if (set.antiTiling >= 0.0f) {
+            out["antiTiling"] = set.antiTiling;
+        }
+        if (set.slope.x >= 0.0f) {
+            out["slope"] = json::array({set.slope.x, set.slope.y});
+        }
         out["warnings"] = warnings;
         out["dryRun"] = dryRun;
         out["changed"] = false;
