@@ -11,6 +11,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/scene.hpp"
 #include "spatial/field.hpp"
+#include "spatial/grid_field.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +19,8 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <vector>
+#include <fstream>
 
 using namespace avgen;
 
@@ -205,6 +208,64 @@ TEST_CASE("A density field concentrates the fog where the field is strong", "[vo
     // The far ray still crosses the blob, so it stays attenuated.
     CHECK(farShaped < nearShaped * 0.8f);
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("A volume from a file is the fog's density: dense where the file is, clear where it is empty",
+          "[volume][gpu][grid-file][adr3145]") {
+    auto ctx = makeContext();
+    auto shaders = makeShaders(*ctx);
+    auto renderer = makeRenderer(*ctx, shaders);
+
+    scene::Scene s = twoBoxScene();
+    enableFog(s, 0.06f);
+    const gpu::ImageF uniform = renderFloat(*renderer, s);
+
+    // A cloud the way Houdini's avgen_export_volume writes one: a 24^3 block of float32 around the far box, 1 inside a
+    // ball and 0 at the edges, read through `initialFile` by the very loader a scene uses.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "avgen_volume_file_gpu";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path file = dir / "cloud.density.f32";
+    {
+        std::vector<float> v;
+        for (int k = 0; k < 24; ++k) {
+            for (int j = 0; j < 24; ++j) {
+                for (int i = 0; i < 24; ++i) {
+                    const glm::vec3 c = (glm::vec3(i, j, k) + 0.5f) / 24.0f - 0.5f;
+                    v.push_back(glm::length(c) < 0.42f ? 1.0f : 0.0f);
+                }
+            }
+        }
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(v.data()), static_cast<std::streamsize>(v.size() * sizeof(float)));
+    }
+    spatial::GridField cloud;
+    cloud.name = "cloud";
+    cloud.mode = spatial::GridMode::Scalar;
+    cloud.resolution = {24, 24, 24};
+    cloud.boundsMin = {0.0f, -12.0f, -52.0f};
+    cloud.boundsMax = {24.0f, 12.0f, -28.0f};
+    cloud.initialFile = file.string();
+    REQUIRE(spatial::loadGridInitialFile(cloud, file).has_value());
+    s.fields.grids.push_back(cloud);
+    spatial::FieldSpec field;
+    field.name = "cloudDensity";
+    field.kind = spatial::FieldKind::Grid;
+    field.reference = "cloud";
+    s.fields.fields.push_back(field);
+    s.environment.volumeDensityField = "cloudDensity";
+    s.environment.volumeDensity = 0.25f; // the cloud's own density; outside it the field is 0
+    const gpu::ImageF shaped = renderFloat(*renderer, s);
+
+    const float nearUniform = luminanceAt(uniform, kNearX, kMidY);
+    const float nearShaped = luminanceAt(shaped, kNearX, kMidY);
+    const float farShaped = luminanceAt(shaped, kFarX, kMidY);
+    INFO("near " << nearUniform << " -> " << nearShaped << ", far " << farShaped);
+    // The near ray never enters the file's cloud: it is clear, brighter than through the uniform fog.
+    CHECK(nearShaped > nearUniform * 1.05f);
+    // The far box sits inside the cloud: its ray crosses about 10 m of density 1, so it stays dimmed.
+    CHECK(farShaped < nearShaped * 0.8f);
+    CHECK(ctx->errorCount() == 0);
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Height falloff makes the fog a vertical gradient", "[volume][gpu]") {

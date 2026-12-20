@@ -20,6 +20,7 @@
 #include "ai/art_sandbox.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/houdini_lane.hpp"
+#include "spatial/grid_field.hpp"
 #include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -821,6 +822,82 @@ result = {"files": files, "count": len(w.geometry().points()), "first": list(fir
     if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
         std::ofstream(fs::path(keep) / "real-points.json")
             << json{{"run", r.toWire()}, {"seconds", seconds}}.dump(2);
+    }
+    lane.stop();
+}
+
+TEST_CASE("Real Houdini volume: avgen_export_volume writes a fog VDB the engine's grid loads, the right way round",
+          "[.houdini][ai][art][houdini][grid-file][adr3145]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realvolume");
+    const char* realHomeEnv = std::getenv("HOME");
+    REQUIRE(realHomeEnv != nullptr);
+    ai::HoudiniConfig c;
+    c.hython = hython;
+    c.home = realHomeEnv;
+    c.tempParent = root;
+    c.callTimeout = std::chrono::minutes{5};
+    ai::HoudiniLane lane;
+    lane.configure(c);
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    // A long box (4 x 2 x 2 m) off the origin, as a fog VDB: x is its long axis, so a reader that swapped axes would
+    // find the density in the wrong place.
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "dust")
+box = geo.createNode("box")
+box.parmTuple("size").set((4, 2, 2))
+box.parmTuple("t").set((3, 1, 0))
+fog = geo.createNode("vdbfrompolygons")
+fog.setInput(0, box)
+fog.parm("voxelsize").set(0.1)
+fog.parm("builddistance").set(0)
+fog.parm("buildfog").set(1)
+full = avgen_export_volume(fog, "dust")
+small = avgen_export_volume(fog, "dust_small", max_resolution=16)
+result = {"full": full, "small": small}
+)PY",
+                                    json{{"asset", "dust"}});
+    INFO(r.toWire().dump().substr(0, 4000));
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("full") == json::array({"art/out/dust.volume.json", "art/out/dust.density.f32"}));
+    for (const char* name : {"dust", "dust_small"}) {
+        INFO(name);
+        std::ifstream in(project / "art" / "out" / (std::string(name) + ".volume.json"));
+        const json desc = json::parse(in);
+        spatial::GridField g = *spatial::GridField::fromJson(desc.at("grid"));
+        REQUIRE(g.initialFile == "art/out/" + std::string(name) + ".density.f32");
+        REQUIRE(spatial::loadGridInitialFile(g, project / g.initialFile).has_value());
+        g.reset();
+        INFO(desc.dump().substr(0, 600));
+        // The bounds hold the box, with no more than a couple of cells' border.
+        CHECK(g.boundsMin.x < 1.05f);
+        CHECK(g.boundsMax.x > 4.95f);
+        CHECK(g.boundsMax.x < 5.6f);
+        CHECK(g.boundsMin.y > -0.6f);
+        CHECK(g.boundsMax.y < 2.6f);
+        // Dense inside the box, at both ends of its long axis; empty outside it.
+        CHECK(g.sampleScalar({3.0f, 1.0f, 0.0f}) > 0.5f);
+        CHECK(g.sampleScalar({4.4f, 1.0f, 0.0f}) > 0.3f);
+        CHECK(g.sampleScalar({1.6f, 1.0f, 0.0f}) > 0.3f);
+        CHECK(g.sampleScalar({3.0f, 1.0f, 1.6f}) < 0.05f);
+        CHECK(g.sampleScalar({3.0f, 2.6f, 0.0f}) < 0.05f);
+        CHECK(desc.at("peak").get<double>() > 0.5);
+    }
+    std::ifstream in(project / "art" / "out" / "dust_small.volume.json");
+    const json small = json::parse(in);
+    for (const json& axis : small.at("resolution")) {
+        CHECK(axis.get<int>() <= 16);
+    }
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-volume.json") << r.toWire().dump(2);
+        fs::copy_file(project / "art" / "out" / "dust.volume.json", fs::path(keep) / "dust.volume.json",
+                      fs::copy_options::overwrite_existing);
     }
     lane.stop();
 }

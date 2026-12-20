@@ -50,6 +50,10 @@ script again.
   its +Y, else none) and scale (`pscale` times `scale`), as Copy to Points reads them. An integer or string point
   attribute `variant` splits them into `art/out/<asset>_<value>.points.json`, one per variant model. At most 65,536
   per file. Returns the files;
+- `avgen_export_volume(node, asset, field="density", max_resolution=128)`: a fog VDB as a volume the engine renders
+  as fog: `art/out/<asset>.density.f32` and `art/out/<asset>.volume.json` (its resolution, bounds, peak, and the scene
+  blocks that place it). The active region plus an empty border is read densely and averaged down until every axis
+  fits (at most 128). Returns the files;
 - `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -90,6 +94,11 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `attribwrangle`), and write the placements with `avgen_export_points(points, "rock")`. Blender makes each variant's
   GLB; you import them. Report the placements files: the engine agent places each variant with
   `scene.create_node {kind: "scatter", asset, points}`, and the engine draws them as GPU instances.
+- **A cloud, smoke or a fog bank as a volume:** build a fog VDB (`vdbfrompolygons` with `buildfog` on and
+  `builddistance` off from a shape, or a Pyro or noise field turned into a VDB with `convertvdb`), shape it with
+  `volumevop`/`vdbsmooth`, keep the voxel size modest (a 128-voxel span is the most the engine holds), then
+  `avgen_export_volume(vdb_node, "cloud")`. Static only: one frame. Report the `.volume.json`; the engine agent places
+  it.
 - **A small fixed set (tens of copies) baked into one model:** `copytopoints` with **pack off**, so the copies are
   real geometry in one GLB.
 - **Real units:** metres, Y up. Scale in Houdini, not later.

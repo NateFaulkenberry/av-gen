@@ -15334,6 +15334,12 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
             if (!g) {
                 return fail("scene file '{}': grid: {}", scenePath.string(), g.error().message);
             }
+            // ADR-3145: the starting values from a file beside the scene (a volume an art application wrote).
+            if (!g->initialFile.empty()) {
+                if (auto loaded = spatial::loadGridInitialFile(*g, registry.resolve(g->initialFile)); !loaded) {
+                    return fail("scene file '{}': {}", scenePath.string(), loaded.error().message);
+                }
+            }
             if (auto added = comp->addGrid(std::move(*g)); !added) {
                 return fail("scene file '{}': {}", scenePath.string(), added.error().message);
             }

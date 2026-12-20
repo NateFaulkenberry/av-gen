@@ -109,6 +109,10 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    model (OBJ, FBX or GLB, with UVs), its `asset` name and the `smartMaterial`. Studio runs Painter itself and writes
    `art/work/<asset>/maps/<asset>_baseColor.png`, `_orm.png`, `_normal.png` and the source `art/src/painter/<asset>.spp`.
    The maps go on the model as in chain 4. The painter-authoring skill has the details.
+9. **A volume** (a cloud, smoke, a fog bank). Houdini makes a fog VDB and writes it with `avgen_export_volume`
+   (`art/out/<asset>.volume.json` and `.density.f32`). Nothing to import: report the `.volume.json` in your final
+   paragraph and the engine agent places it as the fog's density. One volume per scene for now, static. Apprentice
+   writes VDB volumes, so this holds on Apprentice too.
 
 ## Trees that move in the wind
 

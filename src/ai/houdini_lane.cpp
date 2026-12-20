@@ -517,6 +517,67 @@ def avgen_export_points(node, asset, variant="variant"):
     return written
 
 
+def avgen_export_volume(node, asset, field="density", max_resolution=128):
+    """Write a fog VDB as a volume the engine reads: art/out/<asset>.density.f32 (float32, x fastest, then y, then z)
+    and art/out/<asset>.volume.json (its resolution, bounds in metres, peak value, and the scene blocks that place it:
+    a static grid with `initialFile`, a Grid field, and the fog settings). The active voxels plus a one-cell empty
+    border are read densely, averaged down by a whole factor until every axis fits `max_resolution` (at most 128), so
+    the density is zero outside. `field` names the VDB to read when there are several. Returns the files written."""
+    import numpy as _np
+    geo = _avgen_sop(node).geometry()
+    vdbs = [p for p in geo.prims() if p.type() == hou.primType.VDB]
+    if not vdbs:
+        raise ValueError("%r holds no VDB: make a fog VDB (VDB from Polygons with fog on, or Convert VDB from a "
+                         "Houdini volume) and pass that node" % (node,))
+    names = geo.findPrimAttrib("name")
+    prim = vdbs[0]
+    if names is not None:
+        named = [p for p in vdbs if p.attribValue("name") == field]
+        if named:
+            prim = named[0]
+    max_resolution = max(8, min(int(max_resolution), 128))
+    box = prim.activeVoxelBoundingBox()
+    if prim.activeVoxelCount() == 0:
+        raise ValueError("the VDB %r has no active voxels" % (field,))
+    lo = [int(round(box.minvec()[a])) - 1 for a in range(3)]
+    hi = [int(round(box.maxvec()[a])) + 1 for a in range(3)]
+    size = [hi[a] - lo[a] + 1 for a in range(3)]
+    if size[0] * size[1] * size[2] > 512 ** 3:
+        raise ValueError("the VDB's active region is %d x %d x %d voxels; make its voxels larger first" % tuple(size))
+    # The range's upper corner is exclusive: [lo, hi + 1) is the cells lo..hi.
+    values = _np.array(prim.voxelRangeAsFloat(hou.BoundingBox(lo[0], lo[1], lo[2], hi[0] + 1, hi[1] + 1, hi[2] + 1)),
+                       dtype=_np.float32).reshape(size[2], size[1], size[0])
+    factor = 1
+    while max(-(-s // factor) for s in size) > max_resolution:
+        factor += 1
+    if factor > 1:
+        pad = [(0, (-s) % factor) for s in (size[2], size[1], size[0])]
+        values = _np.pad(values, pad)
+        z, y, x = values.shape
+        values = values.reshape(z // factor, factor, y // factor, factor, x // factor, factor).mean(axis=(1, 3, 5))
+    values = _np.ascontiguousarray(_np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0), dtype="<f4")
+    res = [int(values.shape[2]), int(values.shape[1]), int(values.shape[0])]
+    voxel = prim.voxelSize()
+    first = prim.indexToPos((lo[0], lo[1], lo[2]))
+    bounds_min = [first[a] - 0.5 * voxel[a] for a in range(3)]
+    bounds_max = [bounds_min[a] + res[a] * factor * voxel[a] for a in range(3)]
+    raw = _avgen_os.path.join(AVGEN_OUT, asset + ".density.f32")
+    with open(raw, "wb") as f:
+        f.write(values.tobytes())
+    rel_raw = _avgen_rel(raw)
+    grid = {"name": asset, "mode": "scalar", "resolution": res, "boundsMin": bounds_min, "boundsMax": bounds_max,
+            "initialFile": rel_raw}
+    desc = {"asset": asset, "resolution": res, "boundsMin": bounds_min, "boundsMax": bounds_max, "file": rel_raw,
+            "format": "float32", "peak": float(values.max()), "units": "metres", "upAxis": "Y",
+            "grid": grid,
+            "field": {"name": asset + "Density", "kind": "field", "field": {"kind": "grid", "reference": asset}},
+            "environment": {"volumeDensityField": asset + "Density", "volumeDensity": 1.0, "fogHeightFalloff": 0.0}}
+    meta = _avgen_os.path.join(AVGEN_OUT, asset + ".volume.json")
+    with open(meta, "w") as f:
+        _avgen_json.dump(desc, f, indent=1)
+    return [_avgen_rel(meta), rel_raw]
+
+
 def avgen_preview(node, asset, size=384, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
@@ -556,6 +617,7 @@ _avgen_globals = {
     "avgen_export_obj": avgen_export_obj,
     "avgen_export_glb": avgen_export_glb,
     "avgen_export_points": avgen_export_points,
+    "avgen_export_volume": avgen_export_volume,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.

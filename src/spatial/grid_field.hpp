@@ -29,6 +29,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -176,6 +177,10 @@ struct GridField {
 // diffusion grids (A, B per cell). A reset, and a seek with no checkpoint to restore, return to these values exactly. A grid
     // with no injection, diffusion or dissipation keeps them for ever: a static, authored field (a glow map).
     std::vector<float> initial;
+    // ADR-3145: the starting values in a file instead: raw little-endian float32, components() per cell in the storage
+    // order above, as written (resolved against the scene's folder). The scene keeps this path and never the values;
+    // the loader fills `initial` from it (loadGridInitialFile). Never together with an authored `initial`.
+    std::string initialFile;
     std::vector<float> data;
 
     [[nodiscard]] int components() const;
@@ -221,6 +226,10 @@ struct GridField {
     [[nodiscard]] nlohmann::json toJson() const;        // settings only
     static Result<GridField> fromJson(const nlohmann::json& j);
 };
+
+// ADR-3145: fills `g.initial` from `file` (raw little-endian float32, g.floatCount() values in storage order). Refuses
+// a file that is missing, the wrong size for the grid, or holds a value that is not finite, naming the file.
+[[nodiscard]] Result<void> loadGridInitialFile(GridField& g, const std::filesystem::path& file);
 
 // Offset (in floats) of grid `i` in a table holding `grids` back to back, in list order. The GPU
 // table (rendering::Simulation) and spatial::packField both use this, so a packed field record

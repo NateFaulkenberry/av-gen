@@ -4,6 +4,9 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "app/engine.hpp"
+#include "scene/composition.hpp"
+#include "spatial/grid_field.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -54,7 +57,8 @@ void addArtTests(std::vector<TestDef>& out) {
                     "scene (art/work/e2e_rocks/e2e_rocks.obj), then "
                     "blender.run from that OBJ (art/out/e2e_rocks.glb), then asset.import; the model is in "
                     "assets/models/, each application's source is in art/src/<app>/, the engine agent places it at "
-                    "Houdini's 12 placements with scene.create_node (scatter), and Studio logged no error")
+                    "Houdini's 12 placements with scene.create_node (scatter), makes Houdini's dust volume the "
+                    "fog's density with document.patch, and Studio logged no error")
             .tag("regress")
             .tag("art")
             .tag("last")
@@ -63,7 +67,7 @@ void addArtTests(std::vector<TestDef>& out) {
             .type("a message", byId(kThread, "##message"), "Make a procedural rock pile for the stage")
             .click("Send", exactly(kThread, "Send"))
             .waitFor("the art agent's calls and the engine agent's placement answered",
-                     [](Driver& d) { return !resultOf(d, "e2e_place_scatter").is_null(); },
+                     [](Driver& d) { return !resultOf(d, "e2e_place_volume").is_null(); },
                      "houdini.run, blender.run, asset.import and scene.create_node to finish", 120.0)
             .check("Houdini made the OBJ, Blender the GLB, and the import landed",
                    [](Driver& d) -> std::optional<std::string> {
@@ -96,6 +100,25 @@ void addArtTests(std::vector<TestDef>& out) {
                        const json result = placed.value("content", json::object()).value("result", json::object());
                        if (result.value("instances", 0) != 12) {
                            return fmt::format("the scatter did not place 12 rocks: {}", placed.dump().substr(0, 600));
+                       }
+                       // ADR-3145: Houdini's dust volume is the fog's density: its grid loaded the file's 512 values.
+                       const json volume = resultOf(d, "e2e_place_volume");
+                       if (volume.value("isError", true)) {
+                           return fmt::format("the volume was not placed: {}", volume.dump().substr(0, 600));
+                       }
+                       if (!fs::is_regular_file(p / "art" / "out" / "e2e_dust.density.f32")) {
+                           return std::string("no art/out/e2e_dust.density.f32 from Houdini");
+                       }
+                       const scene::Composition* comp = d.engine() != nullptr ? d.engine()->composition() : nullptr;
+                       bool loaded = false;
+                       if (comp != nullptr) {
+                           for (const spatial::GridField& g : comp->grids()) {
+                               loaded = loaded || (g.name == "e2e_dust" && g.initial.size() == 512 &&
+                                                   g.initial[g.index(4, 4, 4)] == 1.0f);
+                           }
+                       }
+                       if (!loaded) {
+                           return std::string("the dust grid did not load art/out/e2e_dust.density.f32");
                        }
                        return std::nullopt;
                    })

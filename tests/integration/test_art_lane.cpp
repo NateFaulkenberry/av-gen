@@ -1076,6 +1076,54 @@ TEST_CASE("End to end: Houdini scatters placements, Blender makes the model, the
     CHECK(node->procedural.distribution.points->size() == 40);
 }
 
+TEST_CASE("End to end: Houdini writes a volume, and the engine agent makes it the fog's density with one patch",
+          "[integration][ai][claude][art][houdini][grid-file][adr3145]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("volume");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "sky.json").string()}});
+    REQUIRE(saved.success);
+    // What the engine agent reads from the .volume.json the fake wrote (the same blocks the real helper writes).
+    const json grid{{"name", "cloud"}, {"mode", "scalar"}, {"resolution", {8, 8, 8}}, {"boundsMin", {-4, -4, -4}},
+                    {"boundsMax", {4, 4, 4}}, {"initialFile", "art/out/cloud.density.f32"}};
+    const json field{{"name", "cloudDensity"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", "cloud"}}}};
+    r.rig.script({
+        delegate("The art agent makes the cloud.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_h", "houdini.run",
+                                                                json{{"code", "volume cloud\n"}, {"asset", "cloud"}})}))})),
+        delegate("The engine agent puts it in the sky.",
+                 json::array({delegation(
+                     "toolu_E", "engine",
+                     json::array({agentCall(
+                         "toolu_p", "document.patch",
+                         json{{"document", "scene"},
+                              {"patch", json::array({{{"op", "add"}, {"path", "/grids"}, {"value", json::array({grid})}},
+                                                     {{"op", "add"}, {"path", "/nodes/-"}, {"value", field}},
+                                                     {{"op", "add"}, {"path", "/environment/volumeDensityField"}, {"value", "cloudDensity"}},
+                                                     {{"op", "add"}, {"path", "/environment/volumeDensity"}, {"value", 1.0}}})}})}))})),
+        fake::Turn{"The cloud is in."},
+    });
+    auto task = r.plane.submit("a cloud over the stage");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    INFO(r.rig.resultOf("toolu_h").dump());
+    REQUIRE(r.rig.resultOf("toolu_h").value("success", false));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "out" / "cloud.volume.json"));
+    const json placed = r.rig.resultOf("toolu_p");
+    INFO(placed.dump().substr(0, 3000));
+    REQUIRE(placed.value("success", false));
+    const auto& grids = r.engine.composition()->grids();
+    REQUIRE(grids.size() == 1);
+    REQUIRE(grids[0].initial.size() == 512);
+    CHECK(grids[0].initial[grids[0].index(4, 4, 4)] == 1.0f); // the ball's middle
+    CHECK(grids[0].initial[grids[0].index(0, 0, 0)] == 0.0f); // its empty corner
+}
+
 TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",
           "[integration][ai][claude][art][houdini][adr3092]") {
     if (!ai::artSandboxSupported()) {
