@@ -368,4 +368,26 @@ std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
            list;
 }
 
+std::vector<std::string> appContentDenials(const std::vector<fs::path>& folders, const fs::path& projectDir) {
+    std::vector<std::string> out;
+    for (const fs::path& folder : folders) {
+        std::error_code ec;
+        if (folder.empty() || !folder.is_absolute() || !fs::is_directory(folder, ec)) {
+            continue;
+        }
+        const fs::path forms[] = {normal(folder), resolved(folder)};
+        if (!projectDir.empty() && std::any_of(std::begin(forms), std::end(forms), [&](const fs::path& f) {
+                return pathWithin(normal(projectDir), f) || pathWithin(resolved(projectDir), f);
+            })) {
+            continue;
+        }
+        for (const fs::path& f : forms) {
+            if (rulePathSafe(f.string()) && std::find(out.begin(), out.end(), f.string()) == out.end()) {
+                out.push_back(f.string());
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace avgen::ai

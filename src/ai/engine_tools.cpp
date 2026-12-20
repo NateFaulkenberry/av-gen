@@ -2351,9 +2351,9 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "asset.list", "List available assets",
         "List the assets visible to this session. A project asset's id is asset://project/<type>/<file>.<ext> "
         "(the id asset.import returns); anything else is named by its absolute path. Every tool that takes an "
-        "asset accepts either. `source` keeps only the open project's own files (project), the shipped ones "
-        "(builtin) or the rest (external), before the limit is applied. A page holds what fits one reply: when "
-        "`nextOffset` is a number, pass it as `offset` for the next page.",
+        "asset accepts either. `source` keeps only the open project's own files (project) or the files outside it "
+        "in the folders this session may read (builtin), before the limit is applied. A page holds what fits one "
+        "reply: when `nextOffset` is a number, pass it as `offset` for the next page.",
         schema::object({{"query", schema::string("Optional name, ID or type search")},
                         {"source", schema::string("Only assets from here: project, builtin or external",
                                                   {"project", "builtin", "external"})},
@@ -2365,7 +2365,7 @@ void registerParameterTools(ToolRegistry& registry) {
             auto catalog = catalogFor(ctx);
             if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
             // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
-            // thousands of shipped and external assets listed ahead of them.
+            // thousands of other assets listed ahead of them.
             if (const std::string source = args.value("source", std::string{}); !source.empty()) {
                 std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
                     return source != assets::assetSourceName(a.source);

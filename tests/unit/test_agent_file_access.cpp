@@ -455,3 +455,40 @@ TEST_CASE("The orchestrator is told the readable folders; no folders, no paragra
     CHECK(text.find("never write") != std::string::npos);
     CHECK(text.find("Glob") != std::string::npos);
 }
+
+TEST_CASE("The app's own examples and assets are closed to every role's Read, unless the open project is inside one",
+          "[ai][file-access][adr3101]") {
+    Tree t;
+    const fs::path app = t.root / "outside" / "app";
+    fs::create_directories(app / "examples" / "helix");
+    fs::create_directories(app / "assets" / "models");
+    fs::create_symlink(app / "assets", t.root / "outside" / "assets-link");
+    const std::vector<fs::path> content{app / "examples", t.root / "outside" / "assets-link", app / "missing",
+                                        fs::path("relative/examples"), t.root / "outside" / "odd (copy)"};
+    fs::create_directories(t.root / "outside" / "odd (copy)");
+    const auto denied = ai::appContentDenials(content, t.home / "Documents" / "Night");
+    // Each existing folder as written and as resolved; a missing, relative or unwritable one is skipped.
+    CHECK(denied == std::vector<std::string>{(app / "examples").string(), (t.root / "outside" / "assets-link").string(),
+                                             (app / "assets").string()});
+    // An open project inside one leaves that one open (as written or as resolved), and only that one.
+    CHECK(ai::appContentDenials(content, app / "examples" / "helix") ==
+          std::vector<std::string>{(t.root / "outside" / "assets-link").string(), (app / "assets").string()});
+    CHECK(ai::appContentDenials(content, t.root / "outside" / "assets-link" / "models") ==
+          std::vector<std::string>{(app / "examples").string()});
+
+    // A launch that carries them denies them to Read (and so to Glob and Grep, and to every role: the agents run in the
+    // same Claude Code), even when a readable folder holds them.
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/acc";
+    c.projectDir = t.home / "Documents" / "Night";
+    c.projectKey = "p";
+    c.relayExecutable = "/app/avgen";
+    c.readableFolders = {t.root / "outside"};
+    c.deniedReads = denied;
+    const std::string rules = at(ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt), "--disallowedTools");
+    for (const std::string& d : denied) {
+        INFO(d);
+        CHECK(rules.find(ai::readRule(d)) != std::string::npos);
+    }
+}

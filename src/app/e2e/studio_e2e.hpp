@@ -226,6 +226,10 @@ public:
     // A session tool, called as Studio's own session does (synchronously, on the host thread).
     [[nodiscard]] nlohmann::json callTool(const std::string& tool, const nlohmann::json& args = nlohmann::json::object(),
                                           std::string* error = nullptr);
+    // The same, through the assistant's session: the one every Claude role's tool calls go through.
+    [[nodiscard]] nlohmann::json callAssistantTool(const std::string& tool,
+                                                   const nlohmann::json& args = nlohmann::json::object(),
+                                                   std::string* error = nullptr);
     [[nodiscard]] std::vector<ui::e2e::ClipFinding> clipped(const std::string& window) const;
     [[nodiscard]] std::filesystem::path scratch() const { return scratch_; } // a folder this run owns
     [[nodiscard]] const std::filesystem::path& outDir() const { return outDir_; }

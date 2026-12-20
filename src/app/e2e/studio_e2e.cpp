@@ -406,6 +406,23 @@ nlohmann::json Driver::callTool(const std::string& tool, const nlohmann::json& a
     return r.result;
 }
 
+nlohmann::json Driver::callAssistantTool(const std::string& tool, const nlohmann::json& args, std::string* error) {
+    if (app_.ai_ == nullptr) {
+        if (error != nullptr) {
+            *error = "no assistant session";
+        }
+        return nullptr;
+    }
+    const api::CallResult r = app_.ai_->session().call(tool, args);
+    if (!r.success) {
+        if (error != nullptr) {
+            *error = r.error ? r.error->message : "failed";
+        }
+        return nullptr;
+    }
+    return r.result;
+}
+
 std::vector<ui::e2e::ClipFinding> Driver::clipped(const std::string& window) const {
     std::vector<ui::e2e::LayoutItem> layout;
     ImGuiContext* g = ImGui::GetCurrentContext();

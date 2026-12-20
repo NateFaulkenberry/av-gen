@@ -1583,6 +1583,22 @@ Application::~Application() {
     step("window_");
 }
 
+namespace {
+// The app's own content (its examples, and its source tree's assets/ in a development build), absolute and normal: the
+// person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
+std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
+    std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+#ifdef AVGEN_SOURCE_DIR // ADR-2160: a package build has no source tree to read assets from
+    folders.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets");
+#endif
+    for (std::filesystem::path& folder : folders) {
+        std::error_code ec;
+        folder = std::filesystem::absolute(folder, ec).lexically_normal();
+    }
+    return folders;
+}
+} // namespace
+
 void Application::initControlPlane(api::SessionOptions session) {
     if (auto loaded = AppSettings::load(settingsPath_); !loaded) {
         log::warn("settings: {}", loaded.error().message);
@@ -4277,6 +4293,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // Today's headless roots: none. The open project's folder is the one place it reads and writes
         // (`--ai-script` saving the project it was given), and every other path tool says how to give it more.
         initControlPlane(ai::studioSessionOptions());
+        if (ai_ != nullptr) {
+            ai_->setAppContentFolders(appContentFolders(executablePath)); // the app's own content: closed to every role
+        }
         // No theme here. `imgui_` is only constructed alongside the window, further down, so in a
         // headless run this called a method on a null unique_ptr and took down every `--headless`
         // render, the `--render` batch path and `tools/review_frames.py` with it. There is also
@@ -4362,14 +4381,14 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         {
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
-            // What the assistant may *read*: the example and recipe folders it ships with, the source
-            // assets, and (by the session's rule) the open project's own folder. Reading is bounded
-            // separately from writing and more widely, but it is still bounded -- without a list, an
-            // import tool is an arbitrary-file-read primitive handed to a language model.
-            std::vector<std::filesystem::path> roots = exampleSearchDirs(executablePath);
-#ifdef AVGEN_SOURCE_DIR // ADR-2160: a package build has no source tree to read assets from
-            roots.push_back(std::filesystem::path(AVGEN_SOURCE_DIR) / "assets");
-#endif
+            // What the assistant may *read*: the Desktop and Downloads, and (by the session's rule) the open project's own
+            // folder. Reading is bounded separately from writing and more widely, but it is still bounded -- without a
+            // list, an import tool is an arbitrary-file-read primitive handed to a language model. The app's own
+            // examples and its source tree's assets/ are NOT among them (the owner's decision of 2026-12-19, ADR-3101
+            // amendment): agents are offered nothing that ships with the app, in a listing, a search or a read. The
+            // engine still loads whatever an open scene references; the person's own session keeps them.
+            std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
+            std::vector<std::filesystem::path> roots;
             // Where a person keeps the file they are about to point at. Deliberate, and the narrowest
             // set that makes "import the track on my desktop" work at all: Desktop and Downloads, read
             // only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
@@ -4395,7 +4414,13 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // project.create from it is refused with what to pass instead (api::noRootsRefusal), never written into a
             // folder nobody chose (it used to be <preferences>/projects).
             initControlPlane(std::move(session));
-            initOperatorSession(roots);
+            if (ai_ != nullptr) {
+                ai_->setAppContentFolders(appContent); // closed to Claude Code's Read, Glob and Grep too
+            }
+            // The person's own session reads the app's examples and assets as before.
+            std::vector<std::filesystem::path> operatorRoots = appContent;
+            operatorRoots.insert(operatorRoots.end(), roots.begin(), roots.end());
+            initOperatorSession(operatorRoots);
         }
         // Owner decision 3: while a show runs, a client other than the editor's own assistant is refused
         // structural edits, jobs, project calls and seeks. ADR-2176: the show is an output or projection window,

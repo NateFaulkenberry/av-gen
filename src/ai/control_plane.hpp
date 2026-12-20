@@ -119,6 +119,9 @@ public:
     // environment the closed places are worked out from. Each launch checks every entry again (ai/file_access.hpp), so
     // a folder made, removed or re-linked since is seen as it is now. Applies to the next message.
     void setReadableFolders(std::vector<std::string> entries, FileAccessEnv env);
+    // The app's own content folders (its examples, its source tree's assets/): closed to every role's Read at each launch
+    // (appContentDenials). Applies to the next message.
+    void setAppContentFolders(std::vector<std::filesystem::path> folders);
     // What the next launch would pass: the checked folders and the closed places (and the entries refused, with why).
     [[nodiscard]] ReadAccess readAccessNow() const;
     // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
@@ -261,6 +264,7 @@ private:
     AgentPlan agentPlan_;
     std::vector<std::string> readableEntries_;        // ADR-3085
     FileAccessEnv fileAccessEnv_ = currentFileAccessEnv({});
+    std::vector<std::filesystem::path> appContent_;   // setAppContentFolders
 
     std::mutex claudeMutex_; // claude_: the worker drives it, the main thread may end it between tasks
     std::unique_ptr<ClaudeSession> claude_;

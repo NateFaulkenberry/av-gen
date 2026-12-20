@@ -115,6 +115,13 @@ struct ToolResultsAccess {
                                                          const std::vector<std::string>& deniedReads,
                                                          const std::vector<std::string>& studioData);
 
+// The app's own content folders (its examples and its source tree's assets/), closed to every role's Read, Glob and Grep
+// (the owner's decision of 2026-12-19: agents are offered nothing that ships with the app). Each folder that exists, as
+// written and as resolved, when its path can be written as a rule; a folder that holds `projectDir` (the person opened an
+// example) is left open, so the open project stays readable.
+[[nodiscard]] std::vector<std::string> appContentDenials(const std::vector<std::filesystem::path>& folders,
+                                                         const std::filesystem::path& projectDir);
+
 // True when `inner` is `outer` or under it (lexically, both normal and absolute).
 [[nodiscard]] bool pathWithin(const std::filesystem::path& inner, const std::filesystem::path& outer);
 
