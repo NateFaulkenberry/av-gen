@@ -443,6 +443,10 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         for (const PainterToolSpec& d : painterToolSpecs()) {
             out.push_back(ArtToolSpec{"painter", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
         }
+        // Substance 3D Sampler's (ADR-3131).
+        for (const SamplerToolSpec& d : samplerToolSpecs()) {
+            out.push_back(ArtToolSpec{"sampler", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
+        }
         return out;
     }();
     return all;
@@ -462,7 +466,7 @@ bool isArtTool(std::string_view name) { return findArtTool(name) != nullptr; }
 std::vector<Tool> artToolDefinitions() {
     std::vector<Tool> out;
     for (const ArtToolSpec& s : artToolSpecs()) {
-        if (s.app == "designer" || s.app == "painter") {
+        if (s.app == "designer" || s.app == "painter" || s.app == "sampler") {
             continue; // below, with their lanes' schemas
         }
         Tool t;
@@ -484,6 +488,9 @@ std::vector<Tool> artToolDefinitions() {
         out.push_back(std::move(t));
     }
     for (Tool& t : painterToolDefinitions()) {
+        out.push_back(std::move(t));
+    }
+    for (Tool& t : samplerToolDefinitions()) {
         out.push_back(std::move(t));
     }
     return out;
@@ -1394,6 +1401,11 @@ void ArtLane::configure(ArtLaneConfig config) {
         painter.tempParent = config.tempParent;
     }
     painter_.configure(std::move(painter));
+    SamplerConfig sampler = config.sampler;
+    if (sampler.tempParent.empty()) {
+        sampler.tempParent = config.tempParent;
+    }
+    sampler_.configure(std::move(sampler));
     const std::lock_guard lock(mutex_);
     if (config == config_) {
         return;
@@ -1458,6 +1470,7 @@ ArtLaneStatus ArtLane::status() const {
     s.apps.apps.push_back(houdini_.status());
     s.apps.apps.push_back(designer_.status().appStatus());
     s.apps.apps.push_back(painter_.status().appStatus());
+    s.apps.apps.push_back(sampler_.status().appStatus());
     s.reason = s.apps.apps.front().reason;
     s.available = s.apps.any();
     return s;
@@ -1491,6 +1504,7 @@ bool ArtLane::cancelRunning() {
     (void)houdini_.cancelRunning();
     const bool designer = designer_.cancelRunning();
     const bool painter = painter_.cancelRunning();
+    const bool sampler = sampler_.cancelRunning();
     const std::lock_guard lock(handleMutex_);
     if (emptyBlendPid_ > 0) {
         (void)::killpg(emptyBlendPid_, SIGKILL);
@@ -1498,13 +1512,14 @@ bool ArtLane::cancelRunning() {
     if (runningClient_) {
         runningClient_->kill();
     }
-    return busy_.load() || designer || painter;
+    return busy_.load() || designer || painter || sampler;
 }
 
 void ArtLane::stop() {
     houdini_.stop();
     designer_.stop();
     painter_.stop();
+    sampler_.stop();
     const std::lock_guard lock(mutex_);
     stopLocked();
 }
@@ -1703,6 +1718,19 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     }
     if (spec->app == "painter") {
         return callPainter(tool, arguments, cancelled, owner);
+    }
+    if (spec->app == "sampler") {
+        fs::path project;
+        {
+            const std::lock_guard lock(mutex_);
+            project = project_;
+        }
+        busy_.store(true);
+        struct Done {
+            std::atomic<bool>& busy;
+            ~Done() { busy.store(false); }
+        } done{busy_};
+        return sampler_.call(tool, arguments, project, cancelled);
     }
     if (spec->app == "houdini" || spec->app == "designer") {
         fs::path project;

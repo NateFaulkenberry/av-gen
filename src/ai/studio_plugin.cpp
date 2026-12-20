@@ -9,7 +9,7 @@ namespace fs = std::filesystem;
 namespace {
 constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",        "art-apps",
                                          "houdini-authoring", "designer-authoring", "rigged-models",
-                                         "painter-authoring"};
+                                         "painter-authoring", "sampler-authoring"};
 }
 
 const std::vector<std::string>& studioSkillNames() {
@@ -40,6 +40,9 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     }
     if (role == "art" && apps.available("painter")) {
         out.push_back(name("painter-authoring"));
+    }
+    if (role == "art" && apps.available("sampler")) {
+        out.push_back(name("sampler-authoring"));
     }
     return out;
 }
