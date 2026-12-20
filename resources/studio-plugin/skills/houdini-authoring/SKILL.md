@@ -60,6 +60,12 @@ script again.
   `resolution`, `size` (metres, x and z), `center`, `heightRange`, `baseHeight` (the height of black), `imageHeight`
   (metres from black to white) and `patch`, the keys the engine agent sets on the terrain's `world`. Build the
   heightfield centred on the origin; a `center` far from `[0, 0]` is reported in `warnings`;
+- `avgen_zone_mask(node, zones, seed=1)`: thins a SOP's points by zones given as numbers (below), and returns the new
+  node. It keeps a float point attribute `zone` (the weight it kept each point with). `avgen_zone_weight(zones, x, z)`
+  is the same rule for one position, 0 to 1;
+- `avgen_scatter_attributes(node, variants=1, scale=(1.0, 1.0), yaw=True, seed=1)`: gives a SOP's points the attributes
+  `avgen_export_points` reads, at random and repeatable: an integer `variant` (0 to variants - 1, one model each), a
+  `pscale` between the two scale values, and with `yaw` a random turn about up in `orient`. Returns the new node;
 - `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -105,6 +111,28 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `volumevop`/`vdbsmooth`, keep the voxel size modest (a 128-voxel span is the most the engine holds), then
   `avgen_export_volume(vdb_node, "cloud")`. Static only: one frame. Report the `.volume.json`; the engine agent places
   it.
+- **Scatter that respects places (a clearing, a village, a path):** zones are plain numbers, in the same metres and
+  axes as the engine's scene (x east, z south; a point's z is Houdini's z):
+
+  ```python
+  zones = [
+      {"circle": [12.0, -30.0, 18.0], "feather": 4.0},                   # [x, z, radius]: nothing inside, thin at the rim
+      {"polygon": [[-20, 5], [20, 5], [20, 40], [-20, 40]]},             # a village footprint, [x, z] corners
+      {"path": [[-60, 0], [-10, 8], [30, 30]], "width": 5.0},            # a track: a corridor of this width
+      {"circle": [0.0, 0.0, 70.0], "keep": True, "feather": 10.0},       # keep: points only INSIDE it
+  ]
+  pts = geo.createNode("scatter::2.0"); pts.setInput(0, ground_sop); pts.parm("npts").set(20000)
+  zoned = avgen_zone_mask(pts, zones, seed=3)
+  w = avgen_scatter_attributes(zoned, variants=3, scale=(0.8, 1.4), yaw=True, seed=5)
+  files = avgen_export_points(w, "fern")        # fern_0, fern_1, fern_2 .points.json
+  ```
+
+  `feather` (metres, default 0) makes the edge of a zone thin out instead of cutting: a point is kept with a chance
+  that falls from 1 to 0 across it. A zone without `keep` clears its area; with `keep` it is the only place points
+  remain. Several zones multiply. Points keep their `N`, so on a terrain mesh the copies can follow the slope: set
+  `orient` from `N` yourself (a wrangle) instead of using `yaw`. One scatter node holds one model, so each
+  variant becomes its own placements file and its own node: model each variant (`fern_0`, `fern_1`, `fern_2`), import
+  them, and hand the engine agent each GLB with its file.
 - **Terrain:** `hf = geo.createNode("heightfield")`, shape it (`heightfield_noise`, `heightfield_erode`, ...; list the
   parameter names first), set the display flag on the last node, then `avgen_export_heightfield(last, "island")`.
   Scatter on the same heightfield by turning it into polygons with a `convertheightfield` node, so the points stand on

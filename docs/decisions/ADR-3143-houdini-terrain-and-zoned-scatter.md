@@ -44,10 +44,27 @@ walking grid.
 - **Who does what.** The art agent writes the image and reports the `patch`; the engine agent applies it. The art-apps
   skill has the chain ("Terrain from Houdini"), the houdini-authoring skill the helper.
 
+**B. Zone-masked scatter (amends ADR-3123).**
+
+- **`avgen_zone_mask(node, zones, seed=1)`** thins a SOP's points by zones given as numbers in the engine's metres and
+  axes: `circle [x, z, r]`, `polygon [[x, z], ...]`, `path [[x, z], ...]` with a `width`, each with optional `feather`
+  and `keep`. It adds a Python SOP, keeps the weight in a point attribute `zone`, and returns the node to carry on from.
+  `avgen_zone_weight(zones, x, z)` is the same rule for one position. The rule and the SOP share one source text, so
+  they cannot disagree.
+- **Variants** are not a new node feature. A `variant` point attribute already splits the export into one placements file
+  per model, and one scatter node holds one model; the recipe shows three variants with a turn about up and a size per
+  copy (`orient`, `pscale`), which `avgen_export_points` already writes.
+- **Where the zone numbers come from.** The art agent may call any read-only tool, so `document.get {document: "scene"}`
+  gives it each terrain's `world.features` (a `flat` feature's `path` and `width` is a clearing or a road) and each
+  node's position and scale. A zone the scene does not hold comes from the request, or in the engine agent's brief.
+  No new read tool.
+
 ### Rejected
 
 - **A `terrain.set_height_image` tool.** A second path to the same keys.
 - **COP or image-ROP export from Houdini.** More licence and sandbox surface than sampling the volume in Python.
+- **N variants in one scatter node.** One model per node is the instancing design; it needs engine work for no gain over
+  the split the export already does.
 
 ## Proof
 
@@ -59,4 +76,6 @@ walking grid.
 - **`tests/rendering/test_terrain_height_image_gpu.cpp`:** the same terrain with and without a 30 m hill image draws
   differently (thousands of pixels, in the part of the frame flat ground never reaches), and the camera floor is the hill.
 - **Hidden `[.houdini]` case** (real Houdini, Apprentice): a Heightfield SOP is exported, loaded as a terrain, and the
-  heights Houdini's own volume gave at five places come back within a centimetre.
+  heights Houdini's own volume gave at five places come back within a centimetre; points scattered on it are
+  masked by a circle, a polygon and a path (none inside), split into three variants with distinct turns and sizes, and
+  parsed by the scene's own placement reader.
