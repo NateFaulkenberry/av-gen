@@ -109,7 +109,12 @@ AgentRole artRole(const ArtApps& apps) {
         prompt += "- Your Blender tools run a fresh background Blender for each call, inside AV Gen's sandbox: it never "
                   "opens a window, it can write ONLY under the project's art/ folder, and it has no network. blender_run "
                   "takes one self-contained bpy script; assign a dict to `result` to return data. Look things up with the "
-                  "blender docs tools rather than guessing an API.\n";
+                  "blender docs tools rather than guessing an API.\n"
+                  "- A model the person supplied that is close to the brief but not quite (a horse that should be a "
+                  "unicorn, a creature that needs another clip, an FBX) is yours to change: change a copy in Blender, "
+                  "export it as art/out/<name>_<variant>.glb and leave the person's file as it is. A rigged model keeps "
+                  "its skeleton, weights and every clip only through the prelude's helpers; the rigged-models skill "
+                  "has them. A model that already fits is imported as it is.\n";
     }
     if (houdini) {
         // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).

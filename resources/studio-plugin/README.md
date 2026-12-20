@@ -9,6 +9,7 @@ where the app is installed (see `src/ai/studio_plugin.hpp`); nothing here names 
 | `art-handoff` | the engine and art agents | `docs/api/gltf-export.md`, `src/ai/art_lane.cpp`, `src/ai/agent_roles.cpp` |
 | `houdini-authoring` | the art agent, when Houdini can run | `src/ai/houdini_lane.cpp` (the runner and its helpers), Houdini's own help |
 | `art-apps` | the art agent, when any art application can run | `src/ai/art_apps.hpp`, `src/ai/agent_roles.cpp` |
+| `rigged-models` | the art agent, when Blender can run | `src/ai/art_lane.cpp` (the prelude's rig helpers), `docs/api/gltf-export.md` |
 
 The skills condense those pages and point at the tools by name. They never restate a parameter range or a schema: the
 tools answer those (`parameter.get`, `tools/list`). When a source page changes, change the skill with it.

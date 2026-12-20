@@ -42,7 +42,9 @@ constexpr const char* kRunDescription =
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
     "the GPU or EEVEE. When the run makes an asset, Studio saves the scene afterwards as its editable source, "
     "art/src/blender/<asset>.blend (textures packed): name the asset with `asset`, else the GLB the run exported names "
-    "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. No network. The "
+    "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. For a model with an "
+    "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
+    "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb). No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
@@ -683,11 +685,270 @@ std::string assetFromProduced(const std::vector<ProducedFile>& produced) {
     return {};
 }
 
+// BEGIN rig helpers (the rigged-models skill describes them)
+namespace {
+constexpr const char* kRigCore = R"AVPY(# ---- AV Gen: rigged models: import with every clip, edit a copy, export every clip ----
+import json as _avgen_json
+import math as _avgen_math
+import re as _avgen_re
+import struct as _avgen_struct
+from mathutils import Matrix as _AvgenMatrix, Quaternion as _AvgenQuat, Vector as _AvgenVec, Euler as _AvgenEuler
+AVGEN_PROJECT = _avgen_os.path.dirname(AVGEN_ART)
+_avgen_rig_sources = []  # files avgen_import_model read in this run: an export never writes over one
+
+
+def _avgen_abs(path):
+    p = path if _avgen_os.path.isabs(path) else _avgen_os.path.join(AVGEN_PROJECT, path)
+    return _avgen_os.path.realpath(p)
+
+
+def _avgen_rel(path):
+    return _avgen_os.path.relpath(_avgen_os.path.realpath(path), _avgen_os.path.realpath(AVGEN_PROJECT))
+
+
+def avgen_glb_summary(path):
+    """What a GLB (or .gltf) holds, read from its JSON only: {skins, joints (per skin), clips (animation names in
+    order), meshes, nodes}. Use it to compare a supplied model with the copy you export."""
+    p = _avgen_abs(path)
+    with open(p, "rb") as f:
+        data = f.read()
+    if data[:4] == b"glTF":
+        _magic, _version, _length = _avgen_struct.unpack_from("<4sII", data, 0)
+        clen, ctype = _avgen_struct.unpack_from("<II", data, 12)
+        if ctype != 0x4E4F534A:
+            raise ValueError("%s: the first GLB chunk is not JSON" % path)
+        doc = _avgen_json.loads(data[20:20 + clen].decode("utf-8"))
+    else:
+        doc = _avgen_json.loads(data.decode("utf-8"))
+    skins = doc.get("skins", [])
+    return {"skins": len(skins), "joints": [len(s.get("joints", [])) for s in skins],
+            "clips": [a.get("name", "") for a in doc.get("animations", [])],
+            "meshes": len(doc.get("meshes", [])), "nodes": len(doc.get("nodes", []))}
+
+
+def _avgen_fcurves(action):
+    """Every F-curve of an action (layered actions and legacy ones alike)."""
+    out = []
+    if getattr(action, "is_action_layered", False):
+        for layer in action.layers:
+            for strip in layer.strips:
+                for bag in getattr(strip, "channelbags", []):
+                    out.extend(bag.fcurves)
+    elif hasattr(action, "fcurves"):
+        out.extend(action.fcurves)
+    return out
+
+
+def _avgen_action_bones(action):
+    names = set()
+    for fc in _avgen_fcurves(action):
+        m = _avgen_re.match(r'pose\.bones\["(.+?)"\]', fc.data_path)
+        if m:
+            names.add(m.group(1))
+    return names
+
+
+def _avgen_armature(armature=None):
+    if armature is None:
+        arms = [o for o in _avgen_bpy.context.scene.objects if o.type == "ARMATURE"]
+        if len(arms) != 1:
+            raise ValueError("name the armature: the scene has %d (%s)" % (len(arms), ", ".join(o.name for o in arms)))
+        return arms[0]
+    o = _avgen_bpy.data.objects.get(armature) if isinstance(armature, str) else armature
+    if o is None or o.type != "ARMATURE":
+        raise ValueError("%r is not an armature in the scene" % (armature,))
+    return o
+
+
+def _avgen_set_action(arm, action):
+    ad = arm.animation_data_create()
+    ad.action = action
+    if action is not None and hasattr(ad, "action_slot") and ad.action_slot is None and len(action.slots):
+        ad.action_slot = action.slots[0]
+
+
+def _avgen_stash(arm, action):
+    """Keep an action as a muted NLA track named after it, so it stays with the armature and is exported."""
+    ad = arm.animation_data_create()
+    for t in ad.nla_tracks:
+        if any(s.action == action for s in t.strips):
+            return
+    track = ad.nla_tracks.new()
+    track.name = action.name
+    start = int(action.frame_range[0])
+    strip = track.strips.new(action.name, start, action)
+    if hasattr(strip, "action_slot") and strip.action_slot is None and len(action.slots):
+        strip.action_slot = action.slots[0]
+    track.mute = True
+
+
+def _avgen_skinned_meshes(arm):
+    return [o for o in _avgen_bpy.context.scene.objects if o.type == "MESH" and (
+        o.parent == arm or any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers))]
+
+
+def avgen_bone_names(armature=None):
+    """The armature's bones, parents first: [{name, parent, head, tail}] in scene coordinates (metres, Z up)."""
+    arm = _avgen_armature(armature)
+    out = []
+    for b in _avgen_bones_parent_first(arm):
+        out.append({"name": b.name, "parent": b.parent.name if b.parent else None,
+                    "head": [round(v, 4) for v in arm.matrix_world @ b.head_local],
+                    "tail": [round(v, 4) for v in arm.matrix_world @ b.tail_local]})
+    return out
+
+
+def _avgen_bones_parent_first(arm):
+    out = []
+    stack = [b for b in arm.data.bones if b.parent is None]
+    while stack:
+        b = stack.pop(0)
+        out.append(b)
+        stack.extend(b.children)
+    return out
+
+
+def avgen_import_model(path):
+    """Import a supplied rigged model (.glb, .gltf or .fbx; a path relative to the project, e.g.
+    "references/assets/horse.glb") with its skeleton, skin weights and EVERY animation clip. Each clip becomes an action
+    named exactly as the file names it, kept as a muted NLA track on the armature. Returns {armature, meshes, clips,
+    bones, source, file} where `file` is what the file itself holds (avgen_glb_summary) for a GLB."""
+    p = _avgen_abs(path)
+    ext = _avgen_os.path.splitext(p)[1].lower()
+    before_objs = set(_avgen_bpy.data.objects)
+    before_actions = set(_avgen_bpy.data.actions)
+    file_info = None
+    if ext in (".glb", ".gltf"):
+        file_info = avgen_glb_summary(p)
+        _avgen_bpy.ops.import_scene.gltf(filepath=p, bone_heuristic="BLENDER", guess_original_bind_pose=True,
+                                         disable_bone_shape=True)
+    elif ext == ".fbx":
+        _avgen_bpy.ops.import_scene.fbx(filepath=p, use_anim=True, ignore_leaf_bones=False,
+                                        automatic_bone_orientation=False)
+    else:
+        raise ValueError("avgen_import_model takes .glb, .gltf or .fbx (a .bvh goes through avgen_import_bvh)")
+    _avgen_rig_sources.append(p)
+    objs = [o for o in _avgen_bpy.data.objects if o not in before_objs]
+    arms = [o for o in objs if o.type == "ARMATURE"]
+    new_actions = [a for a in _avgen_bpy.data.actions if a not in before_actions]
+    arm = arms[0] if arms else None
+    if arm is not None:
+        # The glTF importer names an action "<clip>_<armature>" when a clip also moves other nodes; restore the file's
+        # names so a clip keeps the name the engine and the scene know it by.
+        wanted = list(file_info["clips"]) if file_info else []
+        for a in new_actions:
+            a.use_fake_user = True
+            if ext == ".fbx" and "|" in a.name and _avgen_bpy.data.actions.get(a.name.split("|")[-1]) is None:
+                a.name = a.name.split("|")[-1]  # FBX names a take "<armature>|<take>"
+            if wanted and a.name not in wanted:
+                for w in wanted:
+                    if a.name.startswith(w + "_") or a.name.startswith(w + "."):
+                        if _avgen_bpy.data.actions.get(w) is None:
+                            a.name = w
+                        break
+            if _avgen_action_bones(a):
+                _avgen_stash(arm, a)
+        if arm.animation_data is not None:
+            arm.animation_data.action = None
+        for pb in arm.pose.bones:
+            pb.matrix_basis = _AvgenMatrix.Identity(4)
+    clips = sorted(a.name for a in new_actions if _avgen_action_bones(a))
+    return {"armature": arm.name if arm else None,
+            "meshes": [o.name for o in objs if o.type == "MESH"],
+            "clips": clips, "bones": len(arm.data.bones) if arm else 0,
+            "source": _avgen_rel(p), "file": file_info}
+
+
+def avgen_attach_to_bone(obj, bone, armature=None):
+    """Make a new part (a horn, antlers, a lantern) move with one bone: parented to the armature and skinned 100% to
+    `bone`, so it joins the model's one skin and follows every clip. Model it in place first (scene coordinates)."""
+    arm = _avgen_armature(armature)
+    o = _avgen_bpy.data.objects.get(obj) if isinstance(obj, str) else obj
+    if o is None or o.type != "MESH":
+        raise ValueError("%r is not a mesh object" % (obj,))
+    if bone not in arm.data.bones:
+        raise ValueError("no bone %r in %s (avgen_bone_names lists them)" % (bone, arm.name))
+    world = o.matrix_world.copy()
+    o.parent = arm
+    o.parent_type = "OBJECT"
+    o.matrix_world = world
+    for g in list(o.vertex_groups):
+        o.vertex_groups.remove(g)
+    g = o.vertex_groups.new(name=bone)
+    g.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+    mod = next((m for m in o.modifiers if m.type == "ARMATURE"), None) or o.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+    return {"object": o.name, "bone": bone, "vertices": len(o.data.vertices)}
+
+
+def _avgen_child_of(o, arm):
+    p = o.parent
+    while p is not None:
+        if p == arm:
+            return True
+        p = p.parent
+    return False
+
+
+def avgen_export_rigged(asset, variant=None, armature=None):
+    """Export the rigged model, its skin and EVERY clip (the supplied ones and yours) as art/out/<asset>.glb, or
+    art/out/<asset>_<variant>.glb. Never over a file avgen_import_model read. Checks the written file: raises when a clip
+    went missing or the model has more than one skin. Returns {path, clips, joints, skins, added}."""
+    if not _avgen_re.fullmatch(r"[A-Za-z0-9_-]+", asset) or (variant and not _avgen_re.fullmatch(r"[A-Za-z0-9_-]+", variant)):
+        raise ValueError("asset and variant are plain names: letters, digits, - and _")
+    arm = _avgen_armature(armature)
+    name = asset + ("_" + variant if variant else "")
+    path = _avgen_os.path.join(AVGEN_OUT, name + ".glb")
+    for src in _avgen_rig_sources:
+        stem = _avgen_os.path.splitext(_avgen_os.path.basename(src))[0]
+        if _avgen_os.path.realpath(path) == src or (not variant and asset == stem):
+            raise ValueError("%s would replace the model you imported: export the copy under a variant name, "
+                             "avgen_export_rigged(%r, \"<variant>\")" % (_avgen_rel(path), asset))
+    clips = []
+    for a in _avgen_bpy.data.actions:
+        if _avgen_action_bones(a) & set(b.name for b in arm.data.bones):
+            a.use_fake_user = True
+            _avgen_stash(arm, a)
+            clips.append(a.name)
+    ad = arm.animation_data_create()
+    ad.action = None
+    for pb in arm.pose.bones:
+        pb.matrix_basis = _AvgenMatrix.Identity(4)
+    keep = [arm] + [o for o in _avgen_bpy.context.scene.objects if o.type != "ARMATURE" and (
+        _avgen_child_of(o, arm) or any(m.type == "ARMATURE" and m.object == arm for m in getattr(o, "modifiers", [])))]
+    for o in _avgen_bpy.context.view_layer.objects:
+        o.select_set(o in keep)
+    _avgen_bpy.ops.export_scene.gltf(
+        filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=False,
+        export_skins=True, export_animations=True, export_animation_mode="ACTIONS", export_anim_single_armature=False,
+        export_force_sampling=True, export_reset_pose_bones=True, export_rest_position_armature=True,
+        export_def_bones=False, export_morph=False, export_cameras=False, export_lights=False)
+    got = avgen_glb_summary(path)
+    missing = sorted(set(clips) - set(got["clips"]))
+    if missing:
+        raise RuntimeError("the export lost clips %s: keep every clip on the armature as an NLA track" %
+                           missing)
+    if got["skins"] != 1:
+        raise RuntimeError("the export has %d skins; the engine takes one: skin every part to the one armature "
+                           "(avgen_attach_to_bone)" % got["skins"])
+    source_clips = set()
+    for s in _avgen_rig_sources:
+        if s.lower().endswith((".glb", ".gltf")):
+            source_clips |= set(avgen_glb_summary(s)["clips"])
+    lost = sorted(source_clips - set(got["clips"]))
+    if lost:
+        raise RuntimeError("the supplied clips %s are not in the export" % lost)
+    return {"path": _avgen_rel(path), "clips": got["clips"], "joints": got["joints"], "skins": got["skins"],
+            "added": sorted(set(got["clips"]) - source_clips)}
+)AVPY";
+} // namespace
+// END rig helpers
+
 // ---- the prelude ------------------------------------------------------------------------------------------------------
 
 std::string artPrelude(const fs::path& artFolder) {
     // The paths were checked by the sandbox profile (no quote, backslash or control character), so a plain literal holds.
-    return fmt::format(R"PY(# ---- AV Gen Studio's art lane prelude (CPU only, small; ADR-2419) ----
+    const std::string prelude = fmt::format(R"PY(# ---- AV Gen Studio's art lane prelude (CPU only, small; ADR-2419) ----
 import os as _avgen_os
 import bpy as _avgen_bpy
 AVGEN_ART = "{}"
@@ -714,9 +975,9 @@ def _avgen_cpu_small(*_args):
             _s.render.resolution_percentage = max(1, int(_s.render.resolution_percentage * 512 / _long))
 _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
-# ---- the art agent's script ----
 )PY",
-                       artFolder.string());
+                                            artFolder.string());
+    return prelude + kRigCore + "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------

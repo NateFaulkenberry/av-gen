@@ -22,7 +22,8 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
 | A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
 | Wear and dirt that follow one model's shape (edges, cavities) | Designer: `designer.bake_mesh_maps`, a generator in `designer.render`, then `designer.blend_maps` (chain 7) | Blender (bake AO, mix by hand) |
-| The person supplied a model | no application: `asset.import` | |
+| The person supplied a model that already fits the brief | no application: `asset.import` | |
+| The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
 
 Tie-breakers:
 
@@ -31,6 +32,9 @@ Tie-breakers:
   fits, even with its settings, seed and presets.
 - Prefer the application whose source stays editable for the next revision.
 - When a request is ambiguous, choose, and say why in one line of your final paragraph. Do not ask which application to use.
+- A supplied model close to the brief is a starting point: change a copy of it rather than making a new one or
+  settling for the wrong one. A rigged or animated model keeps its skeleton and clips only through the rigged-models
+  helpers.
 
 ## The art/ folder (every application uses it the same way)
 
