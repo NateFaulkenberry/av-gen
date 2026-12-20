@@ -43,6 +43,11 @@ Tileable (not tied to one model): `art/materials/<name>/`. For one model: pass `
 | `<name>_emissive.png`, `<name>_opacity.png` | when the material makes them |
 | `handoff.json` | which material, graph, settings and seed made these maps |
 
+The source is `art/src/designer/<name>.recipe.json`, which Studio writes on every render: the library material and the
+exact arguments of the call (`arguments`). To remake the maps, or to vary them, call `designer.render` with those
+arguments (change `seed`, `params` or `size` for a variation, and `name` to keep both). Never copy the library `.sbsar`
+into the project; a material the project owns is an `.sbs` in `art/src/designer/`, compiled with `designer.cook`.
+
 Substance materials write DirectX normal maps; Studio turns them to OpenGL and says how it decided in the result's
 `normal`. If a surface looks lit from below, render again with `normalFormat: "opengl"`.
 

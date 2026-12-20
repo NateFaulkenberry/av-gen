@@ -647,8 +647,10 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "art/materials/<name>/ for a material not tied to one model (tileable), or art/work/<asset>/maps/ for one "
          "model's. Files use the shared names <name>_baseColor.png, <name>_orm.png (R occlusion, G roughness, B "
          "metallic), <name>_normal.png (OpenGL, as AV Gen reads it), <name>_emissive.png, <name>_height.png. Runs on the "
-         "CPU in AV Gen's sandbox, no window: about 15 s at 1024, a minute at 2048. Then put the maps on a model in "
-         "Blender and export the GLB. A run is cut off when a show starts.",
+         "CPU in AV Gen's sandbox, no window: about 15 s at 1024, a minute at 2048. Studio keeps the material and its "
+         "settings as art/src/designer/<name>.recipe.json, the source: call designer.render again with its arguments "
+         "to remake or vary the maps. Then put the maps on a model in Blender and export the GLB. A run is cut off when "
+         "a show starts.",
          false, true},
         {"designer.cook", "Compile a Designer graph",
          "Compile an editable Designer graph (.sbs) inside the project into a material (.sbsar) in "
@@ -870,16 +872,9 @@ Result<std::string> DesignerLane::profileFor(const fs::path& project) {
     for (const fs::path& a : adobeFolders(home)) {
         box.neverOpen.push_back(a);
     }
-    auto profile = artSandboxProfile(box);
-    if (!profile) {
-        return std::unexpected(profile.error());
-    }
-    // Adobe's preference files sit loose in ~/Library/Preferences (com.adobe.*.plist): closed by name prefix, last.
-    std::string out = *profile;
-    out += ";; Adobe's preference files are never opened by a Designer run.\n";
-    out += fmt::format("(deny file-read-data file-read-metadata file-write* (prefix \"{}\"))\n",
-                       (home / "Library" / "Preferences" / "com.adobe.").string());
-    return out;
+    // Adobe's preference files sit loose in ~/Library/Preferences (com.adobe.*.plist): closed by name prefix.
+    box.neverOpenPrefixes.push_back(home / "Library" / "Preferences" / "com.adobe.");
+    return artSandboxProfile(box);
 }
 
 Result<DesignerLane::Run> DesignerLane::runTool(std::string_view tool, const std::vector<std::string>& args,
@@ -1528,12 +1523,31 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
         std::ofstream out(outDir / "handoff.json", std::ios::trunc);
         out << handoff.dump(2) << "\n";
     }
+    // The recipe is the source: the library material and every setting, as the call gave them, so a later
+    // designer.render with its arguments makes these maps again. Never a copy of the library material itself.
+    const fs::path recipeRel = fs::path("art") / "src" / "designer" / (name + ".recipe.json");
+    {
+        json replay = json::object();
+        for (const char* k : {"material", "name", "asset", "graph", "size", "seed", "preset", "params", "inputs", "maps",
+                              "normalFormat"}) {
+            if (arguments.contains(k)) {
+                replay[k] = arguments.at(k);
+            }
+        }
+        const json recipe{{"tool", "designer.render"}, {"arguments", replay}, {"graph", graph->name}, {"maps", maps}};
+        fs::create_directories((project / recipeRel).parent_path(), ec);
+        std::ofstream out(project / recipeRel, std::ios::trunc);
+        out << recipe.dump(2) << "\n";
+        if (!out) {
+            return refused(ToolErrorCode::Internal, "cannot write the recipe " + recipeRel.generic_string());
+        }
+    }
     std::vector<std::string> removed;
     const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
 
     api::CallResult r;
     r.result = json{{"maps", maps}, {"folder", outRel.generic_string()}, {"size", size}, {"seconds", seconds},
-                    {"produced", producedJson(produced)}, {"removed", removed}};
+                    {"produced", producedJson(produced)}, {"removed", removed}, {"source", recipeRel.generic_string()}};
     if (!normalNote.empty()) {
         r.result["normal"] = normalNote;
     }
