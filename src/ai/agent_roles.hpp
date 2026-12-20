@@ -71,7 +71,8 @@ struct AgentPlan {
 
 // May `role`'s connection call `tool`? The orchestrator and the engine agent: every tool (the attach endpoint's own
 // base filter still applies on top: never `transaction.*`, the project lifecycle or the performance mode). The art agent:
-// `asset.import`, `asset.get`, `render.capture`, `reference.fetch_image` (ADR-3102) and the read-only tools; no other
+// `asset.import`, `asset.get`, `render.capture`, `reference.fetch_image` and `reference.fetch_file` (ADR-3102) and the
+// read-only tools; no other
 // writes. The application tools
 // (`blender.*` and every other application's; ADR-2419, ADR-3091): the art agent only. An unknown role: nothing.
 [[nodiscard]] bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistry& tools);

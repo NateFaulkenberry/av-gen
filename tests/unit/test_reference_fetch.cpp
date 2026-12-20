@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -186,8 +187,8 @@ struct Rig {
         return fs::path(r.result.at("folder").get<std::string>());
     }
     // Runs the fetch to its end: {"code": the error code or "none", "message", "result"}.
-    json fetch(const json& args) {
-        const api::CallResult started = s->call("reference.fetch_image", args);
+    json fetch(const json& args, const char* tool = "reference.fetch_image") {
+        const api::CallResult started = s->call(tool, args);
         if (!started.success) {
             return json{{"code", code(started)}, {"message", started.error->message}, {"recovery", started.error->recovery},
                         {"details", started.error->details}};
@@ -199,6 +200,9 @@ struct Rig {
         INFO(job.dump(2));
         if (job.at("state") == "succeeded") {
             return json{{"code", "none"}, {"result", job.at("result")}};
+        }
+        if (!job.contains("error")) {
+            return json{{"code", "job-" + job.at("state").get<std::string>()}, {"message", job.dump()}};
         }
         const json& e = job.at("error");
         return json{{"code", e.value("code", std::string("?"))}, {"message", e.value("message", std::string())}};
@@ -651,4 +655,272 @@ TEST_CASE("project.save_as carries references/, web fetches and their notes incl
     CHECK(slurp(copy / "references" / "web" / "brick.png") == "png bytes");
     CHECK(slurp(copy / "references" / "web" / "brick.source.json") == "{\"url\":\"https://x.example/brick.png\"}");
     CHECK(slurp(copy / "references" / "moodboard.jpg") == "jpg bytes");
+}
+
+// ---- reference.fetch_file (ADR-3102 amendment): a model or an animation file --------------------------------------------
+
+namespace {
+
+// A minimal glTF 2.0 binary: the header and one JSON chunk, padded to four bytes as the format asks.
+std::string glb(const std::string& jsonText, int lengthSkew = 0) {
+    std::string j = jsonText;
+    while (j.size() % 4 != 0) j += ' ';
+    const auto le = [](std::uint32_t v) {
+        std::string out(4, '\0');
+        for (int i = 0; i < 4; ++i) out[i] = static_cast<char>((v >> (8 * i)) & 0xFF);
+        return out;
+    };
+    return "glTF" + le(2) + le(std::uint32_t(20 + j.size() + lengthSkew)) + le(std::uint32_t(j.size())) + le(0x4E4F534A) + j;
+}
+
+std::string fbxBinary(std::uint32_t version) {
+    std::string out("Kaydara FBX Binary  \0\x1a\0", 23);
+    for (int i = 0; i < 4; ++i) out += static_cast<char>((version >> (8 * i)) & 0xFF);
+    return out + std::string(64, '\0');
+}
+
+const std::string kBvh = "HIERARCHY\nROOT hip\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition Zrotation "
+                         "Xrotation Yrotation\nEnd Site\n{\nOFFSET 0 10 0\n}\n}\nMOTION\nFrames: 2\nFrame Time: "
+                         "0.0333333\n0 0 0 0 0 0\n0 0 1 0 0 0\n";
+
+void serveModels(Server& server) {
+    spit(server.files / "walk.bvh", kBvh);
+    spit(server.files / "deer.glb", glb(R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[]}]})"));
+    spit(server.files / "unicorn.fbx", fbxBinary(7400));
+    spit(server.files / "ascii.fbx", "; FBX 7.4.0 project file\nFBXHeaderExtension: {\n}\n");
+    spit(server.files / "old.fbx", fbxBinary(6100));
+    spit(server.files / "cut.glb", glb(R"({"asset":{"version":"2.0"}})", 64));
+    spit(server.files / "outside.glb", glb(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"../secret.bin","byteLength":4}]})"));
+    spit(server.files / "gltf1.glb", glb(R"({"asset":{"version":"1.0"}})"));
+    spit(server.files / "binary.bvh", std::string("HIERARCHY\nROOT a\n{\n\0\0\0}\nMOTION\nFrames: 1\n", 40));
+    spit(server.files / "scene.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"scene.bin"}]})");
+}
+
+json fileArgs(const std::string& url, const std::string& name = {}) {
+    json a{{"url", url},
+           {"licence", "CC0 1.0"},
+           {"pageUrl", "https://example.org/motions/walk"},
+           {"licenceUrl", "https://creativecommons.org/publicdomain/zero/1.0/"},
+           {"licenceText", "No rights reserved."},
+           {"purpose", "a walk to retarget onto the deer"}};
+    if (!name.empty()) a["name"] = name;
+    return a;
+}
+
+} // namespace
+
+TEST_CASE("reference.fetch_file saves a BVH, a GLB and a binary FBX with a note of the page and the licence",
+          "[reference][fetch][rig]") {
+    Server server("files");
+    serveModels(server);
+    Rig rig("files", server.policy());
+    const fs::path project = rig.create("Forest");
+    const fs::path web = project / "references" / "web";
+    struct Case {
+        const char* path;
+        const char* name;
+        const char* saved;
+        const char* format;
+    };
+    for (const Case& c : {Case{"/walk.bvh", "deer walk", "deer walk.bvh", "bvh"}, Case{"/deer.glb", "", "deer.glb", "glb"},
+                          Case{"/unicorn.fbx", "unicorn.fbx", "unicorn.fbx", "fbx"}}) {
+        INFO(c.path);
+        const json r = rig.fetch(fileArgs(server.url(c.path), c.name), "reference.fetch_file");
+        INFO(r.dump(2));
+        REQUIRE(r.at("code") == "none");
+        const json& res = r.at("result");
+        CHECK(res.at("relativePath") == std::string("references/web/") + c.saved);
+        CHECK(res.at("format") == c.format);
+        CHECK(slurp(web / c.saved) == slurp(server.files / fs::path(c.path).filename()));
+        const std::string stem = fs::path(c.saved).stem().string();
+        const json note = json::parse(slurp(web / (stem + ".source.json")));
+        CHECK(note.at("url") == server.url(c.path));
+        CHECK(note.at("pageUrl") == "https://example.org/motions/walk");
+        CHECK(note.at("licence") == "CC0 1.0");
+        CHECK(note.at("licenceUrl") == "https://creativecommons.org/publicdomain/zero/1.0/");
+        CHECK(note.at("licenceText") == "No rights reserved.");
+        CHECK(note.at("format") == c.format);
+        CHECK(note.at("sha256") == res.at("sha256"));
+        CHECK(note.at("purpose") == "a walk to retarget onto the deer");
+    }
+    // A taken name gets -2; nothing is overwritten.
+    const json again = rig.fetch(fileArgs(server.url("/walk.bvh"), "deer walk"), "reference.fetch_file");
+    REQUIRE(again.at("code") == "none");
+    CHECK(again.at("result").at("relativePath") == "references/web/deer walk-2.bvh");
+    // A long licence text is kept, cut at 20,000 characters, and says so.
+    json longText = fileArgs(server.url("/walk.bvh"), "long licence");
+    longText["licenceText"] = std::string(30000, 'x');
+    const json cut = rig.fetch(longText, "reference.fetch_file");
+    REQUIRE(cut.at("code") == "none");
+    const json note = json::parse(slurp(web / "long licence.source.json"));
+    CHECK(note.at("licenceText").get<std::string>().size() == 20000);
+    CHECK(note.at("licenceTextTruncated") == true);
+}
+
+TEST_CASE("reference.fetch_file refuses what is not a GLB, binary FBX, BVH or zip of them, and saves nothing",
+          "[reference][fetch][rig][security]") {
+    Server server("file-formats");
+    serveModels(server);
+    Rig rig("file-formats", server.policy());
+    const fs::path project = rig.create("Formats");
+    struct Case {
+        const char* path;
+        const char* says;
+    };
+    for (const Case& c : {Case{"/page.html", "web page"}, Case{"/ascii.fbx", "ASCII FBX"}, Case{"/old.fbx", "6100"},
+                          Case{"/cut.glb", "declared length"}, Case{"/outside.glb", "other files"},
+                          Case{"/gltf1.glb", "glTF 2.0"}, Case{"/binary.bvh", "bytes a motion-capture text does not"},
+                          Case{"/ok.png", "reference.fetch_image"}, Case{"/scene.gltf", ".gltf"},
+                          Case{"/pic.svg", "image (svg)"}}) {
+        INFO(c.path);
+        const json r = rig.fetch(fileArgs(server.url(c.path)), "reference.fetch_file");
+        INFO(r.dump(2));
+        CHECK(r.at("code") == "UNSUPPORTED");
+        CHECK(r.at("message").get<std::string>().find(c.says) != std::string::npos);
+    }
+    CHECK(filesIn(project / "references" / "web").empty());
+}
+
+TEST_CASE("reference.fetch_file: https only, public addresses only, a licence and a plain name, all before any fetch",
+          "[reference][fetch][rig][security]") {
+    Server server("file-pre");
+    serveModels(server);
+    Rig rig("file-pre", server.policy());
+    const fs::path project = rig.create("Pre");
+    for (const char* url : {"http://example.org/walk.bvh", "file:///etc/passwd", "ftp://example.org/walk.bvh",
+                            "https://10.0.0.1/walk.bvh", "https://169.254.169.254/latest/meta-data/",
+                            "https://192.168.1.10/walk.bvh", "https://[fd00::1]/walk.bvh",
+                            "https://user:secret@example.org/walk.bvh"}) {
+        INFO(url);
+        const json r = rig.fetch(fileArgs(url), "reference.fetch_file");
+        INFO(r.dump(2));
+        CHECK((r.at("code") == "PERMISSION_DENIED" || r.at("code") == "INVALID_ARGUMENTS"));
+        CHECK(r.at("details").at("field") == "url");
+    }
+    for (const char* bad : {"../../escape", "../web2/x", "sub/x", "a\\b", ".hidden", ".."}) {
+        INFO(bad);
+        const json r = rig.fetch(fileArgs(server.url("/walk.bvh"), bad), "reference.fetch_file");
+        CHECK(r.at("code") == "INVALID_ARGUMENTS");
+        CHECK(r.at("details").at("field") == "name");
+    }
+    for (const json& licence : {json(nullptr), json(""), json("   "), json(std::string(201, 'c'))}) {
+        json a = fileArgs(server.url("/walk.bvh"));
+        if (licence.is_null()) {
+            a.erase("licence");
+        } else {
+            a["licence"] = licence;
+        }
+        const json r = rig.fetch(a, "reference.fetch_file");
+        INFO(r.dump(2));
+        CHECK(r.at("code") == "INVALID_ARGUMENTS");
+    }
+    CHECK(server.requests().empty());
+    CHECK_FALSE(fs::exists(project / "references" / "web"));
+    // A redirect to a private address, and the release policy, refuse just as an image's fetch does.
+    const json redirected = rig.fetch(fileArgs(server.url("/redirect?to=https://10.0.0.1/walk.bvh")), "reference.fetch_file");
+    CHECK(redirected.at("code") == "PERMISSION_DENIED");
+    Rig release("file-release", std::nullopt);
+    release.create("Release");
+    const json r = release.fetch(fileArgs(server.url("/walk.bvh")), "reference.fetch_file");
+    CHECK(r.at("code") == "PERMISSION_DENIED");
+    CHECK(server.requests().size() == 1); // the redirect's first hop only
+}
+
+TEST_CASE("reference.fetch_file stops a file past its cap, declared or streamed; the release cap is 100 MB",
+          "[reference][fetch][rig][security]") {
+    CHECK(assets::WebFetchPolicy{}.maxFileBytes == 100u * 1024 * 1024);
+    CHECK(assets::WebFetchPolicy{}.maxBytes == 25u * 1024 * 1024); // images keep theirs
+    Server server("file-big");
+    assets::WebFetchPolicy policy = server.policy();
+    policy.maxFileBytes = 2u * 1024 * 1024;
+    Rig rig("file-big", policy);
+    const fs::path project = rig.create("Big");
+    for (const char* path : {"/big", "/big-declared"}) {
+        INFO(path);
+        const json r = rig.fetch(fileArgs(server.url(path)), "reference.fetch_file");
+        INFO(r.dump(2));
+        CHECK(r.at("code") == "INVALID_ARGUMENTS");
+        CHECK(r.at("message").get<std::string>().find("larger than 2 MB") != std::string::npos);
+    }
+    CHECK(filesIn(project / "references" / "web").empty());
+}
+
+TEST_CASE("reference.fetch_file unpacks a zip into its own folder, keeping only models, animations, textures and text; "
+          "a path that climbs out refuses the whole archive",
+          "[reference][fetch][rig][security]") {
+    Server server("file-zip");
+    Rig rig("file-zip", server.policy());
+    const fs::path project = rig.create("Zips");
+    const fs::path web = project / "references" / "web";
+    const json ok = rig.fetch(fileArgs(server.url("/zip/ok"), "mocap pack"), "reference.fetch_file");
+    INFO(ok.dump(2));
+    REQUIRE(ok.at("code") == "none");
+    CHECK(ok.at("result").at("format") == "zip");
+    CHECK(ok.at("result").at("relativePath") == "references/web/mocap pack");
+    CHECK(fs::is_regular_file(web / "mocap pack" / "pack" / "walk.bvh"));
+    CHECK(fs::is_regular_file(web / "mocap pack" / "pack" / "readme.txt"));
+    CHECK(fs::is_regular_file(web / "mocap pack" / "pack" / "tex.png"));
+    CHECK_FALSE(fs::exists(web / "mocap pack" / "pack" / "run.py"));
+    CHECK_FALSE(fs::exists(web / "mocap pack" / "pack" / "tool.exe"));
+    CHECK_FALSE(fs::exists(web / "mocap pack" / "pack" / "fake.glb"));
+    const json note = json::parse(slurp(web / "mocap pack.source.json"));
+    CHECK(note.at("licence") == "CC0 1.0");
+    CHECK(note.at("files") == json::array({"pack/walk.bvh", "pack/readme.txt", "pack/tex.png"}));
+    std::set<std::string> skipped;
+    for (const json& sk : note.at("skipped")) skipped.insert(sk.at("name").get<std::string>());
+    CHECK(skipped == std::set<std::string>{"pack/run.py", "pack/tool.exe", "pack/fake.glb"});
+    // No executable bit survives.
+    const auto perms = fs::status(web / "mocap pack" / "pack" / "walk.bvh").permissions();
+    CHECK((perms & (fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec)) == fs::perms::none);
+    // Zip-slip and an absolute entry refuse the whole archive: nothing is unpacked, inside or outside the project.
+    for (const char* kind : {"slip", "abs"}) {
+        INFO(kind);
+        const json r = rig.fetch(fileArgs(server.url(std::string("/zip/") + kind), kind), "reference.fetch_file");
+        INFO(r.dump(2));
+        CHECK(r.at("code") == "UNSUPPORTED");
+        CHECK_FALSE(fs::exists(web / kind));
+        CHECK_FALSE(fs::exists(web / (std::string(kind) + ".source.json")));
+    }
+    CHECK_FALSE(fs::exists(project / "references" / "evil.bvh"));
+    CHECK_FALSE(fs::exists(web.parent_path() / "evil.bvh"));
+    CHECK_FALSE(fs::exists("/tmp/evil.bvh"));
+    // A zip with no model or animation in it is not kept either.
+    const json none = rig.fetch(fileArgs(server.url("/zip/nomodel"), "empty pack"), "reference.fetch_file");
+    CHECK(none.at("code") == "UNSUPPORTED");
+    CHECK_FALSE(fs::exists(web / "empty pack"));
+    // Only the first pack and its note remain; no temporary archive is left behind.
+    CHECK(filesIn(web) == std::vector<std::string>{"mocap pack", "mocap pack.source.json"});
+}
+
+TEST_CASE("reference.fetch_file: every role may call it, it is a network tool, and the art agent is told to prefer "
+          "CC0 and never sign in",
+          "[reference][fetch][rig][ai]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    api::SessionOptions o = ai::studioSessionOptions();
+    o.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", "1"};
+    auto s = api::Session::create(std::move(o), host);
+    REQUIRE(s.has_value());
+    const ai::ToolRegistry& tools = (*s)->tools();
+    const ai::Tool* tool = tools.find("reference.fetch_file");
+    REQUIRE(tool != nullptr);
+    CHECK(tool->definition.annotations.permissions == std::vector<std::string>{"write", "network"});
+    for (const char* role : {"avgen", "engine", "art"}) {
+        INFO(role);
+        CHECK(ai::roleMayCall(role, "reference.fetch_file", tools));
+    }
+    CHECK(ai::claudeRoleText().find("reference.fetch_file") != std::string::npos);
+    for (const ai::AgentRole& role : ai::defaultAgentRoles()) {
+        INFO(role.name);
+        CHECK(role.prompt.find("reference.fetch_file") != std::string::npos);
+        CHECK(role.prompt.find("never a site that needs a sign-in") != std::string::npos);
+    }
+    // A session without the network permission is refused before anything happens.
+    Server server("file-nonet");
+    serveModels(server);
+    Rig rig("file-nonet", server.policy(), false);
+    rig.create("NoNet");
+    const json r = rig.fetch(fileArgs(server.url("/walk.bvh")), "reference.fetch_file");
+    CHECK(r.at("code") == "PERMISSION_DENIED");
+    CHECK(server.requests().empty());
 }

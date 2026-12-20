@@ -129,7 +129,7 @@ struct ProducedFile {
 // working folder is the art folder. Then the rigged-model helpers (the rigged-models skill): avgen_import_model,
 // avgen_attach_to_bone, avgen_export_rigged and their readers, which keep a supplied rig's skeleton, weights and clips;
 // the clip helpers (avgen_new_clip, avgen_key_rotation, avgen_key_location, avgen_finish_clip, the idle and look-around
-// presets, avgen_preview_clip).
+// presets, avgen_preview_clip); the retarget helpers (avgen_import_bvh, avgen_guess_bone_map, avgen_retarget).
 [[nodiscard]] std::string artPrelude(const std::filesystem::path& artFolder);
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------

@@ -527,3 +527,104 @@ result = {"idle": idle, "look": look, "sat": sat, "waved": waved, "strip": strip
     CHECK(turnOf(rig.skeleton, wave, wave.start + 0.25f * wave.length(), "LeftArm").degrees == Approx(60.0f).margin(3.0f));
 }
 
+// ---- retargeting a fetched animation ------------------------------------------------------------------------------
+
+namespace {
+
+// A motion-capture file as the web serves them (Y up, centimetres, Poser-style bone names that are not the model's):
+// over 40 frames the hips travel 40 cm forward and the head turns 30 degrees, then both come back. Written by the test,
+// never fetched.
+std::string testBvh() {
+    const auto joint = [](const std::string& name, const std::string& offset, const std::string& body) {
+        return "JOINT " + name + "\n{\nOFFSET " + offset + "\nCHANNELS 3 Zrotation Xrotation Yrotation\n" + body + "}\n";
+    };
+    const auto end = [](const std::string& offset) { return "End Site\n{\nOFFSET " + offset + "\n}\n"; };
+    std::string h = "HIERARCHY\nROOT hip\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation "
+                    "Yrotation\n";
+    h += joint("abdomen", "0 10 0",
+               joint("chest", "0 10 0",
+                     joint("neck", "0 10 0", joint("head", "0 7 0", end("0 12 0"))) +
+                         joint("lShldr", "12 5 0", end("25 0 0")) + joint("rShldr", "-12 5 0", end("-25 0 0"))));
+    h += joint("lThigh", "10 0 0", end("0 -50 0")) + joint("rThigh", "-10 0 0", end("0 -50 0"));
+    h += "}\nMOTION\nFrames: 41\nFrame Time: 0.0333333\n";
+    for (int f = 0; f < 41; ++f) {
+        const double t = f <= 20 ? f / 20.0 : (40 - f) / 20.0;
+        h += fmt::format("0 50 {} 0 0 0  0 0 0  0 0 0  0 0 0  0 0 {}  0 0 0  0 0 0  0 {} 0  0 {} 0\n", 40 * t, 30 * t,
+                         25 * t, -25 * t);
+    }
+    return h;
+}
+
+} // namespace
+
+TEST_CASE("The Blender prelude carries the retarget helpers, and the skill says where animation may come from",
+          "[ai][art][rig]") {
+    const std::string prelude = ai::artPrelude("/p/art");
+    for (const char* fn : {"def avgen_import_bvh(", "def avgen_guess_bone_map(", "def avgen_retarget("}) {
+        INFO(fn);
+        CHECK(has(prelude, fn));
+    }
+    const std::string rig = slurp(pluginSkill("rigged-models"));
+    for (const char* says : {"reference.fetch_file", "CC0", "public-domain", "Mixamo", "sign in", "Substance 3D Assets",
+                             "licence", "avgen_retarget", "avgen_guess_bone_map", "avgen_import_bvh"}) {
+        INFO(says);
+        CHECK(has(rig, says));
+    }
+}
+
+// A fetched BVH with other bone names, another scale and a Y-up file, retargeted onto the supplied rig: the head turns
+// as the source's did, the hips travel the source's distance scaled to the model, and the supplied Walk stays.
+TEST_CASE("Real headless Blender: a BVH retargeted onto a supplied rig imports and plays as the source moved",
+          "[.blender][ai][art][rig]") {
+    RealBlender b("retarget");
+    if (!b.ok) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    REQUIRE(b.lane.status().available);
+    b.supply("glb");
+    fs::create_directories(b.project / "references" / "web");
+    std::ofstream(b.project / "references" / "web" / "turn_step.bvh") << testBvh();
+    const api::CallResult made = b.run(R"PY(
+import bpy
+info = avgen_import_model("references/assets/creature.glb")
+bvh = avgen_import_bvh("references/web/turn_step.bvh")
+guess = avgen_guess_bone_map(bvh["armature"], info["armature"])
+done = avgen_retarget(bvh["armature"], info["armature"], "TurnStep", bone_map=guess)
+bpy.data.objects.remove(bpy.data.objects[bvh["armature"]])
+out = avgen_export_rigged("creature", "mocap", armature=info["armature"])
+result = {"bvh": bvh, "guess": guess, "done": done, "out": out}
+)PY",
+                                       "creature_mocap");
+    INFO(made.toWire().dump());
+    REQUIRE(made.success);
+    const json out = made.result.at("output");
+    const json guess = out.at("guess");
+    CHECK(guess.value("Hips", "") == "hip");
+    CHECK(guess.value("Head", "") == "head");
+    CHECK(guess.value("LeftUpLeg", "") == "lThigh");
+    CHECK(guess.value("LeftArm", "") == "lShldr");
+    CHECK(out.at("done").at("frames") == 41);
+    CHECK(out.at("out").at("clips") == json::array({"TurnStep", "Walk"})); // the BVH's own action is not the model's
+
+    Loaded l = load(b.project / "art" / "out" / "creature_mocap.glb");
+    CHECK(l.summary.warnings.empty());
+    REQUIRE(l.scene.rigs.size() == 1);
+    const scene::SkinnedRig& rig = l.scene.rigs.front();
+    CHECK(clipNames(rig) == std::vector<std::string>{"TurnStep", "Walk"});
+    const scene::AnimationClip& clip = clipNamed(rig, "TurnStep");
+    // Halfway (the source's frame 20): the head has turned 30 degrees about the up axis...
+    const float mid = clip.start + 0.5f * clip.length();
+    const Turn head = turnOf(rig.skeleton, clip, mid, "Head");
+    CHECK(head.degrees == Approx(30.0f).margin(1.5f));
+    CHECK(std::abs(head.axis.y) > 0.98f);
+    // ...and the hips have travelled the source's 40 cm scaled by hip height (0.95 m on the model, 50 cm in the file),
+    // along the ground, not up.
+    const Turn hips = turnOf(rig.skeleton, clip, mid, "Hips");
+    CHECK(glm::length(glm::vec2(hips.moved.x, hips.moved.z)) == Approx(0.76f).margin(0.03f));
+    CHECK(std::abs(hips.moved.y) < 0.02f);
+    // The thighs swing as the source's did.
+    CHECK(turnOf(rig.skeleton, clip, mid, "LeftUpLeg").degrees == Approx(25.0f).margin(2.0f));
+    // Back where it began at the end.
+    CHECK(turnOf(rig.skeleton, clip, clip.start + clip.length(), "Head").degrees < 1.0f);
+    CHECK(clipNamed(rig, "Walk").valid());
+}

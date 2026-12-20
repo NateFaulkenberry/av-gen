@@ -1,6 +1,7 @@
 #pragma once
 
-// Fetching one image from the web for a project's references (ADR-3102: reference.fetch_image).
+// Fetching one file from the web for a project's references (ADR-3102: reference.fetch_image, and reference.fetch_file
+// for models and animation files).
 //
 // The web is the one place AV Gen reaches outside the machine on an agent's word, so every rule here is a refusal by
 // default:
@@ -50,6 +51,9 @@ struct WebFetchPolicy {
     // a public-looking name land on a private address, the case DNS rebinding produces.
     std::vector<std::string> pinnedNames;
     std::size_t maxBytes = 25u * 1024u * 1024u;
+    // reference.fetch_file's cap (a model, an animation or a .zip of them): the largest mocap packs and characters with
+    // their textures embedded run to tens of megabytes. That tool fetches with maxBytes set to this.
+    std::size_t maxFileBytes = 100u * 1024u * 1024u;
     int maxRedirects = 5;
     std::chrono::seconds connectTimeout{10};
     std::chrono::seconds totalTimeout{60};

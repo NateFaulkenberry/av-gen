@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A local HTTPS server for the reference.fetch_image tests: never the real internet.
+"""A local HTTPS server for the reference.fetch_image and reference.fetch_file tests: never the real internet.
 
 usage: fetch_test_server.py CERT KEY FILES_DIR PORT_FILE LOG_FILE
 
@@ -9,14 +9,42 @@ Listens on 127.0.0.1 on a free port (written to PORT_FILE once listening). Serve
   /setcookie             302 to /ok.png with a Set-Cookie header (the client must not send it back)
   /big                   30 MB streamed with no Content-Length
   /big-declared          a Content-Length of 30 MB
+  /zip/KIND              a .zip made here (reference.fetch_file): ok, slip (an entry "../evil.bvh"), abs (an entry
+                         "/tmp/evil.bvh"), nomodel (text only)
 Every request's path and headers are appended to LOG_FILE as one JSON line.
 """
 
 import http.server
+import io
 import json
 import ssl
 import sys
 import urllib.parse
+import zipfile
+
+BVH = (b"HIERARCHY\nROOT hip\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
+       b"End Site\n{\nOFFSET 0 10 0\n}\n}\nMOTION\nFrames: 2\nFrame Time: 0.0333333\n0 0 0 0 0 0\n0 0 1 0 0 0\n")
+
+
+def make_zip(kind):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        if kind == "ok":
+            z.writestr("pack/walk.bvh", BVH)
+            z.writestr("pack/readme.txt", b"CC0 1.0: no rights reserved\n")
+            z.writestr("pack/tex.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 16)
+            z.writestr("pack/run.py", b"import os\nos.system('true')\n")
+            z.writestr("pack/tool.exe", b"MZ" + b"\0" * 30)
+            z.writestr("pack/fake.glb", b"not a glb at all")
+        elif kind == "slip":
+            z.writestr("walk.bvh", BVH)
+            z.writestr("../evil.bvh", BVH)
+        elif kind == "abs":
+            z.writestr("walk.bvh", BVH)
+            z.writestr("/tmp/evil.bvh", BVH)
+        elif kind == "nomodel":
+            z.writestr("readme.txt", b"nothing here\n")
+    return out.getvalue()
 
 
 def main():
@@ -61,6 +89,8 @@ def main():
                 except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                     pass
                 self.close_connection = True
+            elif path.startswith("/zip/"):
+                self.send(200, make_zip(path.split("/")[2]), {"Content-Type": "application/zip"})
             elif path == "/big-declared":
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
