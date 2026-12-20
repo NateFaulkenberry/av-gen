@@ -292,6 +292,11 @@ bool writeFile(const std::string& path, const std::string& bytes, int& err) {
     return true;
 }
 
+// The script's `result` as the fake models the real server: it needs an object to return as structured content.
+json gResult;
+bool gResultSet = false;
+bool gResultBad = false;
+
 json runScript(const std::string& script, bool& failed, std::string& failure) {
     json steps = json::array();
     std::istringstream lines(script);
@@ -300,7 +305,8 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         std::istringstream words(line);
         std::string op;
         words >> op;
-        if (op.empty() || op[0] == '#') {
+        // An indented line is the body of Python the fake does not run (Studio's epilogues), not one of its ops.
+        if (op.empty() || op[0] == '#' || line[0] == ' ' || line[0] == '\t') {
             continue;
         }
         // Studio's epilogue (ADR-3091): `...save_as_mainfile(filepath="<path>", ...)` saves the scene, unless the
@@ -472,6 +478,16 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             int status = 0;
             ::waitpid(child, &status, 0);
             steps.push_back(step(op, file, true, 0));
+        } else if (op == "result" || op == "resultbad") {
+            // `result = <json>` in the script; `resultbad` is a value json cannot hold (a set, a bpy object).
+            std::string rest;
+            std::getline(words, rest);
+            gResult = op == "result" ? json::parse(arg + rest, nullptr, false) : json(nullptr);
+            if (gResult.is_discarded()) {
+                gResult = nullptr;
+            }
+            gResultBad = op == "resultbad";
+            gResultSet = true;
         } else if (op == "fail") {
             failed = true;
             std::getline(words, failure);
@@ -633,11 +649,30 @@ int main(int argc, char** argv) {
                 }
                 bool failed = false;
                 std::string failure;
+                gResultSet = gResultBad = false;
                 json steps = runScript(script, failed, failure);
+                // Studio's normaliser (appended to the script) wraps a value that is not a dict; without it the
+                // real server answers a non-object result with an error.
+                const bool normalised = code.find("_avgen_value") != std::string::npos;
+                json resultOut;
+                if (!failed && gResultSet) {
+                    if (gResultBad && normalised) {
+                        failed = true;
+                        failure = "result is not JSON-serialisable: Object of type set is not JSON serializable";
+                    } else if (gResultBad || (!gResult.is_object() && !normalised)) {
+                        failed = true;
+                        failure = "structuredContent must be an object";
+                    } else {
+                        resultOut = gResult.is_object() ? gResult : json{{"_avgen_value", gResult}};
+                    }
+                }
                 json out{{"prelude", at != std::string::npos && code.find("compute_device_type = \"NONE\"") != std::string::npos},
                          {"blendFile", args.value("blend_file", "")},
                          {"blendFileExists", ::access(args.value("blend_file", "").c_str(), F_OK) == 0},
                          {"steps", steps}};
+                if (!resultOut.is_null()) {
+                    out["result"] = resultOut;
+                }
                 if (failed) {
                     out = json{{"error", failure}};
                 }
