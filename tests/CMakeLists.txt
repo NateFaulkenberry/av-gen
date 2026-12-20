@@ -346,6 +346,11 @@ if(UNIX)
                                                            "-framework CoreFoundation")
         add_dependencies(avgen_tests avgen_fake_substance)
         target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_SUBSTANCE="$<TARGET_FILE:avgen_fake_substance>")
+        # ADR-3130: the stand-in for Substance 3D Painter's remote scripting (it serves /run.json; it never runs Python).
+        add_executable(avgen_fake_painter "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_painter.cpp")
+        target_link_libraries(avgen_fake_painter PRIVATE nlohmann_json::nlohmann_json)
+        add_dependencies(avgen_tests avgen_fake_painter)
+        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_PAINTER="$<TARGET_FILE:avgen_fake_painter>")
         # Saves a preference through cfprefsd, for the art sandbox's negative test. Links nothing of AV Gen's.
         add_executable(avgen_pref_writer "${CMAKE_CURRENT_SOURCE_DIR}/tools/pref_writer.cpp")
         target_link_libraries(avgen_pref_writer PRIVATE "-framework CoreFoundation")

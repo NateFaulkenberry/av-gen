@@ -1693,6 +1693,9 @@ void Application::applyClaudeSettings() {
         // place). Neither is ever installed by Studio; without Designer the art agent has no designer tools.
         art.designer.app = ai::locateDesigner(c.agents.designer);
         art.designer.painterAssets = ai::locatePainterAssets({});
+        // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
+        art.painter.app = ai::locatePainter(c.agents.painter);
+        art.painter.vramBudgetMb = c.agents.painterVramMb;
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);

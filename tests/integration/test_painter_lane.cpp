@@ -1,0 +1,513 @@
+// ADR-3130: the Painter lane against a stand-in Painter (tests/tools/fake_painter.cpp) that serves the same remote
+// scripting endpoint, started and ended by the lane as the real one is.
+//
+//   - painter.texture end to end: the fixed steps in order, the shared map names, handoff.json, the .spp source, the
+//     command line, and no process of the job left (Painter's lingering child included);
+//   - a Painter that never opens its port is killed at the ready deadline and reported; one that quits mid-job, one
+//     whose step reports an error, a cancel mid-export: nothing half-written stays and no process is left;
+//   - what it refuses before starting Painter: a model outside the project or not OBJ/FBX, a material Painter does not
+//     have, the person's own Painter open, the port taken;
+//   - several texture sets; painter.list_materials from the bundle on disk;
+//   - on the art lane: offered while Painter can run, its role text and skill, a GLB refused when Blender cannot convert;
+//   - hidden `[.substance-painter]`: the real Painter (windowed, under the gpu-lock) textures a generated sphere.
+
+#include "ai/art_lane.hpp"
+#include "ai/agent_roles.hpp"
+#include "ai/painter_lane.hpp"
+#include "ai/studio_plugin.hpp"
+#include "app/claude_accounts.hpp"
+#include "assets/image.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+
+#include <nlohmann/json.hpp>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path freshDir(const std::string& name) {
+    const fs::path dir = fs::temp_directory_path() / ("avgen_painter_" + name + "_" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    return fs::weakly_canonical(dir, ec);
+}
+
+void writeFile(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+}
+
+std::string readFile(const fs::path& p) {
+    std::ifstream in(p);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+int freePort() {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    (void)::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    socklen_t len = sizeof a;
+    (void)::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
+    const int port = ntohs(a.sin_port);
+    ::close(fd);
+    return port;
+}
+
+// A small UV sphere OBJ; `materials` names its texture sets (usemtl), in turn by band.
+std::string sphereObj(const std::vector<std::string>& materials = {"crate_mat"}) {
+    std::string out;
+    const int nu = 12;
+    const int nv = 6;
+    for (int j = 0; j <= nv; ++j) {
+        for (int i = 0; i <= nu; ++i) {
+            const double th = 3.14159265358979 * j / nv;
+            const double ph = 2 * 3.14159265358979 * i / nu;
+            out += fmt::format("v {} {} {}\nvt {} {}\n", std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph),
+                               static_cast<double>(i) / nu, 1.0 - static_cast<double>(j) / nv);
+        }
+    }
+    for (int j = 0; j < nv; ++j) {
+        out += "usemtl " + materials[static_cast<std::size_t>(j) % materials.size()] + "\n";
+        for (int i = 0; i < nu; ++i) {
+            const int a = j * (nu + 1) + i + 1;
+            const int b = a + nu + 1;
+            out += fmt::format("f {0}/{0} {1}/{1} {2}/{2}\nf {0}/{0} {2}/{2} {3}/{3}\n", a, b, b + 1, a + 1);
+        }
+    }
+    return out;
+}
+
+#ifdef AVGEN_FAKE_PAINTER
+// A Painter bundle whose executable is the stand-in, with a small starter_assets library.
+fs::path fakePainter(const fs::path& root) {
+    const fs::path app = root / "Fake Painter.app";
+    const fs::path bin = app / "Contents" / "MacOS";
+    fs::create_directories(bin);
+    fs::copy_file(AVGEN_FAKE_PAINTER, bin / "Adobe Substance 3D Painter", fs::copy_options::overwrite_existing);
+    fs::permissions(bin / "Adobe Substance 3D Painter", fs::perms::owner_all);
+    writeFile(app / "Contents" / "Info.plist",
+              "<?xml version=\"1.0\"?>\n<plist><dict>\n<key>CFBundleShortVersionString</key>\n<string>12.2.1</string>\n"
+              "</dict></plist>\n");
+    const fs::path lib = app / "Contents" / "Resources" / "starter_assets";
+    writeFile(lib / "smart-materials" / "Metal" / "Copper Worn.spsm", "spsm");
+    writeFile(lib / "smart-materials" / "Metal" / "Iron Rusty.spsm", "spsm");
+    writeFile(lib / "smart-materials" / "Wood" / "Wood Painted Worn.spsm", "spsm");
+    writeFile(lib / "materials" / "Stone" / "rock_face.sbsar", "sbsar");
+    return app;
+}
+
+struct Rig {
+    fs::path root;
+    fs::path project;
+    fs::path log;
+    int port = 0;
+    ai::PainterConfig config;
+    explicit Rig(const std::string& name, const std::string& mode = "ok") {
+        root = freshDir(name);
+        project = root / "proj";
+        log = root / "fake-painter.json";
+        port = freePort();
+        ::setenv("AVGEN_FAKE_PAINTER_PORT", std::to_string(port).c_str(), 1);
+        ::setenv("AVGEN_FAKE_PAINTER_LOG", log.c_str(), 1);
+        ::setenv("AVGEN_FAKE_PAINTER_MODE", mode.c_str(), 1);
+        config.app = fakePainter(root);
+        config.tempParent = root;
+        config.port = port;
+        config.vramBudgetMb = 3072;
+        config.readyTimeout = std::chrono::seconds{3};
+        config.stepTimeout = std::chrono::seconds{10};
+        config.personsPainterOpen = [] { return false; };
+        writeFile(project / "art" / "work" / "crate" / "crate.obj", sphereObj());
+    }
+    ~Rig() {
+        ::unsetenv("AVGEN_FAKE_PAINTER_MODE");
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    [[nodiscard]] json record() const {
+        const json j = json::parse(readFile(log), nullptr, false);
+        return j.is_object() ? j : json::object();
+    }
+    // Every process the stand-in was, and its group (the lingering child), gone.
+    [[nodiscard]] bool nothingLeft() const {
+        const json r = record();
+        for (const json& p : r.value("pids", json::array())) {
+            const pid_t pid = p.get<int>();
+            for (int i = 0; i < 50 && ::killpg(pid, 0) == 0; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            if (::killpg(pid, 0) == 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] std::vector<std::string> steps() const {
+        std::vector<std::string> out;
+        for (const json& s : record().value("steps", json::array())) {
+            out.push_back(s.at("step").get<std::string>());
+        }
+        return out;
+    }
+};
+
+const auto kNever = [] { return false; };
+
+std::vector<std::string> artFiles(const fs::path& project) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(project / "art", ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec)) {
+            out.push_back(fs::relative(it->path(), project).generic_string());
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+#endif
+
+} // namespace
+
+#ifdef AVGEN_FAKE_PAINTER
+
+TEST_CASE("painter.texture end to end: the fixed steps in order, the shared names, the source, and nothing left running",
+          "[ai][art][painter]") {
+    Rig r("texture");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    REQUIRE(lane.status().available);
+    CHECK(lane.status().smartMaterials == 3);
+    CHECK(lane.status().version == "12.2.1");
+
+    const api::CallResult res = lane.call(
+        "painter.texture",
+        json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"smartMaterial", "Copper Worn"}, {"size", 256}},
+        r.project, kNever);
+    INFO(res.toWire().dump());
+    REQUIRE(res.success);
+
+    // The command line: remote scripting, no update check, the VRAM budget from settings.
+    const json rec = r.record();
+    INFO(rec.dump());
+    const auto argv = rec.at("argv").get<std::vector<std::string>>();
+    CHECK(std::find(argv.begin(), argv.end(), "--enable-remote-scripting") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "--disable-version-checking") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "3072") != argv.end());
+    // The steps, in order, each with its arguments as data.
+    CHECK(r.steps() == std::vector<std::string>{"ready", "create", "bake", "material", "export", "save", "close"});
+    const json& steps = rec.at("steps");
+    CHECK(steps[1].at("args").at("mesh") == (r.project / "art/work/crate/crate.obj").string());
+    CHECK(steps[1].at("args").at("size") == 256);
+    CHECK(steps[3].at("args") .at("kind") == "smart");
+    CHECK(steps[3].at("args").at("name") == "Copper Worn");
+    CHECK(steps[3].at("args").at("file") ==
+          (r.config.app / "Contents/Resources/starter_assets/smart-materials/Metal/Copper Worn.spsm").string());
+    CHECK(steps[4].at("args").at("preset") == "glTF PBR Metal Roughness");
+    // Quit is Studio's: SIGTERM, never Painter's own close (which crashes the real one).
+    CHECK(rec.value("signals", json::array()) == json::array({SIGTERM}));
+
+    // The maps under the shared names, the handoff and the source.
+    for (const char* map : {"baseColor", "orm", "normal"}) {
+        INFO(map);
+        CHECK(res.result.at("maps").at(map) == fmt::format("art/work/crate/maps/crate_{}.png", map));
+        auto img = assets::loadImage(r.project / fmt::format("art/work/crate/maps/crate_{}.png", map), false);
+        REQUIRE(img);
+        CHECK(img->width == 64); // the stand-in caps its maps at 64 px
+    }
+    CHECK(res.result.at("source") == "art/src/painter/crate.spp");
+    CHECK(fs::is_regular_file(r.project / "art/src/painter/crate.spp"));
+    const json handoff = json::parse(readFile(r.project / "art/work/crate/maps/handoff.json"));
+    CHECK(handoff.at("smartMaterial") == "Copper Worn");
+    CHECK(handoff.at("normal") == "opengl");
+    CHECK(res.result.at("timings").contains("ready"));
+    CHECK(res.result.at("timings").contains("bake"));
+    CHECK(artFiles(r.project) == std::vector<std::string>{"art/src/painter/crate.spp", "art/work/crate/crate.obj",
+                                                          "art/work/crate/maps/crate_baseColor.png",
+                                                          "art/work/crate/maps/crate_normal.png",
+                                                          "art/work/crate/maps/crate_orm.png",
+                                                          "art/work/crate/maps/handoff.json"});
+    // Painter and the child it leaves behind are gone; its scratch export is gone.
+    CHECK(r.nothingLeft());
+    CHECK_FALSE(fs::exists(lane.scratch() / "job-1"));
+
+    SECTION("several texture sets: one map set each") {
+        writeFile(r.project / "art/work/robot/robot.obj", sphereObj({"body", "head"}));
+        const api::CallResult two =
+            lane.call("painter.texture", json{{"mesh", "art/work/robot/robot.obj"}, {"asset", "robot"}}, r.project, kNever);
+        INFO(two.toWire().dump());
+        REQUIRE(two.success);
+        CHECK(two.result.at("maps").at("body").at("orm") == "art/work/robot/maps/robot_body_orm.png");
+        CHECK(two.result.at("maps").at("head").at("normal") == "art/work/robot/maps/robot_head_normal.png");
+        CHECK(fs::is_regular_file(r.project / "art/work/robot/maps/robot_head_baseColor.png"));
+        // No material named: no material step.
+        const auto all = r.steps();
+        CHECK(std::count(all.begin(), all.end(), "material") == 1);
+    }
+    lane.stop();
+}
+
+TEST_CASE("A Painter that never becomes ready is killed at the deadline and reported; nothing is left",
+          "[ai][art][painter]") {
+    Rig r("notready", "never-ready");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult res =
+        lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}}, r.project, kNever);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    REQUIRE_FALSE(res.success);
+    CHECK(res.error->code == ai::ToolErrorCode::Unavailable);
+    CHECK(res.error->message.find("didn't become ready") != std::string::npos);
+    CHECK(res.error->recovery.find("prompt") != std::string::npos);
+    CHECK(seconds < 15.0);
+    CHECK(r.steps().empty());
+    CHECK(r.nothingLeft());
+    CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
+}
+
+TEST_CASE("Painter quitting mid-job, a step reporting an error, a script error: refused, nothing half-written, nothing left",
+          "[ai][art][painter]") {
+    for (const char* mode : {"quit-on-bake", "bad-material", "python-error"}) {
+        INFO(mode);
+        Rig r(std::string("fail-") + mode, mode);
+        ai::PainterLane lane;
+        lane.configure(r.config);
+        const api::CallResult res = lane.call(
+            "painter.texture",
+            json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"smartMaterial", "Iron Rusty"}, {"size", 128}},
+            r.project, kNever);
+        INFO(res.toWire().dump());
+        REQUIRE_FALSE(res.success);
+        CHECK(r.nothingLeft());
+        CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
+    }
+}
+
+TEST_CASE("A cancel mid-export kills Painter's process group: Cancelled, nothing half-written, nothing left",
+          "[ai][art][painter]") {
+    Rig r("cancel", "hang-on-export");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    std::atomic<bool> stop{false};
+    std::thread cutter([&] {
+        for (int i = 0; i < 200; ++i) {
+            const auto now = r.steps();
+            if (std::find(now.begin(), now.end(), "export") != now.end()) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        stop.store(true);
+    });
+    const api::CallResult res = lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}},
+                                          r.project, [&] { return stop.load(); });
+    cutter.join();
+    INFO(res.toWire().dump());
+    REQUIRE_FALSE(res.success);
+    CHECK(res.error->code == ai::ToolErrorCode::Cancelled);
+    CHECK(r.nothingLeft());
+    CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
+}
+
+TEST_CASE("painter.texture refuses before Painter starts: a model outside the project or not OBJ/FBX, an unknown "
+          "material, the person's Painter open, the port taken",
+          "[ai][art][painter][security]") {
+    Rig r("refuse");
+    writeFile(r.root / "outside.obj", sphereObj());
+    writeFile(r.project / "art/out/crate.glb", "glTF");
+    ai::PainterLane lane;
+    const auto refusedWithoutStart = [&](const json& args) {
+        const api::CallResult res = lane.call("painter.texture", args, r.project, kNever);
+        INFO(res.toWire().dump());
+        CHECK_FALSE(res.success);
+        CHECK_FALSE(fs::exists(r.log)); // Painter never started
+        return res;
+    };
+    lane.configure(r.config);
+    refusedWithoutStart(json{{"mesh", (r.root / "outside.obj").string()}, {"asset", "crate"}});
+    refusedWithoutStart(json{{"mesh", "../outside.obj"}, {"asset", "crate"}});
+    refusedWithoutStart(json{{"mesh", "art/out/crate.glb"}, {"asset", "crate"}}); // the art lane converts GLBs, not this
+    refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "../x"}});
+    refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"smartMaterial", "Gold Leaf"}});
+    refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"material", "Copper Worn"}});
+    refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"size", 1000}});
+    refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"code", "print(1)"}});
+
+    ai::PainterConfig theirs = r.config;
+    theirs.personsPainterOpen = [] { return true; };
+    lane.configure(theirs);
+    const api::CallResult busy = refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}});
+    CHECK(busy.error->code == ai::ToolErrorCode::Busy);
+    CHECK(busy.error->message.find("already open") != std::string::npos);
+
+    // Something else already listens on the remote-scripting port: Studio sends its scripts to no one else.
+    lane.configure(r.config);
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<std::uint16_t>(r.port));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+    REQUIRE(::listen(fd, 1) == 0);
+    const api::CallResult taken = refusedWithoutStart(json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}});
+    ::close(fd);
+    CHECK(taken.error->message.find("already listens") != std::string::npos);
+    lane.stop();
+}
+
+TEST_CASE("painter.list_materials reads Painter's bundled library from disk, by words and kind", "[ai][art][painter]") {
+    Rig r("list");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const api::CallResult all = lane.call("painter.list_materials", json::object(), r.project, kNever);
+    REQUIRE(all.success);
+    CHECK(all.result.at("matched") == 3);
+    const api::CallResult worn = lane.call("painter.list_materials", json{{"query", "worn"}}, r.project, kNever);
+    CHECK(worn.result.at("matched") == 2);
+    const api::CallResult metal = lane.call("painter.list_materials", json{{"query", "metal rusty"}}, r.project, kNever);
+    REQUIRE(metal.result.at("materials").size() == 1);
+    CHECK(metal.result.at("materials")[0] == json{{"name", "Iron Rusty"}, {"group", "Metal"}});
+    const api::CallResult plain = lane.call("painter.list_materials", json{{"kind", "material"}}, r.project, kNever);
+    CHECK(plain.result.at("materials")[0].at("name") == "rock_face");
+    CHECK_FALSE(fs::exists(r.log)); // listing never starts Painter
+}
+
+TEST_CASE("Painter on the art lane: offered while it can run, in the role text with its skill; off with a reason; a GLB "
+          "refused when Blender cannot convert it",
+          "[ai][art][painter]") {
+    Rig r("artlane");
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.home = r.root / "home";
+    c.tempParent = r.root;
+    c.painter = r.config;
+    fs::create_directories(c.home);
+    lane.configure(c);
+    lane.setProject(r.project);
+    const ai::ArtLaneStatus s = lane.status();
+    INFO(s.toJson().dump());
+    REQUIRE(s.apps.available("painter"));
+    CHECK(lane.offers("painter.texture"));
+    CHECK(lane.offers("painter.list_materials"));
+    const auto artPrompt = [](const ai::ArtApps& apps) {
+        for (const ai::AgentRole& r : ai::agentRoles(apps, {}, true)) {
+            if (r.name == "art") {
+                return r.prompt + "\n" + r.description;
+            }
+        }
+        return std::string{};
+    };
+    CHECK(artPrompt(s.apps).find("painter_texture") != std::string::npos);
+    const auto skills = ai::studioSkillsFor("art", s.apps);
+    CHECK(std::find(skills.begin(), skills.end(), std::string(ai::kStudioPluginName) + ":painter-authoring") != skills.end());
+
+    // Blender is not configured here, so a GLB cannot be converted for Painter: refused, Painter never started.
+    writeFile(r.project / "art/out/crate.glb", "glTF");
+    const api::CallResult glb = lane.call("painter.texture", json{{"mesh", "art/out/crate.glb"}, {"asset", "crate"}}, kNever, "art");
+    INFO(glb.toWire().dump());
+    REQUIRE_FALSE(glb.success);
+    CHECK(glb.error->message.find("Blender") != std::string::npos);
+    CHECK_FALSE(fs::exists(r.log));
+
+    // And through the art lane an OBJ textures as on the Painter lane.
+    const api::CallResult obj =
+        lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}}, kNever, "art");
+    INFO(obj.toWire().dump());
+    CHECK(obj.success);
+    CHECK(r.nothingLeft());
+
+    // Without Painter: off, with a reason a person can act on, and neither offered nor in the role.
+    c.painter.app.clear();
+    lane.configure(c);
+    const ai::ArtLaneStatus off = lane.status();
+    CHECK_FALSE(off.apps.available("painter"));
+    CHECK_FALSE(lane.offers("painter.texture"));
+    CHECK(artPrompt(off.apps).find("painter_texture") == std::string::npos);
+    lane.stop();
+}
+
+#endif
+
+// ---- hidden: the real Painter --------------------------------------------------------------------------------------------
+
+TEST_CASE("Real Substance 3D Painter: a generated sphere textured with a bundled smart material, windowed, and closed",
+          "[.substance-painter][ai][art][painter]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_PAINTER");
+    if (named == nullptr) {
+        SKIP("AVGEN_TEST_SUBSTANCE_PAINTER is not set (the .app, or 1 for the default install)");
+    }
+    const fs::path app = ai::locatePainter(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    const fs::path root = freshDir("real");
+    const fs::path project = root / "proj";
+    writeFile(project / "art/work/ball/ball.obj", sphereObj({"ball_mat"}));
+    ai::PainterLane lane;
+    ai::PainterConfig c;
+    c.app = app;
+    c.tempParent = root;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    CHECK(lane.status().smartMaterials > 100);
+    const api::CallResult res = lane.call(
+        "painter.texture", json{{"mesh", "art/work/ball/ball.obj"}, {"asset", "ball"}, {"smartMaterial", "Copper Worn"}, {"size", 512}},
+        project, [] { return false; });
+    INFO(res.toWire().dump());
+    REQUIRE(res.success);
+    for (const char* map : {"baseColor", "orm", "normal"}) {
+        INFO(map);
+        auto img = assets::loadImage(project / fmt::format("art/work/ball/maps/ball_{}.png", map), false);
+        REQUIRE(img);
+        CHECK(img->width == 512);
+    }
+    CHECK(fs::is_regular_file(project / "art/src/painter/ball.spp"));
+    // Painter is gone: no process runs its executable any more.
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    CHECK(std::system("pgrep -x 'Adobe Substance 3D Painter' >/dev/null") != 0);
+    CHECK(std::system("pgrep -x aiserver >/dev/null") != 0);
+    lane.stop();
+    fs::remove_all(root); // nothing made from Adobe's materials is kept
+}
+
+TEST_CASE("Settings > Claude > Agents: the Painter path and VRAM budget round-trip; a relative path is dropped, the budget "
+          "clamped",
+          "[ai][art][painter]") {
+    app::claude::ClaudeSettings s;
+    s.agents.painter = "/Applications/Some Folder/Adobe Substance 3D Painter.app";
+    s.agents.painterVramMb = 4096;
+    const auto back = app::claude::ClaudeSettings::fromJson(s.toJson());
+    REQUIRE(back.has_value());
+    CHECK(back->agents.painter == s.agents.painter);
+    CHECK(back->agents.painterVramMb == 4096);
+    json doc = s.toJson();
+    doc["agents"]["painter"] = "Painter.app";
+    doc["agents"]["painterVramMb"] = 1;
+    const auto dropped = app::claude::ClaudeSettings::fromJson(doc);
+    REQUIRE(dropped.has_value());
+    CHECK(dropped->agents.painter.empty());
+    CHECK(dropped->agents.painterVramMb == 512);
+}

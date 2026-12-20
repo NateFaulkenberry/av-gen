@@ -439,6 +439,10 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         for (const DesignerToolSpec& d : designerToolSpecs()) {
             out.push_back(ArtToolSpec{"designer", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
         }
+        // Substance 3D Painter's (ADR-3130), likewise the Painter lane's own.
+        for (const PainterToolSpec& d : painterToolSpecs()) {
+            out.push_back(ArtToolSpec{"painter", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
+        }
         return out;
     }();
     return all;
@@ -458,8 +462,8 @@ bool isArtTool(std::string_view name) { return findArtTool(name) != nullptr; }
 std::vector<Tool> artToolDefinitions() {
     std::vector<Tool> out;
     for (const ArtToolSpec& s : artToolSpecs()) {
-        if (s.app == "designer") {
-            continue; // below, with the Designer lane's schemas
+        if (s.app == "designer" || s.app == "painter") {
+            continue; // below, with their lanes' schemas
         }
         Tool t;
         t.definition.name = s.name;
@@ -477,6 +481,9 @@ std::vector<Tool> artToolDefinitions() {
         out.push_back(std::move(t));
     }
     for (Tool& t : designerToolDefinitions()) {
+        out.push_back(std::move(t));
+    }
+    for (Tool& t : painterToolDefinitions()) {
         out.push_back(std::move(t));
     }
     return out;
@@ -1382,6 +1389,11 @@ void ArtLane::configure(ArtLaneConfig config) {
         designer.tempParent = config.tempParent;
     }
     designer_.configure(std::move(designer));
+    PainterConfig painter = config.painter;
+    if (painter.tempParent.empty()) {
+        painter.tempParent = config.tempParent;
+    }
+    painter_.configure(std::move(painter));
     const std::lock_guard lock(mutex_);
     if (config == config_) {
         return;
@@ -1445,6 +1457,7 @@ ArtLaneStatus ArtLane::status() const {
     }
     s.apps.apps.push_back(houdini_.status());
     s.apps.apps.push_back(designer_.status().appStatus());
+    s.apps.apps.push_back(painter_.status().appStatus());
     s.reason = s.apps.apps.front().reason;
     s.available = s.apps.any();
     return s;
@@ -1477,6 +1490,7 @@ fs::path ArtLane::scratch() const {
 bool ArtLane::cancelRunning() {
     (void)houdini_.cancelRunning();
     const bool designer = designer_.cancelRunning();
+    const bool painter = painter_.cancelRunning();
     const std::lock_guard lock(handleMutex_);
     if (emptyBlendPid_ > 0) {
         (void)::killpg(emptyBlendPid_, SIGKILL);
@@ -1484,12 +1498,13 @@ bool ArtLane::cancelRunning() {
     if (runningClient_) {
         runningClient_->kill();
     }
-    return busy_.load() || designer;
+    return busy_.load() || designer || painter;
 }
 
 void ArtLane::stop() {
     houdini_.stop();
     designer_.stop();
+    painter_.stop();
     const std::lock_guard lock(mutex_);
     stopLocked();
 }
@@ -1686,6 +1701,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
     }
+    if (spec->app == "painter") {
+        return callPainter(tool, arguments, cancelled, owner);
+    }
     if (spec->app == "houdini" || spec->app == "designer") {
         fs::path project;
         {
@@ -1851,6 +1869,86 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     }
     return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "blender-mcp failed: " + outcome.message, "",
                                               std::move(details)});
+}
+
+api::CallResult ArtLane::callPainter(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled,
+                                     const std::string& owner) {
+    fs::path project;
+    {
+        const std::lock_guard lock(mutex_);
+        project = project_;
+    }
+    json args = arguments;
+    // Painter loads OBJ or FBX. A GLB (what Blender and Houdini hand over) is converted by Studio's own fixed Blender
+    // script, in the art sandbox, into art/work/<asset>/<asset>_painter.obj; the agent's code is never involved.
+    if (tool == "painter.texture" && args.is_object() && args.contains("mesh") && args.at("mesh").is_string() &&
+        args.contains("asset") && args.at("asset").is_string() && !project.empty()) {
+        const fs::path given{args.at("mesh").get<std::string>()};
+        std::string ext = given.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const std::string asset = args.at("asset").get<std::string>();
+        if ((ext == ".glb" || ext == ".gltf") && plainAssetName(asset)) {
+            if (!painter_.status().available) {
+                return painter_.call(tool, args, project, cancelled); // refuses with Painter's own reason
+            }
+            if (!status().apps.available("blender")) {
+                return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
+                                                          "Painter takes OBJ or FBX, and Blender is not available to convert this GLB",
+                                                          "export the model as OBJ from the application that made it", nullptr});
+            }
+            const fs::path root = resolvedPath(project);
+            const fs::path glb = resolvedPath(given.is_absolute() ? given : root / given);
+            std::error_code ec;
+            if (!inside(glb, root) || !fs::is_regular_file(glb, ec)) {
+                return api::CallResult::refused(ToolError{ToolErrorCode::NotFound,
+                                                          fmt::format("there is no model '{}' in the project", given.string()), "", nullptr});
+            }
+            const fs::path obj = root / "art" / "work" / asset / (asset + "_painter.obj");
+            fs::create_directories(obj.parent_path(), ec);
+            const json paths{{"in", glb.string()}, {"out", obj.string()}};
+            std::string b64;
+            {
+                static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                const std::string raw = paths.dump();
+                for (std::size_t i = 0; i < raw.size(); i += 3) {
+                    unsigned v = static_cast<unsigned char>(raw[i]) << 16;
+                    if (i + 1 < raw.size()) v |= static_cast<unsigned char>(raw[i + 1]) << 8;
+                    if (i + 2 < raw.size()) v |= static_cast<unsigned char>(raw[i + 2]);
+                    b64 += kB64[(v >> 18) & 63];
+                    b64 += kB64[(v >> 12) & 63];
+                    b64 += i + 1 < raw.size() ? kB64[(v >> 6) & 63] : '=';
+                    b64 += i + 2 < raw.size() ? kB64[v & 63] : '=';
+                }
+            }
+            const std::string script = fmt::format(R"PY(# Studio's GLB to OBJ conversion for Painter (fixed)
+import base64, json, bpy
+_p = json.loads(base64.b64decode('{}').decode('utf-8'))
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=_p['in'])
+bpy.ops.wm.obj_export(filepath=_p['out'], export_materials=False, export_uv=True, export_normals=True,
+                      export_material_groups=True)
+result = {{'obj': _p['out']}}
+)PY",
+                                                   b64);
+            const api::CallResult converted = call("blender.run", json{{"code", script}}, cancelled, owner);
+            if (!converted.success) {
+                return api::CallResult::refused(
+                    ToolError{converted.error ? converted.error->code : ToolErrorCode::Internal,
+                              "the GLB could not be converted for Painter: " + (converted.error ? converted.error->message : std::string{}),
+                              "export the model as OBJ instead", nullptr});
+            }
+            if (!fs::is_regular_file(obj, ec)) {
+                return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "Blender wrote no OBJ for Painter", "", nullptr});
+            }
+            args["mesh"] = (fs::path("art") / "work" / asset / (asset + "_painter.obj")).generic_string();
+        }
+    }
+    busy_.store(true);
+    struct Done {
+        std::atomic<bool>& busy;
+        ~Done() { busy.store(false); }
+    } done{busy_};
+    return painter_.call(tool, args, project, cancelled);
 }
 
 } // namespace avgen::ai

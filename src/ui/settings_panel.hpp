@@ -93,7 +93,7 @@ private:
     std::string foldersError_; // ADR-3085: why the last picked folder was not added
     std::string claudePath_;
     bool claudePathSeeded_ = false;
-    std::string blenderPath_, blenderMcpPath_, designerPath_; // the Agents section's path fields
+    std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_; // the Agents section's path fields
     bool blenderPathsSeeded_ = false;
     std::string agentsError_;
     std::string claudeRenameId_;

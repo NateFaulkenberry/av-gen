@@ -86,6 +86,14 @@ run_group() { # group, extra avgen args...
       cp "$BUILD/tests/avgen_fake_substance" "$D/home/Applications/Fake Designer.app/Contents/MacOS/$t"
     done
   fi
+  # A stand-in Substance 3D Painter (it serves Painter's remote scripting on 127.0.0.1:60041; the painter test points
+  # Settings at it), with one bundled smart material.
+  if [ -x "$BUILD/tests/avgen_fake_painter" ]; then
+    local P="$D/home/Applications/Fake Painter.app/Contents"
+    mkdir -p "$P/MacOS" "$P/Resources/starter_assets/smart-materials/Metal"
+    cp "$BUILD/tests/avgen_fake_painter" "$P/MacOS/Adobe Substance 3D Painter"
+    printf 'spsm' > "$P/Resources/starter_assets/smart-materials/Metal/Iron Rusty.spsm"
+  fi
   # The art lane's Blender and Houdini are the fakes; Claude is the fake (no account is ever read).
   printf '{"format":"avgen-settings","version":1,"claude":{"agents":{"blender":"%s","blenderMcp":"%s","houdini":"%s"}}}\n' \
     "$FAKE_BLENDER" "$FAKE_BLENDER" "$FAKE_HYTHON" > "$D/prefs/settings.json"

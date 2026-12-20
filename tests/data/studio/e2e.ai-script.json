@@ -561,6 +561,44 @@
           "text": "The wet cobblestone maps are ready in art/materials/wet_cobble."
         }
       ]
+    },
+    {
+      "contains": "make the crate rusty in Painter",
+      "turns": [
+        {
+          "text": "The art agent textures the crate in Substance 3D Painter.",
+          "delegations": [
+            {
+              "id": "toolu_e2e_painter",
+              "agent": "art",
+              "description": "Texture the crate with a rusty smart material in Painter",
+              "toolCalls": [
+                {
+                  "id": "pt1",
+                  "name": "painter.list_materials",
+                  "arguments": {
+                    "query": "rusty"
+                  }
+                },
+                {
+                  "id": "pt2",
+                  "name": "painter.texture",
+                  "arguments": {
+                    "mesh": "art/work/e2e_crate/e2e_crate.obj",
+                    "asset": "e2e_crate",
+                    "smartMaterial": "Iron Rusty",
+                    "size": 256
+                  }
+                }
+              ],
+              "text": "The crate's maps are in art/work/e2e_crate/maps."
+            }
+          ]
+        },
+        {
+          "text": "The crate's rusty maps are ready in art/work/e2e_crate/maps."
+        }
+      ]
     }
   ]
 }

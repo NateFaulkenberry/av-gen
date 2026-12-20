@@ -762,11 +762,13 @@ void SettingsPanel::drawClaudeAgents() {
         blenderPath_ = cs.agents.blender;
         blenderMcpPath_ = cs.agents.blenderMcp;
         designerPath_ = cs.agents.designer;
+        painterPath_ = cs.agents.painter;
         blenderPathsSeeded_ = true;
     }
     resizableBuffer(blenderPath_, 1024);
     resizableBuffer(blenderMcpPath_, 1024);
     resizableBuffer(designerPath_, 1024);
+    resizableBuffer(painterPath_, 1024);
     ImGui::Spacing();
     // Each path has its label above it and the field below, across the whole width: beside a long label the field was
     // squeezed and its hint cut off.
@@ -790,6 +792,13 @@ void SettingsPanel::drawClaudeAgents() {
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##designer-path", "found automatically", designerPath_.data(), designerPath_.size());
     pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Substance 3D Painter");
+    ImGui::SameLine();
+    ImGui::TextDisabled("The .app; empty: look in Applications");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##painter-path", "found automatically", painterPath_.data(), painterPath_.size());
+    pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
     if (pathsDone) {
         // An absolute path or nothing (the settings reader drops anything else); trim stray spaces from a paste.
         const auto trimmed = [](const std::string& text) {
@@ -801,12 +810,14 @@ void SettingsPanel::drawClaudeAgents() {
         const std::string blender = trimmed(blenderPath_);
         const std::string mcp = trimmed(blenderMcpPath_);
         const std::string designer = trimmed(designerPath_);
+        const std::string painter = trimmed(painterPath_);
         const bool ok = (blender.empty() || blender.front() == '/') && (mcp.empty() || mcp.front() == '/') &&
-                        (designer.empty() || designer.front() == '/');
+                        (designer.empty() || designer.front() == '/') && (painter.empty() || painter.front() == '/');
         if (ok) {
             cs.agents.blender = blender;
             cs.agents.blenderMcp = mcp;
             cs.agents.designer = designer;
+            cs.agents.painter = painter;
             changed = true;
             agentsError_.clear();
         } else {

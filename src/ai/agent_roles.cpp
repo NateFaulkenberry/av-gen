@@ -147,6 +147,15 @@ AgentRole artRole(const ArtApps& apps) {
                       "made, say so and import nothing.\n";
         }
     }
+    if (apps.available("painter")) {
+        prompt += "- painter_texture textures one specific model in Substance 3D Painter: Studio opens Painter (a window "
+                  "shows briefly), bakes the model's maps, applies a smart material (painter_list_materials: worn "
+                  "metal, painted wood, dirty plastic) or a plain material fill, and writes "
+                  "art/work/<asset>/maps/<asset>_baseColor.png, _orm.png and _normal.png plus the editable "
+                  "art/src/painter/<asset>.spp. Give it the model as OBJ, FBX or GLB, with UVs. It is the first choice "
+                  "for texturing one model; you only choose the material and the model, Studio runs every step. The "
+                  "painter-authoring skill has the details.\n";
+    }
     if (apps.available("designer")) {
         prompt += "- Your designer tools render Substance materials (stone, metal, wood, fabric, ground, wear and dirt) "
                   "into texture maps, on the CPU in AV Gen's sandbox, with no window: designer_list_materials to find "
