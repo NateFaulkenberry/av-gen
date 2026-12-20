@@ -674,6 +674,11 @@ struct ProceduralGeometry {
     // differ only in how they move share every mesh, every placement and every buffer -- so it is
     // deliberately not part of `structureVersion`.
     wind::VegetationMotion motion;
+    // The bend frame of a model drawn as one object per material (bark, leaves): the WHOLE model's bounds in mesh
+    // space, the same on every part, so the leaves bend about the trunk's root rather than about the canopy's own
+    // base and the crown cannot come off the trunk. Unset (one material, a primitive) is the mesh's own bounds.
+    // Runtime only: set where the parts are made, never authored or saved.
+    std::optional<std::pair<glm::vec3, glm::vec3>> windFrame;
     // Spatial processing (ADR-024/025). Structural: `pointOps` run on the point cloud at rebuild
     // (after distribution + variation, before projection), in order. Per frame: `effectors`
     // (≤ kMaxEffectors) act on the instance records on the GPU (CPU reference:

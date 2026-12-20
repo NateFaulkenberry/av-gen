@@ -247,10 +247,28 @@ nlohmann::json windToJson(const WindParams& p) {
                             {"decay", p.wake.decay}}}};
 }
 
+VegetationMotion treeMotion() {
+    VegetationMotion m;
+    m.windSensitivity = 1.0f;
+    m.tipAmplitude = 0.04f;
+    m.stiffness = 1.0f;
+    m.mass = 0.16f; // omega0 = 2.5 rad/s
+    m.damping = 0.3f;
+    m.gustResponse = 0.8f;
+    m.bendLimit = 0.12f;
+    m.bendCurve = 2.0f;
+    m.amplitudeVariance = 0.3f;
+    return m;
+}
+
 VegetationMotion motionFromJson(const nlohmann::json& j, const VegetationMotion& base) {
     VegetationMotion m = base;
     if (!j.is_object()) {
         return m;
+    }
+    // A named starting point; the keys beside it override it. Not written back: a saved block is its numbers.
+    if (j.contains("preset") && j.at("preset").is_string() && j.at("preset").get<std::string>() == "tree") {
+        m = treeMotion();
     }
     readFloat(j, "stiffness", m.stiffness);
     readFloat(j, "mass", m.mass);

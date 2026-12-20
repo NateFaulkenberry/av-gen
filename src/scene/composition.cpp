@@ -10,6 +10,7 @@
 
 #include "core/json_keys.hpp"
 #include "core/log.hpp"
+#include "core/noise.hpp"
 #include "core/phase_profiler.hpp"
 #include "core/phase2_probe.hpp" // diagnostic: the sightline counters (QA pass W1)
 #include "assets/asset_library.hpp"
@@ -1010,6 +1011,31 @@ constexpr float kFitFovRadians = 0.87f;
 // the parameter paths; an unattached child gets the same prefix applied here.
 std::string nestedPrefixFor(const std::string& outerPrefix, const std::string& nodeName, bool childAttached) {
     return childAttached ? std::string() : sanitise(outerPrefix) + "nodes_" + nodeName + "_";
+}
+
+// A model drawn as one object per material shares ONE bend frame: the whole model's mesh-space bounds, on the lead
+// and on every part (see ProceduralGeometry::windFrame). One material needs nothing: its mesh is the model.
+void shareWindFrame(ProceduralGeometry& lead, std::vector<ProceduralGeometry>& subs, const std::vector<AssetPart>& parts) {
+    if (parts.size() < 2) {
+        return;
+    }
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (const AssetPart& part : parts) {
+        if (part.mesh == nullptr || part.mesh->vertices.empty()) {
+            continue;
+        }
+        const auto [bmin, bmax] = part.mesh->bounds();
+        lo = glm::min(lo, bmin);
+        hi = glm::max(hi, bmax);
+    }
+    if (!(lo.x <= hi.x)) {
+        return;
+    }
+    lead.windFrame = std::make_pair(lo, hi);
+    for (ProceduralGeometry& sub : subs) {
+        sub.windFrame = lead.windFrame;
+    }
 }
 
 } // namespace
@@ -6535,6 +6561,72 @@ void Composition::refreshWindBodyAmounts() {
     }
 }
 
+// A swaying model (CompositionNode::motion): one bend frame for everything the node holds, measured from its combined
+// world bounds -- the root at the bottom centre, the height top to bottom -- and stamped on every mesh, so the
+// displacement is one function of world position over the whole model. The amounts are refreshed per frame.
+void Composition::applySwayBodies() {
+    if (nodes_.size() != ranges_.size()) {
+        return; // mid-rebuild; the next bake will do it
+    }
+    for (std::size_t body = 0; body < nodes_.size(); ++body) {
+        const CompositionNode& owner = *nodes_[body];
+        if (!owner.motionAuthored) {
+            continue;
+        }
+        glm::vec3 lo;
+        glm::vec3 hi;
+        std::vector<std::size_t> members;
+        if (!subtreeWorldBounds(body, lo, hi, &members)) {
+            continue; // nothing drawn inside it
+        }
+        Entity::Sway sway;
+        sway.active = true;
+        sway.root = glm::vec3(0.5f * (lo.x + hi.x), lo.y, 0.5f * (lo.z + hi.z));
+        sway.height = std::max(hi.y - lo.y, 1e-3f);
+        // One tree's randoms, from its name: a forest of identical models still leans by different amounts.
+        const auto seed = static_cast<std::uint32_t>(std::hash<std::string>{}(owner.name));
+        sway.random = glm::vec4(noise::hashIndex(seed, 0, 901), noise::hashIndex(seed, 1, 901),
+                                noise::hashIndex(seed, 2, 901), noise::hashIndex(seed, 3, 901));
+        sway.motion = owner.motion;
+        WindBodySpan span;
+        span.node = body;
+        for (std::size_t n : members) {
+            const NodeRange& r = ranges_[n];
+            const std::size_t last = std::min(r.firstEntity + r.entityCount, scene_.entities.size());
+            if (last <= r.firstEntity) {
+                continue;
+            }
+            span.entities.emplace_back(r.firstEntity, last - r.firstEntity);
+            for (std::size_t e = r.firstEntity; e < last; ++e) {
+                scene_.entities[e].sway = sway;
+            }
+        }
+        swayBodies_.push_back(std::move(span));
+    }
+    refreshSwayAmounts();
+}
+
+void Composition::refreshSwayAmounts() {
+    const std::span<const ScatterSwayControl> controls = scatterSwayControls();
+    for (const WindBodySpan& span : swayBodies_) {
+        if (span.node >= nodes_.size()) {
+            continue;
+        }
+        const CompositionNode& owner = *nodes_[span.node];
+        wind::VegetationMotion motion = owner.motion;
+        for (std::size_t c = 0; c < controls.size() && c < owner.swayParams.size(); ++c) {
+            if (owner.swayParams[c] != nullptr) {
+                motion.*controls[c].member = owner.swayParams[c]->value();
+            }
+        }
+        for (const auto& [first, count] : span.entities) {
+            for (std::size_t e = first; e < first + count && e < scene_.entities.size(); ++e) {
+                scene_.entities[e].sway.motion = motion;
+            }
+        }
+    }
+}
+
 // ADR-375: give a node a wind body, or take it away, from the application.
 //
 // Until now `windAuthored` could only be set by hand-editing the scene file, so the wind was
@@ -6666,6 +6758,22 @@ void Composition::registerNodeParameters(CompositionNode& node) {
         node.windFoliageParam = &params_->add(floatDesc(w + "foliage", node.wind.foliage, 0.0f, 4.0f, 0.0f, 2.0f));
         node.windFlutterParam = &params_->add(floatDesc(w + "flutter", node.wind.flutter, 0.0f, 4.0f, 0.0f, 2.0f));
         node.windLagParam = &params_->add(floatDesc(w + "lag", node.wind.lag, 0.0f, 4.0f, 0.0f, 1.5f));
+    }
+    node.swayParams = {};
+    if (node.motionAuthored) {
+        // The scatter layer's nine sway controls, the same leaves and ranges, so a model and a scatter of it
+        // are tuned with one vocabulary.
+        const std::string w = base + "sway/";
+        const std::span<const ScatterSwayControl> sway = scatterSwayControls();
+        for (std::size_t c = 0; c < sway.size(); ++c) {
+            const ScatterSwayControl& control = sway[c];
+            params::ParamDesc<float> d =
+                floatDesc(w + control.leaf, std::clamp(node.motion.*control.member, control.hardMin, control.hardMax),
+                          control.hardMin, control.hardMax, control.softMin, control.softMax);
+            d.label = control.label;
+            d.flags.modulatable = control.routable;
+            node.swayParams[c] = &params_->add(std::move(d));
+        }
     }
     if (node.kind == NodeKind::Particles) {
         // registerParticleParameters has no prefix: fold it into the system name instead
@@ -6944,6 +7052,12 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
                 params_->remove(base + suffix);
             }
         }
+        if (node.motionAuthored) {
+            for (const ScatterSwayControl& control : scatterSwayControls()) {
+                params_->remove(base + "sway/" + control.leaf);
+            }
+        }
+        node.swayParams = {};
         if (node.energyAuthored || node.windAuthored) {
             for (const char* suffix :
                  {"energy/intensity", "energy/pulseSpeed", "energy/pulseWidth", "energy/propagation",
@@ -8443,6 +8557,7 @@ void Composition::rebuild() {
                     }
                     subs.push_back(std::move(sub));
                 }
+                shareWindFrame(pg, subs, parts);
                 range.ecologyLayers.push_back(
                     {layerIndex - 1, scene_.procedurals.size(), 1 + subs.size()});
                 scene_.procedurals.push_back(std::move(pg));
@@ -8837,6 +8952,12 @@ void Composition::rebuild() {
                     mutableNode.proceduralSubRest.push_back(sub);
                     subs.push_back(std::move(sub));
                 }
+                // One bend frame for the whole model, on this frame's copies and on the rest copies they derive from.
+                shareWindFrame(pg, subs, parts);
+                mutableNode.proceduralRest.windFrame = pg.windFrame;
+                for (ProceduralGeometry& rest : mutableNode.proceduralSubRest) {
+                    rest.windFrame = pg.windFrame;
+                }
             }
             pg.name = sanitise(prefix_) + node.name;
             prefixFieldReferences(pg, sanitise(prefix_));
@@ -9005,6 +9126,8 @@ void Composition::rebuild() {
 
     windBodies_.clear();
     applyWindBodies();
+    swayBodies_.clear();
+    applySwayBodies();
     applyCanopyEmitters();
 
     // Composition (ADR-038) contributes reserved fields, so density filters and effectors can
@@ -11880,8 +12003,7 @@ void Composition::applyParameters() {
     }
     // ADR-360: and the per-body amounts, so `nodes/<tree>/wind/strength` is a live slider.
     refreshWindBodyAmounts();
-    {
-    }
+    refreshSwayAmounts();
     if (gridIntensity_ != nullptr) {
         scene_.environment.gridIntensity = gridIntensity_->value();
     }
@@ -13315,6 +13437,18 @@ nlohmann::json Composition::toJson() const {
             w["flutter"] = base(node.windFlutterParam, node.wind.flutter);
             w["lag"] = base(node.windLagParam, node.wind.lag);
             n["wind"] = std::move(w);
+        }
+        if (node.motionAuthored) {
+            wind::VegetationMotion m = node.motion;
+            const std::span<const ScatterSwayControl> controls = scatterSwayControls();
+            for (std::size_t c = 0; c < controls.size(); ++c) {
+                if (node.swayParams[c] != nullptr) {
+                    m.*controls[c].member = node.swayParams[c]->base();
+                }
+            }
+            json mj = wind::motionToJson(m);
+            mj.erase("simulate"); // a model is not a chain of simulated stems
+            n["motion"] = std::move(mj);
         }
         if (node.lod.enabled) { // ADR-351; written only when asked for, so nothing else grows a key
             json lod;
@@ -15419,6 +15553,31 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 read("foliage", node.wind.foliage);
                 read("flutter", node.wind.flutter);
                 read("lag", node.wind.lag);
+            }
+            // A model swaying as one tree: the scatter layer's `motion` block (a procedural node keeps its own inside
+            // `procedural`). `"preset": "tree"` starts from wind::treeMotion().
+            if (item.contains("motion")) {
+                const nlohmann::json& mj = item.at("motion");
+                if (!mj.is_object()) {
+                    return fail("node '{}': 'motion' must be an object", node.name);
+                }
+                if (node.kind != NodeKind::Gltf && node.kind != NodeKind::Group) {
+                    return fail("node '{}': 'motion' sways a model (a gltf or group node); a {} node does not take it{}",
+                                node.name, nodeKindName(node.kind),
+                                node.kind == NodeKind::Procedural ? " (a procedural's sway is procedural.motion)" : "");
+                }
+                if (mj.contains("preset") && (!mj.at("preset").is_string() || mj.at("preset").get<std::string>() != "tree")) {
+                    return fail("node '{}': motion.preset must be \"tree\"", node.name);
+                }
+                node.motion = wind::motionFromJson(mj, node.motion);
+                const wind::VegetationMotion& m = node.motion;
+                if (!(m.stiffness > 0.0f) || !(m.mass > 0.0f) || m.damping < 0.0f || m.windSensitivity < 0.0f ||
+                    m.tipAmplitude < 0.0f || !(m.bendLimit >= 0.0f)) {
+                    return fail("node '{}': motion: stiffness and mass must be positive; damping, windSensitivity, "
+                                "tipAmplitude and bendLimit must not be negative",
+                                node.name);
+                }
+                node.motionAuthored = true;
             }
             const Error* fieldError = nullptr;
             auto check = [&](const auto& r) {

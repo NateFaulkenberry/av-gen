@@ -120,6 +120,13 @@ The keys a model often gets wrong:
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
 
+Trees in the wind (the scene's `wind` must be on: `environment.set` or `parameter.set scene/wind/enabled`):
+
+- A tree model, or a scatter of one: `motion: {"preset": "tree"}` on the gltf node (`/nodes/<i>/motion`), or in a
+  scatter's `procedural` block (`/nodes/<i>/procedural/motion`). The whole model bends about its root as one body;
+  copies apart sway out of step. Tune live with `parameter.set nodes/<name>/sway/tipAmplitude` (and the other keys
+  `document.schema` lists); a slow giant wants a lower `tipAmplitude`, a sapling a higher one.
+
 A refused patch changes nothing and says how to fix it. Read the finding in `error.details.findings`: `didYouMean` (the
 key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `shape` and `example` (a value the engine
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a

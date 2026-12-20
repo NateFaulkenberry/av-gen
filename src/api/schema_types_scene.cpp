@@ -396,6 +396,28 @@ json materialDef() {
                   "drop");
 }
 
+// How a model, or a scatter of one, sways in the scene wind (wind::motionFromJson). The scene's `wind` must be on.
+json motionDef() {
+    return described(
+        object({{"preset", described(oneOfNames(std::vector<std::string>{"tree"}),
+                                     "Start from a whole tree's sway: a slow lean of about 4% of its height at unit "
+                                     "wind, soft limit 12%. The keys beside it override it. Saved as the numbers.")},
+                {"windSensitivity", atLeast(number("How much of the wind it catches; 0 (the default) stands still."), 0)},
+                {"tipAmplitude", atLeast(number("Tip travel at unit wind, as a fraction of its height."), 0)},
+                {"gustResponse", atLeast(number("How much of a gust it takes on top of the steady flow."), 0)},
+                {"stiffness", number("Greater than 0. Bends less and rings faster.")},
+                {"mass", number("Greater than 0. Weight at the tip: rings slower. With stiffness it sets the sway's rate.")},
+                {"damping", atLeast(number("How fast it settles: low keeps ringing, 1 stops at once."), 0)},
+                {"bendLimit", atLeast(number("Most the tip may travel, as a fraction of its height."), 0)},
+                {"bendCurve", number("Where along its height it bends: 1 the whole stem, 3 mostly the tip.")},
+                {"amplitudeVariance", range(number("How much one copy's sway differs from the next (+- fraction)."), 0, 1)},
+                {"simulate", untyped("Scatters only: which plants near the camera are simulated rather than evaluated.")}},
+               "drop"),
+        "Sway in the scene wind: the whole model bends about its root, every mesh of it together; copies apart sway "
+        "out of step. On a gltf or group node, or in a procedural block (a scatter of a model). Live as "
+        "nodes/<name>/sway/<key> on a node.");
+}
+
 json kindsExcept(std::initializer_list<scene::NodeKind> typed) {
     std::vector<std::string> names;
     for (const scene::NodeKind k : scene::allNodeKinds()) {
@@ -451,6 +473,7 @@ json nodeDef() {
                          {"maxScreenError", number()},
                          {"ratios", arrayOf(number())}}},
                        {"description", "ADR-351; an unknown key is refused."}}},
+                 {"motion", ref("motion")},
                  {"animation", untyped("ADR-086: a skinned character's opening state.")},
                  {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
                  {"materialTextures",
@@ -458,7 +481,7 @@ json nodeDef() {
                           "{asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. "
                           "On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, "
                           "antiTiling, rock slope [low, high]). Written by material.set_textures.")}};
-    json group = {{"kind", constant("group")}};
+    json group = {{"kind", constant("group")}, {"motion", ref("motion")}};
     json procedural = {{"kind", constant("procedural")}};
     json typedKinds = json::array({
         json{{"properties", gltf}, {"description", "gltf: a glTF asset."}},
@@ -524,10 +547,11 @@ json proceduralDef() {
                   {"castsShadow", boolean()},
                   {"emissiveField", string()},
                   {"emissiveFieldAmount", number()},
-                  {"normalStep", atLeast(number("Metres."), 0)}};
+                  {"normalStep", atLeast(number("Metres."), 0)},
+                  {"motion", ref("motion")}};
     for (const char* key : {"flatFarRungs", "slabs", "slabFarPixels", "slabSidePixels", "slabEdgeOn",
                             "slabDebugFaces", "sourceTransform", "distributionTransform", "extraLane", "variation",
-                            "deformers", "ops", "effectors", "motion", "lod", "partMaterials", "materialVariation",
+                            "deformers", "ops", "effectors", "lod", "partMaterials", "materialVariation",
                             "hierarchy", "grammar"}) {
         props[key] = untyped();
     }
@@ -539,7 +563,7 @@ json proceduralDef() {
 } // namespace
 
 json sceneNodeDefs() {
-    return {{"node", nodeDef()}, {"procedural", proceduralDef()}, {"material", materialDef()}};
+    return {{"node", nodeDef()}, {"procedural", proceduralDef()}, {"material", materialDef()}, {"motion", motionDef()}};
 }
 
 DocumentTyping sceneTyping() {

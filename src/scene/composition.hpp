@@ -431,6 +431,14 @@ struct CompositionNode {
     params::Parameter<float>* windFoliageParam = nullptr;
     params::Parameter<float>* windFlutterParam = nullptr;
     params::Parameter<float>* windLagParam = nullptr;
+    // A model that sways as one tree: the scatter layer's species controls (`wind::VegetationMotion`, the scene
+    // file's `motion` block) on a gltf or group node, every mesh inside bent about ONE frame measured from the
+    // node's combined bounds at bake, so a GLB's bark and leaves cannot separate. Registered as
+    // `nodes/<name>/sway/<leaf>` (the leaves of `scatterSwayControls()`). `motionAuthored` keeps "wrote nothing"
+    // apart from "wrote the defaults".
+    wind::VegetationMotion motion;
+    bool motionAuthored = false;
+    std::array<params::Parameter<float>*, 9> swayParams{};
     ParticleSystem particles;      // settings for kind Particles (name is taken from the node)
     ProceduralGeometry procedural; // settings for kind Procedural (ADR-023; name is taken from the node)
     // ADR-044: whether the scene file wrote a `material` block for this node. A mesh source takes
@@ -1812,6 +1820,11 @@ private:
     };
     std::vector<WindBodySpan> windBodies_;
     void refreshWindBodyAmounts();
+    // The swaying models (`CompositionNode::motion`): stamped at bake like a wind body, amounts refreshed per frame.
+    std::vector<WindBodySpan> swayBodies_;
+    void applySwayBodies();
+    void refreshSwayAmounts();
+
 public:
     bool setNodeWindBody(const std::string& name, bool present);
 

@@ -149,6 +149,11 @@ struct VegetationMotion {
     [[nodiscard]] bool active() const { return windSensitivity > 0.0f && tipAmplitude > 0.0f; }
 };
 
+// A whole tree as one body: a slow lean (resonance ~0.4 Hz, so a gust front passes above it and only
+// partly drives it), about four per cent of its height at unit wind and a soft ceiling at twelve. What a
+// `"motion": {"preset": "tree"}` block starts from, on a model node or a scatter of a model.
+[[nodiscard]] VegetationMotion treeMotion();
+
 // The four numbers a vertex shader actually needs, plus the shape controls it passes through. Every
 // transfer function is evaluated here, once per draw, so the shader is arithmetic and nothing else.
 struct MotionResponse {
