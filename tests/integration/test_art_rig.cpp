@@ -371,3 +371,159 @@ result = {"info": info, "out": out}
     CHECK(moving >= 2); // both legs swing
 }
 
+// ---- clip authoring ------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Model-space rotation of `joint` in `pose` relative to the rest pose, as an angle (degrees) and an axis.
+struct Turn {
+    float degrees = 0.0f;
+    glm::vec3 axis{0.0f};
+    glm::vec3 moved{0.0f}; // the joint's model-space translation minus its rest one
+};
+Turn turnOf(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const std::string& joint) {
+    const int j = skeleton.find(joint);
+    REQUIRE(j >= 0);
+    scene::Pose rest = scene::restPose(skeleton);
+    scene::Pose posed = rest;
+    scene::sampleClip(clip, time, posed);
+    std::vector<glm::mat4> m0, m1;
+    scene::poseToModel(skeleton, rest, m0);
+    scene::poseToModel(skeleton, posed, m1);
+    const glm::quat q0 = glm::quat_cast(glm::mat3(m0[std::size_t(j)]));
+    const glm::quat q1 = glm::quat_cast(glm::mat3(m1[std::size_t(j)]));
+    glm::quat d = glm::normalize(q1 * glm::inverse(q0));
+    if (d.w < 0.0f) {
+        d = -d;
+    }
+    Turn t;
+    t.degrees = glm::degrees(2.0f * std::acos(std::min(1.0f, d.w)));
+    const float s = std::sqrt(std::max(0.0f, 1.0f - d.w * d.w));
+    t.axis = s > 1e-4f ? glm::vec3(d.x, d.y, d.z) / s : glm::vec3(0.0f);
+    t.moved = glm::vec3(m1[std::size_t(j)][3]) - glm::vec3(m0[std::size_t(j)][3]);
+    return t;
+}
+
+const scene::AnimationClip& clipNamed(const scene::SkinnedRig& rig, const std::string& name) {
+    const int i = rig.findClip(name);
+    INFO(name);
+    REQUIRE(i >= 0);
+    return rig.clips[std::size_t(i)];
+}
+
+std::pair<std::uint32_t, std::uint32_t> pngSize(const fs::path& file) {
+    const std::string b = slurp(file);
+    REQUIRE(b.size() > 24);
+    REQUIRE(b.compare(1, 3, "PNG") == 0);
+    const auto be = [&](std::size_t at) {
+        return (std::uint32_t(std::uint8_t(b[at])) << 24) | (std::uint32_t(std::uint8_t(b[at + 1])) << 16) |
+               (std::uint32_t(std::uint8_t(b[at + 2])) << 8) | std::uint32_t(std::uint8_t(b[at + 3]));
+    };
+    return {be(16), be(20)};
+}
+
+} // namespace
+
+TEST_CASE("The Blender prelude carries the clip helpers: new clip, key a turn or a move, finish, presets, a preview strip",
+          "[ai][art][rig]") {
+    const std::string prelude = ai::artPrelude("/p/art");
+    for (const char* fn : {"def avgen_new_clip(", "def avgen_key_rotation(", "def avgen_key_location(",
+                           "def avgen_finish_clip(", "def avgen_clip_idle(", "def avgen_clip_look_around(",
+                           "def avgen_preview_clip("}) {
+        INFO(fn);
+        CHECK(has(prelude, fn));
+    }
+    // A finished clip stays on the armature (a muted NLA track), so the export finds it with the others.
+    CHECK(has(prelude, "nla_tracks.new()"));
+    // The preview renders on the CPU at a small size into art/preview/.
+    CHECK(has(prelude, "min(int(size), 256)"));
+    CHECK(has(prelude, "AVGEN_PREVIEW"));
+    CHECK(prelude.ends_with("# ---- the art agent's script ----\n"));
+    const std::string rig = slurp(pluginSkill("rigged-models"));
+    for (const char* fn : {"avgen_new_clip", "avgen_key_rotation", "avgen_key_location", "avgen_finish_clip",
+                           "avgen_clip_idle", "avgen_clip_look_around", "avgen_preview_clip", "art/preview/"}) {
+        INFO(fn);
+        CHECK(has(rig, fn));
+    }
+    for (const char* clip : {"Idle", "LookAround", "SitDown", "SitIdle", "Wave", "Walk"}) {
+        INFO(clip);
+        CHECK(has(rig, clip));
+    }
+}
+
+// New clips on the supplied armature: a breathing idle, a look around, a sit-down and a wave, previewed as a strip,
+// exported beside the supplied Walk, then loaded and played by the engine.
+TEST_CASE("Real headless Blender: clips authored on a supplied rig import with their names and play in the engine",
+          "[.blender][ai][art][rig]") {
+    RealBlender b("clips");
+    if (!b.ok) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    REQUIRE(b.lane.status().available);
+    b.supply("glb");
+    const api::CallResult made = b.run(R"PY(
+info = avgen_import_model("references/assets/creature.glb")
+idle = avgen_clip_idle("Idle", bone="Spine", root="Hips", seconds=3.0)
+look = avgen_clip_look_around("LookAround", bone="Head", seconds=4.0, degrees=40)
+sit = avgen_new_clip("SitDown", seconds=1.0)
+end = int(sit.frame_end)
+for bone in ("LeftUpLeg", "RightUpLeg"):
+    avgen_key_rotation(bone, 1, (0, 0, 0))
+    avgen_key_rotation(bone, end, (80, 0, 0))
+avgen_key_location("Hips", 1, (0, 0, 0))
+avgen_key_location("Hips", end, (0, 0, -0.45))
+sat = avgen_finish_clip(sit, loop=False)
+wave = avgen_new_clip("Wave", seconds=2.0)
+for f, z in ((1, 0), (13, 60), (25, 40), (37, 60), (49, 0)):
+    avgen_key_rotation("LeftArm", f, (0, -z, 0))
+waved = avgen_finish_clip(wave)
+strip = avgen_preview_clip("LookAround", frames=4, size=128)
+out = avgen_export_rigged("creature", "social")
+result = {"idle": idle, "look": look, "sat": sat, "waved": waved, "strip": strip, "out": out}
+)PY",
+                                       "creature_social");
+    INFO(made.toWire().dump());
+    REQUIRE(made.success);
+    const json out = made.result.at("output");
+    CHECK(out.at("idle").at("seconds") == Approx(3.0));
+    CHECK(out.at("strip") == "art/preview/creature_LookAround.png");
+    CHECK(out.at("out").at("clips") == json::array({"Idle", "LookAround", "SitDown", "Walk", "Wave"}));
+    CHECK(out.at("out").at("added") == json::array({"Idle", "LookAround", "SitDown", "Wave"}));
+    // The strip: four frames side by side, 128 pixels each.
+    const fs::path strip = b.project / "art" / "preview" / "creature_LookAround.png";
+    REQUIRE(fs::is_regular_file(strip));
+    CHECK(pngSize(strip) == std::pair<std::uint32_t, std::uint32_t>{512, 128});
+    CHECK_FALSE(fs::exists(b.project / "art" / "preview" / ".avgen_strip"));
+
+    Loaded l = load(b.project / "art" / "out" / "creature_social.glb");
+    CHECK(l.summary.warnings.empty());
+    REQUIRE(l.scene.rigs.size() == 1);
+    const scene::SkinnedRig& rig = l.scene.rigs.front();
+    CHECK(clipNames(rig) == std::vector<std::string>{"Idle", "LookAround", "SitDown", "Walk", "Wave"});
+    for (const char* name : {"Idle", "LookAround", "SitDown", "Walk", "Wave"}) {
+        INFO(name);
+        CHECK(clipNamed(rig, name).valid());
+        CHECK(rig.player.findState(name) != nullptr); // a scene names the clip and gets it
+    }
+    CHECK(clipNamed(rig, "Idle").length() == Approx(3.0f).margin(0.05));
+    CHECK(clipNamed(rig, "LookAround").length() == Approx(4.0f).margin(0.05));
+    // Played: a fifth of the way into LookAround the head has turned 40 degrees about the up axis (glTF's Y)...
+    const scene::AnimationClip& look = clipNamed(rig, "LookAround");
+    const Turn head = turnOf(rig.skeleton, look, look.start + 0.2f * look.length(), "Head");
+    CHECK(head.degrees == Approx(40.0f).margin(2.0f));
+    CHECK(std::abs(head.axis.y) > 0.98f);
+    // ...and back at rest at the loop's end.
+    CHECK(turnOf(rig.skeleton, look, look.start + look.length(), "Head").degrees < 1.0f);
+    // At the end of SitDown the hips have dropped 0.45 m and the legs have swung forward.
+    const scene::AnimationClip& sit = clipNamed(rig, "SitDown");
+    const Turn hips = turnOf(rig.skeleton, sit, sit.start + sit.length(), "Hips");
+    CHECK(hips.moved.y == Approx(-0.45f).margin(0.02f));
+    CHECK(turnOf(rig.skeleton, sit, sit.start + sit.length(), "LeftUpLeg").degrees == Approx(80.0f).margin(2.0f));
+    // The supplied Walk still swings the legs as it did.
+    const scene::AnimationClip& walk = clipNamed(rig, "Walk");
+    CHECK(turnOf(rig.skeleton, walk, walk.start, "LeftUpLeg").degrees == Approx(25.0f).margin(2.0f));
+    // The wave raises the left arm.
+    const scene::AnimationClip& wave = clipNamed(rig, "Wave");
+    CHECK(turnOf(rig.skeleton, wave, wave.start + 0.25f * wave.length(), "LeftArm").degrees == Approx(60.0f).margin(3.0f));
+}
+

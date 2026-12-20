@@ -7,8 +7,7 @@ Status: accepted
 The Enchanted Forest project (129-enchanted-forest, readiness §4, §5, §9) supplies rigged GLBs: aliens with 26 to 73
 clips each, but animals and Sasquatches with ONE clip each, and a unicorn as an FBX. The brief needs Sasquatches sitting
 at a campfire and looking at arrivals, wildlife that idles, walks and looks, and magical variants (a horse with a horn).
-The owner decided on 20 December that the art agent authors the missing clips in Blender; this decision is the
-first step, editing a supplied rig without losing what it has.
+The owner decided on 20 December that the art agent authors the missing clips in Blender.
 
 What stood in the way:
 
@@ -55,6 +54,23 @@ art-apps chooser splits the old row into "already fits: asset.import" and "needs
 skill, `rigged-models`, preloaded for the art agent when Blender can run, documents the helpers, the edit recipe, FBX,
 and what breaks a rig. art-handoff points at it.
 
+### Clip authoring
+
+New clips are keyed on the supplied armature in Blender and exported beside the supplied ones:
+
+- `avgen_new_clip(name, seconds, fps)` starts an action with every bone keyed at rest on frame 1;
+  `avgen_key_rotation(bone, frame, (x, y, z))` keys a turn about the SCENE's axes (converted through the armature's
+  world rotation and the bone's rest orientation, so "a head turn is about Z" holds whatever the rig's bone rolls or an
+  FBX's 90-degree armature); `avgen_key_location` keys a move in metres the same way; `avgen_finish_clip` closes a loop
+  (the last frame repeats the first), stashes the action as a muted NLA track and resets the pose.
+- Two presets, `avgen_clip_idle` (breathing) and `avgen_clip_look_around`; the skill has recipes for sit down and sit
+  idle, a wave and a walk cycle, and plain shared clip names (`Idle`, `LookAround`, `SitDown`, `SitIdle`, `Wave`, `Walk`)
+  so a scene can name the same clip on every creature.
+- `avgen_preview_clip(clip, frames, size)` renders up to 8 frames at up to 256 pixels on the CPU (Cycles, 8 samples, a
+  temporary orthographic camera and sun framed on the skinned meshes) and writes one strip,
+  `art/preview/<armature>_<clip>.png`. Temporary frames, camera, light and world are removed afterwards. (art/preview
+  PNGs show as cards in the rail through separate work.)
+
 ### Verification
 
 - Always run (`[ai][art][rig]`, `[rig][skills]`): the prelude carries every helper with its load-bearing settings and
@@ -66,8 +82,13 @@ and what breaks a rig. art-handoff points at it.
     one, the body's vertex count unchanged, the original's sha256 unchanged, no `art/out/creature.glb`, the `.blend`
     kept; an export under the source's own name is refused;
   - a supplied FBX becomes a GLB with its eight joints and its `Walk` (the take's own name);
+  - four authored clips plus the supplied one load in the engine with their names and states; played through
+    `sampleClip`, the head has turned 40 degrees about Y a fifth into LookAround and is back at rest at the end, the hips
+    have dropped 0.45 m at the end of SitDown, the legs still swing 25 degrees in Walk; the preview strip is 512 x 128;
 
 ## Consequences
 
-- The art agent can turn a supplied creature into the variant a brief needs, without losing what the file already had, and the person's file is never changed.
+- The art agent can turn a supplied creature into the variant a brief needs and give a one-clip creature the clips a
+  scene needs, without losing what the file already had, and the person's file is never changed.
 - The prelude grows by about 600 lines of Python per run; it is parsed in milliseconds and defines functions only.
+- Authored clips are keyframed by hand or from a few presets, so they are simple.

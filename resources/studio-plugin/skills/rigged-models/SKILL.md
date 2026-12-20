@@ -1,6 +1,6 @@
 ---
 name: rigged-models
-description: How the art agent changes a supplied rigged or animated model in Blender without losing its skeleton, skin weights or clips - a copy with a horn, antlers or a new material, FBX to GLB - with the helpers Studio's Blender prelude defines. Read before touching any model that has an armature.
+description: How the art agent changes a supplied rigged or animated model in Blender without losing its skeleton, skin weights or clips - a copy with a horn, antlers or a new material, FBX to GLB, new clips keyed on its armature (idle, look around, sit, wave, walk) - with the helpers Studio's Blender prelude defines. Read before touching any model that has an armature.
 ---
 
 # Rigged models in Blender
@@ -55,6 +55,42 @@ The engine reads GLB only. A supplied `.fbx` (a unicorn, a character) goes throu
 take `<armature>|<take>`; the import keeps the take's own name. Check `info["clips"]` and the export's `clips` agree,
 then look at the bounds `asset.import` reports: an FBX in centimetres comes in 100 times too large or too small, and the
 fix is the scale of the armature object in Blender before the export, never a scale on the scene node.
+
+## New clips on an existing armature
+
+A supplied character with one clip (a walk) often needs more: an idle, a look around, a sit, a gesture. Author them in
+Blender on the model's own armature; each becomes one more animation in the exported GLB, beside the supplied ones,
+under the name you give it. Name clips plainly and the same way across models: `Idle`, `LookAround`, `SitDown`,
+`SitIdle`, `StandUp`, `Wave`, `Walk`, `Run`, `TurnLeft`. A scene plays a clip by that name.
+
+| Helper | What it does |
+|---|---|
+| `avgen_new_clip(name, seconds, fps=None)` | Starts a clip on the armature: every bone keyed at rest on frame 1, the frame range set. Returns the action. |
+| `avgen_key_rotation(bone, frame, (x, y, z))` | Keys `bone` turned by those degrees about the SCENE's axes (Z up). A model imported from glTF faces -Y: a nod is about X, a head turn about Z, a tilt about Y. Relative to the bone's rest pose and its parent. |
+| `avgen_key_location(bone, frame, (x, y, z))` | Keys `bone` moved by those metres along the scene's axes from its rest place: a body bob, the hips lowering to sit. |
+| `avgen_finish_clip(action, loop=True)` | Closes the clip (a loop's last frame repeats its first), keeps it on the armature with the others, and puts the pose back at rest. Returns `{clip, frames, seconds}`. |
+| `avgen_clip_idle(name, bone, seconds, degrees, bob, root)` | A ready breathing idle: the chest bone rises and settles, the root bobs a centimetre. |
+| `avgen_clip_look_around(name, bone, seconds, degrees)` | A ready look around: the head turns left, holds, turns right, holds, comes back. |
+| `avgen_preview_clip(clip, frames=4, size=256)` | Renders that many frames of the clip side by side into one PNG strip, `art/preview/<armature>_<clip>.png`, on the CPU. Look at it before you export. |
+
+Recipes (bone names are the rig's own: read `avgen_bone_names()` first; key the same bones at the start and the end):
+
+- **Idle**: `avgen_clip_idle("Idle", bone="<chest>", root="<hips>")`. Add a slow tail or ear sway with a few small
+  rotation keys if the creature has them.
+- **Look around / look at an arrival**: `avgen_clip_look_around("LookAround", bone="<head>")`; for a one-way look
+  (`LookLeft`), key the head (and a little of the neck) to 40-60 degrees about Z, hold, `loop=False`.
+- **Sit down, then sit idle** (two clips): `SitDown` lowers the hips (`avgen_key_location`, about half the hip height)
+  while the thighs turn forward (about 80 degrees about X) and the shins back, over about a second, `loop=False`;
+  `SitIdle` starts from that last pose (key it on frame 1 and the last frame) with a small breathing turn of the chest
+  in between, looping. A `StandUp` is `SitDown` reversed.
+- **Wave or a gesture**: the upper arm up about the axis along the body's front (Y for an arm along X), then the forearm
+  swinging 20-30 degrees back and forth two or three times, back to rest, about two seconds.
+- **Walk cycle** (when the model has none): one loop of about a second; the thighs swing opposite to each other, about
+  25 degrees each way, the shins bend on the back swing, the hips bob twice per cycle (down at each contact), the arms
+  swing against the legs. Four-legged: the diagonal pairs move together. 
+
+Keep a run short: author two or three clips per `blender.run`, then `avgen_export_rigged` (it exports every clip each
+time, so a later run that opens the kept `.blend` adds to the set).
 
 ## What breaks a rig (and the helpers already avoid)
 
