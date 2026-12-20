@@ -30,6 +30,9 @@ std::string artAppTitle(std::string_view app) {
     if (app == "painter") {
         return "Substance 3D Painter";
     }
+    if (app == "sampler") {
+        return "Substance 3D Sampler";
+    }
     return std::string(app);
 }
 

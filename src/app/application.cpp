@@ -1696,6 +1696,8 @@ void Application::applyClaudeSettings() {
         // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
+        // ADR-3131: Substance 3D Sampler, a normal launch with its network denied, Studio's fixed job only.
+        art.sampler.app = ai::locateSampler({});
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);

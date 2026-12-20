@@ -156,6 +156,12 @@ AgentRole artRole(const ArtApps& apps) {
                   "for texturing one model; you only choose the material and the model, Studio runs every step. The "
                   "painter-authoring skill has the details.\n";
     }
+    if (apps.available("sampler")) {
+        prompt += "- sampler_image_to_material turns one photo of a real surface (in references/, references/web/ or "
+                  "art/) into a tileable material in art/materials/<name>/ with Substance 3D Sampler, on this Mac with no "
+                  "network. Use it when the source is a photo or scan; method ai by default, b2m for flat, evenly lit "
+                  "photos. The sampler-authoring skill has the details.\n";
+    }
     if (apps.available("designer")) {
         prompt += "- Your designer tools render Substance materials (stone, metal, wood, fabric, ground, wear and dirt) "
                   "into texture maps, on the CPU in AV Gen's sandbox, with no window: designer_list_materials to find "

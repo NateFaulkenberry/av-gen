@@ -351,6 +351,11 @@ if(UNIX)
         target_link_libraries(avgen_fake_painter PRIVATE nlohmann_json::nlohmann_json)
         add_dependencies(avgen_tests avgen_fake_painter)
         target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_PAINTER="$<TARGET_FILE:avgen_fake_painter>")
+        # ADR-3131: the stand-in for Substance 3D Sampler's --run-script-silent job (it reads the job; never runs Python).
+        add_executable(avgen_fake_sampler "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_sampler.cpp")
+        target_link_libraries(avgen_fake_sampler PRIVATE nlohmann_json::nlohmann_json)
+        add_dependencies(avgen_tests avgen_fake_sampler)
+        target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_SAMPLER="$<TARGET_FILE:avgen_fake_sampler>")
         # Saves a preference through cfprefsd, for the art sandbox's negative test. Links nothing of AV Gen's.
         add_executable(avgen_pref_writer "${CMAKE_CURRENT_SOURCE_DIR}/tools/pref_writer.cpp")
         target_link_libraries(avgen_pref_writer PRIVATE "-framework CoreFoundation")

@@ -32,6 +32,7 @@
 #include "ai/houdini_lane.hpp"
 #include "ai/designer_lane.hpp"
 #include "ai/painter_lane.hpp"
+#include "ai/sampler_lane.hpp"
 #include "ai/mcp_stdio_client.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
@@ -149,6 +150,8 @@ struct ArtLaneConfig {
     // Substance 3D Painter (ai/painter_lane, ADR-3130): `painter.*`, unsandboxed, fixed actions only. Its temporary
     // folder is this config's.
     PainterConfig painter;
+    // Substance 3D Sampler (ai/sampler_lane, ADR-3131): `sampler.*`, a normal launch with the network denied.
+    SamplerConfig sampler;
     bool operator==(const ArtLaneConfig&) const = default;
 };
 
@@ -227,6 +230,7 @@ private:
                                 const std::function<bool()>& cancelled, const std::string& owner);
     DesignerLane designer_; // its own locks: a Designer call never takes mutex_
     PainterLane painter_;   // its own locks too
+    SamplerLane sampler_;   // and this
 };
 
 } // namespace avgen::ai

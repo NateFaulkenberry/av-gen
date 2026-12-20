@@ -1,6 +1,6 @@
 ---
 name: art-apps
-description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer, Substance 3D Painter) and chains them, how maps reach a model already in the scene, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
+description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer, Painter and Sampler) and chains them, how maps reach a model already in the scene, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
 ---
 
 # Choosing and chaining the art applications
@@ -22,6 +22,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
 | A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
 | Texturing one specific model: worn, rusty, painted, dirty; wear and dirt that follow its edges and cavities | Substance 3D Painter (`painter.texture` with a smart material, chain 8) | Designer's wear route (chain 7), then Blender (bake AO, mix by hand) |
+| A material from a photo or scan of a real surface (a brick wall, bark, a stone floor) | Substance 3D Sampler (`sampler.image_to_material`) | Designer: a similar library material |
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
 | The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
 
@@ -55,7 +56,7 @@ or `art/materials`; those hold only what the engine or the next step reads.
 | Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
 | Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render` and `designer.blend_maps`), never a copy of the library `.sbsar` |
 | Substance 3D Painter | `<asset>.spp`, saved by Studio on every `painter.texture` |
-| Substance 3D Sampler | `<asset>.ssa`, with its input photos in `<asset>/inputs/` |
+| Substance 3D Sampler | `<material>.recipe.json` (the photo, method and size; Studio writes it on every `sampler.image_to_material`); the photo stays where it is |
 
 Name the asset (`asset` on `blender.run` and `houdini.run`) so its source and its GLB share a name. A `.sbsar` goes into
 `art/materials` only when it was cooked from a graph in `art/src` or the person placed it there. Images fetched from the
