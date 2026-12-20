@@ -113,7 +113,10 @@ fn fxSkySeen(dir: vec3<f32>, mip: f32) -> vec3<f32> {
     if (frame.skySunRadiance.w >= 0.5) {
         let haze = exp(-saturate(d.y) / max(frame.skyZenithColor.w, 1e-3));
         let gradient = mix(frame.skyZenithColor.rgb, frame.skyHorizonColor.rgb, haze);
-        c = mix(frame.skyGroundColor.rgb, gradient, smoothstep(-0.03, 0.03, d.y));
+        let groundLuma = max(dot(frame.skyGroundColor.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-6);
+        let horizonLuma = dot(frame.skyHorizonColor.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let ground = frame.skyGroundColor.rgb * min(1.0, horizonLuma / groundLuma);
+        c = mix(ground, gradient, smoothstep(-0.30, 0.0, d.y)); // ADR-3144, as scene/sky.cpp
     } else {
         c = textureSampleLevel(prefilteredMap, iblSampler, d, mip).rgb * frame.params.w;
     }

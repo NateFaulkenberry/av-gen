@@ -20,6 +20,7 @@ namespace {
 // puts far more energy in the disc than in the halo, and coupling them any harder floods the
 // whole environment when the sun is turned up. Mirrored by SKY_AUREOLE in environment.wgsl.
 constexpr float kSunAureole = 0.02f;
+constexpr float kGroundFade = 0.30f; // sin(elevation) below the horizon over which the sky eases to its ground colour, shaders/*.wgsl
 
 float saturate1(float x) {
     return std::clamp(x, 0.0f, 1.0f);
@@ -208,7 +209,13 @@ glm::vec3 skyRadiance(const SkyRuntime& sky, const glm::vec3& dir, float minRadi
     const float haze = std::exp(-h / std::max(sky.hazeWidth, 1e-3f));
     const glm::vec3 gradient = sky.zenithColor * (1.0f - haze) + sky.horizonColor * haze;
     const float band = smoothstep1(-0.03f, 0.03f, d.y);
-    const glm::vec3 base = sky.groundColor * (1.0f - band) + gradient * band;
+    // The ground is reached over kGroundFade below the horizon, not in the sun band's few degrees, and never outshines
+    // the horizon it fades from (ADR-3144). The same three lines are in the four shaders that draw this sky.
+    const auto luma = [](const glm::vec3& c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; };
+    const glm::vec3 ground =
+        sky.groundColor * std::min(1.0f, luma(sky.horizonColor) / std::max(luma(sky.groundColor), 1e-6f));
+    const float groundBlend = smoothstep1(-kGroundFade, 0.0f, d.y);
+    const glm::vec3 base = ground * (1.0f - groundBlend) + gradient * groundBlend;
 
     const float cosTheta = std::clamp(glm::dot(d, sky.sunDirection), -1.0f, 1.0f);
     const float theta = std::acos(cosTheta);
