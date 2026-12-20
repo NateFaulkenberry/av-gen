@@ -74,10 +74,22 @@ if(APPLE)
     # ADR-3088: attached archives are unpacked with the system's libarchive (/usr/lib/libarchive.2.dylib, its .tbd in
     # the SDK; no header ships, so assets/archive_extract.cpp declares the calls it makes). Nothing is downloaded.
     target_link_libraries(avgen_core PRIVATE archive)
+    # ADR-3102: reference.fetch_image goes through the system's libcurl (/usr/lib/libcurl.4.dylib, its header and .tbd
+    # in the SDK). Nothing is downloaded or bundled.
+    target_link_libraries(avgen_core PRIVATE curl)
+    target_compile_definitions(avgen_core PRIVATE AVGEN_HAVE_CURL=1)
 else()
     find_library(AVGEN_LIBARCHIVE archive)
     if(AVGEN_LIBARCHIVE)
         target_link_libraries(avgen_core PRIVATE "${AVGEN_LIBARCHIVE}")
+    endif()
+    # Elsewhere a system libcurl when there is one; without it reference.fetch_image answers that this build cannot fetch.
+    find_package(CURL QUIET)
+    if(CURL_FOUND)
+        target_link_libraries(avgen_core PRIVATE CURL::libcurl)
+        target_compile_definitions(avgen_core PRIVATE AVGEN_HAVE_CURL=1)
+    else()
+        target_compile_definitions(avgen_core PRIVATE AVGEN_HAVE_CURL=0)
     endif()
 endif()
 target_compile_definitions(avgen_core PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS GLM_ENABLE_EXPERIMENTAL)

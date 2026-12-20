@@ -29,6 +29,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [project](#project) (18)
+- [reference](#reference) (1)
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
@@ -1427,6 +1428,22 @@ Start project.validate as a CPU job and return {job} at once: the host thread is
 | `path` | string |  |  | A project .json; omit for the open project as it is now |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"validate","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"project.validate_start","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+## reference
+
+### `reference.fetch_image`: Fetch a reference image from the web
+
+MCP name `reference_fetch_image`. Class `job`. Permissions: `write`, `network`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Download one image from the web into the open project's references/web/ folder, for reference: a photo of a material, a surface or a look to work from (and, later, to sample from). Find the image with web search and web fetch first, then pass its own https URL (the image file's, not the page's). Saved as references/web/<name>.<png|jpg|hdr> with <name>.source.json beside it, which keeps the URL it came from, the URL after redirects, when, the content type, the size, the sha256, the pixel size and `purpose`; say where the image came from when you use it. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, bytes, width, height, container, sha256, url, finalUrl}. Only https, only public addresses, at most 5 redirects, at most 25 MB; PNG, JPEG or Radiance HDR (read from the bytes, never the name), at most 16384 pixels a side; an SVG, a web page or any other file is refused and nothing is saved. A name already taken gets -2, -3: nothing is overwritten. Needs a saved project (a folder to save into).
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string |  |  | The file name without extension (one plain name: letters, digits, spaces, - _ ( ) .); default: from the URL |
+| `purpose` | string |  |  | What it is for, kept in the source note: "brick wall reference for the courtyard material" |
+| `url` | string | yes |  | The image's https URL |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
 ## render
 

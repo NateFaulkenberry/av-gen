@@ -72,6 +72,7 @@ struct SessionPermissions {
     bool gpu = true;          // may start GPU work (render jobs: stage S6)
     bool subprocess = false;  // may start a child process (performance.profile_scene and its family)
     bool liveControl = false; // OSC/MIDI listeners; set only by the editor's own rule (app/cli_batch.hpp)
+    bool network = false;     // ADR-3102: may fetch from the web (reference.fetch_image); Studio's assistant, --allow-network
 
     // True when every permission here is also granted by `wider`: a subset of its roots (each root inside
     // one of `wider`'s), no flag `wider` lacks, and no greater project access.

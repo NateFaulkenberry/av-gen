@@ -10,9 +10,11 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace avgen::assets {
@@ -193,6 +195,81 @@ Result<ImageFacts> probeImage(const std::filesystem::path& path) {
         facts.container = facts.hdr ? "hdr" : "tga";
     }
     return facts;
+}
+
+std::string sniffImageContainer(std::span<const std::uint8_t> bytes) {
+    const auto starts = [&](std::initializer_list<int> magic, std::size_t at = 0) {
+        if (bytes.size() < at + magic.size()) {
+            return false;
+        }
+        std::size_t i = at;
+        for (const int m : magic) {
+            if (bytes[i++] != static_cast<std::uint8_t>(m)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto text = [&](std::string_view word, std::size_t at = 0) {
+        if (bytes.size() < at + word.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < word.size(); ++i) {
+            if (std::tolower(bytes[at + i]) != std::tolower(static_cast<unsigned char>(word[i]))) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (starts({0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A})) return "png";
+    if (starts({0xFF, 0xD8, 0xFF})) return "jpeg";
+    if (text("#?RADIANCE") || text("#?RGBE")) return "hdr";
+    if (starts({'R', 'I', 'F', 'F'}) && starts({'W', 'E', 'B', 'P'}, 8)) return "webp";
+    if (starts({'I', 'I', 0x2A, 0x00}) || starts({'M', 'M', 0x00, 0x2A})) return "tiff";
+    if (text("GIF87a") || text("GIF89a")) return "gif";
+    if (starts({'B', 'M'})) return "bmp";
+    if (starts({0x76, 0x2F, 0x31, 0x01})) return "exr";
+    if (starts({'8', 'B', 'P', 'S'})) return "psd";
+    if (starts({'%', 'P', 'D', 'F'})) return "pdf";
+    if (starts({'P', 'K', 0x03, 0x04})) return "zip";
+    // Text: skip a byte-order mark and leading white space, then look for markup.
+    std::size_t at = starts({0xEF, 0xBB, 0xBF}) ? 3 : 0;
+    while (at < bytes.size() && at < 512 && std::isspace(bytes[at]) != 0) {
+        ++at;
+    }
+    if (text("<svg", at)) return "svg";
+    if (text("<?xml", at) || text("<!--", at)) {
+        // An XML prologue or a comment first: SVG if an <svg element follows soon after.
+        const std::string_view head(reinterpret_cast<const char*>(bytes.data()), std::min<std::size_t>(bytes.size(), 4096));
+        std::string lower(head);
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return lower.find("<svg") != std::string::npos ? "svg" : "xml";
+    }
+    if (text("<!doctype html", at) || text("<html", at)) return "html";
+    return {};
+}
+
+Result<ImageSize> imageSizeFromMemory(std::span<const std::uint8_t> bytes) {
+    ImageSize header;
+    header.container = sniffImageContainer(bytes);
+    if (header.container != "png" && header.container != "jpeg" && header.container != "hdr") {
+        return fail("not a PNG, JPEG or Radiance HDR image{}",
+                    header.container.empty() ? std::string() : " (it is " + header.container + ")");
+    }
+    const auto length = checkedLength(bytes);
+    if (!length) {
+        return std::unexpected(length.error());
+    }
+    int w = 0;
+    int h = 0;
+    int n = 0;
+    if (stbi_info_from_memory(bytes.data(), *length, &w, &h, &n) == 0 || w <= 0 || h <= 0) {
+        return fail("the {} header does not read: {}", header.container, failureReason());
+    }
+    header.width = static_cast<std::uint32_t>(w);
+    header.height = static_cast<std::uint32_t>(h);
+    header.hdr = header.container == "hdr";
+    return header;
 }
 
 Result<scene::TextureData> loadImageFromMemory(std::span<const std::uint8_t> bytes, bool srgb,

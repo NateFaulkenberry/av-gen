@@ -143,7 +143,7 @@ bool SessionPermissions::within(const SessionPermissions& wider) const {
         }
     }
     if ((openProjectFolder && !wider.openProjectFolder) || (gpu && !wider.gpu) ||
-        (subprocess && !wider.subprocess) || (liveControl && !wider.liveControl)) {
+        (subprocess && !wider.subprocess) || (liveControl && !wider.liveControl) || (network && !wider.network)) {
         return false;
     }
     return static_cast<int>(projectAccess) <= static_cast<int>(wider.projectAccess);
@@ -164,7 +164,8 @@ nlohmann::json SessionPermissions::toJson() const {
                           {"projectAccess", projectAccessName(projectAccess)},
                           {"gpu", gpu},
                           {"subprocess", subprocess},
-                          {"liveControl", liveControl}};
+                          {"liveControl", liveControl},
+                          {"network", network}};
 }
 
 // ---- the policy ------------------------------------------------------------------------------------

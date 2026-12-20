@@ -217,7 +217,7 @@ private:
 };
 
 // The flags `avgen serve` and `avgen call` share: `--root d` (a read and write root), `--read-root d`,
-// `--write-root d` (each repeatable) and `--allow-subprocess`. Every root is made absolute against the
+// `--write-root d` (each repeatable), `--allow-subprocess` and `--allow-network`. Every root is made absolute against the
 // working directory here, once, on the command line -- a session never resolves anything against it.
 struct HostFlags {
     SessionPermissions permissions;

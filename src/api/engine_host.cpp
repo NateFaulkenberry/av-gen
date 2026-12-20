@@ -986,6 +986,10 @@ Result<bool> parseHostFlag(int argc, char** argv, int& i, HostFlags& flags) {
         flags.permissions.subprocess = true;
         return true;
     }
+    if (a == "--allow-network") {
+        flags.permissions.network = true;
+        return true;
+    }
     const bool read = a == "--read-root";
     const bool write = a == "--write-root";
     const bool both = a == "--root";

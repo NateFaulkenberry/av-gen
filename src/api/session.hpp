@@ -60,6 +60,7 @@
 #include "api/path_policy.hpp"
 #include "api/show_state.hpp"
 #include "api/view_host.hpp"
+#include "assets/web_fetch.hpp"
 #include "core/error.hpp"
 #include "seq/timeline_groups.hpp"
 
@@ -313,6 +314,10 @@ struct SessionOptions {
     // Tools added to this session's registry beside the standard ones (a test's probe). They are part of
     // the immutable registry from `create` on, like every other tool.
     std::vector<ai::Tool> extraTools;
+    // ADR-3102: how reference.fetch_image may reach the web. Null (every host AV Gen ships) is the default policy:
+    // https, public addresses only. Only a test sets one, to reach its own local server; a hygiene test checks that
+    // nothing under src/ does.
+    std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy;
 };
 
 enum class SessionState : std::uint8_t { Ready, Closing, Closed };
@@ -386,6 +391,10 @@ public:
     // ADR-2440: CPU jobs (asset.inspect, asset.preview, project.validate background) report into `jobs()` from worker
     // threads this runner owns; they stop and are joined when the session closes.
     [[nodiscard]] CpuJobRunner& cpuJobs() { return cpuJobs_; }
+    // ADR-3102: the policy reference.fetch_image fetches under (SessionOptions::webFetchPolicy, or the default).
+    [[nodiscard]] assets::WebFetchPolicy webFetchPolicy() const {
+        return webFetchPolicy_ ? *webFetchPolicy_ : assets::WebFetchPolicy{};
+    }
     // Where this session's render snapshots go: a folder of its own under the system temp directory, made on
     // first use and removed when the session is destroyed. Never inside a project or a root.
     [[nodiscard]] Result<std::filesystem::path> scratchDir();
@@ -478,6 +487,7 @@ private:
     mutable std::mutex clientMutex_;
     ClientInfo client_;
     HostPolicy policy_;
+    std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy_;
     mutable std::mutex permissionsMutex_;
     mutable std::mutex readableMutex_;
     std::function<std::vector<std::filesystem::path>()> readableSource_;
@@ -508,6 +518,8 @@ void registerSessionTools(ai::ToolRegistry& registry);
 void registerRenderTools(ai::ToolRegistry& registry);
 // ADR-2440..2444: asset.inspect and asset.preview, the CPU-job asset tools (api/asset_tools.cpp).
 void registerAssetTools(ai::ToolRegistry& registry);
+// ADR-3102: reference.fetch_image (api/reference_tools.cpp).
+void registerReferenceTools(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E

@@ -31,6 +31,20 @@ struct ImageFacts {
 };
 Result<ImageFacts> probeImage(const std::filesystem::path& path);
 
+// ADR-3102: what a buffer of bytes from outside (a fetched file) is, read from its first bytes only: "png", "jpeg", "hdr"
+// (the containers the engine decodes from memory), or the name of a known other one ("webp", "tiff", "gif", "bmp",
+// "exr", "svg", "html", "pdf", "zip", "psd"), or empty for anything else. Never from a name or a server's word.
+[[nodiscard]] std::string sniffImageContainer(std::span<const std::uint8_t> bytes);
+// The pixel size an image's header declares, read by the engine's decoder without decoding the pixels (so a header
+// that declares an enormous image costs nothing to refuse). PNG, JPEG and Radiance HDR.
+struct ImageSize {
+    std::string container;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    bool hdr = false;
+};
+Result<ImageSize> imageSizeFromMemory(std::span<const std::uint8_t> bytes);
+
 // PNG, 8-bit RGBA. `rgba` must hold width * height * 4 bytes.
 Result<void> writePng(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
                       std::span<const std::uint8_t> rgba);

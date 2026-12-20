@@ -72,6 +72,7 @@ Both take the session's permissions:
 | `--read-root <dir>` | A folder it may only read (repeatable), e.g. where source models or audio live. |
 | `--write-root <dir>` | A folder it may write, and so read (repeatable). |
 | `--allow-subprocess` | Tools may start child processes (the `performance.*` profiling family). Off by default. |
+| `--allow-network` | Tools may fetch from the web (`reference.fetch_image`: https only, public addresses only, images only). Off by default. |
 | `--project <p.json>` | (`call` only) Open this project first; its folder becomes a read and write root. |
 | `--save` | (`call` only) Save the project after the calls if they all succeeded. |
 
