@@ -269,8 +269,11 @@ TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the h
     // Allowed: art/ and reading the project.
     CHECK(stepOf(out, "write", (project / "art" / "out" / "ok.glb").string()).at("ok") == true);
     CHECK(stepOf(out, "read", (project / "notes.txt").string()).at("ok") == true);
-    // ... and the run's produced files say what it wrote.
-    REQUIRE(r.result.at("produced").size() == 1);
+    // ... and the run's produced files say what it wrote, with the source Studio kept for the GLB's asset (ADR-3091).
+    REQUIRE(r.result.at("produced").size() == 2);
+    CHECK(r.result.at("produced")[0].at("path") == "art/out/ok.glb");
+    CHECK(r.result.at("produced")[1].at("path") == "art/src/blender/ok.blend");
+    CHECK(r.result.at("source") == "art/src/blender/ok.blend");
     const json f = r.result.at("produced")[0];
     CHECK(f.at("path") == "art/out/ok.glb");
     CHECK(f.at("bytes") == 5);
@@ -758,8 +761,9 @@ TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the 
     const json run = r.rig.resultOf("toolu_a2");
     INFO(run.dump());
     REQUIRE(run.value("success", false));
-    REQUIRE(run.at("result").at("produced").size() == 1);
+    REQUIRE(run.at("result").at("produced").size() == 2); // the GLB, and its source kept by Studio (ADR-3091)
     CHECK(run.at("result").at("produced")[0].at("path") == "art/out/obelisk.glb");
+    CHECK(run.at("result").at("produced")[1].at("path") == "art/src/blender/obelisk.blend");
     CHECK(fs::exists(glb));
     bool attributed = false;
     for (const ai::Activity& a : task->activities()) {
@@ -779,8 +783,9 @@ TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the 
     bool listed = false;
     for (const json& d : outcome.delegations) {
         if (d.at("id") == "toolu_A") {
-            REQUIRE(d.at("produced").size() == 1);
+            REQUIRE(d.at("produced").size() == 2); // the GLB and its kept source
             listed = d.at("produced")[0].at("path") == "art/out/obelisk.glb" &&
+                     d.at("produced")[1].at("path") == "art/src/blender/obelisk.blend" &&
                      d.at("produced")[0].at("sha256").get<std::string>().size() == 64;
         }
     }
@@ -792,7 +797,7 @@ TEST_CASE("End to end: the art agent runs headless Blender on the art lane; the 
         if (a.kind == ai::ActivityKind::DelegationFinished && a.delegation == "toolu_A") {
             CHECK(a.agent == "art");
             REQUIRE(a.data.contains("produced"));
-            REQUIRE(a.data.at("produced").size() == 1);
+            REQUIRE(a.data.at("produced").size() == 2);
             onActivity = a.data.at("produced")[0].at("path") == "art/out/obelisk.glb" &&
                          a.data.at("produced")[0].at("bytes").get<std::uint64_t>() > 0;
         }
@@ -913,7 +918,7 @@ TEST_CASE("End to end: a procedural request runs Houdini for the OBJ, Blender fo
                  json::array({delegation(
                      "toolu_A", "art",
                      json::array({agentCall("toolu_h1", "houdini.search_docs", json{{"query", "scatter"}}),
-                                  agentCall("toolu_h2", "houdini.run", json{{"code", "obj work/rocks/rocks.obj\n"}, {"saveAs", "rocks"}}),
+                                  agentCall("toolu_h2", "houdini.run", json{{"code", "obj work/rocks/rocks.obj\n"}, {"asset", "rocks"}}),
                                   agentCall("toolu_b1", "blender.run",
                                             json{{"code", "need work/rocks/rocks.obj\nglb out/rocks.glb 0.4 0.4 0.4\n"}}),
                                   agentCall("toolu_i1", "asset.import", json{{"file", (r.dir / "proj" / "art" / "out" / "rocks.glb").string()}})}))})),
@@ -984,6 +989,41 @@ TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is kille
     CHECK(r.rig.resultOf("toolu_h2").at("error").at("details").at("reason") == "show");
     REQUIRE(r.plane.stopCurrentTask(false));
     REQUIRE(r.waitFor([&] { return task->finished(); }));
+}
+
+// ADR-3091 (amended): a Blender run that makes an asset leaves its editable source as art/src/blender/<asset>.blend,
+// saved by Studio's epilogue after the script (textures packed, so the file reopens on its own), never by the agent.
+TEST_CASE("blender.run keeps the asset's source as art/src/blender/<asset>.blend", "[ai][art][adr3091]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("blendsrc");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    const fs::path src = project / "art" / "src" / "blender";
+    // Named.
+    const api::CallResult named =
+        lane.call("blender.run", json{{"code", "glb out/obelisk.glb 0.5 0.5 0.5\n"}, {"asset", "obelisk"}}, [] { return false; });
+    INFO(named.toWire().dump());
+    REQUIRE(named.success);
+    CHECK(fs::is_regular_file(src / "obelisk.blend"));
+    CHECK(named.result.at("source") == "art/src/blender/obelisk.blend");
+    // Not named: the GLB the run exported names it.
+    REQUIRE(lane.call("blender.run", json{{"code", "glb out/spire.glb 0.5 0.5 0.5\n"}}, [] { return false; }).success);
+    CHECK(fs::is_regular_file(src / "spire.blend"));
+    // A run that makes no asset (a look at a file) leaves no source; a failed run saves nothing.
+    REQUIRE(lane.call("blender.run", json{{"code", "sleep 1\n"}}, [] { return false; }).success);
+    CHECK_FALSE(lane.call("blender.run", json{{"code", "glb out/broken.glb 1 1 1\nfail no\n"}, {"asset", "broken"}},
+                          [] { return false; })
+                    .success);
+    CHECK_FALSE(fs::exists(src / "broken.blend"));
+    CHECK(std::distance(fs::directory_iterator(src), fs::directory_iterator{}) == 2);
+    // A name that is not a plain name is refused before Blender starts.
+    CHECK_FALSE(lane.call("blender.run", json{{"code", "sleep 1\n"}, {"asset", "../x"}}, [] { return false; }).success);
+    lane.stop();
 }
 
 TEST_CASE("Stop mid-run kills Blender with the rest of the iteration", "[integration][ai][claude][art][adr2419]") {
@@ -1246,7 +1286,7 @@ result = {"verts": len(obj.data.vertices)}
     r.rig.script({
         delegate("The art agent makes the rocks.",
                  json::array({delegation("toolu_A", "art",
-                                         json::array({agentCall("toolu_h", "houdini.run", json{{"code", houdiniCode}, {"saveAs", "rocks"}}),
+                                         json::array({agentCall("toolu_h", "houdini.run", json{{"code", houdiniCode}, {"asset", "rocks"}}),
                                                       agentCall("toolu_b", "blender.run", json{{"code", blenderCode}}),
                                                       agentCall("toolu_i", "asset.import", json{{"file", (r.dir / "proj" / "art" / "out" / "rocks.glb").string()}})}))})),
         fake::Turn{"Imported rocks."},
@@ -1265,6 +1305,19 @@ result = {"verts": len(obj.data.vertices)}
     REQUIRE(i.value("success", false));
     CHECK(fs::file_size(r.dir / "proj" / "art" / "out" / "rocks.glb") > 1000);
     CHECK(fs::exists(r.dir / "proj" / "assets" / "models" / "rocks.glb"));
+    // ADR-3091 (amended): each real application's editable source, in art/src/<app>/, apart from the GLB. Houdini's
+    // scene carries the running licence's extension; Blender's is named by the GLB it exported.
+    const fs::path src = r.dir / "proj" / "art" / "src";
+    CHECK(fs::exists(src / "houdini" / "rocks.py"));
+    const std::string licence = h.at("result").at("capabilities").value("licence", std::string{});
+    const std::string hipExt = licence.starts_with("apprentice") || licence.starts_with("edu") ? ".hipnc"
+                               : licence.starts_with("indie")                                   ? ".hiplc"
+                                                                                                : ".hip";
+    CHECK(h.at("result").at("source").value("scene", std::string{}) == "art/src/houdini/rocks" + hipExt);
+    CHECK(fs::file_size(src / "houdini" / ("rocks" + hipExt)) > 1000);
+    CHECK(b.at("result").value("source", std::string{}) == "art/src/blender/rocks.blend");
+    REQUIRE(fs::exists(src / "blender" / "rocks.blend"));
+    CHECK(fs::file_size(src / "blender" / "rocks.blend") > 1000);
     // Kept for the hand-back: what each step answered.
     if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
         std::ofstream(fs::path(keep) / "real-chain.json") << json{{"houdini", h}, {"blender", b}, {"import", i}}.dump(2);

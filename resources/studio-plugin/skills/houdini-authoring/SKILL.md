@@ -19,8 +19,11 @@ with `hipFile`. Studio runs it inside a sandbox:
 - A run is stopped after 5 minutes unless you ask for more with `timeoutSeconds` (at most 900). Keep runs short.
 - A run is cut off if a show starts. Do not retry it; say so.
 
-Pass `saveAs: "<asset>"` to keep the script as `art/src/houdini/<asset>.py`: the asset's editable source for the next
-revision.
+**The asset's source is always kept.** Pass `asset: "<asset>"` (or let the files the run wrote into `art/out` or
+`art/work/<asset>/` name it). After a run that finished, Studio keeps the script as `art/src/houdini/<asset>.py`, the
+source of truth, and the scene Houdini saved at the end beside it, as `<asset>.hipnc` (`.hiplc` on Indie, `.hip` on a
+full licence). The result's `source` names both. To revise the asset, edit the script, or open the scene with
+`hipFile`.
 
 ## What the script has
 
@@ -36,7 +39,8 @@ revision.
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
 
-The result also lists `produced` (the files the run wrote), `capabilities` and the end of the log.
+The result also lists `produced` (the files the run wrote), `source` (the script and scene kept in
+`art/src/houdini/`), `capabilities` and the end of the log.
 
 ## Look it up, never guess
 

@@ -5,7 +5,7 @@
 //     Apprentice licence (OBJ out of Houdini, the GLB made in Blender);
 //   - with the stand-in hython (tests/tools/fake_blender_mcp.cpp, built as fake-houdini/bin/hython): a run writes under
 //     art/ and lists what it produced; the environment keeps Houdini's preferences in the scratch folder and never opens
-//     the License Administrator; saveAs keeps the script; a .hip outside the project is refused; a run past its time is
+//     the License Administrator; the asset's source is kept; a .hip outside the project is refused; a run past its time is
 //     stopped; a cancel kills its group; an unlicensed Houdini turns the lane's Houdini half off with a reason;
 //   - NEGATIVE, against the real sandbox, with the stand-in: ~/.claude, the person's Houdini preferences, a localhost
 //     port other than the licence server's, the GPU, a process outside the run, and any program but Houdini's own and the
@@ -244,7 +244,7 @@ TEST_CASE("houdini.run: a fresh sandboxed hython per call writes under art/, and
 
     const api::CallResult r = run(lane, project,
                                   "obj work/rock/rock.obj\nenv HOUDINI_NOHKEY\nenv HOME\nenv HOUDINI_USER_PREF_DIR\n",
-                                  json{{"saveAs", "rock"}});
+                                  json{{"asset", "rock"}});
     REQUIRE(r.success);
     CHECK(fs::is_regular_file(project / "art" / "work" / "rock" / "rock.obj"));
     CHECK(slurp(project / "art" / "src" / "houdini" / "rock.py").find("obj work/rock/rock.obj") != std::string::npos);
@@ -258,17 +258,18 @@ TEST_CASE("houdini.run: a fresh sandboxed hython per call writes under art/, and
     const fs::path scratch = lane.scratch();
     CHECK(stepOf(r.result, "env", "HOME").at("value") == (scratch / "home").string());
     CHECK(stepOf(r.result, "env", "HOUDINI_USER_PREF_DIR").at("value").get<std::string>().rfind(scratch.string(), 0) == 0);
-    CHECK(r.summary.find("produced art/work/rock/rock.obj") != std::string::npos);
+    CHECK(r.summary.find("produced ") != std::string::npos);
+    CHECK(r.summary.find("art/work/rock/rock.obj") != std::string::npos);
 
     SECTION("a script failure is the script's, with the log") {
         const api::CallResult f = run(lane, project, "fail the SOP network did not cook\n");
         REQUIRE_FALSE(f.success);
         CHECK(f.error->message.find("the SOP network did not cook") != std::string::npos);
     }
-    SECTION("a .hip outside the project, or a saveAs that is not a plain name, is refused before Houdini starts") {
+    SECTION("a .hip outside the project, or an asset that is not a plain name, is refused before Houdini starts") {
         writeFile(root / "elsewhere.hip", "x");
         CHECK_FALSE(run(lane, project, "sleep 1\n", json{{"hipFile", (root / "elsewhere.hip").string()}}).success);
-        CHECK_FALSE(run(lane, project, "sleep 1\n", json{{"saveAs", "../x"}}).success);
+        CHECK_FALSE(run(lane, project, "sleep 1\n", json{{"asset", "../x"}}).success);
         writeFile(project / "art" / "src" / "houdini" / "rock.hipnc", "x");
         const api::CallResult ok = run(lane, project, "sleep 1\n", json{{"hipFile", "art/src/houdini/rock.hipnc"}});
         REQUIRE(ok.success);
@@ -279,6 +280,54 @@ TEST_CASE("houdini.run: a fresh sandboxed hython per call writes under art/, and
     }
     lane.stop();
     CHECK_FALSE(fs::exists(scratch));
+}
+
+// ADR-3091 (amended): every run that makes an asset leaves its editable source in art/src/houdini/: the script as
+// <asset>.py and the scene as the .hip file the licence writes (.hipnc on Apprentice), saved by Studio's runner after the
+// script, never by the agent. The asset is named, or read from what the run produced.
+TEST_CASE("houdini.run keeps the asset's source: the script and the licence's .hip file in art/src/houdini",
+          "[ai][art][houdini][adr3091][adr3092]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    const fs::path root = freshDir("source");
+    const fs::path project = root / "home" / "proj";
+    fs::create_directories(project);
+    ai::HoudiniLane lane;
+    ai::HoudiniConfig c = fakeConfig(root, "apprentice");
+    c.probeLicence = false;
+    lane.configure(c);
+    const fs::path src = project / "art" / "src" / "houdini";
+
+    // Named.
+    const api::CallResult named = run(lane, project, "obj work/rock/rock.obj\n", json{{"asset", "rock"}});
+    INFO(named.toWire().dump());
+    REQUIRE(named.success);
+    CHECK(slurp(src / "rock.py").find("obj work/rock/rock.obj") != std::string::npos);
+    CHECK(fs::is_regular_file(src / "rock.hipnc"));
+    CHECK(named.result.at("source").at("script") == "art/src/houdini/rock.py");
+    CHECK(named.result.at("source").at("scene") == "art/src/houdini/rock.hipnc");
+
+    // Not named: the asset the run produced (art/work/<asset>/) names it.
+    const api::CallResult inferred = run(lane, project, "obj work/pebble/pebble.obj\n");
+    REQUIRE(inferred.success);
+    CHECK(fs::is_regular_file(src / "pebble.py"));
+    CHECK(fs::is_regular_file(src / "pebble.hipnc"));
+
+    // A licence that writes .hiplc gets .hiplc; a run that makes no asset leaves no source.
+    ai::HoudiniLane indie;
+    ai::HoudiniConfig ci = fakeConfig(root / "indie", "indie");
+    ci.probeLicence = false;
+    indie.configure(ci);
+    REQUIRE(run(indie, project, "glb out/crag.glb 0.5 0.5 0.5\n").success);
+    CHECK(fs::is_regular_file(src / "crag.hiplc"));
+    const auto before = std::distance(fs::directory_iterator(src), fs::directory_iterator{});
+    REQUIRE(run(lane, project, "sleep 1\n").success);
+    CHECK(std::distance(fs::directory_iterator(src), fs::directory_iterator{}) == before);
+    // A name that is not a plain name is refused.
+    CHECK_FALSE(run(lane, project, "sleep 1\n", json{{"asset", "../rock"}}).success);
+    indie.stop();
+    lane.stop();
 }
 
 TEST_CASE("houdini.run past its time is stopped; a cancel kills its group at once", "[ai][art][houdini][adr3092]") {

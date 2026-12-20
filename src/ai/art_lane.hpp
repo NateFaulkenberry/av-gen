@@ -116,6 +116,11 @@ struct ProducedFile {
 // New and changed files (hashed), and the paths that went away.
 [[nodiscard]] std::vector<ProducedFile> producedFiles(const std::filesystem::path& project, const ArtFolderState& before,
                                                       const ArtFolderState& after, std::vector<std::string>* removed = nullptr);
+// An asset name Studio accepts for a source file: letters, digits, - and _, at most 64.
+[[nodiscard]] bool plainAssetName(const std::string& name);
+// The asset a run made, when it was not named: the first GLB it wrote into art/out, else the first art/work/<asset>/
+// folder it wrote into; empty when it made neither.
+[[nodiscard]] std::string assetFromProduced(const std::vector<ProducedFile>& produced);
 
 // ---- the prelude ------------------------------------------------------------------------------------------------------
 

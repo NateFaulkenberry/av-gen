@@ -49,6 +49,9 @@ struct ArtSandbox {
     bool denyGpu = false;
     // Further locations no rule can open (an app's own preference folder), on top of artSandboxDenied(home).
     std::vector<std::filesystem::path> neverOpen;
+    // Name prefixes no rule can open: every path that starts with one ("<home>/Library/Preferences/com.adobe." closes
+    // each com.adobe.* file there, loose files a folder rule cannot name).
+    std::vector<std::filesystem::path> neverOpenPrefixes;
 };
 
 // The locations no rule can open, for `home`: `<home>/.claude`, `<home>/Library/Keychains`, `/Library/Keychains`.

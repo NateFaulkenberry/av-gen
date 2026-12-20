@@ -1178,7 +1178,7 @@ bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
 }
 
 // ADR-2171: what `project.save_as` copies when the new project is in another folder: the files the project uses
-// that live in its own folder -- the whole assets/ tree (imports, stems, the manifest, so every asset://project/ id
+// that live in its own folder -- the whole assets/, art/ and references/ trees (ADR-3091) (imports, stems, the manifest, so every asset://project/ id
 // still names its bytes) and every other referenced file under the folder (imported audio, an environment) -- each
 // to the same relative path in the new folder. The old project file and its scene file are not copied: the save
 // writes the new project's own. Files outside the old folder stay where they are and are referenced from there.
@@ -1216,9 +1216,15 @@ std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopie
             out.emplace_back(fromDir / *rel, to / *rel);
         }
     };
-    if (std::filesystem::is_directory(fromDir / "assets", ec)) {
+    // ADR-3091 (amended): the art applications' folder (art/: sources, hand-offs, engine-ready output, previews) and the
+    // person's attachments (references/) belong to the project as wholly as assets/ does. Links are never followed:
+    // the walk does not enter a linked folder, and `add` refuses a linked file.
+    for (const char* folder : {"assets", "art", "references"}) {
+        if (!std::filesystem::is_directory(std::filesystem::symlink_status(fromDir / folder, ec))) {
+            continue;
+        }
         for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                 fromDir / "assets", std::filesystem::directory_options::skip_permission_denied, ec)) {
+                 fromDir / folder, std::filesystem::directory_options::skip_permission_denied, ec)) {
             if (entry.is_regular_file(ec) && !entry.path().filename().string().starts_with(".")) {
                 add(entry.path());
             }
@@ -1837,7 +1843,8 @@ void registerParameterTools(ToolRegistry& registry) {
         "never saved, or fork one. `path` takes the same forms as project.create's. The new project is "
         "self-contained in its folder: its scene document is written as <stem>.scene.json beside it, and when the "
         "folder differs from the old project's, every file the project uses from its old folder (the assets/ tree "
-        "with its manifest, imported audio, stems) is copied to the same place in the new one, so nothing points "
+        "with its manifest, the art/ folder with every application's sources, the references/ folder, imported "
+        "audio, stems) is copied to the same place in the new one, so nothing points "
         "back at the old project. A file already at any of those paths (the project, its scene, a copy with "
         "different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file "
         "is not a conflict.",

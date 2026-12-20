@@ -52,7 +52,7 @@ void addArtTests(std::vector<TestDef>& out) {
             .component("the art agent's Houdini and Blender tools")
             .expect("typing the request and pressing Send runs houdini.run (art/work/e2e_rocks/e2e_rocks.obj), then "
                     "blender.run from that OBJ (art/out/e2e_rocks.glb), then asset.import; the model is in "
-                    "assets/models/ and Studio logged no error")
+                    "assets/models/, each application's source is in art/src/<app>/, and Studio logged no error")
             .tag("regress")
             .tag("art")
             .tag("last")
@@ -80,6 +80,13 @@ void addArtTests(std::vector<TestDef>& out) {
                        }
                        if (!fs::is_regular_file(p / "assets" / "models" / "e2e_rocks.glb")) {
                            return std::string("the GLB was not imported into assets/models/");
+                       }
+                       // ADR-3091 (amended): each application's editable source stays in art/src/<app>/.
+                       for (const char* source : {"art/src/houdini/e2e_rocks.py", "art/src/houdini/e2e_rocks.hipnc",
+                                                  "art/src/blender/e2e_rocks.blend"}) {
+                           if (!fs::is_regular_file(p / source)) {
+                               return fmt::format("no {}: the asset's source was not kept", source);
+                           }
                        }
                        return std::nullopt;
                    })

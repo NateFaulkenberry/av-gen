@@ -363,3 +363,44 @@ TEST_CASE("Save As copies a procedural source's mesh into the project and writes
     CHECK(scene.at("nodes").at(0).at("procedural").at("source").at("asset") == "assets/models/tri/tri.gltf");
     CHECK(fs::exists(meshDir / "tri.gltf")); // copied, not moved
 }
+
+// ADR-3091 (amended): the art applications' sources (art/src/<app>/), their hand-offs and engine-ready output (art/), and
+// the person's attachments (references/) are the project's too, so Save As into another folder carries all of them,
+// copied byte for byte. A link inside them is never followed out of the project.
+TEST_CASE("Save As into another folder carries the whole art/ folder and references/, as copies",
+          "[self-contained][api][adr3091]") {
+    Rig rig("artcopy");
+    const auto saved = rig.s->call("project.save", json::object());
+    INFO(code(saved));
+    REQUIRE(saved.success);
+    const auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    put(rig.folder / "art" / "src" / "blender" / "rocks.blend", "BLENDER-v405 source");
+    put(rig.folder / "art" / "src" / "houdini" / "rocks.py", "geo = hou.node('/obj')");
+    put(rig.folder / "art" / "src" / "houdini" / "rocks.hipnc", "HIPNC");
+    put(rig.folder / "art" / "work" / "rocks" / "rocks.obj", "o rocks");
+    put(rig.folder / "art" / "out" / "rocks.glb", "glTF");
+    put(rig.folder / "references" / "pack" / "brief.txt", "a brief");
+    put(rig.outside / "secret.txt", "outside");
+    fs::create_symlink(rig.outside / "secret.txt", rig.folder / "art" / "src" / "leak.txt");
+
+    const auto r = rig.s->call("project.save_as", json{{"path", (rig.work / "fork" / "fork.json").string()}});
+    INFO(code(r));
+    REQUIRE(r.success);
+    const fs::path to = rig.work / "fork";
+    for (const char* rel : {"art/src/blender/rocks.blend", "art/src/houdini/rocks.py", "art/src/houdini/rocks.hipnc",
+                            "art/work/rocks/rocks.obj", "art/out/rocks.glb", "references/pack/brief.txt"}) {
+        INFO(rel);
+        CHECK(fs::is_regular_file(fs::symlink_status(to / rel)));
+    }
+    std::ifstream blend(to / "art" / "src" / "blender" / "rocks.blend");
+    std::string text;
+    std::getline(blend, text);
+    CHECK(text == "BLENDER-v405 source");
+    // The link is not copied, and nothing outside the project came with it.
+    CHECK_FALSE(fs::exists(fs::symlink_status(to / "art" / "src" / "leak.txt")));
+    // The originals stay.
+    CHECK(fs::exists(rig.folder / "art" / "src" / "blender" / "rocks.blend"));
+}

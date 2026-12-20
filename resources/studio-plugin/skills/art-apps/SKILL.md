@@ -26,19 +26,33 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 Tie-breakers:
 
 - Use the fewest applications that reach the result. Do not chain for its own sake.
-- Prefer the application whose source stays editable for the next revision. A Houdini script saved with `saveAs` is the
-  asset's source.
+- Prefer the application whose source stays editable for the next revision.
 - When a request is ambiguous, choose, and say why in one line of your final paragraph. Do not ask which application to use.
 
 ## The art/ folder (every application uses it the same way)
 
 ```
-art/src/<app>/          editable sources: Blender .blend, Houdini .py (saveAs) and optional .hip*, Designer .sbs
+art/src/<app>/          editable sources, one folder per application (below)
 art/materials/<name>/   tileable texture maps not tied to one model (Designer), with their handoff.json
 art/work/<asset>/       what one application hands the next: <asset>.obj (or .glb, .fbx), maps/, handoff.json
 art/out/<asset>.glb     FINAL: the only model file asset.import takes
 art/preview/            small CPU previews: <asset>_<app>.png
 ```
+
+**Sources and engine-ready files stay apart.** An asset's editable source goes in `art/src/<app>/`, never in `art/out`
+or `art/materials`; those hold only what the engine or the next step reads.
+
+| Application | Source in `art/src/<app>/` |
+|---|---|
+| Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed |
+| Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
+| Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings), never a copy of the library `.sbsar` |
+| Substance 3D Painter | `<asset>.spp` |
+| Substance 3D Sampler | `<asset>.ssa`, with its input photos in `<asset>/inputs/` |
+
+Name the asset (`asset` on `blender.run` and `houdini.run`) so its source and its GLB share a name. A `.sbsar` goes into
+`art/materials` only when it was cooked from a graph in `art/src` or the person placed it there. Images fetched from the
+web stay in `references/web/`: point to them by path, do not copy them into `art/`.
 
 `handoff.json` in `art/work/<asset>/` says what a step produced (`asset`, `step`, `produced`, `units` metres, `upAxis`
 Y, `licence`, `notes`). Read it before the next step. Texture maps, when there are any, are named
@@ -64,5 +78,6 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice
 previews carry a watermark, which is fine for a check image.
 
-Finish with: the files you made, which applications you used and why, what you imported and under which name, and
-anything you could not do.
+Finish with: for each asset, its source file and its engine-ready file (`art/src/blender/rock.blend` and
+`art/out/rock.glb`), which applications you used and why, what you imported and under which name, and anything you
+could not do.

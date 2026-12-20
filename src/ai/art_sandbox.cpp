@@ -109,6 +109,34 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         reads.push_back(*p);
     }
 
+    // A prefix is matched as a string, so it is checked as one: it may not begin the art or scratch folder, and they may
+    // not begin it.
+    std::vector<std::string> prefixes;
+    for (const fs::path& raw : sandbox.neverOpenPrefixes) {
+        if (raw.empty() || raw.is_relative()) {
+            return fail("art sandbox: the never-open prefix '{}' is not absolute", raw.string());
+        }
+        // Resolve the folder part (the kernel matches resolved paths) and keep the name part as written.
+        auto folder = resolved(raw.parent_path(), "never-open prefix");
+        if (!folder) {
+            return std::unexpected(folder.error());
+        }
+        const std::string name = raw.filename().string();
+        for (const char c : name) {
+            const auto u = static_cast<unsigned char>(c);
+            if (c == '"' || c == '\\' || u < 0x20 || u == 0x7f) {
+                return fail("art sandbox: the never-open prefix '{}' has a character the profile cannot quote", raw.string());
+            }
+        }
+        const std::string p = (*folder / name).string();
+        for (const fs::path* writable : {&*art, &*scratch}) {
+            const std::string w = writable->string();
+            if (w.starts_with(p) || p.starts_with(w + "/")) {
+                return fail("art sandbox: '{}' overlaps the never-open prefix '{}'", w, p);
+            }
+        }
+        prefixes.push_back(p);
+    }
     for (const int port : sandbox.localTcpPorts) {
         if (port < 1 || port > 65535) {
             return fail("art sandbox: the port {} is not a TCP port", port);
@@ -162,6 +190,9 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += "(deny file-read-data file-read-metadata file-write*";
     for (const fs::path& d : denied) {
         out += fmt::format(" (subpath {})", quoted(d));
+    }
+    for (const std::string& p : prefixes) {
+        out += fmt::format(" (prefix \"{}\")", p);
     }
     out += ")\n";
     out += "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\") "

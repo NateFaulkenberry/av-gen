@@ -189,6 +189,18 @@ TEST_CASE("The art sandbox opens a named licence port, denies the GPU and closes
     CHECK(opened->find((root / "home" / "Library" / "Preferences" / "someapp").string(), never) != std::string::npos);
     CHECK(opened->find("/.claude\"", never) != std::string::npos);
 
+    SECTION("a never-open prefix closes every name that starts with it, and may not hold the art or scratch folder") {
+        box.neverOpenPrefixes = {box.home / "Library" / "Preferences" / "com.someapp."};
+        auto withPrefix = ai::artSandboxProfile(box);
+        REQUIRE(withPrefix);
+        const auto last = withPrefix->find("(deny file-read-data file-read-metadata file-write*");
+        CHECK(withPrefix->find("(prefix \"" + (root / "home" / "Library" / "Preferences" / "com.someapp.").string() + "\")",
+                               last) != std::string::npos);
+        box.neverOpenPrefixes = {root / "scr"}; // a string prefix of ".../scratch"
+        CHECK_FALSE(ai::artSandboxProfile(box));
+        box.neverOpenPrefixes = {fs::path("relative/com.x.")};
+        CHECK_FALSE(ai::artSandboxProfile(box));
+    }
     SECTION("a port that is not a TCP port is refused") {
         box.localTcpPorts = {0};
         CHECK_FALSE(ai::artSandboxProfile(box));
@@ -203,7 +215,7 @@ TEST_CASE("The art sandbox opens a named licence port, denies the GPU and closes
     }
 }
 
-TEST_CASE("Negative: under the art sandbox only the named localhost port connects, and a never-open folder stays shut",
+TEST_CASE("Negative: under the art sandbox only the named localhost port connects, and a never-open folder or prefix stays shut",
           "[ai][art][adr3091][security]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox here");
@@ -220,12 +232,15 @@ TEST_CASE("Negative: under the art sandbox only the named localhost port connect
     }
     std::ofstream(shelf / "open.txt") << "open";
     std::ofstream(shelf / "secret" / "closed.txt") << "closed";
+    std::ofstream(shelf / "com.acme.tool.plist") << "closed by prefix";
+    std::ofstream(shelf / "com.other.plist") << "open";
     Listener allowed;
     Listener other;
     box.readRoots = {shelf};
     box.executables = {"/usr/bin/nc", "/bin/cat"};
     box.localTcpPorts = {allowed.port};
     box.neverOpen = {shelf / "secret"};
+    box.neverOpenPrefixes = {shelf / "com.acme."};
     auto text = ai::artSandboxProfile(box);
     REQUIRE(text);
     const fs::path profile = box.scratch / "p.sb";
@@ -238,6 +253,8 @@ TEST_CASE("Negative: under the art sandbox only the named localhost port connect
     CHECK(nc(other.port) != 0); // a listening port, so the refusal is the sandbox's
     CHECK(runUnder(profile, {"/bin/cat", (shelf / "open.txt").string()}) == 0);
     CHECK(runUnder(profile, {"/bin/cat", (shelf / "secret" / "closed.txt").string()}) != 0);
+    CHECK(runUnder(profile, {"/bin/cat", (shelf / "com.acme.tool.plist").string()}) != 0);
+    CHECK(runUnder(profile, {"/bin/cat", (shelf / "com.other.plist").string()}) == 0);
 
     // Without the port the same connect is refused: the opening is the profile's, not the machine's.
     box.localTcpPorts.clear();
