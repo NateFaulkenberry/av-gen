@@ -456,7 +456,8 @@ json nodeDef() {
                  {"materialTextures",
                   untyped("glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: "
                           "{asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. "
-                          "Written by material.set_textures.")}};
+                          "On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, "
+                          "antiTiling, rock slope [low, high]). Written by material.set_textures.")}};
     json group = {{"kind", constant("group")}};
     json procedural = {{"kind", constant("procedural")}};
     json typedKinds = json::array({

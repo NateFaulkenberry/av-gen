@@ -153,6 +153,23 @@ struct TerrainChunk {
                                                           float glowScale = 0.06f, float glowCoverage = 0.30f,
                                                           glm::vec3 glowColor = glm::vec3(0.1f, 1.0f, 0.7f));
 
+// One layer of an image-textured ground (E3): the maps as written in the scene ("" = the layer has none).
+struct TerrainMapLayer {
+    std::string baseColor, normal, orm; // baseColor sRGB; normal tangent-space; orm R occlusion, G roughness, B metallic
+    bool normalDirectX = false;
+    float tileMetres = 4.0f;            // the size of one tile in the world
+    float antiTiling = 0.6f;            // 0..1, the hex-tile blend that hides repetition (ADR-1905)
+};
+
+// The ground material for a terrain that names texture sets instead of using its biome palette: `ground` triplanar in
+// world space, crossing to `rock` between slopes `slope.x` and `slope.y` (no rock: the ground everywhere). The normal
+// comes from the normal maps, the roughness and occlusion from the ORM maps (a layer without one is 0.85 rough, unoccluded),
+// and a layer without a colour map reads a neutral grey. At most kMaxMaterialTextureOps maps in all; more is an invalid
+// program (the caller checks first). One slope-and-world-space program, so it costs what the generated ground does plus
+// its texture reads.
+[[nodiscard]] scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const TerrainMapLayer& ground,
+                                                                    const TerrainMapLayer* rock, glm::vec2 slope);
+
 // The six frustum planes (left, right, bottom, top, near, far) of a view-projection, in world
 // space, normalised, pointing inwards. rendering::frustumPlanes is the same construction for GPU
 // instance culling; this copy exists so terrain culling stays in the GPU-free core library.

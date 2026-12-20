@@ -14811,11 +14811,14 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project.",
+      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project. A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default [0.28, 0.5]). Slots are baseColor, normal and orm only (at most 4 maps across ground and rock, e.g. ground colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres (default 4), `antiTiling` 0..1 hides repetition (default 0.6). This replaces the terrain's biome colours and groundGlow/groundMottle; clear: true on both sets brings them back.",
       "domain": "material",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "antiTiling": {
+            "description": "Terrain: 0 to 1, how strongly repetition is hidden (default 0.6; 0 is a plain repeat)"
+          },
           "clear": {
             "description": "Remove this material's textures, restoring the model's own",
             "type": "boolean"
@@ -14867,8 +14870,14 @@
             ],
             "type": "string"
           },
+          "slope": {
+            "description": "Terrain rock only: [low, high] steepness over which ground gives way to rock (default [0.28, 0.5])"
+          },
+          "tileMetres": {
+            "description": "Terrain: the size of one tile in metres (0.1 to 1000, default 4)"
+          },
           "uvScale": {
-            "description": "Tiles per UV unit: a number, or [u, v]"
+            "description": "Tiles per UV unit: a number, or [u, v] (models)"
           }
         },
         "required": [
@@ -14882,6 +14891,9 @@
       "outputSchema": {
         "additionalProperties": true,
         "properties": {
+          "antiTiling": {
+            "description": "Terrain, when set"
+          },
           "changed": {
             "description": "The scene was edited",
             "type": "boolean"
@@ -14913,6 +14925,9 @@
           "set": {
             "description": "slot -> \"<file> <width>x<height>\" for each slot this call set"
           },
+          "slope": {
+            "description": "Terrain rock, when set"
+          },
           "textures": {
             "description": "Every slot the material now takes from a map",
             "items": {
@@ -14920,6 +14935,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tileMetres": {
+            "description": "Terrain tile size, when set"
           },
           "uvScale": {
             "description": "[u, v] when not 1"

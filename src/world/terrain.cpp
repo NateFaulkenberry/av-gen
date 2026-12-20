@@ -721,4 +721,107 @@ scene::MaterialProgram terrainMaterialProgram(const BiomeSet& biomes, std::strin
     return program;
 }
 
+
+scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const TerrainMapLayer& ground,
+                                                     const TerrainMapLayer* rock, glm::vec2 slope) {
+    using Kind = scene::MaterialOpKind;
+    scene::MaterialProgram program;
+    program.name = std::move(name);
+    std::vector<scene::MaterialOp>& ops = program.ops;
+    const bool two = rock != nullptr;
+    int imageCount = 0;
+    // A texture op reading `path` into `dst`: the image joins the program's list under a name of its own.
+    const auto sample = [&](Kind kind, int dst, const std::string& path, bool srgb, const TerrainMapLayer& layer) {
+        scene::MaterialTexture texture;
+        texture.name = "map" + std::to_string(imageCount++);
+        texture.path = path;
+        texture.srgb = srgb;
+        program.textures.push_back(texture);
+        scene::MaterialOp op = materialOp(kind, dst);
+        op.texture = program.textures.back().name;
+        op.value = 1.0f / std::max(layer.tileMetres, 0.01f);
+        op.constant2 = glm::vec4(0.0f, layer.normalDirectX ? -1.0f : 0.0f, 0.0f, 0.0f);
+        op.constant3 = glm::vec4(std::clamp(layer.antiTiling, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+        ops.push_back(op);
+    };
+    const auto constant = [&](int dst, glm::vec4 v) {
+        scene::MaterialOp op = materialOp(Kind::Constant, dst);
+        op.constant = v;
+        ops.push_back(op);
+    };
+    // Registers: r5 the rock mask, r6 colour, r1 normal, r2 the ORM, r7 roughness, r0 occlusion; r3 and r4 scratch.
+    if (two) {
+        scene::MaterialOp uv = materialOp(Kind::Input, 0);
+        uv.input = scene::MaterialInput::Uv;
+        ops.push_back(uv);
+        scene::MaterialOp slopeOp = materialOp(Kind::Swizzle, 2, 0);
+        slopeOp.constant = {1.0f, 1.0f, 1.0f, 1.0f}; // uv.y is the slope
+        ops.push_back(slopeOp);
+        scene::MaterialOp mask = materialOp(Kind::Smoothstep, 5, 2);
+        mask.constant = {slope.x, slope.y, 0.0f, 0.0f};
+        ops.push_back(mask);
+    }
+    const int colourDst = two ? 3 : 6;
+    if (!ground.baseColor.empty()) {
+        sample(Kind::TextureTriplanar, colourDst, ground.baseColor, true, ground);
+    } else {
+        constant(colourDst, {0.42f, 0.40f, 0.36f, 1.0f});
+    }
+    if (two) {
+        if (!rock->baseColor.empty()) {
+            sample(Kind::TextureTriplanar, 4, rock->baseColor, true, *rock);
+        } else {
+            constant(4, {0.36f, 0.35f, 0.33f, 1.0f});
+        }
+        ops.push_back(materialOp(Kind::MixBy, 6, 3, 4, 5));
+    }
+    program.baseColorRegister = 6;
+
+    if (!ground.normal.empty() || (two && !rock->normal.empty())) {
+        const int dst = two ? 3 : 1;
+        if (!ground.normal.empty()) {
+            sample(Kind::TextureTriplanarNormal, dst, ground.normal, false, ground);
+        } else {
+            constant(dst, {0.0f, 0.0f, 1.0f, 1.0f});
+        }
+        if (two) {
+            if (!rock->normal.empty()) {
+                sample(Kind::TextureTriplanarNormal, 4, rock->normal, false, *rock);
+            } else {
+                constant(4, {0.0f, 0.0f, 1.0f, 1.0f});
+            }
+            ops.push_back(materialOp(Kind::MixBy, 1, 3, 4, 5));
+        }
+        program.normalRegister = 1;
+    }
+
+    if (!ground.orm.empty() || (two && !rock->orm.empty())) {
+        const int dst = two ? 3 : 2;
+        if (!ground.orm.empty()) {
+            sample(Kind::TextureTriplanar, dst, ground.orm, false, ground);
+        } else {
+            constant(dst, {1.0f, 0.85f, 0.0f, 1.0f});
+        }
+        if (two) {
+            if (!rock->orm.empty()) {
+                sample(Kind::TextureTriplanar, 4, rock->orm, false, *rock);
+            } else {
+                constant(4, {1.0f, 0.85f, 0.0f, 1.0f});
+            }
+            ops.push_back(materialOp(Kind::MixBy, 2, 3, 4, 5));
+        }
+        scene::MaterialOp roughness = materialOp(Kind::Swizzle, 7, 2);
+        roughness.constant = {1.0f, 1.0f, 1.0f, 1.0f}; // G
+        ops.push_back(roughness);
+        scene::MaterialOp occlusion = materialOp(Kind::Swizzle, 0, 2);
+        occlusion.constant = {0.0f, 0.0f, 0.0f, 0.0f}; // R
+        ops.push_back(occlusion);
+        program.occlusionRegister = 0;
+    } else {
+        constant(7, glm::vec4(0.85f));
+    }
+    program.roughnessRegister = 7;
+    return program;
+}
+
 } // namespace avgen::world

@@ -20,6 +20,7 @@
 #include "support/temp_dir.hpp"
 #include "ui/edit_history.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
@@ -452,4 +453,203 @@ TEST_CASE("a dry run reports and changes nothing; clear puts the model's own mat
     REQUIRE(cleared.success);
     CHECK(rig.node()->materialTextures.empty());
     CHECK(rig.engine.composition()->toJson() == before);
+}
+
+// ---- E3: tileable maps on terrain ---------------------------------------------------------------------------------
+
+namespace {
+
+json terrainNode(const json& materialTextures) {
+    json node{{"name", "ground"}, {"kind", "terrain"}, {"world", {{"name", "small"}, {"size", {40, 40}}}},
+              {"terrain", {{"chunkSize", 20.0}, {"resolution", 4}, {"lodLevels", 1}}}};
+    if (!materialTextures.is_null()) {
+        node["materialTextures"] = materialTextures;
+    }
+    return node;
+}
+
+Result<std::unique_ptr<scene::Composition>> loadTerrain(const json& materialTextures) {
+    static assets::AssetRegistry registry{testsupport::processTempDir() / "mst_terrain"};
+    const json doc{{"format", "avgen-scene"}, {"version", 1}, {"name", "t"}, {"nodes", {terrainNode(materialTextures)}}};
+    return scene::Composition::fromJson(doc, registry);
+}
+
+const scene::MaterialProgram* groundProgram(const scene::Scene& s) {
+    for (const scene::MaterialProgram& p : s.materialPrograms) {
+        if (p.name.size() >= 7 && p.name.compare(p.name.size() - 7, 7, "_ground") == 0) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("a terrain's ground and rock maps become its textured ground material, triplanar, by slope",
+          "[composition][terrain][material-textures]") {
+    auto comp = loadTerrain(json{{"ground", {{"baseColor", asset("art/g.png")}, {"normal", asset("art/gn.png")},
+                                              {"orm", asset("art/go.png")}, {"tileMetres", 2.0}}},
+                                 {"rock", {{"baseColor", asset("art/r.png")}, {"slope", {0.3, 0.6}}}}});
+    REQUIRE(comp.has_value());
+    params::ParameterSet params;
+    params::Modulator modulator;
+    (*comp)->attach(params, modulator);
+    FrameTime t{};
+    (*comp)->update(t);
+    const scene::MaterialProgram* program = groundProgram((*comp)->scene());
+    REQUIRE(program != nullptr); // the biome-less terrain had no ground program at all before
+    CHECK(program->validate().has_value());
+    REQUIRE(program->textures.size() == 4);
+    CHECK(program->textures[0].path == "art/g.png");
+    CHECK(program->textures[0].srgb);
+    CHECK_FALSE(program->textures[0].resolvedPath.empty()); // kept in the composition's own program, so a frame's copy keeps it
+    CHECK(program->textures[1].path == "art/r.png"); // the rock colour, sampled with the ground colour
+    CHECK_FALSE(program->textures[2].srgb);           // the ground normal: linear
+    CHECK(program->roughnessRegister == 7);
+    CHECK(program->occlusionRegister == 0);
+    CHECK(program->normalRegister == 1);
+    int texOps = 0;
+    for (const scene::MaterialOp& op : program->ops) {
+        if (op.kind == scene::MaterialOpKind::TextureTriplanar || op.kind == scene::MaterialOpKind::TextureTriplanarNormal) {
+            ++texOps;
+            if (op.texture == program->textures[0].name) {
+                CHECK(op.value == 0.5f); // 2 m tiles
+            }
+        }
+    }
+    CHECK(texOps == 4);
+    bool chunkUsesIt = false;
+    for (const scene::Entity& e : (*comp)->scene().entities) {
+        chunkUsesIt = chunkUsesIt || e.material.program == program->name;
+    }
+    CHECK(chunkUsesIt);
+    // and it is written back as authored
+    const json written = (*comp)->toJson().at("nodes").at(0).at("materialTextures");
+    CHECK(written.at("rock").at("slope").at(0).get<float>() == Catch::Approx(0.3f));
+    CHECK(written.at("rock").at("slope").at(1).get<float>() == Catch::Approx(0.6f));
+    CHECK(written.at("ground").at("tileMetres") == 2.0);
+}
+
+TEST_CASE("a terrain's materialTextures the loader cannot use are refused", "[composition][terrain][material-textures]") {
+    CHECK_FALSE(loadTerrain(json{{"gravel", {{"baseColor", asset("a.png")}}}}).has_value());
+    CHECK_FALSE(loadTerrain(json{{"ground", {{"emissive", asset("a.png")}}}}).has_value());
+    CHECK_FALSE(loadTerrain(json{{"ground", {{"uvScale", 2}}}}).has_value());
+    CHECK_FALSE(loadTerrain(json{{"ground", {{"baseColor", asset("a.png")}, {"slope", {0.3, 0.6}}}}}).has_value()); // rock only
+    const auto five = loadTerrain(json{{"ground", {{"baseColor", asset("a.png")}, {"normal", asset("b.png")}, {"orm", asset("c.png")}}},
+                                       {"rock", {{"baseColor", asset("d.png")}, {"normal", asset("e.png")}}}});
+    REQUIRE_FALSE(five.has_value());
+    CHECK(five.error().message.find("5 maps") != std::string::npos);
+    // a model node takes no terrain keys
+    CHECK_FALSE(scene::Composition::fromJson(
+                    json{{"format", "avgen-scene"}, {"version", 1}, {"name", "t"},
+                         {"nodes", {json{{"name", "rock"}, {"kind", "gltf"}, {"asset", "rock.glb"},
+                                         {"materialTextures", {{"Rock", {{"tileMetres", 2}}}}}}}}},
+                    *std::make_unique<assets::AssetRegistry>(testsupport::processTempDir() / "mst_comp"))
+                    .has_value());
+}
+
+namespace {
+
+void addTerrain(ToolRig& rig) {
+    const auto r = rig.s->call("document.patch", json{{"document", "scene"}, {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/-"}, {"value", terrainNode(json())}}})}});
+    INFO(code(r));
+    REQUIRE(r.success);
+    rig.frames();
+    writeFlat(rig.folder / "art/materials/wet/wet_baseColor.png", 8, 8, 60, 60, 70);
+    writeFlat(rig.folder / "art/materials/wet/wet_orm.png", 8, 8, 255, 100, 0);
+    writeFlat(rig.folder / "art/materials/wet/wet_normal.png", 8, 8, 128, 128, 255);
+    writeFlat(rig.folder / "art/materials/cliff/cliff_baseColor.png", 8, 8, 120, 110, 100);
+    writeFlat(rig.folder / "art/materials/cliff/cliff_normal.png", 8, 8, 128, 128, 255);
+}
+
+const scene::CompositionNode* terrainOf(ToolRig& rig) { return rig.engine.composition()->findNode("ground"); }
+
+json terrainArgs() {
+    return json{{"node", "ground"}, {"material", "ground"},
+                {"maps", {{"baseColor", "art/materials/wet/wet_baseColor.png"}, {"orm", "art/materials/wet/wet_orm.png"},
+                          {"normal", "art/materials/wet/wet_normal.png"}}},
+                {"tileMetres", 3}};
+}
+
+} // namespace
+
+TEST_CASE("material.set_textures sets a terrain's ground and rock, saves, undoes in one step and Save As copies",
+          "[api][terrain][material-textures][self-contained]") {
+    ToolRig rig("terrain");
+    addTerrain(rig);
+    ui::EditHistory history;
+    app::EditCapture capture;
+    capture.begin(rig.engine);
+    const auto r = rig.set(terrainArgs());
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(r.result.at("tileMetres") == 3);
+    CHECK(r.result.at("textures") == json::array({"baseColor", "normal", "orm"}));
+    const auto rock = rig.set(json{{"node", "ground"}, {"material", "rock"},
+                                   {"maps", {{"baseColor", "art/materials/cliff/cliff_baseColor.png"}}},
+                                   {"slope", {0.3, 0.6}}});
+    INFO(code(rock));
+    REQUIRE(rock.success);
+    history.push(capture.finish(rig.engine, "Set terrain materials"));
+    REQUIRE(history.undoSize() == 1);
+    REQUIRE(terrainOf(rig)->materialTextures.size() == 2);
+    rig.frames();
+    const scene::MaterialProgram* program = groundProgram(rig.engine.scene());
+    REQUIRE(program != nullptr);
+    CHECK(program->textures.size() == 4);
+    const auto got = rig.s->call("scene.get_node", json{{"name", "ground"}});
+    REQUIRE(got.success);
+    CHECK(got.result.at("materials").size() == 2);
+    // Save As: both sets' images are copied and the scene points at the copies.
+    const fs::path fork = rig.work / "Fork";
+    REQUIRE(rig.s->call("project.save_as", json{{"path", fork.string()}}).success);
+    std::ifstream in(fork / "Fork.scene.json");
+    const json scene = json::parse(in);
+    const json& block = scene.at("nodes").at(scene.at("nodes").size() - 1).at("materialTextures");
+    for (const char* set : {"ground", "rock"}) {
+        for (const auto& [slot, v] : block.at(set).items()) {
+            if (v.is_object() && v.contains("asset")) {
+                const std::string written = v.at("asset").get<std::string>();
+                INFO(set << "." << slot << " -> " << written);
+                CHECK(written.rfind("assets/textures/", 0) == 0);
+                CHECK(fs::exists(fork / written));
+            }
+        }
+    }
+    // One undo takes both back.
+    const ui::EditApply undone = history.undo(rig.engine);
+    CHECK(undone.ok());
+    CHECK(terrainOf(rig)->materialTextures.empty());
+}
+
+TEST_CASE("material.set_textures on a terrain refuses what the ground cannot take, and says what was meant",
+          "[api][terrain][material-textures]") {
+    ToolRig rig("terrain_refuse");
+    addTerrain(rig);
+    REQUIRE(rig.set(terrainArgs()).success);
+    auto args = terrainArgs();
+    args["material"] = "grond";
+    auto r = rig.set(args);
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    CHECK(r.error->message.find("ground") != std::string::npos);
+    r = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"uvScale", 2}});
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    r = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"maps", {{"emissive", "art/materials/wet/wet_baseColor.png"}}}});
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    r = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"slope", {0.3, 0.6}}});
+    CHECK(code(r) == "INVALID_ARGUMENTS"); // slope is rock's
+    r = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"tileMetres", 0}});
+    CHECK(code(r) == "OUT_OF_RANGE");
+    // ground is already 3 maps: rock may add one, not two
+    r = rig.set(json{{"node", "ground"}, {"material", "rock"},
+                     {"maps", {{"baseColor", "art/materials/cliff/cliff_baseColor.png"}, {"normal", "art/materials/cliff/cliff_normal.png"}}}});
+    CHECK(code(r) == "OUT_OF_RANGE");
+    CHECK(r.error->message.find("5 maps") != std::string::npos);
+    // a model's material takes no terrain keys
+    r = rig.set(json{{"node", "rock"}, {"material", "Rock"}, {"tileMetres", 2}});
+    CHECK(code(r) == "INVALID_ARGUMENTS");
+    // dry run changes nothing
+    const auto dry = rig.set(json{{"node", "ground"}, {"material", "rock"}, {"maps", {{"baseColor", "art/materials/cliff/cliff_baseColor.png"}}}, {"dryRun", true}});
+    REQUIRE(dry.success);
+    CHECK(terrainOf(rig)->materialTextures.size() == 1);
 }
