@@ -39,9 +39,11 @@ constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
     "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part) and small preview PNGs in "
-    "AVGEN_PREVIEW (art/preview/). Every run starts from an empty scene (or the .blend you name under the project) and "
+    "AVGEN_PREVIEW (art/preview/): each one is a card the person can open and note in Create, so call "
+    "avgen_preview(name, target=None, turntable=False) whenever you want them to see the scene, one object or (turntable) "
+    "eight views of it. Every run starts from an empty scene (or the .blend you name under the project) and "
     "Studio prepends a prelude that sets Cycles on the CPU and a small render size: keep it that way, never switch to "
-    "the GPU or EEVEE. When the run makes an asset, Studio saves the scene afterwards as its editable source, "
+    "the GPU or EEVEE for your own renders. When the run makes an asset, Studio saves the scene afterwards as its editable source, "
     "art/src/blender/<asset>.blend (textures packed): name the asset with `asset`, else the GLB the run exported names "
     "it. Never write sources into art/out. Open that .blend with `blendFile` to revise the asset. For a model with an "
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
@@ -1341,6 +1343,111 @@ def avgen_retarget(source, target, name, bone_map=None, frames=None, root_motion
 
 // ---- the prelude ------------------------------------------------------------------------------------------------------
 
+// avgen_preview(name, target=None, turntable=False, size=512): a small picture of the scene (or of `target`, an object or
+// a list of them) in art/preview/<name>.png, where Create shows it to the person as a result card. Blender's Workbench
+// engine, which needs no lights, no GPU shading setup and no samples; headless. A scene with no camera gets one framing
+// the target. A turntable is a contact sheet of eight views around the target. The scene's own render settings, camera
+// and engine are put back afterwards, so the script goes on with Cycles on the CPU as before.
+// Kept apart from the fmt string below: Python's braces and fmt's do not mix.
+constexpr const char* kPreviewHelper = R"PY(
+def avgen_preview(name, target=None, turntable=False, size=512):
+    import math as _m
+    import mathutils as _mu
+    _scene = _avgen_bpy.context.scene
+    _size = max(64, min(int(size), 512))
+    _stem = "".join(_c if (_c.isalnum() or _c in "-_ ") else "-" for _c in str(name)).strip(" .") or "preview"
+    if target is None:
+        _objs = [_o for _o in _scene.objects if _o.type in ("MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES") and not _o.hide_render]
+    elif isinstance(target, (list, tuple)):
+        _objs = list(target)
+    else:
+        _objs = [target]
+    _pts = []
+    for _o in _objs:
+        for _c in _o.bound_box:
+            _pts.append(_o.matrix_world @ _mu.Vector(_c))
+    if _pts:
+        _lo = _mu.Vector((min(p.x for p in _pts), min(p.y for p in _pts), min(p.z for p in _pts)))
+        _hi = _mu.Vector((max(p.x for p in _pts), max(p.y for p in _pts), max(p.z for p in _pts)))
+    else:
+        _lo, _hi = _mu.Vector((-1, -1, -1)), _mu.Vector((1, 1, 1))
+    _centre = (_lo + _hi) * 0.5
+    _radius = max((_hi - _lo).length * 0.5, 0.01)
+    _kept = (_scene.render.engine, _scene.render.resolution_x, _scene.render.resolution_y, _scene.render.resolution_percentage,
+             _scene.render.filepath, _scene.render.image_settings.file_format, _scene.camera, _scene.display.shading.light,
+             _scene.display.shading.color_type)
+    _cam_obj = None
+    _frames = []
+    try:
+        _scene.render.engine = "BLENDER_WORKBENCH"
+        _scene.render.resolution_x = _size
+        _scene.render.resolution_y = _size if (turntable or target is not None or _scene.camera is None) else int(_size * _kept[2] / max(_kept[1], 1))
+        _scene.render.resolution_percentage = 100
+        _scene.render.image_settings.file_format = "PNG"
+        _scene.display.shading.light = "STUDIO"
+        _scene.display.shading.color_type = "MATERIAL"
+        _views = 8 if turntable else 1
+        _need_cam = turntable or target is not None or _scene.camera is None
+        if _need_cam:
+            _cam = _avgen_bpy.data.cameras.new("_avgen_preview_cam")
+            _cam_obj = _avgen_bpy.data.objects.new("_avgen_preview_cam", _cam)
+            _scene.collection.objects.link(_cam_obj)
+            _scene.camera = _cam_obj
+        _folder = _avgen_os.path.join(AVGEN_ART, "work", "_preview_frames")
+        _avgen_os.makedirs(_folder, exist_ok=True)
+        for _i in range(_views):
+            if _need_cam:
+                _az = _m.radians(35 + 360.0 * _i / _views)
+                _el = _m.radians(22)
+                _dist = _radius / _m.tan(_cam.angle / 2.0) * 1.15
+                _dir = _mu.Vector((_m.cos(_az) * _m.cos(_el), _m.sin(_az) * _m.cos(_el), _m.sin(_el)))
+                _cam_obj.location = _centre + _dir * _dist
+                _cam_obj.rotation_euler = (_centre - _cam_obj.location).to_track_quat("-Z", "Y").to_euler()
+                _cam.clip_end = max(_cam.clip_end, _dist * 4.0)
+            _path = _avgen_os.path.join(_folder, "f%d.png" % _i) if turntable else _avgen_os.path.join(AVGEN_PREVIEW, _stem + ".png")
+            _scene.render.filepath = _path
+            _avgen_bpy.ops.render.render(write_still=True)
+            _frames.append(_path)
+        if turntable:
+            import numpy as _np
+            _cols = 4
+            _rows = (_views + _cols - 1) // _cols
+            _sheet = _np.zeros((_rows * _size, _cols * _size, 4), dtype=_np.float32)
+            _sheet[..., 3] = 1.0
+            for _i, _f in enumerate(_frames):
+                _img = _avgen_bpy.data.images.load(_f)
+                _w, _h = _img.size
+                _px = _np.array(_img.pixels[:], dtype=_np.float32).reshape(_h, _w, 4)
+                _r, _c = divmod(_i, _cols)
+                _y = (_rows - 1 - _r) * _size
+                _sheet[_y:_y + _h, _c * _size:_c * _size + _w] = _px
+                _avgen_bpy.data.images.remove(_img)
+            _out = _avgen_bpy.data.images.new("_avgen_turntable", _cols * _size, _rows * _size)
+            _out.pixels = _sheet.reshape(-1).tolist()
+            _out.filepath_raw = _avgen_os.path.join(AVGEN_PREVIEW, _stem + ".png")
+            _out.file_format = "PNG"
+            _out.save()
+            _avgen_bpy.data.images.remove(_out)
+    finally:
+        for _f in _frames:
+            try:
+                if "_preview_frames" in _f:
+                    _avgen_os.remove(_f)
+            except OSError:
+                pass
+        try:
+            _avgen_os.rmdir(_avgen_os.path.join(AVGEN_ART, "work", "_preview_frames"))
+        except OSError:
+            pass
+        _scene.render.engine, _scene.render.resolution_x, _scene.render.resolution_y, _scene.render.resolution_percentage = _kept[0:4]
+        _scene.render.filepath, _scene.render.image_settings.file_format, _scene.camera = _kept[4], _kept[5], _kept[6]
+        _scene.display.shading.light, _scene.display.shading.color_type = _kept[7], _kept[8]
+        if _cam_obj is not None:
+            _avgen_bpy.data.objects.remove(_cam_obj)
+            _avgen_bpy.data.cameras.remove(_cam)
+    return _avgen_os.path.join(AVGEN_PREVIEW, _stem + ".png")
+)PY";
+
 std::string artPrelude(const fs::path& artFolder) {
     // The paths were checked by the sandbox profile (no quote, backslash or control character), so a plain literal holds.
     const std::string prelude = fmt::format(R"PY(# ---- AV Gen Studio's art lane prelude (CPU only, small; ADR-2419) ----
@@ -1374,7 +1481,7 @@ _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
 )PY",
                                             artFolder.string());
-    return prelude + kRigCore + kRigClips + kRigRetarget + treeWindBlenderHelpers() +
+    return prelude + kRigCore + kRigClips + kRigRetarget + kPreviewHelper + treeWindBlenderHelpers() +
            "# ---- the art agent's script ----\n";
 }
 

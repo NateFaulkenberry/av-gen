@@ -6,7 +6,10 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 
 namespace avgen::ui::workspace {
@@ -76,6 +79,100 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
             }
         }
     }
+    return out;
+}
+
+namespace {
+
+std::string hostOf(std::string url) {
+    if (const std::size_t scheme = url.find("://"); scheme != std::string::npos) {
+        url = url.substr(scheme + 3);
+    }
+    url = url.substr(0, url.find_first_of("/?#"));
+    if (const std::size_t at = url.rfind('@'); at != std::string::npos) {
+        url = url.substr(at + 1);
+    }
+    if (const std::size_t colon = url.rfind(':'); colon != std::string::npos && url.find(']') == std::string::npos) {
+        url = url.substr(0, colon);
+    }
+    return url;
+}
+
+bool isPictureExtension(const std::filesystem::path& p) {
+    std::string e = p.extension().string();
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return e == ".png" || e == ".jpg" || e == ".jpeg";
+}
+
+} // namespace
+
+std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolder,
+                                       const std::vector<IterationWindow>& windows) {
+    std::vector<ResultCard> out;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const char* sub : {"web", "boards"}) {
+        const fs::path dir = projectFolder / "references" / sub;
+        if (!fs::is_directory(dir, ec)) {
+            continue;
+        }
+        for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)) {
+            if (!e.is_regular_file(ec) || !isPictureExtension(e.path())) {
+                continue;
+            }
+            ResultCard c;
+            c.reference = true;
+            c.kind = ResultKind::Still;
+            c.title = e.path().stem().string();
+            c.image = e.path().string();
+            c.present = true;
+            c.current = true;
+            c.job = "ref:" + e.path().lexically_relative(projectFolder).generic_string();
+            fs::path note = e.path();
+            note.replace_extension(".source.json");
+            nlohmann::json j;
+            if (std::ifstream in(note); in) {
+                j = nlohmann::json::parse(in, nullptr, false);
+            }
+            if (j.is_object()) {
+                c.at = str(j, "fetchedAt");
+                c.imageHash = str(j, "sha256");
+                if (j.value("board", false)) {
+                    const auto m = j.find("members");
+                    const std::size_t n = m != j.end() && m->is_array() ? m->size() : 0;
+                    c.source = n > 0 ? fmt::format("Board of {}", n) : std::string("Board");
+                } else {
+                    c.sourceUrl = str(j, "finalUrl").empty() ? str(j, "url") : str(j, "finalUrl");
+                    c.source = hostOf(c.sourceUrl);
+                }
+            }
+            if (c.at.empty()) {
+                // No note: the file's own time, in the journal's format.
+                const auto t = fs::last_write_time(e.path(), ec);
+                if (!ec) {
+                    const auto sys = std::chrono::system_clock::now() +
+                                     std::chrono::duration_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now());
+                    const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+                    std::tm tm{};
+                    gmtime_r(&tt, &tm);
+                    char buf[32];
+                    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+                    c.at = buf;
+                }
+            }
+            if (const auto made = parseIsoTime(c.at)) {
+                for (const IterationWindow& w : windows) {
+                    if (*made >= w.from && (!w.to || *made <= *w.to)) {
+                        c.iteration = w.id;
+                        c.n = w.n;
+                        break;
+                    }
+                }
+            }
+            out.push_back(std::move(c));
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const ResultCard& a, const ResultCard& b) { return a.job < b.job; });
     return out;
 }
 
@@ -266,11 +363,19 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
     }
     // ADR-2420: an agent's own previews, in the iteration that asked for them.
     for (const ResultCard& a : agentCards) {
+        if (filter == ResultFilter::Clips) {
+            continue;
+        }
+        bool placed = false;
         for (ResultGroup& g : groups) {
-            if (g.iteration == a.iteration && filter != ResultFilter::Clips) {
+            if (!a.iteration.empty() && g.iteration == a.iteration) {
                 g.cards.push_back(a);
+                placed = true;
                 break;
             }
+        }
+        if (!placed && a.reference) {
+            other.cards.push_back(a); // a reference kept before any iteration here, or from an earlier session
         }
     }
     if (filter == ResultFilter::ThisIteration) {

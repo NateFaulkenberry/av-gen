@@ -16,6 +16,7 @@
 #include "api/session.hpp"
 #include "api/version.hpp"
 #include "assets/archive_extract.hpp"
+#include "assets/contact_sheet.hpp"
 #include "assets/image.hpp"
 #include "assets/web_fetch.hpp"
 #include "core/hash.hpp"
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <fstream>
 #include <sstream>
@@ -287,6 +289,194 @@ ToolResult startFetch(const json& args, ai::ToolContext& ctx) {
     json jobRequest{{"url", request.url}, {"name", request.base}};
     return startCpuJob(*session, "reference.fetch_image", "fetch", std::move(jobRequest),
                        [request](CpuJobContext& job) { return runFetch(request, job); });
+}
+
+// ---- reference.board ----------------------------------------------------------------------------------------------------
+
+constexpr std::size_t kBoardMinImages = 2;
+constexpr std::size_t kBoardMaxImages = 16;
+constexpr std::uint32_t kBoardCell = 256;
+
+struct BoardRequest {
+    std::string base;
+    std::string title;
+    std::uint32_t columns = 0;
+    std::vector<fs::path> images; // each inside <project>/references, checked on the host thread
+    fs::path folder;              // <project>/references/boards
+    fs::path project;
+};
+
+// The host of a URL ("https://upload.example.org/a/b.jpg" -> "upload.example.org"); "" when there is none.
+std::string hostOfUrl(const std::string& url) {
+    std::string rest = url;
+    if (const std::size_t scheme = rest.find("://"); scheme != std::string::npos) {
+        rest = rest.substr(scheme + 3);
+    }
+    rest = rest.substr(0, rest.find_first_of("/?#"));
+    if (const std::size_t at = rest.rfind('@'); at != std::string::npos) {
+        rest = rest.substr(at + 1);
+    }
+    if (const std::size_t colon = rest.rfind(':'); colon != std::string::npos && rest.find(']') == std::string::npos) {
+        rest = rest.substr(0, colon); // the port is not part of where it came from
+    }
+    return rest;
+}
+
+CpuJobOutcome runBoard(const BoardRequest& request, CpuJobContext& job) {
+    CpuJobOutcome out;
+    job.progress(0.05, "reading the images");
+    std::vector<scene::TextureData> images;
+    json members = json::array();
+    for (std::size_t i = 0; i < request.images.size(); ++i) {
+        if (job.cancelled()) {
+            out.error = jobError(ToolErrorCode::Cancelled, "the board was cancelled", "call reference.board again");
+            return out;
+        }
+        const fs::path& file = request.images[i];
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec) || fs::file_size(file, ec) > 64ull * 1024 * 1024) {
+            out.error = jobError(ToolErrorCode::NotFound, fmt::format("'{}' is not an image file in the project (or is over 64 MB)",
+                                                                       file.filename().string()),
+                                 "list the images with their relativePath from reference.fetch_image");
+            return out;
+        }
+        auto img = assets::loadImage(file, true);
+        if (!img) {
+            out.error = jobError(ToolErrorCode::Unsupported,
+                                 fmt::format("'{}' does not read as an image: {}", file.filename().string(), img.error().message),
+                                 "use PNG, JPEG or Radiance HDR files");
+            return out;
+        }
+        json member{{"path", file.lexically_relative(request.project).generic_string()}};
+        fs::path note = file;
+        note.replace_extension(".source.json");
+        std::ifstream in(note);
+        if (in) {
+            const json src = json::parse(in, nullptr, false);
+            if (src.is_object()) {
+                const std::string url = src.value("finalUrl", src.value("url", std::string{}));
+                if (!url.empty()) {
+                    member["url"] = url;
+                    member["host"] = hostOfUrl(url);
+                }
+            }
+        }
+        members.push_back(std::move(member));
+        images.push_back(std::move(*img));
+        job.progress(0.05 + 0.7 * static_cast<double>(i + 1) / static_cast<double>(request.images.size()), "reading the images");
+    }
+    std::vector<const scene::TextureData*> tiles;
+    for (const scene::TextureData& t : images) {
+        tiles.push_back(&t);
+    }
+    std::uint32_t columns = request.columns;
+    if (columns == 0) {
+        columns = static_cast<std::uint32_t>(std::ceil(std::sqrt(static_cast<double>(tiles.size()))));
+    }
+    const scene::TextureData sheet = assets::contactSheet(tiles, kBoardCell, columns);
+    job.progress(0.9, "saving");
+    std::error_code ec;
+    fs::create_directories(request.folder, ec);
+    const auto names = reserveReferenceNames(request.folder, request.base, "png");
+    if (!names) {
+        out.error = jobError(ToolErrorCode::Unavailable, names.error());
+        return out;
+    }
+    const auto drop = [&] {
+        fs::remove(names->image, ec);
+        fs::remove(names->source, ec);
+    };
+    if (auto w = assets::writePng(names->image, sheet.width, sheet.height,
+                                  std::span<const std::uint8_t>(sheet.data.data(), sheet.data.size()));
+        !w) {
+        drop();
+        out.error = jobError(ToolErrorCode::Unavailable, fmt::format("cannot write the board: {}", w.error().message));
+        return out;
+    }
+    const json note{{"board", true}, {"title", request.title}, {"fetchedAt", isoNow()}, {"members", members},
+                    {"width", sheet.width}, {"height", sheet.height}};
+    const std::string noteText = note.dump(2) + "\n";
+    if (auto w = writeFileAtomic(names->source, noteText); !w) {
+        drop();
+        out.error = jobError(ToolErrorCode::Unavailable, fmt::format("cannot write the board's note: {}", w.error().message));
+        return out;
+    }
+    std::error_code sizeEc;
+    const std::uint64_t bytes = fs::file_size(names->image, sizeEc);
+    const auto relative = [&](const fs::path& p) { return p.lexically_relative(request.project).generic_string(); };
+    out.result = json{{"path", names->image.string()},
+                      {"relativePath", relative(names->image)},
+                      {"source", names->source.string()},
+                      {"width", sheet.width},
+                      {"height", sheet.height},
+                      {"images", members.size()},
+                      {"summary", fmt::format("made the board {} from {} images ({} x {})", relative(names->image),
+                                              members.size(), sheet.width, sheet.height)}};
+    out.outputs.push_back(json{{"path", names->image.string()}, {"bytes", bytes}});
+    out.outputs.push_back(json{{"path", names->source.string()}, {"bytes", noteText.size()}, {"sha256", sha256Hex(noteText)}});
+    return out;
+}
+
+ToolResult startBoard(const json& args, ai::ToolContext& ctx) {
+    Session* session = ctx.session();
+    if (session == nullptr) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition, "'reference.board' runs inside a session",
+                                   "call it through api::Session::call");
+    }
+    BoardRequest request;
+    request.project = ctx.paths().projectFolder();
+    if (request.project.empty()) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                   "there is no project folder to save the board in (the project has never been saved)",
+                                   "save the project first (project.save_as)");
+    }
+    const auto base = referenceBaseName(args.contains("name") ? std::optional<std::string>(args.at("name").get<std::string>())
+                                                              : std::nullopt,
+                                        "board");
+    if (!base) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, base.error(),
+                                   "pass a plain name such as \"brick moods\", or leave name out", json{{"field", "name"}});
+    }
+    request.base = *base == "image" ? std::string("board") : *base;
+    request.title = args.value("title", std::string{});
+    request.columns = static_cast<std::uint32_t>(std::clamp(args.value("columns", 0), 0, 8));
+    const json& list = args.at("images");
+    if (!list.is_array() || list.size() < kBoardMinImages || list.size() > kBoardMaxImages) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                   fmt::format("a board takes {} to {} images", kBoardMinImages, kBoardMaxImages),
+                                   "list the images' relativePath values from reference.fetch_image", json{{"field", "images"}});
+    }
+    const fs::path references = request.project / "references";
+    for (const json& item : list) {
+        if (!item.is_string()) {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments, "images holds project paths, as strings", "",
+                                       json{{"field", "images"}});
+        }
+        fs::path p(item.get<std::string>());
+        if (p.is_relative()) {
+            p = request.project / p;
+        }
+        const auto checked = ctx.paths().forRead(p.string());
+        if (!checked) {
+            return ToolResult::failure(checked.error());
+        }
+        std::error_code ec;
+        const fs::path rel = fs::weakly_canonical(*checked, ec).lexically_relative(fs::weakly_canonical(references, ec));
+        if (rel.empty() || *rel.begin() == "..") {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                       fmt::format("'{}' is not inside the project's references/ folder", item.get<std::string>()),
+                                       "a board is made of reference images (references/web/...)", json{{"field", "images"}});
+        }
+        request.images.push_back(*checked);
+    }
+    const auto folder = ctx.paths().forWrite((request.project / "references" / "boards").string());
+    if (!folder) {
+        return ToolResult::failure(folder.error());
+    }
+    request.folder = *folder;
+    json jobRequest{{"name", request.base}, {"images", list}};
+    return startCpuJob(*session, "reference.board", "board", std::move(jobRequest),
+                       [request](CpuJobContext& job) { return runBoard(request, job); });
 }
 
 } // namespace
@@ -900,6 +1090,48 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
     file.definition.since = kApiLevel; // additive
     file.execute = startFileFetch;
     registry.add(std::move(file));
+    {
+        ai::Tool board;
+        board.definition.name = "reference.board";
+        board.definition.title = "Make a reference board from saved reference images";
+        board.definition.description =
+            "Put 2 to 16 reference images you already saved (reference.fetch_image) on one picture, a board the person can "
+            "open in Create and note: use it when you want to show a set of references together (the mood of a place, the "
+            "variety of a plant). Saved as references/boards/<name>.png with <name>.source.json beside it, which keeps each "
+            "image's path and the address it came from. Images are shrunk to 256 px tiles in a grid. A CPU job: returns "
+            "{job} at once; job.wait gives {path, relativePath, source, width, height, images}. A name already taken gets "
+            "-2, -3: nothing is overwritten. Needs a saved project.";
+        board.definition.inputSchema = schema::object(
+            {{"images", schema::array(schema::string("An image in the project's references/ folder, relative to the project"),
+                                      "The images, in reading order (2 to 16)")},
+             {"name", schema::string("The board's file name without extension (default: board)")},
+             {"title", schema::string("What the board shows, kept in the note: \"mossy bark, three trees\"")},
+             {"columns", schema::integer("Tiles per row, 1 to 8 (default: a near-square grid)", 0, 8)}},
+            {"images"});
+        board.definition.outputSchema =
+            schema::object({{"job", schema::string("The job's id: job.wait for the result, job.status for progress, "
+                                                   "job.cancel to stop")},
+                            {"state", schema::string("queued")},
+                            {"kind", schema::string("board")},
+                            {"tool", schema::string("The tool that started it")}},
+                           {"job", "state", "kind", "tool"}, true);
+        ai::ToolAnnotations b;
+        b.readOnly = false;
+        b.mutatesProject = false; // a file beside the project, never its document
+        b.mutatesSession = true;  // a job record
+        b.idempotent = false;
+        b.expensive = false;
+        b.undoable = false;
+        b.supportsCancellation = true;
+        b.supportsProgress = true;
+        b.deterministic = true;
+        b.executionClass = ai::ExecutionClass::Job;
+        b.permissions = {"write"};
+        board.definition.annotations = ai::withLive(b, ai::LiveShow::Never, "making the picture competes with the live frame for the machine");
+        board.definition.since = kApiLevel; // additive
+        board.execute = startBoard;
+        registry.add(std::move(board));
+    }
 }
 
 } // namespace avgen::api

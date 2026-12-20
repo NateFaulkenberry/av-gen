@@ -2,6 +2,7 @@
 
 #include "ai/art_lane.hpp"
 #include "ai/art_sandbox.hpp"
+#include "assets/contact_sheet.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
 
@@ -2548,6 +2549,32 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
     {
         std::ofstream out(outDir / "handoff.json", std::ios::trunc);
         out << handoff.dump(2) << "\n";
+    }
+    // A small picture for the person to see: the material as a lit plane, then its maps, in art/preview/ where Create
+    // shows it as a result card. Failing to write it never fails the render.
+    {
+        std::vector<const scene::TextureData*> tiles;
+        scene::TextureData lit;
+        const auto find = [&](const char* u) -> const scene::TextureData* {
+            const auto it = byUsage.find(u);
+            return it == byUsage.end() ? nullptr : &it->second;
+        };
+        if (const scene::TextureData* base = find("baseColor")) {
+            lit = assets::litPlane(*base, find("normal"), 192);
+            tiles.push_back(&lit);
+        }
+        for (const char* u : {"baseColor", "normal", "roughness", "metallic", "ambientOcclusion", "height", "emissive",
+                              "opacity"}) {
+            if (const scene::TextureData* t = find(u); t != nullptr && !(std::string(u) == "height" && heightOnly)) {
+                tiles.push_back(t);
+            }
+        }
+        if (!tiles.empty()) {
+            const scene::TextureData sheet = assets::contactSheet(tiles, 192, std::min<std::size_t>(tiles.size(), 4));
+            const fs::path previewDir = project / "art" / "preview";
+            fs::create_directories(previewDir, ec);
+            (void)savePng(previewDir / (name + "_designer.png"), sheet);
+        }
     }
     // The recipe is the source: the library material and every setting, as the call gave them, so a later
     // designer.render with its arguments makes these maps again. Never a copy of the library material itself.

@@ -543,6 +543,20 @@ TEST_CASE("designer.render: settings checked against the material, 8-bit maps un
     CHECK(handoff.at("seed") == 7);
     CHECK(handoff.at("maps").at("orm") == "art/materials/wet_cobble/wet_cobble_orm.png");
 
+    // A picture the person can see: the lit plane and the maps on one sheet in art/preview/, listed as produced so
+    // Create shows it as a result card.
+    const fs::path preview = project / "art" / "preview" / "wet_cobble_designer.png";
+    REQUIRE(fs::is_regular_file(preview));
+    auto sheet = assets::loadImage(preview, false);
+    REQUIRE(sheet);
+    CHECK(sheet->width > 192);
+    CHECK(sheet->height >= 192);
+    bool listed = false;
+    for (const json& f : r.result.at("produced")) {
+        listed = listed || f.at("path") == "art/preview/wet_cobble_designer.png";
+    }
+    CHECK(listed);
+
     // The recipe is the source: art/src/designer/<name>.recipe.json holds the library material and every setting, and
     // replaying its arguments renders the same maps.
     CHECK(r.result.at("source") == "art/src/designer/wet_cobble.recipe.json");
@@ -564,7 +578,8 @@ TEST_CASE("designer.render: settings checked against the material, 8-bit maps un
                                             "art/materials/wet_cobble/wet_cobble_baseColor.png",
                                             "art/materials/wet_cobble/wet_cobble_height.png",
                                             "art/materials/wet_cobble/wet_cobble_normal.png",
-                                            "art/materials/wet_cobble/wet_cobble_orm.png"});
+                                            "art/materials/wet_cobble/wet_cobble_orm.png",
+                                            "art/preview/wet_cobble_designer.png"});
 
     SECTION("for one model, the maps go to its work folder") {
         const api::CallResult m = lane.call(

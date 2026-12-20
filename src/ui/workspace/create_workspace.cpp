@@ -2137,11 +2137,20 @@ std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) cons
         folder = folder.parent_path();
     }
     std::error_code ec;
-    return groupResults(parseOutputs(outputs_), iterationWindows(model_.log()), filter, sources,
-                        model_.review().attachments(),
-                        agentPreviewCards(model_.log(), folder, [&ec](const std::filesystem::path& f) {
-                            return std::filesystem::is_regular_file(f, ec);
-                        }));
+    const std::vector<IterationWindow> windows = iterationWindows(model_.log());
+    std::vector<ResultCard> agentCards = agentPreviewCards(model_.log(), folder, [&ec](const std::filesystem::path& f) {
+        return std::filesystem::is_regular_file(f, ec);
+    });
+    // The project's reference pictures (fetched images, boards) are cards too. The folders are read at most once a
+    // second: this runs every frame.
+    const auto now = std::chrono::steady_clock::now();
+    if (referenceFolder_ != folder || now - referencesRead_ > std::chrono::seconds(1)) {
+        referenceFolder_ = folder;
+        referencesRead_ = now;
+        referenceCache_ = referenceCards(folder, windows);
+    }
+    agentCards.insert(agentCards.end(), referenceCache_.begin(), referenceCache_.end());
+    return groupResults(parseOutputs(outputs_), windows, filter, sources, model_.review().attachments(), agentCards);
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {

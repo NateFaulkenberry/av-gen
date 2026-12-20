@@ -64,6 +64,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"document.patch", LiveShow::Never},
     {"reference.fetch_image", LiveShow::Never}, // a web fetch competes with the live frame
     {"reference.fetch_file", LiveShow::Never},
+    {"reference.board", LiveShow::Never},       // a CPU picture
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
     {"sequencer.delete_key", LiveShow::Never},
     {"document.get", LiveShow::Never},

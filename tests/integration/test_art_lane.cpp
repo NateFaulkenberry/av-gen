@@ -453,6 +453,11 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
     CHECK(prelude.find("\nimport bpy, bmesh, mathutils\nfrom mathutils import Vector, Matrix, Euler, Quaternion\n") !=
           std::string::npos);
     CHECK(prelude.find("import bpy, bmesh, mathutils") < prelude.find("_avgen_bpy.app.handlers"));
+    // The preview helper: the person's pictures, into the preview folder, with the scene's own settings put back.
+    CHECK(prelude.find("def avgen_preview(name, target=None, turntable=False, size=512)") != std::string::npos);
+    CHECK(prelude.find("BLENDER_WORKBENCH") != std::string::npos);
+    CHECK(prelude.find("AVGEN_PREVIEW, _stem + \".png\"") != std::string::npos);
+    CHECK(prelude.find("_scene.render.engine, _scene.render.resolution_x") != std::string::npos);
 }
 
 TEST_CASE("blender.run: a script that uses bpy without importing it runs, the prelude having imported it",
@@ -467,6 +472,47 @@ TEST_CASE("blender.run: a script that uses bpy without importing it runs, the pr
     const api::CallResult r = lane.call("blender.run", json{{"code", "usebpy\n"}}, [] { return false; });
     INFO(r.toWire().dump());
     CHECK(r.success);
+}
+
+TEST_CASE("avgen_preview in a real headless Blender: a scene, one object, and a turntable each make a PNG in art/preview and "
+          "leave the scene's settings as they were",
+          "[ai][art][blender-real][needs-lock]") {
+    const fs::path blender = "/Applications/Blender.app/Contents/MacOS/Blender";
+    if (!fs::exists(blender)) {
+        SKIP("Blender is not installed here");
+    }
+    const fs::path root = fs::temp_directory_path() / "avgen-preview-helper";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "art" / "work");
+    const fs::path script = root / "run.py";
+    {
+        std::ofstream out(script);
+        out << ai::artPrelude((root / "art").string()) << R"PY(
+_avgen_bpy.ops.wm.read_factory_settings(use_empty=True)
+_avgen_bpy.ops.mesh.primitive_monkey_add()
+_obj = _avgen_bpy.context.active_object
+_avgen_bpy.context.scene.render.engine = "CYCLES"
+_before = (_avgen_bpy.context.scene.render.engine, _avgen_bpy.context.scene.render.resolution_x, _avgen_bpy.context.scene.camera)
+avgen_preview("whole")
+avgen_preview("one", target=_obj)
+avgen_preview("turn", target=_obj, turntable=True)
+_after = (_avgen_bpy.context.scene.render.engine, _avgen_bpy.context.scene.render.resolution_x, _avgen_bpy.context.scene.camera)
+assert _before == _after, (_before, _after)
+assert not _avgen_os.path.exists(_avgen_os.path.join(AVGEN_ART, "work", "_preview_frames"))
+)PY";
+    }
+    const std::string command = "'" + blender.string() + "' -b --factory-startup --python-exit-code 1 --python '" + script.string() + "' > '" +
+                                (root / "log.txt").string() + "' 2>&1";
+    const int rc = std::system(command.c_str());
+    INFO("blender exit " << rc);
+    CHECK(rc == 0);
+    for (const char* name : {"whole", "one", "turn"}) {
+        INFO(name);
+        CHECK(fs::is_regular_file(root / "art" / "preview" / (std::string(name) + ".png")));
+    }
+    CHECK(fs::file_size(root / "art" / "preview" / "turn.png") > fs::file_size(root / "art" / "preview" / "one.png"));
+    fs::remove_all(root, ec);
 }
 
 TEST_CASE("The produced-file diff: new and changed files under art/, hashed; links are not followed", "[ai][art][adr2419]") {

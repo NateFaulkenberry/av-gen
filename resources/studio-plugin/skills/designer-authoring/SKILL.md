@@ -43,6 +43,9 @@ Tileable (not tied to one model): `art/materials/<name>/`. For one model: pass `
 | `<name>_emissive.png`, `<name>_opacity.png` | when the material makes them |
 | `handoff.json` | which material, graph, settings and seed made these maps |
 
+Every render also writes `art/preview/<name>_designer.png`: the material on a lit plane, then the maps side by side.
+The person sees it as a card in Create; tell them which one to open.
+
 The source is `art/src/designer/<name>.recipe.json`, which Studio writes on every render: the library material and the
 exact arguments of the call (`arguments`). To remake the maps, or to vary them, call `designer.render` with those
 arguments (change `seed`, `params` or `size` for a variation, and `name` to keep both). Never copy the library `.sbsar`
