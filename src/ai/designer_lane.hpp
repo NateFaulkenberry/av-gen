@@ -6,11 +6,14 @@
 //                             Painter installs with itself (read in place, never copied)
 //   designer.info             one material's graphs, settings, presets and maps, as Designer's renderer reports them
 //   designer.render           a material rendered to texture maps under the project's art/ folder
-//   designer.cook             an editable Designer graph (.sbs) in the project compiled into a material (.sbsar)
+//   designer.cook             an editable Designer graph (.sbs) in the project compiled into a material (.sbsar): one
+//                             under art/src, or one the agent writes through the call (art/src/designer/<name>.sbs)
+//   designer.search_docs      Designer's own bundled docs (the .sbs format reference, the Python API, the samples, the
+//   designer.read_doc         templates and the library graphs), searched and read in place by Studio: no process
 //   designer.bake_mesh_maps   ambient occlusion, curvature and thickness baked from a model in the project
 //
-// Every call runs one of the command-line tools Designer installs (`sbsrender`, `sbscooker`, `substance3d_baker`) in a
-// fresh process, inside the art sandbox (ai/art_sandbox) with what Designer needs and nothing more: no window, no network
+// Every call but the docs' and designer.blend_maps (both run in Studio) runs one of the command-line tools Designer
+// installs (`sbsrender`, `sbscooker`, `substance3d_baker`) in a fresh process, inside the art sandbox (ai/art_sandbox) with what Designer needs and nothing more: no window, no network
 // (localhost included), no Keychain, NO GPU (IOKit is denied; the renderer runs on its CPU engine, the baker with
 // `--cpu`), writes only to the project's `art/` folder and the lane's scratch folder, and Adobe's own preference, support
 // and cache folders are never opened. The tools need no licence check (measured: they run with the Keychain, the
@@ -43,6 +46,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -118,6 +122,62 @@ void flipNormalGreen(scene::TextureData& normal);
 // The shared map file suffix for a Substance output usage ("baseColor" -> "baseColor", "ambientOcclusion" -> "orm"),
 // or empty when the usage is not one AV Gen reads.
 [[nodiscard]] std::string mapSuffixForUsage(std::string_view usage);
+
+// ---- an agent-written graph -------------------------------------------------------------------------------------------
+
+// The largest .sbs designer.cook takes.
+inline constexpr std::size_t kSbsMaxBytes = 2u << 20;
+// Whether `xml` is an .sbs designer.cook may compile, before any Designer process sees it: well-formed XML (no DOCTYPE or
+// entity declarations), one <package> root, at most kSbsMaxBytes, and every file it refers to (a dependency's filename, a
+// resource's filepath) either one of Designer's own packages (`sbs://...`), the package itself (`?himself`), or a file
+// inside the project; never a `..` step, never a `file:` URL. `sbsFile` is where the graph is (relative references are
+// read from its folder). The error names the line.
+[[nodiscard]] Result<void> checkSbsGraph(std::string_view xml, const std::filesystem::path& sbsFile,
+                                         const std::filesystem::path& project);
+// sbscooker's complaint, short: its error lines without the tool's own prefixes and the lines it adds after every
+// failure, paths made relative to the project (and Designer's packages folder written sbs://), at most three lines and
+// a few hundred characters, with the line and column when it gave them. Empty when it printed no error.
+[[nodiscard]] std::string tidyCookerMessage(const std::string& out, const std::string& err, const std::filesystem::path& project,
+                                            const std::filesystem::path& packages = {});
+
+// ---- Designer's bundled docs ------------------------------------------------------------------------------------------
+
+// Designer's own documentation, read in place from the installed bundle's Resources folder: no process, no network, and
+// nothing copied anywhere. Pages:
+//   reference/sbs_reference         the .sbs (XML) format reference
+//   python/<path>                   the Python API (HTML, as text)
+//   samples/<name>                  the Python samples that build graphs
+//   templates/<name>                the material templates (.sbs), icons left out
+//   library/<name>                  the library graphs (.sbs): searched by name, graph identifiers and description
+class DesignerDocs {
+public:
+    explicit DesignerDocs(std::filesystem::path resources) : dir_(std::move(resources)) {}
+    // Pages whose path, title or text hold the query's words, best first: {page, title, snippet}.
+    [[nodiscard]] Result<nlohmann::json> search(const std::string& query, const std::string& section, int maxResults);
+    // One page's text from `offset`, at most 24 KB: {page, title, text, nextOffset (null at the end)}.
+    [[nodiscard]] Result<nlohmann::json> page(const std::string& path, std::size_t offset);
+    [[nodiscard]] static const std::vector<std::string>& sections();
+
+private:
+    struct Page {
+        std::string path;
+        std::string title;
+        std::filesystem::path file;
+        std::string text;  // empty for a library graph until it is read
+        std::string lower; // what search looks at, lower case
+        bool lazy = false; // a library graph: text read when the page is
+    };
+    Result<void> load();
+    std::filesystem::path dir_;
+    std::mutex mutex_;
+    bool loaded_ = false;
+    std::vector<Page> pages_;
+    std::map<std::string, std::size_t> byPath_;
+};
+// `<app>/Contents/Resources`.
+[[nodiscard]] std::filesystem::path designerResources(const std::filesystem::path& app);
+// An HTML page as plain text: no tags, scripts or styles; entities decoded; paragraphs on their own lines.
+[[nodiscard]] std::string htmlToText(std::string_view html);
 
 // ---- the tools --------------------------------------------------------------------------------------------------------
 
@@ -204,6 +264,7 @@ private:
     api::CallResult cook(const nlohmann::json& arguments, const std::filesystem::path& project,
                          const std::function<bool()>& cancelled);
     api::CallResult blend(const nlohmann::json& arguments, const std::filesystem::path& project) const;
+    api::CallResult docs(const std::string& tool, const nlohmann::json& arguments);
     api::CallResult bake(const nlohmann::json& arguments, const std::filesystem::path& project,
                          const std::function<bool()>& cancelled);
 
@@ -212,6 +273,7 @@ private:
     std::filesystem::path scratch_;
     int runs_ = 0;
     int bundled_ = 0; // Painter's .sbsar count, at configure
+    std::shared_ptr<DesignerDocs> docs_; // Designer's bundled docs, at configure
     struct CachedInfo {
         std::uintmax_t bytes = 0;
         std::int64_t modified = 0;

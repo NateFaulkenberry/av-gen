@@ -147,8 +147,11 @@ AgentRole artRole(const ArtApps& apps) {
                   "designer_blend_maps to mix the clean and the worn material by its mask. For a model already in the "
                   "scene, do not rebuild it: end your report with the map paths by slot and the model node and "
                   "material each set is for; the orchestrator puts them on with material.set_textures. For a new "
-                  "model, build its material from the maps in Blender and export the GLB. The designer-authoring skill "
-                  "has the details.\n";
+                  "model, build its material from the maps in Blender and export the GLB. Only when no library "
+                  "material fits, author your own graph: read the format with designer_search_docs and "
+                  "designer_read_doc (the .sbs reference, a template or a library graph as a model), then pass its XML "
+                  "to designer_cook with a name; Studio keeps it as art/src/designer/<name>.sbs and compiles it. The "
+                  "designer-authoring skill has the details.\n";
     }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "

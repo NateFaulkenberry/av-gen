@@ -1,6 +1,6 @@
 ---
 name: designer-authoring
-description: How to make texture maps with Substance 3D Designer's tools: find a material, read its settings, render tileable PBR maps into art/materials, bake mesh maps, wear that follows a model (bake, generator, blend_maps), and get the maps onto a model. Read before any designer.* call.
+description: How to make texture maps with Substance 3D Designer's tools: find a material, read its settings, render tileable PBR maps into art/materials, bake mesh maps, wear that follows a model (bake, generator, blend_maps), get the maps onto a model, and, when no library material fits, write your own Designer graph (.sbs) and compile it. Read before any designer.* call.
 ---
 
 # Substance materials with the designer tools
@@ -91,10 +91,96 @@ the art-handoff skill):
    `art/src/designer/<name>.recipe.json`.
 5. Put the result on the model as above.
 
-## Your own graph
+## Your own graph (only when no library material fits)
 
-`designer.cook` compiles an editable Designer graph (`.sbs`, written under `art/src/designer/`) into a material in
-`art/materials/<graph>/`. Then `designer.info` and `designer.render` take it like any other.
+Render a library material first: there are hundreds, and `designer.info` shows how far their settings go. Write a graph
+only when none of them can make the surface (a specific pattern, a logo-like layout, a combination no material offers).
+
+### Read before you write
+
+Designer's own docs are installed with it; read them in place (no process, safe at any time):
+
+- `designer.search_docs` with words (`"paraminput defaultWidget"`, `"compInstance outputBridging"`), optionally a
+  `section`: `reference` (the `.sbs` XML format), `python` (the Python API), `samples` (Python that builds graphs),
+  `templates` (the material templates), `library` (Designer's library graphs, by name and description).
+- `designer.read_doc` with a page from the results: `reference/sbs_reference`, `library/clouds_1`,
+  `templates/10_01_scan_pbr_metallic_roughness`. Long pages come in parts: pass `nextOffset` as `offset`.
+- Model your graph on a small library graph (`library/normal_color`, `library/clouds_1`) or a template: copy its
+  structure and element order, not its content. The reader is strict: a missing member (a `<defaultWidget>` without
+  `<options/>`) is an error with its line and column.
+
+### Compile
+
+`designer.cook` with `name` and `xml` (the whole graph): Studio checks it, keeps it as `art/src/designer/<name>.sbs` (the
+source; write it again under the same name to change it) and compiles it to `art/materials/<name>/<name>.sbsar`. Then
+`designer.info` and `designer.render` take that material like any other. An `.sbs` already under `art/src/` compiles
+with `sbs` instead. Studio refuses, before anything runs: XML that is not well-formed (with the line), a DOCTYPE, a
+graph over 2 MB, and any file reference other than Designer's own packages (`sbs://<name>.sbs`, `sbs://resources/...`),
+the package itself (`?himself`) or a file inside the project below the graph's folder; never `..`, `file:` or an
+absolute path outside the project. A compile that fails says why in a line or two (often with the line and column):
+fix that, cook again.
+
+### The smallest working graph
+
+One colour setting, one uniform-colour node, one base-colour output (compiled and rendered on Designer 16):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<package><identifier v="tint"/>
+<formatVersion v="1.1.0.202601"/><updaterVersion v="1.1.0.202601"/>
+<fileUID v="{00000000-0000-0000-0000-000000000001}"/><versionUID v="0"/>
+<dependencies/>
+<content><graph><identifier v="tint"/><uid v="1000"/><graphtype v="material"/>
+<paraminputs><paraminput><identifier v="color"/><uid v="1001"/><type v="2048"/>
+ <defaultValue><constantValueFloat4 v="0.6 0.3 0.2 1"/></defaultValue>
+ <defaultWidget><name v="color"/><options/></defaultWidget></paraminput></paraminputs>
+<graphOutputs><graphoutput><identifier v="basecolor"/><uid v="1100"/>
+ <usages><usage><components v="RGBA"/><name v="baseColor"/></usage></usages></graphoutput></graphOutputs>
+<compNodes>
+ <compNode><uid v="1200"/><GUILayout><gpos v="-80 0 0"/></GUILayout>
+  <compOutputs><compOutput><uid v="1201"/><comptype v="1"/></compOutput></compOutputs>
+  <compImplementation><compFilter><filter v="uniform"/><parameters><parameter><name v="outputcolor"/>
+   <paramValue><dynamicValue><rootnode v="1210"/><paramNodes><paramNode><uid v="1210"/>
+    <GUILayout><gpos v="0 0 0"/></GUILayout><function v="get_float4"/><type v="2048"/>
+    <funcDatas><funcData><name v="get_float4"/><constantValue><constantValueString v="color"/></constantValue>
+    </funcData></funcDatas></paramNode></paramNodes></dynamicValue></paramValue>
+  </parameter></parameters></compFilter></compImplementation></compNode>
+ <compNode><uid v="1300"/><connections><connection><identifier v="inputNodeOutput"/>
+   <connRef v="1200"/><connRefOutput v="1201"/></connection></connections>
+  <GUILayout><gpos v="176 0 0"/></GUILayout>
+  <compImplementation><compOutputBridge><output v="1100"/></compOutputBridge></compImplementation></compNode>
+</compNodes>
+<baseParameters/>
+<root><rootOutputs><rootOutput><output v="1100"/><format v="0"/><usertag v=""/></rootOutput></rootOutputs></root>
+</graph></content></package>
+```
+
+- Every `uid` is a unique number in its graph. A connection names the node (`connRef`) and, when the node has several
+  outputs, which one (`connRefOutput`, a `compOutput` uid). A connection to a uid the graph does not have fails the
+  compile.
+- `comptype` 1 is a colour image, 2 greyscale.
+- Use a library graph as a node: add `<dependency><filename v="sbs://clouds_1.sbs"/><uid v="77"/><type v="package"/>
+  <fileUID v="0"/><versionUID v="0"/></dependency>`, then a node with `<compInstance><path
+  v="pkg:///clouds_1?dependency=77"/><parameters>...</parameters><outputBridgings><outputBridging><uid v="(its
+  compOutput uid)"/><identifier v="Clouds"/></outputBridging></outputBridgings></compInstance>`. Read the library graph
+  for its output identifiers and its settings (`library/clouds_1`).
+
+### Exposing settings
+
+A `<paraminput>` is a setting `designer.render` can change: `identifier` (lower case, what `params` uses), `uid`,
+`type`, `defaultValue`, `defaultWidget` (with `<options/>`, or `default`/`min`/`max` options for a slider). Types:
+256 FLOAT1 (`constantValueFloat1`), 512 FLOAT2, 1024 FLOAT3, 2048 FLOAT4 (a colour), 16 INTEGER1 (`constantValueInt1`),
+32 INTEGER2, 4 a switch (`constantValueBool`). A node uses it through a `dynamicValue` whose `paramNode` is
+`get_float1`/`get_float4`/`get_integer1`/`get_bool` with the identifier, as `outputcolor` above; the same works for a
+library node's parameter. `designer.info` on the compiled material lists the settings: check them there.
+
+### Naming the outputs
+
+Give each `graphoutput` a usage, and `designer.render` writes it under the shared names: `baseColor` ->
+`<name>_baseColor.png`; `roughness`, `metallic`, `ambientOcclusion` -> packed into `<name>_orm.png`; `normal` ->
+`<name>_normal.png` (write DirectX, Substance's convention, or say `normalFormat`); `height`, `emissive`, `opacity` ->
+their own files. An output with no usage is written only when asked for by its identifier in `maps`. Make outputs
+greyscale (`comptype` 2) for roughness, metallic, occlusion and height.
 
 ## Limits
 
