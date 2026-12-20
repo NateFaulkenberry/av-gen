@@ -156,6 +156,8 @@ inline constexpr ToolId timeline_color_group{.name = "timeline.color_group", .do
 inline constexpr ToolId timeline_delete_group{.name = "timeline.delete_group", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
 inline constexpr ToolId timeline_fold{.name = "timeline.fold", .domain = "timeline", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_organise{.name = "timeline.organise", .domain = "timeline", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot for its undo entry, which stalls the live frame"};
+inline constexpr ToolId camera_check_route{.name = "camera.check_route", .domain = "camera", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "it walks every instance of the scene, which stalls the live frame"};
+inline constexpr ToolId camera_set_path{.name = "camera.set_path", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
 inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
 inline constexpr ToolId document_schema{.name = "document.schema", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -165,7 +167,7 @@ inline constexpr ToolId project_validate_start{.name = "project.validate_start",
 inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 151> kAll{
+inline constexpr std::array<ToolId, 153> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -310,6 +312,8 @@ inline constexpr std::array<ToolId, 151> kAll{
     timeline_delete_group,
     timeline_fold,
     timeline_organise,
+    camera_check_route,
+    camera_set_path,
     document_get,
     document_schema,
     document_validate,
