@@ -65,6 +65,25 @@ fs::path glowmere() {
     return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
 }
 
+// The scene's models are gitignored assets: a fresh worktree has none, and the digest then differs for a reason
+// that says nothing about the matcher. Names the first model the scene lists that is not on disk, or "".
+std::string firstMissingModel(const nlohmann::json& node, const fs::path& dir) {
+    if (node.is_string()) {
+        const std::string v = node.get<std::string>();
+        const fs::path ext = fs::path(v).extension();
+        if ((ext == ".glb" || ext == ".gltf") && !fs::exists(dir / v)) {
+            return v;
+        }
+    } else if (node.is_array() || node.is_object()) {
+        for (const auto& child : node) {
+            if (std::string m = firstMissingModel(child, dir); !m.empty()) {
+                return m;
+            }
+        }
+    }
+    return {};
+}
+
 struct Fnv {
     std::uint64_t h = 1469598103934665603ull;
     void bytes(const void* p, std::size_t n) {
@@ -145,6 +164,9 @@ TEST_CASE("with the key absent, Glowmere behaves exactly as it did before ADR-62
     // The subject exists: no entity in the shipping scene carries the key.
     std::ifstream in(glowmere());
     const nlohmann::json scene = nlohmann::json::parse(in);
+    if (const std::string missing = firstMissingModel(scene, glowmere().parent_path()); !missing.empty()) {
+        SKIP("the scene's models are gitignored assets and '" + missing + "' is not on this machine");
+    }
     for (const auto& e : scene.at("entities")) {
         REQUIRE_FALSE(e.contains("motionMatching"));
     }
