@@ -203,6 +203,7 @@ private:
                            const std::function<bool()>& cancelled);
     api::CallResult cook(const nlohmann::json& arguments, const std::filesystem::path& project,
                          const std::function<bool()>& cancelled);
+    api::CallResult blend(const nlohmann::json& arguments, const std::filesystem::path& project) const;
     api::CallResult bake(const nlohmann::json& arguments, const std::filesystem::path& project,
                          const std::function<bool()>& cancelled);
 

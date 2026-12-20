@@ -20,7 +20,7 @@
 //                                --set-value name is ignored, as the real one ignores it.
 //   sbscooker --output-path <dir> --output-name <stem> <file.sbs>   copies the .sbs (a material JSON as above) to
 //                                <dir>/<stem>.sbsar; a .sbs holding "BROKEN" fails with exit 1
-//   substance3d_baker <Baker> --inputs <mesh> --output_path <dir> --output_name <n> --output_size L,L ...   writes a
+//   substance3d_baker <Baker> --inputs <mesh> --output_path <dir> --output_name <n> --output_size W,H ...   writes a
 //                                grey <dir>/<n>.png
 //
 // Every call records what it was given and what its ops met in $TMPDIR/fake-substance.json (replaced each call):
@@ -444,7 +444,18 @@ int baker(const std::vector<std::string>& args) {
     const std::string name = optionAfter(args, "--output_name");
     const std::string mesh = optionAfter(args, "--inputs");
     const std::string sizeText = optionAfter(args, "--output_size");
-    const int size = sizeText.empty() ? 512 : 1 << std::atoi(sizeText.c_str());
+    // In pixels, as the real one takes it (the renderer's $outputsize is a power of two; the baker's is not).
+    const int size = sizeText.empty() ? 2048 : std::atoi(sizeText.c_str());
+    if (size < 1 || size > 8192) {
+        std::cerr << "[ERROR][CLIParser]Invalid value for option 'output_size'.\n";
+        return 1;
+    }
+    // The bakers that read the low model alone refuse the high-poly option, as the real ones do.
+    if (!args.empty() && (args[0] == "Normal.TangentToWorld" || args[0] == "Position.Rasterised") &&
+        std::find(args.begin(), args.end(), "--use_lowdef_as_highdef") != args.end()) {
+        std::cerr << "[ERROR][CLIParser]Unknown option 'use_lowdef_as_highdef'.\n";
+        return 1;
+    }
     if (slurp(mesh).find("NOUV") != std::string::npos) {
         std::cerr << "[ERROR][Baker] the mesh has no UVs\n";
         return 1;

@@ -209,9 +209,9 @@ TEST_CASE("Shared map names for Substance's output usages", "[ai][art][designer]
 TEST_CASE("The designer tools: schemas, annotations, and text an agent reads with no development wording",
           "[ai][art][designer]") {
     const auto tools = ai::designerToolDefinitions();
-    REQUIRE(tools.size() == 5);
+    REQUIRE(tools.size() == 6);
     for (const char* name : {"designer.list_materials", "designer.info", "designer.render", "designer.cook",
-                             "designer.bake_mesh_maps"}) {
+                             "designer.bake_mesh_maps", "designer.blend_maps"}) {
         CHECK(ai::isDesignerTool(name));
     }
     CHECK_FALSE(ai::isDesignerTool("blender.run"));
@@ -235,4 +235,9 @@ TEST_CASE("The designer tools: schemas, annotations, and text an agent reads wit
     CHECK(render.at("required") == json::array({"material", "name"}));
     CHECK(render.at("properties").at("size").at("maximum") == 4096);
     CHECK(render.at("properties").at("params").at("additionalProperties") == true);
+    // Blending two map sets runs in Studio, not in a Designer tool: nothing to cut off when a show starts.
+    const ai::DesignerToolSpec* blend = ai::findDesignerTool("designer.blend_maps");
+    REQUIRE(blend != nullptr);
+    CHECK_FALSE(blend->launchesApp);
+    CHECK_FALSE(blend->readOnly);
 }

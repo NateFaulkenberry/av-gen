@@ -399,8 +399,9 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
         REQUIRE(t.definition.annotations.liveShow.has_value());
         const ai::ArtToolSpec* spec = ai::findArtTool(t.definition.name);
         REQUIRE(spec != nullptr);
-        // Anything that starts Blender is Never during a show; the doc searches are Safe.
-        CHECK(*t.definition.annotations.liveShow == (spec->launchesApp ? ai::LiveShow::Never : ai::LiveShow::Safe));
+        // Anything that starts an application or writes files is Never during a show; the doc searches are Safe.
+        CHECK(*t.definition.annotations.liveShow ==
+              (spec->launchesApp || !spec->readOnly ? ai::LiveShow::Never : ai::LiveShow::Safe));
     }
     const ai::Tool& run = defs.front();
     CHECK(run.definition.name == "blender.run");

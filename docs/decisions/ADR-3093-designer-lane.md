@@ -102,3 +102,31 @@ the agent builds the material in Blender from the PNGs and exports the GLB, whic
 Proof: `test_designer_lane.cpp` (the recipe's arguments equal the call's, a replay renders the same base colour, no
 `.sbsar` copied, `source` named, the recipe among the produced files; the prefix sits in the rule that closes Claude
 Code's folder and nowhere after it). Both failed before the change.
+
+## Amendment (2026-12-20): phase 2, wear that follows a model
+
+- **The baker's size is in pixels.** `substance3d_baker --output_size` takes pixels, not the renderer's power of two:
+  phase 1 passed `10,10` for a 1024 bake and got a 10 px map. The stand-in took the same wrong reading, so the tests
+  agreed with the defect; it now reads pixels as the real one does. A 256 px bake of a real model is 256 px wide.
+- **Two more bakes**: `worldNormal` (`Normal.TangentToWorld`) and `position` (`Position.Rasterised`), the
+  `world_space_normals` and `position` inputs Painter's generators use for triplanar grunge. Those bakers read the low
+  model alone and refuse the high-poly option (measured), so the lane passes neither.
+- **Image inputs** to `designer.render` (`inputs`, `--set-entry`) already shipped in phase 1; the real route below
+  proves them on Painter's generators.
+- **`designer.blend_maps`**: two map sets mixed by a greyscale mask, the under set where it is black and the over set
+  where it is white (`strength`, `invert`); the normal map is mixed as vectors and renormalised; a map only the under
+  set has is kept; every map must be the mask's size. It runs in Studio on the CPU, not in a Designer process: no
+  sandbox is needed for a process that does not exist, its reads and writes are held to the project's `art/` folder
+  like every other Designer tool, and it is `Never` during a show (seconds of CPU). It writes
+  `art/src/designer/<name>.recipe.json` like a render.
+- **Route 3** ("Painter-lite"): bake AO, curvature, world normals and position; render a generator
+  (`mg_metal_edge_wear`, `mg_dirt`, `mg_dripping_rust`) with them as inputs and `maps: ["output"]`; render the clean
+  and the worn material at the same size; blend. The skills teach it, and teach that maps for a model already in the
+  scene go back to the orchestrator as paths for `material.set_textures` (the art role does not have that tool), while
+  a new model still gets its material in Blender.
+
+Proof: `test_designer_lane.cpp` (a 64 px bake is 64 px; the two new bakes without the high-poly option;
+`designer.blend_maps` pixel by pixel, half strength with a unit-length normal, inverted, and its refusals: a size
+unlike the mask's, a path outside the project, an unknown map). Each failed before the change. The hidden
+`[.substance-designer]` case runs route 3 on the real tools: a generated sphere baked at 256 px, Painter's
+`mg_metal_edge_wear` driven by the bakes, polished and rusty metal blended by its mask, the result unlike either.

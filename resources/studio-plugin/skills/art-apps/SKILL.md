@@ -1,6 +1,6 @@
 ---
 name: art-apps
-description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer) and chains them, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
+description: How the art agent chooses between its applications (Blender, Houdini, Substance 3D Designer) and chains them, how maps reach a model already in the scene, and the shared art/ folder layout every application writes into. Read before deciding how to make an asset.
 ---
 
 # Choosing and chaining the art applications
@@ -19,8 +19,8 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | Rule-based geometry: scatter and arrangements, many variations, fracture, terrain and rock forms, growth, arrays | Houdini | Blender (geometry nodes or a bpy loop) |
 | Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only) | Blender; or say it cannot be brought into the scene yet |
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
-| A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`), put on the model in Blender | Blender shader nodes, baked to maps |
-| Wear and dirt that follow one model's shape (edges, cavities) | Designer: `designer.bake_mesh_maps`, then a generator in `designer.render` | Blender (bake AO, mix by hand) |
+| A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
+| Wear and dirt that follow one model's shape (edges, cavities) | Designer: `designer.bake_mesh_maps`, a generator in `designer.render`, then `designer.blend_maps` (chain 7) | Blender (bake AO, mix by hand) |
 | The person supplied a model | no application: `asset.import` | |
 
 Tie-breakers:
@@ -46,7 +46,7 @@ or `art/materials`; those hold only what the engine or the next step reads.
 |---|---|
 | Blender | `<asset>.blend`, saved by Studio after every `blender.run` that makes an asset, textures packed |
 | Houdini | `<asset>.py` (the source of truth) and the scene beside it, `<asset>.hipnc` (`.hiplc`, `.hip`, as the licence writes); Studio keeps both after every `houdini.run` that makes an asset |
-| Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render`), never a copy of the library `.sbsar` |
+| Substance 3D Designer | `<material>.sbs`, an editable graph; for a material from Adobe's bundled library, `<material>.recipe.json` (the library material and its settings; Studio writes it on every `designer.render` and `designer.blend_maps`), never a copy of the library `.sbsar` |
 | Substance 3D Painter | `<asset>.spp` |
 | Substance 3D Sampler | `<asset>.ssa`, with its input photos in `<asset>/inputs/` |
 
@@ -69,10 +69,15 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    `art/out/<asset>.glb` directly. Check the materials and import it.
 3. **Hand-modelled asset.** Blender alone, as the art-handoff skill describes.
 4. **A surface on a model.** `designer.render` writes `art/materials/<name>/<name>_baseColor.png`, `_orm.png`,
-   `_normal.png` (or, with `asset`, into `art/work/<asset>/maps/`). In `blender.run`, build the model's material from
-   those PNGs, set the UV tiling, and export `art/out/<asset>.glb`; then `asset.import`. The engine reads textures only
-   from the model's own materials unless the engine assigns the maps (the next chain). The designer-authoring skill has
-   the details.
+   `_normal.png` (or, with `asset`, into `art/work/<asset>/maps/`). Then one of two ways:
+   - **The model is already in the scene** (imported earlier, or the person's): do not rebuild it. You have no tool
+     that changes the scene; hand the map paths back instead. Say, in your final report, which model node and which
+     of its materials each set is for, and list the files by slot (`baseColor`, `orm`, `normal`, `emissive`), the
+     normal convention (`opengl`, as Studio writes it) and, for a tiling material, the tiles per UV unit. The
+     orchestrator (or the engine agent) puts them on with `material.set_textures`; you never call it.
+   - **A new model you are making:** in `blender.run`, build its material from the PNGs, set the UV tiling, and export
+     `art/out/<asset>.glb`; then `asset.import`.
+   The designer-authoring skill has the details.
 5. **A tileable surface on the terrain, or on a model without a Blender round trip.** The engine can point a terrain's
    ground and a steep-slope rock at maps in the project (`material.set_textures` on a terrain node, material `ground` or
    `rock`, with `tileMetres` and a rock `slope`), and a model's material at maps the same way. That tool is the engine
@@ -80,13 +85,18 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    less), and say in your answer which set is meant for the ground and which for steep rock, the real-world size of one
    tile in metres, and the normal convention. At most four maps are read across ground and rock together (for example
    ground colour, normal and ORM plus rock colour), so name the four that matter most.
-
-5. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
+6. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
    (chain 1 for each GLB), scatters points and writes the placements with `avgen_export_points`
    (`art/out/<asset>[_<variant>].points.json`, at most 65,536 per file). Import each variant's GLB; do not bake the
    copies into one model. In your final paragraph, name each GLB with its placements file: the engine agent places
    each pair with `scene.create_node {kind: "scatter"}`, drawn as GPU instances. Placements are positions, rotations
    and sizes, not geometry, so this holds on Apprentice too.
+7. **Wear that follows one model** (Painter's job when Painter is not offered). `designer.bake_mesh_maps` the model
+   (`ambientOcclusion`, `curvature`, and `worldNormal` and `position` for triplanar grunge); `designer.render` a
+   generator (`painter:generators/mg_metal_edge_wear`, `mg_dirt`, `mg_dripping_rust`) with those bakes as `inputs` and
+   `maps: ["output"]`, at the bake's size, to get a mask; render the clean and the worn material at that same size;
+   `designer.blend_maps` them with the mask (`under` clean, `over` worn, `asset` the model). The result goes on the
+   model as in chain 4.
 
 **A Houdini Apprentice licence may not export glTF** (`capabilities.gltfExport` is false, and `avgen_export_glb`
 refuses). Always take chain 1 there. Never write geometry out yourself in Python to get around that limit. Apprentice
