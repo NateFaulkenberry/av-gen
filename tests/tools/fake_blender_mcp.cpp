@@ -13,6 +13,7 @@
 //   exec <path>            spawn a program                          sleep <ms>
 //   blender <ms> <file>    start a child process (as blender-mcp starts Blender), write "<server pid> <child pid>"
 //                          to <file>, and wait for the child, which sleeps <ms>
+//   usebpy                 fail with "name 'bpy' is not defined" unless the prelude imported bpy (the CLI namespace is empty)
 //   signal <pid>           a null signal (kill 0) to a process outside the run
 //   selfsignal             fork a child and kill it: the run's own processes stay signalable
 //   fail <message>         answer as a failed tool call (isError)
@@ -302,6 +303,9 @@ bool writeFile(const std::string& path, const std::string& bytes, int& err) {
 // The script's `result` as the fake models the real server: it needs an object to return as structured content.
 json gResult;
 bool gResultSet = false;
+// Whether the prelude put `bpy` in the script's namespace: the real CLI path runs `exec(code, {'result': {}})`, nothing
+// pre-imported, so a script that uses bpy without importing it fails with "name 'bpy' is not defined".
+bool gBpyImported = false;
 bool gResultBad = false;
 
 json runScript(const std::string& script, bool& failed, std::string& failure) {
@@ -530,6 +534,11 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             }
             gResultBad = op == "resultbad";
             gResultSet = true;
+        } else if (op == "usebpy") {
+            if (!gBpyImported) {
+                failed = true;
+                failure = "Blender error: name 'bpy' is not defined";
+            }
         } else if (op == "fail") {
             failed = true;
             std::getline(words, failure);
@@ -734,6 +743,7 @@ int main(int argc, char** argv) {
                 bool failed = false;
                 std::string failure;
                 gResultSet = gResultBad = false;
+                gBpyImported = at != std::string::npos && code.substr(0, at).find("\nimport bpy, bmesh, mathutils\n") != std::string::npos;
                 json steps = runScript(script, failed, failure);
                 // Studio's normaliser (appended to the script) wraps a value that is not a dict; without it the
                 // real server answers a non-object result with an error.

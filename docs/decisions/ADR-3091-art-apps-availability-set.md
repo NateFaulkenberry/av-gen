@@ -118,3 +118,21 @@ under the art sandbox the save fails and no plist appears in the real `~/Library
 change (the sandboxed save succeeded and wrote the file). `test_art_lane.cpp` checks the rule sits after the never-open
 block with no Mach allow after it. The hidden real cases (`[.blender]`, `[.houdini]`, `[.substance-designer]`) pass
 under the new profile.
+
+## Amendment (2026-12-20): the prelude imports bpy, bmesh and mathutils
+
+The owner's real Studio run failed with `name 'bpy' is not defined`. blender-mcp's CLI path runs the code with
+`exec(code, {'result': {}})`, nothing pre-imported, while the live addon's namespace has `bpy`; a script that assumed it
+failed and cost the agent a retry. The prelude Studio prepends to every `blender.run` (`artPrelude`) now starts with
+`import bpy, bmesh, mathutils` and `from mathutils import Vector, Matrix, Euler, Quaternion` (all three import in
+background Blender; the prelude's own names are all `_avgen_` or `AVGEN_`, so no agent name is shadowed).
+
+The tool description does not quote a prelude length: the prelude also carries the rigged-model helpers and grows
+with them, and blender-mcp's CLI path returns only the exception's message, not a traceback, so a line number rarely
+reaches the agent. Studio's other fixed Blender scripts (the `--python-expr` factory-settings reset, the GLB to OBJ
+conversion, the source epilogue) carry their own `import bpy` and are untouched.
+
+Proof: `test_art_lane.cpp` checks the prelude's imports come first; the fake
+blender-mcp now has a `usebpy` step that fails with the real message unless the prelude imported `bpy`, as the CLI
+namespace would. A hidden `[.blender]` case runs a script using `bpy`, `bmesh` and `mathutils` with no import in real
+Blender. The first two failed before the change.
