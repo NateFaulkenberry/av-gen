@@ -99,7 +99,7 @@ too. `dirty` is `project != savedAt`: something authored happened since the last
 | Event | `project` |
 |---|---|
 | A successful `mutatesProject` call outside an explicit transaction | bumped once, after its implicit transaction commits |
-| A call inside an explicit transaction | not bumped; `transaction.commit` bumps once if any call changed the project |
+| A call inside an explicit transaction | the first one that changes a clean project bumps it once, so `dirty` is true from then on (a request that runs for minutes has edited the project the whole time); the calls after it are not bumped; `transaction.commit` bumps once if any call changed the project |
 | `transaction.rollback`, or a failed call's implicit rollback | put back to what it was at begin: as clean or dirty as before. A save made inside the transaction leaves it dirty (the disk holds the middle of the transaction) |
 | A failed or refused call | not bumped |
 | A call that already moved the counters itself (`project.save`, `project.open`, a command Studio's sink pushed onto the edit history) | not bumped again |

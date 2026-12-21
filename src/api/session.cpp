@@ -856,6 +856,13 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             if (engine.revisions() == revisionsBefore) {
                 joined->pendingBump = true;
                 joined->pendingScene = joined->pendingScene || revisionScope(tool) == app::RevisionScope::Scene;
+                // ADR-3156: the project is unsaved from the first change, not from the commit. A request that runs for
+                // minutes (a Create request, a decision it waits on) has edited the project the whole time, and the
+                // unsaved flag, the title's marker and the close question must say so. Marked once: a project already
+                // unsaved needs nothing, and the commit still bumps once for the whole request.
+                if (!engine.revisions().dirty()) {
+                    static_cast<void>(engine.bumpProjectRevisionFromHistory(revisionScope(tool)));
+                }
             } else {
                 joined->pendingBump = false;
                 joined->pendingScene = false;

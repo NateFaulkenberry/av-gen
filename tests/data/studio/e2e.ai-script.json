@@ -665,6 +665,44 @@
           "text": "The tree is in the scene."
         }
       ]
+    },
+    {
+      "contains": "Add a boulder and widen the view",
+      "turns": [
+        {
+          "text": "The engine agent adds the boulder and widens the view.",
+          "delegations": [
+            {
+              "id": "toolu_e2e_dirty",
+              "agent": "engine",
+              "description": "Add a boulder and widen the view",
+              "toolCalls": [
+                {
+                  "id": "ds1",
+                  "name": "scene.create_node",
+                  "arguments": {
+                    "name": "e2e_boulder",
+                    "kind": "group"
+                  }
+                },
+                {
+                  "id": "ds2",
+                  "name": "parameter.set",
+                  "delayMs": 4000,
+                  "arguments": {
+                    "path": "camera/fov",
+                    "value": 41.25
+                  }
+                }
+              ],
+              "text": "The boulder is in and the view is wider."
+            }
+          ]
+        },
+        {
+          "text": "The scene has a boulder and a wider view."
+        }
+      ]
     }
   ]
 }
