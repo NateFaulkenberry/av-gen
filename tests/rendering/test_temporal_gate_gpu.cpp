@@ -275,8 +275,8 @@ TEST_CASE("feedback zooms about its centre: the default is the frame's, a moved 
     CHECK_IDENTICAL(centred.image, playRange(*ctx, shaders, plain, 0, last).image);
     const Shot moved = playRange(*ctx, shaders, withFeedback(stage(0), 0.2f, 0.7f), 0, last);
     CHECK_DIFFERS(centred.image, moved.image);
-    // FIR, like the rest of the family. The lead is 20 frames for a 10-tap feedback: a fresh renderer's first frames carry
+    // FIR, like the rest of the family. The lead is 30 frames for a 10-tap feedback (20 until ADR-3144 moved the lighting by a rounding step: 3 bytes, delta 1): a fresh renderer's first frames carry
     // the 1-LSB pipeline-warm-up effect (ADR-1932) into the ring, and a 12-frame lead read one of them (105 bytes, delta 1)
-    CHECK_IDENTICAL(moved.image, playRange(*ctx, shaders, withFeedback(stage(0), 0.2f, 0.7f), last - 20, last).image);
+    CHECK_IDENTICAL(moved.image, playRange(*ctx, shaders, withFeedback(stage(0), 0.2f, 0.7f), last - 30, last).image);
     CHECK(ctx->errorCount() == 0);
 }
