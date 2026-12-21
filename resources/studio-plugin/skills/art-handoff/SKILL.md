@@ -23,6 +23,8 @@ Blender into `art/`.
 - A `.glb` into `art/out/<name>.glb` (the Blender prelude defines `AVGEN_OUT`). Studio keeps the scene as the asset's
   editable source, `art/src/blender/<name>.blend`, after every `blender.run` that makes an asset (pass `asset`, or the
   GLB names it). Never put sources in `art/out`.
+- **Each `blender.run` has 2 minutes.** Do heavy work (rigging, baking, many objects, imported simulations) over several
+  runs, each opening the `.blend` the last one saved (`blendFile`). An error names your script's line; fix that line.
 - **Y-up, right-handed, metres, scale 1.0.** The loader applies no axis or unit conversion. Blender's glTF exporter does
   this with its default `+Y Up`. A 2 m tall figure is 2 units tall.
 - **One root node per GLB.** The asset is placed as one scene node (`position`, `rotationDegrees`, uniform `scale`), so

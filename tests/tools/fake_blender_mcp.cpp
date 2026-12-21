@@ -836,7 +836,18 @@ int main(int argc, char** argv) {
             if (name == "execute_blender_code_for_cli") {
                 const std::string code = args.value("code", "");
                 const std::size_t at = code.find(kMarker);
-                const std::string script = at == std::string::npos ? code : code.substr(at + std::strlen(kMarker));
+                std::string script = at == std::string::npos ? code : code.substr(at + std::strlen(kMarker));
+                // Studio runs the agent's script from a string so an error names its line: unwrap it.
+                if (script.starts_with("_avgen_script = ")) {
+                    const std::size_t eol = script.find('\n');
+                    const json literal = json::parse(script.substr(16, eol - 16), nullptr, false);
+                    // The wrapper's last line ends "from None"; Studio's epilogues follow it.
+                    const std::size_t end = script.find(") from None\n", eol);
+                    const std::string after = end == std::string::npos ? std::string{} : script.substr(end + 12);
+                    if (literal.is_string()) {
+                        script = literal.get<std::string>() + "\n" + after;
+                    }
+                }
                 gArtFolder.clear();
                 if (const std::size_t art = code.find("AVGEN_ART = \""); art != std::string::npos && art < at) {
                     const std::size_t from = art + std::strlen("AVGEN_ART = \"");

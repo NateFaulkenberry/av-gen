@@ -50,7 +50,9 @@ constexpr const char* kRunDescription =
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
     "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb); new clips with "
     "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip; motion from a "
-    ".bvh with avgen_import_bvh and avgen_retarget. No network. The "
+    ".bvh with avgen_import_bvh and avgen_retarget. Each run must finish within 2 minutes (the Blender bridge stops it "
+    "then): do heavy work (rigging, baking, many objects, simulations) over several runs, each continuing from the .blend "
+    "the last one saved (`blendFile`). No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
@@ -95,10 +97,29 @@ std::string resultEpilogue() {
 # ---- AV Gen: let `result` be any JSON value ----
 if "result" in globals():
     import json as _avgen_json
-    try:
-        _avgen_json.dumps(result)
-    except (TypeError, ValueError) as _avgen_e:
-        raise TypeError("`result` must be JSON-serialisable (dict, list, str, number, bool or None): " + str(_avgen_e))
+    def _avgen_bad(_v, _path):
+        try:
+            _avgen_json.dumps(_v)
+            return None
+        except (TypeError, ValueError):
+            pass
+        if isinstance(_v, dict):
+            for _k, _x in _v.items():
+                if not isinstance(_k, (str, int, float, bool)) and _k is not None:
+                    return _path + " has a key of type " + type(_k).__name__
+                _p = _avgen_bad(_x, _path + "[" + repr(_k) + "]")
+                if _p:
+                    return _p
+        elif isinstance(_v, (list, tuple)):
+            for _i, _x in enumerate(_v):
+                _p = _avgen_bad(_x, _path + "[" + str(_i) + "]")
+                if _p:
+                    return _p
+        return _path + " is a " + type(_v).__name__
+    _avgen_why = _avgen_bad(result, "result")
+    if _avgen_why:
+        raise TypeError("`result` must be JSON-serialisable (dict, list, str, number, bool or None): " + _avgen_why +
+                        "; turn it into one of those (a name, a number, a list) before returning it")
     if not isinstance(result, dict):
         result = {"_avgen_value": result}
 )PY";
@@ -193,11 +214,30 @@ json inputSchemaFor(ArtToolSpec::Args args) {
     return schema::object({});
 }
 
+// The agent's script, run so that an error names the script's line and the error's type: blender-mcp reports only the
+// exception's text, which leaves the agent guessing which line failed. A JSON string is a valid Python literal.
+std::string scriptWithLineErrors(const std::string& code) {
+    return "_avgen_script = " + json(code).dump() + R"PY(
+import traceback as _avgen_tb
+try:
+    exec(compile(_avgen_script, "<your script>", "exec"), globals())
+except Exception as _avgen_e:
+    _avgen_where = ""
+    _avgen_lines = _avgen_script.splitlines()
+    for _avgen_f in reversed(_avgen_tb.extract_tb(_avgen_e.__traceback__)):
+        if _avgen_f.filename == "<your script>":
+            _avgen_text = _avgen_lines[_avgen_f.lineno - 1].strip() if 0 < _avgen_f.lineno <= len(_avgen_lines) else ""
+            _avgen_where = "line {}: {}\n".format(_avgen_f.lineno, _avgen_text)
+            break
+    raise RuntimeError(_avgen_where + type(_avgen_e).__name__ + ": " + str(_avgen_e)) from None
+)PY";
+}
+
 // Blender-mcp's arguments for an AV Gen call (the blend file already resolved, the prelude already prepended).
 json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& blend, const std::string& prelude) {
     switch (spec.args) {
     case ArtToolSpec::Args::Run:
-        return json{{"blend_file", blend.string()}, {"code", prelude + args.at("code").get<std::string>()}};
+        return json{{"blend_file", blend.string()}, {"code", prelude + scriptWithLineErrors(args.at("code").get<std::string>())}};
     case ArtToolSpec::Args::BlendFile:
         return json{{"blend_file", blend.string()}};
     case ArtToolSpec::Args::Search: {
@@ -2020,7 +2060,15 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         return r;
     }
     case McpCallOutcome::Status::ToolError: {
-        return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "Blender: " + errorText(outcome.result),
+        const std::string text = errorText(outcome.result);
+        if (text.find("Blender CLI timed out") != std::string::npos) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::Busy,
+                                                      "Blender: the run passed the 2-minute limit and was stopped",
+                                                      "split the work into shorter runs, each continuing from the .blend "
+                                                      "the last one saved (blendFile)",
+                                                      std::move(details)});
+        }
+        return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "Blender: " + text,
                                                   "fix the script and run it again", std::move(details)});
     }
     case McpCallOutcome::Status::Cancelled:
