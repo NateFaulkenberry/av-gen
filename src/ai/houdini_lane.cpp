@@ -833,6 +833,114 @@ def avgen_scatter_attributes(node, variants=1, scale=(1.0, 1.0), yaw=True, seed=
     return mark
 
 
+AVGEN_MAX_PIECES = 255
+
+
+def _avgen_quat(r):
+    """A rotation matrix (3 x 3, column vectors) as a unit quaternion [x, y, z, w]."""
+    import numpy as _np
+    t = r[0, 0] + r[1, 1] + r[2, 2]
+    if t > 0.0:
+        s = 2.0 * _np.sqrt(t + 1.0)
+        q = [(r[2, 1] - r[1, 2]) / s, (r[0, 2] - r[2, 0]) / s, (r[1, 0] - r[0, 1]) / s, 0.25 * s]
+    elif r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
+        s = 2.0 * _np.sqrt(1.0 + r[0, 0] - r[1, 1] - r[2, 2])
+        q = [0.25 * s, (r[0, 1] + r[1, 0]) / s, (r[0, 2] + r[2, 0]) / s, (r[2, 1] - r[1, 2]) / s]
+    elif r[1, 1] > r[2, 2]:
+        s = 2.0 * _np.sqrt(1.0 + r[1, 1] - r[0, 0] - r[2, 2])
+        q = [(r[0, 1] + r[1, 0]) / s, 0.25 * s, (r[1, 2] + r[2, 1]) / s, (r[0, 2] - r[2, 0]) / s]
+    else:
+        s = 2.0 * _np.sqrt(1.0 + r[2, 2] - r[0, 0] - r[1, 1])
+        q = [(r[0, 2] + r[2, 0]) / s, (r[1, 2] + r[2, 1]) / s, 0.25 * s, (r[1, 0] - r[0, 1]) / s]
+    q = _np.array(q, dtype=float)
+    q /= _np.linalg.norm(q)
+    if q[3] < 0.0:
+        q = -q
+    return [float(v) for v in q]
+
+
+def avgen_export_pieces(node, asset, frames, fps=None, name="name"):
+    """Write rigid pieces that move (an RBD fracture, falling debris, tumbling blocks) for Blender to make a skinned
+    GLB the engine plays: art/work/<asset>/<asset>_pieces.obj (the pieces at the first frame, a group per piece) and
+    art/out/<asset>.motion.json (fps, each piece's name and pivot, and per frame each piece's move and turn from the
+    first frame: [tx, ty, tz, qx, qy, qz, qw], metres, Y up). `node` gives unpacked polygons with a primitive attribute
+    `name` per piece (unpack an RBD solver's packed output first, transferring `name`); each piece's movement is fitted
+    from its points, so a piece must keep its points. At most 255 pieces. Returns the files written."""
+    import numpy as _np
+    sop = _avgen_sop(node)
+    first, last = int(frames[0]), int(frames[1])
+    if last <= first or last - first + 1 > 10000:
+        raise ValueError("frames must be (first, last) with first < last and at most 10000 frames")
+    rate = float(fps) if fps else float(hou.fps())
+
+    def pieces_at(f):
+        hou.setFrame(f)
+        geo = sop.geometry()
+        if any(isinstance(p, hou.PackedPrim) for p in geo.iterPrims()):
+            raise ValueError("%r holds packed pieces: unpack them first (an Unpack SOP, transferring `%s`)" %
+                             (node, name))
+        attrib = geo.findPrimAttrib(name)
+        if attrib is None:
+            raise ValueError("%r has no primitive attribute %r naming the pieces" % (node, name))
+        pts = _np.array(geo.pointFloatAttribValues("P"), dtype=_np.float64).reshape(-1, 3)
+        by = {}
+        for prim in geo.iterPrims():
+            by.setdefault(str(prim.attribValue(attrib)), set()).update(v.point().number() for v in prim.vertices())
+        return geo, pts, {k: sorted(v) for k, v in by.items()}
+
+    geo0, pts0, groups0 = pieces_at(first)
+    names = sorted(groups0)
+    if not names:
+        raise ValueError("%r has no pieces at frame %d" % (node, first))
+    if len(names) > AVGEN_MAX_PIECES:
+        raise ValueError("%d pieces; the engine plays at most %d in one model: fracture coarser, or split the pieces "
+                         "into several models" % (len(names), AVGEN_MAX_PIECES))
+    rest = {n: pts0[groups0[n]] for n in names}
+    pivots = {n: rest[n].mean(axis=0) for n in names}
+    # The pieces at rest, a primitive group per piece (OBJ groups), for Blender.
+    out_geo = hou.Geometry()
+    out_geo.merge(geo0)
+    attrib = out_geo.findPrimAttrib(name)
+    bone = {n: "piece_%d" % i for i, n in enumerate(names)}
+    groups = {n: out_geo.createPrimGroup(bone[n]) for n in names}
+    for prim in out_geo.iterPrims():
+        groups[str(prim.attribValue(attrib))].add(prim)
+    folder = _avgen_os.path.join(AVGEN_WORK, asset)
+    _avgen_os.makedirs(folder, exist_ok=True)
+    obj = _avgen_os.path.join(folder, asset + "_pieces.obj")
+    out_geo.saveToFile(obj)
+    tracks = []
+    for f in range(first, last + 1):
+        _geo, pts, groups_f = (geo0, pts0, groups0) if f == first else pieces_at(f)
+        row = []
+        for n in names:
+            idx = groups_f.get(n)
+            if idx is None or len(idx) != len(rest[n]):
+                raise ValueError("piece %r has %s points at frame %d and %d at frame %d: a piece must keep its "
+                                 "points (fit rigid pieces, not a sim that remeshes)" %
+                                 (n, "no" if idx is None else len(idx), f, len(rest[n]), first))
+            a = rest[n] - pivots[n]
+            b = pts[idx]
+            cb = b.mean(axis=0)
+            h = a.T @ (b - cb)
+            u, _s, vt = _np.linalg.svd(h)
+            d = _np.sign(_np.linalg.det(vt.T @ u.T)) or 1.0
+            r = vt.T @ _np.diag([1.0, 1.0, d]) @ u.T
+            t = cb - pivots[n]
+            row.append([round(float(v), 6) for v in t] + [round(v, 7) for v in _avgen_quat(r)])
+        tracks.append(row)
+    motion = {"asset": asset, "fps": rate, "frames": len(tracks), "firstFrame": first, "units": "metres", "upAxis": "Y",
+              "obj": _avgen_rel(obj),
+              "pieces": [{"name": n, "bone": bone[n], "pivot": [round(float(v), 6) for v in pivots[n]],
+                          "points": int(len(rest[n]))} for n in names],
+              "tracks": tracks}
+    path = _avgen_os.path.join(AVGEN_OUT, asset + ".motion.json")
+    with open(path, "w") as fh:
+        _avgen_json.dump(motion, fh)
+    _avgen_handoff(asset, [obj, path], "rigid pieces: avgen_import_pieces in Blender makes the skinned GLB")
+    return [_avgen_rel(obj), _avgen_rel(path)]
+
+
 def avgen_preview(node, asset, size=384, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
@@ -877,6 +985,7 @@ _avgen_globals = {
     "avgen_zone_mask": avgen_zone_mask,
     "avgen_zone_weight": avgen_zone_weight,
     "avgen_scatter_attributes": avgen_scatter_attributes,
+    "avgen_export_pieces": avgen_export_pieces,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.

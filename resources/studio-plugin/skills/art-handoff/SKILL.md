@@ -111,6 +111,13 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    the same way and plays on the scene's clock: frame 0 shows at `frameStart` seconds (0 unless you set it; set it to
    start the puff on a beat), then the frames follow at `frameRate`, blended, holding the last one (or `"loop": true`).
    A seek or a render of any range shows the same frame as a play. Capture at two times to see it move.
+   Moving rigid pieces (a fracture: a GLB with one clip, from Houdini through Blender) are placed held on the clip's
+   first frame: `document.patch {document: "scene"}` adding to `/nodes/-` `{"name": <node>, "kind": "gltf", "asset":
+   <the id>, "animation": {"state": <clip>, "speed": 0}}` (without it the clip would loop from the start). Then cue the clip once at its moment in the project's sequence with
+   `document.patch {document: "project"}`: add to `/sequence/actors/-` the actor `{"id": <node>, "node": <node>,
+   "visible": true, "keys": [], "clips": [{"time": <second>, "clip": <clip>, "speed": 1, "playback": "once"}]}`, or, when
+   the project has no `/sequence` yet, add `/sequence` as `{"actors": [that actor]}`. `once` holds the last frame, so the
+   rubble stays down; before the cue the pieces stand at rest. Capture before and after the cue.
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.

@@ -16,6 +16,7 @@
 #include "ai/art_lane.hpp"
 #include "scene/composition.hpp"
 #include "scene/procedural.hpp"
+#include "seq/sequence.hpp"
 #include "spatial/grid_frames.hpp"
 #include "ai/art_sandbox.hpp"
 #include "ai/control_plane.hpp"
@@ -1225,6 +1226,75 @@ TEST_CASE("End to end: Houdini writes an animated volume, and the engine agent p
     CHECK((**first)[grids[0].index(2, 3, 3)] == 1.0f);
     CHECK((**last)[grids[0].index(4, 3, 3)] == 1.0f);
     CHECK((**last)[grids[0].index(1, 3, 3)] == 0.0f);
+}
+
+TEST_CASE("End to end: Houdini writes moving rigid pieces, Blender the skinned GLB, and the engine agent places it "
+          "and cues its clip once",
+          "[integration][ai][claude][art][houdini][rigid-pieces][adr3149]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("pieces");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "wall.json").string()}});
+    REQUIRE(saved.success);
+    const json actor{{"id", "rubble"},
+                     {"node", "rubble"},
+                     {"visible", true},
+                     {"keys", json::array()},
+                     {"clips", json::array({{{"time", 2.0}, {"clip", "Play"}, {"speed", 1.0}, {"playback", "once"}}})}};
+    r.rig.script({
+        delegate("The art agent makes the falling wall.",
+                 json::array({delegation(
+                     "toolu_A", "art",
+                     json::array({agentCall("toolu_h", "houdini.run", json{{"code", "pieces rubble 3 12\n"}, {"asset", "rubble"}}),
+                                  agentCall("toolu_b", "blender.run",
+                                            json{{"code", "need work/rubble/rubble_pieces.obj\nneed out/rubble.motion.json\n"
+                                                          "glb out/rubble.glb 0.5 0.5 0.5\n"}}),
+                                  agentCall("toolu_i", "asset.import",
+                                            json{{"file", (r.dir / "proj" / "art" / "out" / "rubble.glb").string()}})}))})),
+        delegate("The engine agent places it and cues the fall.",
+                 json::array({delegation(
+                     "toolu_E", "engine",
+                     json::array({agentCall("toolu_n", "document.patch",
+                                            json{{"document", "scene"},
+                                                 {"patch", json::array({{{"op", "add"},
+                                                                         {"path", "/nodes/-"},
+                                                                         {"value", {{"name", "rubble"},
+                                                                                    {"kind", "gltf"},
+                                                                                    {"asset", "assets/models/rubble.glb"},
+                                                                                    {"animation", {{"state", "Play"}, {"speed", 0}}}}}}})}}),
+                                  agentCall("toolu_q", "document.patch",
+                                            json{{"document", "project"},
+                                                 {"patch", json::array({{{"op", "add"}, {"path", "/sequence"}, {"value", {{"actors", json::array({actor})}}}}})}})}))})),
+        fake::Turn{"The wall falls at 2 s."},
+    });
+    auto task = r.plane.submit("a wall that shatters and falls on the drop");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    INFO(r.rig.resultOf("toolu_h").dump());
+    REQUIRE(r.rig.resultOf("toolu_h").value("success", false));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "work" / "rubble" / "rubble_pieces.obj"));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "out" / "rubble.motion.json"));
+    INFO(r.rig.resultOf("toolu_b").dump());
+    REQUIRE(r.rig.resultOf("toolu_b").value("success", false));
+    INFO(r.rig.resultOf("toolu_i").dump());
+    REQUIRE(r.rig.resultOf("toolu_i").value("success", false));
+    INFO(r.rig.resultOf("toolu_n").dump());
+    REQUIRE(r.rig.resultOf("toolu_n").value("success", false));
+    INFO(r.rig.resultOf("toolu_q").dump().substr(0, 3000));
+    REQUIRE(r.rig.resultOf("toolu_q").value("success", false));
+    const seq::Sequence& sequence = r.engine.sequence();
+    REQUIRE(sequence.actors.size() == 1);
+    REQUIRE(sequence.actors[0].clips.size() == 1);
+    CHECK(sequence.actors[0].clips[0].clip == "Play");
+    CHECK(sequence.actors[0].clips[0].playback == seq::ClipPlayback::Once);
+    const scene::CompositionNode* node = r.engine.composition()->findNode("rubble");
+    REQUIRE(node != nullptr);
+    CHECK(node->animation.state == "Play");
+    CHECK(node->animation.speed == 0.0f);
 }
 
 TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",

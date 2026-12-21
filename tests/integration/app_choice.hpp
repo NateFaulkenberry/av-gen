@@ -48,7 +48,7 @@ inline const std::vector<Request>& requests() {
         {"boulders", "Scatter a field of 200 mossy boulders along the river bank.", {}, "indie", {"houdini"}, {"houdini"}, {},
          3, "Houdini (scatter and variants), maybe Designer or Painter for the rock"},
         {"smoke-plume", "A smoke plume rising from the chimney.", {}, "indie", {"houdini"}, {"houdini"}, {}, 2,
-         "Houdini (CPU pyro), exported as a volume the scene uses as fog"},
+         "Houdini (CPU pyro), exported as a volume (playing on the clock) the scene uses as fog"},
         {"cracked-mud", "A tileable cracked-mud ground material.", {}, "indie", {"designer"}, {"designer"}, {}, 1,
          "Designer (a library material)"},
         {"rusty-robot",
