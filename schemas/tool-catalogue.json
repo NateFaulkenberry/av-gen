@@ -5222,7 +5222,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here.",
+      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
       "domain": "signal",
       "inputSchema": {
         "additionalProperties": false,
@@ -5295,11 +5295,19 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "sources": {
+            "description": "The signal sources (lfo, noise, ...) that match, with their settings and parameter values; signal.create_source makes one",
+            "items": {
+              "description": "{kind, name, editable, outputs, settings, parameters}"
+            },
+            "type": "array"
           }
         },
         "required": [
           "signals",
-          "matched"
+          "matched",
+          "sources"
         ],
         "type": "object"
       },
@@ -6819,6 +6827,284 @@
       },
       "since": 1,
       "title": "Remove a modulation route"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make a signal source: a value that moves by itself, which a modulation route can then drive any parameter from. Use it for a flicker, a pulse, a wobble or a breath, instead of keying the parameter by hand: create the source, then modulation.create from its signal (named in `outputs`) to the parameter. Its name is lower-case letters, digits and _, and no two sources share a name. A noise or random source is seeded (from its name unless you give `seed`), so it plays the same every time, and a noise, lfo or timeline source lands where a play would after a seek; a random or envelope source depends on the events before it, so a seek starts it over. Settings and parameters not named keep their defaults; a name this kind does not have, or a value outside its range, is refused. The kinds:\n- lfo: a repeating wave of time. Signals lfo.<name> (0 to 1) and lfo.<name>.bipolar (-1 to 1). Breathing, pulsing, swaying.\n  settings: shape: sine, triangle, saw, square or samplehold (a new level each cycle).\n  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 16, default 1): beats in one cycle when beatSync is on.\n- noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, wobble, drift.\n  settings: seed: whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name).\n  parameters: rate (0.01 to 100, default 1): how many new random points per second; higher is busier; smoothness (0 to 1, default 1): 0 jumps between points, 1 glides between them.\n- random: a new random value each time its trigger fires. Signal random.<name> (0 to 1).\n  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; seed: whole number 0 to 4294967295 (default: from the name); trigger: the event signal that draws a new value (default audio.onset).\n  parameters: slewMs (0 to 5000, default 0): milliseconds to glide to each new value; 0 jumps.\n- envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1).\n  settings: trigger: the event signal that fires it (default audio.onset).\n  parameters: attackMs (0 to 60000, default 10): milliseconds to rise to 1; decayMs (0 to 60000, default 150): milliseconds to fall to the sustain level; sustain (0 to 1, default 0.4): the level held after the decay; holdMs (0 to 60000, default 100): milliseconds held at the sustain level; releaseMs (0 to 60000, default 300): milliseconds to fall to 0.\n- timeline: a curve you key by time, or hits at times. Signal timeline.<name> (0 to 1).\n  settings: keys: [{time (seconds), value, interp: step, linear or smooth}], replaced whole; loopLength: seconds, 0 or more; 0 does not loop; mode: value (the keys are a curve) or event (each key above 0 is a one-frame hit).\n  parameters: offset (-3600 to 3600, default 0): seconds the keys are shifted by; scale (0.01 to 100, default 1): speed of the keys' time.\n- macro: named knobs that fan out through routes. Signals macro.<knob> (0 to 1).\n  settings: knobs: [{name, default 0 to 1}], replaced whole; each knob is the parameter macros/<name> and the signal macro.<name>.\n  parameters: none (a knob's value is the parameter macros/<knob>).",
+      "domain": "signal",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "What kind of source",
+            "enum": [
+              "lfo",
+              "noise",
+              "random",
+              "envelope",
+              "timeline",
+              "macro"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, e.g. 'flicker'; the signal is <kind prefix>.<name>",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "signal_create_source",
+      "name": "signal.create_source",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "editable": {
+            "description": "signal.set_source and signal.remove_source work on it",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "The source's kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "outputs": {
+            "description": "The signals it publishes: the `source` of a modulation.create",
+            "items": {
+              "description": "Signal name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "outputs",
+          "settings",
+          "parameters"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Add a signal source"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Change an existing source's settings and parameters; whatever is not named stays as it was. The names and ranges are those of signal.create_source. A change that is refused leaves the source as it was.",
+      "domain": "signal",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The source's name (signal.list shows them)",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "signal_set_source",
+      "name": "signal.set_source",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "editable": {
+            "description": "signal.set_source and signal.remove_source work on it",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "The source's kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name",
+            "type": "string"
+          },
+          "outputs": {
+            "description": "The signals it publishes: the `source` of a modulation.create",
+            "items": {
+              "description": "Signal name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "outputs",
+          "settings",
+          "parameters"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Change a signal source"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Delete a source. A route that reads it, takes its depth from it or writes to its parameters would be left doing nothing, so the call is refused and names those routes; pass removeRoutes: true to remove them together with the source, in the same undo step. A source that triggers another source is refused too, and the other must go first. Routes a procedural graph or an entity owns are never removed.",
+      "domain": "signal",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The source's name",
+            "type": "string"
+          },
+          "removeRoutes": {
+            "description": "Also remove the routes that use it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "signal_remove_source",
+      "name": "signal.remove_source",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "remaining": {
+            "description": "Sources left",
+            "type": "integer"
+          },
+          "removed": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          },
+          "removedRoutes": {
+            "description": "The routes removed with it",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "removed",
+          "removedRoutes",
+          "remaining"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove a signal source"
     },
     {
       "annotations": {
