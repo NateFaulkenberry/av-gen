@@ -201,10 +201,16 @@ TEST_CASE("A rolled-back transaction leaves the project as clean or dirty as it 
         api::CallOptions in;
         in.transaction = begun.result.at("id").get<std::string>();
         const std::uint64_t atBegin = p.engine.revisions().project;
+        const bool wasDirty = p.engine.revisions().dirty();
         REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.4}}, in).success);
+        // ADR-3156: the project is unsaved from the first change inside, not from the commit (one already unsaved
+        // needs no bump for it)...
+        const std::uint64_t afterFirst = p.engine.revisions().project;
+        CHECK((afterFirst != atBegin) == !wasDirty);
+        CHECK(sessionDirty(*s));
         REQUIRE(s->call("scene.create_node", json{{"name", "maybe"}, {"kind", "group"}}, in).success);
-        // The calls inside do not bump individually...
-        CHECK(p.engine.revisions().project == atBegin);
+        // ...and the calls after it do not bump individually.
+        CHECK(p.engine.revisions().project == afterFirst);
         const auto end = s->call(commit ? "transaction.commit" : "transaction.rollback", json{{"id", *in.transaction}});
         REQUIRE(end.success);
         return end;
@@ -252,6 +258,62 @@ TEST_CASE("An entity world played for 300 frames stays clean", "[api][revisions]
     CHECK_FALSE(sessionDirty(*s));
     // The control (ADR-182): an authored change in the same session is seen.
     REQUIRE(s->call("parameter.set", json{{"path", "camera/fov"}, {"value", 61.0}}).success);
+    CHECK(sessionDirty(*s));
+}
+
+TEST_CASE("A transaction's first change makes the project unsaved while it is still open, once, through Studio's history sink",
+          "[api][revisions][transaction][edits]") {
+    SavedProject p("firstchange");
+    app::EditSystem edits;
+    edits.attach(&p.engine);
+    api::LocalHost host(p.engine);
+    auto s = makeSession(host, {p.dir});
+    app::EditHistoryTransactionSink sink(p.engine, edits, s->transactionSink());
+    REQUIRE(s->setTransactionSink(&sink).has_value());
+
+    const auto begun = s->call("transaction.begin", json{{"label", "a request"}});
+    REQUIRE(begun.success);
+    api::CallOptions in;
+    in.transaction = begun.result.at("id").get<std::string>();
+    REQUIRE_FALSE(sessionDirty(*s));
+    // A read inside it changes nothing.
+    REQUIRE(s->call("parameter.get", json{{"paths", json::array({"scene/volumeDensity"})}}, in).success);
+    CHECK_FALSE(sessionDirty(*s));
+    // A failed write changes nothing either.
+    CHECK_FALSE(s->call("parameter.set", json{{"path", "scene/noSuchParameter"}, {"value", 1.0}}, in).success);
+    CHECK_FALSE(sessionDirty(*s));
+    REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.4}}, in).success);
+    CHECK(sessionDirty(*s));
+    // What project.diff_saved would report is what the flag says.
+    CHECK(p.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+
+    // One undo for the whole request, and undoing it puts the saved state back: clean.
+    REQUIRE(s->call("transaction.commit", json{{"id", *in.transaction}}).success);
+    CHECK(sessionDirty(*s));
+    REQUIRE(edits.history().undoSize() == 1);
+    REQUIRE(edits.execute(app::EditAction::Undo, p.engine));
+    CHECK_FALSE(sessionDirty(*s));
+    CHECK_FALSE(p.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    REQUIRE(s->setTransactionSink(nullptr).has_value());
+}
+
+TEST_CASE("A save inside a transaction clears the flag, and a change after the save sets it again",
+          "[api][revisions][transaction]") {
+    SavedProject p("saveinside");
+    api::LocalHost host(p.engine);
+    auto s = makeSession(host, {p.dir});
+    const auto begun = s->call("transaction.begin", json{{"label", "a request"}});
+    REQUIRE(begun.success);
+    api::CallOptions in;
+    in.transaction = begun.result.at("id").get<std::string>();
+    in.irreversible = api::Irreversible::Accept;
+    REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.4}}, in).success);
+    CHECK(sessionDirty(*s));
+    REQUIRE(s->call("project.save", json::object(), in).success);
+    CHECK_FALSE(sessionDirty(*s));
+    REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.45}}, in).success);
+    CHECK(sessionDirty(*s));
+    REQUIRE(s->call("transaction.commit", json{{"id", *in.transaction}}).success);
     CHECK(sessionDirty(*s));
 }
 

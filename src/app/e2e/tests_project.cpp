@@ -9,6 +9,7 @@
 #include "app/application.hpp"
 #include "audio/audio_file.hpp"
 #include "ui/studio/store.hpp"
+#include "ui/workspace/create_workspace.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -28,6 +29,11 @@ namespace {
 constexpr const char* kAsk = "Question##studio-ask";
 constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
+constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
+
+bool iterationRunning(Driver& d) {
+    return d.create() != nullptr && d.create()->model().composerFacts(false).taskRunning;
+}
 
 // Projects go in the scratch HOME's Desktop: inside the folders Studio may always write, so these tests do not depend
 // on the open-grant defect (regress.open-outside-desktop covers that).
@@ -386,6 +392,55 @@ void addProjectTests(std::vector<TestDef>& out) {
             .click("Save", exactly(kAsk, "Save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to save and close", 15.0)
             .check("the edit is on disk", [](Driver& d) { return fileHas(d.vars["file"], "63.5"); });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.agent-edits-unsaved", "project",
+            "A Create request's edits make the project unsaved while the request runs, and closing asks about them afterwards");
+        t.home()
+            .screen("Create, Unsaved changes")
+            .component("the project's unsaved flag, the engine agent, Close Project, unsaved-changes dialog")
+            .expect("the engine agent adds a node and, a few seconds later, sets the field of view during a Create request; "
+                    "once the node is in the scene and before the request ends, the project says it has unsaved changes; "
+                    "when the request ends it still does, and Close Project asks about them")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Agent Dirty");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      return d.projectOpen() ? StepResult::done(d.projectFile().string())
+                                             : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .check("not dirty when new", [](Driver& d) -> std::optional<std::string> {
+                return d.store().session.dirty() ? std::optional<std::string>("a project just created says it has unsaved changes")
+                                                 : std::nullopt;
+            })
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Add a boulder and widen the view")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("the agent's node is in the scene", [](Driver& d) { return d.sceneHasNode("e2e_boulder"); },
+                     "the engine agent to add the boulder", 30.0)
+            .check("the request is still running", [](Driver& d) -> std::optional<std::string> {
+                return iterationRunning(d) ? std::nullopt
+                                           : std::optional<std::string>("the request ended before the check could be made");
+            })
+            .waitFor("the project says it is edited", [](Driver& d) { return d.store().session.dirty(); },
+                     "the agent's edit to mark the project unsaved", 3.0)
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .check("still unsaved when it ended", [](Driver& d) -> std::optional<std::string> {
+                return d.store().session.dirty() ? std::nullopt
+                                                 : std::optional<std::string>("the project says it is saved after the request");
+            })
+            .step("File > Close Project", closeProject)
+            .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
+            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0);
         backHome(t);
         out.push_back(t.take());
     }
