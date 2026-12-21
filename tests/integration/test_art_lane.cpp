@@ -445,6 +445,11 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
 
     const std::string prelude = ai::artPrelude("/p/art");
     CHECK(prelude.find("AVGEN_ART = \"/p/art\"") != std::string::npos);
+    // The same folder names Houdini's runs have: an agent that learned AVGEN_WORK there finds it here too.
+    for (const char* name : {"AVGEN_OUT =", "AVGEN_PREVIEW =", "AVGEN_WORK =", "AVGEN_SRC ="}) {
+        INFO(name);
+        CHECK(prelude.find(name) != std::string::npos);
+    }
     CHECK(prelude.find("compute_device_type = \"NONE\"") != std::string::npos);
     CHECK(prelude.find("_s.cycles.device = \"CPU\"") != std::string::npos);
     CHECK(prelude.find("load_post") != std::string::npos);

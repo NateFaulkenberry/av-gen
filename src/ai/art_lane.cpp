@@ -39,7 +39,7 @@ constexpr std::size_t kOutputCap = 32u << 10;
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
     "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
-    "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part) and small preview PNGs in "
+    "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part), working files in AVGEN_WORK (art/work/) and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/): each one is a card the person can open and note in Create, so call "
     "avgen_preview(name, target=None, turntable=False) whenever you want them to see the scene, one object or (turntable) "
     "eight views of it. Every run starts from an empty scene (or the .blend you name under the project) and "
@@ -1499,8 +1499,11 @@ import bpy as _avgen_bpy
 AVGEN_ART = "{}"
 AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
 AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
+AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
+AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src")
 _avgen_os.makedirs(AVGEN_OUT, exist_ok=True)
 _avgen_os.makedirs(AVGEN_PREVIEW, exist_ok=True)
+_avgen_os.makedirs(AVGEN_WORK, exist_ok=True)
 _avgen_os.chdir(AVGEN_ART)
 @_avgen_bpy.app.handlers.persistent
 def _avgen_cpu_small(*_args):
