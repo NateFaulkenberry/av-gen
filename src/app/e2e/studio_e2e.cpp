@@ -805,6 +805,49 @@ StepResult Driver::cmdDrag(float x0, float y0, float x1, float y1, int steps) {
     return gesture("dragging");
 }
 
+StepResult Driver::dragHeld(const std::string& chord, float x0, float y0, float x1, float y1, int steps) {
+    if (phase_ == 0) {
+        const Chord c = parseChord(chord);
+        if (c.key == 0) {
+            return StepResult::fail(fmt::format("the test names a key this driver does not know: '{}'", chord));
+        }
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x0;
+        m.y = y0;
+        pushFrame({m});
+        Input held;
+        held.kind = Input::Kind::Key;
+        held.key = static_cast<int>(c.key);
+        held.mods = c.mods;
+        pushFrame({held});
+        pushFrame({});
+        Input d;
+        d.kind = Input::Kind::Down;
+        pushFrame({d});
+        for (int i = 1; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            Input s;
+            s.kind = Input::Kind::Move;
+            s.x = x0 + (x1 - x0) * t;
+            s.y = y0 + (y1 - y0) * t;
+            pushFrame({s});
+        }
+        Input u;
+        u.kind = Input::Kind::Up;
+        pushFrame({u});
+        pushFrame({});
+        Input release = held;
+        release.down = false;
+        pushFrame({release});
+        pushFrame({});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("dragging");
+    }
+    return gesture("dragging");
+}
+
 StepResult Driver::key(const std::string& chord) {
     if (phase_ == 0) {
         const Chord c = parseChord(chord);
@@ -909,6 +952,36 @@ StepResult Driver::dragRight(float x0, float y0, float x1, float y1, int steps) 
         pushFrame({});
         phase_ = 1;
         return StepResult::running("dragging with the right button");
+    }
+    return gesture("dragging");
+}
+
+StepResult Driver::dragButton(int button, float x0, float y0, float x1, float y1, int steps) {
+    if (phase_ == 0) {
+        Input m;
+        m.kind = Input::Kind::Move;
+        m.x = x0;
+        m.y = y0;
+        pushFrame({m});
+        Input d;
+        d.kind = Input::Kind::Down;
+        d.button = button;
+        pushFrame({d});
+        for (int i = 1; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            Input s;
+            s.kind = Input::Kind::Move;
+            s.x = x0 + (x1 - x0) * t;
+            s.y = y0 + (y1 - y0) * t;
+            pushFrame({s});
+        }
+        Input u;
+        u.kind = Input::Kind::Up;
+        u.button = button;
+        pushFrame({u});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("dragging with a button");
     }
     return gesture("dragging");
 }

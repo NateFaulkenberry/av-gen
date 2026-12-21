@@ -28,6 +28,8 @@
 #include "ui/kit/image_cache.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
+#include <filesystem>
+
 #include <imgui.h>
 
 #include <functional>
@@ -71,6 +73,9 @@ public:
     std::function<std::unique_ptr<kit::TextureSink>()> clipSink;
     // The frames the notes on a clip are on, for the slider's ticks.
     std::function<std::vector<std::uint64_t>(const ResultCard&)> noteFrames;
+    // The right-click menu's hooks: a pin on a result at a screen point, and the host revealing a result's file.
+    std::function<void(const std::string& job, float x, float y)> addNote;
+    std::function<void(const std::filesystem::path& file)> reveal;
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
 
@@ -124,6 +129,11 @@ private:
     bool scrubResume_ = false;
     bool hovered_ = false;
     bool marking_ = false;
+    SpaceGesture space_; // Space held over the viewer: a mark with a press, or a tap (flip, play) on release
+    std::string menuJob_;                // the result the right-click menu is on, its file, and where it was opened
+    std::filesystem::path menuFile_;
+    ImVec2 menuAt_{};
+    bool markLatched_ = false; // a mark began on a left press and the button is still down
     enum class Drag : std::uint8_t { None, Pan, Divider } drag_ = Drag::None;
     int dragButton_ = 0; // the ImGuiMouseButton the drag is on
 };

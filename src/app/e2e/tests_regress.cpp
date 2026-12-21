@@ -731,7 +731,7 @@ void addRegressTests(std::vector<TestDef>& out) {
         T("regress.notes-pin-click", "regress", "a click on the Create result viewer's picture opens a note there")
             .screen("Create > Results viewer")
             .component("result viewer, notes")
-            .expect("with a still in the viewer, one left click on the picture opens the inline note field at that point")
+            .expect("with a still in the viewer, Space held and one left click on the picture opens the inline note field at that point")
             .tag("smoke")
             .tag("regress")
             .step("project", needProject, 20.0)
@@ -756,7 +756,12 @@ void addRegressTests(std::vector<TestDef>& out) {
                      "a result in the viewer (Results lists outputs again within 15 s)", 40.0)
             .frames("the picture loads", 30)
             .capture("regress-notes-pin-before")
-            .click("click the picture", byId("###create.results", "##stage"))
+            .step("Space + click the picture", [](Driver& d) {
+                const Item* stage = d.find(byId("###create.results", "##stage"));
+                return stage == nullptr ? StepResult::fail("no stage")
+                                        : d.dragHeld("Space", stage->centre().x, stage->centre().y, stage->centre().x,
+                                                     stage->centre().y, 0);
+            })
             .frames("let the field open", 6)
             .check("the note field opened", [](Driver& d) -> std::optional<std::string> {
                 if (d.create() != nullptr && d.create()->notes().composing()) {
@@ -894,7 +899,8 @@ void addRegressTests(std::vector<TestDef>& out) {
                           return StepResult::fail("no picture");
                       }
                       const auto& im = panes.front().image;
-                      return d.clickAt(im.x + im.w * 0.4f, im.y + im.h * 0.5f);
+                      return d.dragHeld("Space", im.x + im.w * 0.4f, im.y + im.h * 0.5f, im.x + im.w * 0.4f,
+                                        im.y + im.h * 0.5f, 0);
                   })
             .frames("let the field open", 6)
             .step("type the words",
@@ -1007,7 +1013,12 @@ void addRegressTests(std::vector<TestDef>& out) {
             .frames("the picture loads", 30)
             .click("show one picture, not a comparison", exactly("###create.results", "Single"))
             .frames("let the pane settle", 6)
-            .click("click the picture", byId("###create.results", "##stage"))
+            .step("Space + click the picture", [](Driver& d) {
+                const Item* stage = d.find(byId("###create.results", "##stage"));
+                return stage == nullptr ? StepResult::fail("no stage")
+                                        : d.dragHeld("Space", stage->centre().x, stage->centre().y, stage->centre().x,
+                                                     stage->centre().y, 0);
+            })
             .frames("let the field open", 6)
             .step("type the words",
                   [](Driver& d) {
@@ -1523,6 +1534,459 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("close Details", [](Driver& d) {
                 d.create()->closeDetails();
                 return StepResult::done();
+            })
+            .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
+    }
+
+    // Hold Space and left-drag pans the result viewer (in every mode and on clips); a Space tap still flips or plays.
+    {
+        using ui::workspace::ViewMode;
+        const auto stageRect = [](Driver& d) -> std::optional<ui::workspace::ViewRect> {
+            const auto& panes = d.create()->viewer().panes();
+            if (panes.empty() || !panes.front().ready) {
+                return std::nullopt;
+            }
+            return panes.front().pane;
+        };
+        // The viewer's picks: two stills, then the clip.
+        const auto pick = [](Driver& d, bool clip, int nth) -> std::string {
+            const auto groups = d.create()->results();
+            int seen = 0;
+            for (const auto& g : groups) {
+                for (const auto& c : g.cards) {
+                    const bool isClip = !c.video.empty();
+                    // Only this test's own renders: other tests leave results in the same project.
+                    const bool mine = (isClip ? c.video : c.image).find("e2e-pan-") != std::string::npos;
+                    if (isClip == clip && mine && c.present && seen++ == nth) {
+                        return c.job;
+                    }
+                }
+            }
+            return {};
+        };
+        auto viewBefore = std::make_shared<ui::workspace::ViewTransform>();
+        auto wipeBefore = std::make_shared<float>(0.5f);
+        auto flipBefore = std::make_shared<bool>(false);
+        auto showMode = [](ViewMode m) {
+            return [m](Driver& d) {
+                d.create()->viewer().state().mode = m;
+                return StepResult::done();
+            };
+        };
+        T t("regress.viewer-space-pan", "regress", "a plain left drag pans Create's result viewer, Space + click or drag makes a note, a Space tap is unchanged");
+        t.screen("Create > Results viewer")
+            .component("result viewer, Space")
+            .expect("on a zoomed still a plain left drag moves the view and makes no note; Space + click and Space + drag make a "
+                    "note and leave the view; a plain drag on the wipe divider moves the divider; a Space tap in Flip still "
+                    "flips and Space + click does not; on a clip a Space tap plays and pauses and Space + click does not")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("two stills and a clip (render.capture, render.start into the project)",
+                  [](Driver& d) {
+                      std::string err;
+                      for (const char* name : {"renders/e2e-pan-1.png", "renders/e2e-pan-2.png"}) {
+                          (void)d.callTool("render.capture", {{"path", name},
+                                                              {"time", std::string(name).find("-2") != std::string::npos ? 2.0 : 1.0},
+                                                              {"history", "seek"},
+                                                              {"width", 480},
+                                                              {"height", 270}},
+                                           &err);
+                          if (!err.empty()) {
+                              return StepResult::fail("render.capture refused: " + err);
+                          }
+                      }
+                      (void)d.callTool("render.start", {{"range", "0:1"},
+                                                        {"fps", 12},
+                                                        {"width", 256},
+                                                        {"height", 144},
+                                                        {"output", "video"},
+                                                        {"path", "renders/e2e-pan-clip.mp4"},
+                                                        {"history", "seek"}},
+                                       &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
+                      return StepResult::done();
+                  },
+                  90.0)
+            .waitFor("Results lists all three",
+                     [pick](Driver& d) {
+                         return d.create() != nullptr && !pick(d, false, 1).empty() && !pick(d, true, 0).empty();
+                     },
+                     "two stills and a clip in the rail (listed again within 15 s)", 120.0)
+            .step("show still 1 alone",
+                  [pick](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.picked = true;
+                      st.a = pick(d, false, 0);
+                      st.b = pick(d, false, 1);
+                      st.mode = ViewMode::Single;
+                      st.view = {};
+                      return StepResult::done();
+                  })
+            .frames("the picture loads", 40)
+            .step("zoom in on the picture",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.scroll(r->x + r->w * 0.5f, r->y + r->h * 0.5f, 6.0f) : StepResult::fail("no picture");
+                  })
+            .frames("settle", 6)
+            .step("note the view",
+                  [viewBefore](Driver& d) {
+                      *viewBefore = d.create()->viewer().state().view;
+                      return StepResult::done();
+                  })
+            .step("a plain left drag",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.drag(r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f + 80.0f,
+                                        r->y + r->h * 0.5f + 40.0f, 8)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("settle", 6)
+            .check("the view moved and no note began", [viewBefore](Driver& d) -> std::optional<std::string> {
+                if (d.create()->viewer().state().view == *viewBefore) {
+                    return std::string("a plain left drag did not move the view");
+                }
+                if (d.create()->notes().composing()) {
+                    return std::string("a plain left drag began a note");
+                }
+                return std::nullopt;
+            })
+            .step("note the view", [viewBefore](Driver& d) {
+                *viewBefore = d.create()->viewer().state().view;
+                return StepResult::done();
+            })
+            .step("Space + click",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragHeld("Space", r->x + r->w * 0.4f, r->y + r->h * 0.5f, r->x + r->w * 0.4f,
+                                            r->y + r->h * 0.5f, 0)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("let the field open", 6)
+            .check("a note opened and the view stayed", [viewBefore](Driver& d) -> std::optional<std::string> {
+                if (!d.create()->notes().composing()) {
+                    return std::string("Space + click made no note");
+                }
+                if (d.create()->viewer().state().view != *viewBefore) {
+                    return std::string("Space + click moved the view");
+                }
+                return std::nullopt;
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4)
+            .step("Space + drag",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragHeld("Space", r->x + r->w * 0.3f, r->y + r->h * 0.3f, r->x + r->w * 0.5f,
+                                            r->y + r->h * 0.5f, 8)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("let the field open", 6)
+            .check("a box note opened and the view stayed", [viewBefore](Driver& d) -> std::optional<std::string> {
+                if (!d.create()->notes().composing()) {
+                    return std::string("Space + drag made no note");
+                }
+                if (d.create()->viewer().state().view != *viewBefore) {
+                    return std::string("Space + drag moved the view");
+                }
+                return std::nullopt;
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4)
+            .step("wipe mode",
+                  [wipeBefore, viewBefore](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.mode = ViewMode::Wipe;
+                      st.wipe = 0.5f;
+                      *wipeBefore = st.wipe;
+                      *viewBefore = st.view;
+                      return StepResult::done();
+                  })
+            .frames("settle", 4)
+            .step("a plain drag on the divider",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      if (!r) {
+                          return StepResult::fail("no picture");
+                      }
+                      const float x = r->x + r->w; // A's pane ends at the divider (A shows left of it)
+                      return d.drag(x, r->y + r->h * 0.5f, x + 60.0f, r->y + r->h * 0.5f, 8);
+                  })
+            .frames("settle", 6)
+            .check("the divider moved and the view stayed", [wipeBefore, viewBefore](Driver& d) -> std::optional<std::string> {
+                const auto& st = d.create()->viewer().state();
+                if (st.wipe == *wipeBefore) {
+                    return std::string("a plain drag on the divider did not move it");
+                }
+                if (st.view != *viewBefore) {
+                    return std::string("a plain drag on the divider panned the picture");
+                }
+                if (d.create()->notes().composing()) {
+                    return std::string("a drag on the divider began a note");
+                }
+                return std::nullopt;
+            })
+            .step("flip mode, pointer on the picture",
+                  [stageRect, flipBefore](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.mode = ViewMode::Flip;
+                      st.flipB = false;
+                      *flipBefore = false;
+                      const auto r = stageRect(d);
+                      return r ? d.moveTo(r->x + r->w * 0.5f, r->y + r->h * 0.5f) : StepResult::fail("no picture");
+                  })
+            .frames("settle", 4)
+            .key("Space tap", "Space")
+            .frames("settle", 4)
+            .check("the tap flipped", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->viewer().state().flipB ? std::nullopt
+                                                           : std::optional<std::string>("a Space tap in Flip did not flip");
+            })
+            .step("Space + click in flip",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragHeld("Space", r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f,
+                                            r->y + r->h * 0.5f, 0)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("let the field open", 6)
+            .check("a note, and no flip", [](Driver& d) -> std::optional<std::string> {
+                if (!d.create()->viewer().state().flipB) {
+                    return std::string("Space + click flipped as well as marking");
+                }
+                return d.create()->notes().composing() ? std::nullopt
+                                                        : std::optional<std::string>("Space + click in Flip made no note");
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4)
+            .step("the clip alone",
+                  [pick](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.a = pick(d, true, 0);
+                      st.mode = ViewMode::Single;
+                      st.view = {};
+                      return StepResult::done();
+                  })
+            .waitFor("the clip is open",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         return c != nullptr && c->frames() > 1 && c->settled();
+                     },
+                     "the clip opened in the viewer", 40.0)
+            .step("pointer on the clip",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.moveTo(r->x + r->w * 0.5f, r->y + r->h * 0.5f) : StepResult::fail("no picture");
+                  })
+            .frames("settle", 4)
+            .key("Space tap plays", "Space")
+            .waitFor("playing", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->playing(); },
+                     "a Space tap did not start the clip", 10.0)
+            .key("Space tap pauses", "Space")
+            .waitFor("paused", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && !c->playing(); },
+                     "a Space tap did not pause the clip", 10.0)
+            .step("Space + click on the clip",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragHeld("Space", r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f,
+                                            r->y + r->h * 0.5f, 0)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("settle", 8)
+            .check("a note and no play", [](Driver& d) -> std::optional<std::string> {
+                auto* c = d.create()->viewer().clip();
+                if (c != nullptr && c->playing()) {
+                    return std::string("Space + click on a clip toggled play");
+                }
+                return d.create()->notes().composing() ? std::nullopt
+                                                        : std::optional<std::string>("Space + click on a clip made no note");
+            })
+            .key("close the note", "Escape")
+            .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
+    }
+
+    // The result viewer's right-click menu, and the buttons that no longer do what they did: right-drag and middle-drag
+    // pan nothing, the wheel still zooms.
+    {
+        using ui::workspace::ViewMode;
+        const auto stageRect = [](Driver& d) -> std::optional<ui::workspace::ViewRect> {
+            const auto& panes = d.create()->viewer().panes();
+            if (panes.empty() || !panes.front().ready) {
+                return std::nullopt;
+            }
+            return panes.front().pane;
+        };
+        const auto menuItem = [](const char* label) { return Query{"", label, true, false, 0, true}; };
+        auto viewBefore = std::make_shared<ui::workspace::ViewTransform>();
+        auto revealed = std::make_shared<std::filesystem::path>();
+        const auto rightClick = [stageRect](Driver& d) {
+            const auto r = stageRect(d);
+            return r ? d.clickAt(r->x + r->w * 0.4f, r->y + r->h * 0.5f, 1) : StepResult::fail("no picture");
+        };
+        T t("regress.viewer-context-menu", "regress",
+            "right-click on Create's result viewer opens a menu; right-drag and middle-drag pan nothing; the wheel zooms");
+        t.screen("Create > Results viewer")
+            .component("result viewer, context menu")
+            .expect("on a still in the viewer: the wheel zooms; a middle-drag and a right-drag leave the view where it was; a "
+                    "right-click opens a menu whose Fit and Actual size set the view, Add note here opens a note field and "
+                    "Reveal in Finder asks the host to reveal the picture's file")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a still (render.capture into the project)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("render.capture", {{"path", "renders/e2e-menu.png"},
+                                                          {"time", 1.0},
+                                                          {"history", "seek"},
+                                                          {"width", 480},
+                                                          {"height", 270}},
+                                       &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                  },
+                  60.0)
+            .waitFor("the viewer shows it as A",
+                     [](Driver& d) { return d.create() != nullptr && !d.create()->viewer().state().a.empty(); },
+                     "a result in the viewer", 40.0)
+            .waitFor("Results lists it",
+                     [](Driver& d) {
+                         for (const auto& g : d.create()->results()) {
+                             for (const auto& c : g.cards) {
+                                 if (c.image.find("e2e-menu") != std::string::npos && c.present) {
+                                     return true;
+                                 }
+                             }
+                         }
+                         return false;
+                     },
+                     "the capture in the rail (listed again within 15 s)", 60.0)
+            .step("show it alone",
+                  [](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      for (const auto& g : d.create()->results()) {
+                          for (const auto& c : g.cards) {
+                              if (c.image.find("e2e-menu") != std::string::npos && c.present) {
+                                  st.a = c.job;
+                              }
+                          }
+                      }
+                      st.picked = true;
+                      st.b.clear();
+                      st.mode = ViewMode::Single;
+                      st.view = {};
+                      return StepResult::done();
+                  })
+            .frames("the picture loads", 40)
+            .step("wheel over the picture",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.scroll(r->x + r->w * 0.5f, r->y + r->h * 0.5f, 6.0f) : StepResult::fail("no picture");
+                  })
+            .frames("settle", 6)
+            .check("the wheel zoomed", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->viewer().state().view.zoom > 1.2f ? std::nullopt
+                                                                      : std::optional<std::string>("the wheel did not zoom");
+            })
+            .step("note the view", [viewBefore](Driver& d) {
+                *viewBefore = d.create()->viewer().state().view;
+                return StepResult::done();
+            })
+            .step("middle-drag",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragButton(2, r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f + 80.0f,
+                                              r->y + r->h * 0.5f + 40.0f, 8)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("settle", 6)
+            .check("the middle button did nothing", [viewBefore](Driver& d) -> std::optional<std::string> {
+                if (d.create()->viewer().state().view != *viewBefore) {
+                    return std::string("a middle-drag moved the view");
+                }
+                if (d.create()->notes().composing() || !d.openPopups().empty()) {
+                    return std::string("a middle-drag opened something");
+                }
+                return std::nullopt;
+            })
+            .step("right-drag",
+                  [stageRect](Driver& d) {
+                      const auto r = stageRect(d);
+                      return r ? d.dragButton(1, r->x + r->w * 0.5f, r->y + r->h * 0.5f, r->x + r->w * 0.5f + 80.0f,
+                                              r->y + r->h * 0.5f + 40.0f, 8)
+                               : StepResult::fail("no picture");
+                  })
+            .frames("settle", 6)
+            .check("a right-drag did not pan", [viewBefore](Driver& d) -> std::optional<std::string> {
+                return d.create()->viewer().state().view == *viewBefore ? std::nullopt
+                                                                         : std::optional<std::string>("a right-drag moved the view");
+            })
+            .key("close what it opened", "Escape")
+            .frames("settle", 4)
+            .step("right-click", rightClick)
+            .waitFor("the menu is up", [menuItem](Driver& d) { return d.present(menuItem("Fit")); },
+                     "a right-click opened no menu with Fit in it", 5.0)
+            .check("the menu lists its items", [menuItem](Driver& d) -> std::optional<std::string> {
+                for (const char* label : {"Add note here", "Fit", "Actual size", "Reveal in Finder"}) {
+                    if (!d.present(menuItem(label))) {
+                        return std::string("the menu has no ") + label;
+                    }
+                }
+                return std::nullopt;
+            })
+            .click("Actual size", menuItem("Actual size"))
+            .frames("settle", 4)
+            .check("Actual size changed the view", [viewBefore](Driver& d) -> std::optional<std::string> {
+                return d.create()->viewer().state().view == *viewBefore ? std::optional<std::string>("Actual size left the view as it was")
+                                                                         : std::nullopt;
+            })
+            .step("right-click", rightClick)
+            .waitFor("the menu is up", [menuItem](Driver& d) { return d.present(menuItem("Fit")); }, "no menu", 5.0)
+            .click("Fit", menuItem("Fit"))
+            .frames("settle", 4)
+            .check("Fit fitted", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->viewer().state().view == ui::workspace::ViewTransform{}
+                           ? std::nullopt
+                           : std::optional<std::string>("Fit did not fit the picture");
+            })
+            .step("right-click", rightClick)
+            .waitFor("the menu is up", [menuItem](Driver& d) { return d.present(menuItem("Fit")); }, "no menu", 5.0)
+            .click("Add note here", menuItem("Add note here"))
+            .frames("let the field open", 6)
+            .check("a note field opened", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->notes().composing() ? std::nullopt
+                                                        : std::optional<std::string>("Add note here opened no note field");
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4)
+            .step("watch Reveal", [revealed](Driver& d) {
+                d.create()->reveal = [revealed](const std::filesystem::path& file) { *revealed = file; };
+                return StepResult::done();
+            })
+            .step("right-click", rightClick)
+            .waitFor("the menu is up", [menuItem](Driver& d) { return d.present(menuItem("Fit")); }, "no menu", 5.0)
+            .click("Reveal in Finder", menuItem("Reveal in Finder"))
+            .frames("settle", 4)
+            .check("the host was asked to reveal the picture", [revealed](Driver& d) -> std::optional<std::string> {
+                d.create()->reveal = nullptr;
+                // The picture the viewer shows as A (other tests leave results in the project).
+                std::string want;
+                for (const auto& g : d.create()->results()) {
+                    for (const auto& c : g.cards) {
+                        if (c.job == d.create()->viewer().state().a) {
+                            want = std::filesystem::path(c.image.empty() ? c.video : c.image).filename().string();
+                        }
+                    }
+                }
+                return !want.empty() && revealed->filename() == want
+                           ? std::nullopt
+                           : std::optional<std::string>("Reveal in Finder asked for '" + revealed->string() + "', not " + want);
             })
             .check("no error logged", noErrorsLogged);
         out.push_back(t.take());

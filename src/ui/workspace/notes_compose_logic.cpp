@@ -134,14 +134,20 @@ ScreenPoint composerAnchor(const ViewRect& bounds, ScreenPoint at, float w, floa
     return {x, y};
 }
 
-ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote, float grab) {
+ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote, bool space, float grab) {
+    if (button == PointerButton::Right) {
+        return ViewerPress::Menu;
+    }
     if (button != PointerButton::Left) {
-        return ViewerPress::Pan;
+        return ViewerPress::None;
     }
     if (wipe && std::abs(px - dividerX) <= grab) {
         return ViewerPress::Divider;
     }
-    return onNote ? ViewerPress::None : ViewerPress::Mark;
+    if (onNote) {
+        return ViewerPress::None;
+    }
+    return space ? ViewerPress::Mark : ViewerPress::Pan;
 }
 
 KeyAction viewerKey(NoteKey key, bool typing, bool hasSelection) {

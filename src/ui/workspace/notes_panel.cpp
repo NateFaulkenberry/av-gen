@@ -831,6 +831,10 @@ NotesController::ResultView NotesController::viewFor(const ResultCard& card) {
 
 // ---- the result viewer ------------------------------------------------------------------------------------------------
 
+void NotesController::requestPin(const std::string& job, float x, float y) {
+    pendingPin_ = PendingPin{job, ImVec2(x, y)};
+}
+
 void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     if (model == nullptr || pane.card == nullptr || !pane.ready) {
         return;
@@ -883,7 +887,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     const bool pointerHere = pane.hovered && pane.pane.contains(m.x, m.y);
     if (mine.empty() && !field_ && !paneTool_.dragging() &&
         (pointerHere || (!pane.hovered && pane.role == 'A' && model->notes().live().empty()))) {
-        const char* hint = "Click to pin a note  \xc2\xb7  drag to box one";
+        const char* hint = "Space + click to pin a note  \xc2\xb7  Space + drag to box one";
         const ImVec2 sz = ImGui::CalcTextSize(hint);
         const float padX = 8.0f;
         const float padY = 4.0f;
@@ -916,7 +920,19 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
         if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
             target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
         }
-        if (auto draft = paneTool_.update(rect, over, "result", target.time)) {
+        std::optional<NoteDraft> made = paneTool_.update(rect, over, "result", target.time);
+        if (!made && pendingPin_ && pendingPin_->job == card.job) {
+            // The viewer's menu asked for a pin here: the same mark a Space + click makes.
+            const auto u = [&](float x) { return std::clamp(static_cast<double>((x - rect.x) / rect.width), 0.0, 1.0); };
+            const auto v = [&](float y) { return std::clamp(static_cast<double>((y - rect.y) / rect.height), 0.0, 1.0); };
+            const double minSpan = 6.0 / std::max(1.0f, std::min(rect.width, rect.height));
+            made = draftFromGesture(u(pendingPin_->at.x), v(pendingPin_->at.y), u(pendingPin_->at.x), v(pendingPin_->at.y),
+                                    minSpan, "result", target.time);
+        }
+        if (pendingPin_ && pendingPin_->job == card.job) {
+            pendingPin_.reset();
+        }
+        if (auto draft = std::move(made)) {
             // The release may be off the picture's visible part; the draft is clamped to the picture.
             draft->outputJob = target.job;
             draft->outputFile = target.file;

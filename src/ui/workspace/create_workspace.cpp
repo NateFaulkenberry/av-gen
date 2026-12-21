@@ -211,6 +211,12 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     notes_.model = &model_;
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
+    viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
+    viewer_.reveal = [this](const std::filesystem::path& file) {
+        if (reveal) {
+            reveal(file);
+        }
+    };
     NotesHost& h = notes_.host;
     h.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
     h.openInInspect = [this](const std::string& node) {
