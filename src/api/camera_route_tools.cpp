@@ -112,8 +112,38 @@ bool cameraTrackExists(const app::Engine& engine) {
     return false;
 }
 
-std::string whatName(const route::ObstacleSet& set, route::ProblemKind kind, std::uint32_t group) {
-    return kind == route::ProblemKind::Ground ? std::string("ground") : set.groups[group];
+const char* kindName(route::ProblemKind kind) {
+    switch (kind) {
+    case route::ProblemKind::Ground: return "ground";
+    case route::ProblemKind::Overhead: return "overhead";
+    case route::ProblemKind::Obstacle: break;
+    }
+    return "obstacle";
+}
+
+std::string whatName(const route::ObstacleSet& set, std::uint32_t group) {
+    return group == route::kTerrainGroup ? std::string("ground") : set.groups[group];
+}
+
+// The fields every finding shares: what it is, the part of it, and the instance when it is one of many.
+void nameThing(json& j, const route::ObstacleSet& set, route::ProblemKind kind, std::uint32_t group, std::uint32_t part,
+               std::uint32_t instance) {
+    j["what"] = whatName(set, group);
+    if (part != route::kNoPart) {
+        j["part"] = set.parts[part];
+    } else if (group != route::kTerrainGroup) {
+        j["instance"] = instance;
+    }
+    (void)kind;
+}
+
+json clearanceJson(const route::ObstacleSet& set, const route::Clearance& c, const char* metresKey) {
+    json m{{metresKey, std::round(c.metres * 100.0f) / 100.0f},
+           {"time", std::round(c.time * 100.0) / 100.0},
+           {"kind", kindName(c.kind)},
+           {"at", vec(c.at)}};
+    nameThing(m, set, c.kind, c.group, c.part, c.instance);
+    return m;
 }
 
 ai::ToolAnnotations readAnn() {
@@ -139,18 +169,26 @@ ai::ToolAnnotations editAnn() {
 void registerCameraRouteTools(ai::ToolRegistry& registry) {
     add(registry, "camera.check_route", "Check the camera's route is clear",
         "Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and "
-        "`to` and report where it comes within `radius` metres of a model, a scatter instance or the ground. "
-        "Problems come as times: one per thing touched, in time order, with what it is, the closest the eye got (negative "
-        "is inside) and where. `minClearance` is the least room the whole route had, so a route with no problems still "
-        "says how tight it was. Models and scatter instances are tested as oriented boxes, so a tree's crown counts as "
-        "much as its trunk: name foliage-only layers in `ignore` to fly through them. The same scene and route always "
+        "`to` and report where it comes within `radius` metres of a model, a scatter instance or the ground, where the "
+        "eye is lower than `groundClearance` above the ground, and where something overhead leaves less than "
+        "`headroomClearance`. A model is tested part by part, by its own surface: a tree's trunk, limbs and crown are "
+        "separate and the space under a limb is free. The ground is the terrain and any wide, mostly flat model part "
+        "(an imported ground mesh): the eye is measured above it, and it is never an obstacle for lying under the path. "
+        "Nothing needs excluding for being large. Problems come as times: one per thing touched, in time order, with its "
+        "kind (obstacle, ground, overhead), what it is and its part, the closest the eye got (negative is inside; for "
+        "ground and overhead, the room in metres) and where. `minClearance` is the least room to anything, `minGround` "
+        "the lowest the eye was above the ground and `minHeadroom` the least room under anything above it, so a route "
+        "with no problems still says how tight it was. A swaying tree is tested where it rests, grown by how far it can "
+        "travel at that height; a skinned character is one box in its pose at the check. The same scene and route always "
         "give the same answer. Mend a problem by moving a camera.set_path point or raising `radius` and checking again.",
         schema::object(
             {{"from", schema::number("Start second (default 0)", 0)},
              {"to", schema::number("End second (default: the end of the camera's keys)", 0)},
              {"radius", schema::number("Clearance wanted around the eye, metres (default 0.3)", 0, 50)},
+             {"groundClearance", schema::number("Eye height above the ground that counts as a problem, metres (default: radius)", 0, 50)},
+             {"headroomClearance", schema::number("Room under something overhead that counts as a problem, metres (default 0.5)", 0, 50)},
              {"ignore", schema::array(schema::string("A node or scatter layer name from scene.get_summary"),
-                                      "Names whose boxes are not tested (foliage, mist cards)")},
+                                      "Names that are not tested (mist cards, a trigger volume)")},
              {"maxProblems", schema::integer("The most problems to list (default 10)", 1, 50)}}),
         readAnn(),
         schema::object(
@@ -158,11 +196,15 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
              {"to", anything("Seconds checked to")},
              {"clear", schema::boolean("True when nothing came within the radius")},
              {"problemCount", anything("How many things the route touched")},
-             {"problems", anything("[{time, until, kind: obstacle|ground, what, instance?, distance, at}] -- the first "
-                                   "maxProblems, by time")},
-             {"minClearance", anything("{metres, time, kind, what, instance?, at}: the least room, or null when nothing "
-                                       "was within 5 m of the whole route")},
-             {"tested", anything("{boxes, layers, samples}")},
+             {"problems", anything("[{time, until, kind: obstacle|ground|overhead, what, part?, instance?, distance, at}] "
+                                   "-- the first maxProblems, by time")},
+             {"minClearance", anything("{metres, time, kind, what, part?, instance?, at}: the least room, or null when "
+                                       "nothing was within 5 m of the whole route")},
+             {"minGround", anything("{eyeHeight, time, kind, what, part?, at}: the lowest the eye was above the ground, "
+                                    "or null when the route had no ground under it")},
+             {"minHeadroom", anything("{headroom, time, kind, what, part?, instance?, at}: the least room under "
+                                      "something overhead, or null when nothing was above the eye")},
+             {"tested", anything("{obstacles, layers, triangles, samples}")},
              {"notes", anything("Things the check did not cover or assumed")}},
             {"from", "to", "clear", "problemCount", "problems", "tested"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
@@ -204,6 +246,8 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
             opt.from = from;
             opt.to = to;
             opt.radius = args.value("radius", 0.3f);
+            opt.groundClearance = args.value("groundClearance", -1.0f);
+            opt.headroomClearance = args.value("headroomClearance", opt.headroomClearance);
             opt.maxProblems = static_cast<std::size_t>(std::clamp(args.value("maxProblems", 10), 1, 50));
             const double bpm = static_cast<double>(engine.latestFrame().tempoBpm);
             const auto eye = [&](double t) { return evaluateAt(engine, *position, kPosition, t, t * bpm / 60.0); };
@@ -212,7 +256,9 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
             if (terrain.valid()) {
                 surface = [&terrain](float x, float z) { return terrain.surfaceAt(glm::vec2(x, z)); };
             } else {
-                notes.push_back("the scene has no terrain, so only models and scatter were tested");
+                const bool groundModel = std::any_of(set.items.begin(), set.items.end(), [](const route::Obstacle& o) { return o.ground; });
+                notes.push_back(groundModel ? "the scene has no terrain: the ground is the model's own surface"
+                                            : "the scene has no terrain or ground model, so the ground was not tested");
             }
             const route::Report rep = route::checkRoute(set, surface, eye, opt);
             if (rep.tooLong) {
@@ -225,13 +271,10 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
             for (const route::Problem& p : rep.problems) {
                 json j{{"time", std::round(p.time * 100.0) / 100.0},
                        {"until", std::round(p.until * 100.0) / 100.0},
-                       {"kind", p.kind == route::ProblemKind::Ground ? "ground" : "obstacle"},
-                       {"what", whatName(set, p.kind, p.group)},
+                       {"kind", kindName(p.kind)},
                        {"distance", std::round(p.distance * 100.0f) / 100.0f},
                        {"at", vec(p.at)}};
-                if (p.kind == route::ProblemKind::Obstacle) {
-                    j["instance"] = p.instance;
-                }
+                nameThing(j, set, p.kind, p.group, p.part, p.instance);
                 problems.push_back(std::move(j));
             }
             json out;
@@ -240,20 +283,15 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
             out["clear"] = rep.problemCount == 0;
             out["problemCount"] = rep.problemCount;
             out["problems"] = std::move(problems);
-            if (rep.minimum.found) {
-                json m{{"metres", std::round(rep.minimum.metres * 100.0f) / 100.0f},
-                       {"time", std::round(rep.minimum.time * 100.0) / 100.0},
-                       {"kind", rep.minimum.kind == route::ProblemKind::Ground ? "ground" : "obstacle"},
-                       {"what", whatName(set, rep.minimum.kind, rep.minimum.group)},
-                       {"at", vec(rep.minimum.at)}};
-                if (rep.minimum.kind == route::ProblemKind::Obstacle) {
-                    m["instance"] = rep.minimum.instance;
-                }
-                out["minClearance"] = std::move(m);
-            } else {
-                out["minClearance"] = nullptr;
+            out["minClearance"] = rep.minimum.found ? clearanceJson(set, rep.minimum, "metres") : json(nullptr);
+            out["minGround"] = rep.ground.found ? clearanceJson(set, rep.ground, "eyeHeight") : json(nullptr);
+            out["minHeadroom"] = rep.headroom.found ? clearanceJson(set, rep.headroom, "headroom") : json(nullptr);
+            std::size_t triangles = 0;
+            for (const auto& m : set.meshes) {
+                triangles += m->triangles();
             }
-            out["tested"] = json{{"boxes", set.items.size()}, {"layers", set.groups.size()}, {"samples", rep.samples}};
+            out["tested"] = json{{"obstacles", set.items.size()}, {"layers", set.groups.size()}, {"triangles", triangles},
+                                 {"samples", rep.samples}};
             if (!notes.empty()) {
                 out["notes"] = std::move(notes);
             }
