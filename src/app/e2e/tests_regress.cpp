@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <filesystem>
 #include <memory>
@@ -667,6 +668,74 @@ void addChatTests(std::vector<TestDef>& out) {
             .cleanup("the clipboard back", [](Driver& d) {
                 ImGui::SetClipboardText(d.vars["clip0"].c_str());
                 return StepResult::done();
+            })
+            .take());
+
+    out.push_back(
+        T("regress.save-while-typing", "regress", "Cmd+S saves the project while the message box has the keyboard")
+            .screen("Create > composer")
+            .component("message box, Save")
+            .expect("with an unsent draft in the message box and the box still focused, Cmd+S writes the project (no "
+                    "longer edited) and the draft stays in the box, unsent")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .check("the project has a file", [](Driver& d) -> std::optional<std::string> {
+                if (d.projectFile().empty() || !std::filesystem::exists(d.projectFile())) {
+                    return std::string("the open project has no file to save to");
+                }
+                return std::nullopt;
+            })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("an edit (field of view 43.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      d.vars["fov0"] = d.callTool("parameter.get", {{"paths", nlohmann::json::array({"camera/fov"})}}).dump();
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 43.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("edited", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0)
+            .click("the message box", byId(kThreadWindow, "##message"))
+            .step("type a draft", [](Driver& d) { return d.typeText("half a thought"); })
+            .check("the box has the keyboard", [](Driver&) -> std::optional<std::string> {
+                return ImGui::GetIO().WantTextInput ? std::nullopt
+                                                    : std::optional<std::string>("the message box lost the keyboard");
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Cmd+S to save while typing", 10.0)
+            .check("the draft is still in the box, unsent", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->draft().find("half a thought") != std::string::npos
+                           ? std::nullopt
+                           : std::optional<std::string>("the box holds '" + d.create()->draft() + "'");
+            })
+            // The draft cleared as a person would (setDraft would hand the box the keyboard again).
+            .cleanup("select the draft", [](Driver& d) { return d.key("Cmd+A"); })
+            .cleanup("delete it", [](Driver& d) { return d.key("Backspace"); })
+            .cleanup("the edit back", [](Driver& d) {
+                // Let go of the message box, so the next test's keys reach what it points at.
+                ImGui::ClearActiveID();
+                ImGui::SetWindowFocus(nullptr);
+                // The field of view as it was: the first number in parameter.get's answer.
+                std::function<const nlohmann::json*(const nlohmann::json&)> firstNumber =
+                    [&](const nlohmann::json& j) -> const nlohmann::json* {
+                    if (j.is_number()) {
+                        return &j;
+                    }
+                    if (j.is_structured()) {
+                        for (const auto& x : j) {
+                            if (const nlohmann::json* n = firstNumber(x)) {
+                                return n;
+                            }
+                        }
+                    }
+                    return nullptr;
+                };
+                const nlohmann::json was = nlohmann::json::parse(d.vars["fov0"], nullptr, false);
+                if (const nlohmann::json* n = firstNumber(was)) {
+                    (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", *n}});
+                }
+                std::string err;
+                (void)d.callTool("project.save", nlohmann::json::object(), &err);
+                return err.empty() ? StepResult::done() : StepResult::fail("project.save refused: " + err);
             })
             .take());
 }
