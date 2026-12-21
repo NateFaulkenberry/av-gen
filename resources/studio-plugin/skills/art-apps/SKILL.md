@@ -132,7 +132,8 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    close, say so in your report. The painter-authoring skill has the details.
 9. **A volume** (a cloud, smoke, a fog bank). Houdini makes a fog VDB and writes it with `avgen_export_volume`
    (`art/out/<asset>.volume.json` and `.density.f32`). Nothing to import: report the `.volume.json` in your final
-   paragraph and the engine agent places it as the fog's density. One volume per scene for now, static. Apprentice
+   paragraph and the engine agent places it as the fog's density. One volume per scene for now. It may move: a smoke
+   or pyro sim exported with a frame range (`frames=(first, last)`) plays on the scene's clock, frame by frame. Apprentice
    writes VDB volumes, so this holds on Apprentice too.
 10. **Terrain from Houdini** (hills, valleys, a basin, erosion: ground that is more than the engine's noise). Build the
     heightfield in `houdini.run` (a `heightfield` node, shaped with `heightfield_noise`, `heightfield_erode`, masks and

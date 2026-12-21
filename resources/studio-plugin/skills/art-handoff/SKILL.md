@@ -107,7 +107,10 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    there is none), add the `field` to `/nodes`, and set the `environment` keys (`volumeDensityField`, `volumeDensity`,
    `fogHeightFalloff`; keep the scene's own fog colour and scattering, or set them for the look). The density is the
    file's values times `volumeDensity`; outside the volume it is zero, so the scene's other fog goes with it. Then
-   `render.capture` to look.
+   `render.capture` to look. An animated volume (its `grid` has `framesFile`, `frameCount` and `frameRate`) is placed
+   the same way and plays on the scene's clock: frame 0 shows at `frameStart` seconds (0 unless you set it; set it to
+   start the puff on a beat), then the frames follow at `frameRate`, blended, holding the last one (or `"loop": true`).
+   A seek or a render of any range shows the same frame as a play. Capture at two times to see it move.
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.

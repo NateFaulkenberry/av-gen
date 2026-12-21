@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,7 @@
 namespace avgen::spatial {
 
 struct FieldSet;
+class GridFrames;
 
 // What a cell holds. Scalar: 1 float. Vector: 4 floats (xyz + pad, so the GPU reads are aligned).
 // ReactionDiffusion: 2 floats (A, B); sampled as a scalar it reports B, the pattern channel.
@@ -181,6 +183,20 @@ struct GridField {
     // order above, as written (resolved against the scene's folder). The scene keeps this path and never the values;
     // the loader fills `initial` from it (loadGridInitialFile). Never together with an authored `initial`.
     std::string initialFile;
+    // ADR-3148: an animated volume. `framesFile` is `frameCount` frames back to back, each a frame of raw little-endian
+    // float32 in the storage order above (resolved against the scene's folder, as written). The grid is stateless: at
+    // time t it shows frame floor(u) blended toward frame floor(u) + 1 by fract(u), u = (t - frameStart) * frameRate
+    // (gridFrameAt), so a seek, a range render and a play land on the same values. Before frameStart it shows frame 0;
+    // past the end the last frame, or it wraps when `loop`. A scalar grid only, with no injection, advection, diffusion
+    // or dissipation, and never with `initial` / `initialFile`. The scene keeps the path and these keys, never the values.
+    std::string framesFile;
+    int frameCount = 0;
+    float frameRate = 24.0f; // frames a second
+    float frameStart = 0.0f; // the second on the scene clock at which frame 0 shows
+    bool loop = false;
+    bool frameBlend = true;  // blend the two neighbouring frames (false: hold each frame for its whole span)
+    // The frames themselves, read on demand and shared by every copy of this grid (loadGridFrames, at scene load).
+    std::shared_ptr<GridFrames> frames;
     std::vector<float> data;
 
     [[nodiscard]] int components() const;
@@ -212,6 +228,7 @@ struct GridField {
     [[nodiscard]] bool excitable() const { return mode == GridMode::Excitable; }
     [[nodiscard]] bool bake() const { return mode == GridMode::Bake; } // ADR-1407
     [[nodiscard]] bool oscillator() const { return mode == GridMode::Oscillator; } // ADR-1450
+    [[nodiscard]] bool sequence() const { return !framesFile.empty(); } // ADR-3148: frames from a file on the clock
     // ADR-1201: a plane grid (agents, excitable, oscillator): resolution [x, 1, z] up to kMaxAgentGridResolution.
     [[nodiscard]] bool plane() const { return agents() || excitable() || oscillator(); }
     // ADR-1451: a reaction-diffusion grid one cell thick, stepped with the isotropic 9-point Laplacian.
@@ -230,6 +247,19 @@ struct GridField {
 // ADR-3145: fills `g.initial` from `file` (raw little-endian float32, g.floatCount() values in storage order). Refuses
 // a file that is missing, the wrong size for the grid, or holds a value that is not finite, naming the file.
 [[nodiscard]] Result<void> loadGridInitialFile(GridField& g, const std::filesystem::path& file);
+
+// ADR-3148: the frames a sequence grid shows at `time` (seconds on the scene clock): `first` blended toward `second` by
+// `blend` (0..1). A pure function of the time and the grid's frame keys.
+struct GridFramePick {
+    int first = 0;
+    int second = 0;
+    float blend = 0.0f;
+};
+[[nodiscard]] GridFramePick gridFrameAt(const GridField& g, double time);
+
+// ADR-3148: opens `file` as the grid's frames (g.frameCount frames of g.floatCount() float32 values) and attaches it to
+// `g.frames`. Refuses a file that is missing, the wrong size, or holds a value that is not finite, naming the file.
+[[nodiscard]] Result<void> loadGridFrames(GridField& g, const std::filesystem::path& file);
 
 // Offset (in floats) of grid `i` in a table holding `grids` back to back, in list order. The GPU
 // table (rendering::Simulation) and spatial::packField both use this, so a packed field record
