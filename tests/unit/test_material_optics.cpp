@@ -8,6 +8,7 @@
 #include "params/modulation.hpp"
 #include "params/parameter_set.hpp"
 #include "pathtrace/snapshot.hpp"
+#include "rendering/height_pack.hpp"
 #include "rendering/optics_pack.hpp"
 #include "scene/composition.hpp"
 #include "scene/material_optics.hpp"
@@ -457,4 +458,85 @@ TEST_CASE("Refraction dispersion reads, round-trips, and packs only while allowe
     scene::Material live = m;
     scene::applyMaterialOpticsParameters(p, live);
     CHECK(live.refraction.dispersion == 0.6f);
+}
+
+// ---- ADR-3147: the height map's lane ---------------------------------------------------------------------------------
+
+TEST_CASE("A height map is marched only where the march can be right, with the tier's sample counts",
+          "[material_optics][height-maps]") {
+    scene::Material m;
+    m.heightTexture.texture = 3;
+    m.heightDepth = 0.03f;
+    const auto realtime = rendering::QualitySettings::forTier(rendering::QualityTier::Realtime);
+    const glm::vec4 lane = rendering::packHeight(m, realtime, true);
+    CHECK(lane.x == Approx(0.03f));
+    CHECK(lane.y == Approx(12.0f));
+    CHECK(lane.z == Approx(6.0f));
+    CHECK(lane.w == 0.0f);
+    // every reason it is drawn flat packs exactly zero
+    CHECK(rendering::packHeight(m, realtime, false) == glm::vec4(0.0f)); // not on the GPU
+    scene::Material noMap = m;
+    noMap.heightTexture = {};
+    CHECK(rendering::packHeight(noMap, realtime, true) == glm::vec4(0.0f));
+    scene::Material flat = m;
+    flat.heightDepth = 0.0f;
+    CHECK(rendering::packHeight(flat, realtime, true) == glm::vec4(0.0f));
+    for (const auto mode : {scene::AlphaMode::Mask, scene::AlphaMode::Blend}) {
+        scene::Material cut = m;
+        cut.alphaMode = mode;
+        CHECK(rendering::packHeight(cut, realtime, true) == glm::vec4(0.0f));
+    }
+    scene::Material unlit = m;
+    unlit.unlit = true;
+    CHECK(rendering::packHeight(unlit, realtime, true) == glm::vec4(0.0f));
+    CHECK(rendering::packHeight(m, rendering::QualitySettings::forTier(rendering::QualityTier::Preview), true) ==
+          glm::vec4(0.0f));
+    // a depth beyond the most the scene may say is held to it
+    scene::Material deep = m;
+    deep.heightDepth = 3.0f;
+    CHECK(rendering::packHeight(deep, realtime, true).x == Approx(scene::kMaxHeightDepth));
+    // an arm or a tier asking for more steps than the shader's loops allow is held to them
+    auto greedy = realtime;
+    greedy.parallaxSteps = 500;
+    greedy.parallaxShadowSteps = 500;
+    CHECK(rendering::packHeight(m, greedy, true).y == Approx(float(rendering::kMaxParallaxSteps)));
+    CHECK(rendering::packHeight(m, greedy, true).z == Approx(float(rendering::kMaxParallaxShadowSteps)));
+}
+
+TEST_CASE("The parallax ladder only rises from Preview to Offline", "[material_optics][height-maps]") {
+    using rendering::QualitySettings;
+    using rendering::QualityTier;
+    const auto p = QualitySettings::forTier(QualityTier::Preview);
+    const auto r = QualitySettings::forTier(QualityTier::Realtime);
+    const auto h = QualitySettings::forTier(QualityTier::High);
+    const auto o = QualitySettings::forTier(QualityTier::Offline);
+    CHECK(p.parallaxSteps == 0);
+    CHECK(p.parallaxShadowSteps == 0);
+    CHECK(r.parallaxSteps > 0);
+    CHECK(r.parallaxShadowSteps > 0);
+    CHECK(h.parallaxSteps > r.parallaxSteps);
+    CHECK(h.parallaxShadowSteps > r.parallaxShadowSteps);
+    CHECK(o.parallaxSteps > h.parallaxSteps);
+    CHECK(o.parallaxShadowSteps > h.parallaxShadowSteps);
+    CHECK(o.parallaxSteps <= rendering::kMaxParallaxSteps);
+    CHECK(o.parallaxShadowSteps <= rendering::kMaxParallaxShadowSteps);
+}
+
+TEST_CASE("The CPU path tracer says it traces a height-mapped material flat", "[material_optics][height-maps][pathtrace]") {
+    scene::Scene s;
+    const auto mesh = s.addMesh(scene::makeIcosphere(1.0f, 2));
+    auto& bark = s.addEntity("bark", mesh);
+    bark.material.heightTexture.texture = 0;
+    bark.material.heightDepth = 0.02f;
+    s.addEntity("plain", mesh);
+    const pathtrace::Snapshot snap = pathtrace::buildSnapshot(s);
+    const pathtrace::Capability* found = nullptr;
+    for (const pathtrace::Capability& c : snap.capabilities.entries) {
+        if (c.feature == "height-mapped material") {
+            found = &c;
+        }
+    }
+    REQUIRE(found != nullptr);
+    CHECK(found->support == pathtrace::Support::Degraded);
+    CHECK(found->count == 1);
 }

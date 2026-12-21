@@ -33,7 +33,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kSlots[] = {"baseColor", "normal", "orm", "occlusion", "roughness", "metallic", "emissive"};
+constexpr const char* kSlots[] = {"baseColor", "normal", "orm", "occlusion", "roughness", "metallic", "emissive", "height"};
 constexpr std::uint32_t kMaxSide = 8192;
 
 std::size_t editDistance(const std::string& a, const std::string& b) {
@@ -129,7 +129,11 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         "the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl "
         "(default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a "
         "tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most "
-        "8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes "
+        "8192 pixels a side. `height` (models only) is a height map, white high and black low: the surface is drawn "
+        "with depth, its grooves hiding and shadowing each other up close, and `heightDepth` is how many metres its black "
+        "sits below its white (default 0.02, at most 0.5; real depth of the grooves, whatever the tiling). Use it for "
+        "surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. "
+        "`clear: true` puts the model's own material back. `dryRun` checks and reports and changes "
         "nothing. The edit is one undo step and saves with the project. "
         "A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, "
         "triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default "
@@ -146,10 +150,12 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                                   {"occlusion", file},
                                   {"roughness", file},
                                   {"metallic", file},
-                                  {"emissive", file}},
+                                  {"emissive", file},
+                                  {"height", file}},
                                  {}, true)}, // a slot that is not one is refused by the handler, with didYouMean
          {"normalConvention", schema::string("opengl (default) or directx", {"opengl", "directx"})},
          {"uvScale", json{{"description", "Tiles per UV unit: a number, or [u, v] (models)"}}},
+         {"heightDepth", json{{"description", "Models: metres from the height map's white to its black (0 to 0.5, default 0.02)"}}},
          {"tileMetres", json{{"description", "Terrain: the size of one tile in metres (0.1 to 1000, default 4)"}}},
          {"antiTiling", json{{"description", "Terrain: 0 to 1, how strongly repetition is hidden (default 0.6; 0 is a plain repeat)"}}},
          {"slope", json{{"description", "Terrain rock only: [low, high] steepness over which ground gives way to rock (default [0.28, 0.5])"}}},
@@ -167,6 +173,7 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
          {"antiTiling", json{{"description", "Terrain, when set"}}},
          {"slope", json{{"description", "Terrain rock, when set"}}},
          {"normalConvention", schema::string("opengl or directx")},
+         {"heightDepth", json{{"description", "Metres from the height map's white to its black, when it has one"}}},
          {"warnings", schema::array(schema::string("warning"), "Things worth a look; the call still went ahead")},
          {"dryRun", schema::boolean("Nothing was changed")},
          {"changed", schema::boolean("The scene was edited")}},
@@ -235,6 +242,7 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             if (slot == "occlusion") return &m.occlusion;
             if (slot == "roughness") return &m.roughness;
             if (slot == "metallic") return &m.metallic;
+            if (slot == "height") return &m.height;
             return &m.emissive;
         };
         if (clear) {
@@ -244,6 +252,13 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         if (terrain && (args.contains("uvScale"))) {
             return refuse(ToolErrorCode::InvalidArguments, "uvScale is for models; a terrain's tiling is tileMetres",
                           "pass tileMetres, the size of one tile in metres (default 4)", json{{"field", "uvScale"}});
+        }
+        if (terrain && (args.contains("heightDepth") || (args.contains("maps") && args.at("maps").is_object() &&
+                                                         args.at("maps").contains("height")))) {
+            return refuse(ToolErrorCode::InvalidArguments,
+                          "a terrain's ground and rock do not read a height map yet; height is for a model's material",
+                          "leave the height map in art/materials; the ground still takes baseColor, normal and orm",
+                          json{{"field", args.contains("heightDepth") ? "heightDepth" : "maps.height"}});
         }
         if (!terrain && (args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope"))) {
             return refuse(ToolErrorCode::InvalidArguments, "tileMetres, antiTiling and slope are for a terrain's ground and rock",
@@ -265,7 +280,7 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                     const auto near = nearNames(slot, std::vector<std::string>(std::begin(kSlots), std::end(kSlots)));
                     return refuse(ToolErrorCode::InvalidArguments,
                                   fmt::format("'{}' is not a map slot{}; the slots are baseColor, normal, orm, occlusion, "
-                                              "roughness, metallic, emissive",
+                                              "roughness, metallic, emissive, height",
                                               slot, near.empty() ? "" : "; did you mean " + quoted(near) + "?"),
                                   "name a slot from that list", json{{"field", "maps." + slot}, {"didYouMean", near}});
                 }
@@ -365,6 +380,15 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                               json{{"field", "uvScale"}});
             }
         }
+        if (args.contains("heightDepth")) {
+            const json& d = args.at("heightDepth");
+            if (!d.is_number() || !(d.get<float>() >= 0.0f && d.get<float>() <= scene::kMaxHeightDepth)) {
+                return refuse(ToolErrorCode::OutOfRange, "heightDepth must be a number of metres from 0 to 0.5",
+                              "bark and rock grooves are about 0.01 to 0.05; 0 draws the surface flat",
+                              json{{"field", "heightDepth"}});
+            }
+            set.heightDepth = d.get<float>();
+        }
         if (args.contains("tileMetres")) {
             const json& t = args.at("tileMetres");
             if (!t.is_number() || !(t.get<float>() >= 0.1f && t.get<float>() <= 1000.0f)) {
@@ -411,12 +435,25 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             }
         }
         const bool terrainOnly = args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope");
-        if (!clear && slotsGiven.empty() && clearedList.empty() && !args.contains("normalConvention") && !args.contains("uvScale") && !terrainOnly) {
-            return refuse(ToolErrorCode::InvalidArguments, "nothing to set: no maps, normalConvention, uvScale or clear given",
+        if (!clear && slotsGiven.empty() && clearedList.empty() && !args.contains("normalConvention") && !args.contains("uvScale") &&
+            !args.contains("heightDepth") && !terrainOnly) {
+            return refuse(ToolErrorCode::InvalidArguments, "nothing to set: no maps, normalConvention, uvScale, heightDepth or clear given",
                           "pass maps {baseColor, orm, normal, emissive}, or clear: true");
         }
         if (set.empty() && !clear && (args.contains("normalConvention") || args.contains("uvScale") || terrainOnly) && slotsGiven.empty()) {
             warnings.push_back("this material has no maps, so normalConvention and uvScale have nothing to apply to yet");
+        }
+        if (set.height.empty() && args.contains("heightDepth")) {
+            warnings.push_back("heightDepth is kept, but this material has no height map for it to apply to yet");
+        }
+        if (!set.height.empty() && slotsGiven.contains("height") && node->sceneAsset) {
+            for (const scene::Entity& e : node->sceneAsset->scene.entities) {
+                if (e.materialName == material && e.material.alphaMode != scene::AlphaMode::Opaque) {
+                    warnings.push_back("this material is cut out or see-through, so it is drawn flat with its normal map; "
+                                       "the height map takes effect on opaque materials only");
+                    break;
+                }
+            }
         }
 
         // The patch: the node's whole key replaced by the new set of sets, found by the node's index in the document.
@@ -449,6 +486,9 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             }
             if (one.normalDirectX) {
                 single["normalConvention"] = "directx";
+            }
+            if (one.heightDepth >= 0.0f) {
+                single["heightDepth"] = one.heightDepth;
             }
             if (one.tileMetres > 0.0f) {
                 single["tileMetres"] = one.tileMetres;
@@ -486,6 +526,9 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             out["uvScale"] = json::array({set.uvScale.x, set.uvScale.y});
         }
         out["normalConvention"] = set.normalDirectX ? "directx" : "opengl";
+        if (!set.height.empty()) {
+            out["heightDepth"] = set.heightDepth >= 0.0f ? set.heightDepth : scene::kDefaultHeightDepth;
+        }
         if (set.tileMetres > 0.0f) {
             out["tileMetres"] = set.tileMetres;
         }

@@ -193,6 +193,12 @@ struct QualitySettings {
     std::uint32_t volumetricLightSubsamples = 2;
     std::uint32_t volumetricLightLocalLights = 8;
     std::uint32_t textureAnisotropy = 8; // material textures' anisotropic filtering (the old fixed 8x)
+    // ADR-3147: parallax occlusion mapping's sample counts. `parallaxSteps` is the most steps the view ray takes into a
+    // height map (a view straight down the normal takes a quarter of them); 0 draws a height-mapped surface flat, with
+    // its normal map, which is the Preview tier's choice (as it skips the contact march). `parallaxShadowSteps` is the
+    // march toward each of the first two directional lights that shadows the grooves (0 = no self-shadowing).
+    std::uint32_t parallaxSteps = 12;
+    std::uint32_t parallaxShadowSteps = 6;
     std::uint32_t skyCubeFloor = 0;      // the procedural sky's cube and its prefiltered specular
                                          // cube, whose first mip IS the visible sky, are at least
                                          // this many texels a face (0 = 256 and 128, the defaults)
@@ -447,6 +453,8 @@ struct QualitySettings {
             q.softShadows = false;
             q.contactSteps = 8;
             q.contactShadows = false; // ADR-1816: the preview tier skips the contact march
+            q.parallaxSteps = 0;      // ADR-3147: and the parallax march (height maps draw flat, with their normal map)
+            q.parallaxShadowSteps = 0;
             q.glossySsr = false;      // ADR-1820
             q.aoSlices = 2;
             q.aoStepsPerSlice = 4;
@@ -490,6 +498,8 @@ struct QualitySettings {
             q.shadowPcfTaps = 20;
             q.pcssBlockerTaps = 16;
             q.contactSteps = 16;
+            q.parallaxSteps = 24; // ADR-3147
+            q.parallaxShadowSteps = 12;
             q.aoSlices = 4;
             q.aoStepsPerSlice = 8;
             q.aoHistoryFrames = 12;
@@ -516,6 +526,8 @@ struct QualitySettings {
             q.shadowPcfTaps = 24;
             q.pcssBlockerTaps = 24;
             q.contactSteps = 24;
+            q.parallaxSteps = 48; // ADR-3147
+            q.parallaxShadowSteps = 24;
             q.aoSlices = 6;
             q.aoStepsPerSlice = 12;
             q.aoResolutionScale = 1.0f;

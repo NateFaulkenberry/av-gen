@@ -557,7 +557,19 @@ std::optional<ToolError> validateNode(const nlohmann::json& schema, const nlohma
                 }
             }
         }
-        const bool additional = schema.value("additionalProperties", true);
+        // A schema as `additionalProperties` types every key `properties` does not name (a map of names to values).
+        if (const auto extra = schema.find("additionalProperties"); extra != schema.end() && extra->is_object()) {
+            for (const auto& [key, item] : value.items()) {
+                if ((props != schema.end() && props->is_object() && props->contains(key)) || item.is_null()) {
+                    continue;
+                }
+                if (auto e = validateNode(*extra, root, item, joinPath(path, key), depth + 1)) {
+                    return e;
+                }
+            }
+        }
+        const auto extra = schema.find("additionalProperties");
+        const bool additional = extra == schema.end() || !extra->is_boolean() || extra->get<bool>();
         if (!additional && props != schema.end() && props->is_object()) {
             for (const auto& [key, _] : value.items()) {
                 if (!props->contains(key)) {

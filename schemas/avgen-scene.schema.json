@@ -821,8 +821,158 @@
               "type": "object"
             },
             "materialTextures": {
-              "description": "glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: {asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, antiTiling, rock slope [low, high]). Written by material.set_textures.",
-              "x-avgen-untyped": true
+              "additionalProperties": {
+                "additionalProperties": false,
+                "properties": {
+                  "baseColor": {
+                    "additionalProperties": false,
+                    "description": "Colour, sRGB",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "emissive": {
+                    "additionalProperties": false,
+                    "description": "Emission colour, sRGB",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Height map, white high and black low: the surface is drawn with parallax (ADR-3147)",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "heightDepth": {
+                    "description": "Metres from the height map's white to its black; default 0.02 when a height map is set",
+                    "maximum": 0.5,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "metallic": {
+                    "additionalProperties": false,
+                    "description": "Single-channel",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "normal": {
+                    "additionalProperties": false,
+                    "description": "Tangent-space normal map",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "normalConvention": {
+                    "description": "directx flips the green channel on load",
+                    "enum": [
+                      "opengl",
+                      "directx"
+                    ],
+                    "type": "string"
+                  },
+                  "occlusion": {
+                    "additionalProperties": false,
+                    "description": "Single-channel; packed with roughness and metallic at load (one size)",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "orm": {
+                    "additionalProperties": false,
+                    "description": "Packed: R occlusion, G roughness, B metallic. Not with occlusion, roughness or metallic",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "roughness": {
+                    "additionalProperties": false,
+                    "description": "Single-channel",
+                    "properties": {
+                      "asset": {
+                        "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset"
+                    ],
+                    "type": "object"
+                  },
+                  "uvScale": {
+                    "anyOf": [
+                      {
+                        "maximum": 1024.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      }
+                    ],
+                    "description": "Tiles per UV unit: a number or [u, v], above 0, at most 1024"
+                  }
+                },
+                "type": "object"
+              },
+              "description": "glTF material name -> the image files that replace its maps (ADR-3110). Written by material.set_textures.",
+              "type": "object"
             },
             "motion": {
               "$ref": "#/$defs/motion"

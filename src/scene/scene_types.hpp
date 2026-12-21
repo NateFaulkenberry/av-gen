@@ -343,6 +343,11 @@ struct SurfaceRegions {
 };
 
 // glTF metallic-roughness material. Textures multiply the factors.
+// ADR-3147: a height map's depth (metres from its white to its black) when the scene names a map and no depth, and the
+// most it may be. Parallax is a picture of grooves and pebbles; anything deeper is the mesh's own shape.
+inline constexpr float kDefaultHeightDepth = 0.02f;
+inline constexpr float kMaxHeightDepth = 0.5f;
+
 struct Material {
     glm::vec3 baseColor{0.75f, 0.2f, 0.9f};
     float opacity = 1.0f;
@@ -366,6 +371,10 @@ struct Material {
     TextureRef normalTexture;            // linear, tangent space
     TextureRef emissiveTexture;          // sRGB
     TextureRef occlusionTexture;         // linear, r
+    // ADR-3147: a height map (linear, r; white high, black low) and how deep its black sits below its white, in metres.
+    // A depth above 0 with a valid texture is parallax occlusion mapping on an opaque mesh with UVs; 0 is off.
+    TextureRef heightTexture;
+    float heightDepth = 0.0f;
     ToonShading toon;                    // ADR-1071: cel lighting (off by default)
     WireLines wire;                      // ADR-1073: edges drawn as lines (off by default)
     ThinFilm thinFilm;                   // ADR-1143: interference colour (off by default)

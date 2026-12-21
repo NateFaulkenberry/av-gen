@@ -112,8 +112,13 @@ void checkDocumentSchema(const json& schema, const json& root, const std::string
     if (const auto t = schema.find("type"); t != schema.end() && !t->is_string()) {
         problems.push_back(where + ": 'type' must be one string (the validator reads no type lists)");
     }
+    // A boolean closes or opens the object; a schema types every key `properties` does not name (a map).
     if (const auto a = schema.find("additionalProperties"); a != schema.end() && !a->is_boolean()) {
-        problems.push_back(where + ": 'additionalProperties' must be a boolean");
+        if (a->is_object()) {
+            checkDocumentSchema(*a, root, where + "/additionalProperties", problems);
+        } else {
+            problems.push_back(where + ": 'additionalProperties' must be a boolean or a schema");
+        }
     }
     if (const auto u = schema.find("x-avgen-unknownKeys"); u != schema.end()) {
         if (!u->is_string() || !kUnknownKeyPolicies.contains(u->get<std::string>())) {

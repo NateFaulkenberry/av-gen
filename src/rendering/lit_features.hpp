@@ -31,15 +31,17 @@ enum LitFeature : std::uint32_t {
     kLitWaves = 1u << 6,       // LIT_WAVES: surface waves (frame.waveCount.x > 0)
     kLitAtmosGround = 1u << 7, // LIT_ATMOS_GROUND: the sky effects' ground illumination
     kLitAreaLights = 1u << 8,  // LIT_AREA_LIGHTS: a rect, disk, tube or sphere light
+    kLitHeight = 1u << 9,      // LIT_HEIGHT: a height-mapped surface drawn with parallax (ADR-3147; texture mask bit 32)
 };
-inline constexpr std::uint32_t kAllLitFeatures = (1u << 9) - 1u;
+inline constexpr std::uint32_t kAllLitFeatures = (1u << 10) - 1u;
 
 // Appends one constant per feature (1 = on, 0 = off) for a specialised pipeline; appends nothing for the general mask,
 // so the general pipelines are created exactly as before.
 inline void appendLitFeatureConstants(std::uint32_t mask, std::vector<wgpu::ConstantEntry>& out) {
-    static constexpr std::array<const char*, 9> kNames = {"LIT_PROGRAMS", "LIT_FX",    "LIT_TOON",
-                                                          "LIT_STYLED",   "LIT_OPTICS", "LIT_BANDS",
-                                                          "LIT_WAVES",    "LIT_ATMOS_GROUND", "LIT_AREA_LIGHTS"};
+    static constexpr std::array<const char*, 10> kNames = {"LIT_PROGRAMS", "LIT_FX",    "LIT_TOON",
+                                                           "LIT_STYLED",   "LIT_OPTICS", "LIT_BANDS",
+                                                           "LIT_WAVES",    "LIT_ATMOS_GROUND", "LIT_AREA_LIGHTS",
+                                                           "LIT_HEIGHT"};
     if ((mask & kAllLitFeatures) == kAllLitFeatures) {
         return;
     }
@@ -53,8 +55,8 @@ inline void appendLitFeatureConstants(std::uint32_t mask, std::vector<wgpu::Cons
 
 // "programs+fx+..." for a log line; "general" for every feature.
 inline std::string litFeatureNames(std::uint32_t mask) {
-    static constexpr std::array<const char*, 9> kShort = {"programs", "fx",    "toon",       "styled", "optics",
-                                                          "bands",    "waves", "atmosGround", "areaLights"};
+    static constexpr std::array<const char*, 10> kShort = {"programs", "fx",    "toon",       "styled", "optics",
+                                                           "bands",    "waves", "atmosGround", "areaLights", "height"};
     if ((mask & kAllLitFeatures) == kAllLitFeatures) {
         return "general";
     }

@@ -27,7 +27,7 @@ tileable material from scratch use Designer; for texturing one model use Painter
 | `art/materials/<name>/<name>_baseColor.png` | colour, sRGB |
 | `art/materials/<name>/<name>_orm.png` | R ambient occlusion, G roughness, B metallic |
 | `art/materials/<name>/<name>_normal.png` | tangent-space normal, **OpenGL** |
-| `art/materials/<name>/<name>_height.png`, `_opacity.png` | when Sampler makes them |
+| `art/materials/<name>/<name>_height.png`, `_opacity.png` | when Sampler makes them; the height map gives the surface depth up close (art-handoff says how deep to call it) |
 | `art/materials/<name>/handoff.json` | which photo and method made the maps |
 | `art/src/sampler/<name>.recipe.json` | the source: the photo, method and size; call the tool again with its `arguments` to remake it |
 

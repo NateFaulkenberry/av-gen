@@ -15,8 +15,8 @@
 // That is the same arithmetic `procVertex` does for such an object, with `nRef` as the normal (ADR-1591).
 
 struct BatchObjectSlot {
-    o: ObjectUniforms,          // 640 bytes
-    pad: array<vec4<f32>, 8>,   // to the 768-byte slot stride (SceneRenderer::kObjectStride)
+    o: ObjectUniforms,          // 656 bytes
+    pad: array<vec4<f32>, 7>,   // to the 768-byte slot stride (SceneRenderer::kObjectStride)
 };
 
 struct BatchMember {

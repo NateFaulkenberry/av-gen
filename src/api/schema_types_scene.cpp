@@ -443,6 +443,32 @@ json kindsExcept(std::initializer_list<scene::NodeKind> typed) {
     return oneOfNames(names);
 }
 
+// A gltf node's `materialTextures` (Composition's materialTexturesFromJson): glTF material name -> its maps. An unknown key
+// in a set is refused by the reader, so the set is closed here too.
+json gltfMaterialTextures() {
+    json file{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"asset", string("An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id")}}},
+              {"required", json::array({"asset"})}};
+    json set{{"type", "object"},
+             {"additionalProperties", false},
+             {"properties",
+              {{"baseColor", described(file, "Colour, sRGB")},
+               {"normal", described(file, "Tangent-space normal map")},
+               {"orm", described(file, "Packed: R occlusion, G roughness, B metallic. Not with occlusion, roughness or metallic")},
+               {"occlusion", described(file, "Single-channel; packed with roughness and metallic at load (one size)")},
+               {"roughness", described(file, "Single-channel")},
+               {"metallic", described(file, "Single-channel")},
+               {"emissive", described(file, "Emission colour, sRGB")},
+               {"height", described(file, "Height map, white high and black low: the surface is drawn with parallax (ADR-3147)")},
+               {"heightDepth", range(number("Metres from the height map's white to its black; default 0.02 when a height map is set"),
+                                     0, scene::kMaxHeightDepth)},
+               {"uvScale", anyOf({range(number(), 0, 1024), numbers(2)}, "Tiles per UV unit: a number or [u, v], above 0, at most 1024")},
+               {"normalConvention", oneOfNames(std::vector<std::string>{"opengl", "directx"}, "directx flips the green channel on load")}}}};
+    return described({{"type", "object"}, {"additionalProperties", std::move(set)}},
+                     "glTF material name -> the image files that replace its maps (ADR-3110). Written by material.set_textures.");
+}
+
 json nodeDef() {
     using scene::NodeKind;
     // Keys every kind reads. Typed where the PoC needs them; the rest are named and untyped.
@@ -492,11 +518,7 @@ json nodeDef() {
                  {"limbs", limbsDef()},
                  {"animation", untyped("ADR-086: a skinned character's opening state.")},
                  {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
-                 {"materialTextures",
-                  untyped("glTF material name -> {baseColor, normal, orm, occlusion, roughness, metallic, emissive: "
-                          "{asset: <image in the project>}, uvScale: n or [u, v], normalConvention: opengl|directx}. "
-                          "On a terrain node the names are ground and rock (baseColor, normal, orm only; tileMetres, "
-                          "antiTiling, rock slope [low, high]). Written by material.set_textures.")}};
+                 {"materialTextures", gltfMaterialTextures()}};
     json group = {{"kind", constant("group")}, {"motion", ref("motion")}};
     json procedural = {{"kind", constant("procedural")}};
     // A terrain's `world` block is the geography. Only the keys a painted or Houdini-made height needs are typed

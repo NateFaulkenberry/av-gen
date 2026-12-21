@@ -550,6 +550,132 @@ fn perturbNormal(n: vec3<f32>, worldPos: vec3<f32>, uv: vec2<f32>, mapNormal: ve
     return normalize(cotangentFrame(n, worldPos, uv) * mapNormal);
 }
 
+// ---- ADR-3147: parallax occlusion mapping ---------------------------------------------------------------------------
+//
+// A height map (white high, black low) describes relief below the mesh's surface, `object.height.x` metres deep at its
+// black. Per pixel, the view ray is walked down into that relief until it meets it, and every map of the material is
+// read there instead of where the ray met the flat mesh, so grooves hide behind ridges as the camera moves; then a second
+// walk from that point toward each of the first two directional lights asks whether the relief shadows it. Nothing is
+// carried between frames and nothing depends on the frame number, so a frame reached by seeking is the frame reached by
+// playing. The written depth and the velocity are the mesh's: the surface does not move, only where its maps are read.
+//
+// Metres, not a unitless scale: the surface's UV gradients (world vector -> change of u and of v) are worked out per pixel
+// from the screen derivatives, so a depth means the same thing whatever the tiling. The view's slide is limited at grazing
+// angles (the ray is never taken flatter than about 75 degrees from the normal), and the effect fades out where its depth
+// spans less than a pixel, which is also where it would stop being worth its cost.
+@group(2) @binding(12) var heightTex: texture_2d<f32>;
+
+struct Parallax {
+    uv: vec2<f32>,   // where the material's maps are read (the unshifted UV when nothing is marched)
+    ddx: vec2<f32>,  // the unshifted UV's screen derivatives: every read at the shifted UV uses these, so the mip
+    ddy: vec2<f32>,  // level follows the surface rather than the steps of the march
+    depth: f32,      // metres below the top of the relief where the view ray met it (0 = on top, or not marched)
+    scale: f32,      // the depth marched: the authored depth times the distance fade (0 = not marched)
+    toU: vec3<f32>,  // a world vector in the tangent plane -> its change of u; the gradient of u along the surface
+    toV: vec3<f32>,  // ... and of v
+};
+
+fn reliefAt(p: Parallax, uv: vec2<f32>) -> f32 {
+    return textureSampleGrad(heightTex, materialSampler, uv, p.ddx, p.ddy).r;
+}
+
+// A material map read at `uv`: with the unshifted UV's gradients when the draw marches (`grad`, uniform per draw), the
+// ordinary implicit read otherwise.
+fn materialMap(t: texture_2d<f32>, uv: vec2<f32>, grad: bool, p: Parallax) -> vec4<f32> {
+    if (grad) {
+        return textureSampleGrad(t, materialSampler, uv, p.ddx, p.ddy);
+    }
+    return textureSample(t, materialSampler, uv);
+}
+
+// Call in uniform control flow (it takes derivatives). `n` is the geometric normal facing the camera, `v` towards the eye.
+fn parallaxMarch(worldPos: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, v: vec3<f32>) -> Parallax {
+    var p: Parallax;
+    p.uv = uv;
+    p.ddx = dpdx(uv);
+    p.ddy = dpdy(uv);
+    let dp1 = dpdx(worldPos);
+    let dp2 = dpdy(worldPos);
+    // The surface's dP/du and dP/dv from the two screen derivatives, then the dual basis that turns a world offset in the
+    // tangent plane back into UV.
+    let det = p.ddx.x * p.ddy.y - p.ddx.y * p.ddy.x;
+    if (abs(det) < 1e-20) {
+        return p; // no usable UVs
+    }
+    var tu = (dp1 * p.ddy.y - dp2 * p.ddx.y) / det;
+    var tv = (dp2 * p.ddx.x - dp1 * p.ddy.x) / det;
+    tu = tu - n * dot(n, tu);
+    tv = tv - n * dot(n, tv);
+    let area = dot(cross(tu, tv), n);
+    if (abs(area) < 1e-12) {
+        return p;
+    }
+    p.toU = cross(tv, n) / area;
+    p.toV = cross(n, tu) / area;
+    let nv = dot(n, v);
+    // The distance fade: how many pixels the relief's depth spans. Under a third of a pixel the march is skipped.
+    let pixel = max(max(length(dp1), length(dp2)), 1e-7);
+    p.scale = object.height.x * smoothstep(0.33, 1.0, object.height.x / pixel);
+    if (p.scale <= 0.0 || nv <= 0.0) {
+        return p;
+    }
+    // The view ray into the relief: its slide in UV per metre of depth, the slide limited at grazing angles.
+    let lateral = -(v - n * nv) / max(nv, 0.25);
+    let uvPerMetre = vec2<f32>(dot(lateral, p.toU), dot(lateral, p.toV));
+    // More steps the flatter the view (a view down the normal slides nowhere and needs a quarter of them).
+    let maxSteps = object.height.y;
+    let steps = clamp(floor(mix(maxSteps, max(maxSteps * 0.25, 4.0), nv) + 0.5), 1.0, 64.0);
+    let count = u32(steps);
+    let stepDepth = p.scale / steps;
+    var prevDepth = 0.0;
+    var prevGap = p.scale * (1.0 - reliefAt(p, uv)); // the relief's depth minus the ray's: > 0 while the ray is above it
+    var hit = 0.0;
+    if (prevGap > 0.0) {
+        hit = p.scale;
+        for (var i = 1u; i <= count; i = i + 1u) {
+            let rayDepth = stepDepth * f32(i);
+            let gap = p.scale * (1.0 - reliefAt(p, uv + uvPerMetre * rayDepth)) - rayDepth;
+            if (gap <= 0.0) {
+                // between the last step above the relief and the first below it, where the two straight lines cross
+                hit = mix(prevDepth, rayDepth, prevGap / max(prevGap - gap, 1e-9));
+                break;
+            }
+            prevDepth = rayDepth;
+            prevGap = gap;
+        }
+    }
+    p.uv = uv + uvPerMetre * hit;
+    p.depth = hit;
+    return p;
+}
+
+// How much of a directional light (`toLight`, unit, towards the light) the relief blocks where the view ray met it, 0..1.
+// The ray climbs from that point back to the top of the relief; each sample that finds relief above it blocks in
+// proportion to how far above (a soft edge), less so the further along the climb it is.
+fn parallaxShadow(p: Parallax, n: vec3<f32>, toLight: vec3<f32>) -> f32 {
+    let steps = object.height.z;
+    if (steps < 0.5 || p.scale <= 0.0 || p.depth <= p.scale * 0.01) {
+        return 0.0;
+    }
+    let nl = dot(n, toLight);
+    if (nl <= 0.0) {
+        return 0.0; // the mesh itself faces away: its own shading already has it dark
+    }
+    let lateral = (toLight - n * nl) / max(nl, 0.1);
+    let uvPerRise = vec2<f32>(dot(lateral, p.toU), dot(lateral, p.toV));
+    let count = min(u32(steps + 0.5), 32u);
+    let stepRise = p.depth / f32(count);
+    let softness = 1.0 / (p.scale * 0.08);
+    var blocked = 0.0;
+    for (var i = 1u; i < count; i = i + 1u) {
+        let rise = stepRise * f32(i);
+        let rayDepth = p.depth - rise;
+        let above = rayDepth - p.scale * (1.0 - reliefAt(p, p.uv + uvPerRise * rise)) - p.scale * 0.02;
+        blocked = max(blocked, clamp(above * softness, 0.0, 1.0) * (1.0 - f32(i) / f32(count)));
+    }
+    return blocked;
+}
+
 // The ADR-036 geometric inputs a fragment can derive from screen-space derivatives:
 //   x = signed curvature (1/metre; positive convex, negative concave), from how fast the normal
 //       turns per unit of surface travelled: (dN/dx . dP/dx + dN/dy . dP/dy) / (|dP/dx|^2 + |dP/dy|^2)
@@ -716,6 +842,18 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     let geoNormal = n;
     let v = normalize(frame.cameraPos.xyz - worldPos);
 
+    // ---- ADR-3147: the height map's parallax ----
+    // The gate is uniform per draw (the texture mask, the tier, the frame's styled switch), so the march's derivatives are
+    // taken in uniform control flow and every map read below can switch to explicit gradients on the same condition. A
+    // draw without a height map takes none of it and reads its maps exactly as before.
+    let marchDraw = LIT_HEIGHT && (texMask & 32u) != 0u && tier == 0u && frame.lightCounts.z < 0.5;
+    var parallax: Parallax;
+    var surfaceUv = uv;
+    if (marchDraw) {
+        parallax = parallaxMarch(worldPos, uv, n, v);
+        surfaceUv = parallax.uv;
+    }
+
     // ---- procedural material program (ADR-030, ADR-036) ----
     var matColor = object.baseColor;        // rgb = base colour, a = opacity
     var matEmissive = object.emissive;      // rgb = emissive colour, w = intensity
@@ -773,7 +911,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         ctx.worldPosition = worldPos;
         ctx.localPosition = info.localPosition;
         ctx.normal = n;
-        ctx.uv = uv;
+        ctx.uv = surfaceUv; // ADR-3147: where the relief puts this pixel
         ctx.objectId = info.objectId;
         ctx.instanceIndex = info.instanceIndex;
         ctx.instanceId = info.instanceId;
@@ -849,9 +987,9 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     var baseColor = matColor * vec4<f32>(colorMul, 1.0);
     if (hasBaseColor) {
         if (frame.lightCounts.z < 0.5 || object.flags.z > 0.5) {
-            baseColor = baseColor * textureSample(baseColorTex, materialSampler, uv);
+            baseColor = baseColor * materialMap(baseColorTex, surfaceUv, marchDraw, parallax);
         } else if (object.flags.x > 0.5) {
-            baseColor.a *= textureSample(baseColorTex, materialSampler, uv).a;
+            baseColor.a *= materialMap(baseColorTex, surfaceUv, marchDraw, parallax).a;
         }
     }
     let alphaMode = object.flags.x;
@@ -933,7 +1071,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     // whole surface, glowing even where the texture emits nothing. Without a texture this is 1, bit for bit.
     var emissiveTexel = vec3<f32>(1.0);
     if (hasEmissive) {
-        emissiveTexel = textureSample(emissiveTex, materialSampler, uv).rgb;
+        emissiveTexel = materialMap(emissiveTex, surfaceUv, marchDraw, parallax).rgb;
     }
     let emissiveBase = matEmissive.rgb * ownEmissiveMul * emissiveTexel;
     var emissive = emissiveBase * matEmissive.w;
@@ -1093,7 +1231,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     var roughness = matRoughMetal.x;
     var metallic = matRoughMetal.y;
     if (hasMetalRough) {
-        let mr = textureSample(metallicRoughnessTex, materialSampler, uv);
+        let mr = materialMap(metallicRoughnessTex, surfaceUv, marchDraw, parallax);
         roughness = roughness * mr.g;
         metallic = metallic * mr.b;
     }
@@ -1101,7 +1239,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     metallic = clamp(metallic, 0.0, 1.0);
     var ao = programOcclusion; // ADR-036: the program's own occlusion channel
     if (hasOcclusion) {
-        let occ = textureSample(occlusionTex, materialSampler, uv).r;
+        let occ = materialMap(occlusionTex, surfaceUv, marchDraw, parallax).r;
         ao = ao * (1.0 + object.material.w * (occ - 1.0));
     }
 
@@ -1110,7 +1248,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     var mapNormal = programNormal;
     var perturb = programNormal.z < 0.99999;
     if (hasNormal && tier < 2u) {
-        var mapN = textureSample(normalTex, materialSampler, uv).xyz * 2.0 - 1.0;
+        var mapN = materialMap(normalTex, surfaceUv, marchDraw, parallax).xyz * 2.0 - 1.0;
         mapN = vec3<f32>(mapN.xy * object.material.z, mapN.z);
         mapNormal = matReorientNormal(mapNormal, normalize(mapN));
         perturb = true;
@@ -1194,6 +1332,16 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     ctx.anisotropy = select(0.0, object.optics.z, LIT_OPTICS); // ADR-1143 (0 = the isotropic lobe)
     ctx.anisoT = anisoT;
     ctx.anisoB = anisoB;
+    // ADR-3147: the relief's own shadows from the first two directional lights (the clustered path's light buffer).
+    if (marchDraw && frame.clusterParams.w > 0.5) {
+        let directionalCount = u32(frame.lightCounts.x + 0.5);
+        if (directionalCount > 0u) {
+            ctx.heightShadow.x = parallaxShadow(parallax, geoNormal, -sceneLights[0].directionRange.xyz);
+        }
+        if (directionalCount > 1u) {
+            ctx.heightShadow.y = parallaxShadow(parallax, geoNormal, -sceneLights[1].directionRange.xyz);
+        }
+    }
     var lit: LightSample;
     if (!LIT_SSR) {
         lit = directLighting(ctx); // ADR-1820: the SSR pass adds only the reflection's difference

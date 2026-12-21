@@ -109,8 +109,8 @@ struct ShaderFrameInputs {
 };
 
 struct RenderStats {
-    // ADR-1815: the lit features this frame's entity draws used (rendering/lit_features.hpp); 0x1FF = all of them.
-    std::uint32_t litFeatures = 0x1FFu;
+    // ADR-1815: the lit features this frame's entity draws used (rendering/lit_features.hpp); 0x3FF = all of them.
+    std::uint32_t litFeatures = 0x3FFu;
     double gpuFrameMs = -1.0; // -1 when timestamp queries are unavailable
     std::uint32_t drawCalls = 0;       // draws recorded by the camera-side passes
     std::uint32_t indirectDraws = 0;   // of the frame's draws, those sourced from a GPU buffer
@@ -556,8 +556,11 @@ struct ObjectUniforms {
     glm::vec4 swayGain{0.0f};   // x = steady gain, y = gust gain, z = flutter gain, w = 1 when it sways
     glm::vec4 swayTiming{0.0f}; // x = delay (s), y = flutter omega (rad/s), z = bend curve, w = bend limit
     glm::vec4 swayRandom{0.0f}; // the model's four randoms; w = amplitude variance
+    // ADR-3147: the material's height map (rendering/height_pack.hpp packHeight). x = depth in metres (0 = off), y = the
+    // view march's most steps, z = the shadow march's steps. Read only with texture-mask bit 32 set.
+    glm::vec4 height{0.0f};
 };
-static_assert(sizeof(ObjectUniforms) == 640);
+static_assert(sizeof(ObjectUniforms) == 656);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);
 static_assert(offsetof(ObjectUniforms, prevModel) == 128);
@@ -1184,7 +1187,7 @@ private:
                                                    wgpu::RenderPipeline* startInto = nullptr,
                                                    bool programTextures = false,
                                                    const CompiledMaterialVariants::Start* sink = nullptr,
-                                                   std::uint32_t litFeatures = 0x1FFu, bool refract = false,
+                                                   std::uint32_t litFeatures = 0x3FFu, bool refract = false,
                                                    bool ssr = false); // ADR-1820
     // ADR-1819: the refractive entities' pipelines (fs_main_refract culled and two-sided, and the depth lay-down), built
     // the first time a frame has one. False when they failed (those entities draw opaque).
@@ -1406,12 +1409,12 @@ private:
     wgpu::RenderPipeline entityRefractNoCull_; // ADR-1819
     wgpu::RenderPipeline entityRefractDepth_;  // ADR-1819: the depth lay-down
     bool entityRefractFailed_ = false;
-    std::uint32_t entityRefractFeatures_ = 0x1FFu; // ADR-1819: the lit features the refraction pipelines keep
+    std::uint32_t entityRefractFeatures_ = 0x3FFu; // ADR-1819: the lit features the refraction pipelines keep
     std::unique_ptr<GlossySsr> glossySsr_;  // ADR-1820: the pyramid and the SSR draws' group 3
     wgpu::RenderPipeline entitySsrCull_;    // ADR-1820
     wgpu::RenderPipeline entitySsrNoCull_;  // ADR-1820
     bool entitySsrFailed_ = false;
-    std::uint32_t entitySsrFeatures_ = 0x1FFu;
+    std::uint32_t entitySsrFeatures_ = 0x3FFu;
     bool glossySsrLogged_ = false;
     bool waterLogged_ = false; // ADR-2020: the first frame's "water: K surface(s), C cinematic"
     bool glossySsrDrawn_ = false;

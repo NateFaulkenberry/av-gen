@@ -520,7 +520,9 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         int refractive = 0;
         int regions = 0;
         int transparentProcedural = 0;
+        int heightMapped = 0;
         const auto count = [&](const scene::Material& m) {
+            heightMapped += m.heightTexture.valid() && m.heightDepth > 0.0f ? 1 : 0;
             thinFilm += m.thinFilm.enabled() ? 1 : 0;
             anisotropic += m.anisotropy.enabled() ? 1 : 0;
             programs += m.program.empty() ? 0 : 1;
@@ -541,6 +543,11 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         }
         for (const scene::SdfObject& sdf : scene.sdfs) {
             if (sdf.visible) count(sdf.material);
+        }
+        if (heightMapped > 0) {
+            snap.capabilities.note("height-mapped material", Support::Degraded,
+                                   "no parallax (ADR-3147): traced as the flat surface with its normal map",
+                                   heightMapped);
         }
         if (thinFilm > 0) {
             snap.capabilities.note("thin-film material", Support::Degraded,

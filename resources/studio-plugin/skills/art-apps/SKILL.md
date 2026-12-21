@@ -80,8 +80,8 @@ web stay in `references/web/`: point to them by path, do not copy them into `art
 
 `handoff.json` in `art/work/<asset>/` says what a step produced (`asset`, `step`, `produced`, `units` metres, `upAxis`
 Y, `licence`, `notes`). Read it before the next step. Texture maps, when there are any, are named
-`<asset>_baseColor.png`, `<asset>_orm.png` (R occlusion, G roughness, B metallic), `<asset>_normal.png` (OpenGL, Y+) and
-`<asset>_emissive.png`.
+`<asset>_baseColor.png`, `<asset>_orm.png` (R occlusion, G roughness, B metallic), `<asset>_normal.png` (OpenGL, Y+),
+`<asset>_emissive.png` and `<asset>_height.png` (greyscale, white high; the art-handoff skill says how deep to call it).
 
 ## Chains
 
@@ -96,9 +96,11 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    `_normal.png` (or, with `asset`, into `art/work/<asset>/maps/`). Then one of two ways:
    - **The model is already in the scene** (imported earlier, or the person's): do not rebuild it. You have no tool
      that changes the scene; hand the map paths back instead. Say, in your final report, which model node and which
-     of its materials each set is for, and list the files by slot (`baseColor`, `orm`, `normal`, `emissive`), the
-     normal convention (`opengl`, as Studio writes it) and, for a tiling material, the tiles per UV unit. The
-     orchestrator (or the engine agent) puts them on with `material.set_textures`; you never call it.
+     of its materials each set is for, and list the files by slot (`baseColor`, `orm`, `normal`, `emissive`,
+     `height`), the normal convention (`opengl`, as Studio writes it), for a tiling material the tiles per UV unit,
+     and for a height map its depth in metres (`heightDepth`). Bark, rock, cobbles and forest floor seen up close
+     should come with their height map. The orchestrator (or the engine agent) puts them on with
+     `material.set_textures`; you never call it.
    - **A new model you are making:** in `blender.run`, build its material from the PNGs, set the UV tiling, and export
      `art/out/<asset>.glb`; then `asset.import`.
    The designer-authoring skill has the details.
@@ -108,7 +110,9 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    agent's, not yours: render the set into `art/materials/<name>/` (baseColor, ORM, normal; seamless, ground at 2048 or
    less), and say in your answer which set is meant for the ground and which for steep rock, the real-world size of one
    tile in metres, and the normal convention. At most four maps are read across ground and rock together (for example
-   ground colour, normal and ORM plus rock colour), so name the four that matter most.
+   ground colour, normal and ORM plus rock colour), so name the four that matter most. The ground does not read a
+   height map yet: keep the file in the folder for later, and use a model with the height map (chain 4) where a patch
+   of ground must read with depth right in front of the camera.
 6. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
    (chain 1 for each GLB), scatters points and writes the placements with `avgen_export_points`
    (`art/out/<asset>[_<variant>].points.json`, at most 65,536 per file). Import each variant's GLB; do not bake the
@@ -124,7 +128,8 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
 8. **Texturing one model in Painter.** `painter.list_materials` for a smart material, then `painter.texture` with the
    model (OBJ, FBX or GLB, with UVs), its `asset` name and the `smartMaterial`. Studio runs Painter itself and writes
    `art/work/<asset>/maps/<asset>_baseColor.png`, `_orm.png`, `_normal.png` and the source `art/src/painter/<asset>.spp`.
-   The maps go on the model as in chain 4. The painter-authoring skill has the details.
+   The maps go on the model as in chain 4. Painter writes no height map yet: when the model must read with depth up
+   close, say so in your report. The painter-authoring skill has the details.
 9. **A volume** (a cloud, smoke, a fog bank). Houdini makes a fog VDB and writes it with `avgen_export_volume`
    (`art/out/<asset>.volume.json` and `.density.f32`). Nothing to import: report the `.volume.json` in your final
    paragraph and the engine agent places it as the fog's density. One volume per scene for now, static. Apprentice
