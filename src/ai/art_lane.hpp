@@ -4,13 +4,18 @@
 // inside a sandbox, through Studio's tool runner.
 //
 //   art agent ── mcp__avgen-art__blender_run ──▶ Studio's attach endpoint (the art ticket) ──▶ ToolRunner, art lane
-//        ──▶ ArtLane ── McpStdioClient (stdio JSON-RPC) ──▶ sandbox-exec ── blender-mcp ── blender --background
+//        ──▶ ArtLane ── sandbox-exec ── Blender --background --python <run.py>                       (blender.run, ADR-3155)
+//                    ── McpStdioClient (stdio JSON-RPC) ──▶ sandbox-exec ── blender-mcp ── blender --background
+//                                                                         (the .blend summaries and the doc searches)
 //
-// Studio starts `blender-mcp` itself, in a process group of its own, under a profile written for this run of the lane
+// `blender.run` starts Blender itself, one process group a run, under a profile written for this run of the lane
 // (ai/art_sandbox): it writes only `<project>/art/` and the lane's scratch folder, reads nothing else of the person's home,
-// never opens `~/.claude` or the Keychains, and has no network. Only `blender-mcp`'s background tools are offered, under
-// AV Gen names (one table, `artToolSpecs`, risk R8); the tools that drive the person's open Blender are never offered
-// (owner decision 2: headless only; Blender never opens a window: the server always runs it with `--background`).
+// never opens `~/.claude` or the Keychains, has no network and runs nothing but Blender. Its limit is the lane's
+// (`runTimeout`, `timeoutSeconds` up to `maxRunTimeout`), not blender-mcp's 120 s. Studio's own files (the profiles, the
+// wrapper and the job) are in a control folder the run can read and never write; what the run writes back (its result,
+// the scene it saved) Studio reads through no link. The other Blender tools go through `blender-mcp`, started the same
+// way; only its background tools are offered, under AV Gen names (one table, `artToolSpecs`, risk R8); the tools that
+// drive the person's open Blender are never offered (owner decision 2: headless only; Blender never opens a window).
 //
 // Each run of `blender.run` gets a fixed prelude first (`artPrelude`): Cycles on the CPU, a small render size, the art
 // folders as `AVGEN_OUT` / `AVGEN_PREVIEW`. It is a rule, not a wall (R5): the sandbox cannot keep Blender off the GPU.
@@ -59,7 +64,7 @@ struct ArtToolSpec {
     enum class Args : std::uint8_t { Run, BlendFile, Search, Identifier, HoudiniRun, HoudiniSearch, HoudiniPage };
     std::string app;     // the application that answers it: "blender", "houdini"
     std::string name;    // AV Gen's: "blender.run"
-    std::string mcpName; // blender-mcp's: "execute_blender_code_for_cli" (empty for Houdini's, which Studio runs itself)
+    std::string mcpName; // blender-mcp's: "search_api_docs" (empty for the tools Studio runs itself: blender.run, Houdini's)
     std::string title;
     std::string description;
     Args args = Args::Run;
@@ -143,6 +148,9 @@ struct ArtLaneConfig {
     std::filesystem::path tempParent; // where the lane's scratch folder is made
     std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
     std::chrono::milliseconds startTimeout{std::chrono::seconds{30}};
+    // blender.run: a run's limit, and the most `timeoutSeconds` may ask for.
+    std::chrono::milliseconds runTimeout{std::chrono::minutes{10}};
+    std::chrono::milliseconds maxRunTimeout{std::chrono::minutes{30}};
     HoudiniConfig houdini; // hython empty: no Houdini
     // Substance 3D Designer's command-line tools (ai/designer_lane, ADR-3093): `designer.*`. Its home and temporary
     // folder are this config's.
@@ -211,14 +219,20 @@ public:
     [[nodiscard]] pid_t serverPid() const;
     // The scratch folder of this run of the lane (empty before the first call). Tests.
     [[nodiscard]] std::filesystem::path scratch() const;
+    // The running blender.run's Blender (its process group), or -1. Tests.
+    [[nodiscard]] pid_t runningPid() const;
+    // The folder Studio writes the profiles and scripts in, which no run can write (empty before the first run). Tests.
+    [[nodiscard]] std::filesystem::path controlFolder() const;
     // Houdini's half of the lane. Tests.
     [[nodiscard]] HoudiniLane& houdini() { return houdini_; }
 
 private:
     [[nodiscard]] Result<std::shared_ptr<McpStdioClient>> ensureServer(const std::function<bool()>& cancelled);
     [[nodiscard]] Result<void> ensureScratch();
-    [[nodiscard]] Result<void> ensureEmptyBlend(const std::function<bool()>& cancelled);
     [[nodiscard]] Result<std::filesystem::path> blendFileArgument(const nlohmann::json& arguments);
+    // blender.run (ADR-3155): Blender run by Studio itself. Called with `lock` held on mutex_; lets it go while Blender runs.
+    [[nodiscard]] api::CallResult runBlender(std::unique_lock<std::mutex>& lock, const nlohmann::json& arguments,
+                                             const std::function<bool()>& cancelled);
     [[nodiscard]] AppStatus blenderStatusLocked() const;
     void stopLocked();
 
@@ -228,7 +242,9 @@ private:
     ArtLaneConfig config_;
     std::filesystem::path project_;
     std::filesystem::path scratch_;
-    std::filesystem::path profile_;
+    std::filesystem::path control_; // Studio's files for the runs: the sandbox reads it, never writes it
+    std::filesystem::path profile_; // blender-mcp's, in control_
+    unsigned runs_ = 0;
     std::shared_ptr<McpStdioClient> client_;
     std::filesystem::path clientProject_; // the project the running server was sandboxed for
     std::vector<std::string> missing_;     // mapped blender-mcp tools the server did not list
@@ -238,7 +254,8 @@ private:
     // What a cancel reaches, under its own mutex so `cancelRunning` never waits behind a server that is starting.
     mutable std::mutex handleMutex_;
     std::shared_ptr<McpStdioClient> runningClient_; // the server a call is using (or starting)
-    pid_t emptyBlendPid_ = -1;                      // the one-off Blender that writes the empty file, while it runs
+    pid_t runningPid_ = -1;                         // blender.run's Blender (its group), while it runs
+    bool cancelRequested_ = false;                  // cancelRunning reached that run
     // painter.* (ADR-3130): a GLB is converted to OBJ by a fixed Blender script first, then the Painter lane runs.
     api::CallResult callPainter(const std::string& tool, const nlohmann::json& arguments,
                                 const std::function<bool()>& cancelled, const std::string& owner);

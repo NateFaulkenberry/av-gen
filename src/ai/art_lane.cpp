@@ -20,6 +20,7 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -31,11 +32,14 @@ using nlohmann::json;
 
 namespace {
 
+std::atomic<int> gScratchCounter{0};
+
 constexpr std::string_view kLiveWhyBlender = "a Blender run takes the machine's CPU, which stalls the live frame";
 constexpr std::string_view kLiveWhyHoudini = "a Houdini run takes the machine's CPU, which stalls the live frame";
 constexpr std::uintmax_t kHashCap = 512ull << 20;
 constexpr std::size_t kOutputCap = 32u << 10;
-// blender-mcp's own CLI timeout is 120 s; a call that outlives the lane's is killed with its group.
+constexpr std::size_t kResultCap = 4u << 20; // a run's result file, read at most this far
+constexpr std::size_t kLogCap = 64u << 10;   // Blender's output: the last this many bytes are kept
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
     "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
@@ -50,9 +54,9 @@ constexpr const char* kRunDescription =
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
     "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb); new clips with "
     "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip; motion from a "
-    ".bvh with avgen_import_bvh and avgen_retarget. Each run must finish within 2 minutes (the Blender bridge stops it "
-    "then): do heavy work (rigging, baking, many objects, simulations) over several runs, each continuing from the .blend "
-    "the last one saved (`blendFile`). No network. The "
+    ".bvh with avgen_import_bvh and avgen_retarget. Each run has 10 minutes; ask for up to 30 with `timeoutSeconds`. Split "
+    "very long work (rigging, baking, many objects, simulations) over several runs, each continuing from the .blend the "
+    "last one saved (`blendFile`). An error names your script's line. No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
 
 constexpr const char* kHoudiniRunDescription =
@@ -89,9 +93,9 @@ _avgen_bpy.ops.wm.save_as_mainfile(filepath={}, copy=True, compress=True)
                        json(file.string()).dump());
 }
 
-// Appended after the agent's script on every blender.run. blender-mcp returns `result` as structured content, which must
-// be an object, so a plain string, number or list would be an error or lost. Anything JSON can hold that is not a dict
-// is wrapped under a key Studio unwraps (outputOf); a value JSON cannot hold stops the run with a plain refusal.
+// Appended after the agent's script on every blender.run. The wrapper (runnerScript) returns `result` as a dict, so a
+// plain string, number or list would be an error or lost. Anything JSON can hold that is not a dict is wrapped under a
+// key Studio unwraps (unwrapValue); a value JSON cannot hold stops the run with a plain refusal.
 std::string resultEpilogue() {
     return R"PY(
 # ---- AV Gen: let `result` be any JSON value ----
@@ -173,7 +177,10 @@ json inputSchemaFor(ArtToolSpec::Args args) {
                                {"blendFile", blendFileSchema("Optional: open this file first instead of an empty scene.")},
                                {"asset", schema::string("The asset this run makes or changes (letters, digits, - and _): "
                                                         "its source is kept as art/src/blender/<asset>.blend. Default: "
-                                                        "the GLB the run exported into art/out.")}},
+                                                        "the GLB the run exported into art/out.")},
+                               {"timeoutSeconds", schema::integer("Optional: stop the run after this many seconds "
+                                                                  "(default 600, at most 1800)",
+                                                                  10, 1800)}},
                               {"code"});
     case ArtToolSpec::Args::BlendFile:
         return schema::object({{"blendFile", blendFileSchema("The file to inspect.")}}, {"blendFile"});
@@ -214,7 +221,7 @@ json inputSchemaFor(ArtToolSpec::Args args) {
     return schema::object({});
 }
 
-// The agent's script, run so that an error names the script's line and the error's type: blender-mcp reports only the
+// The agent's script, run so that an error names the script's line and the error's type: the wrapper reports only the
 // exception's text, which leaves the agent guessing which line failed. A JSON string is a valid Python literal.
 std::string scriptWithLineErrors(const std::string& code) {
     return "_avgen_script = " + json(code).dump() + R"PY(
@@ -233,11 +240,46 @@ except Exception as _avgen_e:
 )PY";
 }
 
-// Blender-mcp's arguments for an AV Gen call (the blend file already resolved, the prelude already prepended).
-json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& blend, const std::string& prelude) {
+// ADR-3155: the wrapper Blender runs for one blender.run, Studio's and fixed (the bridge's `--python-expr` wrapper, as a
+// file): an empty scene unless a file was opened, then the job (prelude, script, epilogues) run in a fresh namespace
+// holding `result = {}`, and `result` (a dict) or the error's text written as JSON through a temporary name and a rename.
+std::string runnerScript(const fs::path& job, const fs::path& result, bool emptyScene) {
+    return fmt::format(R"PY(# ---- AV Gen Studio: one blender.run ----
+import json as _avgen_json
+import os as _avgen_os
+_AVGEN_JOB = {}
+_AVGEN_RESULT = {}
+def _avgen_finish(_doc):
+    try:
+        _text = _avgen_json.dumps(_doc, default=repr, allow_nan=False)
+    except ValueError:
+        _text = _avgen_json.dumps({{"ok": False, "error": "`result` holds a NaN or an infinity, which JSON cannot hold: "
+                                                         "turn it into a number or None"}})
+    with open(_AVGEN_RESULT + ".tmp", "w", encoding="utf-8") as _f:
+        _f.write(_text)
+    _avgen_os.replace(_AVGEN_RESULT + ".tmp", _AVGEN_RESULT)
+try:
+{}    with open(_AVGEN_JOB, encoding="utf-8") as _f:
+        _avgen_code = _f.read()
+    _ns = {{"result": {{}}}}
+    exec(compile(_avgen_code, "<avgen run>", "exec"), _ns)
+    _result = _ns["result"]
+    if not isinstance(_result, dict):
+        raise TypeError("The `result` variable must be a dict, not " + type(_result).__name__)
+    _doc = {{"ok": True, "result": _result}}
+except Exception as _ex:
+    _doc = {{"ok": False, "error": str(_ex)}}
+_avgen_finish(_doc)
+)PY",
+                       json(job.string()).dump(), json(result.string()).dump(),
+                       emptyScene ? "    import bpy\n    bpy.ops.wm.read_factory_settings(use_empty=True)\n" : "");
+}
+
+// Blender-mcp's arguments for an AV Gen call (the blend file already resolved).
+json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& blend) {
     switch (spec.args) {
     case ArtToolSpec::Args::Run:
-        return json{{"blend_file", blend.string()}, {"code", prelude + scriptWithLineErrors(args.at("code").get<std::string>())}};
+        break; // Studio runs Blender itself (runBlender)
     case ArtToolSpec::Args::BlendFile:
         return json{{"blend_file", blend.string()}};
     case ArtToolSpec::Args::Search: {
@@ -260,7 +302,7 @@ json mcpArguments(const ArtToolSpec& spec, const json& args, const fs::path& ble
     return json::object();
 }
 
-// What blender-mcp answered, as data: its structured content when it gave one, else its text (capped).
+// A run's `result` as data: a value the epilogue wrapped is unwrapped.
 json unwrapValue(json out) {
     const auto unwrap = [](json& v) {
         if (v.is_object() && v.size() == 1 && v.contains("_avgen_value")) {
@@ -275,6 +317,7 @@ json unwrapValue(json out) {
     return out;
 }
 
+// What blender-mcp answered, as data: its structured content when it gave one, else its text (capped).
 json outputOf(const json& result) {
     if (result.contains("structuredContent") && !result["structuredContent"].is_null()) {
         const json& s = result["structuredContent"];
@@ -342,15 +385,33 @@ bool inside(const fs::path& p, const fs::path& root) {
     return r == root.end();
 }
 
-// One sandboxed process, waited for: the empty .blend. stdout and stderr go to /dev/null.
-Result<int> runAndWait(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
-                       std::chrono::milliseconds timeout, const std::function<bool()>& cancelled, pid_t& running,
-                       std::mutex& runningMutex) {
+struct RunEnd {
+    enum class How : std::uint8_t { Exited, Cancelled, TimedOut, NotStarted };
+    How how = How::NotStarted;
+    int exitCode = -1;
+    std::string message;
+    std::string log; // the last kLogCap bytes of its stdout and stderr
+};
+
+// One sandboxed process in a group of its own, waited for: blender.run's Blender (ADR-3155). Its stdout and stderr go to a
+// pipe Studio drains, keeping the last kLogCap bytes in memory (nothing on disk). `running` is set while it runs (under
+// `handle`), so a cancel from another thread reaches the group; when it ends, the group is killed again (anything left).
+RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
+                std::chrono::milliseconds timeout, const std::function<bool()>& cancelled, pid_t& running,
+                bool& cancelRequested, std::mutex& handle) {
+    RunEnd end;
+    int fds[2] = {-1, -1};
+    if (::pipe(fds) != 0) {
+        end.message = fmt::format("cannot make a pipe: {}", std::strerror(errno));
+        return end;
+    }
+    (void)::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
 #if defined(__APPLE__) && defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
     posix_spawn_file_actions_addchdir(&actions, cwd.c_str());
 #else
@@ -380,40 +441,193 @@ Result<int> runAndWait(const std::vector<std::string>& argv, const std::vector<s
     const int rc = ::posix_spawn(&pid, a[0].c_str(), &actions, &attr, ca.data(), ce.data());
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
+    ::close(fds[1]);
     if (rc != 0) {
-        return fail("cannot start '{}': {}", a[0], std::strerror(rc));
+        ::close(fds[0]);
+        end.message = fmt::format("cannot start '{}': {}", a[0], std::strerror(rc));
+        return end;
     }
+    (void)::fcntl(fds[0], F_SETFL, O_NONBLOCK);
     {
-        const std::lock_guard lock(runningMutex);
+        const std::lock_guard lock(handle);
         running = pid;
+        cancelRequested = false;
     }
+    const auto drain = [&] {
+        char buf[16384];
+        for (;;) {
+            const ssize_t n = ::read(fds[0], buf, sizeof buf);
+            if (n > 0) {
+                end.log.append(buf, static_cast<std::size_t>(n));
+                if (end.log.size() > 2 * kLogCap) {
+                    end.log.erase(0, end.log.size() - kLogCap);
+                }
+                continue;
+            }
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            return; // EOF or nothing more for now
+        }
+    };
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     int status = 0;
-    bool killed = false;
+    RunEnd::How killedFor = RunEnd::How::Exited;
     for (;;) {
+        pollfd p{fds[0], POLLIN, 0};
+        (void)::poll(&p, 1, 20);
+        drain();
         const pid_t r = ::waitpid(pid, &status, WNOHANG);
-        if (r == pid) {
+        if (r == pid || (r < 0 && errno != EINTR)) {
             break;
         }
-        if (!killed && ((cancelled && cancelled()) || std::chrono::steady_clock::now() > deadline)) {
-            (void)::killpg(pid, SIGKILL);
-            killed = true;
+        if (killedFor == RunEnd::How::Exited) {
+            if (cancelled && cancelled()) {
+                killedFor = RunEnd::How::Cancelled;
+            } else if (std::chrono::steady_clock::now() > deadline) {
+                killedFor = RunEnd::How::TimedOut;
+            }
+            if (killedFor != RunEnd::How::Exited) {
+                (void)::killpg(pid, SIGKILL);
+            }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds{20});
     }
+    bool external = false;
     {
-        const std::lock_guard lock(runningMutex);
+        const std::lock_guard lock(handle);
         (void)::killpg(pid, SIGKILL); // anything it left behind in its group
         running = -1;
+        external = cancelRequested;
+        cancelRequested = false;
     }
-    if (killed) {
-        return fail("the run was cut off");
+    drain();
+    ::close(fds[0]);
+    if (end.log.size() > kLogCap) {
+        end.log.erase(0, end.log.size() - kLogCap);
     }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    // Killed from another thread (Stop, a show) while it ran: a cancel, not a crash.
+    if (killedFor == RunEnd::How::Exited && WIFSIGNALED(status) && (external || (cancelled && cancelled()))) {
+        killedFor = RunEnd::How::Cancelled;
+    }
+    end.how = killedFor;
+    end.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    return end;
 }
 
-Result<void> writePrivate(const fs::path& path, const std::string& text) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+// A file a sandboxed run wrote, in a folder Studio holds open (`dir`), read by Studio: never through a symbolic link
+// (O_NOFOLLOW) or a hard link (one link only), never a FIFO or a device, at most `cap` bytes (`over` says it had more).
+// A run could leave a link to any file Studio can read, Claude Code's own included, for Studio to hand back to it.
+Result<std::string> readRunFile(int dir, const char* name, std::size_t cap, bool& over) {
+    const int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return fail("'{}' is not there ({})", name, std::strerror(errno));
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        ::close(fd);
+        return fail("'{}' is not a plain file of the run's own", name);
+    }
+    std::string out;
+    over = false;
+    char buf[65536];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        out.append(buf, static_cast<std::size_t>(n));
+        if (out.size() > cap) {
+            out.resize(cap);
+            over = true;
+            break;
+        }
+    }
+    ::close(fd);
+    return out;
+}
+
+// A folder under `parent` (an open folder), made when missing; never a link. -1 when it cannot be had.
+int openOwnFolder(int parent, const char* name) {
+    if (::mkdirat(parent, name, 0755) != 0 && errno != EEXIST) {
+        return -1;
+    }
+    return ::openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+// ADR-3091 (amended), ADR-3155: the scene a run saved (`source.blend` in the run's folder `runDir`) kept as
+// art/src/blender/<asset>.blend. Read through no link, as readRunFile; written through art/src and art/src/blender only
+// when each is a real folder (a link there is refused, never followed), into a new file then renamed over the old one, so
+// a link left at the destination is replaced, not written through.
+Result<void> keepSource(int runDir, const fs::path& art, const std::string& asset) {
+    const int in = ::openat(runDir, "source.blend", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (in < 0) {
+        return fail("the run saved no scene");
+    }
+    struct stat st{};
+    if (::fstat(in, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        ::close(in);
+        return fail("the saved scene is not a plain file of the run's own");
+    }
+    const int artFd = ::open(art.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int srcFd = artFd >= 0 ? openOwnFolder(artFd, "src") : -1;
+    const int dirFd = srcFd >= 0 ? openOwnFolder(srcFd, "blender") : -1;
+    for (const int fd : {artFd, srcFd}) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+    if (dirFd < 0) {
+        ::close(in);
+        return fail("art/src/blender is not a folder of the project's");
+    }
+    const std::string name = asset + ".blend";
+    const std::string temp = fmt::format(".{}.avgen-{}-{}", name, ::getpid(), gScratchCounter.fetch_add(1));
+    const int out = ::openat(dirFd, temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    bool ok = out >= 0;
+    char buf[1 << 16];
+    while (ok) {
+        const ssize_t n = ::read(in, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            ok = false;
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        for (ssize_t done = 0; ok && done < n;) {
+            const ssize_t w = ::write(out, buf + done, static_cast<std::size_t>(n - done));
+            if (w < 0 && errno == EINTR) {
+                continue;
+            }
+            ok = w > 0;
+            done += w > 0 ? w : 0;
+        }
+    }
+    ::close(in);
+    if (out >= 0) {
+        ok = ::close(out) == 0 && ok;
+    }
+    ok = ok && ::renameat(dirFd, temp.c_str(), dirFd, name.c_str()) == 0;
+    const int err = errno;
+    if (!ok) {
+        (void)::unlinkat(dirFd, temp.c_str(), 0);
+    }
+    ::close(dirFd);
+    if (!ok) {
+        return fail("cannot write art/src/blender/{}: {}", name, std::strerror(err));
+    }
+    return {};
+}
+
+// A new file Studio writes for a run in its control folder: never over an existing file or through a link.
+Result<void> writeNew(const fs::path& path, const std::string& text) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
     }
@@ -433,7 +647,27 @@ Result<void> writePrivate(const fs::path& path, const std::string& text) {
     return {};
 }
 
-std::atomic<int> gScratchCounter{0};
+// Studio's own file in its control folder (no run can write there), replaced whole; never through a link.
+Result<void> writePrivate(const fs::path& path, const std::string& text) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
+    }
+    std::size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            ::close(fd);
+            return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
+        }
+        done += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
+    return {};
+}
 
 } // namespace
 
@@ -442,8 +676,7 @@ std::atomic<int> gScratchCounter{0};
 const std::vector<ArtToolSpec>& artToolSpecs() {
     using A = ArtToolSpec::Args;
     static const std::vector<ArtToolSpec> specs{
-        {"blender", "blender.run", "execute_blender_code_for_cli", "Run a script in headless Blender", kRunDescription, A::Run,
-         false, true},
+        {"blender", "blender.run", "", "Run a script in headless Blender", kRunDescription, A::Run, false, true},
         {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarise a .blend file",
          "Data-block counts, the active workspace and the render engine of a .blend file in the project, read by a "
          "headless Blender.",
@@ -1612,8 +1845,6 @@ AppStatus ArtLane::blenderStatusLocked() const {
         s.reason = install.problem;
     } else if (config_.home.empty() || config_.tempParent.empty()) {
         s.reason = "the art lane has no home or temporary folder to sandbox";
-    } else if (std::find(missing_.begin(), missing_.end(), "execute_blender_code_for_cli") != missing_.end()) {
-        s.reason = "this blender-mcp does not offer execute_blender_code_for_cli: it is too old or too new for AV Gen";
     }
     s.available = s.reason.empty();
     // Blender runs on the CPU by the prelude's rule; it needs no window and no licence service.
@@ -1658,8 +1889,8 @@ bool ArtLane::offers(std::string_view tool) const {
             return true;
         }
     }
-    if (spec->app != "blender") {
-        return true;
+    if (spec->app != "blender" || spec->mcpName.empty()) {
+        return true; // Studio runs it itself (blender.run)
     }
     const std::lock_guard lock(mutex_);
     return std::find(missing_.begin(), missing_.end(), spec->mcpName) == missing_.end();
@@ -1677,14 +1908,25 @@ fs::path ArtLane::scratch() const {
     return scratch_;
 }
 
+pid_t ArtLane::runningPid() const {
+    const std::lock_guard lock(handleMutex_);
+    return runningPid_;
+}
+
+fs::path ArtLane::controlFolder() const {
+    const std::lock_guard lock(mutex_);
+    return control_;
+}
+
 bool ArtLane::cancelRunning() {
     (void)houdini_.cancelRunning();
     const bool designer = designer_.cancelRunning();
     const bool painter = painter_.cancelRunning();
     const bool sampler = sampler_.cancelRunning();
     const std::lock_guard lock(handleMutex_);
-    if (emptyBlendPid_ > 0) {
-        (void)::killpg(emptyBlendPid_, SIGKILL);
+    if (runningPid_ > 0) {
+        cancelRequested_ = true;
+        (void)::killpg(runningPid_, SIGKILL);
     }
     if (runningClient_) {
         runningClient_->kill();
@@ -1697,6 +1939,13 @@ void ArtLane::stop() {
     designer_.stop();
     painter_.stop();
     sampler_.stop();
+    {
+        const std::lock_guard handle(handleMutex_);
+        if (runningPid_ > 0) {
+            cancelRequested_ = true;
+            (void)::killpg(runningPid_, SIGKILL);
+        }
+    }
     const std::lock_guard lock(mutex_);
     stopLocked();
 }
@@ -1707,28 +1956,43 @@ void ArtLane::stopLocked() {
         client_.reset();
     }
     clientProject_.clear();
+    std::error_code ec;
     if (!scratch_.empty()) {
-        std::error_code ec;
         fs::remove_all(scratch_, ec);
         scratch_.clear();
+    }
+    if (!control_.empty()) {
+        fs::remove_all(control_, ec);
+        control_.clear();
         profile_.clear();
     }
 }
 
 Result<void> ArtLane::ensureScratch() {
-    if (!scratch_.empty()) {
+    if (!scratch_.empty() && !control_.empty()) {
         std::error_code ec;
-        if (fs::is_directory(scratch_, ec)) {
+        if (fs::is_directory(scratch_, ec) && fs::is_directory(control_, ec)) {
             return {};
         }
     }
     std::error_code ec;
-    const fs::path dir = config_.tempParent / fmt::format("avgen-art-{}-{}", ::getpid(), gScratchCounter.fetch_add(1));
+    const int n = gScratchCounter.fetch_add(1);
+    const fs::path dir = config_.tempParent / fmt::format("avgen-art-{}-{}", ::getpid(), n);
+    // ADR-3155: Studio's own files (the profiles, each run's wrapper and job) beside it, in a folder no run may write. Its
+    // name does not begin with the scratch folder's, so no rule for one can match the other.
+    const fs::path ctl = config_.tempParent / fmt::format("avgen-artctl-{}-{}", ::getpid(), n);
     fs::remove_all(dir, ec);
+    fs::remove_all(ctl, ec);
     if (::mkdir(dir.c_str(), 0700) != 0) {
         return fail("cannot make the art lane's scratch folder '{}': {}", dir.string(), std::strerror(errno));
     }
+    if (::mkdir(ctl.c_str(), 0700) != 0) {
+        const int err = errno;
+        fs::remove_all(dir, ec);
+        return fail("cannot make the art lane's control folder '{}': {}", ctl.string(), std::strerror(err));
+    }
     scratch_ = resolvedPath(dir);
+    control_ = resolvedPath(ctl);
     for (const char* sub : {"home", "tmp", "blender-user/config", "blender-user/scripts", "blender-user/datafiles",
                             "blender-user/extensions"}) {
         fs::create_directories(scratch_ / sub, ec);
@@ -1738,15 +2002,14 @@ Result<void> ArtLane::ensureScratch() {
 
 namespace {
 
-// The server's whole environment: nothing of Studio's own is passed on.
-std::vector<std::string> laneEnvironment(const fs::path& scratch, const fs::path& blender) {
+// Blender's whole environment (blender.run): nothing of Studio's own is passed on.
+std::vector<std::string> blenderEnvironment(const fs::path& scratch) {
     const fs::path user = scratch / "blender-user";
     return {
         "HOME=" + (scratch / "home").string(),
         "TMPDIR=" + (scratch / "tmp").string() + "/",
         "PATH=/usr/bin:/bin",
         "LANG=en_US.UTF-8",
-        "BLENDER_PATH=" + blender.string(),
         "BLENDER_USER_RESOURCES=" + user.string(),
         "BLENDER_USER_CONFIG=" + (user / "config").string(),
         "BLENDER_USER_SCRIPTS=" + (user / "scripts").string(),
@@ -1754,41 +2017,21 @@ std::vector<std::string> laneEnvironment(const fs::path& scratch, const fs::path
         "BLENDER_USER_EXTENSIONS=" + (user / "extensions").string(),
         "PYTHONDONTWRITEBYTECODE=1",
         "PYTHONNOUSERSITE=1",
-        // Belt and braces with the sandbox's network deny: blender-mcp's "is the person's Blender open?" probe goes to
-        // a port nothing listens on, never to the add-on's 9876.
-        "BLENDER_MCP_HOST=127.0.0.1",
-        "BLENDER_MCP_PORT=1",
     };
 }
 
-} // namespace
-
-Result<void> ArtLane::ensureEmptyBlend(const std::function<bool()>& cancelled) {
-    const fs::path empty = scratch_ / "empty.blend";
-    std::error_code ec;
-    if (fs::is_regular_file(empty, ec)) {
-        return {};
-    }
-    const std::string expr = fmt::format("import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); "
-                                         "bpy.ops.wm.save_as_mainfile(filepath=\"{}\")",
-                                         empty.string());
-    const std::vector<std::string> argv =
-        sandboxedArgv(profile_, {config_.blender.string(), "--background", "--factory-startup", "--python-expr", expr});
-    // The caller holds the lane's mutex; it is let go while Blender runs, so a cancel can reach the process
-    // (`emptyBlendPid_` is set and cleared under it).
-    const std::vector<std::string> env = laneEnvironment(scratch_, config_.blender);
-    const fs::path cwd = scratch_;
-    mutex_.unlock();
-    auto ran = runAndWait(argv, env, cwd, std::chrono::seconds{60}, cancelled, emptyBlendPid_, handleMutex_);
-    mutex_.lock();
-    if (!ran) {
-        return fail("could not prepare an empty Blender file: {}", ran.error().message);
-    }
-    if (!fs::is_regular_file(empty, ec)) {
-        return fail("could not prepare an empty Blender file (Blender exited {})", *ran);
-    }
-    return {};
+// The server's whole environment: Blender's, and where blender-mcp finds Blender.
+std::vector<std::string> laneEnvironment(const fs::path& scratch, const fs::path& blender) {
+    std::vector<std::string> env = blenderEnvironment(scratch);
+    env.push_back("BLENDER_PATH=" + blender.string());
+    // Belt and braces with the sandbox's network deny: blender-mcp's "is the person's Blender open?" probe goes to a port
+    // nothing listens on, never to the add-on's 9876.
+    env.push_back("BLENDER_MCP_HOST=127.0.0.1");
+    env.push_back("BLENDER_MCP_PORT=1");
+    return env;
 }
+
+} // namespace
 
 Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::function<bool()>& cancelled) {
     // Under mutex_.
@@ -1819,12 +2062,9 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     if (!profile) {
         return std::unexpected(profile.error());
     }
-    profile_ = scratch_ / "sandbox.sb";
+    profile_ = control_ / "mcp.sb";
     if (auto w = writePrivate(profile_, *profile); !w) {
         return std::unexpected(w.error());
-    }
-    if (auto e = ensureEmptyBlend(cancelled); !e) {
-        return std::unexpected(e.error());
     }
     McpLaunch launch;
     launch.argv = sandboxedArgv(profile_, {install.launcher.string()});
@@ -1850,6 +2090,9 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     // R8: the lab project's names are mapped in one table; a tool it no longer offers is off, with a reason.
     missing_.clear();
     for (const ArtToolSpec& spec : artToolSpecs()) {
+        if (spec.app != "blender" || spec.mcpName.empty()) {
+            continue;
+        }
         const bool listed = std::any_of(tools->begin(), tools->end(),
                                         [&](const json& t) { return t.value("name", std::string{}) == spec.mcpName; });
         if (!listed) {
@@ -1865,9 +2108,12 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
 }
 
 Result<fs::path> ArtLane::blendFileArgument(const json& arguments) {
-    // Under mutex_.
+    // Under mutex_. Empty: none named (blender.run starts from an empty scene).
     if (!arguments.contains("blendFile")) {
-        return scratch_ / "empty.blend";
+        return fs::path{};
+    }
+    if (!arguments.at("blendFile").is_string()) {
+        return fail("blendFile is not a path");
     }
     const fs::path given{arguments.at("blendFile").get<std::string>()};
     const fs::path project = resolvedPath(project_);
@@ -1951,7 +2197,7 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         return api::CallResult::refused(ToolError{ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                                                   "the person must open or create a project first", nullptr});
     }
-    if (std::find(missing_.begin(), missing_.end(), spec->mcpName) != missing_.end()) {
+    if (!spec->mcpName.empty() && std::find(missing_.begin(), missing_.end(), spec->mcpName) != missing_.end()) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
                                                   fmt::format("this blender-mcp does not offer '{}'", spec->mcpName), "",
                                                   nullptr});
@@ -1966,6 +2212,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     for (const char* sub : {"art", "art/out", "art/preview"}) {
         fs::create_directories(project / sub, ec);
     }
+    if (spec->args == ArtToolSpec::Args::Run) {
+        return runBlender(lock, arguments, cancelled); // ADR-3155: Studio runs Blender itself
+    }
     auto client = ensureServer(cancelled);
     if (!client) {
         {
@@ -1979,23 +2228,20 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
                                                   "", nullptr});
     }
     json mcpArgs;
-    fs::path sourceBlend; // where the epilogue saves the scene (blender.run only)
-    if (spec->args == ArtToolSpec::Args::Run || spec->args == ArtToolSpec::Args::BlendFile) {
+    if (spec->args == ArtToolSpec::Args::BlendFile) {
         auto blend = blendFileArgument(arguments);
-        if (!blend) {
-            return api::CallResult::refused(
-                ToolError{ToolErrorCode::InvalidArguments, blend.error().message, "name a .blend file under the project", nullptr});
+        if (!blend || blend->empty()) {
+            {
+                const std::lock_guard handle(handleMutex_);
+                runningClient_.reset();
+            }
+            return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
+                                                      blend ? std::string("no blendFile was named") : blend.error().message,
+                                                      "name a .blend file under the project", nullptr});
         }
-        mcpArgs = mcpArguments(*spec, arguments, *blend, artPrelude(resolvedPath(project / "art")));
-        if (spec->args == ArtToolSpec::Args::Run) {
-            sourceBlend = scratch_ / "source.blend";
-            std::error_code rm;
-            fs::remove(sourceBlend, rm);
-            fs::remove(scratch_ / "source.blend1", rm);
-            mcpArgs["code"] = mcpArgs["code"].get<std::string>() + "\n" + resultEpilogue() + sourceEpilogue(sourceBlend);
-        }
+        mcpArgs = mcpArguments(*spec, arguments, *blend);
     } else {
-        mcpArgs = mcpArguments(*spec, arguments, {}, {});
+        mcpArgs = mcpArguments(*spec, arguments, {});
     }
     const std::chrono::milliseconds timeout = config_.callTimeout;
     std::shared_ptr<McpStdioClient> running = *client;
@@ -2011,26 +2257,6 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::vector<std::string> removed;
     std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
-    // ADR-3091 (amended): a run that made an asset leaves its source in art/src/blender/.
-    std::string source;
-    if (outcome.status == McpCallOutcome::Status::Ok && !sourceBlend.empty()) {
-        std::error_code sec;
-        const std::string asset =
-            arguments.contains("asset") ? arguments.at("asset").get<std::string>() : assetFromProduced(produced);
-        if (!asset.empty() && fs::is_regular_file(sourceBlend, sec)) {
-            const fs::path dir = project / "art" / "src" / "blender";
-            fs::create_directories(dir, sec);
-            fs::copy_file(sourceBlend, dir / (asset + ".blend"), fs::copy_options::overwrite_existing, sec);
-            if (!sec) {
-                source = "art/src/blender/" + asset + ".blend";
-                removed.clear();
-                produced = producedFiles(project, before, scanArtFolder(project), &removed);
-            } else {
-                log::warn("ai: art lane: could not keep the source of '{}': {}", asset, sec.message());
-            }
-        }
-        fs::remove(sourceBlend, sec);
-    }
     json producedJson = json::array();
     for (const ProducedFile& f : produced) {
         producedJson.push_back(f.toJson());
@@ -2056,9 +2282,6 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         api::CallResult r;
         r.result = json{{"output", outputOf(outcome.result)}, {"produced", producedJson}, {"removed", removed},
                         {"seconds", seconds}};
-        if (spec->args == ArtToolSpec::Args::Run) {
-            r.result["source"] = source.empty() ? json(nullptr) : json(source);
-        }
         std::string files;
         for (const ProducedFile& f : produced) {
             files += (files.empty() ? "" : ", ") + f.path;
@@ -2072,10 +2295,10 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         const std::string text = errorText(outcome.result);
         if (text.find("Blender CLI timed out") != std::string::npos) {
             return api::CallResult::refused(ToolError{ToolErrorCode::Busy,
-                                                      "Blender: the run passed the 2-minute limit and was stopped",
-                                                      "split the work into shorter runs, each continuing from the .blend "
-                                                      "the last one saved (blendFile)",
-                                                      std::move(details)});
+                                                      fmt::format("Blender: '{}' passed blender-mcp's 2-minute limit and "
+                                                                  "was stopped",
+                                                                  tool),
+                                                      "", std::move(details)});
         }
         return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "Blender: " + text,
                                                   "fix the script and run it again", std::move(details)});
@@ -2095,6 +2318,204 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     }
     return api::CallResult::refused(ToolError{ToolErrorCode::Internal, "blender-mcp failed: " + outcome.message, "",
                                               std::move(details)});
+}
+
+// ADR-3155: blender.run, with Blender started by Studio itself (no blender-mcp, so no 120 s cut): one sandboxed Blender in
+// a process group of its own, Studio's wrapper and the job in the control folder, the result and the saved scene in a new
+// folder of the scratch folder that Studio holds open and reads through no link.
+api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const json& arguments,
+                                    const std::function<bool()>& cancelled) {
+    const auto refused = [](ToolErrorCode code, std::string message, std::string recovery, json details = nullptr) {
+        return api::CallResult::refused(ToolError{code, std::move(message), std::move(recovery), std::move(details)});
+    };
+    if (!arguments.contains("code") || !arguments.at("code").is_string()) {
+        return refused(ToolErrorCode::InvalidArguments, "code is not a Python script", "pass the script as a string");
+    }
+    std::chrono::milliseconds timeout = config_.runTimeout;
+    if (arguments.contains("timeoutSeconds")) {
+        const json& t = arguments.at("timeoutSeconds");
+        if (!t.is_number() || !(t.get<double>() > 0.0)) {
+            return refused(ToolErrorCode::InvalidArguments, "timeoutSeconds is not a number of seconds",
+                           fmt::format("a whole number of seconds, at most {}",
+                                       std::chrono::duration_cast<std::chrono::seconds>(config_.maxRunTimeout).count()));
+        }
+        timeout = std::chrono::milliseconds{static_cast<std::int64_t>(std::min(t.get<double>(), 1.0e7) * 1000.0)};
+    }
+    timeout = std::min(timeout, config_.maxRunTimeout);
+    const auto limitSeconds = std::chrono::duration_cast<std::chrono::seconds>(timeout).count();
+    const auto capSeconds = std::chrono::duration_cast<std::chrono::seconds>(config_.maxRunTimeout).count();
+    const fs::path project = project_;
+    auto blend = blendFileArgument(arguments);
+    if (!blend) {
+        return refused(ToolErrorCode::InvalidArguments, blend.error().message, "name a .blend file under the project");
+    }
+    if (auto s = ensureScratch(); !s) {
+        return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + s.error().message, "");
+    }
+    // The run's sandbox: Blender alone may run; it reads Blender, the project and Studio's control folder, writes art/ and
+    // the scratch folder. blender-mcp and its interpreter are not in it.
+    const fs::path bundle = blenderBundle(resolvedPath(config_.blender));
+    ArtSandbox box;
+    box.home = config_.home;
+    box.project = project;
+    box.art = project / "art";
+    box.scratch = scratch_;
+    box.readRoots = {bundle, control_};
+    box.executables = {bundle};
+    auto profileText = artSandboxProfile(box);
+    if (!profileText) {
+        return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + profileText.error().message, "");
+    }
+    const fs::path profile = control_ / "blender.sb";
+    if (auto w = writePrivate(profile, *profileText); !w) {
+        return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + w.error().message, "");
+    }
+    // Studio's files for this run (read only to it), and a new folder for what it writes back, made by mkdtemp and held
+    // open: a run that swaps the folder for a link afterwards changes nothing Studio reads.
+    const fs::path jobDir = control_ / fmt::format("run-{}", ++runs_);
+    std::error_code ec;
+    fs::remove_all(jobDir, ec);
+    if (::mkdir(jobDir.c_str(), 0700) != 0) {
+        return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
+    }
+    std::string pattern = (scratch_ / "run-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        fs::remove_all(jobDir, ec);
+        return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
+    }
+    const fs::path work = pattern;
+    const int workFd = ::open(work.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct Cleanup {
+        int fd;
+        fs::path job;
+        fs::path work;
+        ~Cleanup() {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+            std::error_code e;
+            fs::remove_all(job, e);
+            fs::remove_all(work, e);
+        }
+    } cleanup{workFd, jobDir, work};
+    if (workFd < 0) {
+        return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
+    }
+    const std::string job = artPrelude(resolvedPath(project / "art")) +
+                            scriptWithLineErrors(arguments.at("code").get<std::string>()) + "\n" + resultEpilogue() +
+                            sourceEpilogue(work / "source.blend");
+    if (auto w = writeNew(jobDir / "job.py", job); !w) {
+        return refused(ToolErrorCode::Internal, w.error().message, "");
+    }
+    if (auto w = writeNew(jobDir / "run.py", runnerScript(jobDir / "job.py", work / "result.json", blend->empty())); !w) {
+        return refused(ToolErrorCode::Internal, w.error().message, "");
+    }
+    std::vector<std::string> command{config_.blender.string(), "--background", "--factory-startup", "--disable-autoexec",
+                                     "--offline-mode", "--python-exit-code", "1"};
+    if (!blend->empty()) {
+        command.push_back(blend->string());
+    }
+    command.push_back("--python");
+    command.push_back((jobDir / "run.py").string());
+    const std::vector<std::string> argv = sandboxedArgv(profile, command);
+    const std::vector<std::string> env = blenderEnvironment(scratch_);
+    lock.unlock();
+
+    const ArtFolderState before = scanArtFolder(project);
+    const auto began = std::chrono::steady_clock::now();
+    const RunEnd end = runGroup(argv, env, project / "art", timeout, cancelled, runningPid_, cancelRequested_, handleMutex_);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+
+    // What the run returned: its own file, read through no link.
+    json doc;
+    std::string unreadable;
+    if (end.how == RunEnd::How::Exited) {
+        bool over = false;
+        auto text = readRunFile(workFd, "result.json", kResultCap, over);
+        if (!text) {
+            unreadable = text.error().message;
+        } else if (over) {
+            doc = json{{"ok", true}, {"result", json(text->substr(0, kOutputCap) + "\n... (cut at 32 KB)")}};
+        } else {
+            doc = json::parse(*text, nullptr, false);
+            if (doc.is_discarded() || !doc.is_object()) {
+                doc = json();
+                unreadable = "its result is not JSON";
+            }
+        }
+    }
+    const bool ok = doc.is_object() && doc.value("ok", false) && doc.contains("result");
+    std::vector<std::string> removed;
+    std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
+    // ADR-3091 (amended): a run that made an asset leaves its source in art/src/blender/.
+    std::string source;
+    if (ok) {
+        const std::string asset =
+            arguments.contains("asset") ? arguments.at("asset").get<std::string>() : assetFromProduced(produced);
+        if (!asset.empty()) {
+            if (auto kept = keepSource(workFd, project / "art", asset); kept) {
+                source = "art/src/blender/" + asset + ".blend";
+                removed.clear();
+                produced = producedFiles(project, before, scanArtFolder(project), &removed);
+            } else {
+                log::warn("ai: art lane: could not keep the source of '{}': {}", asset, kept.error().message);
+            }
+        }
+    }
+    json producedJson = json::array();
+    for (const ProducedFile& f : produced) {
+        producedJson.push_back(f.toJson());
+    }
+    json details{{"produced", producedJson}, {"removed", removed}, {"seconds", seconds}};
+    switch (end.how) {
+    case RunEnd::How::NotStarted:
+        return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + end.message, "", std::move(details));
+    case RunEnd::How::Cancelled:
+        return refused(ToolErrorCode::Cancelled, "'blender.run' was cut off: AV Gen stopped the Blender run",
+                       "do not retry it now", std::move(details));
+    case RunEnd::How::TimedOut:
+        return refused(ToolErrorCode::Busy, fmt::format("'blender.run' ran past {} s and was stopped", limitSeconds),
+                       fmt::format("split very long work into several runs, each continuing from the .blend the last one "
+                                   "saved (blendFile), or ask for more time with timeoutSeconds (at most {})",
+                                   capSeconds),
+                       std::move(details));
+    case RunEnd::How::Exited:
+        break;
+    }
+    const auto capped = [](std::string text) {
+        if (text.size() > 4000) {
+            text = text.substr(0, 4000) + " ...";
+        }
+        return text;
+    };
+    if (!doc.is_object()) {
+        std::string tail = end.log.size() > 4000 ? "..." + end.log.substr(end.log.size() - 4000) : end.log;
+        return refused(ToolErrorCode::Internal,
+                       fmt::format("Blender ended without a result (exit {}{}){}", end.exitCode,
+                                   unreadable.empty() ? "" : ": " + unreadable, tail.empty() ? "" : "\n" + tail),
+                       "fix the script and run it again", std::move(details));
+    }
+    if (!ok) {
+        const std::string error = doc.contains("error") && doc.at("error").is_string() ? doc.at("error").get<std::string>()
+                                                                                       : std::string("Blender reported an error");
+        return refused(ToolErrorCode::Internal, "Blender: " + capped(error), "fix the script and run it again",
+                       std::move(details));
+    }
+    json output = doc.at("result");
+    if (output.dump().size() > kOutputCap) {
+        output = json(output.dump(2).substr(0, kOutputCap) + "\n... (cut at 32 KB)");
+    } else {
+        output = unwrapValue(std::move(output));
+    }
+    api::CallResult r;
+    r.result = json{{"output", std::move(output)}, {"produced", producedJson}, {"removed", removed}, {"seconds", seconds},
+                    {"source", source.empty() ? json(nullptr) : json(source)}};
+    std::string files;
+    for (const ProducedFile& f : produced) {
+        files += (files.empty() ? "" : ", ") + f.path;
+    }
+    r.summary = fmt::format("Blender ran for {:.1f} s{}", seconds, files.empty() ? "" : "; produced " + files);
+    return r;
 }
 
 api::CallResult ArtLane::callPainter(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled,

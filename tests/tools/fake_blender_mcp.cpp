@@ -11,12 +11,15 @@
 //   write <path> <text>    create or overwrite a file              read <path>      open it for reading, then close it
 //   list <path>            open a folder and read its entries       connect <port>   TCP to 127.0.0.1:<port>
 //   exec <path>            spawn a program                          sleep <ms>
-//   blender <ms> <file>    start a child process (as blender-mcp starts Blender), write "<server pid> <child pid>"
+//   blender <ms> <file>    start a child process (as Blender starts helpers), write "<this pid> <child pid>"
 //                          to <file>, and wait for the child, which sleeps <ms>
 //   usebpy                 fail with "name 'bpy' is not defined" unless the prelude imported bpy (the CLI namespace is empty)
 //   signal <pid>           a null signal (kill 0) to a process outside the run
 //   selfsignal             fork a child and kill it: the run's own processes stay signalable
 //   fail <message>         answer as a failed tool call (isError)
+//   symlink <target> <path> make a symbolic link at <path>
+//   plant <result|source> <symlink|hardlink> <target>   as the run ends, replace the run's result file (a direct run) or
+//                          the source .blend Studio's epilogue saved with a link to <target>
 //   glb <path> <r g b> [<er eg eb>]   write a valid GLB: one tall box (an obelisk), that base colour and emission
 //   png <path> <r g b>     write a valid 96x160 PNG: a vertical gradient from that colour (0..255) to a darker one
 //
@@ -27,8 +30,11 @@
 // and answers {prelude, blendFile, steps: [{op, path, ok, errno}]}. A `read` never reads a byte: it proves whether the
 // sandbox let the file open, and nothing of a file's contents can leave this process.
 //
-// As Blender (`--background ...`): finds `filepath="..."` in the --python-expr argument and writes an empty file there
-// (the lane's empty .blend), then exits 0.
+// As Blender run by Studio itself (`--background ... [<file>.blend] --python <run.py>`, ADR-3155): reads Studio's run.py
+// for the job file and the result file (its `_AVGEN_JOB = "..."` and `_AVGEN_RESULT = "..."` lines), runs the job as
+// `execute_blender_code_for_cli` above, and writes the result file as run.py does: {"ok": true, "result": {prelude,
+// blendFile, blendFileExists, steps, result?}} or {"ok": false, "error": ...}.
+
 //
 // As Houdini's hython (`<runner.py> <request.json>`, ADR-3092): reads the request Studio wrote ({mode, code, result, art,
 // hip}), runs the script file in the same language, and writes the runner's result.json: {ok, result: {steps},
@@ -57,6 +63,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -124,6 +131,10 @@ json step(const std::string& op, const std::string& path, bool ok, int err) {
 }
 
 std::string gArtFolder; // the prelude's AVGEN_ART, for relative paths
+std::string gSourceFile; // where Studio's epilogue saved the scene in this run (empty: it did not)
+std::string gResultFile; // where a direct run writes its result (empty as blender-mcp)
+// `plant`: links left in place of a file Studio reads after the run, applied as the run ends: {what, how, target}.
+std::vector<std::array<std::string, 3>> gPlants;
 std::map<std::string, std::string> gVars; // setvar/getvar: what survives between the calls of one hython session
 
 std::string resolved(const std::string& path) {
@@ -335,6 +346,7 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                 int err = 0;
                 const bool ok = writeFile(file, "BLENDER-v405 fake scene\n", err);
                 steps.push_back(step("save", file, ok, err));
+                gSourceFile = file;
             }
             continue;
         }
@@ -638,6 +650,18 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             }
             gResultBad = op == "resultbad";
             gResultSet = true;
+        } else if (op == "symlink") {
+            std::string path;
+            words >> path;
+            const bool ok = ::symlink(arg.c_str(), path.c_str()) == 0;
+            steps.push_back(step(op, path, ok, errno));
+        } else if (op == "plant") {
+            // `plant <result|source> <symlink|hardlink> <target>`: as the run ends, that file is replaced by a link to
+            // `target` (as a save_post handler or an atexit hook could do), for Studio to refuse to follow.
+            std::string how;
+            std::string target;
+            words >> how >> target;
+            gPlants.push_back({arg, how, target});
         } else if (op == "usebpy") {
             if (!gBpyImported) {
                 failed = true;
@@ -650,6 +674,136 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
         }
     }
     return steps;
+}
+
+// One `execute_blender_code_for_cli` (or one direct run): the lane's prelude, the agent's script and Studio's epilogues
+// in `code`; answers {prelude, blendFile, blendFileExists, steps, result?}, or sets `failed`.
+json executeCode(const std::string& code, const std::string& blendFile, bool& failed, std::string& failure) {
+    const std::size_t at = code.find(kMarker);
+    std::string script = at == std::string::npos ? code : code.substr(at + std::strlen(kMarker));
+    // Studio runs the agent's script from a string so an error names its line: unwrap it.
+    if (script.starts_with("_avgen_script = ")) {
+        const std::size_t eol = script.find('\n');
+        const json literal = json::parse(script.substr(16, eol - 16), nullptr, false);
+        // The wrapper's last line ends "from None"; Studio's epilogues follow it.
+        const std::size_t end = script.find(") from None\n", eol);
+        const std::string after = end == std::string::npos ? std::string{} : script.substr(end + 12);
+        if (literal.is_string()) {
+            script = literal.get<std::string>() + "\n" + after;
+        }
+    }
+    gArtFolder.clear();
+    gSourceFile.clear();
+    gPlants.clear();
+    if (const std::size_t art = code.find("AVGEN_ART = \""); art != std::string::npos && art < at) {
+        const std::size_t from = art + std::strlen("AVGEN_ART = \"");
+        gArtFolder = code.substr(from, code.find('"', from) - from);
+        ::mkdir((gArtFolder + "/out").c_str(), 0755);
+        ::mkdir((gArtFolder + "/preview").c_str(), 0755);
+    }
+    gResultSet = gResultBad = false;
+    gBpyImported = at != std::string::npos && code.substr(0, at).find("\nimport bpy, bmesh, mathutils\n") != std::string::npos;
+    json steps = runScript(script, failed, failure);
+    // Studio's normaliser (appended to the script) wraps a value that is not a dict; without it the
+    // real server answers a non-object result with an error.
+    const bool normalised = code.find("_avgen_value") != std::string::npos;
+    json resultOut;
+    if (!failed && gResultSet) {
+        if (gResultBad && normalised) {
+            failed = true;
+            failure = "result is not JSON-serialisable: Object of type set is not JSON serializable";
+        } else if (gResultBad || (!gResult.is_object() && !normalised)) {
+            failed = true;
+            failure = "structuredContent must be an object";
+        } else {
+            resultOut = gResult.is_object() ? gResult : json{{"_avgen_value", gResult}};
+        }
+    }
+    json out{{"prelude", at != std::string::npos && code.find("compute_device_type = \"NONE\"") != std::string::npos},
+             {"blendFile", blendFile},
+             {"blendFileExists", !blendFile.empty() && ::access(blendFile.c_str(), F_OK) == 0},
+             {"steps", steps}};
+    if (!resultOut.is_null()) {
+        out["result"] = resultOut;
+    }
+    if (failed) {
+        out = json{{"error", failure}};
+    }
+    return out;
+}
+
+// The links `plant` asked for, now that the run's files are written.
+void applyPlants() {
+    for (const auto& [what, how, target] : gPlants) {
+        const std::string& file = what == "result" ? gResultFile : gSourceFile;
+        if (file.empty()) {
+            continue;
+        }
+        ::unlink(file.c_str());
+        if (how == "hardlink") {
+            (void)::link(target.c_str(), file.c_str());
+        } else {
+            (void)::symlink(target.c_str(), file.c_str());
+        }
+    }
+    gPlants.clear();
+}
+
+// A `NAME = "<json string>"` line of Studio's run.py, or empty.
+std::string runnerValue(const std::string& runner, const std::string& name) {
+    const std::string key = "\n" + name + " = ";
+    const std::size_t at = runner.find(key);
+    if (at == std::string::npos) {
+        return {};
+    }
+    const std::size_t from = at + key.size();
+    const json v = json::parse(runner.substr(from, runner.find('\n', from) - from), nullptr, false);
+    return v.is_string() ? v.get<std::string>() : std::string{};
+}
+
+// As Blender run by Studio itself (ADR-3155): `--background ... [<file>.blend] --python <run.py>`. Reads run.py for the
+// job and the result file, runs the job as execute_blender_code_for_cli would, and writes Studio's result file through a
+// temporary name and a rename, as run.py does: {"ok": true, "result": ...} or {"ok": false, "error": ...}.
+int actAsDirectBlender(int argc, char** argv) {
+    std::string runnerPath;
+    std::string blend;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--python" && i + 1 < argc) {
+            runnerPath = argv[++i];
+        } else if (a == "--python-exit-code" && i + 1 < argc) {
+            ++i;
+        } else if (a.size() > 6 && a.ends_with(".blend") && a[0] != '-') {
+            blend = a;
+        }
+    }
+    std::ifstream runnerIn(runnerPath);
+    const std::string runner((std::istreambuf_iterator<char>(runnerIn)), std::istreambuf_iterator<char>());
+    const std::string jobPath = runnerValue(runner, "_AVGEN_JOB");
+    gResultFile = runnerValue(runner, "_AVGEN_RESULT");
+    if (jobPath.empty() || gResultFile.empty()) {
+        std::cerr << "fake blender: no job in " << runnerPath << "\n";
+        return 1;
+    }
+    std::ifstream jobIn(jobPath);
+    if (!jobIn) {
+        std::cerr << "fake blender: cannot read the job " << jobPath << "\n";
+        return 1;
+    }
+    const std::string code((std::istreambuf_iterator<char>(jobIn)), std::istreambuf_iterator<char>());
+    std::cout << "fake blender: running " << jobPath << "\n";
+    std::cout.flush();
+    bool failed = false;
+    std::string failure;
+    const json out = executeCode(code, blend, failed, failure);
+    const json doc = failed ? json{{"ok", false}, {"error", failure}} : json{{"ok", true}, {"result", out}};
+    {
+        std::ofstream o(gResultFile + ".tmp");
+        o << doc.dump();
+    }
+    std::rename((gResultFile + ".tmp").c_str(), gResultFile.c_str());
+    applyPlants();
+    return 0;
 }
 
 void send(const json& j) {
@@ -665,22 +819,8 @@ json textResult(const json& structured, bool isError) {
 
 int actAsBlender(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i) {
-        if (std::string(argv[i]) == "--python-expr") {
-            const std::string expr = argv[i + 1];
-            const std::string key = "filepath=\"";
-            const std::size_t at = expr.find(key);
-            if (at == std::string::npos) {
-                return 3;
-            }
-            const std::size_t end = expr.find('"', at + key.size());
-            const std::string path = expr.substr(at + key.size(), end - at - key.size());
-            const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd < 0) {
-                return 4;
-            }
-            (void)!::write(fd, "BLENDER-v502", 12);
-            ::close(fd);
-            return 0;
+        if (std::string(argv[i]) == "--python") {
+            return actAsDirectBlender(argc, argv);
         }
     }
     return 2;
@@ -834,57 +974,10 @@ int main(int argc, char** argv) {
             const std::string name = req["params"].value("name", "");
             const json args = req["params"].value("arguments", json::object());
             if (name == "execute_blender_code_for_cli") {
-                const std::string code = args.value("code", "");
-                const std::size_t at = code.find(kMarker);
-                std::string script = at == std::string::npos ? code : code.substr(at + std::strlen(kMarker));
-                // Studio runs the agent's script from a string so an error names its line: unwrap it.
-                if (script.starts_with("_avgen_script = ")) {
-                    const std::size_t eol = script.find('\n');
-                    const json literal = json::parse(script.substr(16, eol - 16), nullptr, false);
-                    // The wrapper's last line ends "from None"; Studio's epilogues follow it.
-                    const std::size_t end = script.find(") from None\n", eol);
-                    const std::string after = end == std::string::npos ? std::string{} : script.substr(end + 12);
-                    if (literal.is_string()) {
-                        script = literal.get<std::string>() + "\n" + after;
-                    }
-                }
-                gArtFolder.clear();
-                if (const std::size_t art = code.find("AVGEN_ART = \""); art != std::string::npos && art < at) {
-                    const std::size_t from = art + std::strlen("AVGEN_ART = \"");
-                    gArtFolder = code.substr(from, code.find('"', from) - from);
-                    ::mkdir((gArtFolder + "/out").c_str(), 0755);
-                    ::mkdir((gArtFolder + "/preview").c_str(), 0755);
-                }
                 bool failed = false;
                 std::string failure;
-                gResultSet = gResultBad = false;
-                gBpyImported = at != std::string::npos && code.substr(0, at).find("\nimport bpy, bmesh, mathutils\n") != std::string::npos;
-                json steps = runScript(script, failed, failure);
-                // Studio's normaliser (appended to the script) wraps a value that is not a dict; without it the
-                // real server answers a non-object result with an error.
-                const bool normalised = code.find("_avgen_value") != std::string::npos;
-                json resultOut;
-                if (!failed && gResultSet) {
-                    if (gResultBad && normalised) {
-                        failed = true;
-                        failure = "result is not JSON-serialisable: Object of type set is not JSON serializable";
-                    } else if (gResultBad || (!gResult.is_object() && !normalised)) {
-                        failed = true;
-                        failure = "structuredContent must be an object";
-                    } else {
-                        resultOut = gResult.is_object() ? gResult : json{{"_avgen_value", gResult}};
-                    }
-                }
-                json out{{"prelude", at != std::string::npos && code.find("compute_device_type = \"NONE\"") != std::string::npos},
-                         {"blendFile", args.value("blend_file", "")},
-                         {"blendFileExists", ::access(args.value("blend_file", "").c_str(), F_OK) == 0},
-                         {"steps", steps}};
-                if (!resultOut.is_null()) {
-                    out["result"] = resultOut;
-                }
-                if (failed) {
-                    out = json{{"error", failure}};
-                }
+                json out = executeCode(args.value("code", ""), args.value("blend_file", ""), failed, failure);
+                applyPlants();
                 send(json{{"jsonrpc", "2.0"}, {"id", id}, {"result", textResult(out, failed)}});
             } else {
                 send(json{{"jsonrpc", "2.0"}, {"id", id}, {"result", textResult(json{{"tool", name}, {"arguments", args}}, false)}});

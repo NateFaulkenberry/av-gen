@@ -246,7 +246,7 @@ TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the h
     REQUIRE(r.success);
     const json out = r.result.at("output");
     CHECK(out.at("prelude") == true);
-    CHECK(out.at("blendFileExists") == true); // the lane's empty .blend, made by "Blender" in the sandbox
+    CHECK(out.at("blendFile") == ""); // no file named: Blender starts from an empty scene, no file opened (ADR-3155)
 
     // Refused by the sandbox: EPERM, and nothing happened.
     for (const auto& [op, path] : std::vector<std::pair<std::string, fs::path>>{{"list", claude},
@@ -380,8 +380,9 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
           "[ai][art][adr2419]") {
     std::set<std::string> mapped;
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
-        if (s.app != "blender") {
-            CHECK(s.mcpName.empty()); // another application's tool: Studio runs it itself, never through blender-mcp
+        if (s.app != "blender" || s.name == "blender.run") {
+            // Another application's tool, or blender.run (ADR-3155): Studio runs it itself, never through blender-mcp.
+            CHECK(s.mcpName.empty());
             continue;
         }
         CHECK(s.name.starts_with("blender."));
@@ -389,7 +390,8 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
         const bool background = s.mcpName.ends_with("_for_cli") || s.mcpName.find("docs") != std::string::npos;
         CHECK(background);
     }
-    CHECK(mapped.contains("execute_blender_code_for_cli"));
+    CHECK_FALSE(mapped.contains("execute_blender_code_for_cli"));
+    CHECK(mapped.contains("get_blendfile_summary_datablocks_for_cli"));
     for (const char* interactive : {"execute_blender_code", "get_screenshot_of_window_as_image", "get_objects_summary",
                                     "jump_to_tab_by_name", "render_viewport_to_path", "render_thumbnail_to_path"}) {
         CHECK_FALSE(mapped.contains(interactive));
@@ -630,8 +632,8 @@ TEST_CASE("The art lane is off, with a reason a person can act on, without Blend
     }
 }
 
-TEST_CASE("R8: a blender-mcp that no longer offers a mapped tool turns that tool off; without the runner, the whole lane",
-          "[ai][art][adr2419]") {
+TEST_CASE("R8: a blender-mcp that no longer offers a mapped tool turns that tool off; blender.run never needs its runner",
+          "[ai][art][adr2419][adr3155]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
     }
@@ -652,17 +654,20 @@ TEST_CASE("R8: a blender-mcp that no longer offers a mapped tool turns that tool
     CHECK_FALSE(lane.offers("blender.search_manual"));
     CHECK(lane.call("blender.search_manual", json{{"query", "mesh"}}, [] { return false; }).error->code ==
           ai::ToolErrorCode::Unavailable);
+    // ADR-3155: blender.run runs Blender itself, so a blender-mcp without its runner leaves the lane on and the run works.
     c.blenderMcp = noRun;
     lane.configure(c);
     REQUIRE(lane.call("blender.search_api_docs", json{{"query", "mesh"}}, [] { return false; }).success);
-    CHECK_FALSE(lane.status().available);
-    CHECK(lane.status().reason.find("execute_blender_code_for_cli") != std::string::npos);
+    CHECK(lane.status().available);
+    CHECK(lane.offers("blender.run"));
+    const api::CallResult ran = lane.call("blender.run", json{{"code", "sleep 1\n"}}, [] { return false; });
+    INFO(ran.toWire().dump());
+    CHECK(ran.success);
     lane.stop();
     fs::remove_all(root);
 }
 
-TEST_CASE("The MCP client: a cancel kills the server's whole process group, the Blender it started included",
-          "[ai][art][adr2419]") {
+TEST_CASE("A cancel kills the Blender run's whole process group, its children included", "[ai][art][adr2419][adr3155]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
     }
@@ -1405,6 +1410,206 @@ TEST_CASE("blender.run returns a script's result whatever its JSON type, and ref
     lane.stop();
 }
 
+// ---- ADR-3155: Studio runs Blender itself for blender.run ----------------------------------------------------------------
+
+TEST_CASE("blender.run is not cut off at 2 minutes: a run of 125 s finishes and returns its result",
+          "[ai][art][adr3155]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("long");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root)); // the bridge's calls keep their 60 s here; a run has its own limit
+    lane.setProject(project);
+    const api::CallResult r =
+        lane.call("blender.run", json{{"code", "sleep 125000\nresult {\"done\": true}\n"}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("result").at("done") == true);
+    CHECK(r.result.at("seconds").get<double>() > 120.0);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("A blender.run past its limit is stopped with its whole group and the limit named; timeoutSeconds asks for more, "
+          "up to the cap",
+          "[ai][art][adr3155]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("limit");
+    const fs::path project = root / "proj";
+    fs::create_directories(project / "art");
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c = fakeConfig(realHome(), root);
+    c.runTimeout = std::chrono::seconds{2};
+    c.maxRunTimeout = std::chrono::seconds{4};
+    lane.configure(c);
+    lane.setProject(project);
+
+    // The default limit: the run and the child it started are killed together.
+    const fs::path pids = project / "art" / "pids.txt";
+    const auto began = std::chrono::steady_clock::now();
+    const api::CallResult over =
+        lane.call("blender.run", json{{"code", "blender 60000 " + pids.string() + "\n"}}, [] { return false; });
+    INFO(over.toWire().dump());
+    REQUIRE_FALSE(over.success);
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{10});
+    CHECK(over.error->code == ai::ToolErrorCode::Busy);
+    CHECK(over.error->message.find("ran past 2 s") != std::string::npos);
+    CHECK(over.error->recovery.find("timeoutSeconds") != std::string::npos);
+    pid_t blender = -1;
+    pid_t child = -1;
+    {
+        std::ifstream in(pids);
+        in >> blender >> child;
+    }
+    REQUIRE(blender > 0);
+    REQUIRE(child > 0);
+    CHECK(gone(blender));
+    CHECK(gone(child));
+    CHECK(lane.runningPid() == -1);
+
+    // More time on request: a 3 s run in a 2 s default finishes with timeoutSeconds 10 (capped at 4).
+    const api::CallResult longer =
+        lane.call("blender.run", json{{"code", "sleep 3000\n"}, {"timeoutSeconds", 10}}, [] { return false; });
+    INFO(longer.toWire().dump());
+    CHECK(longer.success);
+    // Never past the cap, whatever is asked.
+    const api::CallResult capped =
+        lane.call("blender.run", json{{"code", "sleep 60000\n"}, {"timeoutSeconds", 1800}}, [] { return false; });
+    REQUIRE_FALSE(capped.success);
+    CHECK(capped.error->message.find("ran past 4 s") != std::string::npos);
+    // A limit that is not a number is refused before Blender starts.
+    const api::CallResult bad =
+        lane.call("blender.run", json{{"code", "sleep 1\n"}, {"timeoutSeconds", "long"}}, [] { return false; });
+    REQUIRE_FALSE(bad.success);
+    CHECK(bad.error->code == ai::ToolErrorCode::InvalidArguments);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative: Studio never follows a link a Blender run leaves for it, in place of its result, its source or the "
+          "source folder",
+          "[ai][art][adr3155][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("links");
+    const fs::path home = root / "home";
+    const std::string secret = "CANARY-7f3a-never-copied";
+    writeFile(home / ".claude" / "creds.json", secret);      // what a symlink would hand Studio
+    writeFile(root / "canary" / "secret.txt", secret);        // what a hard link would (readable, outside art/)
+    fs::create_directories(root / "outside");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(home, root));
+    lane.setProject(project);
+    const auto run = [&](const std::string& code, const std::string& asset) {
+        return lane.call("blender.run", json{{"code", code}, {"asset", asset}}, [] { return false; });
+    };
+    const auto leaked = [&] {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(project, ec), end; it != end; it.increment(ec)) {
+            if (it->is_regular_file(ec)) {
+                std::ifstream in(it->path(), std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (text.find(secret) != std::string::npos) {
+                    return it->path().string();
+                }
+            }
+        }
+        return std::string{};
+    };
+
+    SECTION("the source .blend, a symbolic link into ~/.claude") {
+        const api::CallResult r = run("glb out/a.glb 1 1 1\nplant source symlink " + (home / ".claude" / "creds.json").string() + "\n", "a");
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        CHECK(r.result.at("source").is_null());
+        CHECK_FALSE(fs::exists(project / "art" / "src" / "blender" / "a.blend"));
+    }
+    SECTION("the source .blend, a hard link to a file outside art/") {
+        const api::CallResult r = run("glb out/b.glb 1 1 1\nplant source hardlink " + (root / "canary" / "secret.txt").string() + "\n", "b");
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        CHECK(r.result.at("source").is_null());
+        CHECK_FALSE(fs::exists(project / "art" / "src" / "blender" / "b.blend"));
+    }
+    SECTION("the result, a symbolic link into ~/.claude") {
+        const api::CallResult r = run("plant result symlink " + (home / ".claude" / "creds.json").string() + "\n", "c");
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.toWire().dump().find(secret) == std::string::npos);
+    }
+    SECTION("the result, a hard link to a file outside art/") {
+        const api::CallResult r = run("plant result hardlink " + (root / "canary" / "secret.txt").string() + "\n", "d");
+        INFO(r.toWire().dump());
+        REQUIRE_FALSE(r.success);
+        CHECK(r.toWire().dump().find(secret) == std::string::npos);
+    }
+    SECTION("art/src, a symbolic link to a folder outside the project") {
+        const api::CallResult r =
+            run("symlink " + (root / "outside").string() + " " + (project / "art" / "src").string() + "\nglb out/e.glb 1 1 1\n", "e");
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        CHECK(r.result.at("source").is_null());
+        CHECK(fs::is_empty(root / "outside")); // Studio wrote nothing through the link
+    }
+    CHECK(leaked().empty());
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative: a Blender run cannot write the files Studio runs the next one from, and its environment is built from "
+          "nothing",
+          "[ai][art][adr3155][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("control");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    REQUIRE(lane.call("blender.run", json{{"code", "sleep 1\n"}}, [] { return false; }).success);
+    const fs::path control = lane.controlFolder();
+    REQUIRE_FALSE(control.empty());
+    REQUIRE(fs::is_regular_file(control / "blender.sb"));
+    std::string profileBefore;
+    {
+        std::ifstream in(control / "blender.sb");
+        profileBefore.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    const std::string script = "write " + (control / "blender.sb").string() + " (version 1)(allow default)\n" +
+                               "write " + (control / "planted.py").string() + " x\n" +
+                               "read " + (control / "blender.sb").string() + "\n" +
+                               "env HOME\nenv BLENDER_MCP_PORT\nenv BLENDER_PATH\nenv PYTHONNOUSERSITE\n";
+    const api::CallResult r = lane.call("blender.run", json{{"code", script}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json out = r.result.at("output");
+    CHECK(stepOf(out, "write", (control / "blender.sb").string()).at("errno") == "EPERM");
+    CHECK(stepOf(out, "write", (control / "planted.py").string()).at("errno") == "EPERM");
+    CHECK(stepOf(out, "read", (control / "blender.sb").string()).at("ok") == true); // read only
+    CHECK_FALSE(fs::exists(control / "planted.py"));
+    {
+        std::ifstream in(control / "blender.sb");
+        const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(after == profileBefore);
+    }
+    CHECK(stepOf(out, "env", "HOME").at("value") == (lane.scratch() / "home").string());
+    CHECK(stepOf(out, "env", "BLENDER_MCP_PORT").at("ok") == false);
+    CHECK(stepOf(out, "env", "BLENDER_PATH").at("ok") == false);
+    CHECK(stepOf(out, "env", "PYTHONNOUSERSITE").at("value") == "1");
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("Stop mid-run kills Blender with the rest of the iteration", "[integration][ai][claude][art][adr2419]") {
     if (!ai::artSandboxSupported()) {
         SKIP("no macOS sandbox on this machine");
@@ -1554,6 +1759,51 @@ TEST_CASE("Real headless Blender: an error names the script's line and its type;
     CHECK(good.result.at("output").at("n") == 42);
 }
 
+// ADR-3155: blender-mcp stopped every run at 120 s; Studio's own run of Blender has no such cut.
+TEST_CASE("Real headless Blender: a run of about 150 s finishes, exports its GLB and keeps its source",
+          "[.blender][ai][art][adr3155]") {
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    const fs::path root = freshDir("real-long");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.home = realHome();
+    c.tempParent = root;
+    lane.configure(c);
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+    const std::string code = R"PY(
+import time
+t0 = time.time()
+n = 0
+while time.time() - t0 < 150:
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+    bpy.data.objects.remove(bpy.context.active_object)
+    n += 1
+    time.sleep(0.05)
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.export_scene.gltf(filepath=AVGEN_OUT + "/slow.glb", export_format="GLB")
+result = {"seconds": time.time() - t0, "spheres": n}
+)PY";
+    const api::CallResult r = lane.call("blender.run", json{{"code", code}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("seconds").get<double>() >= 150.0);
+    CHECK(r.result.at("output").at("spheres").get<int>() > 100);
+    CHECK(fs::file_size(project / "art" / "out" / "slow.glb") > 100);
+    CHECK(r.result.at("source") == "art/src/blender/slow.blend");
+    CHECK(fs::file_size(project / "art" / "src" / "blender" / "slow.blend") > 1000);
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("Real headless Blender: a GLB in art/out on the CPU, and the sandbox refuses ~/.claude and writes outside art/",
           "[.blender][ai][art][adr2419][security]") {
     const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
@@ -1670,7 +1920,7 @@ result["exec_sh"] = attempt(lambda: subprocess.run(["/bin/sh", "-c", "true"]))
     REQUIRE([&] {
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
         while (std::chrono::steady_clock::now() < until) {
-            if (lane.serverPid() > 0 && lane.busy()) {
+            if (lane.runningPid() > 0 && lane.busy()) {
                 return true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{20});
@@ -1678,7 +1928,8 @@ result["exec_sh"] = attempt(lambda: subprocess.run(["/bin/sh", "-c", "true"]))
         return false;
     }());
     std::this_thread::sleep_for(std::chrono::seconds{3}); // Blender is up
-    const pid_t group = lane.serverPid();
+    const pid_t group = lane.runningPid();
+    REQUIRE(group > 0);
     stop.store(true);
     t.join();
     CHECK(slow.error->code == ai::ToolErrorCode::Cancelled);
