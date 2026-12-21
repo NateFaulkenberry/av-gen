@@ -30,8 +30,8 @@ Where a surface comes from, in this order, stopping at the first that fits:
 
 1. **The person's material library** (`designer.list_materials` or `painter.list_materials`, results with `"source":
    "library"`): materials they downloaded from Substance 3D Assets into their own folder. Render it as it is.
-2. **A procedural Designer graph** you write and `designer.cook` (designer-authoring: it has moss and forest-floor
-   guidance).
+2. **A procedural Designer graph** you write and `designer.cook` (designer-authoring: building a layered natural
+   surface).
 3. **A CC0 texture set** from Poly Haven or ambientCG (`reference.fetch_texture_set`), only when 1 and 2 do not fit (below).
 4. **Stitching the surface together in Blender**, as the last resort.
 
@@ -43,7 +43,7 @@ images to `references/textures/<name>/` with a note of where they came from, sho
 `maps` (`baseColor`, `normal`, `orm`, `height`), `ormFrom` when occlusion, roughness and metalness are still separate files,
 and `normal`: AV Gen reads OpenGL normals, so a DirectX one (`NormalDX`, `nor_dx`) comes flagged with `flipGreen`; flip its
 green channel in Blender before use. The engine agent puts the maps on with `material.set_textures`; hand it the `height`
-map with a `heightDepth` too (a moss or forest floor reads with depth up close, on a model's material and on terrain).
+map with a `heightDepth` too (a surface with real relief reads with depth up close, on a model's material and on terrain).
 Say in your report which site and which set, and keep the licence in what you write.
 
 Tie-breakers:
@@ -118,8 +118,8 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
      that changes the scene; hand the map paths back instead. Say, in your final report, which model node and which
      of its materials each set is for, and list the files by slot (`baseColor`, `orm`, `normal`, `emissive`,
      `height`), the normal convention (`opengl`, as Studio writes it), for a tiling material the tiles per UV unit,
-     and for a height map its depth in metres (`heightDepth`). Bark, rock, cobbles and forest floor seen up close
-     should come with their height map. The orchestrator (or the engine agent) puts them on with
+     and for a height map its depth in metres (`heightDepth`). Any surface with real relief that is seen up close
+     should come with its height map. The orchestrator (or the engine agent) puts them on with
      `material.set_textures`; you never call it.
    - **A new model you are making:** in `blender.run`, build its material from the PNGs, set the UV tiling, and export
      `art/out/<asset>.glb`; then `asset.import`.
@@ -133,9 +133,9 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    ground colour, normal and ORM plus rock colour), so name the four that matter most. Give each set its height map
    too (`<name>_height.png`; it does not count against the four, but needs that set's colour map) with its depth in
    metres (`heightDepth`): rock then meets ground by height, its high spots first, and the ground reads with depth up
-   close. For a forest floor with stones showing through, say a rock `cover` (0.3 to 0.5) and, if wanted, a
+   close. For rock that should show through flat ground, say a rock `cover` (0.3 to 0.5) and, if wanted, a
    `blendSoftness` (art-handoff has the numbers). A patch that must change its outline (a boulder) is still a model.
-6. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
+6. **Scatter at scale** (many copies of a few models across an area). Houdini makes the copy model and its variants
    (chain 1 for each GLB), scatters points and writes the placements with `avgen_export_points`
    (`art/out/<asset>[_<variant>].points.json`, at most 65,536 per file). Import each variant's GLB; do not bake the
    copies into one model. In your final paragraph, name each GLB with its placements file: the engine agent places

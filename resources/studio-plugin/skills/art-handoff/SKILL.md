@@ -63,15 +63,14 @@ sun leaves them in shadow. It reads as depth, but the model's outline stays the 
   `<asset>_height.png` beside the other maps (or `<material>_height.png` in `art/materials/<material>/`). Designer and
   Sampler write one; Painter does not yet. glTF has no slot for it, so it is never inside the GLB: it stays a file.
 - **The depth.** Say how many metres the black sits below the white: the real depth of the grooves, whatever the
-  tiling. Bark is about 0.02 to 0.04, cobbles 0.03 to 0.06, forest-floor litter 0.01 to 0.03, a rock face 0.03 to 0.08.
-  At most 0.5. The engine agent passes it as `heightDepth` with the `height` map in `material.set_textures`.
+  tiling: fine grain about 0.01 to 0.03, medium relief 0.02 to 0.06, coarse relief 0.03 to 0.12. Judge it from the
+  references and the scale of the surface. At most 0.5. The engine agent passes it as `heightDepth` with the `height` map in `material.set_textures`.
 - **Keep the normal map.** The height map moves the surface; the normal map still carries the light across it.
 - **Only opaque materials.** A cut-out (leaf cards, grass) or see-through material is drawn flat with its normal map.
-- **On the terrain.** The ground and rock sets take a height map too, with its own depth (forest floor about 0.02 to
-  0.04, stones and rock 0.05 to 0.12). It does two things there: rock meets ground by height (rock's high spots show
+- **On the terrain.** The ground and rock sets take a height map too, with its own depth (chosen the same way). It does two things there: rock meets ground by height (rock's high spots show
   first, the ground fills the hollows, instead of a soft crossfade on the slope), and the ground is drawn with depth up
   close. A set's height map needs its colour map (it rides in it), and does not count against the four-map limit. For
-  stones showing through a forest floor, also say a rock `cover` (0.3 to 0.5; 0 keeps rock to the slopes) and, if the
+  rock that should show through flat ground, also say a rock `cover` (0.3 to 0.5; 0 keeps rock to the slopes) and, if the
   edge should be crisper or softer than default, a `blendSoftness` (0.05 crisp to 0.3 soft; default 0.15). The rock's
   height map should be white on the stones' tops and dark between them; the ground's should be lumpy, not flat.
 - **Outlines are the mesh's job.** When the silhouette itself must change (a boulder's lumpy edge, a root flare), give

@@ -19,8 +19,8 @@ for shapes and for putting maps on a model; Designer never makes geometry.
    references start with `painter:`. The project's own compiled materials are listed too.
    **The person's own library comes first.** They fill a folder with `.sbsar` files downloaded from Substance 3D Assets
    (Settings > Claude > Agents > Material library). Its materials show with `"source": "library"` and their folder as
-   `group`; take one by `library:<group>/<name>`, by `<group>/<name>` or by its name. Search it first (a moss, a forest
-   floor, a particular stone): `designer.list_materials` with `"category": "library"`. Studio reads the file where it
+   `group`; take one by `library:<group>/<name>`, by `<group>/<name>` or by its name. Search it first, with words from the
+   request: `designer.list_materials` with `"category": "library"`. Studio reads the file where it
    is, read-only; never copy it into the project. When nothing in the library or Designer's bundled set fits, write a
    graph (below). Only when neither fits, bring in a CC0 texture set (`reference.fetch_texture_set`, art-apps). Blender
    stitching is the last resort.
@@ -68,7 +68,7 @@ the scene yourself; the orchestrator (or the engine agent) puts the maps on with
 over in your final report: the model node and the material name each set is for, the files by slot (`baseColor`,
 `orm`, `normal`, `emissive`, `height`; 8-bit PNGs, as Studio writes them), `normalConvention: opengl`, for a tiling
 material the tiles per UV unit (`uvScale`, e.g. 4 for a 2 m tile on an 8 m floor), and for a height map how many metres
-its black sits below its white (`heightDepth`, e.g. 0.03 for bark; the art-handoff skill has more). For the terrain's
+its black sits below its white (`heightDepth`; the art-handoff skill says how to choose it). For the terrain's
 `ground` or `rock` set, say which set it is, the tile size in metres (`tileMetres`), each set's height map and depth, and
 for rock that should show through flat ground a `cover` (art-handoff has the numbers).
 
@@ -201,21 +201,21 @@ Give each `graphoutput` a usage, and `designer.render` writes it under the share
 their own files. An output with no usage is written only when asked for by its identifier in `maps`. Make outputs
 greyscale (`comptype` 2) for roughness, metallic, occlusion and height.
 
-### Moss, forest floor and other organic ground
+### Building a layered natural surface
 
-When no library material is a moss or a forest floor, build one from layers instead of stitching it in Blender:
+When no library material fits, build the surface from layers instead of stitching it in Blender. Read what it should
+look like from the request and its references; the method is the same whatever the surface:
 
-- **Base:** a coarse `clouds` (library graph `clouds_1`) or `perlin_noise` for the large patches, a second finer noise
-  for the grain; blend them with `blend` nodes and drive the colour from a gradient map (dark soil, mid moss, bright tip).
-- **Cover:** a `histogram_scan` or `levels` on the large noise gives the mask where moss grows; use the same mask to
-  push the colour, to raise roughness (moss is matte, 0.8 to 1) and to lift the height.
-- **Stones, twigs, leaves:** scatter with a `tile_sampler` (or `shape_splatter`) of small cells, random rotation and
-  size; each cell's height adds to a height accumulation, its colour to the colour graph. Leaf litter is a second
-  scatter of flatter shapes in browns on top.
-- **Height from the same graph:** build the height first (stones plus a moss mound) as a greyscale output, then derive
-  the normal from it (`normal` node, intensity about 1 to 3), the ambient occlusion from it, and the colour mask from
-  it. One height, three consistent maps. Expose it as the `height` output so the engine can draw it with depth.
-- Expose a seed and two or three settings (moss amount, stone size) as `paraminput`, so one graph gives variations.
+- **Base:** a coarse noise (`clouds`, `perlin_noise`) for the large variation and a finer one for the grain, blended with
+  `blend` nodes; drive the colour from a gradient map sampled from the references.
+- **Masks:** a `histogram_scan` or `levels` on a noise gives where a second layer grows or collects; use the same mask
+  for its colour, roughness and height, so the maps agree.
+- **Scattered elements:** pieces that sit on the surface are a `tile_sampler` (or `shape_splatter`) of small cells with
+  random rotation and size; each cell adds to the height and to the colour.
+- **Height first:** build the height as one greyscale output, then derive the normal (`normal` node, intensity about
+  1 to 3), the ambient occlusion and the colour masks from it. One height, consistent maps. Expose it as the `height`
+  output so the engine can draw it with depth.
+- Expose a seed and two or three settings as `paraminput`, so one graph gives variations.
 
 ## Limits
 
