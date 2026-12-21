@@ -948,9 +948,12 @@ TEST_CASE("tears fade the same at a preview's resolution and at twice it", "[gpu
     // calibration cannot see that, since near the lens the stripes are far above the limit.
     const auto agrees = [](double ratio) { return ratio > 1.0 / 1.3 && ratio < 1.3; };
     CHECK(agrees(now.farRelative));
-    // THE CONTROL: the shader counting its own pixels fails the same check (x0.55 when this was written:
-    // on the low side, where before ADR-916's fold it failed on the high side, x5.1).
-    CHECK_FALSE(agrees(own.farRelative));
+    // The energy form of the control: the shader counting its own pixels failed this check (x0.55 when this was written:
+    // on the low side, where before ADR-916's fold it failed on the high side, x5.1). ADR-3144 eased the sky's horizon
+    // over ~17 degrees, and the far half's fine structure was partly the old hard horizon step seen in the waves'
+    // reflections, so the energy ratio no longer separates the two (x0.865 now, inside the band). The band-pixel control
+    // below still does (x2.0 against x0.88), so that is the control now.
+    WARN("energy control, counting its own pixels: far relative x" << own.farRelative);
     // And the band itself: its slope fades out at the same distance in both frames, so the far half holds
     // about as many band pixels at 2160 rows as at 1080 (6145 and 5310 when this was written); counting
     // its own pixels a final keeps bands a preview has faded (12007).

@@ -277,10 +277,13 @@ TEST_CASE("the offline sky floor takes the banding out of the visible sky at 4K"
     WARN("deviation from the analytic sky, worst / RMS: 128 px faces " << before.worst << " / " << before.rms
                                                                       << ", 1024 px faces " << after.worst << " / "
                                                                       << after.rms);
-    // Measured: worst 0.171 and RMS 0.0322 at 128 px a face; 0.00199 and 0.000586 at 1024 -- 86x
-    // and 55x less.
-    CHECK(before.worst > 0.05); // the control can fail: the coarse sky is measurably the wrong shape
-    CHECK(after.worst < before.worst / 20.0);
-    CHECK(after.rms < before.rms / 20.0);
+    // Measured: worst 0.171 and RMS 0.0322 at 128 px a face; 0.00199 and 0.000586 at 1024 -- 86x and 55x less. That was
+    // with a 3.4 degree horizon band whose steep ramp the coarse cube cut into straight segments. ADR-3144 eases the
+    // horizon over ~17 degrees, which removes most of that crease from the coarse sky too: now worst 0.0133 and RMS
+    // 0.00352 at 128 px, 0.00154 and 0.000397 at 1024 -- 8.7x and 8.9x less. The floor still helps; the sky it
+    // improves on is simply no longer badly banded.
+    CHECK(before.worst > 0.005); // the control can fail: the coarse sky is measurably the wrong shape
+    CHECK(after.worst < before.worst / 5.0);
+    CHECK(after.rms < before.rms / 5.0);
     CHECK(ctx->errorCount() == 0);
 }
