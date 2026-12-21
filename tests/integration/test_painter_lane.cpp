@@ -273,6 +273,81 @@ TEST_CASE("painter.texture end to end: the fixed steps in order, the shared name
     lane.stop();
 }
 
+TEST_CASE("painter.list_materials and painter.texture also take the person's material library: .sbsar and .spsm, read in "
+          "place, by name or group/name, library first",
+          "[ai][art][painter][library]") {
+    Rig r("library");
+    const fs::path lib = r.root / "Substance Library";
+    writeFile(lib / "Forest" / "moss_dark.sbsar", "sbsar");
+    writeFile(lib / "Forest" / "leaf_litter.spsm", "spsm");
+    writeFile(lib / "Stone" / "rock_face.sbsar", "mine"); // the same name as a bundled one
+    writeFile(lib / "Forest" / ".alg_meta" / "moss_dark.sbsar", "meta");
+    writeFile(lib / ".hidden" / "x.spsm", "meta");
+    writeFile(lib / "Forest" / "readme.txt", "no");
+    r.config.materialLibrary = lib;
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    REQUIRE(lane.status().available);
+
+    const api::CallResult plain = lane.call("painter.list_materials", json{{"kind", "material"}}, r.project, kNever);
+    REQUIRE(plain.success);
+    CHECK(plain.result.at("matched") == 3); // moss_dark and rock_face from the library, the bundled rock_face
+    CHECK(plain.result.at("materials")[0].at("source") == "library");
+    CHECK(plain.result.at("materials")[0].at("group") == "Forest");
+    CHECK(plain.result.at("materials")[0].at("name") == "moss_dark");
+    int bundled = 0;
+    for (const json& m : plain.result.at("materials")) {
+        bundled += m.at("source") == "bundled" ? 1 : 0;
+    }
+    CHECK(bundled == 1);
+    const api::CallResult byGroup = lane.call("painter.list_materials", json{{"kind", "material"}, {"query", "forest"}}, r.project, kNever);
+    CHECK(byGroup.result.at("matched") == 1);
+    const api::CallResult smart = lane.call("painter.list_materials", json{{"query", "litter"}}, r.project, kNever);
+    REQUIRE(smart.result.at("materials").size() == 1);
+    CHECK(smart.result.at("materials")[0].at("source") == "library");
+    CHECK(smart.result.at("materials")[0].at("group") == "Forest");
+
+    // painter.texture takes it by name, or group/name, and Painter is told the library's own file.
+    const api::CallResult res = lane.call("painter.texture",
+                                          json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"},
+                                               {"material", "Forest/moss_dark"}, {"size", 256}},
+                                          r.project, kNever);
+    INFO(res.toWire().dump());
+    REQUIRE(res.success);
+    CHECK(r.record().at("steps")[3].at("args").at("file") == (lib / "Forest" / "moss_dark.sbsar").string());
+    lane.stop();
+    // A name in both: the library's (a second job, so a record of its own).
+    Rig again("library-dup");
+    writeFile(again.root / "Substance Library" / "Stone" / "rock_face.sbsar", "mine");
+    again.config.materialLibrary = again.root / "Substance Library";
+    ai::PainterLane second;
+    second.configure(again.config);
+    const api::CallResult dup = second.call("painter.texture",
+                                            json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate2"}, {"material", "rock_face"}},
+                                            again.project, kNever);
+    REQUIRE(dup.success);
+    CHECK(again.record().at("steps")[3].at("args").at("file") == (again.root / "Substance Library" / "Stone" / "rock_face.sbsar").string());
+    second.stop();
+    // Nothing of the library was copied into the project.
+    for (const std::string& f : artFiles(r.project)) {
+        CHECK(f.find(".sbsar") == std::string::npos);
+        CHECK(f.find(".spsm") == std::string::npos);
+    }
+}
+
+TEST_CASE("painter.list_materials: a library folder that is missing lists the bundled ones and never fails",
+          "[ai][art][painter][library]") {
+    Rig r("library-missing");
+    r.config.materialLibrary = r.root / "no such folder";
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const api::CallResult res = lane.call("painter.list_materials", json{{"kind", "material"}}, r.project, kNever);
+    REQUIRE(res.success);
+    CHECK(res.result.at("matched") == 1);
+    CHECK(res.result.at("materials")[0].at("source") == "bundled");
+    lane.stop();
+}
+
 TEST_CASE("A Painter that never becomes ready is killed at the deadline and reported; nothing is left",
           "[ai][art][painter]") {
     Rig r("notready", "never-ready");
@@ -395,10 +470,10 @@ TEST_CASE("painter.list_materials reads Painter's bundled library from disk, by 
     CHECK(worn.result.at("matched") == 2);
     const api::CallResult metal = lane.call("painter.list_materials", json{{"query", "metal rusty"}}, r.project, kNever);
     REQUIRE(metal.result.at("materials").size() == 1);
-    CHECK(metal.result.at("materials")[0] == json{{"name", "Iron Rusty"}, {"group", "Metal"}});
+    CHECK(metal.result.at("materials")[0] == json{{"name", "Iron Rusty"}, {"group", "Metal"}, {"source", "bundled"}});
     const api::CallResult plain = lane.call("painter.list_materials", json{{"kind", "material"}}, r.project, kNever);
     REQUIRE(plain.result.at("materials").size() == 1);
-    CHECK(plain.result.at("materials")[0] == json{{"name", "rock_face"}, {"group", "Stone"}});
+    CHECK(plain.result.at("materials")[0] == json{{"name", "rock_face"}, {"group", "Stone"}, {"source", "bundled"}});
     CHECK_FALSE(fs::exists(r.log)); // listing never starts Painter
 }
 

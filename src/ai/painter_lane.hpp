@@ -90,6 +90,7 @@ struct PainterConfig {
     std::filesystem::path app;        // the Painter `.app` bundle; empty: not found
     std::filesystem::path tempParent; // where the lane's scratch folder is made
     int vramBudgetMb = 2048;          // --vram-budget
+    std::filesystem::path materialLibrary; // the person's own folder of .sbsar and .spsm files, read in place; empty: none
     int port = kPainterRemotePort;    // where Painter's remote scripting listens (tests: the stand-in's)
     std::chrono::milliseconds readyTimeout{std::chrono::seconds{30}};
     std::chrono::milliseconds stepTimeout{std::chrono::minutes{5}};
@@ -97,7 +98,8 @@ struct PainterConfig {
     // that this lane did not start).
     std::function<bool()> personsPainterOpen;
     bool operator==(const PainterConfig& o) const {
-        return app == o.app && tempParent == o.tempParent && vramBudgetMb == o.vramBudgetMb && port == o.port &&
+        return app == o.app && tempParent == o.tempParent && vramBudgetMb == o.vramBudgetMb &&
+               materialLibrary == o.materialLibrary && port == o.port &&
                readyTimeout == o.readyTimeout && stepTimeout == o.stepTimeout;
     }
 };

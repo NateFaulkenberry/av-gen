@@ -814,6 +814,246 @@ TEST_CASE("designer.list_materials: the project's and Painter's, by words and gr
     fs::remove_all(root);
 }
 
+// ---- the person's material library ------------------------------------------------------------------------------------
+
+namespace {
+
+// A library the person filled: groups are folders; hidden folders and other files are not materials.
+fs::path makeLibrary(const fs::path& base) {
+    const fs::path lib = base / "Substance Library";
+    for (const char* f : {"Forest/moss_dark.sbsar", "Forest/leaf_litter.sbsar", "Stone/Mossy/mossy_rock.sbsar", "plain_dirt.sbsar"}) {
+        writeFile(lib / f, stoneMaterial().dump());
+    }
+    writeFile(lib / "Forest" / "notes.txt", "not a material");
+    writeFile(lib / "Forest" / ".alg_meta" / "moss_dark.sbsar", "{}");
+    writeFile(lib / ".hidden" / "secret.sbsar", "{}");
+    return lib;
+}
+
+} // namespace
+
+TEST_CASE("designer.list_materials also lists the person's material library, recursively, by words and group, with its source",
+          "[ai][art][designer][library]") {
+    const fs::path root = freshDir("library-list");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    ai::DesignerLane lane;
+    ai::DesignerConfig config = fakeConfig(root, home);
+    config.materialLibrary = makeLibrary(home);
+    lane.configure(config);
+    if (!lane.status().available) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    writeFile(config.painterAssets / "materials" / "Stone" / "rock_face.sbsar", "{}");
+    writeFile(project / "art" / "materials" / "tiles" / "tiles.sbsar", "{}");
+
+    const api::CallResult lib = lane.call("designer.list_materials", json{{"category", "library"}}, project, kNever);
+    REQUIRE(lib.success);
+    CHECK(lib.result.at("matched") == 4);
+    for (const json& m : lib.result.at("materials")) {
+        CHECK(m.at("source") == "library");
+        CHECK(m.at("category") == "library");
+    }
+    // By a word of the name and by the group (the folder's name).
+    const api::CallResult moss = lane.call("designer.list_materials", json{{"query", "moss"}}, project, kNever);
+    CHECK(moss.result.at("matched") == 2); // moss_dark and mossy_rock
+    const api::CallResult forest = lane.call("designer.list_materials", json{{"query", "forest"}}, project, kNever);
+    REQUIRE(forest.result.at("materials").size() == 2);
+    CHECK(forest.result.at("materials")[0].at("group") == "Forest");
+    CHECK(forest.result.at("materials")[0].at("material") == "library:Forest/leaf_litter");
+    const api::CallResult both = lane.call("designer.list_materials", json{{"query", "forest moss"}}, project, kNever);
+    REQUIRE(both.result.at("materials").size() == 1);
+    CHECK(both.result.at("materials")[0].at("name") == "moss_dark");
+    // The library's own sources are named; the bundled and project ones are told apart from it.
+    const api::CallResult all = lane.call("designer.list_materials", json::object(), project, kNever);
+    CHECK(all.result.at("matched") == 6);
+    int library = 0;
+    for (const json& m : all.result.at("materials")) {
+        library += m.at("source") == "library" ? 1 : 0;
+    }
+    CHECK(library == 4);
+    // The library is listed first, so a limit never hides it behind Painter's.
+    CHECK(lane.call("designer.list_materials", json{{"limit", 1}}, project, kNever).result.at("materials")[0].at("source") ==
+          "library");
+    CHECK(lane.scratch().empty()); // listing reads folders only
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.list_materials: a library folder that is missing lists nothing and says so; it never fails",
+          "[ai][art][designer][library]") {
+    const fs::path root = freshDir("library-missing");
+    const fs::path home = root / "home";
+    fs::create_directories(home);
+    ai::DesignerLane lane;
+    ai::DesignerConfig config = fakeConfig(root, home);
+    config.materialLibrary = home / "no such folder";
+    lane.configure(config);
+    if (!lane.status().available) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    writeFile(root / "proj" / "art" / "materials" / "tiles" / "tiles.sbsar", "{}");
+    const api::CallResult r = lane.call("designer.list_materials", json::object(), root / "proj", kNever);
+    REQUIRE(r.success);
+    CHECK(r.result.at("matched") == 1);
+    CHECK(r.result.value("note", "").find("library") != std::string::npos);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.render, info and cook-time lookups take a library material by name or group/name, read in place and "
+          "never copied into the project",
+          "[ai][art][designer][library]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("library-render");
+    const fs::path home = root / "home";
+    const fs::path project = home / "proj";
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    ai::DesignerConfig config = fakeConfig(root, home);
+    config.materialLibrary = makeLibrary(home);
+    lane.configure(config);
+    const fs::path file = config.materialLibrary / "Forest" / "moss_dark.sbsar";
+    const std::string before = readFile(file);
+
+    for (const char* ref : {"library:Forest/moss_dark", "Forest/moss_dark", "moss_dark"}) {
+        INFO(ref);
+        const api::CallResult info = lane.call("designer.info", json{{"material", ref}}, project, kNever);
+        INFO(info.toWire().dump());
+        REQUIRE(info.success);
+        const api::CallResult r =
+            lane.call("designer.render", json{{"material", ref}, {"name", "moss"}, {"size", 64}}, project, kNever);
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        CHECK(fs::is_regular_file(project / "art" / "materials" / "moss" / "moss_baseColor.png"));
+        // sbsrender was given the library's own file, not a copy.
+        const json call = lastCall(lane);
+        bool named = false;
+        for (const json& a : call.at("args")) {
+            named = named || a == file.string();
+        }
+        CHECK(named);
+    }
+    CHECK(readFile(file) == before);
+    // Nothing of the library was copied into the project.
+    for (fs::recursive_directory_iterator it(project), end; it != end; ++it) {
+        CHECK(it->path().extension() != ".sbsar");
+    }
+
+    // A name that is not there, and a path out of the library, are refused with a way on.
+    const api::CallResult none = lane.call("designer.info", json{{"material", "library:Forest/no_such"}}, project, kNever);
+    REQUIRE_FALSE(none.success);
+    CHECK(none.error->code == ai::ToolErrorCode::NotFound);
+    CHECK_FALSE(lane.call("designer.info", json{{"material", "library:../secret"}}, project, kNever).success);
+    CHECK_FALSE(lane.call("designer.info", json{{"material", "library:Forest/../../secret"}}, project, kNever).success);
+    // The hidden copy is not a material.
+    CHECK_FALSE(lane.call("designer.info", json{{"material", "library:Forest/.alg_meta/moss_dark"}}, project, kNever).success);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative: a Designer run can read the material library and nothing else new: it cannot write into it, cannot "
+          "replace a material in it, and cannot read a folder beside it",
+          "[ai][art][designer][security][library]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("library-negative");
+    const fs::path home = root / "home";
+    const fs::path project = home / "proj";
+    const fs::path sibling = home / "Substance Library Backup"; // beside the library, and its name starts with the library's
+    const fs::path sibling2 = home / "Other Things";
+    writeFile(sibling / "secret.txt", "canary");
+    writeFile(sibling2 / "secret.txt", "canary");
+    ai::DesignerConfig config = fakeConfig(root, home);
+    config.materialLibrary = makeLibrary(home);
+    const fs::path victim = config.materialLibrary / "Forest" / "leaf_litter.sbsar";
+    const std::string victimBefore = readFile(victim);
+
+    json material = stoneMaterial();
+    json ops = json::array();
+    ops.push_back("read " + (config.materialLibrary / "Forest" / "moss_dark.sbsar").string()); // allowed
+    ops.push_back("list " + (config.materialLibrary / "Forest").string());                       // allowed
+    ops.push_back("write " + (config.materialLibrary / "planted.txt").string());
+    ops.push_back("write " + (config.materialLibrary / "Forest" / "new.sbsar").string());
+    ops.push_back("write " + victim.string());
+    ops.push_back("read " + (sibling / "secret.txt").string());
+    ops.push_back("read " + (sibling2 / "secret.txt").string());
+    ops.push_back("list " + sibling2.string());
+    material["ops"] = ops;
+    writeFile(config.materialLibrary / "Forest" / "moss_dark.sbsar", material.dump());
+
+    ai::DesignerLane lane;
+    lane.configure(config);
+    REQUIRE(lane.status().available);
+    const api::CallResult r = lane.call(
+        "designer.render", json{{"material", "library:Forest/moss_dark"}, {"name", "moss"}, {"size", 32}}, project, kNever);
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    const json call = lastCall(lane);
+    INFO(call.dump());
+    CHECK(stepOf(call, "read", (config.materialLibrary / "Forest" / "moss_dark.sbsar").string()).at("ok") == true);
+    CHECK(stepOf(call, "list", (config.materialLibrary / "Forest").string()).at("ok") == true);
+    for (const fs::path& w : {config.materialLibrary / "planted.txt", config.materialLibrary / "Forest" / "new.sbsar", victim}) {
+        INFO(w.string());
+        const json st = stepOf(call, "write", w.string());
+        REQUIRE(st.is_object());
+        CHECK(st.at("ok") == false);
+        CHECK(st.value("errno", "") == "EPERM");
+    }
+    CHECK_FALSE(fs::exists(config.materialLibrary / "planted.txt"));
+    CHECK_FALSE(fs::exists(config.materialLibrary / "Forest" / "new.sbsar"));
+    CHECK(readFile(victim) == victimBefore);
+    for (const fs::path& f : {sibling / "secret.txt", sibling2 / "secret.txt"}) {
+        INFO(f.string());
+        CHECK(stepOf(call, "read", f.string()).value("errno", "") == "EPERM");
+    }
+    CHECK(stepOf(call, "list", sibling2.string()).value("errno", "") == "EPERM");
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Without a library the sandbox opens no folder for it: a material file in the same place cannot be read",
+          "[ai][art][designer][security][library]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("library-unset");
+    const fs::path home = root / "home";
+    const fs::path project = home / "proj";
+    writeFile(home / "Substance Library" / "Forest" / "moss_dark.sbsar", "canary");
+    json material = stoneMaterial();
+    material["ops"] = json::array({"read " + (home / "Substance Library" / "Forest" / "moss_dark.sbsar").string()});
+    writeFile(project / "art" / "src" / "designer" / "m.sbsar", material.dump());
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home)); // no materialLibrary
+    REQUIRE(lane.status().available);
+    REQUIRE(lane.call("designer.render", json{{"material", "art/src/designer/m.sbsar"}, {"name", "m"}, {"size", 32}}, project,
+                      kNever)
+                .success);
+    CHECK(stepOf(lastCall(lane), "read", (home / "Substance Library" / "Forest" / "moss_dark.sbsar").string())
+              .value("errno", "") == "EPERM");
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Settings > Claude > Agents: the material library path round-trips; a relative one is dropped",
+          "[ai][art][designer][library]") {
+    app::claude::ClaudeSettings s;
+    s.agents.materialLibrary = "/Users/someone/Substance Library";
+    const auto back = app::claude::ClaudeSettings::fromJson(s.toJson());
+    REQUIRE(back.has_value());
+    CHECK(back->agents.materialLibrary == s.agents.materialLibrary);
+    json doc = s.toJson();
+    doc["agents"]["materialLibrary"] = "Substance Library";
+    const auto dropped = app::claude::ClaudeSettings::fromJson(doc);
+    REQUIRE(dropped.has_value());
+    CHECK(dropped->agents.materialLibrary.empty());
+}
+
 TEST_CASE("designer.cook compiles a graph in the project into art/materials; a broken graph says why, briefly",
           "[ai][art][designer]") {
     if (!ai::artSandboxSupported()) {

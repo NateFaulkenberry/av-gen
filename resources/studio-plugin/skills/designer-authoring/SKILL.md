@@ -17,6 +17,12 @@ for shapes and for putting maps on a model; Designer never makes geometry.
 1. `designer.list_materials` with a few words (`"query": "cobble"`, `"rust metal"`) or a group (`materials`,
    `procedurals`, `generators`). Substance 3D Painter installs a few hundred materials Studio can use in place; their
    references start with `painter:`. The project's own compiled materials are listed too.
+   **The person's own library comes first.** They fill a folder with `.sbsar` files downloaded from Substance 3D Assets
+   (Settings > Claude > Agents > Material library). Its materials show with `"source": "library"` and their folder as
+   `group`; take one by `library:<group>/<name>`, by `<group>/<name>` or by its name. Search it first (a moss, a forest
+   floor, a particular stone): `designer.list_materials` with `"category": "library"`. Studio reads the file where it
+   is, read-only; never copy it into the project. When nothing in the library or Designer's bundled set fits, write a
+   graph (below). Blender stitching is the last resort.
 2. `designer.info` on the one you picked. It lists each graph's **settings by identifier and type**, its image inputs,
    its presets and the maps it makes. **Never guess a setting name**: a name the material does not have is refused, with
    the valid names in the error.
@@ -193,6 +199,22 @@ Give each `graphoutput` a usage, and `designer.render` writes it under the share
 `<name>_normal.png` (write DirectX, Substance's convention, or say `normalFormat`); `height`, `emissive`, `opacity` ->
 their own files. An output with no usage is written only when asked for by its identifier in `maps`. Make outputs
 greyscale (`comptype` 2) for roughness, metallic, occlusion and height.
+
+### Moss, forest floor and other organic ground
+
+When no library material is a moss or a forest floor, build one from layers instead of stitching it in Blender:
+
+- **Base:** a coarse `clouds` (library graph `clouds_1`) or `perlin_noise` for the large patches, a second finer noise
+  for the grain; blend them with `blend` nodes and drive the colour from a gradient map (dark soil, mid moss, bright tip).
+- **Cover:** a `histogram_scan` or `levels` on the large noise gives the mask where moss grows; use the same mask to
+  push the colour, to raise roughness (moss is matte, 0.8 to 1) and to lift the height.
+- **Stones, twigs, leaves:** scatter with a `tile_sampler` (or `shape_splatter`) of small cells, random rotation and
+  size; each cell's height adds to a height accumulation, its colour to the colour graph. Leaf litter is a second
+  scatter of flatter shapes in browns on top.
+- **Height from the same graph:** build the height first (stones plus a moss mound) as a greyscale output, then derive
+  the normal from it (`normal` node, intensity about 1 to 3), the ambient occlusion from it, and the colour mask from
+  it. One height, three consistent maps. Expose it as the `height` output so the engine can draw it with depth.
+- Expose a seed and two or three settings (moss amount, stone size) as `paraminput`, so one graph gives variations.
 
 ## Limits
 

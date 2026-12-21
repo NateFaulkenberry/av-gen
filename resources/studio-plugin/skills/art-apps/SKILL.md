@@ -26,6 +26,14 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
 | The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
 
+Where a surface comes from, in this order, stopping at the first that fits:
+
+1. **The person's material library** (`designer.list_materials` or `painter.list_materials`, results with `"source":
+   "library"`): materials they downloaded from Substance 3D Assets into their own folder. Render it as it is.
+2. **A procedural Designer graph** you write and `designer.cook` (designer-authoring: it has moss and forest-floor
+   guidance).
+3. **Stitching the surface together in Blender**, as the last resort.
+
 Tie-breakers:
 
 - Use the fewest applications that reach the result. Do not chain for its own sake.

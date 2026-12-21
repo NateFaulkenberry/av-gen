@@ -68,6 +68,8 @@ public:
         std::string reason;
     };
     std::function<std::vector<ArtAppNote>()> artAppNotes;
+    // Settings > Claude > Agents > Material library: how many materials the folder holds, or -1 when it is not a folder.
+    std::function<int(const std::string&)> materialLibraryCount;
     // ADR-3085: Settings > Claude > Readable folders. The OS folder picker (the chosen path, or "" when cancelled), and why
     // an entry ("~/..." or absolute) may not be read ("" when it may), checked as each launch checks it.
     std::function<void(std::function<void(std::string)>)> pickFolder;
@@ -93,7 +95,11 @@ private:
     std::string foldersError_; // ADR-3085: why the last picked folder was not added
     std::string claudePath_;
     bool claudePathSeeded_ = false;
-    std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_; // the Agents section's path fields
+    std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_, materialLibraryPath_; // the Agents section's path fields
+    std::string libraryNote_;
+    std::string libraryNoteFor_;
+    double libraryNoteAt_ = -100.0;
+    bool libraryNoteFound_ = true;
     bool blenderPathsSeeded_ = false;
     std::string agentsError_;
     std::string claudeRenameId_;

@@ -155,9 +155,10 @@ ToolAnnotations listAnnotations() {
 }
 
 json materialSchema() {
-    return schema::string("A material from designer.list_materials: \"painter:materials/Stone/rock_face\" for one Substance "
-                          "3D Painter installs, or an .sbsar inside the project, relative to the project folder "
-                          "(\"art/materials/brick/brick.sbsar\").");
+    return schema::string("A material from designer.list_materials: \"library:Forest/moss_dark\" for one in the person's "
+                          "material library (its group and name, or just its name), \"painter:materials/Stone/rock_face\" "
+                          "for one Substance 3D Painter installs, or an .sbsar inside the project, relative to the project "
+                          "folder (\"art/materials/brick/brick.sbsar\").");
 }
 
 json nameSchema(const char* what) {
@@ -169,7 +170,7 @@ json inputSchemaFor(std::string_view tool) {
         return schema::object(
             {{"query", schema::string("Words to look for in a material's name or folder (\"rust\", \"stone wall\")")},
              {"category", schema::string("Only this group", {"materials", "procedurals", "generators", "effects", "alphas",
-                                                               "textures", "project"})},
+                                                               "textures", "project", "library"})},
              {"limit", schema::integer("At most this many (default 50)", 1, 300)}});
     }
     if (tool == "designer.info") {
@@ -421,6 +422,43 @@ fs::path locatePainterAssets(std::string_view configured) {
     const fs::path dir = configured.empty() ? fs::path(kPainterDefaultAssets) : fs::path(std::string(configured));
     std::error_code ec;
     return fs::is_directory(dir, ec) ? dir : fs::path{};
+}
+
+std::vector<LibraryMaterial> listMaterialLibrary(const fs::path& root, const std::vector<std::string>& extensions) {
+    std::vector<LibraryMaterial> out;
+    if (root.empty()) {
+        return out;
+    }
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const std::string leaf = it->path().filename().string();
+        if (leaf.empty() || leaf.front() == '.') { // hidden folders (.alg_meta) and files (._name) are not materials
+            if (it->is_directory(ec)) {
+                it.disable_recursion_pending();
+            }
+            continue;
+        }
+        // A link is never followed: a material is a plain file of the library itself.
+        if (it->symlink_status(ec).type() != fs::file_type::regular) {
+            continue;
+        }
+        const std::string ext = lower(it->path().extension().string());
+        if (std::find(extensions.begin(), extensions.end(), ext) == extensions.end()) {
+            continue;
+        }
+        const fs::path rel = it->path().parent_path().lexically_relative(root);
+        LibraryMaterial m;
+        m.name = it->path().stem().string();
+        m.folders = rel == fs::path(".") ? std::string{} : rel.generic_string();
+        m.group = rel == fs::path(".") ? std::string{} : it->path().parent_path().filename().string();
+        m.file = it->path();
+        out.push_back(std::move(m));
+    }
+    std::sort(out.begin(), out.end(), [](const LibraryMaterial& a, const LibraryMaterial& b) {
+        return std::tie(a.group, a.name, a.folders) < std::tie(b.group, b.name, b.folders);
+    });
+    return out;
 }
 
 std::string designerVersion(const fs::path& app) {
@@ -1520,7 +1558,8 @@ Result<json> DesignerDocs::page(const std::string& path, std::size_t offset) {
 const std::vector<DesignerToolSpec>& designerToolSpecs() {
     static const std::vector<DesignerToolSpec> specs{
         {"designer.list_materials", "List Substance materials",
-         "The Substance materials Studio can render into texture maps: the ones in the project (art/materials, cooked "
+         "The Substance materials Studio can render into texture maps: the ones in the person's own material library "
+         "(source library: .sbsar files they downloaded; look here first), the ones in the project (art/materials, cooked "
          "graphs) and the ones Substance 3D Painter installs with itself (stone, metal, wood, fabric, ground, plastic, "
          "damage, procedural patterns, generators). Search by words or a group. Each entry's `material` is what "
          "designer.info and designer.render take.",
@@ -1642,6 +1681,10 @@ void DesignerLane::configure(DesignerConfig config) {
         }
     }
     stop();
+    // The sandbox profile names the library: a path it cannot quote is left out rather than made to fail every run.
+    if (!config.materialLibrary.empty() && !quotable(resolvedPath(config.materialLibrary).string())) {
+        config.materialLibrary.clear();
+    }
     // Counted once here: status() is asked for on every tool offer.
     int bundled = 0;
     if (!config.painterAssets.empty()) {
@@ -1660,9 +1703,11 @@ void DesignerLane::configure(DesignerConfig config) {
             }
         }
     }
+    const int library = static_cast<int>(listMaterialLibrary(config.materialLibrary, {".sbsar"}).size());
     const std::lock_guard lock(mutex_);
     config_ = std::move(config);
     bundled_ = bundled;
+    library_ = library;
     info_.clear();
     docs_ = config_.app.empty() ? nullptr : std::make_shared<DesignerDocs>(designerResources(resolvedPath(config_.app)));
 }
@@ -1704,11 +1749,13 @@ DesignerStatus DesignerLane::status() const {
         s.version = designerVersion(c.app);
     }
     int bundled = 0;
+    int library = 0;
     {
         const std::lock_guard lock(mutex_);
         bundled = bundled_;
+        library = library_;
     }
-    s.capabilities = json{{"cpuOnly", true}, {"maxSize", kMaxSize}, {"bundledMaterials", bundled}};
+    s.capabilities = json{{"cpuOnly", true}, {"maxSize", kMaxSize}, {"bundledMaterials", bundled}, {"libraryMaterials", library}};
     return s;
 }
 
@@ -1782,6 +1829,13 @@ Result<std::string> DesignerLane::profileFor(const fs::path& project) {
     box.readRoots.push_back(app);
     if (!c.painterAssets.empty()) {
         box.readRoots.push_back(resolvedPath(c.painterAssets));
+    }
+    {
+        // The person's material library: read, never written (the profile has no write rule for it).
+        std::error_code ec;
+        if (!c.materialLibrary.empty() && fs::is_directory(c.materialLibrary, ec)) {
+            box.readRoots.push_back(resolvedPath(c.materialLibrary));
+        }
     }
     for (const char* tool : {"sbsrender", "sbscooker", "substance3d_baker"}) {
         box.executables.push_back(resolvedPath(designerTool(app, tool)));
@@ -1958,6 +2012,48 @@ Result<fs::path> DesignerLane::resolveMaterial(const std::string& ref, const fs:
         }
         return full;
     }
+    // The person's library: "library:Forest/moss_dark", "Forest/moss_dark" or "moss_dark" (anything that is not a .sbsar
+    // path). Read where it is; a name is only ever matched against the library's own listing, so no path leaves it.
+    {
+        fs::path library;
+        {
+            const std::lock_guard lock(mutex_);
+            library = config_.materialLibrary;
+        }
+        const bool explicitLibrary = ref.rfind("library:", 0) == 0;
+        const std::string wanted = explicitLibrary ? ref.substr(8) : ref;
+        if (explicitLibrary || (lower(fs::path(ref).extension().string()) != ".sbsar" && !library.empty())) {
+            if (library.empty()) {
+                return fail("there is no material library: the person has not chosen one in Settings, so '{}' is not available",
+                            ref);
+            }
+            const fs::path root = resolvedPath(library);
+            std::vector<LibraryMaterial> hits;
+            for (const LibraryMaterial& m : listMaterialLibrary(library, {".sbsar"})) {
+                if (m.reference() == wanted || m.folders + "/" + m.name == wanted) {
+                    hits.insert(hits.begin(), m);
+                    break;
+                }
+                if (m.name == wanted) {
+                    hits.push_back(m);
+                }
+            }
+            if (hits.size() > 1 && hits.front().reference() != wanted && hits.front().folders + "/" + hits.front().name != wanted) {
+                return fail("several library materials are named '{}': give the group too, like '{}'", wanted,
+                            hits.front().reference());
+            }
+            if (!hits.empty()) {
+                const fs::path full = resolvedPath(hits.front().file);
+                if (inside(full, root)) {
+                    return full;
+                }
+            }
+            if (explicitLibrary) {
+                return fail("there is no library material '{}': pick one from designer.list_materials", wanted);
+            }
+            // A bare name that is not in the library falls through to the project's paths.
+        }
+    }
     const fs::path given{ref};
     const fs::path root = resolvedPath(project);
     const fs::path full = resolvedPath(given.is_absolute() ? given : root / given);
@@ -2091,13 +2187,25 @@ api::CallResult DesignerLane::listMaterials(const json& arguments, const fs::pat
             visit(f);
         }
     };
+    fs::path library;
+    {
+        const std::lock_guard lock(mutex_);
+        library = config_.materialLibrary;
+    }
+    if (!library.empty() && (category.empty() || category == "library")) {
+        for (const LibraryMaterial& m : listMaterialLibrary(library, {".sbsar"})) {
+            const std::string ref = "library:" + m.reference();
+            add(json{{"material", ref}, {"name", m.name}, {"category", "library"}, {"group", m.group}, {"source", "library"}},
+                m.folders + " " + m.name);
+        }
+    }
     if (category.empty() || category == "project") {
         const fs::path art = project / "art";
         std::error_code ec;
         if (fs::is_directory(art, ec)) {
             walk(art, [&](const fs::path& f) {
                 const std::string rel = f.lexically_relative(project).generic_string();
-                add(json{{"material", rel}, {"name", f.stem().string()}, {"category", "project"}}, rel);
+                add(json{{"material", rel}, {"name", f.stem().string()}, {"category", "project"}, {"source", "project"}}, rel);
             });
         }
     }
@@ -2120,15 +2228,25 @@ api::CallResult DesignerLane::listMaterials(const json& arguments, const fs::pat
             fs::path ref = rel;
             ref.replace_extension();
             add(json{{"material", "painter:" + ref.generic_string()}, {"name", f.stem().string()}, {"category", cat},
-                     {"group", group}},
+                     {"group", group}, {"source", "painter"}},
                 rel.generic_string());
         });
     }
     api::CallResult r;
     r.result = json{{"materials", found}, {"matched", matched}};
     r.summary = fmt::format("{} material{}", matched, matched == 1 ? "" : "s");
+    std::string note;
     if (assets.empty()) {
-        r.result["note"] = "Substance 3D Painter is not installed, so only the project's own materials are listed";
+        note = "Substance 3D Painter is not installed, so only the project's own materials are listed";
+    }
+    {
+        std::error_code ec;
+        if (!library.empty() && !fs::is_directory(library, ec)) {
+            note += std::string(note.empty() ? "" : "; ") + "the material library folder was not found, so none of it is listed";
+        }
+    }
+    if (!note.empty()) {
+        r.result["note"] = note;
     }
     return r;
 }

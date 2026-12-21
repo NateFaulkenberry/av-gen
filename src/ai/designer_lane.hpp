@@ -65,6 +65,20 @@ inline constexpr const char* kPainterDefaultAssets =
 [[nodiscard]] std::filesystem::path locateDesigner(std::string_view configured);
 // Painter's bundled assets folder when Painter is installed (configured, else the default). Empty when absent.
 [[nodiscard]] std::filesystem::path locatePainterAssets(std::string_view configured);
+
+// The person's material library: a folder they fill with Substance 3D Assets downloads. Read in place and never written.
+struct LibraryMaterial {
+    std::string name;  // "moss_dark" (the file's stem)
+    std::string group; // the folder it is in ("Forest"); empty at the library's top
+    std::filesystem::path file;
+    std::string folders; // the folders between the library and the file ("Stone/Mossy"); empty at the top
+    // The name a tool takes: "Forest/moss_dark", or "moss_dark" at the top.
+    [[nodiscard]] std::string reference() const { return group.empty() ? name : group + "/" + name; }
+};
+// Every file under `root` with one of `extensions` (".sbsar"), recursively, skipping hidden folders and files. Sorted by
+// group then name. An absent or unreadable folder gives none.
+[[nodiscard]] std::vector<LibraryMaterial> listMaterialLibrary(const std::filesystem::path& root,
+                                                               const std::vector<std::string>& extensions);
 // `<app>/Contents/MacOS/<tool>`.
 [[nodiscard]] std::filesystem::path designerTool(const std::filesystem::path& app, std::string_view tool);
 // CFBundleShortVersionString from the bundle's Info.plist ("16.1.2"), or empty.
@@ -201,6 +215,7 @@ struct DesignerToolSpec {
 struct DesignerConfig {
     std::filesystem::path app;           // the Designer `.app` bundle; empty: not found
     std::filesystem::path painterAssets; // Painter's starter_assets; empty: Painter not installed
+    std::filesystem::path materialLibrary; // the person's own folder of .sbsar files, read in place; empty: none
     std::filesystem::path home;          // the person's home: the sandbox denies reading it
     std::filesystem::path tempParent;    // where the lane's scratch folder is made
     std::chrono::milliseconds callTimeout{std::chrono::minutes{5}};
@@ -283,6 +298,7 @@ private:
     std::filesystem::path scratch_;
     int runs_ = 0;
     int bundled_ = 0; // Painter's .sbsar count, at configure
+    int library_ = 0; // the person's library's .sbsar count, at configure
     std::shared_ptr<DesignerDocs> docs_; // Designer's bundled docs, at configure
     struct CachedInfo {
         std::uintmax_t bytes = 0;

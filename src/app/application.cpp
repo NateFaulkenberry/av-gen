@@ -1696,6 +1696,8 @@ void Application::applyClaudeSettings() {
         // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
+        // The person's own folder of Substance materials (Settings > Claude > Agents > Material library): read in place.
+        art.materialLibrary = c.agents.materialLibrary;
         // ADR-3131: Substance 3D Sampler, a normal launch with its network denied, Studio's fixed job only.
         art.sampler.app = ai::locateSampler({});
         ai_->setArtLane(std::move(art));
@@ -4596,6 +4598,13 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 }
             }
             return out;
+        };
+        panel_->settings.materialLibraryCount = [](const std::string& folder) {
+            std::error_code ec;
+            if (folder.empty() || !std::filesystem::is_directory(folder, ec)) {
+                return -1;
+            }
+            return static_cast<int>(ai::listMaterialLibrary(folder, {".sbsar", ".spsm"}).size());
         };
         // ADR-3085: Settings > Claude > Readable folders: the OS folder picker, and the check each launch makes.
         panel_->settings.pickFolder = [this](std::function<void(std::string)> done) {

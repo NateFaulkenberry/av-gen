@@ -258,6 +258,7 @@ json ClaudeSettings::toJson() const {
                                 {"houdini", agents.houdini},
                                 {"designer", agents.designer},
                                 {"painter", agents.painter},
+                                {"materialLibrary", agents.materialLibrary},
                                 {"painterVramMb", agents.painterVramMb}}},
                 {"readableFolders", readableFolders}};
 }
@@ -300,7 +301,8 @@ Result<ClaudeSettings> ClaudeSettings::fromJson(const json& doc) {
         for (auto [key, field] : {std::pair{"blender", &out.agents.blender}, std::pair{"blenderMcp", &out.agents.blenderMcp},
                                   std::pair{"houdini", &out.agents.houdini},
                                   std::pair{"designer", &out.agents.designer},
-                                  std::pair{"painter", &out.agents.painter}}) {
+                                  std::pair{"painter", &out.agents.painter},
+                                  std::pair{"materialLibrary", &out.agents.materialLibrary}}) {
             if (const auto v = it->find(key); v != it->end() && v->is_string()) {
                 const std::string path = v->get<std::string>();
                 if (path.empty() || path.front() == '/') {

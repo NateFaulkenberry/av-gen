@@ -1547,8 +1547,14 @@ void ArtLane::configure(ArtLaneConfig config) {
     if (designer.tempParent.empty()) {
         designer.tempParent = config.tempParent;
     }
+    if (designer.materialLibrary.empty()) {
+        designer.materialLibrary = config.materialLibrary;
+    }
     designer_.configure(std::move(designer));
     PainterConfig painter = config.painter;
+    if (painter.materialLibrary.empty()) {
+        painter.materialLibrary = config.materialLibrary;
+    }
     if (painter.tempParent.empty()) {
         painter.tempParent = config.tempParent;
     }
