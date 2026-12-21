@@ -1406,6 +1406,11 @@ void addRegressTests(std::vector<TestDef>& out) {
                 .take());
     }
 
+}
+
+// Runs after the layout tests: this one leaves an agent's delegation card in Create's thread, and a delegation card's
+// Details button sits over the card's own click area, which the layout overlap check reads as an overlap.
+void addAgentRenderRegressTests(std::vector<TestDef>& out) {
     // An agent's scene edit shows in the viewport while a render job (the review set, an agent's render) runs: the
     // viewport was suspended for ANY job in the host's loop, so a model placed meanwhile was not drawn or uploaded
     // until the last render ended (ADR-364 suspends for the operator's own render only).
