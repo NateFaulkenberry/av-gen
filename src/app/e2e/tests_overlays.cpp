@@ -103,16 +103,22 @@ void addOverlayTests(std::vector<TestDef>& out) {
     popoverTest(out, "account-menu", "the Claude account menu", partOfId(kProjectBar, "##account-menu-button"),
                 "##account-menu", false, {});
 
+    // The bell by its id: its picture is a plain bell, or a bell with a dot and a count when something is unread.
+    const auto bellButton = [] {
+        Query q = in(kStatusBar, "###studio-bell");
+        q.fullLabel = true;
+        return q;
+    };
     out.push_back(T("overlays.notifications", "overlays", "The bell opens Notifications and closes it again")
                       .screen("status bar")
                       .component("bell, Notifications window")
                       .expect("a click on the bell shows Notifications; a second click hides it")
                       .tag("smoke")
-                      .click("the bell", partOfId(kStatusBar, ui::kit::icon::kBell))
+                      .click("the bell", bellButton())
                       .waitFor("Notifications shown", [](Driver& d) { return d.windowOpen(kNotifications); },
                                "Notifications", 3.0)
                       .capture("overlays-notifications")
-                      .click("the bell again", partOfId(kStatusBar, ui::kit::icon::kBell))
+                      .click("the bell again", bellButton())
                       .waitFor("hidden", [](Driver& d) { return !d.windowOpen(kNotifications); },
                                "Notifications to hide", 3.0)
                       .take());
