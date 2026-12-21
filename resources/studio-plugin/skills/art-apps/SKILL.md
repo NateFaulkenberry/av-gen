@@ -17,7 +17,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 |---|---|---|
 | A hand-shaped object, hero prop, character; anything rigged or animated by keys; UV unwrapping; making the final GLB | Blender | Houdini (on a licence that exports glTF) |
 | Rule-based geometry: scatter and arrangements, many variations, fracture, terrain and rock forms, growth, arrays | Houdini | Blender (geometry nodes or a bpy loop) |
-| Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only); a cloud, smoke or fog volume reaches the scene as chain 9 | Blender; or say it cannot be brought into the scene yet |
+| Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only); a cloud, smoke or fog volume (still or playing on the clock) reaches the scene as chain 9, and a wall shattering or debris falling (rigid pieces) as chain 11 | Blender; or say it cannot be brought into the scene yet |
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
 | A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
@@ -147,6 +147,11 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
     scatter points, made on the same heightfield, stand on it. Rivers, lakes and clearings the scene already has are
     still applied on top of the image. Say if you could not use Houdini and what you did instead; do not draw ground in
     Python.
+11. **Rigid pieces that move** (a wall shattering, debris falling, blocks tumbling). Houdini simulates them (RBD Bullet
+   Solver, CPU) and writes them with `avgen_export_pieces` (the pieces OBJ and `art/out/<asset>.motion.json`); Blender's
+   `avgen_import_pieces` makes the skinned GLB, a joint per piece and one clip; then `asset.import`. Report the clip's
+   name and length and when it should happen: the engine agent cues it once. At most 255 pieces. Bending shapes (cloth,
+   flags, growth) cannot be brought into the scene yet.
 
 ## Trees that move in the wind
 

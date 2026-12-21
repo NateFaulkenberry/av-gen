@@ -49,6 +49,8 @@
 //                          avgen_export_volume does
 //   volumeframes <asset> <count>  write art/out/<asset>.density.f32 (count 8^3 frames: a ball whose centre moves along +x
 //                          one cell a frame) and <asset>.volume.json, as avgen_export_volume does with a frame range
+//   pieces <asset> <count> <frames>  write work/<asset>/<asset>_pieces.obj (count unit boxes along x, a group each) and
+//                          out/<asset>.motion.json (every piece falls a metre over the frames), as avgen_export_pieces does
 //   points <path> <count>  write a placements file ({"points": [[px..sz] x count]}); a relative path is the art folder's
 //   pid                    report this process's pid                       die <code>     exit at once, mid-call
 
@@ -455,6 +457,47 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                             {"field", {{"name", asset + "Density"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", asset}}}}},
                             {"environment", {{"volumeDensityField", asset + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}}};
             ok = ok && writeFile(out + "/" + asset + ".volume.json", desc.dump(1), err);
+            steps.push_back(step(op, arg, ok, err));
+        } else if (op == "pieces") {
+            // ADR-3149: rigid pieces as avgen_export_pieces writes them.
+            const std::string asset = arg;
+            int count = 0;
+            int frames = 0;
+            words >> count >> frames;
+            const std::string art = gArtFolder.empty() ? std::string(".") : gArtFolder;
+            std::string obj = "# avgen fake hython\n";
+            json pieces = json::array();
+            for (int p = 0; p < count; ++p) {
+                const float x = 2.0f * static_cast<float>(p);
+                obj += "g piece_" + std::to_string(p) + "\n";
+                for (int c = 0; c < 8; ++c) {
+                    obj += "v " + std::to_string(x - 0.5f + static_cast<float>(c & 1)) + " " +
+                           std::to_string(static_cast<float>((c >> 1) & 1)) + " " +
+                           std::to_string(-0.5f + static_cast<float>((c >> 2) & 1)) + "\n";
+                }
+                const int b = 8 * p + 1;
+                obj += "f " + std::to_string(b) + " " + std::to_string(b + 1) + " " + std::to_string(b + 3) + " " +
+                       std::to_string(b + 2) + "\n";
+                pieces.push_back({{"name", "piece" + std::to_string(p)}, {"bone", "piece_" + std::to_string(p)},
+                                  {"pivot", {x, 0.5, 0.0}}, {"points", 8}});
+            }
+            json tracks = json::array();
+            for (int f = 0; f < frames; ++f) {
+                json row = json::array();
+                const double drop = frames > 1 ? -static_cast<double>(f) / (frames - 1) : 0.0;
+                for (int p = 0; p < count; ++p) {
+                    row.push_back({0.0, drop, 0.0, 0.0, 0.0, 0.0, 1.0});
+                }
+                tracks.push_back(row);
+            }
+            int err = 0;
+            ::mkdir((art + "/work").c_str(), 0755); // the real helper makes its work folder
+            ::mkdir((art + "/work/" + asset).c_str(), 0755);
+            bool ok = count > 0 && frames > 1 && writeFile(art + "/work/" + asset + "/" + asset + "_pieces.obj", obj, err);
+            const json motion{{"asset", asset}, {"fps", 24.0}, {"frames", frames}, {"firstFrame", 1}, {"units", "metres"},
+                              {"upAxis", "Y"}, {"obj", "art/work/" + asset + "/" + asset + "_pieces.obj"},
+                              {"pieces", pieces}, {"tracks", tracks}};
+            ok = ok && writeFile(art + "/out/" + asset + ".motion.json", motion.dump(), err);
             steps.push_back(step(op, arg, ok, err));
         } else if (op == "needvar") {
             const bool there = gVars.contains(arg);

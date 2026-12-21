@@ -1,6 +1,6 @@
 ---
 name: rigged-models
-description: How the art agent changes a supplied rigged or animated model in Blender without losing its skeleton, skin weights or clips - a copy with a horn, antlers or a new material, FBX to GLB, new clips keyed on its armature (idle, look around, sit, wave, walk), and animation fetched from the web retargeted onto it - with the helpers Studio's Blender prelude defines. Read before touching any model that has an armature.
+description: How the art agent makes moving rigid pieces from Houdini (a fracture, falling debris) into a skinned model, and changes a supplied rigged or animated model in Blender without losing its skeleton, skin weights or clips - a copy with a horn, antlers or a new material, FBX to GLB, new clips keyed on its armature (idle, look around, sit, wave, walk), and animation fetched from the web retargeted onto it - with the helpers Studio's Blender prelude defines. Read before touching any model that has an armature.
 ---
 
 # Rigged models in Blender
@@ -126,6 +126,24 @@ Downloaded files are only ever opened by Blender in the sandbox and by AV Gen's 
 5. Delete the source armature (`bpy.data.objects.remove(...)`), `avgen_preview_clip("SitDown")`, then
    `avgen_export_rigged(<asset>, <variant>, armature=info["armature"])`.
 6. Say the source and its licence in your final paragraph (the `.source.json` beside the file has them).
+
+## Moving rigid pieces from Houdini (a fracture, debris, tumbling blocks)
+
+Houdini's `avgen_export_pieces` writes the pieces at rest (`art/work/<asset>/<asset>_pieces.obj`, a group per piece) and
+their movement (`art/out/<asset>.motion.json`). One call makes the model the engine plays:
+
+```python
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+result = avgen_import_pieces("art/work/wall/wall_pieces.obj", "art/out/wall.motion.json", "wall", clip="Fall")
+```
+
+It imports the pieces as one mesh, makes a joint per piece at its pivot, skins each piece wholly to its joint, keys the
+movement as one clip at the file's frame rate, and exports `art/out/<asset>.glb` with `avgen_export_rigged` (one skin,
+the clip checked). Returns `{path, clips, joints, pieces, frames, seconds}`. Add materials to the mesh before it exports
+if the pieces need a look (assign them in the same script, before the call returns, or call `avgen_export_rigged` again
+after). At most 255 pieces in one model. Then `asset.import` the GLB and report the clip's name and length: the engine
+agent cues it once at the moment it should happen.
 
 ## What breaks a rig (and the helpers already avoid)
 

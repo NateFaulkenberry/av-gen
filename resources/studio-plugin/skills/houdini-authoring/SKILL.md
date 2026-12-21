@@ -68,6 +68,11 @@ script again.
 - `avgen_scatter_attributes(node, variants=1, scale=(1.0, 1.0), yaw=True, seed=1)`: gives a SOP's points the attributes
   `avgen_export_points` reads, at random and repeatable: an integer `variant` (0 to variants - 1, one model each), a
   `pscale` between the two scale values, and with `yaw` a random turn about up in `orient`. Returns the new node;
+- `avgen_export_pieces(node, asset, frames=(first, last), fps=None, name="name")`: moving rigid pieces (an RBD
+  fracture, debris, tumbling blocks) for Blender to make a skinned model the engine plays: the pieces at the first frame
+  as `art/work/<asset>/<asset>_pieces.obj` (a group per piece) and `art/out/<asset>.motion.json` (each piece's move and
+  turn per frame). The node gives unpacked polygons with a primitive `name` per piece; each piece must keep its points
+  over the range. At most 255 pieces. Returns the files;
 - `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 512 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -116,9 +121,9 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   (`buildfog` on, `builddistance` off, `fogname` `density` on one and `temperature` on the other), both into a `merge`,
   the `pyrosolver` SOP on it (it runs on the CPU and sources `density` and `temperature` by name; set `divsize`
   coarse, 0.05 to 0.1 m for a metre-sized puff, and keep the range short: 24 to 96 frames), a `convertvdb`
-  (conversion `vdb`: the solver writes plain volumes) after it, then `avgen_export_volume(convert_node, "puff", frames=(1, 48), fps=24,
-  max_resolution=64)`. Keep the voxel size fixed over the range. Size: one frame of 64^3 is 1 MB, so 96 frames is about
-  100 MB; prefer a smaller `max_resolution` to a longer range. Report the `.volume.json`; the engine agent places it,
+  (conversion `vdb`: the solver writes plain volumes) after it, then
+  `avgen_export_volume(convert_node, "puff", frames=(1, 48), fps=24, max_resolution=64)`. Keep the voxel size fixed
+  over the range. Size: one frame of 64^3 is 1 MB, so 96 frames is about 100 MB; prefer a smaller `max_resolution` to a longer range. Report the `.volume.json`; the engine agent places it,
   and it plays on the scene's clock.
 - **Scatter that respects places (a clearing, a village, a path):** zones are plain numbers, in the same metres and
   axes as the engine's scene (x east, z south; a point's z is Houdini's z):
@@ -146,6 +151,13 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   parameter names first), set the display flag on the last node, then `avgen_export_heightfield(last, "island")`.
   Scatter on the same heightfield by turning it into polygons with a `convertheightfield` node, so the points stand on
   the ground the engine will draw.
+- **A fracture or anything made of rigid pieces that moves:** `scatter` points in the shape (`npts`, 8 to 60), a
+  `voronoifracture` of the shape by them (it names each piece), the `rbdbulletsolver` on it (CPU; `useground` 1 for a
+  ground plane), an `unpack` after the solver only if its pieces come out packed (transfer `name`), then
+  `avgen_export_pieces(node, "wall", frames=(1, 72), fps=24)`. Keep it under 255 pieces (fewer fracture points, or split into two models). Then in
+  Blender `avgen_import_pieces` (the rigged-models skill) makes the GLB; import it and report the clip. Bending shapes
+  (cloth, a flag, growth) cannot reach the engine yet: say so. (RBD Material Fracture does not cook here: its OpenCL
+  nodes have no device in the art sandbox.)
 - **A small fixed set (tens of copies) baked into one model:** `copytopoints` with **pack off**, so the copies are
   real geometry in one GLB.
 - **Real units:** metres, Y up. Scale in Houdini, not later.

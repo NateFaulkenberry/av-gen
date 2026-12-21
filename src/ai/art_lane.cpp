@@ -1,4 +1,5 @@
 #include "ai/art_lane.hpp"
+#include "ai/art_pieces.hpp"
 #include "ai/art_tree_wind.hpp"
 
 #include "ai/art_sandbox.hpp"
@@ -1482,7 +1483,7 @@ _avgen_cpu_small()
 )PY",
                                             artFolder.string());
     return prelude + kRigCore + kRigClips + kRigRetarget + kPreviewHelper + treeWindBlenderHelpers() +
-           "# ---- the art agent's script ----\n";
+           piecesBlenderHelpers() + "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------
