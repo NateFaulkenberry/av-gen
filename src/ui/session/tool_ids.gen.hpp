@@ -129,6 +129,7 @@ inline constexpr ToolId asset_inspect{.name = "asset.inspect", .domain = "asset"
 inline constexpr ToolId asset_preview{.name = "asset.preview", .domain = "asset", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a CPU job decodes files on a worker thread, which competes with the live frame for the machine"};
 inline constexpr ToolId reference_fetch_image{.name = "reference.fetch_image", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
 inline constexpr ToolId reference_fetch_file{.name = "reference.fetch_file", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "fetching from the web competes with the live frame for the machine"};
+inline constexpr ToolId reference_board{.name = "reference.board", .domain = "reference", .execClass = ExecClass::Job, .mutatesSession = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "making the picture competes with the live frame for the machine"};
 inline constexpr ToolId view_get_state{.name = "view.get_state", .domain = "view", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId view_set_mode{.name = "view.set_mode", .domain = "view", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId nav_get_state{.name = "nav.get_state", .domain = "nav", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -167,7 +168,7 @@ inline constexpr ToolId project_validate_start{.name = "project.validate_start",
 inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 153> kAll{
+inline constexpr std::array<ToolId, 154> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -285,6 +286,7 @@ inline constexpr std::array<ToolId, 153> kAll{
     asset_preview,
     reference_fetch_image,
     reference_fetch_file,
+    reference_board,
     view_get_state,
     view_set_mode,
     nav_get_state,
