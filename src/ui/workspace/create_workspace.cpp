@@ -1574,9 +1574,10 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
     split.Split(dl, 2);
     split.SetCurrentChannel(dl, 1);
 
-    // The head: a chevron, the chip, what was asked, and where it stands. A click opens or folds it.
+    // The head: a chevron, the chip, what was asked, and where it stands. A click opens or folds it. The click area
+    // ends above the Details button on the next line, so the two never share pixels.
     ImGui::SetCursorScreenPos(ImVec2(x0, at.y));
-    if (ImGui::InvisibleButton("##toggle", ImVec2(cardW, lineH + 8.0f))) {
+    if (ImGui::InvisibleButton("##toggle", ImVec2(cardW, lineH + 2.0f))) {
         if (open) {
             expanded_.erase(row.key);
             expandAll_ = false;

@@ -1406,11 +1406,6 @@ void addRegressTests(std::vector<TestDef>& out) {
                 .take());
     }
 
-}
-
-// Runs after the layout tests: this one leaves an agent's delegation card in Create's thread, and a delegation card's
-// Details button sits over the card's own click area, which the layout overlap check reads as an overlap.
-void addAgentRenderRegressTests(std::vector<TestDef>& out) {
     // An agent's scene edit shows in the viewport while a render job (the review set, an agent's render) runs: the
     // viewport was suspended for ANY job in the host's loop, so a model placed meanwhile was not drawn or uploaded
     // until the last render ended (ADR-364 suspends for the operator's own render only).
@@ -1418,6 +1413,7 @@ void addAgentRenderRegressTests(std::vector<TestDef>& out) {
         auto atNode = std::make_shared<std::uint64_t>(0);
         auto startedAt = std::make_shared<std::chrono::steady_clock::time_point>();
         auto jobAtNode = std::make_shared<bool>(false);
+        auto openBefore = std::make_shared<std::size_t>(0);
         T t("regress.agent-model-shows-during-render", "regress",
             "A model an agent places while renders run is drawn by the viewport at a reduced rate");
         t.screen("Create, Inspect")
@@ -1472,6 +1468,62 @@ void addAgentRenderRegressTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
+            // The delegation card now in Create's thread: its Details button and its head are two targets; a click on
+            // each does its own thing.
+            .step("back to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("note whether the card is open", [openBefore](Driver& d) {
+                if (d.create() == nullptr) {
+                    return StepResult::fail("no Create workspace");
+                }
+                *openBefore = d.create()->openDelegationCount();
+                return StepResult::done();
+            })
+            .step("click the card's head", [](Driver& d) {
+                const auto all = d.items().findAll(Query{"", "Details", true, false, 0, true});
+                if (all.empty()) {
+                    return StepResult::fail("no Details button on the delegation card");
+                }
+                const Item* card = *std::max_element(all.begin(), all.end(), [](const Item* a, const Item* b) {
+                    return a->rect.y0 < b->rect.y0;
+                });
+                // Left of the button, on the head row: the card's own click area.
+                return d.clickAt(card->rect.x0 - 120.0f, card->rect.y0 - 10.0f);
+            })
+            .frames("a few frames", 4)
+            .check("the click folded or unfolded the card, not Details", [openBefore](Driver& d) -> std::optional<std::string> {
+                if (d.create()->openDelegationCount() == *openBefore) {
+                    return std::string("a click on the delegation card's head did not fold or unfold it");
+                }
+                if (d.create()->detailsOpen()) {
+                    return std::string("a click on the card's head opened Details");
+                }
+                return std::nullopt;
+            })
+            .step("click Details", [](Driver& d) {
+                const auto all = d.items().findAll(Query{"", "Details", true, false, 0, true});
+                if (all.empty()) {
+                    return StepResult::fail("no Details button on the delegation card");
+                }
+                const Item* card = *std::max_element(all.begin(), all.end(), [](const Item* a, const Item* b) {
+                    return a->rect.y0 < b->rect.y0;
+                });
+                return d.clickAt(card->centre().x, card->centre().y);
+            })
+            .frames("a few frames", 4)
+            .check("Details opened and the card stayed as it was", [openBefore](Driver& d) -> std::optional<std::string> {
+                if (!d.create()->detailsOpen()) {
+                    return std::string("a click on the card's Details button did not open Details");
+                }
+                const std::size_t afterHead = d.create()->openDelegationCount();
+                if (afterHead == *openBefore) {
+                    return std::string("a click on Details undid the head click");
+                }
+                return std::nullopt;
+            })
+            .step("close Details", [](Driver& d) {
+                d.create()->closeDetails();
+                return StepResult::done();
+            })
             .check("no error logged", noErrorsLogged);
         out.push_back(t.take());
     }

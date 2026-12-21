@@ -168,6 +168,8 @@ public:
     }
     void closeDetails() { detailsOpen_ = false; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
+    // How many delegation cards in the thread are unfolded now (the Studio E2E reads it).
+    [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }
     [[nodiscard]] const std::string& statusLine() const { return status_; }
     // The thread's scroll and the composer box's height, as last drawn (the Studio E2E reads them).
     [[nodiscard]] float threadScrollY() const { return threadScrollY_; }
