@@ -66,7 +66,7 @@ cannot change; the skills now say so.
 - **Path tracer.** `heightTexture` and `heightDepth` are `Degraded` in the coverage table, and a frame with a
   height-mapped material reports "height-mapped material": traced as the flat surface with its normal map.
 - **Bindings.** Material group binding 12 is the height map (white when absent); `ObjectUniforms` gains `height`
-  (592 bytes, inside the 768-byte slot), mirrored in `common.wgsl`.
+  (656 bytes with the tree-sway rows, inside the 768-byte slot; the Draft city batch slot pads 7 rows), mirrored in `common.wgsl`.
 - **Skills.** art-handoff (the file, the depth by surface, opaque only, outlines are the mesh's), art-apps (the slot in
   chains 4, 5 and 8), designer-, sampler- and painter-authoring, and the art role's text.
 
