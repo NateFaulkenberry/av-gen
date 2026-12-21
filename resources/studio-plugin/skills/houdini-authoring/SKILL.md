@@ -112,10 +112,11 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `builddistance` off from a shape, or a Pyro or noise field turned into a VDB with `convertvdb`), shape it with
   `volumevop`/`vdbsmooth`, keep the voxel size modest (a 128-voxel span is the most the engine holds), then
   `avgen_export_volume(vdb_node, "cloud")`. Report the `.volume.json`; the engine agent places it.
-- **Moving smoke or a pyro puff (an animated volume):** a source (points with `density`, `temperature` and an upward
-  `v` from an `attribwrangle`, made volumes by `volumerasterizeattributes`), the `pyrosolver` SOP on it (it runs on the
-  CPU; set `divsize` coarse, 0.05 to 0.1 m for a metre-sized puff, and keep the range short: 24 to 96 frames), a
-  `convertvdb` (conversion `vdb`) after it, then `avgen_export_volume(convert_node, "puff", frames=(1, 48), fps=24,
+- **Moving smoke or a pyro puff (an animated volume):** the source shape made fog twice with `vdbfrompolygons`
+  (`buildfog` on, `builddistance` off, `fogname` `density` on one and `temperature` on the other), both into a `merge`,
+  the `pyrosolver` SOP on it (it runs on the CPU and sources `density` and `temperature` by name; set `divsize`
+  coarse, 0.05 to 0.1 m for a metre-sized puff, and keep the range short: 24 to 96 frames), a `convertvdb`
+  (conversion `vdb`: the solver writes plain volumes) after it, then `avgen_export_volume(convert_node, "puff", frames=(1, 48), fps=24,
   max_resolution=64)`. Keep the voxel size fixed over the range. Size: one frame of 64^3 is 1 MB, so 96 frames is about
   100 MB; prefer a smaller `max_resolution` to a longer range. Report the `.volume.json`; the engine agent places it,
   and it plays on the scene's clock.

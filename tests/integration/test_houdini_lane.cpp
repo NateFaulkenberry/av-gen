@@ -1128,32 +1128,57 @@ TEST_CASE("Real Houdini pyro: avgen_export_volume with a frame range writes a sm
     // A small smoke source near the floor, simulated by the Pyro Solver SOP on the CPU for 24 frames, its density
     // made a VDB, and the whole range exported as one sequence.
     const api::CallResult r = runAs(lane, project, "real", R"PY(
+info = {"set": {}, "missing": []}
+def setp(node, names, value):
+    for n in names:
+        p = node.parm(n)
+        if p is None:
+            continue
+        try:
+            p.set(value)
+        except Exception:
+            items = list(p.menuItems()) if hasattr(p, "menuItems") else []
+            if value not in items:
+                continue
+            p.set(items.index(value))
+        info["set"][node.type().name() + "." + n] = value
+        return n
+    info["missing"].append([node.type().name(), names, sorted(q.name() for q in node.parms())])
 geo = hou.node("/obj").createNode("geo", "puff")
 box = geo.createNode("box")
 box.parmTuple("size").set((0.6, 0.3, 0.6))
 box.parmTuple("t").set((0, 0.3, 0))
-pts = geo.createNode("pointsfromvolume")
-pts.setInput(0, box)
-pts.parm("pointseparation").set(0.05)
-w = geo.createNode("attribwrangle")
-w.setInput(0, pts)
-w.parm("snippet").set("f@density = 1; f@temperature = 1.5; f@pscale = 0.06; v@v = set(0, 1.5, 0);")
-rast = geo.createNode("volumerasterizeattributes")
-rast.setInput(0, w)
-rast.parm("attributes").set("density temperature v")
-rast.parm("voxelsize").set(0.05)
+sources = []
+for field in ("density", "temperature"):
+    fog = geo.createNode("vdbfrompolygons")
+    fog.setInput(0, box)
+    fog.parm("voxelsize").set(0.05)
+    fog.parm("builddistance").set(0)
+    fog.parm("buildfog").set(1)
+    setp(fog, ["fogname", "fog_name"], field)
+    sources.append(fog)
+merge = geo.createNode("merge")
+for i, n in enumerate(sources):
+    merge.setInput(i, n)
 solver = geo.createNode("pyrosolver")
-solver.setInput(0, rast)
-solver.parm("divsize").set(0.06)
-info = {"solver_parms": sorted(p.name() for p in solver.parms() if p.name().startswith(("numsources", "source_")))[:40]}
-conv = geo.createNode("convertvdb")
-conv.setInput(0, solver)
-conv.parm("conversion").set("vdb")
+solver.setInput(0, merge)
+setp(solver, ["divsize"], 0.06)
 hou.setFrame(24)
-conv.cook(force=True)
-info["errors"] = [n.path() + ": " + " ".join(n.errors()) for n in (rast, solver, conv) if n.errors()]
-info["names"] = sorted(set(p.attribValue("name") for p in conv.geometry().prims() if conv.geometry().findPrimAttrib("name")))
-files = avgen_export_volume(conv, "puff", frames=(1, 24), fps=24, max_resolution=48)
+out = solver
+g = solver.geometry()
+names = sorted(set(str(p.attribValue("name")) for p in g.prims())) if g.findPrimAttrib("name") else []
+info["solver_out"] = {"names": names, "types": sorted(set(p.type().name() for p in g.prims()))}
+if not any(p.type() == hou.primType.VDB for p in g.prims()):
+    out = geo.createNode("convertvdb")
+    out.setInput(0, solver)
+    setp(out, ["conversion"], "vdb")
+info["errors"] = [n.path() + ": " + " ".join(n.errors()) for n in sources + [solver, out] if n.errors()]
+if info["missing"]:
+    raise ValueError("parms not found: %r" % (info["missing"],))
+try:
+    files = avgen_export_volume(out, "puff", frames=(1, 24), fps=24, max_resolution=48)
+except Exception as e:
+    raise ValueError("%s; info %r" % (e, info))
 result = {"files": files, "info": info}
 )PY",
                                     json{{"asset", "puff"}});
