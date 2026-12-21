@@ -712,13 +712,21 @@ TEST_CASE("packMaterialProgram: a 48-op program packs to the bytes it did before
     const MaterialProgramGpu gpu = packMaterialProgramWithSlots(p, {});
     const auto* bytes = reinterpret_cast<const unsigned char*>(&gpu);
     constexpr std::size_t kOld = 112 + 64 * 4 + 112 * 48; // the 48-op MaterialProgramGpu (5744 bytes)
+    // ADR-3150 inserted three header rows (the relief) at byte 112: the old header is bytes [0, 112), and the old layer
+    // records and ops follow at 160 instead of 112. The same bytes, hashed in the same order, still give the golden hash.
+    constexpr std::size_t kOldHeader = 112;
+    constexpr std::size_t kInserted = 48;
     std::uint64_t h = 1469598103934665603ULL;             // FNV-1a
     for (std::size_t i = 0; i < kOld; ++i) {
-        h = (h ^ bytes[i]) * 1099511628211ULL;
+        h = (h ^ bytes[i < kOldHeader ? i : i + kInserted]) * 1099511628211ULL;
     }
     INFO("hash " << h);
     CHECK(h == 11963876806781119183ULL);
-    for (std::size_t i = kOld; i < sizeof(MaterialProgramGpu); ++i) {
+    // and a program with no relief packs the inserted rows inert: no ops named, no depths
+    CHECK(gpu.relief == glm::ivec4(-1, -1, 0, 0));
+    CHECK(gpu.reliefDepth == glm::vec4(0.0f));
+    CHECK(gpu.reliefSlope == glm::vec4(0.0f));
+    for (std::size_t i = kOld + kInserted; i < sizeof(MaterialProgramGpu); ++i) {
         INFO("byte " << i);
         REQUIRE(bytes[i] == 0);
     }
@@ -734,9 +742,10 @@ TEST_CASE("packMaterialProgram: layout, disabled ops skipped, field slots", "[ma
     CHECK(offsetof(MaterialProgramGpu, fieldSlots) == 64);
     CHECK(offsetof(MaterialProgramGpu, flags) == 80); // ADR-904: the emission facts
     CHECK(offsetof(MaterialProgramGpu, textureOps) == 96); // ADR-1642: the texture ops the pre-pass samples
-    CHECK(offsetof(MaterialProgramGpu, layers) == 112);
+    CHECK(offsetof(MaterialProgramGpu, relief) == 112); // ADR-3150: the relief, three rows
+    CHECK(offsetof(MaterialProgramGpu, layers) == 160);
     CHECK(sizeof(MaterialLayerGpu) == 64);
-    CHECK(offsetof(MaterialProgramGpu, ops) == 368); // 112-byte header + 4 layer records (ADR-036/050/904/1642)
+    CHECK(offsetof(MaterialProgramGpu, ops) == 416); // 160-byte header + 4 layer records (ADR-036/050/904/1642/3150)
 
     MaterialProgram p;
     MaterialOp in = inputOp(0, MaterialInput::Uv);
@@ -2241,7 +2250,7 @@ TEST_CASE("texture ops pack their layer, array and pre-pass slot (ADR-1642)", "[
 
 TEST_CASE("a material program can hold 96 ops, and the pack of a short program is unchanged", "[material][adr1863]") {
     CHECK(kMaxMaterialOps == 96);
-    CHECK(sizeof(MaterialProgramGpu) == 112 + 64 * 4 + 112 * 96); // 11,120 bytes
+    CHECK(sizeof(MaterialProgramGpu) == 160 + 64 * 4 + 112 * 96); // 11,168 bytes (the header grew 48 in ADR-3150)
     MaterialProgram p;
     p.name = "full";
     p.ops.assign(96, constantOp(0, glm::vec4(0.5f)));
