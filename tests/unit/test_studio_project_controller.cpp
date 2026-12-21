@@ -377,3 +377,91 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     REQUIRE(rig.until([&] { return !rig.store.session.projectOpen(); }));
     CHECK_FALSE(rig.controller->refreshAssets());
 }
+
+// ---- the save after a Create request: its own file, never a question, history kept ---------------------------------
+
+namespace {
+
+// A recorded edit, as an agent's request or a person's drag leaves one.
+void recordEdit(Rig& rig, float by) {
+    ui::EditCommand command("Thicken the fog");
+    const std::string path = "scene/volumeDensity";
+    REQUIRE(rig.engine.params().find(path) != nullptr);
+    const float v0 = rig.engine.params().find(path)->baseComponent(0);
+    rig.engine.params().find(path)->setBaseComponent(0, v0 + by);
+    command.params.push_back(ui::ParamChange{path, {v0}, {v0 + by}});
+    rig.edits.history().push(std::move(command));
+}
+
+void openNewProject(Rig& rig, const std::string& name) {
+    NewProjectRequest r;
+    r.name = name;
+    r.location = rig.projects;
+    REQUIRE(rig.controller->newProject(r));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+}
+
+} // namespace
+
+TEST_CASE("Autosave writes the project's own file once it has unsaved changes, and the undo history survives",
+          "[studio][controller][autosave]") {
+    Rig rig;
+    openNewProject(rig, "Autosaved");
+    // Nothing unsaved: nothing to write yet.
+    CHECK(rig.controller->autosave() == ProjectController::Autosave::Later);
+    CHECK_FALSE(rig.controller->busy());
+
+    recordEdit(rig, 0.5f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    REQUIRE(rig.controller->autosave() == ProjectController::Autosave::Started);
+    REQUIRE(rig.settle());
+    REQUIRE_FALSE(rig.controller->pendingAsk().has_value()); // never a question
+    REQUIRE_FALSE(rig.controller->failure().has_value());
+    REQUIRE(rig.until([&] { return !rig.store.session.dirty(); }));
+    CHECK_FALSE(rig.engine.revisions().dirty());
+
+    // The history is the person's: the save did not touch it, and undoing the edit makes the file out of date again.
+    REQUIRE(rig.edits.canExecute(app::EditAction::Undo));
+    rig.edits.history().undo(rig.engine);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+}
+
+TEST_CASE("Autosave never asks and never writes: an example, no project, a live show",
+          "[studio][controller][autosave]") {
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
+    app::ExampleInfo info;
+    info.name = "Audio Response Lab";
+    info.file = lab;
+    Rig rig({info});
+    // No project open: nothing to save to.
+    CHECK(rig.controller->autosave() == ProjectController::Autosave::Never);
+    CHECK_FALSE(rig.controller->busy());
+    CHECK_FALSE(rig.controller->pendingAsk().has_value());
+
+    // An example opened in place: Save asks where to keep a copy, so autosave does not start it.
+    REQUIRE(rig.controller->open(lab, true));
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return rig.store.session.projectOpen(); }));
+    recordEdit(rig, 0.5f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    CHECK(rig.controller->autosave() == ProjectController::Autosave::Never);
+    CHECK_FALSE(rig.controller->busy());
+    CHECK_FALSE(rig.controller->pendingAsk().has_value());
+    CHECK(rig.store.session.dirty()); // its marker stays
+}
+
+TEST_CASE("Autosave waits while a show is live, and saves once it ends", "[studio][controller][autosave]") {
+    Rig rig;
+    openNewProject(rig, "Live Show");
+    recordEdit(rig, 0.5f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    rig.store.show.active = true;
+    CHECK(rig.controller->autosave() == ProjectController::Autosave::Later);
+    CHECK_FALSE(rig.controller->busy());
+    CHECK(rig.store.session.dirty());
+    rig.store.show.active = false;
+    REQUIRE(rig.controller->autosave() == ProjectController::Autosave::Started);
+    REQUIRE(rig.settle());
+    REQUIRE(rig.until([&] { return !rig.store.session.dirty(); }));
+}
