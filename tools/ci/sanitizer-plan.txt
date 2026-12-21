@@ -93,3 +93,10 @@ skip | 512 s in Release (two 150 s films); killed after 299 min under ASan (3632
 skip | 122-326 s in Release locally, 2459 s on the hosted runner (49441118641); killed at the 330 min ceiling under ASan (49175439753) | Every shipped scene writes back every top-level key it was read with, stably
 skip | 326 s in Release locally; killed at the 330 min ceiling under ASan (49175439753) | D5: project.validate finds no error in any shipped example project
 skip | 175 s in Release locally; killed at the 330 min ceiling under ASan (49175439753) | Every example in the index exists and loads
+
+# Wall-clock budgets: each times a hot path against a real-time limit, which ASan's 5-10x slowdown breaks while the code
+# under it is fine (run 50851767755: 7836 us a frame against 1600). They still run in every Release suite, locally and on
+# the push CI, where the budget means something.
+skip | wall-clock budget; 7836 us a frame against 1600 under ASan (50851767755) | the field pass is a grid, not a scan
+skip | wall-clock budget, failed under ASan (50851767755) | a CC flood from several devices costs the frame little, stays bounded and keeps note order
+skip | wall-clock budget, failed under ASan (50851767755) | mapping lookup stays cheap with a thousand assignments

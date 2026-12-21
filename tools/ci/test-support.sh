@@ -23,7 +23,8 @@ case "$mode" in
         list="$(mktemp)"
         # The helpers: every executable the test targets build beside avgen_tests, except the two test binaries
         # themselves (CI ships those separately) and the CTest/Catch scaffolding.
-        for h in avgen_attach_helper avgen_fake_claude avgen_fake_blender_mcp avgen_gpulock_probe; do
+        for h in avgen_attach_helper avgen_fake_claude avgen_fake_blender_mcp avgen_fake_hython avgen_fake_painter \
+                 avgen_fake_sampler avgen_fake_substance avgen_gpulock_probe; do
             [[ -x "$build/tests/$h" ]] || { echo "test-support: $build/tests/$h was not built" >&2; exit 1; }
             echo "$build/tests/$h" >> "$list"
         done

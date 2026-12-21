@@ -161,7 +161,8 @@ TEST_CASE("Houdini's tools are the art agent's, under AV Gen names, and only whi
     c.tempParent = root / "tmp";
     lane.configure(c);
     // No Houdini: its tools are not offered, and Settings does not complain about an application never installed.
-    const ai::AppStatus* off = lane.status().apps.find("houdini");
+    const auto offStatus = lane.status(); // kept: find() points into it
+    const ai::AppStatus* off = offStatus.apps.find("houdini");
     REQUIRE(off != nullptr);
     CHECK_FALSE(off->available);
     CHECK_FALSE(off->installed);
