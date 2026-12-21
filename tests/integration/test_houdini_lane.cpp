@@ -21,6 +21,7 @@
 #include "ai/control_plane.hpp"
 #include "ai/houdini_lane.hpp"
 #include "spatial/grid_field.hpp"
+#include "spatial/grid_frames.hpp"
 #include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1108,5 +1109,99 @@ result = {"files": files, "before": len(pts.geometry().points()), "after": len(w
     CHECK(largest <= 1.41);
     CHECK(largest - smallest > 0.3);
     keepResult("real-zones.json", r, seconds);
+    lane.stop();
+}
+
+TEST_CASE("Real Houdini pyro: avgen_export_volume with a frame range writes a smoke sequence the engine plays",
+          "[.houdini][ai][art][houdini][grid-frames][adr3148]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realpyro");
+    ai::HoudiniLane lane;
+    lane.configure(realConfig(root));
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    // A small smoke source near the floor, simulated by the Pyro Solver SOP on the CPU for 24 frames, its density
+    // made a VDB, and the whole range exported as one sequence.
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "puff")
+box = geo.createNode("box")
+box.parmTuple("size").set((0.6, 0.3, 0.6))
+box.parmTuple("t").set((0, 0.3, 0))
+pts = geo.createNode("pointsfromvolume")
+pts.setInput(0, box)
+pts.parm("pointseparation").set(0.05)
+w = geo.createNode("attribwrangle")
+w.setInput(0, pts)
+w.parm("snippet").set("f@density = 1; f@temperature = 1.5; f@pscale = 0.06; v@v = set(0, 1.5, 0);")
+rast = geo.createNode("volumerasterizeattributes")
+rast.setInput(0, w)
+rast.parm("attributes").set("density temperature v")
+rast.parm("voxelsize").set(0.05)
+solver = geo.createNode("pyrosolver")
+solver.setInput(0, rast)
+solver.parm("divsize").set(0.06)
+info = {"solver_parms": sorted(p.name() for p in solver.parms() if p.name().startswith(("numsources", "source_")))[:40]}
+conv = geo.createNode("convertvdb")
+conv.setInput(0, solver)
+conv.parm("conversion").set("vdb")
+hou.setFrame(24)
+conv.cook(force=True)
+info["errors"] = [n.path() + ": " + " ".join(n.errors()) for n in (rast, solver, conv) if n.errors()]
+info["names"] = sorted(set(p.attribValue("name") for p in conv.geometry().prims() if conv.geometry().findPrimAttrib("name")))
+files = avgen_export_volume(conv, "puff", frames=(1, 24), fps=24, max_resolution=48)
+result = {"files": files, "info": info}
+)PY",
+                                    json{{"asset", "puff"}});
+    INFO(r.toWire().dump().substr(0, 6000));
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("files") == json::array({"art/out/puff.volume.json", "art/out/puff.density.f32"}));
+    std::ifstream in(project / "art" / "out" / "puff.volume.json");
+    const json desc = json::parse(in);
+    INFO(desc.dump().substr(0, 1500));
+    spatial::GridField g = *spatial::GridField::fromJson(desc.at("grid"));
+    REQUIRE(g.sequence());
+    CHECK(g.frameCount == 24);
+    CHECK(g.frameRate == 24.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK(g.resolution[axis] <= 48);
+    }
+    REQUIRE(spatial::loadGridFrames(g, project / g.framesFile).has_value());
+    // The smoke rises: its density-weighted height grows from an early frame to the last, and the frames differ.
+    auto centreY = [&](int frame) {
+        auto values = g.frames->frame(frame);
+        REQUIRE(values.has_value());
+        double mass = 0.0;
+        double y = 0.0;
+        for (int k = 0; k < g.resolution.z; ++k) {
+            for (int j = 0; j < g.resolution.y; ++j) {
+                for (int i = 0; i < g.resolution.x; ++i) {
+                    const float d = (**values)[g.index(i, j, k)];
+                    mass += d;
+                    y += d * g.cellCenter(i, j, k).y;
+                }
+            }
+        }
+        return std::pair{mass, mass > 0.0 ? y / mass : 0.0};
+    };
+    const auto [early, earlyY] = centreY(4);
+    const auto [late, lateY] = centreY(23);
+    INFO("mass " << early << " -> " << late << ", height " << earlyY << " -> " << lateY);
+    CHECK(early > 0.0);
+    CHECK(late > 0.0);
+    CHECK(lateY > earlyY + 0.1);
+    // Every frame's bounds are the grid's: the source near the floor and the plume above it both fit.
+    CHECK(g.boundsMin.y < 0.2f);
+    CHECK(desc.at("peak").get<double>() > 0.1);
+    if (const char* keep = std::getenv("AVGEN_TEST_KEEP"); keep != nullptr && *keep != '\0') {
+        std::ofstream(fs::path(keep) / "real-pyro.json") << r.toWire().dump(2);
+        for (const char* name : {"puff.volume.json", "puff.density.f32"}) {
+            fs::copy_file(project / "art" / "out" / name, fs::path(keep) / name, fs::copy_options::overwrite_existing);
+        }
+    }
     lane.stop();
 }

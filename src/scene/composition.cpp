@@ -15360,6 +15360,12 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                     return fail("scene file '{}': {}", scenePath.string(), loaded.error().message);
                 }
             }
+            // ADR-3148: an animated volume's frames, opened (checked, not loaded) from a file beside the scene.
+            if (!g->framesFile.empty()) {
+                if (auto opened = spatial::loadGridFrames(*g, registry.resolve(g->framesFile)); !opened) {
+                    return fail("scene file '{}': {}", scenePath.string(), opened.error().message);
+                }
+            }
             if (auto added = comp->addGrid(std::move(*g)); !added) {
                 return fail("scene file '{}': {}", scenePath.string(), added.error().message);
             }

@@ -517,64 +517,119 @@ def avgen_export_points(node, asset, variant="variant"):
     return written
 
 
-def avgen_export_volume(node, asset, field="density", max_resolution=128):
+def avgen_export_volume(node, asset, field="density", max_resolution=128, frames=None, fps=None):
     """Write a fog VDB as a volume the engine reads: art/out/<asset>.density.f32 (float32, x fastest, then y, then z)
     and art/out/<asset>.volume.json (its resolution, bounds in metres, peak value, and the scene blocks that place it:
-    a static grid with `initialFile`, a Grid field, and the fog settings). The active voxels plus a one-cell empty
-    border are read densely, averaged down by a whole factor until every axis fits `max_resolution` (at most 128), so
-    the density is zero outside. `field` names the VDB to read when there are several. Returns the files written."""
+    a grid, a Grid field, and the fog settings). The active voxels plus a one-cell empty border are read densely,
+    averaged down by a whole factor until every axis fits `max_resolution` (at most 128), so the density is zero
+    outside. `field` names the VDB to read when there are several.
+    frames=(first, last): an animated volume (a smoke or pyro sim). Every frame in the range is cooked once, in order;
+    the box is the one that holds the volume over the whole range, so the grid never moves, and every frame is
+    written into the one file, frame after frame. `fps` defaults to the scene's. Returns the files written."""
     import numpy as _np
-    geo = _avgen_sop(node).geometry()
-    vdbs = [p for p in geo.prims() if p.type() == hou.primType.VDB]
-    if not vdbs:
-        raise ValueError("%r holds no VDB: make a fog VDB (VDB from Polygons with fog on, or Convert VDB from a "
-                         "Houdini volume) and pass that node" % (node,))
-    names = geo.findPrimAttrib("name")
-    prim = vdbs[0]
-    if names is not None:
-        named = [p for p in vdbs if p.attribValue("name") == field]
-        if named:
-            prim = named[0]
+    sop = _avgen_sop(node)
     max_resolution = max(8, min(int(max_resolution), 128))
-    box = prim.activeVoxelBoundingBox()
-    if prim.activeVoxelCount() == 0:
-        raise ValueError("the VDB %r has no active voxels" % (field,))
-    lo = [int(round(box.minvec()[a])) - 1 for a in range(3)]
-    hi = [int(round(box.maxvec()[a])) + 1 for a in range(3)]
+
+    def pick():
+        geo = sop.geometry()
+        vdbs = [p for p in geo.prims() if p.type() == hou.primType.VDB]
+        if not vdbs:
+            raise ValueError("%r holds no VDB: make a fog VDB (VDB from Polygons with fog on, or Convert VDB from a "
+                             "Houdini volume) and pass that node" % (node,))
+        prim = vdbs[0]
+        if geo.findPrimAttrib("name") is not None:
+            named = [p for p in vdbs if p.attribValue("name") == field]
+            if named:
+                prim = named[0]
+        return prim
+
+    def active(prim):
+        if prim.activeVoxelCount() == 0:
+            return None
+        box = prim.activeVoxelBoundingBox()
+        return ([int(round(box.minvec()[a])) for a in range(3)], [int(round(box.maxvec()[a])) for a in range(3)])
+
+    def dense(prim, lo, hi):
+        size = [hi[a] - lo[a] + 1 for a in range(3)]
+        # The range's upper corner is exclusive: [lo, hi + 1) is the cells lo..hi.
+        return _np.array(prim.voxelRangeAsFloat(hou.BoundingBox(lo[0], lo[1], lo[2], hi[0] + 1, hi[1] + 1, hi[2] + 1)),
+                         dtype=_np.float32).reshape(size[2], size[1], size[0])
+
+    # Each frame's active box, its values in that box, and the grid's transform (it must not change over the range).
+    if frames is not None:
+        first, last = int(frames[0]), int(frames[1])
+        if last <= first or last - first + 1 > 10000:
+            raise ValueError("frames must be (first, last) with first < last and at most 10000 frames")
+    taken = []
+    voxel = origin = None
+    for f in ([None] if frames is None else range(first, last + 1)):
+        if f is not None:
+            hou.setFrame(f)
+        prim = pick()
+        v = tuple(prim.voxelSize())
+        o = tuple(prim.indexToPos((0, 0, 0)))
+        if voxel is None:
+            voxel, origin = v, o
+        elif max(abs(v[a] - voxel[a]) for a in range(3)) > 1e-6 * max(voxel) or \
+                max(abs(o[a] - origin[a]) for a in range(3)) > 1e-4 * max(voxel):
+            raise ValueError("the VDB's voxel size or origin changes at frame %s; keep the voxel size fixed over the "
+                             "range" % f)
+        box = active(prim)
+        taken.append((box, dense(prim, box[0], box[1]) if box is not None else None, prim))
+    boxes = [t[0] for t in taken if t[0] is not None]
+    if not boxes:
+        raise ValueError("the VDB %r has no active voxels%s" % (field, "" if frames is None else " in any frame"))
+    lo = [min(b[0][a] for b in boxes) - 1 for a in range(3)]
+    hi = [max(b[1][a] for b in boxes) + 1 for a in range(3)]
     size = [hi[a] - lo[a] + 1 for a in range(3)]
     if size[0] * size[1] * size[2] > 512 ** 3:
         raise ValueError("the VDB's active region is %d x %d x %d voxels; make its voxels larger first" % tuple(size))
-    # The range's upper corner is exclusive: [lo, hi + 1) is the cells lo..hi.
-    values = _np.array(prim.voxelRangeAsFloat(hou.BoundingBox(lo[0], lo[1], lo[2], hi[0] + 1, hi[1] + 1, hi[2] + 1)),
-                       dtype=_np.float32).reshape(size[2], size[1], size[0])
     factor = 1
     while max(-(-s // factor) for s in size) > max_resolution:
         factor += 1
-    if factor > 1:
-        pad = [(0, (-s) % factor) for s in (size[2], size[1], size[0])]
-        values = _np.pad(values, pad)
-        z, y, x = values.shape
-        values = values.reshape(z // factor, factor, y // factor, factor, x // factor, factor).mean(axis=(1, 3, 5))
-    values = _np.ascontiguousarray(_np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0), dtype="<f4")
-    res = [int(values.shape[2]), int(values.shape[1]), int(values.shape[0])]
-    voxel = prim.voxelSize()
-    first = prim.indexToPos((lo[0], lo[1], lo[2]))
-    bounds_min = [first[a] - 0.5 * voxel[a] for a in range(3)]
-    bounds_max = [bounds_min[a] + res[a] * factor * voxel[a] for a in range(3)]
+
+    def fit(box, values):
+        # One frame's values placed in the whole range's box, averaged down by the common factor.
+        out = _np.zeros((size[2], size[1], size[0]), dtype=_np.float32)
+        if box is not None:
+            b0, b1 = box
+            out[b0[2] - lo[2]:b1[2] - lo[2] + 1, b0[1] - lo[1]:b1[1] - lo[1] + 1, b0[0] - lo[0]:b1[0] - lo[0] + 1] = values
+        if factor > 1:
+            out = _np.pad(out, [(0, (-s) % factor) for s in (size[2], size[1], size[0])])
+            z, y, x = out.shape
+            out = out.reshape(z // factor, factor, y // factor, factor, x // factor, factor).mean(axis=(1, 3, 5))
+        return _np.ascontiguousarray(_np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0), dtype="<f4")
+
     raw = _avgen_os.path.join(AVGEN_OUT, asset + ".density.f32")
-    with open(raw, "wb") as f:
-        f.write(values.tobytes())
+    peaks = []
+    res = None
+    with open(raw, "wb") as fh:
+        for box, values, prim in taken:
+            out = fit(box, values)
+            res = [int(out.shape[2]), int(out.shape[1]), int(out.shape[0])]
+            peaks.append(float(out.max()))
+            fh.write(out.tobytes())
+    peak = max(peaks)
+    first_cell = taken[0][2].indexToPos((lo[0], lo[1], lo[2]))
+    bounds_min = [first_cell[a] - 0.5 * voxel[a] for a in range(3)]
+    bounds_max = [bounds_min[a] + res[a] * factor * voxel[a] for a in range(3)]
     rel_raw = _avgen_rel(raw)
-    grid = {"name": asset, "mode": "scalar", "resolution": res, "boundsMin": bounds_min, "boundsMax": bounds_max,
-            "initialFile": rel_raw}
+    grid = {"name": asset, "mode": "scalar", "resolution": res, "boundsMin": bounds_min, "boundsMax": bounds_max}
     desc = {"asset": asset, "resolution": res, "boundsMin": bounds_min, "boundsMax": bounds_max, "file": rel_raw,
-            "format": "float32", "peak": float(values.max()), "units": "metres", "upAxis": "Y",
-            "grid": grid,
-            "field": {"name": asset + "Density", "kind": "field", "field": {"kind": "grid", "reference": asset}},
-            "environment": {"volumeDensityField": asset + "Density", "volumeDensity": 1.0, "fogHeightFalloff": 0.0}}
+            "format": "float32", "peak": peak, "units": "metres", "upAxis": "Y"}
+    if frames is None:
+        grid["initialFile"] = rel_raw
+    else:
+        rate = float(fps) if fps else float(hou.fps())
+        grid.update({"framesFile": rel_raw, "frameCount": len(taken), "frameRate": rate, "frameStart": 0.0})
+        desc.update({"frames": len(taken), "fps": rate, "firstFrame": first, "peaks": peaks})
+    desc.update({"grid": grid,
+                 "field": {"name": asset + "Density", "kind": "field", "field": {"kind": "grid", "reference": asset}},
+                 "environment": {"volumeDensityField": asset + "Density", "volumeDensity": 1.0,
+                                 "fogHeightFalloff": 0.0}})
     meta = _avgen_os.path.join(AVGEN_OUT, asset + ".volume.json")
-    with open(meta, "w") as f:
-        _avgen_json.dump(desc, f, indent=1)
+    with open(meta, "w") as fh:
+        _avgen_json.dump(desc, fh, indent=1)
     return [_avgen_rel(meta), rel_raw]
 AVGEN_MAX_HEIGHTFIELD_SIZE = 2048
 

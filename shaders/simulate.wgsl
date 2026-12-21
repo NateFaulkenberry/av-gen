@@ -209,6 +209,18 @@ fn cs_bake(@builtin(global_invocation_id) gid: vec3<u32>) {
     dst[simBase(c)] = select(0.0, fieldScalar(slot, simCellCenter(c)), slot >= 0);
 }
 
+// ADR-3148: an animated volume. The CPU wrote the clock's earlier frame into `initial` and the later one into `src` (in
+// the grid's own range); the grid is their blend by excite0.x. Stateless: a pure function of the clock.
+@compute @workgroup_size(64)
+fn cs_frames(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= simCells()) {
+        return;
+    }
+    let b = simBase(simCoords(i));
+    dst[b] = mix(initial[b], src[b], sim.excite0.x);
+}
+
 // Semi-Lagrangian advection: back-trace the cell centre by the velocity field and gather.
 @compute @workgroup_size(64)
 fn cs_advect(@builtin(global_invocation_id) gid: vec3<u32>) {

@@ -11,6 +11,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "spatial/grid_frames.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -724,6 +726,30 @@ Result<void> GridField::validate() const {
             }
         }
     }
+    if (sequence()) { // ADR-3148: frames from a file on the clock; nothing else may write the grid
+        if (mode != GridMode::Scalar) {
+            return fail("grid '{}': only a scalar grid can play frames from a framesFile", name);
+        }
+        if (frameCount < 2 || frameCount > 10000) {
+            return fail("grid '{}': frameCount must be in [2, 10000] (one frame is a still volume: use initialFile)",
+                        name);
+        }
+        if (!(frameRate > 0.0f) || !std::isfinite(frameRate) || !std::isfinite(frameStart)) {
+            return fail("grid '{}': frameRate must be > 0 and frameStart finite", name);
+        }
+        if (!initial.empty() || !initialFile.empty()) {
+            return fail("grid '{}': framesFile gives the values on the clock; it cannot also take initial or "
+                        "initialFile",
+                        name);
+        }
+        if (!injectField.empty() || !velocityField.empty()) {
+            return fail("grid '{}': a grid playing a framesFile takes no injectField or velocityField", name);
+        }
+        if (diffusion != 0.0f || dissipation != 0.0f || seedAmount != 0.0f || ceiling != 0.0f) {
+            return fail("grid '{}': a grid playing a framesFile takes no diffusion, dissipation, seedAmount or ceiling",
+                        name);
+        }
+    }
     if (mode == GridMode::Excitable) {
         if (resolution.y != 1 || resolution.x < 2 || resolution.z < 2 || resolution.x > kMaxAgentGridResolution ||
             resolution.z > kMaxAgentGridResolution) {
@@ -881,6 +907,10 @@ std::uint64_t GridField::layoutHash() const {
     if (mode == GridMode::ReactionDiffusion && !regimeField.empty()) { // ADR-1451: only when set
         h.str(regimeField);
     }
+    if (sequence()) { // ADR-3148: hashed only for a sequence, so every other grid keeps its hash
+        h.str(framesFile);
+        h.i32(frameCount);
+    }
     return h.value();
 }
 
@@ -973,6 +1003,14 @@ std::uint64_t GridField::structuralHash() const {
         h.f32(crossCoupling);
         h.f32(persistence);
     }
+    if (sequence()) { // ADR-3148: the keys, never the values
+        h.str(framesFile);
+        h.i32(frameCount);
+        h.f32(frameRate);
+        h.f32(frameStart);
+        h.boolean(loop);
+        h.boolean(frameBlend);
+    }
     return h.value();
 }
 
@@ -1005,6 +1043,14 @@ json GridField::toJson() const {
     j["seedAmount"] = seedAmount;
     if (checkpointInterval != 5.0f) {
         j["checkpointInterval"] = checkpointInterval;
+    }
+    if (sequence()) { // ADR-3148: the file and its frame keys, never the values
+        j["framesFile"] = framesFile;
+        j["frameCount"] = frameCount;
+        j["frameRate"] = frameRate;
+        j["frameStart"] = frameStart;
+        j["loop"] = loop;
+        j["frameBlend"] = frameBlend;
     }
     if (!initialFile.empty()) {
         j["initialFile"] = initialFile; // ADR-3145: the file, never the values it loaded
@@ -1146,6 +1192,15 @@ Result<GridField> GridField::fromJson(const json& root) {
     AVGEN_SPATIAL_READ(g.crossCoupling, "crossCoupling", detail::readFloat);
     AVGEN_SPATIAL_READ(g.persistence, "persistence", detail::readFloat);
     AVGEN_SPATIAL_READ(g.initialFile, "initialFile", detail::readString); // ADR-3145
+    AVGEN_SPATIAL_READ(g.framesFile, "framesFile", detail::readString);   // ADR-3148
+    AVGEN_SPATIAL_READ(g.frameCount, "frameCount", detail::readInt);
+    AVGEN_SPATIAL_READ(g.frameRate, "frameRate", detail::readFloat);
+    AVGEN_SPATIAL_READ(g.frameStart, "frameStart", detail::readFloat);
+    AVGEN_SPATIAL_READ(g.loop, "loop", detail::readBool);
+    AVGEN_SPATIAL_READ(g.frameBlend, "frameBlend", detail::readBool);
+    if (g.framesFile.empty() && (root.contains("frameCount") || root.contains("frameRate") || root.contains("loop"))) {
+        return fail("grid '{}': frameCount, frameRate and loop play a framesFile; name the file", g.name);
+    }
     if (!g.initialFile.empty() && root.contains("initial")) {
         return fail("grid '{}': 'initial' and 'initialFile' both give the starting values; keep one", g.name);
     }
@@ -1209,6 +1264,38 @@ Result<void> loadGridInitialFile(GridField& g, const std::filesystem::path& file
         }
     }
     g.initial = std::move(values);
+    return {};
+}
+
+} // namespace avgen::spatial
+
+namespace avgen::spatial {
+
+GridFramePick gridFrameAt(const GridField& g, double time) {
+    const int n = std::max(g.frameCount, 1);
+    const double u = (time - static_cast<double>(g.frameStart)) * static_cast<double>(g.frameRate);
+    if (!(u > 0.0)) { // before the start (and a NaN clock): the first frame
+        return {0, 0, 0.0f};
+    }
+    const double base = std::floor(u);
+    const float blend = g.frameBlend ? static_cast<float>(u - base) : 0.0f;
+    if (g.loop) {
+        const auto k = static_cast<int>(std::fmod(base, static_cast<double>(n)));
+        return {k, g.frameBlend ? (k + 1) % n : k, blend};
+    }
+    if (base >= static_cast<double>(n - 1)) {
+        return {n - 1, n - 1, 0.0f}; // past the end: the last frame, held
+    }
+    const auto k = static_cast<int>(base);
+    return {k, g.frameBlend ? k + 1 : k, blend};
+}
+
+Result<void> loadGridFrames(GridField& g, const std::filesystem::path& file) {
+    auto opened = GridFrames::open(file, g.floatCount(), g.frameCount, g.name);
+    if (!opened) {
+        return std::unexpected(opened.error());
+    }
+    g.frames = std::move(*opened);
     return {};
 }
 

@@ -47,6 +47,8 @@
 //   needvar <name>         fail unless an earlier call of this session set it
 //   volume <asset>         write art/out/<asset>.density.f32 (an 8^3 ball) and <asset>.volume.json, as
 //                          avgen_export_volume does
+//   volumeframes <asset> <count>  write art/out/<asset>.density.f32 (count 8^3 frames: a ball whose centre moves along +x
+//                          one cell a frame) and <asset>.volume.json, as avgen_export_volume does with a frame range
 //   points <path> <count>  write a placements file ({"points": [[px..sz] x count]}); a relative path is the art folder's
 //   pid                    report this process's pid                       die <code>     exit at once, mid-call
 
@@ -420,6 +422,39 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                             {"field", {{"name", arg + "Density"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", arg}}}}},
                             {"environment", {{"volumeDensityField", arg + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}}};
             ok = ok && writeFile(out + "/" + arg + ".volume.json", desc.dump(1), err);
+            steps.push_back(step(op, arg, ok, err));
+        } else if (op == "volumeframes") {
+            // ADR-3148: a sequence as avgen_export_volume(frames=...) writes one: `count` frames of an 8^3 ball in
+            // [-4, 4]^3 whose centre is cell 2 + f on x in frame f, back to back in one file, and its description.
+            const std::string asset = arg;
+            int count = 0;
+            words >> count;
+            const std::string out = gArtFolder.empty() ? std::string("out") : gArtFolder + "/out";
+            std::vector<float> v;
+            for (int f = 0; f < count; ++f) {
+                for (int k = 0; k < 8; ++k) {
+                    for (int j = 0; j < 8; ++j) {
+                        for (int i = 0; i < 8; ++i) {
+                            const float x = i - (2.0f + f), y = j - 3.5f, z = k - 3.5f;
+                            v.push_back(x * x + y * y + z * z < 4.0f ? 1.0f : 0.0f);
+                        }
+                    }
+                }
+            }
+            const std::string raw = out + "/" + asset + ".density.f32";
+            int err = 0;
+            bool ok = count > 1 &&
+                      writeFile(raw, std::string(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float)), err);
+            const std::string rel = "art/out/" + asset + ".density.f32";
+            const json grid{{"name", asset},         {"mode", "scalar"},          {"resolution", {8, 8, 8}},
+                            {"boundsMin", {-4, -4, -4}}, {"boundsMax", {4, 4, 4}}, {"framesFile", rel},
+                            {"frameCount", count},   {"frameRate", 24.0}};
+            const json desc{{"asset", asset}, {"resolution", {8, 8, 8}}, {"boundsMin", {-4, -4, -4}}, {"boundsMax", {4, 4, 4}},
+                            {"file", rel}, {"format", "float32"}, {"frames", count}, {"fps", 24.0}, {"peak", 1.0},
+                            {"grid", grid},
+                            {"field", {{"name", asset + "Density"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", asset}}}}},
+                            {"environment", {{"volumeDensityField", asset + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}}};
+            ok = ok && writeFile(out + "/" + asset + ".volume.json", desc.dump(1), err);
             steps.push_back(step(op, arg, ok, err));
         } else if (op == "needvar") {
             const bool there = gVars.contains(arg);

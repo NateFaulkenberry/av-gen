@@ -12,6 +12,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "spatial/grid_field.hpp"
+#include "spatial/grid_frames.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -72,6 +73,12 @@ struct Simulation::Impl {
         std::uint64_t key = 0;               // ADR-1119: what a checkpoint must match to be restored
         std::uint64_t intervalSteps = 0;     // the spacing now (doubled when the budget overflows)
         std::vector<Checkpoint> checkpoints; // ascending step
+        // ADR-3148, a sequence grid: the frames now in its range of the initial buffer (earlier) and of A (later), and
+        // the store they came from. -1: none yet (or the buffers were overwritten by a reset).
+        const void* frames = nullptr;
+        int frameEarly = -1;
+        int frameLate = -1;
+        bool warned = false;
     };
 
     Impl(gpu::Context& c, gpu::ShaderLibrary& s) : context(c), shaders(s) {
@@ -111,6 +118,7 @@ struct Simulation::Impl {
     wgpu::PipelineLayout pipelineLayout;
     wgpu::ComputePipeline injectPipeline;
     wgpu::ComputePipeline bakePipeline; // ADR-1407
+    wgpu::ComputePipeline framesPipeline; // ADR-3148
     wgpu::ComputePipeline advectPipeline;
     wgpu::ComputePipeline diffusePipeline;
     wgpu::ComputePipeline dissipatePipeline;
@@ -255,9 +263,10 @@ Result<void> Simulation::Impl::createPipelines(const wgpu::ShaderModule& module,
         }
         return pipeline;
     };
-    const std::array<std::pair<const char*, wgpu::ComputePipeline*>, 13> all{{
+    const std::array<std::pair<const char*, wgpu::ComputePipeline*>, 14> all{{
         {"cs_inject", &injectPipeline},
         {"cs_bake", &bakePipeline},
+        {"cs_frames", &framesPipeline},
         {"cs_advect", &advectPipeline},
         {"cs_diffuse", &diffusePipeline},
         {"cs_dissipate", &dissipatePipeline},
@@ -374,6 +383,7 @@ void Simulation::Impl::uploadInitialState(const std::vector<spatial::GridField>&
     if (index < states.size()) {
         states[index].stepsTaken = 0;
         states[index].currentIsA = true;
+        states[index].frameEarly = states[index].frameLate = -1; // ADR-3148: the frames below are overwritten
     }
     if (index < agentsPending.size()) {
         agentsPending[index] = grid.agents() && grid.agentCount > 0;
@@ -495,13 +505,51 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         }
         state.intervalSteps = std::max<std::uint64_t>(state.intervalSteps,
             static_cast<std::uint64_t>(std::llround(static_cast<double>(grid.checkpointInterval) * grid.simRate)));
-        if (grid.bake()) { // ADR-1407: stateless -- one bake a frame at the frame's clock; nothing to replay or keep
+        // ADR-1407: a bake, and ADR-3148: a sequence, are stateless -- one pass a frame at the frame's clock; nothing to
+        // replay or keep.
+        const bool stateless = grid.bake() || grid.sequence();
+        if (stateless) {
             state.intervalSteps = 0;
             state.checkpoints.clear();
         }
+        if (grid.sequence()) {
+            // The clock's two frames into the grid's range of the initial buffer (earlier) and of A (later), when they
+            // changed; cs_frames blends them into B, which is published.
+            if (grid.frames == nullptr) {
+                if (!state.warned) {
+                    log::warn("grid '{}': its framesFile '{}' was not loaded; the grid stays empty", grid.name,
+                              grid.framesFile);
+                    state.warned = true;
+                }
+                continue;
+            }
+            const spatial::GridFramePick pick = spatial::gridFrameAt(grid, time.renderTime);
+            if (state.frames != grid.frames.get() || state.frameEarly != pick.first || state.frameLate != pick.second) {
+                auto early = grid.frames->frame(pick.first);
+                auto late = pick.second == pick.first ? early : grid.frames->frame(pick.second);
+                if (!early || !late || (*early)->size() != grid.floatCount() || (*late)->size() != grid.floatCount()) {
+                    if (!state.warned) {
+                        log::warn("grid '{}': {}", grid.name,
+                                  !early ? early.error().message
+                                         : (!late ? late.error().message : std::string("a frame is the wrong size")));
+                        state.warned = true;
+                    }
+                } else {
+                    const std::uint64_t at = spatial::gridTableOffset(grids, i) * sizeof(float);
+                    const std::uint64_t bytes = grid.floatCount() * sizeof(float);
+                    gpu::writeBuffer(im.context.queue(), im.bufferInitial, at, (*early)->data(), bytes);
+                    gpu::writeBuffer(im.context.queue(), im.bufferA, at, (*late)->data(), bytes);
+                    state.frames = grid.frames.get();
+                    state.frameEarly = pick.first;
+                    state.frameLate = pick.second;
+                }
+            }
+            grid.frames->prefetch(pick.second + 1 < grid.frameCount ? pick.second + 1 : (grid.loop ? 0 : -1));
+            state.currentIsA = true; // cs_frames reads A (src) and the initial buffer, and writes B
+        }
         const auto target = static_cast<std::uint64_t>(
             std::max(0.0, std::floor(time.renderTime * static_cast<double>(grid.simRate))));
-        if (catchUp && !grid.bake()) {
+        if (catchUp && !stateless) {
             // The newest usable checkpoint at or before the target, if it is better than what the grid
             // already holds (ahead of it, or the grid is past the target).
             const Impl::Checkpoint* best = nullptr;
@@ -524,16 +572,16 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
                 im.uploadInitialState(grids, i); // a seek backwards with nothing to restore: replay from 0
             }
         }
-        std::uint64_t backlog = grid.bake() ? 1u : (target > state.stepsTaken ? target - state.stepsTaken : 0);
+        std::uint64_t backlog = stateless ? 1u : (target > state.stepsTaken ? target - state.stepsTaken : 0);
         const std::uint64_t budget = catchUp ? kMaxCatchUpSteps : static_cast<std::uint64_t>(grid.maxSubSteps);
-        if (catchUp && backlog > budget && !grid.bake()) {
+        if (catchUp && backlog > budget && !stateless) {
             // Beyond the ceiling the frame cannot be the played one, and says so.
             log::warn("grid '{}' is {} sub-steps behind, beyond the {}-step catch-up ceiling; skipping ahead",
                       grid.name, backlog, kMaxCatchUpSteps);
             state.stepsTaken = target - budget;
             backlog = budget;
         }
-        if (catchUp && backlog > 0 && !grid.bake()) {
+        if (catchUp && backlog > 0 && !stateless) {
             stats_.catchUpSteps += backlog;
         }
         const auto steps = static_cast<std::uint32_t>(std::min<std::uint64_t>(backlog, budget));
@@ -555,6 +603,9 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
         u.slots = glm::ivec4(injectSlot, velocitySlot, static_cast<int>(grid.mode), depositSlot);
         // ADR-1163: a scalar grid's ceiling rides in agentDeposit.w, the lane agents leave unused.
         u.agentDeposit = glm::vec4(0.0f, 0.0f, 0.0f, grid.mode == spatial::GridMode::Scalar ? grid.ceiling : 0.0f);
+        if (grid.sequence()) { // ADR-3148: the blend toward the later frame
+            u.excite0 = glm::vec4(spatial::gridFrameAt(grid, time.renderTime).blend, 0.0f, 0.0f, 0.0f);
+        }
         if (grid.agents()) {
             u.agents = glm::uvec4(static_cast<std::uint32_t>(std::max(grid.agentCount, 0)),
                                   static_cast<std::uint32_t>(grid.species),
@@ -764,6 +815,8 @@ void Simulation::update(wgpu::CommandEncoder& encoder, const scene::Scene& scene
             }
             if (grid.bake()) {
                 dispatch(im.bakePipeline); // ADR-1407
+            } else if (grid.sequence()) {
+                dispatch(im.framesPipeline); // ADR-3148
             } else if (grid.oscillator()) {
                 // ADR-1450: the kick pass, then the sub-step's coupling passes.
                 dispatch(im.oscKickPipeline);

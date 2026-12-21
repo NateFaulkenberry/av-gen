@@ -48,6 +48,9 @@ GridParameters registerGridParameters(params::ParameterSet& params, const spatia
         group.pop_back();
     }
     GridRegistrar r{params, p, group};
+    if (rest.sequence()) {
+        return p; // ADR-3148: a grid playing frames from a file has no simulation to steer (each knob would do nothing)
+    }
     r.f("injectRate", "inject rate", rest.injectRate, 0.0f, 1000.0f, 0.0f, 10.0f);
     r.f("advect", "advection (x the velocity field)", rest.advect, -100.0f, 100.0f, -4.0f, 4.0f);
     r.f("diffusion", "diffusion", rest.diffusion, 0.0f, 100.0f, 0.0f, 2.0f);

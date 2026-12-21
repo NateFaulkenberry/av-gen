@@ -16,6 +16,7 @@
 #include "ai/art_lane.hpp"
 #include "scene/composition.hpp"
 #include "scene/procedural.hpp"
+#include "spatial/grid_frames.hpp"
 #include "ai/art_sandbox.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/mcp_stdio_client.hpp"
@@ -1168,6 +1169,62 @@ TEST_CASE("End to end: Houdini writes a volume, and the engine agent makes it th
     REQUIRE(grids[0].initial.size() == 512);
     CHECK(grids[0].initial[grids[0].index(4, 4, 4)] == 1.0f); // the ball's middle
     CHECK(grids[0].initial[grids[0].index(0, 0, 0)] == 0.0f); // its empty corner
+}
+
+TEST_CASE("End to end: Houdini writes an animated volume, and the engine agent plays it in the fog with one patch",
+          "[integration][ai][claude][art][houdini][grid-frames][adr3148]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("volumeframes");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "puff.json").string()}});
+    REQUIRE(saved.success);
+    // What the engine agent reads from the .volume.json the fake wrote (the same blocks the real helper writes).
+    const json grid{{"name", "smoke"},          {"mode", "scalar"},         {"resolution", {8, 8, 8}},
+                    {"boundsMin", {-4, -4, -4}}, {"boundsMax", {4, 4, 4}},  {"framesFile", "art/out/smoke.density.f32"},
+                    {"frameCount", 3},           {"frameRate", 24.0}};
+    const json field{{"name", "smokeDensity"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", "smoke"}}}};
+    r.rig.script({
+        delegate("The art agent makes the smoke.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_h", "houdini.run",
+                                                                json{{"code", "volumeframes smoke 3\n"}, {"asset", "smoke"}})}))})),
+        delegate("The engine agent puts it in the air.",
+                 json::array({delegation(
+                     "toolu_E", "engine",
+                     json::array({agentCall(
+                         "toolu_p", "document.patch",
+                         json{{"document", "scene"},
+                              {"patch", json::array({{{"op", "add"}, {"path", "/grids"}, {"value", json::array({grid})}},
+                                                     {{"op", "add"}, {"path", "/nodes/-"}, {"value", field}},
+                                                     {{"op", "add"}, {"path", "/environment/volumeDensityField"}, {"value", "smokeDensity"}},
+                                                     {{"op", "add"}, {"path", "/environment/volumeDensity"}, {"value", 1.0}}})}})}))})),
+        fake::Turn{"The smoke is in."},
+    });
+    auto task = r.plane.submit("a puff of smoke over the stage");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    INFO(r.rig.resultOf("toolu_h").dump());
+    REQUIRE(r.rig.resultOf("toolu_h").value("success", false));
+    CHECK(fs::exists(r.dir / "proj" / "art" / "out" / "smoke.volume.json"));
+    const json placed = r.rig.resultOf("toolu_p");
+    INFO(placed.dump().substr(0, 3000));
+    REQUIRE(placed.value("success", false));
+    const auto& grids = r.engine.composition()->grids();
+    REQUIRE(grids.size() == 1);
+    REQUIRE(grids[0].frames != nullptr);
+    CHECK(grids[0].initial.empty()); // nothing loaded up front
+    // The ball moves one cell along x a frame: its centre cell is lit in its own frame and not in the first.
+    auto first = grids[0].frames->frame(0);
+    auto last = grids[0].frames->frame(2);
+    REQUIRE(first.has_value());
+    REQUIRE(last.has_value());
+    CHECK((**first)[grids[0].index(2, 3, 3)] == 1.0f);
+    CHECK((**last)[grids[0].index(4, 3, 3)] == 1.0f);
+    CHECK((**last)[grids[0].index(1, 3, 3)] == 0.0f);
 }
 
 TEST_CASE("A show that starts mid-run cuts a Houdini run off: its group is killed and the call is held",
