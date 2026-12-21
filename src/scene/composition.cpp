@@ -634,7 +634,8 @@ std::string prefixed(const std::string& prefix, const std::string& name) {
 
 // ---- a gltf node's materialTextures -------------------------------------------------------------
 
-constexpr const char* kMaterialTextureSlots[] = {"baseColor", "normal", "orm", "occlusion", "roughness", "metallic", "emissive"};
+constexpr const char* kMaterialTextureSlots[] = {"baseColor", "normal", "orm",     "occlusion",
+                                                 "roughness", "metallic", "emissive", "height"};
 
 std::string* materialTextureSlot(CompositionNode::MaterialTextures& m, std::string_view slot) {
     if (slot == "baseColor") return &m.baseColor;
@@ -644,6 +645,7 @@ std::string* materialTextureSlot(CompositionNode::MaterialTextures& m, std::stri
     if (slot == "roughness") return &m.roughness;
     if (slot == "metallic") return &m.metallic;
     if (slot == "emissive") return &m.emissive;
+    if (slot == "height") return &m.height;
     return nullptr;
 }
 
@@ -662,6 +664,9 @@ json materialTexturesToJson(const std::vector<CompositionNode::MaterialTextures>
         }
         if (set.normalDirectX) {
             one["normalConvention"] = "directx";
+        }
+        if (set.heightDepth >= 0.0f) {
+            one["heightDepth"] = set.heightDepth;
         }
         if (set.tileMetres > 0.0f) {
             one["tileMetres"] = set.tileMetres;
@@ -698,6 +703,10 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
             return fail("{}: a terrain's material sets are named \"ground\" and \"rock\"", where);
         }
         for (const auto& [key, value] : mj.items()) {
+            if (terrain && (key == "height" || key == "heightDepth")) {
+                return fail("{}: '{}' is for a model's material; a terrain's ground and rock do not read a height map yet",
+                            where, key);
+            }
             if (terrain && (key == "uvScale" || key == "occlusion" || key == "roughness" || key == "metallic" || key == "emissive")) {
                 return fail("{}: '{}' does not apply to terrain; a terrain set takes baseColor, normal, orm, normalConvention, "
                             "tileMetres, antiTiling and (rock) slope",
@@ -723,6 +732,11 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
                     return fail("{}: 'slope' belongs to \"rock\" and must be [low, high] with 0 <= low < high <= 4", where);
                 }
                 m.slope = glm::vec2(value[0].get<float>(), value[1].get<float>());
+            } else if (key == "heightDepth") {
+                if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= kMaxHeightDepth)) {
+                    return fail("{}: 'heightDepth' must be a number of metres from 0 to {}", where, kMaxHeightDepth);
+                }
+                m.heightDepth = value.get<float>();
             } else if (key == "uvScale") {
                 glm::vec2 scale{1.0f};
                 if (value.is_number()) {
@@ -750,7 +764,7 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
                 *slot = value["asset"].get<std::string>();
             } else {
                 return fail("{}: unknown key '{}'; the keys are baseColor, normal, orm, occlusion, roughness, metallic, "
-                            "emissive, uvScale, normalConvention",
+                            "emissive, height, heightDepth, uvScale, normalConvention",
                             where, key);
             }
         }
@@ -911,6 +925,12 @@ void applyMaterialTextures(const assets::AssetRegistry& registry, const Composit
             }
             packed = place(out, fmt::format("orm|{}|{}|{}", registry.resolve(mt.occlusion).string(),
                                             registry.resolve(mt.roughness).string(), registry.resolve(mt.metallic).string()));
+        }
+    }
+    if (!mt.height.empty()) {
+        if (auto ref = fromFile(mt.height, false, false)) {
+            m.heightTexture = *ref;
+            m.heightDepth = mt.heightDepth >= 0.0f ? mt.heightDepth : kDefaultHeightDepth;
         }
     }
     if (packed) {

@@ -67,7 +67,7 @@ public:
 
     // Called every frame with the frame's programs and (ADR-1815) the lit features the frame uses; starts a build when
     // the pair is new. With no programs and every feature in use there is nothing to specialise and no variant.
-    void note(std::span<const scene::MaterialProgramGpu> programs, std::uint32_t litFeatures = 0x1FFu);
+    void note(std::span<const scene::MaterialProgramGpu> programs, std::uint32_t litFeatures = 0x3FFu);
     // The i-th pipeline of the variant for this frame's programs, or null while there is none ready (the caller then
     // draws its interpreter pipeline).
     [[nodiscard]] wgpu::RenderPipeline pipeline(std::size_t i) const;

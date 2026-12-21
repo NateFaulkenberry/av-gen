@@ -15280,7 +15280,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project. A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default [0.28, 0.5]). Slots are baseColor, normal and orm only (at most 4 maps across ground and rock, e.g. ground colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres (default 4), `antiTiling` 0..1 hides repetition (default 0.6). This replaces the terrain's biome colours and groundGlow/groundMottle; clear: true on both sets brings them back.",
+      "description": "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm (packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic (packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl (default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most 8192 pixels a side. `height` (models only) is a height map, white high and black low: the surface is drawn with depth, its grooves hiding and shadowing each other up close, and `heightDepth` is how many metres its black sits below its white (default 0.02, at most 0.5; real depth of the grooves, whatever the tiling). Use it for surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. `clear: true` puts the model's own material back. `dryRun` checks and reports and changes nothing. The edit is one undo step and saves with the project. A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default [0.28, 0.5]). Slots are baseColor, normal and orm only (at most 4 maps across ground and rock, e.g. ground colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres (default 4), `antiTiling` 0..1 hides repetition (default 0.6). This replaces the terrain's biome colours and groundGlow/groundMottle; clear: true on both sets brings them back.",
       "domain": "material",
       "inputSchema": {
         "additionalProperties": false,
@@ -15296,6 +15296,9 @@
             "description": "Check only; change nothing",
             "type": "boolean"
           },
+          "heightDepth": {
+            "description": "Models: metres from the height map's white to its black (0 to 0.5, default 0.02)"
+          },
           "maps": {
             "additionalProperties": true,
             "properties": {
@@ -15303,6 +15306,9 @@
                 "description": "An image in the project: a project-relative path (art/materials/rock/rock_baseColor.png) or an asset://project/ id; null clears the slot"
               },
               "emissive": {
+                "description": "An image in the project: a project-relative path (art/materials/rock/rock_baseColor.png) or an asset://project/ id; null clears the slot"
+              },
+              "height": {
                 "description": "An image in the project: a project-relative path (art/materials/rock/rock_baseColor.png) or an asset://project/ id; null clears the slot"
               },
               "metallic": {
@@ -15378,6 +15384,9 @@
           "dryRun": {
             "description": "Nothing was changed",
             "type": "boolean"
+          },
+          "heightDepth": {
+            "description": "Metres from the height map's white to its black, when it has one"
           },
           "material": {
             "description": "The material",

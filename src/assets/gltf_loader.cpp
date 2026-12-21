@@ -1088,6 +1088,7 @@ void merge(scene::Scene& from, scene::Scene& into) {
         offsetRef(entity.material.normalTexture);
         offsetRef(entity.material.emissiveTexture);
         offsetRef(entity.material.occlusionTexture);
+        offsetRef(entity.material.heightTexture);
     }
     for (auto& mesh : from.meshes) {
         into.addMesh(std::move(mesh));

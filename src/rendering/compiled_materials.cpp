@@ -24,10 +24,10 @@ void CompiledMaterialVariants::note(std::span<const scene::MaterialProgramGpu> p
     if (mode_ == CompiledMaterialsMode::Off) {
         return;
     }
-    litFeatures &= 0x1FFu;
+    litFeatures &= 0x3FFu;
     key_ = (programs.empty() ? 0x5ec1a1u : scene::materialStructureKey(programs)) ^
            (static_cast<std::uint64_t>(litFeatures) * 0x9e3779b97f4a7c15ull); // ADR-1815: the features are structure
-    if ((programs.empty() && litFeatures == 0x1FFu) || (current_ && current_->key == key_)) {
+    if ((programs.empty() && litFeatures == 0x3FFu) || (current_ && current_->key == key_)) {
         return;
     }
     if (const auto it = variants_.find(key_); it != variants_.end()) {

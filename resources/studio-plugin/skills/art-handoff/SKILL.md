@@ -52,6 +52,24 @@ The engine agent finds a part by name, so names must be stable.
   agent can then find them in `import.materialNames` and tune them with `material.list` and the node's `emissiveBoost`.
   Give all of one material's textures the same UV set and sampler.
 
+## Height maps: depth on a surface
+
+The engine draws a material's height map with depth up close: grooves hide behind ridges as the camera moves, and a low
+sun leaves them in shadow. It reads as depth, but the model's outline stays the mesh's own.
+
+- **The file.** A greyscale 8-bit PNG, white high and black low, on the same UVs as the material's other maps:
+  `<asset>_height.png` beside the other maps (or `<material>_height.png` in `art/materials/<material>/`). Designer and
+  Sampler write one; Painter does not yet. glTF has no slot for it, so it is never inside the GLB: it stays a file.
+- **The depth.** Say how many metres the black sits below the white: the real depth of the grooves, whatever the
+  tiling. Bark is about 0.02 to 0.04, cobbles 0.03 to 0.06, forest-floor litter 0.01 to 0.03, a rock face 0.03 to 0.08.
+  At most 0.5. The engine agent passes it as `heightDepth` with the `height` map in `material.set_textures`.
+- **Keep the normal map.** The height map moves the surface; the normal map still carries the light across it.
+- **Only opaque materials.** A cut-out (leaf cards, grass) or see-through material is drawn flat with its normal map.
+  The terrain's ground and rock do not read a height map yet: leave the file in the folder and say so.
+- **Outlines are the mesh's job.** When the silhouette itself must change (a boulder's lumpy edge, a root flare), give
+  the mesh that shape in Blender (subdivide, then a Displace modifier with the height map, applied before export) and
+  keep the triangle count sensible; hand the engine the height map for the detail finer than the mesh.
+
 ## Previews
 
 Every PNG you write into `AVGEN_PREVIEW` (`art/preview/`) becomes a card in Create's Results that the person can open
@@ -77,7 +95,8 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
 
 1. Art agent: export the GLB to `art/out/`, render a preview, then `asset.import` it (the change the person sees and can
    undo). Read `import.warnings`, `import.bounds`, the counts, `entityNames` and `materialNames`.
-2. Reply with: the file, the imported asset id, the bounds in metres, which materials glow, and any warning.
+2. Reply with: the file, the imported asset id, the bounds in metres, which materials glow, any height map with its
+   depth in metres and the material it is for, and any warning.
 3. Engine agent: `scene.create_node` with that asset id, check the reported `bounds`, then `render.capture` to look.
    When the art agent hands over a placements file (`art/out/<asset>.points.json`) with the model, place it as one
    scatter instead: `scene.create_node {name, kind: "scatter", asset: <the id>, points: <the file>}`. The model is

@@ -30,7 +30,8 @@ bool sameMaterial(const Material& a, const Material& b) {
            sameMaterial(a.metallicRoughnessTexture, b.metallicRoughnessTexture) &&
            sameMaterial(a.normalTexture, b.normalTexture) &&
            sameMaterial(a.emissiveTexture, b.emissiveTexture) &&
-           sameMaterial(a.occlusionTexture, b.occlusionTexture);
+           sameMaterial(a.occlusionTexture, b.occlusionTexture) &&
+           sameMaterial(a.heightTexture, b.heightTexture) && a.heightDepth == b.heightDepth;
 }
 
 double meshAreaUnder(const MeshData& mesh, const glm::mat4& model) {
@@ -61,6 +62,7 @@ void offsetEntityIds(Entity& e, MeshId meshOffset, TextureId textureOffset) {
     offsetTextureRef(e.material.normalTexture, textureOffset);
     offsetTextureRef(e.material.emissiveTexture, textureOffset);
     offsetTextureRef(e.material.occlusionTexture, textureOffset);
+    offsetTextureRef(e.material.heightTexture, textureOffset);
 }
 
 void offsetMaterialTextures(Material& m, TextureId textureOffset) {
@@ -69,6 +71,7 @@ void offsetMaterialTextures(Material& m, TextureId textureOffset) {
     offsetTextureRef(m.normalTexture, textureOffset);
     offsetTextureRef(m.emissiveTexture, textureOffset);
     offsetTextureRef(m.occlusionTexture, textureOffset);
+    offsetTextureRef(m.heightTexture, textureOffset);
 }
 
 std::vector<TextureId> TextureSharing::add(std::vector<TextureData>& sceneTextures,
@@ -110,6 +113,7 @@ void remapMaterialTextures(Material& m, const std::vector<TextureId>& table) {
     remapRef(m.normalTexture, table);
     remapRef(m.emissiveTexture, table);
     remapRef(m.occlusionTexture, table);
+    remapRef(m.heightTexture, table);
 }
 
 void remapEntityTextures(Entity& e, const std::vector<TextureId>& table) {

@@ -292,6 +292,9 @@ struct ObjectUniforms {
     swayGain: vec4<f32>,       // x = steady, y = gust, z = flutter gain, w = 1 when it sways
     swayTiming: vec4<f32>,     // x = delay (s), y = flutter omega, z = bend curve, w = bend limit
     swayRandom: vec4<f32>,     // the model's randoms (x and z read); w = amplitude variance
+    // ADR-3147: the material's height map. x = depth in metres from white to black (0 = off), y = the view march's most
+    // steps, z = the shadow march's steps (0 = none), w = 0. Read only with texture-mask bit 32 (pbr_shade.wgsl).
+    height: vec4<f32>,
 };
 
 // ADR-703 (FXL): one owner's folded effect state, 16 lanes. Mirrors world::EntityFxRecord; the

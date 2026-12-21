@@ -86,6 +86,8 @@ constexpr std::array kMaterial{
     CoverageRow{"normalTexture", D::Traced, "the raster's cotangent frame from the triangle's uv gradient (ADR-2251)"},
     CoverageRow{"emissiveTexture", D::Traced, "at the hit and at a light sample alike (ADR-2247)"},
     CoverageRow{"occlusionTexture", D::NotApplicable, "a path tracer computes occlusion"},
+    CoverageRow{"heightTexture", D::Degraded, "no parallax: traced as the flat surface with its normal map (ADR-3147)"},
+    CoverageRow{"heightDepth", D::Degraded, "no parallax: traced as the flat surface with its normal map (ADR-3147)"},
     CoverageRow{"toon", D::Unsupported, "cel lighting is a raster shading model"},
     CoverageRow{"wire", D::Unsupported, "edge lines are a raster pass"},
     CoverageRow{"thinFilm", D::Degraded, "traced as the bare material"},

@@ -653,3 +653,106 @@ TEST_CASE("material.set_textures on a terrain refuses what the ground cannot tak
     REQUIRE(dry.success);
     CHECK(terrainOf(rig)->materialTextures.size() == 1);
 }
+
+// ---- ADR-3147: height maps ----------------------------------------------------------------------------------------
+//
+// A model's material takes a height map (`height`) and its depth in metres (`heightDepth`, default 0.02). The loader
+// puts both on the material, linear; the tool sets them like any other slot; a terrain refuses them in plain words; the
+// renderer's lane packs them only where the march can be right (an opaque, lit material at a tier that marches).
+
+TEST_CASE("a model's height map reaches its material, linear, with its depth in metres", "[composition][gltf][material-textures][height-maps]") {
+    const fs::path dir = testsupport::processTempDir() / "mst_comp";
+    writeFlat(dir / "art/h.png", 4, 4, 90, 90, 90);
+    SECTION("with a depth") {
+        CompRig rig(json{{"Rock", {{"height", asset("art/h.png")}, {"heightDepth", 0.035}}}});
+        const scene::Entity* rock = entityOf(rig.scene(), "Rock");
+        REQUIRE(rock != nullptr);
+        REQUIRE(rock->material.heightTexture.valid());
+        CHECK(rock->material.heightDepth == Catch::Approx(0.035f));
+        const scene::TextureData& h = rig.scene().textures[rock->material.heightTexture.texture];
+        CHECK(h.format == scene::TextureFormat::Rgba8Unorm); // data, not colour
+        CHECK(h.data[0] == 90);
+        CHECK_FALSE(entityOf(rig.scene(), "Plain")->material.heightTexture.valid());
+        // written back as given
+        const json written = rig.comp->toJson().at("nodes").at(0).at("materialTextures").at("Rock");
+        CHECK(written.at("height").at("asset") == "art/h.png");
+        CHECK(written.at("heightDepth").get<double>() == Catch::Approx(0.035));
+    }
+    SECTION("without one: 2 cm, and no depth written back") {
+        CompRig rig(json{{"Rock", {{"height", asset("art/h.png")}}}});
+        const scene::Entity* rock = entityOf(rig.scene(), "Rock");
+        REQUIRE(rock != nullptr);
+        CHECK(rock->material.heightDepth == Catch::Approx(scene::kDefaultHeightDepth));
+        CHECK(scene::kDefaultHeightDepth == Catch::Approx(0.02f));
+        CHECK_FALSE(rig.comp->toJson().at("nodes").at(0).at("materialTextures").at("Rock").contains("heightDepth"));
+    }
+}
+
+TEST_CASE("a height key the loader cannot use is refused in plain words", "[composition][gltf][material-textures][height-maps]") {
+    const fs::path dir = testsupport::processTempDir() / "mst_comp";
+    fs::create_directories(dir);
+    const fs::path glb = rockGlb("mst_height_refuse_rock");
+    fs::copy_file(glb, dir / "rock.glb", fs::copy_options::overwrite_existing);
+    assets::AssetRegistry registry{dir};
+    const auto load = [&](const json& block) {
+        json node{{"name", "rock"}, {"kind", "gltf"}, {"asset", "rock.glb"}, {"materialTextures", block}};
+        return scene::Composition::fromJson(json{{"format", "avgen-scene"}, {"version", 1}, {"name", "t"}, {"nodes", {node}}},
+                                            registry);
+    };
+    const auto deep = load(json{{"Rock", {{"height", asset("h.png")}, {"heightDepth", 0.6}}}});
+    REQUIRE_FALSE(deep.has_value());
+    CHECK(deep.error().message.find("heightDepth") != std::string::npos);
+    CHECK_FALSE(load(json{{"Rock", {{"heightDepth", -0.01}}}}).has_value());
+    CHECK_FALSE(load(json{{"Rock", {{"heightDepth", "2cm"}}}}).has_value());
+    CHECK_FALSE(load(json{{"Rock", {{"height", "h.png"}}}}).has_value()); // a file is {"asset": ...}
+    // a terrain's ground does not read one yet, and says so
+    const auto terrain = loadTerrain(json{{"ground", {{"baseColor", asset("a.png")}, {"height", asset("h.png")}}}});
+    REQUIRE_FALSE(terrain.has_value());
+    CHECK(terrain.error().message.find("height map") != std::string::npos);
+}
+
+TEST_CASE("material.set_textures sets a height map and its depth, and a terrain refuses one", "[api][material-textures][height-maps]") {
+    ToolRig rig("height");
+    writeFlat(rig.folder / "art/materials/rock/rock_height.png", 8, 4, 128, 128, 128);
+    json args = goodArgs();
+    args["maps"]["height"] = "art/materials/rock/rock_height.png";
+    args["heightDepth"] = 0.03;
+    const auto r = rig.set(args);
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(r.result.at("set").at("height").get<std::string>() == "art/materials/rock/rock_height.png 8x4");
+    CHECK(r.result.at("textures") == json::array({"baseColor", "normal", "orm", "height"}));
+    CHECK(r.result.at("heightDepth").get<double>() == Catch::Approx(0.03));
+    REQUIRE(rig.node()->materialTextures.size() == 1);
+    CHECK(rig.node()->materialTextures[0].height == "art/materials/rock/rock_height.png");
+    rig.frames();
+    const scene::Entity* rock = entityOf(rig.engine.scene(), "Rock");
+    REQUIRE(rock != nullptr);
+    CHECK(rock->material.heightTexture.valid());
+    CHECK(rock->material.heightDepth == Catch::Approx(0.03f));
+    // the reads say so
+    const auto got = rig.s->call("scene.get_node", json{{"name", "rock"}});
+    REQUIRE(got.success);
+    for (const json& m : got.result.at("materials")) {
+        if (m.at("name") == "Rock") {
+            CHECK(m.at("textures").at("height") == "art/materials/rock/rock_height.png");
+            CHECK(m.at("heightDepth").get<double>() == Catch::Approx(0.03));
+        }
+    }
+    // depth alone changes the depth and keeps the map
+    REQUIRE(rig.set(json{{"node", "rock"}, {"material", "Rock"}, {"heightDepth", 0.01}}).success);
+    CHECK(rig.node()->materialTextures[0].heightDepth == Catch::Approx(0.01f));
+    CHECK_FALSE(rig.node()->materialTextures[0].height.empty());
+    // refusals
+    auto bad = rig.set(json{{"node", "rock"}, {"material", "Rock"}, {"heightDepth", 2}});
+    CHECK(code(bad) == "OUT_OF_RANGE");
+    bad = rig.set(json{{"node", "rock"}, {"material", "Rock"}, {"maps", {{"hieght", "art/materials/rock/rock_height.png"}}}});
+    CHECK(code(bad) == "INVALID_ARGUMENTS");
+    CHECK(bad.error->details.at("didYouMean") == json::array({"height"}));
+    addTerrain(rig);
+    writeFlat(rig.folder / "art/materials/wet/wet_height.png", 8, 8, 128, 128, 128);
+    bad = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"maps", {{"height", "art/materials/wet/wet_height.png"}}}});
+    CHECK(code(bad) == "INVALID_ARGUMENTS");
+    CHECK(bad.error->message.find("height map") != std::string::npos);
+    CHECK(terrainOf(rig)->materialTextures.empty());
+}

@@ -252,6 +252,21 @@ back as authored. Its pixels carry the lake's own identifier in the id AOV (ADR-
 ([water.md](water.md#shaping-the-frames-reflection-adr-2021)) shape what the lake reflects, and `reflectBlended`
 (ADR-2022) puts the frame's alpha-blended meshes, such as a translucent waterfall, in its reflection.
 
+A `gltf` node may carry `"materialTextures"` (ADR-3110) to point some of its glTF materials at image files in the
+project, which replace the asset's own maps: `baseColor`, `normal`, `orm` (or `occlusion`, `roughness`, `metallic`),
+`emissive` and `height`, each `{"asset": file}`, with `uvScale` and `normalConvention`. A `height` map (ADR-3147),
+white high and black low, draws the material with parallax occlusion mapping: `heightDepth` is how many metres its black
+sits below its white (default 0.02, at most 0.5). It applies to opaque, lit materials; the Preview tier draws it flat.
+`material.set_textures` writes the key.
+
+```json
+{ "name": "oak", "kind": "gltf", "asset": "art/out/oak.glb",
+  "materialTextures": { "bark": { "baseColor": { "asset": "art/materials/bark/bark_baseColor.png" },
+                                  "normal": { "asset": "art/materials/bark/bark_normal.png" },
+                                  "height": { "asset": "art/materials/bark/bark_height.png" },
+                                  "heightDepth": 0.03, "uvScale": [2, 4] } } }
+```
+
 ### `cameraDirection` — more than one camera (ADR-245)
 
 Optional, and written only when the scene has more than the one camera it has always had, so a scene

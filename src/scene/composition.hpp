@@ -351,6 +351,10 @@ struct CompositionNode {
     struct MaterialTextures {
         std::string material;
         std::string baseColor, normal, orm, occlusion, roughness, metallic, emissive; // as written ("" = the asset's own)
+        // ADR-3147 (models only): a height map, white high, and how deep its black sits below its white in metres
+        // (< 0 = kDefaultHeightDepth). The surface is drawn with parallax occlusion mapping.
+        std::string height;
+        float heightDepth = -1.0f;
         glm::vec2 uvScale{1.0f, 1.0f};  // tiles per UV unit, for a tileable material on a UV'd mesh
         bool normalDirectX = false;     // the normal map's green points down: flipped on load (glTF is OpenGL, Y+)
         // Terrain nodes only (the sets are named "ground" and "rock"; maps baseColor, normal, orm): the ground is textured
@@ -362,7 +366,7 @@ struct CompositionNode {
         glm::vec2 slope{-1.0f, -1.0f};
         [[nodiscard]] bool empty() const {
             return baseColor.empty() && normal.empty() && orm.empty() && occlusion.empty() && roughness.empty() &&
-                   metallic.empty() && emissive.empty();
+                   metallic.empty() && emissive.empty() && height.empty();
         }
     };
     std::vector<MaterialTextures> materialTextures;

@@ -4,6 +4,7 @@
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
+#include "rendering/height_pack.hpp"
 #include "rendering/optics_pack.hpp"
 #include "rendering/toon_pack.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
@@ -72,7 +73,7 @@ std::uint64_t materialKey(const scene::Material& m) {
         h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
     };
     for (const auto* ref : {&m.baseColorTexture, &m.metallicRoughnessTexture, &m.normalTexture, &m.emissiveTexture,
-                            &m.occlusionTexture}) {
+                            &m.occlusionTexture, &m.heightTexture}) {
         mix(ref->texture);
     }
     const scene::TextureRef& sampler = materialSamplerRef(m); // ADR-2177
@@ -335,8 +336,8 @@ Result<void> SceneRenderer::init() {
         // 0 sampler, 1..5 the glTF textures, then ADR-030: 6 the material program block, 7 the
         // 16-byte select region naming this material's program, 8 the field block (only the entity
         // pass reads it there; procedural.wgsl and sdf_raymarch.wgsl bind their own at group 1). ADR-1642: 9 and 10
-        // the program texture arrays (sRGB, linear), 11 their repeating sampler.
-        std::array<wgpu::BindGroupLayoutEntry, 12> entries{};
+        // the program texture arrays (sRGB, linear), 11 their repeating sampler. ADR-3147: 12 the height map.
+        std::array<wgpu::BindGroupLayoutEntry, 13> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Fragment;
         entries[0].sampler.type = wgpu::SamplerBindingType::Filtering;
@@ -369,6 +370,10 @@ Result<void> SceneRenderer::init() {
         entries[11].binding = 11;
         entries[11].visibility = wgpu::ShaderStage::Fragment;
         entries[11].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[12].binding = 12;
+        entries[12].visibility = wgpu::ShaderStage::Fragment;
+        entries[12].texture.sampleType = wgpu::TextureSampleType::Float;
+        entries[12].texture.viewDimension = wgpu::TextureViewDimension::e2D;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "material-layout";
         desc.entryCount = entries.size();
@@ -2232,6 +2237,11 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
              q.particleCullDistance = 60.0f;
          },
          "particleSpawnScale<=0.7, particleCullDistance=60 m (non-hero emitters beyond it skipped)"},
+        // ADR-3147: height maps drawn flat (normal map only), so the march's cost is a difference of two runs.
+        {"noparallax", [](QualitySettings& q) { q.parallaxSteps = 0; q.parallaxShadowSteps = 0; },
+         "parallaxSteps=0 (height maps drawn flat, with their normal maps)"},
+        {"noparallaxshadow", [](QualitySettings& q) { q.parallaxShadowSteps = 0; },
+         "parallaxShadowSteps=0 (the parallax march without self-shadowing)"},
         {"noprograms", [](QualitySettings& q) { q.materialProgramsOff = true; },
          "materialProgramsOff (programs bypassed: what they cost, a diagnostic arm only)"},
         {"nomultiscatter", [](QualitySettings& q) { q.multiScatter = false; },
@@ -2273,6 +2283,7 @@ std::uint32_t SceneRenderer::litFeaturesInUse(const scene::Scene& scene, const F
         if (obj.fxA.z != 0.0f) mask |= kLitFx;
         if (obj.toon0.x > 0.5f) mask |= kLitToon;
         if (obj.optics.x > 0.0f || obj.optics.z != 0.0f) mask |= kLitOptics;
+        if (obj.height.x > 0.0f) mask |= kLitHeight; // ADR-3147
         if (!qualitySettings_.materialProgramsOff && entity != nullptr && !entity->material.program.empty() &&
             materialPrograms_->slotOf(entity->material.program) >= 0) {
             mask |= kLitPrograms;
@@ -3350,7 +3361,7 @@ const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& m
     if (!programTexturesSrgb_.valid()) {
         uploadProgramTextures(scene::Scene{}); // ADR-1642: the 1x1 defaults, before any scene names an image
     }
-    std::array<wgpu::BindGroupEntry, 12> entries{};
+    std::array<wgpu::BindGroupEntry, 13> entries{};
     entries[0].binding = 0;
     entries[0].sampler = samplers_->get(materialSamplerRef(material));
     entries[1].binding = 1;
@@ -3379,6 +3390,8 @@ const wgpu::BindGroup& SceneRenderer::materialBindGroup(const scene::Material& m
     entries[10].textureView = programTexturesLinear_.view;
     entries[11].binding = 11;
     entries[11].sampler = programTextureSampler_;
+    entries[12].binding = 12; // ADR-3147: white (no relief) when the material has none
+    entries[12].textureView = textureOrDefault(material.heightTexture, whiteLinear_).view;
     wgpu::BindGroupDescriptor desc{};
     desc.label = "material-bind-group";
     desc.layout = materialLayout_;
@@ -4709,6 +4722,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (has(m.normalTexture)) mask |= 4;
         if (has(m.emissiveTexture)) mask |= 8;
         if (has(m.occlusionTexture)) mask |= 16;
+        obj.height = packHeight(m, qualitySettings_, has(m.heightTexture)); // ADR-3147
+        if (obj.height.x > 0.0f) mask |= kHeightTextureBit;
         obj.flags = glm::vec4(static_cast<float>(m.alphaMode), m.alphaCutoff, m.unlit ? 1.0f : 0.0f,
                               static_cast<float>(mask));
         // ADR-086: a skinned entity only counts as one if its mesh carries influences and the

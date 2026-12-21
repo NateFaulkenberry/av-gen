@@ -462,7 +462,7 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
                     const std::pair<const char*, const std::string*> slots[] = {
                         {"baseColor", &mt.baseColor}, {"normal", &mt.normal},       {"orm", &mt.orm},
                         {"occlusion", &mt.occlusion}, {"roughness", &mt.roughness}, {"metallic", &mt.metallic},
-                        {"emissive", &mt.emissive}};
+                        {"emissive", &mt.emissive},   {"height", &mt.height}};
                     for (const auto& [slot, path] : slots) {
                         if (!path->empty()) {
                             maps[slot] = *path;
@@ -474,6 +474,9 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
                     }
                     if (mt.normalDirectX) {
                         m["normalConvention"] = "directx";
+                    }
+                    if (!mt.height.empty()) {
+                        m["heightDepth"] = mt.heightDepth >= 0.0f ? mt.heightDepth : scene::kDefaultHeightDepth;
                     }
                 }
                 materials.push_back(std::move(m));
@@ -5167,7 +5170,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                         for (const auto& [slot, path] : {std::pair<const char*, const std::string*>{"baseColor", &mt.baseColor},
                                                          {"normal", &mt.normal}, {"orm", &mt.orm}, {"occlusion", &mt.occlusion},
                                                          {"roughness", &mt.roughness}, {"metallic", &mt.metallic},
-                                                         {"emissive", &mt.emissive}}) {
+                                                         {"emissive", &mt.emissive}, {"height", &mt.height}}) {
                             if (!path->empty()) {
                                 slots.push_back(slot);
                             }

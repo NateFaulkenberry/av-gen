@@ -27,6 +27,7 @@
 override LIT_TOON: bool = true;        // ADR-1071 cel lighting (a material's `toon`)
 override LIT_STYLED: bool = true;      // ADR-058 the scene-wide stylised path (`environment.stylized`)
 override LIT_AREA_LIGHTS: bool = true; // ADR-033 area, disk and tube lights (LTC and representative point)
+override LIT_HEIGHT: bool = true;      // ADR-3147 a height map's parallax and its self-shadowing (pbr_shade.wgsl)
 
 fn lightSafeNormalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let len2 = dot(v, v);
@@ -163,6 +164,10 @@ struct ShadeContext {
     anisotropy: f32,
     anisoT: vec3<f32>,
     anisoB: vec3<f32>,
+    // ADR-3147: how much of the first two directional lights a height map's own relief blocks at this fragment, 0..1
+    // (pbr_shade.wgsl's parallax shadow march). Zero in a zero-initialised context, and on every surface without a
+    // height map, so the lights are what they always were.
+    heightShadow: vec2<f32>,
 };
 
 // ---- ADR-1143: anisotropic GGX and the thin-film tint ----------------------------------------------
@@ -698,7 +703,13 @@ fn directLighting(ctx: ShadeContext) -> LightSample {
         // Directional lights reach every fragment, so they never enter the grid.
         let down = waterDownwelling(ctx.worldPos); // ADR-1910: 1 unless the scene has a water column
         for (var i = 0u; i < directional; i = i + 1u) {
-            let s = evaluateLightAny(i, ctx);
+            var s = evaluateLightAny(i, ctx);
+            // ADR-3147: the grooves a height map shadows from this light (none on a surface without one).
+            if (LIT_HEIGHT && i < 2u && ctx.heightShadow[i] > 0.0) {
+                let lit = 1.0 - ctx.heightShadow[i];
+                s.diffuse = s.diffuse * lit;
+                s.specular = s.specular * lit;
+            }
             total.diffuse = total.diffuse + s.diffuse * down;
             total.specular = total.specular + s.specular * down;
         }

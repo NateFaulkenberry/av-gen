@@ -34,6 +34,8 @@ The model needs UVs. One call is about 20 s for a simple model at 2048.
 | `art/work/<asset>/maps/handoff.json` | what made the maps |
 | `art/src/painter/<asset>.spp` | the editable Painter project: the source |
 
+Painter writes no height map yet (its export bakes the relief into the normal map).
+
 A model with several materials has one texture set each: the files are then `<asset>_<set>_<map>.png` and `maps` is
 grouped by set.
 
