@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "ai/signal_source_tools.hpp"
 #include "api/asset_root.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
@@ -702,8 +703,12 @@ json outputSchemaFor(std::string_view name) {
         return setOutcome;
     }
     if (name == "signal.list") {
-        return obj({{"signals", schema::array(signal, "Matches")}, {"matched", schema::integer("All matches")}},
-                   {"signals", "matched"});
+        return obj({{"signals", schema::array(signal, "Matches")},
+                    {"matched", schema::integer("All matches")},
+                    {"sources", schema::array(any("{kind, name, editable, outputs, settings, parameters}"),
+                                              "The signal sources (lfo, noise, ...) that match, with their settings and "
+                                              "parameter values; signal.create_source makes one")}},
+                   {"signals", "matched", "sources"});
     }
     if (name == "modulation.list") {
         return obj({{"routes", schema::array(route, "The routes, by index")},
@@ -5835,7 +5840,9 @@ void registerAudioTools(ToolRegistry& registry) {
     add(registry, "signal.list", "List signals",
         "Every named control signal on the bus and its current value: audio bands, tempo, beat "
         "phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. "
-        "These are the sources a modulation route can be built from -- use the exact names here.",
+        "These are the sources a modulation route can be built from -- use the exact names here. `sources` lists "
+        "the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, "
+        "settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
         schema::object({{"query", schema::string("Case-insensitive fragment of a name or label, e.g. 'bass', 'kick'")},
                         {"eventsOnly", schema::boolean("Only momentary event signals")},
                         {"limit", schema::integer("Maximum results", 1, kMaxLimit)}}),
@@ -5868,6 +5875,7 @@ void registerAudioTools(ToolRegistry& registry) {
             json out;
             out["signals"] = std::move(list);
             out["matched"] = matched;
+            out["sources"] = eventsOnly ? json::array() : signalSourcesJson(engine, query);
             return ToolResult::ok(std::move(out), fmt::format("{} signal(s)", matched));
         });
 
@@ -6940,6 +6948,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerSequencerTools(registry);
     registerAudioTools(registry);
     registerModulationTools(registry);
+    registerSignalSourceTools(registry);
     registerPerformanceTools(registry);
 }
 

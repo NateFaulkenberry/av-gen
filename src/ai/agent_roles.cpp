@@ -67,7 +67,9 @@ AgentRole engineRole() {
         "parameter animation tracks or modulation routes, put them in clearly named groups before you finish "
         "(timeline.organise, or timeline.create_group and timeline.move with `tracks`, `params` and `routes`; never a "
         "document.patch of timelineGroups), and never change a group the person arranged (arrangedBy owner) beyond "
-        "adding a new track at its end. " kEngineFiles " " kWebResearch,
+        "adding a new track at its end. A value that should flicker, pulse, wobble or breathe on its own is a signal "
+        "source and a route, never keys set by hand: signal.create_source (noise for a flicker, lfo for a pulse or a "
+        "breath), then modulation.create from its signal to the parameter. " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 

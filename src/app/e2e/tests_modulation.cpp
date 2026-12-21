@@ -416,6 +416,59 @@ void addModulationTests(std::vector<TestDef>& out) {
             .check("no error logged", noErrorsLogged)
             .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
             .take());
+
+    // A source an agent makes with signal.create_source is the rack the Sources tab draws: it shows there, with its signal,
+    // and the tab's own x takes it away again. The source is made by the tool; the tab is opened and read with the pointer.
+    out.push_back(
+        T("modulation.agent-made-source", "modulation", "A source made with signal.create_source shows in the Sources tab, and the tab's x removes it")
+            .screen("Advanced > Modulation > Sources")
+            .component("Sources tab")
+            .expect("a noise source made through the engine API is listed in Sources as \"noise flicker\" with its noise.flicker "
+                    "level, and its x removes it from the project")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the source, made through the API",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("signal.create_source", {{"kind", "noise"}, {"name", "flicker"}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("signal.create_source: " + err);
+                  })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
+            .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
+            .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
+            .click("the Sources tab", exactly(kModulation, "Sources"))
+            .frames("settle", 6)
+            .check("the source is listed with its signal",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (!d.present(in(kModulation, "noise flicker"))) {
+                           return "no \"noise flicker\" in Sources: " + d.items().near(kModulation, 30);
+                       }
+                       if (!d.present(in(kModulation, "noise.flicker"))) {
+                           return "no noise.flicker level in Sources: " + d.items().near(kModulation, 30);
+                       }
+                       return std::nullopt;
+                   })
+            .click("its x", exactly(kModulation, "x"))
+            .frames("settle", 6)
+            .check("it is gone from the tab and from the project",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.present(in(kModulation, "noise flicker"))) {
+                           return "the source is still listed";
+                       }
+                       const json got = d.callTool("signal.list", {{"query", "flicker"}});
+                       if (got.is_object() && !got.value("sources", json::array()).empty()) {
+                           return "signal.list still has it: " + got.dump();
+                       }
+                       return std::nullopt;
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no source left",
+                     [](Driver& d) {
+                         std::string err;
+                         (void)d.callTool("signal.remove_source", {{"name", "flicker"}}, &err);
+                         return StepResult::done();
+                     })
+            .take());
 }
 
 } // namespace avgen::app::e2e

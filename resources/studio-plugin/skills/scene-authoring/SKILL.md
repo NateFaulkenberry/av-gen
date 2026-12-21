@@ -18,7 +18,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
    transform, asset, the parameter paths that drive it).
 2. `parameter.search` finds a parameter by a fragment of its path or label. **Never guess a path.** `parameter.get`
    returns the current value, the default, and the hard and soft range a set is clamped to.
-3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...). `capability.list` says what the
+3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
    engine supports.
 
 ## Build
@@ -36,6 +36,14 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   optional `chain` (gain, offset, curve, clamp, threshold, attack and decay, envelope, remap). The result says whether
   the route `bound` and gives a `liveness` verdict (live, dead, hazard): a dead or hazard route needs fixing. Edit with
   `modulation.set_depth`, `modulation.set_route`, `modulation.remove`; list with `modulation.list`.
+- **Flicker, pulse, wobble, breathing.** A value that should move on its own is a source and a route; never key it by
+  hand. `signal.create_source` makes the source: `kind` `noise` for a flicker, shimmer or drift, `lfo` for a pulse, wobble or
+  breath (`random`, `envelope`, `timeline` and `macro` are there too), a `name`, and optional `settings` and `parameters`
+  (`rate`, `shape`, `seed` and the rest, with the ranges the tool lists). Its `outputs` name the signal (`noise.fire`);
+  connect that to the parameter with `modulation.create`, for a light `lights/<name>/intensity`, with an `amount` and an
+  `op` (`add` for a swing around the light's own value, `multiply` for a dip). A noise or lfo source plays the same on
+  every play and after a seek. `signal.set_source` changes one; `signal.remove_source` removes one, and refuses while a
+  route uses it, naming the route (`removeRoutes: true` removes those with it). `signal.list` shows the sources.
 - **Camera.** `camera.set` moves the camera. `camera.get` lists the scene's cameras and
   the Auto-director's state; `camera.add`, `camera.set_rig` and `camera.remove` edit the collection. The Auto-director's cut: `camera.direct`
   makes it, and re-makes it after a settings change (`director.stale` in `camera.get`; a patch of `/autoDirector` never re-cuts

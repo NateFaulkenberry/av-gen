@@ -35,7 +35,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [sequence](#sequence) (4)
 - [sequencer](#sequencer) (6)
 - [session](#session) (1)
-- [signal](#signal) (1)
+- [signal](#signal) (4)
 - [timeline](#timeline) (10)
 - [transaction](#transaction) (4)
 - [transport](#transport) (3)
@@ -1907,7 +1907,7 @@ Output schema: `{"additionalProperties":true,"properties":{"assistant":{"descrip
 
 MCP name `signal_list`. Class `read`. Permissions: none. Requires: nothing. Since API 3. Flags: readOnly, idempotent.
 
-Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here.
+Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1915,7 +1915,67 @@ Every named control signal on the bus and its current value: audio bands, tempo,
 | `limit` | integer |  | >= 1.0, <= 200.0 | Maximum results |
 | `query` | string |  |  | Case-insensitive fragment of a name or label, e.g. 'bass', 'kick' |
 
-Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"signals":{"description":"Matches","items":{"additionalProperties":true,"properties":{"fired":{"description":"An event that fired in the last evaluated frame","type":"boolean"},"isEvent":{"description":"A momentary event","type":"boolean"},"label":{"description":"What it is","type":"string"},"max":{"description":"Declared maximum","type":"number"},"min":{"description":"Declared minimum","type":"number"},"name":{"description":"Signal name","type":"string"},"value":{"description":"Its value","type":"number"}},"required":["name","value","isEvent"],"type":"object"},"type":"array"}},"required":["signals","matched"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"signals":{"description":"Matches","items":{"additionalProperties":true,"properties":{"fired":{"description":"An event that fired in the last evaluated frame","type":"boolean"},"isEvent":{"description":"A momentary event","type":"boolean"},"label":{"description":"What it is","type":"string"},"max":{"description":"Declared maximum","type":"number"},"min":{"description":"Declared minimum","type":"number"},"name":{"description":"Signal name","type":"string"},"value":{"description":"Its value","type":"number"}},"required":["name","value","isEvent"],"type":"object"},"type":"array"},"sources":{"description":"The signal sources (lfo, noise, ...) that match, with their settings and parameter values; signal.create_source makes one","items":{"description":"{kind, name, editable, outputs, settings, parameters}"},"type":"array"}},"required":["signals","matched","sources"],"type":"object"}`
+
+### `signal.create_source`: Add a signal source
+
+MCP name `signal_create_source`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Make a signal source: a value that moves by itself, which a modulation route can then drive any parameter from. Use it for a flicker, a pulse, a wobble or a breath, instead of keying the parameter by hand: create the source, then modulation.create from its signal (named in `outputs`) to the parameter. Its name is lower-case letters, digits and _, and no two sources share a name. A noise or random source is seeded (from its name unless you give `seed`), so it plays the same every time, and a noise, lfo or timeline source lands where a play would after a seek; a random or envelope source depends on the events before it, so a seek starts it over. Settings and parameters not named keep their defaults; a name this kind does not have, or a value outside its range, is refused. The kinds:
+- lfo: a repeating wave of time. Signals lfo.<name> (0 to 1) and lfo.<name>.bipolar (-1 to 1). Breathing, pulsing, swaying.
+  settings: shape: sine, triangle, saw, square or samplehold (a new level each cycle).
+  parameters: rate (0 to 100, default 0.5): cycles per second; phase (0 to 1, default 0): where in the cycle it starts; pulseWidth (0 to 1, default 0.5): the share of a square wave that is high; beatSync (true or false, default false): true: cycle on the music's beats, beatsPerCycle each; needs a tempo; beatsPerCycle (0.25 to 16, default 1): beats in one cycle when beatSync is on.
+- noise: a smooth random wander, the same every play. Signal noise.<name> (0 to 1). Flicker, shimmer, wobble, drift.
+  settings: seed: whole number 0 to 4294967295; the same seed always gives the same wander (default: from the name).
+  parameters: rate (0.01 to 100, default 1): how many new random points per second; higher is busier; smoothness (0 to 1, default 1): 0 jumps between points, 1 glides between them.
+- random: a new random value each time its trigger fires. Signal random.<name> (0 to 1).
+  settings: cycle: 0 to 64; above 1 it steps through that many even levels in turn instead of drawing at random; seed: whole number 0 to 4294967295 (default: from the name); trigger: the event signal that draws a new value (default audio.onset).
+  parameters: slewMs (0 to 5000, default 0): milliseconds to glide to each new value; 0 jumps.
+- envelope: a hit-shaped rise and fall each time its trigger fires. Signal env.<name> (0 to 1).
+  settings: trigger: the event signal that fires it (default audio.onset).
+  parameters: attackMs (0 to 60000, default 10): milliseconds to rise to 1; decayMs (0 to 60000, default 150): milliseconds to fall to the sustain level; sustain (0 to 1, default 0.4): the level held after the decay; holdMs (0 to 60000, default 100): milliseconds held at the sustain level; releaseMs (0 to 60000, default 300): milliseconds to fall to 0.
+- timeline: a curve you key by time, or hits at times. Signal timeline.<name> (0 to 1).
+  settings: keys: [{time (seconds), value, interp: step, linear or smooth}], replaced whole; loopLength: seconds, 0 or more; 0 does not loop; mode: value (the keys are a curve) or event (each key above 0 is a one-frame hit).
+  parameters: offset (-3600 to 3600, default 0): seconds the keys are shifted by; scale (0.01 to 100, default 1): speed of the keys' time.
+- macro: named knobs that fan out through routes. Signals macro.<knob> (0 to 1).
+  settings: knobs: [{name, default 0 to 1}], replaced whole; each knob is the parameter macros/<name> and the signal macro.<name>.
+  parameters: none (a knob's value is the parameter macros/<knob>).
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `kind` | string, one of `lfo`, `noise`, `random`, `envelope`, `timeline`, `macro` | yes |  | What kind of source |
+| `name` | string | yes |  | Its name, e.g. 'flicker'; the signal is <kind prefix>.<name> |
+| `parameters` | object |  |  |  |
+| `settings` | object |  |  |  |
+
+Output schema: `{"additionalProperties":false,"properties":{"editable":{"description":"signal.set_source and signal.remove_source work on it","type":"boolean"},"kind":{"description":"The source's kind","type":"string"},"name":{"description":"Its name","type":"string"},"outputs":{"description":"The signals it publishes: the `source` of a modulation.create","items":{"description":"Signal name","type":"string"},"type":"array"},"parameters":{"additionalProperties":true,"properties":{},"type":"object"},"settings":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["kind","name","outputs","settings","parameters"],"type":"object"}`
+
+### `signal.set_source`: Change a signal source
+
+MCP name `signal_set_source`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Change an existing source's settings and parameters; whatever is not named stays as it was. The names and ranges are those of signal.create_source. A change that is refused leaves the source as it was.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The source's name (signal.list shows them) |
+| `parameters` | object |  |  |  |
+| `settings` | object |  |  |  |
+
+Output schema: `{"additionalProperties":false,"properties":{"editable":{"description":"signal.set_source and signal.remove_source work on it","type":"boolean"},"kind":{"description":"The source's kind","type":"string"},"name":{"description":"Its name","type":"string"},"outputs":{"description":"The signals it publishes: the `source` of a modulation.create","items":{"description":"Signal name","type":"string"},"type":"array"},"parameters":{"additionalProperties":true,"properties":{},"type":"object"},"settings":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["kind","name","outputs","settings","parameters"],"type":"object"}`
+
+### `signal.remove_source`: Remove a signal source
+
+MCP name `signal_remove_source`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Delete a source. A route that reads it, takes its depth from it or writes to its parameters would be left doing nothing, so the call is refused and names those routes; pass removeRoutes: true to remove them together with the source, in the same undo step. A source that triggers another source is refused too, and the other must go first. Routes a procedural graph or an entity owns are never removed.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The source's name |
+| `removeRoutes` | boolean |  |  | Also remove the routes that use it |
+
+Output schema: `{"additionalProperties":false,"properties":{"remaining":{"description":"Sources left","type":"integer"},"removed":{"additionalProperties":true,"properties":{},"type":"object"},"removedRoutes":{"description":"The routes removed with it","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["removed","removedRoutes","remaining"],"type":"object"}`
 
 ## timeline
 
