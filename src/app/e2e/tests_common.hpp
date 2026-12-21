@@ -84,6 +84,7 @@ void addSceneTests(std::vector<TestDef>& out);
 void addAssetTests(std::vector<TestDef>& out);
 void addRenderTests(std::vector<TestDef>& out);
 void addRegressTests(std::vector<TestDef>& out);
+void addAgentRenderRegressTests(std::vector<TestDef>& out); // ADR-364 amendment; after the layout tests
 void addInventoryTests(std::vector<TestDef>& out);
 void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
