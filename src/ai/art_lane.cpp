@@ -1463,10 +1463,20 @@ AppStatus ArtLane::blenderStatusLocked() const {
     return s;
 }
 
+void ArtLane::useStandIn(ArtLaneStandIn standIn) {
+    const std::lock_guard lock(mutex_);
+    standIn_ = standIn.answer ? std::make_shared<const ArtLaneStandIn>(std::move(standIn)) : nullptr;
+}
+
 ArtLaneStatus ArtLane::status() const {
     ArtLaneStatus s;
     {
         const std::lock_guard lock(mutex_);
+        if (standIn_) {
+            s.apps = standIn_->apps;
+            s.available = s.apps.any();
+            return s;
+        }
         s.blender = config_.blender;
         s.blenderMcp = config_.blenderMcp;
         s.apps.apps.push_back(blenderStatusLocked());
@@ -1484,6 +1494,12 @@ bool ArtLane::offers(std::string_view tool) const {
     const ArtToolSpec* spec = findArtTool(tool);
     if (spec == nullptr || !status().apps.available(spec->app)) {
         return false;
+    }
+    {
+        const std::lock_guard lock(mutex_);
+        if (standIn_) {
+            return true;
+        }
     }
     if (spec->app != "blender") {
         return true;
@@ -1719,6 +1735,19 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
     const ArtToolSpec* spec = findArtTool(tool);
     if (spec == nullptr) {
         return api::CallResult::refused(ToolError{ToolErrorCode::NotFound, fmt::format("'{}' is not an art tool", tool), "", nullptr});
+    }
+    std::shared_ptr<const ArtLaneStandIn> standIn;
+    {
+        const std::lock_guard lock(mutex_);
+        standIn = standIn_;
+    }
+    if (standIn) {
+        if (!standIn->apps.available(spec->app)) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
+                                                      fmt::format("{} is not available", artAppTitle(spec->app)),
+                                                      "make the asset with another application", nullptr});
+        }
+        return standIn->answer(tool, arguments);
     }
     if (spec->app == "painter") {
         return callPainter(tool, arguments, cancelled, owner);

@@ -52,5 +52,5 @@ grouped by set.
 - If the person's own Painter is open, Studio does not start another: say so.
 - "Painter didn't become ready" means it is waiting on a prompt only the person can answer: tell them to open Painter
   once, answer it and close it.
-- If the painter tools are not offered, Painter is not installed: use the Designer wear route (art-apps, chain 5) or
+- If the painter tools are not offered, Painter is not installed: use the Designer wear route (art-apps, chain 7) or
   Blender, and say why.
