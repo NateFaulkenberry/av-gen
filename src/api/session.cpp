@@ -850,6 +850,12 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             }
             joined->callLog.push_back(std::move(entry));
         }
+        if (engine.revisions().savedAt != revisionsBefore.savedAt) {
+            // A save inside the request (ADR-3157: the orchestrator's `project.save`) wrote everything before it: nothing
+            // is owed for those calls, only for what comes after.
+            joined->pendingBump = false;
+            joined->pendingScene = false;
+        }
         if (a.mutatesProject) {
             // Bumped once, at commit. A call that moved the counters itself (a save inside the transaction
             // records everything before it) resets the debt to what came after it.
@@ -1189,6 +1195,12 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     // pushes the transaction onto the edit history, which bumps).
     if (t.pendingBump && engine.revisions() == revisionsBefore) {
         engine.bumpProjectRevision(t.pendingScene ? app::RevisionScope::Scene : app::RevisionScope::Project);
+    }
+    if (engine.revisions().savedAt != t.revisionsSavedAt && engine.revisions().dirty()) {
+        // A save ran inside the request, so the file holds what the request had done by then. The commit's own history
+        // entry (the whole request as one undo) bumped the revision after it; when nothing came after the save the
+        // document is the saved one, and the project is clean (ADR-3157).
+        static_cast<void>(engine.compareWithSaved(app::UnrecordedChange::Report));
     }
     out["revisions"] = revisionsJson(engine.revisions());
     out["state"] = "committed";

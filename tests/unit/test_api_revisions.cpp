@@ -317,6 +317,41 @@ TEST_CASE("A save inside a transaction clears the flag, and a change after the s
     CHECK(sessionDirty(*s));
 }
 
+TEST_CASE("A request that saved ends clean, unless it changed something after the save (Studio's history sink)",
+          "[api][revisions][transaction][edits]") {
+    SavedProject p("saveclean");
+    app::EditSystem edits;
+    edits.attach(&p.engine);
+    api::LocalHost host(p.engine);
+    auto s = makeSession(host, {p.dir});
+    app::EditHistoryTransactionSink sink(p.engine, edits, s->transactionSink());
+    REQUIRE(s->setTransactionSink(&sink).has_value());
+    const auto request = [&](bool editAfterSave) {
+        const auto begun = s->call("transaction.begin", json{{"label", "a request"}});
+        REQUIRE(begun.success);
+        api::CallOptions in;
+        in.transaction = begun.result.at("id").get<std::string>();
+        in.irreversible = api::Irreversible::Accept;
+        REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", editAfterSave ? 0.31 : 0.32}}, in).success);
+        REQUIRE(s->call("project.save", json::object(), in).success);
+        if (editAfterSave) {
+            REQUIRE(s->call("parameter.set", json{{"path", "scene/volumeDensity"}, {"value", 0.33}}, in).success);
+        }
+        REQUIRE(s->call("transaction.commit", json{{"id", *in.transaction}}).success);
+    };
+    SECTION("nothing after the save: clean") {
+        request(false);
+        CHECK_FALSE(sessionDirty(*s));
+        CHECK_FALSE(p.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    }
+    SECTION("a change after the save: unsaved") {
+        request(true);
+        CHECK(sessionDirty(*s));
+        CHECK(p.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    }
+    REQUIRE(s->setTransactionSink(nullptr).has_value());
+}
+
 TEST_CASE("Studio's history sink: a Session call bumps once, and undo back to the save is clean",
           "[api][revisions][edits]") {
     SavedProject p("history");

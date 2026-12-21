@@ -234,6 +234,10 @@ TEST_CASE("Role allowlists: the art agent has no engine writes; nobody is offere
     }
     CHECK(ai::roleMayCall("engine", "scene.create_node", tools));
     CHECK(ai::roleMayCall("avgen", "parameter.set", tools));
+    // Saving is the orchestrator's alone: it answers the person, who asks for a save; the agents work inside its request.
+    CHECK(ai::roleMayCall("avgen", "project.save", tools));
+    CHECK_FALSE(ai::roleMayCall("engine", "project.save", tools));
+    CHECK_FALSE(ai::roleMayCall("art", "project.save", tools));
     CHECK_FALSE(ai::roleMayCall("somebody", "parameter.get", tools));
     CHECK_FALSE(ai::roleMayCall("", "parameter.get", tools));
 }
