@@ -68,17 +68,22 @@ as a path, check it against the scene, then mend what it touches.
    road there (looking back at a ship it has just passed). Put points where the path turns, not along straight runs, and
    keep the points of a bend a few metres apart so the curve does not swing wide of the gap you meant.
 3. **Check it.** `camera.check_route` flies the keys and lists where the eye comes within `radius` (default 0.3 m) of a
-   model, a scatter instance or the ground: the time, what it is, how close it got, and where. A route with no problems
-   still reports `minClearance`, the least room it had: if that is under a metre, widen it before a render shows it.
-   Trees are tested as boxes, so a wide crown counts as much as the trunk; name foliage-only layers in `ignore` if the
-   camera is meant to pass through leaves, and check again with a larger `radius` for the margin you want.
+   model, a scatter instance or the ground: the time, the kind (obstacle, ground, overhead), what it is and which part of
+   it, how close it got, and where. Every model is tested part by part by its own surface, so a tree's trunk, limbs and
+   crown are separate and the space under a limb is free; a wide ground mesh the path runs over is ground, not an
+   obstacle. Nothing needs leaving out for being large. A route with no problems still reports how tight it was:
+   `minClearance` (the least room to anything), `minGround` (the lowest the eye got above the ground, which counts as a
+   problem under `groundClearance`, default the radius) and `minHeadroom` (the least room under anything overhead, a
+   problem under `headroomClearance`, default 0.5 m). If any is under a metre, widen it before a render shows it. Name in
+   `ignore` only what the camera is meant to pass through (mist cards), and check again with a larger `radius` for the
+   margin you want. A swaying tree is tested where it rests, grown by how far it can travel at that height.
 4. **Mend, then check again.** For each problem at a time, find the path point either side of it (the `stops` that
    `camera.set_path` returned give each point's time), move that point away from `what` by more than the shortfall, or
-   raise it over the obstacle, and call `camera.set_path` again with the whole list: it replaces the earlier keys. For a
+   raise it over the obstacle (or lower it under an overhead limb), and call `camera.set_path` again with the whole list: it replaces the earlier keys. For a
    ground problem, raise the points there. Repeat until `clear` is true, then look with `render.capture` at a few of the
    times that were tight.
 
-A path that is `clear` has not been looked at: the check knows boxes and the ground, not what is in frame. Capture a frame
+A path that is `clear` has not been looked at: the check knows surfaces and the ground, not what is in frame. Capture a frame
 or two before calling the move done.
 
 ## Keep the timeline organised
