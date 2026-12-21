@@ -39,7 +39,7 @@ Tileable (not tied to one model): `art/materials/<name>/`. For one model: pass `
 | `<name>_baseColor.png` | colour, sRGB |
 | `<name>_orm.png` | R ambient occlusion, G roughness, B metallic (glTF's packed map) |
 | `<name>_normal.png` | tangent-space normal, **OpenGL** (glTF's and AV Gen's convention) |
-| `<name>_height.png` | height, white high: the material's `height` map in AV Gen, with its depth in metres (art-handoff); also Blender's displacement |
+| `<name>_height.png` | height, white high: the material's `height` map in AV Gen, with its depth in metres (art-handoff), on a model or on the terrain's ground and rock (where it also decides where rock shows through the ground); also Blender's displacement |
 | `<name>_emissive.png`, `<name>_opacity.png` | when the material makes them |
 | `handoff.json` | which material, graph, settings and seed made these maps |
 
@@ -61,7 +61,9 @@ the scene yourself; the orchestrator (or the engine agent) puts the maps on with
 over in your final report: the model node and the material name each set is for, the files by slot (`baseColor`,
 `orm`, `normal`, `emissive`, `height`; 8-bit PNGs, as Studio writes them), `normalConvention: opengl`, for a tiling
 material the tiles per UV unit (`uvScale`, e.g. 4 for a 2 m tile on an 8 m floor), and for a height map how many metres
-its black sits below its white (`heightDepth`, e.g. 0.03 for bark; the art-handoff skill has more).
+its black sits below its white (`heightDepth`, e.g. 0.03 for bark; the art-handoff skill has more). For the terrain's
+`ground` or `rock` set, say which set it is, the tile size in metres (`tileMetres`), each set's height map and depth, and
+for rock that should show through flat ground a `cover` (art-handoff has the numbers).
 
 **A new model you are making:** the maps go on it **in Blender**, then the GLB is exported and imported as usual (see
 the art-handoff skill):

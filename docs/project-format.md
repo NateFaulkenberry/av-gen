@@ -267,6 +267,29 @@ sits below its white (default 0.02, at most 0.5). It applies to opaque, lit mate
                                   "heightDepth": 0.03, "uvScale": [2, 4] } } }
 ```
 
+A `terrain` node takes the same key with two sets, `"ground"` and `"rock"` (ADR-3120): the ground is drawn from their
+maps, triplanar in world space, ground everywhere and rock on steep slopes. Each set takes `baseColor`, `normal`, `orm`
+and `height` (each `{"asset": file}`), `normalConvention`, `tileMetres` (one tile's size in metres, default 4) and
+`antiTiling` (0 to 1, default 0.6); at most 4 maps across both sets, height maps not counted. `rock` also takes `slope`
+(`[low, high]`, default `[0.28, 0.5]`). With a `height` map (ADR-3150; it rides in the set's colour map, so the set needs
+a `baseColor`), rock meets ground by height as well as slope: where the slope says "partly rock", the rock shows where its
+height map stands above the ground's. `heightDepth` (metres, default 0.02, at most 0.5) is the relief's depth, drawn up
+close by a march from above in High and Offline renders (Preview and Realtime, the live view, draw the blend without it). `rock` also takes `cover` (0 to 1,
+default 0: how much rock shows through flat ground, where its height map is high) and `blendSoftness` (0.01 to 1,
+default 0.15: how soft the edge where rock meets ground is). `material.set_textures` writes the key.
+
+```json
+{ "name": "floor", "kind": "terrain",
+  "materialTextures": { "ground": { "baseColor": { "asset": "art/materials/moss/moss_baseColor.png" },
+                                    "normal": { "asset": "art/materials/moss/moss_normal.png" },
+                                    "height": { "asset": "art/materials/moss/moss_height.png" },
+                                    "heightDepth": 0.03, "tileMetres": 2 },
+                        "rock": { "baseColor": { "asset": "art/materials/stones/stones_baseColor.png" },
+                                  "normal": { "asset": "art/materials/stones/stones_normal.png" },
+                                  "height": { "asset": "art/materials/stones/stones_height.png" },
+                                  "heightDepth": 0.08, "tileMetres": 1.5, "cover": 0.4 } } }
+```
+
 ### `cameraDirection` — more than one camera (ADR-245)
 
 Optional, and written only when the scene has more than the one camera it has always had, so a scene

@@ -932,8 +932,10 @@ static_assert(offsetof(spatial::FieldGpu, gridRes) == 352);
 static_assert(offsetof(scene::MaterialProgramGpu, flags) == 80);
 // ADR-1642: and one more (`textureOps`, at 96), so the layers start at 112 and the ops at 368.
 static_assert(offsetof(scene::MaterialProgramGpu, textureOps) == 96);
-static_assert(offsetof(scene::MaterialProgramGpu, layers) == 112);
-static_assert(offsetof(scene::MaterialProgramGpu, ops) == 368);
+// ADR-3150: and three more (`relief`, `reliefDepth`, `reliefSlope`, at 112), so the layers start at 160 and the ops at 416.
+static_assert(offsetof(scene::MaterialProgramGpu, relief) == 112);
+static_assert(offsetof(scene::MaterialProgramGpu, layers) == 160);
+static_assert(offsetof(scene::MaterialProgramGpu, ops) == 416);
 static_assert(offsetof(scene::MaterialOpGpu, constant) == 48);
 
 TEST_CASE("every shared uniform structure has the layout its WGSL twin declares",
@@ -1034,6 +1036,59 @@ TEST_CASE("every dynamic-offset stride is a 256-byte multiple large enough for i
             CHECK(static_cast<long long>(size) <= stride->second);
         }
     }
+}
+
+TEST_CASE("every shader's copy of the per-object record fills exactly the C++ object slot",
+          "[unit][renderer][forensics][layout][height-maps]") {
+    // ADR-3150. The per-object record (`ObjectUniforms`) is read at a dynamic offset of `SceneRenderer::kObjectStride`
+    // bytes, and some shaders read the same buffer as an array instead: the Draft city's batch (`BatchObjectSlot` in
+    // procedural_batch.wgsl) declares a struct holding the record plus padding to the stride. When the record grew in
+    // ADR-3147 nothing noticed that padding had to shrink, and the batch would have read every object but the first
+    // from the wrong bytes. So every struct in every shader that holds an `ObjectUniforms` member must lay out to
+    // exactly the C++ stride, and any shader that declares its own `ObjectUniforms` must declare the C++ size.
+    const std::string rendererText = bundle(sourceDir(), {"rendering/scene_renderer.hpp"});
+    const Constants constants = parseConstants(rendererText);
+    const auto stride = constants.find("kObjectStride");
+    REQUIRE(stride != constants.end());
+    const CppStructs cppStructs = parseCppStructs(rendererText);
+    REQUIRE(cppStructs.count("ObjectUniforms") == 1);
+    const std::size_t recordSize = cppLayout("ObjectUniforms", cppStructs, constants).size;
+    const std::string common = bundle(shaderDir(), {"common.wgsl"});
+
+    std::size_t slots = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(shaderDir())) {
+        if (entry.path().extension() != ".wgsl") {
+            continue;
+        }
+        const std::string name = std::filesystem::relative(entry.path(), shaderDir()).generic_string();
+        const std::optional<std::string> own = readFile(entry.path());
+        REQUIRE(own.has_value());
+        const StructBodies ownStructs = parseWgslStructs(*own);
+        // the file's structs, laid out with common.wgsl's in scope (a spliced file such as the batch has no include)
+        StructBodies structs = parseWgslStructs(common);
+        for (const auto& [structName, body] : ownStructs) {
+            structs[structName] = body;
+        }
+        for (const auto& [structName, body] : ownStructs) {
+            if (structName == "ObjectUniforms") {
+                INFO(name << " declares ObjectUniforms: " << wgslLayout(structName, structs).size << " bytes, the C++ record "
+                          << recordSize);
+                CHECK(wgslLayout(structName, structs).size == recordSize);
+                continue;
+            }
+            const bool holdsRecord = std::any_of(body.begin(), body.end(), [](const auto& field) {
+                return trimmed(field.second) == "ObjectUniforms";
+            });
+            if (!holdsRecord) {
+                continue;
+            }
+            ++slots;
+            const std::size_t size = wgslLayout(structName, structs).size;
+            INFO(name << ": " << structName << " is " << size << " bytes; the object slot is " << stride->second);
+            CHECK(static_cast<long long>(size) == stride->second);
+        }
+    }
+    CHECK(slots >= 1); // the batch slot exists today: finding none means the scan, not the shaders, is broken
 }
 
 TEST_CASE("the object slot count is not the renderer's binding limit on entities",

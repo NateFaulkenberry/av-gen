@@ -72,8 +72,8 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     rendering::SceneRenderer r(*ctx, shaders);
     REQUIRE(r.init().has_value());
     const auto decls = r.draftDeclarations();
-    // the Environments first (one each: a new one cannot compile without its declaration), then the nine others (volume, volumetricLight, shadows, motionBlurDof, crowd, city, particles, water, atmospherics)
-    REQUIRE(decls.size() == r.environments().size() + 9);
+    // the Environments first (one each: a new one cannot compile without its declaration), then the ten others (volume, volumetricLight, shadows, motionBlurDof, crowd, city, particles, water, heightMaps (ADR-3150), atmospherics)
+    REQUIRE(decls.size() == r.environments().size() + 10);
     std::set<std::string> ids;
     for (std::size_t i = 0; i < decls.size(); ++i) {
         INFO("declaration " << i << ": " << std::string(decls[i].feature));
@@ -87,7 +87,7 @@ TEST_CASE("every heavy feature on a live renderer declares a valid Draft treatme
     // ADR-2203: the engine's list for checking a project's editor.draft block is exactly the declared ids
     const std::set<std::string> listed(std::begin(rendering::kDraftFeatureIds), std::end(rendering::kDraftFeatureIds));
     CHECK(listed == ids);
-    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd", "city", "particles", "water", "atmospherics"}) {
+    for (const char* id : {"clouds", "volume", "volumetricLight", "shadows", "motionBlurDof", "crowd", "city", "particles", "water", "heightMaps", "atmospherics"}) {
         CHECK(ids.count(id) == 1);
     }
     CHECK(ctx->errorCount() == 0);

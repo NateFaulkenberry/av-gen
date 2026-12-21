@@ -869,6 +869,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     // no normal map pays for none of it.
     var geometry = vec4<f32>(0.0);
     var localFootprint = vec2<f32>(0.0); // ADR-1976
+    var pixelMetres = 0.0; // ADR-3150: a pixel's size across the view (the shorter screen axis: not stretched by a grazing view)
     var tangentFrame = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), n);
     var occlusion: AoSample;
     occlusion.visibility = 1.0;
@@ -901,11 +902,14 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
     if (programIndex >= 0) {
         geometry = materialGeometry(worldPos, n);
         localFootprint = fwidth(info.localPosition.xz); // ADR-1976: uniform per draw, as the geometry's derivatives
+        pixelMetres = min(length(dpdx(worldPos)), length(dpdy(worldPos)));
     }
     if (programRuns) {
         occlusion = sampleAmbientOcclusion(screenUv, viewDepth, n);
         sampledOcclusion = true;
     }
+    var relief: MatRelief; // ADR-3150 (scale 0: not marched)
+    relief.scale = 0.0;
     if (programRuns) {
         var ctx = materialContextZero();
         ctx.worldPosition = worldPos;
@@ -942,6 +946,14 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         ctx.bitangent = tangentFrame[1];
         // ADR-904: what this instance would emit with no program, variation included.
         ctx.materialEmission = vec4<f32>(object.emissive.rgb * emissiveMul * object.emissive.w, 1.0);
+        // ADR-3150: a program with a relief (a terrain's height-mapped ground) is marched from above, and the program then
+        // reads its maps where the view ray met the relief. Texture-mask bit 64, set by the renderer per draw; the march
+        // takes no derivatives (its reads name their mip), so the per-fragment gate above is no obstacle.
+        if (LIT_HEIGHT && MAT_PROGRAM_TEXTURES && (texMask & 64u) != 0u && tier == 0u && frame.lightCounts.z < 0.5) {
+            relief = materialReliefMarch(programIndex, worldPos, geoNormal, v, ctx.uv.y, geometry.w, pixelMetres,
+                                         object.height.y);
+            ctx.worldPosition = worldPos + relief.offset;
+        }
         var base = materialResultZero();
         base.baseColor = object.baseColor.rgb;
         base.metallic = object.material.y;
@@ -1340,6 +1352,18 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         }
         if (directionalCount > 1u) {
             ctx.heightShadow.y = parallaxShadow(parallax, geoNormal, -sceneLights[1].directionRange.xyz);
+        }
+    }
+    // ADR-3150: the terrain relief's own shadows, the same climb through the blended relief.
+    if (relief.scale > 0.0 && frame.clusterParams.w > 0.5) {
+        let directionalCount = u32(frame.lightCounts.x + 0.5);
+        if (directionalCount > 0u) {
+            ctx.heightShadow.x = materialReliefShadow(programIndex, relief, worldPos, geoNormal,
+                                                      -sceneLights[0].directionRange.xyz, geometry.w, object.height.z);
+        }
+        if (directionalCount > 1u) {
+            ctx.heightShadow.y = materialReliefShadow(programIndex, relief, worldPos, geoNormal,
+                                                      -sceneLights[1].directionRange.xyz, geometry.w, object.height.z);
         }
     }
     var lit: LightSample;

@@ -491,7 +491,7 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
             for (const auto& mt : node.materialTextures) {
                 json maps = json::object();
                 for (const auto& [slot, path] : {std::pair<const char*, const std::string*>{"baseColor", &mt.baseColor},
-                                                 {"normal", &mt.normal}, {"orm", &mt.orm}}) {
+                                                 {"normal", &mt.normal}, {"orm", &mt.orm}, {"height", &mt.height}}) {
                     if (!path->empty()) {
                         maps[slot] = *path;
                     }
@@ -500,6 +500,15 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
                 m["tileMetres"] = mt.tileMetres > 0.0f ? mt.tileMetres : 4.0f;
                 if (mt.slope.x >= 0.0f) {
                     m["slope"] = json::array({mt.slope.x, mt.slope.y});
+                }
+                if (!mt.height.empty()) {
+                    m["heightDepth"] = mt.heightDepth >= 0.0f ? mt.heightDepth : scene::kDefaultHeightDepth;
+                }
+                if (mt.cover >= 0.0f) {
+                    m["cover"] = mt.cover;
+                }
+                if (mt.blendSoftness >= 0.0f) {
+                    m["blendSoftness"] = mt.blendSoftness;
                 }
                 materials.push_back(std::move(m));
             }

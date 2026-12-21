@@ -1295,6 +1295,19 @@ Result<void> MaterialProgram::validate() const {
     if (textures.size() > static_cast<std::size_t>(kMaxMaterialTextures)) {
         return fail("material '{}': at most {} textures (got {})", name, kMaxMaterialTextures, textures.size());
     }
+    if (relief.active()) { // ADR-3150: the relief names base colour texture ops
+        const auto colourOp = [this](int i) {
+            return i >= 0 && static_cast<std::size_t>(i) < ops.size() && ops[static_cast<std::size_t>(i)].enabled &&
+                   ops[static_cast<std::size_t>(i)].kind == MaterialOpKind::TextureTriplanar;
+        };
+        if ((relief.groundOp >= 0 && !colourOp(relief.groundOp)) || (relief.rockOp >= 0 && !colourOp(relief.rockOp))) {
+            return fail("material '{}': its relief must name base texture ops (textureTriplanar)", name);
+        }
+        if (!(relief.groundDepth >= 0.0f && relief.rockDepth >= 0.0f && relief.softness > 0.0f && relief.cover >= 0.0f &&
+              relief.cover <= 1.0f)) {
+            return fail("material '{}': its relief's depths, cover or softness are out of range", name);
+        }
+    }
     for (std::size_t i = 0; i < textures.size(); ++i) {
         if (textures[i].name.empty() || textures[i].path.empty()) {
             return fail("material '{}': texture {} needs a 'name' and a 'path'", name, i);
@@ -1392,7 +1405,21 @@ std::uint64_t MaterialProgram::structuralHash() const {
             h.str(t.name);
             h.str(t.path);
             h.boolean(t.srgb);
+            if (!t.alphaPath.empty()) { // ADR-3150: hashed only when set, so every other program hashes as before
+                h.str(t.alphaPath);
+            }
         }
+    }
+    if (relief.active()) { // ADR-3150
+        h.i32(relief.groundOp);
+        h.i32(relief.rockOp);
+        h.boolean(relief.rock);
+        h.f32(relief.groundDepth);
+        h.f32(relief.rockDepth);
+        h.f32(relief.slope.x);
+        h.f32(relief.slope.y);
+        h.f32(relief.cover);
+        h.f32(relief.softness);
     }
     return h.value();
 }
@@ -1407,11 +1434,19 @@ const MaterialTexture* MaterialProgram::textureNamed(std::string_view textureNam
 }
 
 std::string materialTextureKey(const MaterialTexture& texture) {
-    return texture.resolvedPath.lexically_normal().string() + (texture.srgb ? "|srgb" : "|linear");
+    std::string key = texture.resolvedPath.lexically_normal().string() + (texture.srgb ? "|srgb" : "|linear");
+    if (!texture.alphaPath.empty()) { // ADR-3150: the same colour image with another alpha is another image
+        key += "|alpha=" + texture.resolvedAlphaPath.lexically_normal().string();
+    }
+    return key;
 }
 
 void resolveMaterialTexturePaths(std::vector<MaterialTexture>& list, const std::filesystem::path& base) {
     for (MaterialTexture& t : list) {
+        if (t.resolvedAlphaPath.empty() && !t.alphaPath.empty()) { // ADR-3150
+            const std::filesystem::path authored = t.alphaPath;
+            t.resolvedAlphaPath = (authored.is_relative() && !base.empty() ? base / authored : authored).lexically_normal();
+        }
         if (!t.resolvedPath.empty() || t.path.empty()) {
             continue;
         }
@@ -1699,10 +1734,14 @@ MaterialProgramGpu packMaterialProgramWithSlots(const MaterialProgram& program,
                              program.emissionRegister);
     gpu.emissionIntensityPad = glm::vec4(program.emissionIntensity, 0.0f, 0.0f, 0.0f);
     int count = 0;
+    std::vector<int> basePacked(program.ops.size(), -1); // ADR-3150: a base op's packed index (-1 = not packed)
     const auto packOps = [&](const std::vector<MaterialOp>& list) {
         for (const MaterialOp& op : list) {
             if (!op.enabled || count >= kMaxMaterialOps) {
                 continue;
+            }
+            if (&list == &program.ops) {
+                basePacked[static_cast<std::size_t>(&op - list.data())] = count;
             }
             MaterialOpGpu& g = gpu.ops[static_cast<std::size_t>(count)];
             g.kind = static_cast<std::uint32_t>(op.kind);
@@ -1787,6 +1826,22 @@ MaterialProgramGpu packMaterialProgramWithSlots(const MaterialProgram& program,
     gpu.flags = glm::ivec4((program.writesEmission() ? kMaterialWritesEmission : 0) |
                                (program.emissionReadsInstance() ? kMaterialEmissionReadsInstance : 0),
                            0, 0, 0);
+    // ADR-3150: the relief, by packed op index. An op that was not packed (disabled, past the budget) reads flat.
+    gpu.relief = glm::ivec4(-1, -1, 0, 0);
+    const MaterialRelief& relief = program.relief;
+    const auto packedOf = [&](int op) {
+        return op >= 0 && static_cast<std::size_t>(op) < basePacked.size() ? basePacked[static_cast<std::size_t>(op)] : -1;
+    };
+    if (relief.active()) {
+        const int ground = packedOf(relief.groundOp);
+        const int rock = packedOf(relief.rockOp);
+        if (ground >= 0 || rock >= 0) {
+            gpu.relief = glm::ivec4(ground, rock, relief.rock ? 1 : 0, 1);
+            gpu.reliefDepth = glm::vec4(ground >= 0 ? relief.groundDepth : 0.0f, rock >= 0 ? relief.rockDepth : 0.0f,
+                                        relief.cover, relief.softness);
+            gpu.reliefSlope = glm::vec4(relief.slope, 0.0f, 0.0f);
+        }
+    }
     return gpu;
 }
 

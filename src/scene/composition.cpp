@@ -677,6 +677,12 @@ json materialTexturesToJson(const std::vector<CompositionNode::MaterialTextures>
         if (set.slope.x >= 0.0f) {
             one["slope"] = json::array({set.slope.x, set.slope.y});
         }
+        if (set.cover >= 0.0f) {
+            one["cover"] = set.cover;
+        }
+        if (set.blendSoftness >= 0.0f) {
+            one["blendSoftness"] = set.blendSoftness;
+        }
         out[set.material] = std::move(one);
     }
     return out;
@@ -703,17 +709,17 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
             return fail("{}: a terrain's material sets are named \"ground\" and \"rock\"", where);
         }
         for (const auto& [key, value] : mj.items()) {
-            if (terrain && (key == "height" || key == "heightDepth")) {
-                return fail("{}: '{}' is for a model's material; a terrain's ground and rock do not read a height map yet",
-                            where, key);
-            }
             if (terrain && (key == "uvScale" || key == "occlusion" || key == "roughness" || key == "metallic" || key == "emissive")) {
-                return fail("{}: '{}' does not apply to terrain; a terrain set takes baseColor, normal, orm, normalConvention, "
-                            "tileMetres, antiTiling and (rock) slope",
+                return fail("{}: '{}' does not apply to terrain; a terrain set takes baseColor, normal, orm, height, heightDepth, "
+                            "normalConvention, tileMetres, antiTiling and (rock) slope, cover and blendSoftness",
                             where, key);
             }
-            if (!terrain && (key == "tileMetres" || key == "antiTiling" || key == "slope")) {
+            if (!terrain && (key == "tileMetres" || key == "antiTiling" || key == "slope" || key == "cover" ||
+                             key == "blendSoftness")) {
                 return fail("{}: '{}' applies to terrain nodes only", where, key);
+            }
+            if ((key == "cover" || key == "blendSoftness") && material != "rock") {
+                return fail("{}: '{}' belongs to \"rock\": it is how rock meets the ground", where, key);
             }
             if (key == "tileMetres") {
                 if (!value.is_number() || !(value.get<float>() >= 0.1f && value.get<float>() <= 1000.0f)) {
@@ -732,6 +738,16 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
                     return fail("{}: 'slope' belongs to \"rock\" and must be [low, high] with 0 <= low < high <= 4", where);
                 }
                 m.slope = glm::vec2(value[0].get<float>(), value[1].get<float>());
+            } else if (key == "cover") {
+                if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= 1.0f)) {
+                    return fail("{}: 'cover' must be a number from 0 to 1", where);
+                }
+                m.cover = value.get<float>();
+            } else if (key == "blendSoftness") {
+                if (!value.is_number() || !(value.get<float>() >= 0.01f && value.get<float>() <= 1.0f)) {
+                    return fail("{}: 'blendSoftness' must be a number from 0.01 to 1", where);
+                }
+                m.blendSoftness = value.get<float>();
             } else if (key == "heightDepth") {
                 if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= kMaxHeightDepth)) {
                     return fail("{}: 'heightDepth' must be a number of metres from 0 to {}", where, kMaxHeightDepth);
@@ -763,13 +779,18 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
                 }
                 *slot = value["asset"].get<std::string>();
             } else {
-                return fail("{}: unknown key '{}'; the keys are baseColor, normal, orm, occlusion, roughness, metallic, "
-                            "emissive, height, heightDepth, uvScale, normalConvention",
-                            where, key);
+                return fail("{}: unknown key '{}'; the keys are {}", where, key,
+                            terrain ? "baseColor, normal, orm, height, heightDepth, normalConvention, tileMetres, antiTiling, "
+                                      "slope, cover, blendSoftness"
+                                    : "baseColor, normal, orm, occlusion, roughness, metallic, emissive, height, heightDepth, "
+                                      "uvScale, normalConvention");
             }
         }
         if (!m.orm.empty() && (!m.occlusion.empty() || !m.roughness.empty() || !m.metallic.empty())) {
             return fail("{}: 'orm' is the packed map; it cannot be combined with occlusion, roughness or metallic", where);
+        }
+        if (terrain && !m.height.empty() && m.baseColor.empty()) {
+            return fail("{}: a terrain set's height map rides in its colour map, so it needs a 'baseColor' too", where);
         }
         out.push_back(std::move(m));
     }
@@ -4556,6 +4577,77 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     seekLandedSeconds_ = seconds;
 }
 
+namespace {
+// ADR-3150: `colour` with `height`'s grey (its R) as its alpha, at the larger of the two sizes (each resampled bilinearly,
+// wrapping: both are tiles), so neither map loses detail to the other. One composite per (colour, height, their
+// versions) for the life of the process.
+std::shared_ptr<const TextureData> withHeightAlpha(const std::string& key, const assets::ImageAsset& colour,
+                                                   const assets::ImageAsset& height) {
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<const TextureData>> cache;
+    const std::string stamp = fmt::format("{}|{}|{}", key, colour.version, height.version);
+    {
+        std::lock_guard lock(mutex);
+        if (const auto it = cache.find(stamp); it != cache.end()) {
+            return it->second;
+        }
+    }
+    const TextureData& c = colour.image;
+    const TextureData& h = height.image;
+    // One channel of an image at a wrapped texel: 0..1.
+    const auto texel = [](const TextureData& t, std::int64_t x, std::int64_t y, int channel) -> float {
+        const auto w = static_cast<std::int64_t>(t.width);
+        const auto hh = static_cast<std::int64_t>(t.height);
+        const std::size_t i = static_cast<std::size_t>(((y % hh) + hh) % hh) * t.width + static_cast<std::size_t>(((x % w) + w) % w);
+        if (t.isHdr()) {
+            float v = 0.0f;
+            std::memcpy(&v, t.data.data() + i * 16 + static_cast<std::size_t>(channel) * 4, sizeof(float));
+            return std::clamp(v, 0.0f, 1.0f);
+        }
+        return static_cast<float>(t.data[i * 4 + static_cast<std::size_t>(channel)]) / 255.0f;
+    };
+    // Bilinear at the centre of output texel (x, y) of a `w` x `hh` grid.
+    const auto sample = [&texel](const TextureData& t, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t hh,
+                                 int channel) {
+        const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(t.width) / static_cast<float>(w) - 0.5f;
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(t.height) / static_cast<float>(hh) - 0.5f;
+        const auto x0 = static_cast<std::int64_t>(std::floor(fx));
+        const auto y0 = static_cast<std::int64_t>(std::floor(fy));
+        const float tx = fx - static_cast<float>(x0);
+        const float ty = fy - static_cast<float>(y0);
+        const float top = texel(t, x0, y0, channel) * (1.0f - tx) + texel(t, x0 + 1, y0, channel) * tx;
+        const float bottom = texel(t, x0, y0 + 1, channel) * (1.0f - tx) + texel(t, x0 + 1, y0 + 1, channel) * tx;
+        return top * (1.0f - ty) + bottom * ty;
+    };
+    const auto byte = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    auto out = std::make_shared<TextureData>();
+    out->name = c.name;
+    out->source = c.source;
+    out->format = c.format;
+    out->width = std::max(c.width, h.width);
+    out->height = std::max(c.height, h.height);
+    out->data.resize(static_cast<std::size_t>(out->width) * out->height * 4);
+    const bool sameSize = out->width == c.width && out->height == c.height;
+    for (std::uint32_t y = 0; y < out->height; ++y) {
+        for (std::uint32_t x = 0; x < out->width; ++x) {
+            const std::size_t o = (static_cast<std::size_t>(y) * out->width + x) * 4;
+            for (int ch = 0; ch < 3; ++ch) {
+                out->data[o + static_cast<std::size_t>(ch)] =
+                    sameSize ? c.data[o + static_cast<std::size_t>(ch)] : byte(sample(c, x, y, out->width, out->height, ch));
+            }
+            out->data[o + 3] = byte(sample(h, x, y, out->width, out->height, 0));
+        }
+    }
+    std::shared_ptr<const TextureData> result = out;
+    std::lock_guard lock(mutex);
+    if (cache.size() >= 32) {
+        cache.clear(); // a project re-baking its maps all evening does not hold every version
+    }
+    cache[stamp] = result;
+    return result;
+}
+} // namespace
+
 // ADR-1642: Scene::programTextures from every program the scene carries (its own and its nested compositions'), each
 // image decoded once through the registry's cache. A program added without a file (the editor, the AI) resolves its
 // paths against the project here. An image that does not load is said once and its ops read colour 1 / a flat normal.
@@ -4581,8 +4673,25 @@ void Composition::collectProgramTextures() {
                 continue;
             }
             const std::shared_ptr<const assets::ImageAsset> asset = *image;
-            table.push_back(ProgramTexture{key, texture.srgb,
-                                           std::shared_ptr<const TextureData>(asset, &asset->image)});
+            std::shared_ptr<const TextureData> data(asset, &asset->image);
+            if (!texture.alphaPath.empty()) { // ADR-3150: a height map rides in this colour map's alpha
+                if (texture.resolvedAlphaPath.empty()) {
+                    texture.resolvedAlphaPath = registry_.resolve(texture.alphaPath).lexically_normal();
+                }
+                auto height = registry_.loadImage(texture.resolvedAlphaPath, false);
+                if (!height || asset->image.isHdr() || asset->image.width == 0 || (*height)->image.width == 0) {
+                    if (programTextureWarned_.insert(key).second) {
+                        log::warn("material program '{}': height map '{}' did not load{}{} -- the ground is drawn without "
+                                  "its relief",
+                                  program.name, texture.resolvedAlphaPath.string(), height ? "" : ": ",
+                                  height ? std::string{} : height.error().message);
+                    }
+                } else {
+                    data = withHeightAlpha(key, *asset, **height);
+                    digest = (digest ^ (*height)->version) * 0x100000001B3ull;
+                }
+            }
+            table.push_back(ProgramTexture{key, texture.srgb, std::move(data)});
             for (const char c : key) {
                 digest = (digest ^ static_cast<std::uint8_t>(c)) * 0x100000001B3ull;
             }
@@ -7957,6 +8066,8 @@ void Composition::rebuild() {
                 layer.normal = m.normal;
                 layer.orm = m.orm;
                 layer.normalDirectX = m.normalDirectX;
+                layer.height = m.height; // ADR-3150
+                layer.heightDepth = m.heightDepth >= 0.0f ? m.heightDepth : kDefaultHeightDepth;
                 if (m.tileMetres > 0.0f) {
                     layer.tileMetres = m.tileMetres;
                 }
@@ -7968,7 +8079,7 @@ void Composition::rebuild() {
             world::TerrainMapLayer groundLayer;
             world::TerrainMapLayer rockLayer;
             bool haveRock = false;
-            glm::vec2 slope{0.28f, 0.50f};
+            world::TerrainRockBlend blend;
             for (const CompositionNode::MaterialTextures& m : node.materialTextures) {
                 if (m.material == "ground") {
                     groundLayer = layerOf(m);
@@ -7976,7 +8087,13 @@ void Composition::rebuild() {
                     rockLayer = layerOf(m);
                     haveRock = !m.empty();
                     if (m.slope.x >= 0.0f) {
-                        slope = m.slope;
+                        blend.slope = m.slope;
+                    }
+                    if (m.cover >= 0.0f) { // ADR-3150
+                        blend.cover = m.cover;
+                    }
+                    if (m.blendSoftness >= 0.0f) {
+                        blend.softness = m.blendSoftness;
                     }
                 }
             }
@@ -7987,12 +8104,15 @@ void Composition::rebuild() {
                           node.name);
             }
             MaterialProgram textured = world::terrainTexturedMaterialProgram(
-                terrainGroundProgramName(node.name), groundLayer, haveRock ? &rockLayer : nullptr, slope);
+                terrainGroundProgramName(node.name), groundLayer, haveRock ? &rockLayer : nullptr, blend);
             // Resolved here, in the program the composition keeps: the per-frame copy of own programs' parameters
             // (applyMaterialProgramParameters) rewrites the scene's copy from this one, and a path resolved only
             // there would be lost on the next frame.
             for (MaterialTexture& texture : textured.textures) {
                 texture.resolvedPath = registry_.resolve(texture.path).lexically_normal();
+                if (!texture.alphaPath.empty()) { // ADR-3150: the height map in its alpha
+                    texture.resolvedAlphaPath = registry_.resolve(texture.alphaPath).lexically_normal();
+                }
             }
             install(terrainGroundProgramName(node.name), std::move(textured));
             continue;

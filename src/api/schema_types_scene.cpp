@@ -469,6 +469,40 @@ json gltfMaterialTextures() {
                      "glTF material name -> the image files that replace its maps (ADR-3110). Written by material.set_textures.");
 }
 
+// A terrain node's `materialTextures` (ADR-3120, ADR-3150): the sets are "ground" and "rock". Closed, as the reader is.
+json terrainMaterialTextures() {
+    json file{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"asset", string("An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id")}}},
+              {"required", json::array({"asset"})}};
+    json common{{"baseColor", described(file, "Colour, sRGB, triplanar in world space")},
+                {"normal", described(file, "Tangent-space normal map")},
+                {"orm", described(file, "Packed: R occlusion, G roughness, B metallic")},
+                {"height", described(file, "Height map, white high and black low; needs baseColor (it rides in the colour "
+                                           "map). Rock meets ground by height, and the ground is drawn with depth up close")},
+                {"heightDepth", range(number("Metres from the height map's white to its black; default 0.02"), 0,
+                                      scene::kMaxHeightDepth)},
+                {"normalConvention", oneOfNames(std::vector<std::string>{"opengl", "directx"}, "directx flips the green channel on load")},
+                {"tileMetres", range(number("One tile's size in metres; default 4"), 0.1, 1000)},
+                {"antiTiling", range(number("How strongly repetition is hidden; default 0.6, 0 a plain repeat"), 0, 1)}};
+    json rock = common;
+    rock["slope"] = described(numbers(2), "[low, high] steepness over which ground gives way to rock; default [0.28, 0.5], "
+                                          "0 <= low < high <= 4");
+    rock["cover"] = range(number("How much rock shows through flat ground where its height map stands above the "
+                                 "ground's; default 0 (slopes only)"),
+                          0, 1);
+    rock["blendSoftness"] = range(number("How soft the edge where rock meets ground is; default 0.15"), 0.01, 1);
+    const auto set = [](json properties) {
+        return json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(properties)}};
+    };
+    return described({{"type", "object"},
+                      {"additionalProperties", false},
+                      {"properties", {{"ground", set(std::move(common))}, {"rock", set(std::move(rock))}}}},
+                     "The ground drawn from tileable maps: \"ground\" everywhere, \"rock\" by slope and, with height "
+                     "maps, by height. At most 4 maps across both, height maps not counted. Written by "
+                     "material.set_textures.");
+}
+
 json nodeDef() {
     using scene::NodeKind;
     // Keys every kind reads. Typed where the PoC needs them; the rest are named and untyped.
@@ -544,15 +578,17 @@ json nodeDef() {
                              {"layers", untyped("Noise layers; at imageBlend 1 they no longer shape the ground.")},
                              {"features", untyped("Rivers, lakes, clearings, hills: still applied over a height image.")},
                              {"biomes", untyped()}},
-                            "drop")}};
+                            "drop")},
+                    {"materialTextures", terrainMaterialTextures()}};
     json typedKinds = json::array({
         json{{"properties", gltf}, {"description", "gltf: a glTF asset."}},
         json{{"properties", group}, {"description", "group: an empty transform that parents other nodes."}},
         json{{"properties", procedural}, {"description", "procedural: geometry from the `procedural` block."}},
         json{{"properties", terrain},
              {"x-avgen-untyped", true},
-             {"description", "terrain: the ground, from the `world` block (typed here: the keys a height image needs) and the "
-                             "node's other blocks (`terrain`, `ecology`, `water`, ...), which are not typed."}},
+             {"description", "terrain: the ground, from the `world` block (typed here: the keys a height image needs), its "
+                             "`materialTextures` (typed) and the node's other blocks (`terrain`, `ecology`, `water`, ...), "
+                             "which are not typed."}},
         json{{"properties", {{"kind", kindsExcept({NodeKind::Gltf, NodeKind::Group, NodeKind::Procedural, NodeKind::Terrain})}}},
              {"x-avgen-untyped", true},
              {"description", "Every other kind: its own blocks (world, terrain, scatter, particles, ...) are not typed."}},

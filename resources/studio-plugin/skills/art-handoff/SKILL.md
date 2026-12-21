@@ -67,7 +67,13 @@ sun leaves them in shadow. It reads as depth, but the model's outline stays the 
   At most 0.5. The engine agent passes it as `heightDepth` with the `height` map in `material.set_textures`.
 - **Keep the normal map.** The height map moves the surface; the normal map still carries the light across it.
 - **Only opaque materials.** A cut-out (leaf cards, grass) or see-through material is drawn flat with its normal map.
-  The terrain's ground and rock do not read a height map yet: leave the file in the folder and say so.
+- **On the terrain.** The ground and rock sets take a height map too, with its own depth (forest floor about 0.02 to
+  0.04, stones and rock 0.05 to 0.12). It does two things there: rock meets ground by height (rock's high spots show
+  first, the ground fills the hollows, instead of a soft crossfade on the slope), and the ground is drawn with depth up
+  close. A set's height map needs its colour map (it rides in it), and does not count against the four-map limit. For
+  stones showing through a forest floor, also say a rock `cover` (0.3 to 0.5; 0 keeps rock to the slopes) and, if the
+  edge should be crisper or softer than default, a `blendSoftness` (0.05 crisp to 0.3 soft; default 0.15). The rock's
+  height map should be white on the stones' tops and dark between them; the ground's should be lumpy, not flat.
 - **Outlines are the mesh's job.** When the silhouette itself must change (a boulder's lumpy edge, a root flare), give
   the mesh that shape in Blender (subdivide, then a Displace modifier with the height map, applied before export) and
   keep the triangle count sensible; hand the engine the height map for the detail finer than the mesh.

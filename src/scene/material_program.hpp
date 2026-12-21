@@ -74,6 +74,7 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -189,8 +190,13 @@ struct MaterialTexture {
     std::string path;
     bool srgb = true;
     std::filesystem::path resolvedPath; // runtime only
+    // ADR-3150: a greyscale image whose grey becomes this image's alpha at load (resampled to its size): a terrain
+    // set's height map rides in its colour map, so the height costs no texture read of its own. "" = the image's own
+    // alpha. Set by generated programs only (not part of the material file format).
+    std::string alphaPath;
+    std::filesystem::path resolvedAlphaPath; // runtime only
     [[nodiscard]] bool operator==(const MaterialTexture& o) const {
-        return name == o.name && path == o.path && srgb == o.srgb;
+        return name == o.name && path == o.path && srgb == o.srgb && alphaPath == o.alphaPath;
     }
 };
 // Fills each texture's `resolvedPath` from `base` (the directory its program's file is in) where it is still empty.
@@ -249,6 +255,27 @@ struct MaterialGate {
     }
 };
 
+// ADR-3150: a program's relief -- up to two colour texture ops whose alpha is a height (white high), height-blended by a
+// slope mask, as a terrain's generated ground blends rock into ground. The lit shader marches the view ray into this
+// relief (the top projection only) before the program's texture reads, so every map is read where the ray met it. The
+// program's own ops compute the same blend for its colours (MaterialOpKind::HeightBlend); this is what the march reads.
+// Generated programs only (not part of the material file format).
+struct MaterialRelief {
+    int groundOp = -1;          // index in `ops` of the ground's colour texture op, whose alpha is its height (-1: flat, 0.5)
+    int rockOp = -1;            // the rock's
+    bool rock = false;          // there is a rock layer (blended over the ground); false: the ground's relief alone
+    float groundDepth = 0.0f;   // metres from white to black
+    float rockDepth = 0.0f;
+    glm::vec2 slope{0.28f, 0.5f}; // the slope (uv.y) range over which ground gives way to rock
+    float cover = 0.0f;         // the rock mask's floor: cover + (1 - cover) x smoothstep(slope)
+    float softness = 0.15f;     // heightBlendWeight's range
+    [[nodiscard]] bool active() const { return groundOp >= 0 || rockOp >= 0; }
+    [[nodiscard]] float maxDepth() const {
+        return std::max(groundOp >= 0 ? groundDepth : 0.0f, rockOp >= 0 ? rockDepth : 0.0f);
+    }
+    [[nodiscard]] bool operator==(const MaterialRelief&) const = default;
+};
+
 struct MaterialProgram {
     std::string name = "material";
     std::vector<MaterialOp> ops;
@@ -264,6 +291,7 @@ struct MaterialProgram {
     int occlusionRegister = -1; // multiplies the material's occlusion
     int heightRegister = -1;    // the surface height the layers blend against
     MaterialGate gate;
+    MaterialRelief relief;      // ADR-3150
     [[nodiscard]] int totalOpCount() const; // base + every enabled layer
     // ADR-904: the two facts the shader needs to apply an instance's emission variation exactly
     // once. `writesEmission`: the base or an enabled layer names an emission register, so the
@@ -397,7 +425,7 @@ struct MaterialResult {
 [[nodiscard]] MaterialResult evaluateMaterialProgram(const MaterialProgram& program, const MaterialContext& ctx,
                                                      const MaterialResult& base);
 
-// GPU packing (see shaders/material.wgsl): a 112-byte header (ADR-1642; was 96), kMaxMaterialLayers 64-byte layer
+// GPU packing (see shaders/material.wgsl): a 160-byte header (ADR-3150; ADR-1642 112, before it 96), kMaxMaterialLayers 64-byte layer
 // records and kMaxMaterialOps 112-byte ops.
 struct alignas(16) MaterialOpGpu {
     std::uint32_t kind;
@@ -435,10 +463,16 @@ struct alignas(16) MaterialProgramGpu {
     // op's MaterialOpGpu: fieldSlot = its layer in the array, input = 0 (the sRGB array) or 1 (the linear array),
     // fieldOrdinal = 4 + k.
     glm::ivec4 textureOps;
+    // ADR-3150 (MaterialRelief): x, y = the packed op index of the ground's and the rock's height-carrying colour op
+    // (-1 = that layer is flat), z = 1 when there is a rock layer, w = 1 when the program has a relief at all.
+    // reliefDepth = (ground depth, rock depth, cover, softness); reliefSlope = (slope low, slope high, 0, 0).
+    glm::ivec4 relief;
+    glm::vec4 reliefDepth;
+    glm::vec4 reliefSlope;
     std::array<MaterialLayerGpu, kMaxMaterialLayers> layers;
     std::array<MaterialOpGpu, kMaxMaterialOps> ops;
 };
-static_assert(sizeof(MaterialProgramGpu) == 112 + 64 * kMaxMaterialLayers + 112 * kMaxMaterialOps);
+static_assert(sizeof(MaterialProgramGpu) == 160 + 64 * kMaxMaterialLayers + 112 * kMaxMaterialOps);
 static_assert(kMaxMaterialTextureOps == 4); // textureOps is one ivec4
 // The bits of `MaterialProgramGpu::flags.x` (MaterialProgram::writesEmission/emissionReadsInstance).
 inline constexpr std::int32_t kMaterialWritesEmission = 1;

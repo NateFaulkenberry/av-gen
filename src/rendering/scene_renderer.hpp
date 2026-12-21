@@ -557,7 +557,8 @@ struct ObjectUniforms {
     glm::vec4 swayTiming{0.0f}; // x = delay (s), y = flutter omega (rad/s), z = bend curve, w = bend limit
     glm::vec4 swayRandom{0.0f}; // the model's four randoms; w = amplitude variance
     // ADR-3147: the material's height map (rendering/height_pack.hpp packHeight). x = depth in metres (0 = off), y = the
-    // view march's most steps, z = the shadow march's steps. Read only with texture-mask bit 32 set.
+    // view march's most steps, z = the shadow march's steps. Read only with texture-mask bit 32 set. ADR-3150: or, with
+    // bit 64, a terrain's relief (rendering/height_pack.hpp packRelief): x = its deepest layer's depth, y and z the same.
     glm::vec4 height{0.0f};
 };
 static_assert(sizeof(ObjectUniforms) == 656);
@@ -800,6 +801,12 @@ public:
     [[nodiscard]] static constexpr DraftDeclaration waterDraftDeclaration() {
         return {"water", "Water", DraftTreatment::Full, "",
                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Hidden))};
+    }
+    // ADR-3150: height maps (a model's parallax, a terrain's relief) march fewer steps in Draft and do not shadow their
+    // own grooves. The rock-into-ground height blend is the material's and is drawn either way.
+    [[nodiscard]] static constexpr DraftDeclaration heightMapsDraftDeclaration() {
+        return {"heightMaps", "Height maps", DraftTreatment::Reduced, "",
+                static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
     }
     [[nodiscard]] static constexpr DraftDeclaration atmosphericsDraftDeclaration() {
         return {"atmospherics", "Sky effects", DraftTreatment::Full, "",

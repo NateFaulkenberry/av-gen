@@ -9,6 +9,7 @@
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
 #include "app/edit_capture.hpp"
+#include "api/describe.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "assets/image.hpp"
@@ -18,6 +19,7 @@
 #include "scene/composition.hpp"
 #include "support/gltf_fixture.hpp"
 #include "support/temp_dir.hpp"
+#include "world/terrain.hpp"
 #include "ui/edit_history.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -705,13 +707,14 @@ TEST_CASE("a height key the loader cannot use is refused in plain words", "[comp
     CHECK_FALSE(load(json{{"Rock", {{"heightDepth", -0.01}}}}).has_value());
     CHECK_FALSE(load(json{{"Rock", {{"heightDepth", "2cm"}}}}).has_value());
     CHECK_FALSE(load(json{{"Rock", {{"height", "h.png"}}}}).has_value()); // a file is {"asset": ...}
-    // a terrain's ground does not read one yet, and says so
-    const auto terrain = loadTerrain(json{{"ground", {{"baseColor", asset("a.png")}, {"height", asset("h.png")}}}});
+    // a terrain set's height map needs the colour map it rides in (ADR-3150: before it, a terrain refused any height map)
+    const auto terrain = loadTerrain(json{{"ground", {{"height", asset("h.png")}}}});
     REQUIRE_FALSE(terrain.has_value());
     CHECK(terrain.error().message.find("height map") != std::string::npos);
 }
 
-TEST_CASE("material.set_textures sets a height map and its depth, and a terrain refuses one", "[api][material-textures][height-maps]") {
+TEST_CASE("material.set_textures sets a height map and its depth, and a terrain refuses one without its colour map",
+          "[api][material-textures][height-maps]") {
     ToolRig rig("height");
     writeFlat(rig.folder / "art/materials/rock/rock_height.png", 8, 4, 128, 128, 128);
     json args = goodArgs();
@@ -755,4 +758,264 @@ TEST_CASE("material.set_textures sets a height map and its depth, and a terrain 
     CHECK(code(bad) == "INVALID_ARGUMENTS");
     CHECK(bad.error->message.find("height map") != std::string::npos);
     CHECK(terrainOf(rig)->materialTextures.empty());
+}
+
+// ---- ADR-3150: height maps on terrain -----------------------------------------------------------------------------
+//
+// A terrain set takes `height` and `heightDepth`, and rock also `cover` and `blendSoftness`. The height rides in the set's
+// colour map's alpha (no texture read of its own, no map counted against the four); the generated ground blends rock
+// into ground by height (heightBlend) as well as slope, and carries a relief for the lit shader's march. A terrain with
+// no height map generates exactly the program it did before.
+
+namespace {
+
+const fs::path& terrainDir() {
+    static const fs::path dir = testsupport::processTempDir() / "mst_terrain";
+    return dir;
+}
+
+int opIndex(const scene::MaterialProgram& p, scene::MaterialOpKind kind, int nth = 0) {
+    for (std::size_t i = 0; i < p.ops.size(); ++i) {
+        if (p.ops[i].kind == kind && nth-- == 0) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::unique_ptr<scene::Composition> loadTerrainFrames(const json& materialTextures, params::ParameterSet& params,
+                                                      params::Modulator& modulator) {
+    auto comp = loadTerrain(materialTextures);
+    if (!comp) {
+        FAIL(comp.error().message);
+    }
+    (*comp)->attach(params, modulator);
+    for (int i = 0; i < 2; ++i) {
+        params.resetFinals();
+        FrameTime t{};
+        t.renderTime = i / 30.0;
+        (*comp)->update(t);
+    }
+    return std::move(*comp);
+}
+
+} // namespace
+
+TEST_CASE("a terrain set's height map rides in its colour map, and rock meets ground by height",
+          "[composition][terrain][material-textures][height-maps]") {
+    writeFlat(terrainDir() / "art/hg_color.png", 4, 4, 60, 90, 40);
+    writeFlat(terrainDir() / "art/hg_height.png", 2, 2, 200, 200, 200);
+    writeFlat(terrainDir() / "art/hr_color.png", 4, 4, 120, 110, 100);
+    writeFlat(terrainDir() / "art/hr_height.png", 8, 8, 30, 30, 30); // larger than its colour map
+    writeFlat(terrainDir() / "art/hg_normal.png", 4, 4, 128, 128, 255);
+    writeFlat(terrainDir() / "art/hg_orm.png", 4, 4, 255, 200, 0);
+    const json block{{"ground", {{"baseColor", asset("art/hg_color.png")}, {"normal", asset("art/hg_normal.png")},
+                                 {"orm", asset("art/hg_orm.png")}, {"height", asset("art/hg_height.png")},
+                                 {"heightDepth", 0.03}}},
+                     {"rock", {{"baseColor", asset("art/hr_color.png")}, {"height", asset("art/hr_height.png")},
+                               {"heightDepth", 0.08}, {"cover", 0.4}, {"blendSoftness", 0.2}}}};
+    params::ParameterSet params;
+    params::Modulator modulator;
+    const auto comp = loadTerrainFrames(block, params, modulator); // four maps and two height maps: inside the budget
+    const scene::MaterialProgram* program = groundProgram(comp->scene());
+    REQUIRE(program != nullptr);
+    CHECK(program->validate().has_value());
+    REQUIRE(program->textures.size() == 4); // the heights add no image of their own
+    CHECK(program->textures[0].path == "art/hg_color.png");
+    CHECK(program->textures[0].alphaPath == "art/hg_height.png");
+    CHECK(program->textures[1].alphaPath == "art/hr_height.png");
+    CHECK(program->textures[2].alphaPath.empty()); // the normal map carries nothing
+    // the blend: the slope mask lifted by `cover`, then a height blend at the softness, then the colours mixed by it
+    const int remap = opIndex(*program, scene::MaterialOpKind::Remap);
+    REQUIRE(remap >= 0);
+    CHECK(program->ops[static_cast<std::size_t>(remap)].constant.z == Catch::Approx(0.4f));
+    const int blend = opIndex(*program, scene::MaterialOpKind::HeightBlend);
+    REQUIRE(blend >= 0);
+    CHECK(program->ops[static_cast<std::size_t>(blend)].value == Catch::Approx(0.2f));
+    CHECK(program->ops[static_cast<std::size_t>(blend)].dst == 5);
+    CHECK(blend < opIndex(*program, scene::MaterialOpKind::MixBy)); // before every mix that reads the mask
+    // the relief the march reads
+    const scene::MaterialRelief& r = program->relief;
+    REQUIRE(r.active());
+    CHECK(r.rock);
+    CHECK(r.groundOp == opIndex(*program, scene::MaterialOpKind::TextureTriplanar, 0));
+    CHECK(r.rockOp == opIndex(*program, scene::MaterialOpKind::TextureTriplanar, 1));
+    CHECK(r.groundDepth == Catch::Approx(0.03f));
+    CHECK(r.rockDepth == Catch::Approx(0.08f));
+    CHECK(r.maxDepth() == Catch::Approx(0.08f));
+    CHECK(r.cover == Catch::Approx(0.4f));
+    CHECK(r.softness == Catch::Approx(0.2f));
+    CHECK(r.slope == glm::vec2(0.28f, 0.5f));
+    // packed: the ops by their packed index, the depths and the slope
+    const scene::MaterialProgramGpu gpu = scene::packMaterialProgramWithSlots(*program, {});
+    CHECK(gpu.relief == glm::ivec4(r.groundOp, r.rockOp, 1, 1));
+    CHECK(gpu.reliefDepth.y == Catch::Approx(0.08f));
+    CHECK(gpu.reliefSlope.y == Catch::Approx(0.5f));
+    // the image the GPU gets: the colour's own RGB, the height's grey (resampled 2x2 -> 4x4) in its alpha
+    const scene::ProgramTexture* ground = nullptr;
+    for (const scene::ProgramTexture& t : comp->scene().programTextures) {
+        if (t.key == scene::materialTextureKey(program->textures[0])) {
+            ground = &t;
+        }
+    }
+    REQUIRE(ground != nullptr);
+    CHECK(ground->key.find("|alpha=") != std::string::npos);
+    REQUIRE(ground->image != nullptr);
+    REQUIRE(ground->image->width == 4);
+    CHECK(ground->image->data[0] == 60);
+    CHECK(ground->image->data[1] == 90);
+    CHECK(ground->image->data[3] == 200);
+    CHECK(ground->image->data[4 * 4 * 4 - 1] == 200);
+    // a height map larger than its colour map keeps its detail: the composite takes the larger size
+    for (const scene::ProgramTexture& t : comp->scene().programTextures) {
+        if (t.key == scene::materialTextureKey(program->textures[1])) {
+            REQUIRE(t.image != nullptr);
+            CHECK(t.image->width == 8);
+            CHECK(t.image->data[0] == 120); // the colour, resampled
+            CHECK(t.image->data[3] == 30);
+        }
+    }
+    // written back as authored
+    const json written = comp->toJson().at("nodes").at(0).at("materialTextures");
+    CHECK(written.at("ground").at("height").at("asset") == "art/hg_height.png");
+    CHECK(written.at("ground").at("heightDepth").get<double>() == Catch::Approx(0.03));
+    CHECK(written.at("rock").at("cover").get<double>() == Catch::Approx(0.4));
+    CHECK(written.at("rock").at("blendSoftness").get<double>() == Catch::Approx(0.2));
+}
+
+TEST_CASE("a terrain with no height map generates the ground it always did, op for op",
+          "[composition][terrain][material-textures][height-maps]") {
+    using K = scene::MaterialOpKind;
+    world::TerrainMapLayer ground;
+    ground.baseColor = "g.png";
+    ground.normal = "gn.png";
+    world::TerrainMapLayer rock;
+    rock.baseColor = "r.png";
+    const scene::MaterialProgram plain = world::terrainTexturedMaterialProgram("t", ground, &rock);
+    const std::vector<K> expected{K::Input, K::Swizzle, K::Smoothstep, K::TextureTriplanar, K::TextureTriplanar, K::MixBy,
+                                  K::TextureTriplanarNormal, K::Constant, K::MixBy, K::Constant};
+    REQUIRE(plain.ops.size() == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        INFO("op " << i);
+        CHECK(plain.ops[i].kind == expected[i]);
+    }
+    CHECK_FALSE(plain.relief.active());
+    for (const scene::MaterialTexture& t : plain.textures) {
+        CHECK(t.alphaPath.empty());
+    }
+    // a height map on one set, depth 0: still blended (the heights decide where rock shows), and a relief of no depth
+    world::TerrainMapLayer high = rock;
+    high.height = "rh.png";
+    high.heightDepth = 0.0f;
+    const scene::MaterialProgram blended = world::terrainTexturedMaterialProgram("t", ground, &high);
+    CHECK(opIndex(blended, K::HeightBlend) >= 0);
+    CHECK(blended.relief.active());
+    CHECK(blended.relief.groundOp == -1); // the ground has none: it is flat, mid-grey
+    CHECK(blended.relief.maxDepth() == 0.0f);
+    // a ground alone with a height map: nothing to blend, a relief to march
+    world::TerrainMapLayer deep = ground;
+    deep.height = "gh.png";
+    deep.heightDepth = 0.04f;
+    const scene::MaterialProgram alone = world::terrainTexturedMaterialProgram("t", deep, nullptr);
+    CHECK(opIndex(alone, K::HeightBlend) < 0);
+    CHECK(alone.relief.active());
+    CHECK_FALSE(alone.relief.rock);
+    CHECK(alone.relief.maxDepth() == Catch::Approx(0.04f));
+}
+
+TEST_CASE("a terrain's height keys the loader cannot use are refused in plain words",
+          "[composition][terrain][material-textures][height-maps]") {
+    const auto refused = [](const json& block, const char* words) {
+        const auto r = loadTerrain(block);
+        REQUIRE_FALSE(r.has_value());
+        INFO(r.error().message);
+        CHECK(r.error().message.find(words) != std::string::npos);
+    };
+    refused(json{{"rock", {{"height", asset("h.png")}}}}, "baseColor");
+    refused(json{{"ground", {{"baseColor", asset("a.png")}, {"cover", 0.3}}}}, "rock");
+    refused(json{{"ground", {{"baseColor", asset("a.png")}, {"blendSoftness", 0.3}}}}, "rock");
+    refused(json{{"rock", {{"baseColor", asset("a.png")}, {"cover", 1.5}}}}, "cover");
+    refused(json{{"rock", {{"baseColor", asset("a.png")}, {"blendSoftness", 0.0}}}}, "blendSoftness");
+    refused(json{{"rock", {{"baseColor", asset("a.png")}, {"heightDepth", 0.9}}}}, "heightDepth");
+    refused(json{{"rock", {{"baseColor", asset("a.png")}, {"hieght", asset("h.png")}}}}, "unknown key");
+    // a model's material takes no rock keys
+    CHECK_FALSE(scene::Composition::fromJson(
+                    json{{"format", "avgen-scene"}, {"version", 1}, {"name", "t"},
+                         {"nodes", {json{{"name", "rock"}, {"kind", "gltf"}, {"asset", "rock.glb"},
+                                         {"materialTextures", {{"Rock", {{"cover", 0.2}}}}}}}}},
+                    *std::make_unique<assets::AssetRegistry>(testsupport::processTempDir() / "mst_comp"))
+                    .has_value());
+}
+
+TEST_CASE("material.set_textures gives a terrain's ground and rock height maps, cover and softness, and says so",
+          "[api][terrain][material-textures][height-maps]") {
+    ToolRig rig("terrain_height");
+    addTerrain(rig);
+    writeFlat(rig.folder / "art/materials/wet/wet_height.png", 8, 8, 128, 128, 128);
+    writeFlat(rig.folder / "art/materials/cliff/cliff_height.png", 8, 8, 200, 200, 200);
+    json ground = terrainArgs();
+    ground["maps"]["height"] = "art/materials/wet/wet_height.png";
+    ground["heightDepth"] = 0.025;
+    auto r = rig.set(ground);
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(r.result.at("textures") == json::array({"baseColor", "normal", "orm", "height"}));
+    CHECK(r.result.at("heightDepth").get<double>() == Catch::Approx(0.025));
+    r = rig.set(json{{"node", "ground"}, {"material", "rock"},
+                     {"maps", {{"baseColor", "art/materials/cliff/cliff_baseColor.png"}, {"height", "art/materials/cliff/cliff_height.png"}}},
+                     {"heightDepth", 0.1}, {"cover", 0.35}, {"blendSoftness", 0.1}});
+    INFO(code(r));
+    REQUIRE(r.success); // four maps and two height maps: the heights are not counted
+    CHECK(r.result.at("cover").get<double>() == Catch::Approx(0.35));
+    CHECK(r.result.at("blendSoftness").get<double>() == Catch::Approx(0.1));
+    rig.frames();
+    const scene::MaterialProgram* program = groundProgram(rig.engine.scene());
+    REQUIRE(program != nullptr);
+    CHECK(program->relief.active());
+    CHECK(program->relief.cover == Catch::Approx(0.35f));
+    CHECK(program->relief.rockDepth == Catch::Approx(0.1f));
+    // the reads say so
+    const auto got = rig.s->call("scene.get_node", json{{"name", "ground"}});
+    REQUIRE(got.success);
+    for (const json& m : got.result.at("materials")) {
+        CHECK(m.at("textures").contains("height"));
+        if (m.at("name") == "rock") {
+            CHECK(m.at("heightDepth").get<double>() == Catch::Approx(0.1));
+            CHECK(m.at("cover").get<double>() == Catch::Approx(0.35));
+        }
+    }
+    // refusals
+    auto bad = rig.set(json{{"node", "ground"}, {"material", "ground"}, {"cover", 0.3}});
+    CHECK(code(bad) == "INVALID_ARGUMENTS");
+    CHECK(bad.error->message.find("rock") != std::string::npos);
+    bad = rig.set(json{{"node", "ground"}, {"material", "rock"}, {"cover", 2}});
+    CHECK(code(bad) == "OUT_OF_RANGE");
+    bad = rig.set(json{{"node", "ground"}, {"material", "rock"}, {"blendSoftness", 0}});
+    CHECK(code(bad) == "OUT_OF_RANGE");
+    bad = rig.set(json{{"node", "ground"}, {"material", "rock"}, {"maps", {{"baseColor", nullptr}}}});
+    CHECK(code(bad) == "INVALID_ARGUMENTS"); // its height map would have no colour map to ride in
+    bad = rig.set(json{{"node", "rock"}, {"material", "Rock"}, {"blendSoftness", 0.2}});
+    CHECK(code(bad) == "INVALID_ARGUMENTS");
+}
+
+TEST_CASE("document.schema types a terrain's ground and rock, height maps included", "[terrain][height-maps][api][schema]") {
+    const json schema = api::sceneSchema();
+    json block;
+    for (const json& form : schema.at("$defs").at("node").at("anyOf")) {
+        if (form.at("properties").contains("world") && form.at("properties").contains("materialTextures")) {
+            block = form.at("properties").at("materialTextures");
+        }
+    }
+    REQUIRE_FALSE(block.is_null());
+    CHECK(block.at("additionalProperties") == false);
+    const json& ground = block.at("properties").at("ground").at("properties");
+    const json& rock = block.at("properties").at("rock").at("properties");
+    for (const char* key : {"baseColor", "normal", "orm", "height", "heightDepth", "tileMetres", "antiTiling"}) {
+        CHECK(ground.contains(key));
+        CHECK(rock.contains(key));
+    }
+    CHECK_FALSE(ground.contains("cover"));
+    CHECK(rock.at("cover").at("maximum").get<double>() == 1.0);
+    CHECK(rock.at("blendSoftness").at("minimum").get<double>() == Catch::Approx(0.01));
+    CHECK(rock.at("heightDepth").at("maximum").get<double>() == Catch::Approx(scene::kMaxHeightDepth));
 }

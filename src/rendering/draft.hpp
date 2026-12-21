@@ -104,7 +104,7 @@ struct DraftRequest {
 // renderer is not at hand (the engine's load). A GPU test checks it against SceneRenderer::draftDeclarations().
 inline constexpr std::string_view kDraftFeatureIds[] = {"clouds", "astral",       "ecosystem",     "volume",
                                                         "volumetricLight", "shadows", "motionBlurDof", "crowd", "city",
-                                                        "particles", "water", "atmospherics"};
+                                                        "particles", "water", "heightMaps", "atmospherics"};
 
 // ADR-2203: a project's `editor.draft` block -- how this project wants the editor's Draft view. Never applied to a
 // render unless the render asks for Draft; never part of the final picture.
