@@ -3777,6 +3777,42 @@ void Application::drawProjectExperience() {
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
 }
 
+void Application::serviceIterationAutosave() {
+    if (ai_ == nullptr || projectUi_ == nullptr || store_ == nullptr) {
+        return;
+    }
+    const std::shared_ptr<ai::AgentTask> task = ai_->currentTask();
+    if (task != nullptr && !task->finished()) {
+        // A request is running: whatever it changes is not saved until it ends.
+        autosavePending_ = false;
+        return;
+    }
+    if (!autosaveSeen_) {
+        // A request that ended before this was first asked (one from an earlier project) is not this one's to save.
+        autosaveSeen_ = true;
+        autosaveHandled_ = task;
+    }
+    if (task != nullptr && task != autosaveHandled_) {
+        autosaveHandled_ = task; // a request ended since the last frame
+        autosavePending_ = true;
+    }
+    if (!autosavePending_) {
+        return;
+    }
+    if (engine_ == nullptr || !engine_->revisions().dirty()) {
+        autosavePending_ = false; // nothing unsaved (the engine's answer: the store's follows it a poll later)
+        return;
+    }
+    switch (projectUi_->autosave()) {
+    case ui::studio::ProjectController::Autosave::Started:
+    case ui::studio::ProjectController::Autosave::Never:
+        autosavePending_ = false;
+        break;
+    case ui::studio::ProjectController::Autosave::Later:
+        break; // another flow is running, a show is live, or the store's flag is a poll behind: asked again next frame
+    }
+}
+
 bool Application::installScriptedClaude() {
     if (ai_ == nullptr || !options_.aiScript) {
         return false;
@@ -8831,6 +8867,7 @@ int Application::runLive() {
         serviceOperatorSession();
         if (projectUi_ != nullptr) {
             projectUi_->service(); // ADR-2272
+            serviceIterationAutosave();
         }
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:

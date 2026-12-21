@@ -256,6 +256,17 @@ bool ProjectController::save() {
     return start(makeSaveFlow(r, hooks_.exists), "save");
 }
 
+ProjectController::Autosave ProjectController::autosave() {
+    const SessionSlice& s = store_->session;
+    if (!s.known || !s.projectOpen() || s.project.file.empty() || !s.project.writable || isExample(s.project.file)) {
+        return Autosave::Never;
+    }
+    if (!s.dirty() || store_->show.active || runner_.busy() || ask_.has_value()) {
+        return Autosave::Later;
+    }
+    return save() ? Autosave::Started : Autosave::Later;
+}
+
 bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
     if (runner_.busy() || !allow(location, "save the project")) {
         return false;

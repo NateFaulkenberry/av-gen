@@ -1196,6 +1196,12 @@ private:
     void initOperatorSession(const std::vector<std::filesystem::path>& readRoots);
     // Once a frame, after the host queue is pumped: deliver results, poll session.info, refresh the jobs, the store.
     void serviceOperatorSession();
+    // The save after a Create request: when the request that was running ends, and the project has a file and unsaved
+    // changes, Studio saves it (ProjectController::autosave). Never while a request is running.
+    void serviceIterationAutosave();
+    std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
+    bool autosaveSeen_ = false;
+    bool autosavePending_ = false; // a request ended: save once the project can
     // ADR-2294: registers Studio's commands and binds the shell's own (workspaces, Go to Anything, notifications).
     void initStudioShell();
     // The shell's frame: its host facts from this frame.

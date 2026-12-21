@@ -87,6 +87,14 @@ public:
     bool openRecent(const std::filesystem::path& file);
     bool close();
     bool save();
+    // What `autosave` did. Started: a save is under way. Later: nothing now, ask again (another flow is running, a show
+    // is live, or the store's unsaved flag has not caught up with the engine's yet). Never: this project is not saved on
+    // its own (no file, not writable, an example); no question is asked and nothing is written.
+    enum class Autosave : std::uint8_t { Started, Later, Never };
+    // The save Studio makes when a Create request ends: the project's own file, as Save does, but never a question and
+    // never a dialog. It is not offered for a project without a file (nothing to save to: its unsaved marker stays), for
+    // an example (Save asks where to keep a copy) or for a folder that cannot be written (Save asks the same).
+    Autosave autosave();
     // `location` is the folder the person chose; the project becomes <location>/<name>/<name>.json.
     bool saveAs(const std::filesystem::path& location, const std::string& name);
     bool importFiles(ImportRequest request);

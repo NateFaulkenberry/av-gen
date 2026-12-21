@@ -398,13 +398,12 @@ void addProjectTests(std::vector<TestDef>& out) {
 
     {
         T t("project.agent-edits-unsaved", "project",
-            "A Create request's edits make the project unsaved while the request runs, and closing asks about them afterwards");
+            "A Create request's edits make the project unsaved while the request runs");
         t.home()
-            .screen("Create, Unsaved changes")
-            .component("the project's unsaved flag, the engine agent, Close Project, unsaved-changes dialog")
+            .screen("Create")
+            .component("the project's unsaved flag, the engine agent")
             .expect("the engine agent adds a node and, a few seconds later, sets the field of view during a Create request; "
-                    "once the node is in the scene and before the request ends, the project says it has unsaved changes; "
-                    "when the request ends it still does, and Close Project asks about them")
+                    "once the node is in the scene and before the request ends, the project says it has unsaved changes")
             .tag("real-input")
             .tag("ai")
             .tag("last")
@@ -433,14 +432,75 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the project says it is edited", [](Driver& d) { return d.store().session.dirty(); },
                      "the agent's edit to mark the project unsaved", 3.0)
             .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
-            .check("still unsaved when it ended", [](Driver& d) -> std::optional<std::string> {
-                return d.store().session.dirty() ? std::nullopt
-                                                 : std::optional<std::string>("the project says it is saved after the request");
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.autosave-after-iteration", "project",
+            "A Create iteration that edits ends with the project saved, and its undo history intact");
+        t.home()
+            .screen("Create, status bar")
+            .component("the project's file, the unsaved flag, the engine agent, Edit > Undo, Close Project")
+            .expect("the engine agent edits during a Create request; when it ends the project is written to its file with "
+                    "the edit and says it has no unsaved changes, with no Save As dialog; Cmd+Z takes the request back "
+                    "(so the history survived the save) and the project is unsaved again, so closing asks")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Autosave Show");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("note the dialogs so far", [](Driver& d) {
+                d.vars["dialogs"] = std::to_string(d.dialogsAsked());
+                return StepResult::done();
             })
+            .type("the request", byId(kCreateThread, "##message"), "Add a boulder and widen the view")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("the agent's node is in the scene", [](Driver& d) { return d.sceneHasNode("e2e_boulder"); },
+                     "the engine agent to add the boulder", 30.0)
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .waitFor("the edit is on disk", [](Driver& d) { return !fileHas(d.vars["file"], "41.25").has_value(); },
+                     "the project to be saved when the request ended", 20.0)
+            .waitFor("not unsaved", [](Driver& d) { return !d.store().session.dirty(); },
+                     "the project to say it is saved", 10.0)
+            .check("no question and no dialog came up", [](Driver& d) -> std::optional<std::string> {
+                if (d.windowOpen(kAsk) || d.windowOpen(kProblem)) {
+                    return std::string("a question or a problem sheet came up while the project saved itself");
+                }
+                if (std::to_string(d.dialogsAsked()) != d.vars["dialogs"]) {
+                    return std::string("a file dialog was asked for");
+                }
+                return std::nullopt;
+            })
+            .check("the history survived the save", [](Driver& d) -> std::optional<std::string> {
+                return d.undoDepth() >= 1 ? std::nullopt : std::optional<std::string>("the undo history is empty after the save");
+            })
+            .step("Edit > Undo", [](Driver& d) { return openMenuItem(d, "Edit", "Undo"); })
+            .waitFor("the project is unsaved again", [](Driver& d) { return d.store().session.dirty(); },
+                     "the undo to leave the project different from the file", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
             .click("Don't Save", exactly(kAsk, "Don't Save"))
-            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0);
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
         backHome(t);
         out.push_back(t.take());
     }
