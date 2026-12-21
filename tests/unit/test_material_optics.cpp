@@ -540,3 +540,64 @@ TEST_CASE("The CPU path tracer says it traces a height-mapped material flat", "[
     CHECK(found->support == pathtrace::Support::Degraded);
     CHECK(found->count == 1);
 }
+
+// ---- ADR-3150: a terrain's relief takes the same lane -------------------------------------------------------------
+
+TEST_CASE("A terrain's relief is marched only where it can be, with the terrain ladder's counts",
+          "[material_optics][height-maps][terrain]") {
+    scene::MaterialRelief r;
+    r.groundOp = 3;
+    r.rockOp = 4;
+    r.rock = true;
+    r.groundDepth = 0.03f;
+    r.rockDepth = 0.07f;
+    const auto realtime = rendering::QualitySettings::forTier(rendering::QualityTier::High); // the first tier that marches
+    const glm::vec4 lane = rendering::packRelief(r, realtime);
+    CHECK(lane.x == Approx(0.07f)); // the deepest layer
+    CHECK(lane.y == Approx(float(realtime.reliefSteps)));
+    CHECK(lane.z == Approx(float(realtime.reliefShadowSteps)));
+    CHECK(lane.w == 0.0f);
+    // every reason it is not marched packs exactly zero
+    CHECK(rendering::packRelief(scene::MaterialRelief{}, realtime) == glm::vec4(0.0f));
+    scene::MaterialRelief flat = r;
+    flat.groundDepth = 0.0f;
+    flat.rockDepth = 0.0f;
+    CHECK(rendering::packRelief(flat, realtime) == glm::vec4(0.0f));
+    scene::MaterialRelief noMaps = r;
+    noMaps.groundOp = -1;
+    noMaps.rockOp = -1; // depths, but no height map to read them from
+    CHECK(rendering::packRelief(noMaps, realtime) == glm::vec4(0.0f));
+    CHECK(rendering::packRelief(r, rendering::QualitySettings::forTier(rendering::QualityTier::Preview)) == glm::vec4(0.0f));
+    // Realtime draws the blend only: the march is over the live budget (see QualitySettings::reliefSteps)
+    CHECK(rendering::packRelief(r, rendering::QualitySettings::forTier(rendering::QualityTier::Realtime)) == glm::vec4(0.0f));
+    auto off = realtime;
+    off.materialProgramsOff = true;
+    CHECK(rendering::packRelief(r, off) == glm::vec4(0.0f));
+    auto greedy = realtime;
+    greedy.reliefSteps = 500;
+    greedy.reliefShadowSteps = 500;
+    CHECK(rendering::packRelief(r, greedy).y == Approx(float(rendering::kMaxParallaxSteps)));
+    CHECK(rendering::packRelief(r, greedy).z == Approx(float(rendering::kMaxParallaxShadowSteps)));
+}
+
+TEST_CASE("The terrain relief ladder only rises from Preview to Offline, and costs no more steps than a model's",
+          "[material_optics][height-maps][terrain]") {
+    using rendering::QualitySettings;
+    using rendering::QualityTier;
+    const auto p = QualitySettings::forTier(QualityTier::Preview);
+    const auto r = QualitySettings::forTier(QualityTier::Realtime);
+    const auto h = QualitySettings::forTier(QualityTier::High);
+    const auto o = QualitySettings::forTier(QualityTier::Offline);
+    CHECK(p.reliefSteps == 0);
+    CHECK(p.reliefShadowSteps == 0);
+    CHECK(r.reliefSteps == 0); // the live view draws the height blend; the march starts at High
+    CHECK(r.reliefShadowSteps == 0);
+    CHECK(h.reliefSteps > r.reliefSteps);
+    CHECK(h.reliefShadowSteps > r.reliefShadowSteps);
+    CHECK(o.reliefSteps > h.reliefSteps);
+    CHECK(o.reliefShadowSteps > h.reliefShadowSteps);
+    CHECK(o.reliefSteps <= rendering::kMaxParallaxSteps);
+    for (const auto& q : {r, h, o}) {
+        CHECK(q.reliefSteps <= q.parallaxSteps); // a terrain step reads two layers: never more of them than a model's
+    }
+}

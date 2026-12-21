@@ -110,9 +110,11 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    agent's, not yours: render the set into `art/materials/<name>/` (baseColor, ORM, normal; seamless, ground at 2048 or
    less), and say in your answer which set is meant for the ground and which for steep rock, the real-world size of one
    tile in metres, and the normal convention. At most four maps are read across ground and rock together (for example
-   ground colour, normal and ORM plus rock colour), so name the four that matter most. The ground does not read a
-   height map yet: keep the file in the folder for later, and use a model with the height map (chain 4) where a patch
-   of ground must read with depth right in front of the camera.
+   ground colour, normal and ORM plus rock colour), so name the four that matter most. Give each set its height map
+   too (`<name>_height.png`; it does not count against the four, but needs that set's colour map) with its depth in
+   metres (`heightDepth`): rock then meets ground by height, its high spots first, and the ground reads with depth up
+   close. For a forest floor with stones showing through, say a rock `cover` (0.3 to 0.5) and, if wanted, a
+   `blendSoftness` (art-handoff has the numbers). A patch that must change its outline (a boulder) is still a model.
 6. **Scatter at scale** (a field of rocks, a forest floor, debris). Houdini makes the copy model and its variants
    (chain 1 for each GLB), scatters points and writes the placements with `avgen_export_points`
    (`art/out/<asset>[_<variant>].points.json`, at most 65,536 per file). Import each variant's GLB; do not bake the

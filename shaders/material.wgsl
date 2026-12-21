@@ -1,6 +1,6 @@
 // Procedural materials on the GPU (ADR-030, layered in ADR-036): the WGSL transliteration of
 // scene::evaluateMaterialProgram (src/scene/material_program.cpp). A packed MaterialProgramGpu
-// (11120 bytes: a 112-byte header (ADR-1642), 4 layer records of 64 bytes and 96 ops of 112 bytes (ADR-1863),
+// (11168 bytes: a 160-byte header (ADR-3150; 112 since ADR-1642), 4 layer records of 64 bytes and 96 ops of 112 bytes (ADR-1863),
 // scene::packMaterialProgram) per slot in a *storage* MaterialProgramBlock;
 // evaluateMaterialProgram(slot, ctx, base) runs the base's ops over a register file of 8 vec4s
 // (all zero at entry), reads the outputs, then runs and composites each layer, with a register
@@ -47,11 +47,17 @@ struct MaterialProgramGpu {
     fieldSlots: vec4<i32>,        // FieldBlock slot of each distinct field named, -1 = unused
     flags: vec4<i32>,             // ADR-904: x = MAT_FLAG_WRITES_EMISSION | MAT_FLAG_EMISSION_READS_INSTANCE
     textureOps: vec4<i32>,        // ADR-1642: op index of each texture op (-1 = none), sampled into fields slot 4 + k
+    // ADR-3150 (scene::MaterialRelief): x, y = the op index of the ground's and the rock's height-carrying colour op
+    // (-1 = flat), z = 1 with a rock layer, w = 1 when the program has a relief
+    relief: vec4<i32>,
+    reliefDepth: vec4<f32>,       // ground depth (m), rock depth (m), cover, softness
+    reliefSlope: vec4<f32>,       // slope low, slope high, 0, 0
     layers: array<MaterialLayerGpu, 4>,
     ops: array<MaterialOpGpu, 96>,
 };
 
-// Mirrors rendering::MaterialProgramBlock (16 + 32 x 11120 = 355856 bytes: 32 slots since ADR-1675, 96 ops since ADR-1863; a storage buffer since ADR-036).
+// Mirrors rendering::MaterialProgramBlock (16 + 64 x 11168 bytes: 64 slots since ADR-2122, 96 ops since ADR-1863, the
+// 160-byte header since ADR-3150; a storage buffer since ADR-036).
 struct MaterialProgramBlock {
     count: u32,
     pad0: u32,
@@ -1265,6 +1271,155 @@ fn materialTexturePrepass(pi: u32, ctx: MaterialContext, fieldsIn: MatFields) ->
         }
     }
     return f;
+}
+
+// ---- ADR-3150: a program's relief, marched from above ---------------------------------------------------------------
+//
+// A terrain's generated ground carries each set's height map in its colour map's alpha and blends rock into ground by
+// height (its ops' heightBlend). These functions read the same relief to walk the view ray down into it before the
+// program's texture reads, so the program reads every map where the ray met the relief. Only the projection from above
+// is marched: that is the one flat and gently sloping ground is drawn with, and the one where relief at a grazing view
+// shows. The march fades out as the ground steepens (where the side projections take over) and where its depth spans
+// under a pixel. Nothing depends on the frame or on history, so seeking draws what playing draws.
+
+struct MatRelief {
+    offset: vec3<f32>,  // the world offset, in the surface's plane, where the program's maps are read (0 = not marched)
+    depth: f32,         // metres below the top of the relief where the view ray met it
+    scale: f32,         // the fades (distance and steepness) applied to the authored depths; 0 = not marched
+    mask: f32,          // the slope mask the blend starts from: cover + (1 - cover) x smoothstep(slope)
+    up: f32,            // the sign of the normal's y (which way the top projection faces)
+};
+
+// The height (0..1, white high) of one layer's colour op at world position `p`, from the top projection, read exactly as
+// the op reads it (its tile, its hex anti-tiling, the footprint's mip). -1 = a flat layer (mid-grey).
+fn matReliefLayerHeight(pi: u32, oi: i32, p: vec3<f32>, footprint: f32, up: f32) -> f32 {
+    if (oi < 0 || oi >= i32(MAT_MAX_OPS)) {
+        return 0.5;
+    }
+    let o = u32(oi);
+    let layer = materialPrograms.programs[pi].ops[o].fieldSlot;
+    if (layer < 0) {
+        return 1.0; // an unloaded texture reads colour 1
+    }
+    let linear = materialPrograms.programs[pi].ops[o].input == 1u;
+    let f = materialPrograms.programs[pi].ops[o].value;
+    let k = materialPrograms.programs[pi].ops[o].constant;
+    let k2 = materialPrograms.programs[pi].ops[o].constant2;
+    let k3 = materialPrograms.programs[pi].ops[o].constant3;
+    let q = p * f + k.xyz;
+    var size = f32(textureDimensions(programTexturesSrgb).x);
+    if (linear) {
+        size = f32(textureDimensions(programTexturesLinear).x);
+    }
+    let lod = log2(max(footprint * abs(f) * size, 1e-6)) + k2.z;
+    return matTextureTile(linear, layer, vec2<f32>(q.x * up, q.z), lod, false, k3.x, 1).a;
+}
+
+// Metres below the top of the relief at `p`: each layer's depth below its white, the two blended as the program blends
+// its colours.
+fn matReliefDepthAt(pi: u32, r: MatRelief, p: vec3<f32>, footprint: f32) -> f32 {
+    let ops = materialPrograms.programs[pi].relief;
+    let d = materialPrograms.programs[pi].reliefDepth;
+    let hg = matReliefLayerHeight(pi, ops.x, p, footprint, r.up);
+    let dg = d.x * (1.0 - hg);
+    if (ops.z == 0) {
+        return dg * r.scale;
+    }
+    let hr = matReliefLayerHeight(pi, ops.y, p, footprint, r.up);
+    let t = matHeightBlend(hg, hr, r.mask, d.w);
+    return mix(dg, d.y * (1.0 - hr), t) * r.scale;
+}
+
+// The view ray into the relief: `n` the geometric normal facing the camera, `v` towards the eye, `slope` the vertex's
+// slope (uv.y), `footprint` metres per pixel (the texture reads' mip), `pixel` a pixel's size across the view (the
+// fade: a grazing view stretches the footprint but not how many pixels the relief's depth spans), `steps` the most steps
+// (the tier's count).
+fn materialReliefMarch(programIndex: i32, worldPos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, slope: f32, footprint: f32,
+                       pixel: f32, steps: f32) -> MatRelief {
+    var r: MatRelief;
+    r.offset = vec3<f32>(0.0);
+    r.depth = 0.0;
+    r.scale = 0.0;
+    r.mask = 0.0;
+    r.up = select(-1.0, 1.0, n.y >= 0.0);
+    if (programIndex < 0 || programIndex >= MAT_MAX_PROGRAMS || u32(programIndex) >= materialPrograms.count) {
+        return r;
+    }
+    let pi = u32(programIndex);
+    if (materialPrograms.programs[pi].relief.w == 0) {
+        return r;
+    }
+    let d = materialPrograms.programs[pi].reliefDepth;
+    let s = materialPrograms.programs[pi].reliefSlope;
+    let deepest = max(d.x, d.y);
+    // The two fades: the depth's span on screen (full from 6 pixels, none under 2: a model's march runs down to a third of
+    // a pixel, but a terrain's reaches to the horizon and its few centimetres read as relief only near the camera), and
+    // the top projection's share of the triplanar blend.
+    let w = matTriplanarWeights(n, 4.0);
+    r.scale = smoothstep(2.0, 6.0, deepest / max(pixel, 1e-7)) * smoothstep(0.6, 0.9, w.y);
+    r.mask = d.z + (1.0 - d.z) * smoothstep(s.x, s.y, slope);
+    let nv = dot(n, v);
+    if (r.scale <= 0.0 || nv <= 0.0 || steps < 0.5) {
+        r.scale = 0.0;
+        return r;
+    }
+    let total = deepest * r.scale;
+    // The ray's slide along the surface per metre of depth, limited at grazing views (as ADR-3147's march).
+    let lateral = -(v - n * nv) / max(nv, 0.25);
+    // Fewer steps as the fade thins the relief: a step's share of a faded depth would be finer than it needs to be.
+    let stepsTaken = clamp(floor(mix(steps, max(steps * 0.25, 4.0), nv) * mix(0.5, 1.0, r.scale) + 0.5), 4.0, 64.0);
+    let count = u32(stepsTaken);
+    let stepDepth = total / stepsTaken;
+    var prevDepth = 0.0;
+    var prevGap = matReliefDepthAt(pi, r, worldPos, footprint); // > 0 while the ray is above the relief
+    var hit = 0.0;
+    if (prevGap > 0.0) {
+        hit = total;
+        for (var i = 1u; i <= count; i = i + 1u) {
+            let rayDepth = stepDepth * f32(i);
+            let gap = matReliefDepthAt(pi, r, worldPos + lateral * rayDepth, footprint) - rayDepth;
+            if (gap <= 0.0) {
+                hit = mix(prevDepth, rayDepth, prevGap / max(prevGap - gap, 1e-9));
+                break;
+            }
+            prevDepth = rayDepth;
+            prevGap = gap;
+        }
+    }
+    r.offset = lateral * hit;
+    r.depth = hit;
+    return r;
+}
+
+// How much of a directional light (`toLight`, unit) the relief blocks where the view ray met it, 0..1: ADR-3147's climb.
+fn materialReliefShadow(programIndex: i32, r: MatRelief, worldPos: vec3<f32>, n: vec3<f32>, toLight: vec3<f32>,
+                        footprint: f32, steps: f32) -> f32 {
+    if (steps < 0.5 || r.scale <= 0.0 || programIndex < 0 || programIndex >= MAT_MAX_PROGRAMS ||
+        u32(programIndex) >= materialPrograms.count) {
+        return 0.0;
+    }
+    let pi = u32(programIndex);
+    let d = materialPrograms.programs[pi].reliefDepth;
+    let total = max(d.x, d.y) * r.scale;
+    if (r.depth <= total * 0.01) {
+        return 0.0;
+    }
+    let nl = dot(n, toLight);
+    if (nl <= 0.0) {
+        return 0.0;
+    }
+    let lateral = (toLight - n * nl) / max(nl, 0.1);
+    let count = clamp(u32(steps * mix(0.5, 1.0, r.scale) + 0.5), 2u, 32u);
+    let stepRise = r.depth / f32(count);
+    let softness = 1.0 / (total * 0.08);
+    let start = worldPos + r.offset;
+    var blocked = 0.0;
+    for (var i = 1u; i < count; i = i + 1u) {
+        let rise = stepRise * f32(i);
+        let above = (r.depth - rise) - matReliefDepthAt(pi, r, start + lateral * rise, footprint) - total * 0.02;
+        blocked = max(blocked, clamp(above * softness, 0.0, 1.0) * (1.0 - f32(i) / f32(count)));
+    }
+    return blocked;
 }
 
 // Runs ops [first, first + count) of program `pi` over `regs`.

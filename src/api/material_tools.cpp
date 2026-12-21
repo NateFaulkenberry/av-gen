@@ -129,7 +129,7 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         "the model's own texture and its factor; a slot you leave out keeps what it had. `normalConvention` is opengl "
         "(default, Y+, what glTF and Designer's OpenGL output use) or directx (flipped on load). `uvScale` tiles a "
         "tileable material across the model's UVs. Images must be 8-bit PNG, JPEG or TGA inside the project, at most "
-        "8192 pixels a side. `height` (models only) is a height map, white high and black low: the surface is drawn "
+        "8192 pixels a side. `height` is a height map, white high and black low: the surface is drawn "
         "with depth, its grooves hiding and shadowing each other up close, and `heightDepth` is how many metres its black "
         "sits below its white (default 0.02, at most 0.5; real depth of the grooves, whatever the tiling). Use it for "
         "surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. "
@@ -137,10 +137,14 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         "nothing. The edit is one undo step and saves with the project. "
         "A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, "
         "triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default "
-        "[0.28, 0.5]). Slots are baseColor, normal and orm only (at most 4 maps across ground and rock, e.g. ground "
-        "colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one tile's size in metres "
-        "(default 4), `antiTiling` 0..1 hides repetition (default 0.6). This replaces the terrain's biome colours and "
-        "groundGlow/groundMottle; clear: true on both sets brings them back.";
+        "[0.28, 0.5]). Slots are baseColor, normal, orm and height (at most 4 maps across ground and rock, not counting "
+        "height maps, e.g. ground colour+normal+ORM and rock colour, or both with colour+normal). `tileMetres` is one "
+        "tile's size in metres (default 4), `antiTiling` 0..1 hides repetition (default 0.6). A terrain set's `height` "
+        "map needs its baseColor too; with height maps, rock meets ground by height as well as slope (its high spots "
+        "show first, ground fills the hollows) and the ground is drawn with depth up close. On rock, `cover` 0..1 lets "
+        "rock show through flat ground where its height map stands above the ground's (default 0: slopes only; try 0.3 "
+        "to 0.5 for stones in a forest floor), and `blendSoftness` 0.01..1 is how soft the edge is (default 0.15). This "
+        "replaces the terrain's biome colours and groundGlow/groundMottle; clear: true on both sets brings them back.";
     tool.definition.inputSchema = schema::object(
         {{"node", schema::string("The glTF node's name")},
          {"material", schema::string("The material's name in that node's model")},
@@ -155,7 +159,9 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                                  {}, true)}, // a slot that is not one is refused by the handler, with didYouMean
          {"normalConvention", schema::string("opengl (default) or directx", {"opengl", "directx"})},
          {"uvScale", json{{"description", "Tiles per UV unit: a number, or [u, v] (models)"}}},
-         {"heightDepth", json{{"description", "Models: metres from the height map's white to its black (0 to 0.5, default 0.02)"}}},
+         {"heightDepth", json{{"description", "Metres from the height map's white to its black (0 to 0.5, default 0.02)"}}},
+         {"cover", json{{"description", "Terrain rock only: 0 to 1, how much rock shows through flat ground where its height map is high (default 0)"}}},
+         {"blendSoftness", json{{"description", "Terrain rock only: 0.01 to 1, how soft the edge where rock meets ground is (default 0.15)"}}},
          {"tileMetres", json{{"description", "Terrain: the size of one tile in metres (0.1 to 1000, default 4)"}}},
          {"antiTiling", json{{"description", "Terrain: 0 to 1, how strongly repetition is hidden (default 0.6; 0 is a plain repeat)"}}},
          {"slope", json{{"description", "Terrain rock only: [low, high] steepness over which ground gives way to rock (default [0.28, 0.5])"}}},
@@ -172,6 +178,8 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
          {"tileMetres", json{{"description", "Terrain tile size, when set"}}},
          {"antiTiling", json{{"description", "Terrain, when set"}}},
          {"slope", json{{"description", "Terrain rock, when set"}}},
+         {"cover", json{{"description", "Terrain rock, when set"}}},
+         {"blendSoftness", json{{"description", "Terrain rock, when set"}}},
          {"normalConvention", schema::string("opengl or directx")},
          {"heightDepth", json{{"description", "Metres from the height map's white to its black, when it has one"}}},
          {"warnings", schema::array(schema::string("warning"), "Things worth a look; the call still went ahead")},
@@ -253,28 +261,32 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             return refuse(ToolErrorCode::InvalidArguments, "uvScale is for models; a terrain's tiling is tileMetres",
                           "pass tileMetres, the size of one tile in metres (default 4)", json{{"field", "uvScale"}});
         }
-        if (terrain && (args.contains("heightDepth") || (args.contains("maps") && args.at("maps").is_object() &&
-                                                         args.at("maps").contains("height")))) {
+        if (!terrain && (args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope") ||
+                         args.contains("cover") || args.contains("blendSoftness"))) {
+            const char* field = args.contains("tileMetres")   ? "tileMetres"
+                                : args.contains("antiTiling") ? "antiTiling"
+                                : args.contains("slope")      ? "slope"
+                                : args.contains("cover")      ? "cover"
+                                                              : "blendSoftness";
             return refuse(ToolErrorCode::InvalidArguments,
-                          "a terrain's ground and rock do not read a height map yet; height is for a model's material",
-                          "leave the height map in art/materials; the ground still takes baseColor, normal and orm",
-                          json{{"field", args.contains("heightDepth") ? "heightDepth" : "maps.height"}});
+                          "tileMetres, antiTiling, slope, cover and blendSoftness are for a terrain's ground and rock",
+                          "use uvScale to tile a model's material", json{{"field", field}});
         }
-        if (!terrain && (args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope"))) {
-            return refuse(ToolErrorCode::InvalidArguments, "tileMetres, antiTiling and slope are for a terrain's ground and rock",
-                          "use uvScale to tile a model's material", json{{"field", "tileMetres"}});
-        }
-        if (args.contains("slope") && material != "rock") {
-            return refuse(ToolErrorCode::InvalidArguments, "slope belongs to the rock set: it is where ground gives way to rock",
-                          "set it with material \"rock\"", json{{"field", "slope"}});
+        for (const char* key : {"slope", "cover", "blendSoftness"}) {
+            if (args.contains(key) && material != "rock") {
+                return refuse(ToolErrorCode::InvalidArguments,
+                              fmt::format("{} belongs to the rock set: it is how rock meets the ground", key),
+                              "set it with material \"rock\"", json{{"field", key}});
+            }
         }
         if (args.contains("maps")) {
             const json& maps = args.at("maps");
             for (const auto& [slot, value] : maps.items()) {
                 if (terrain && (slot == "occlusion" || slot == "roughness" || slot == "metallic" || slot == "emissive")) {
                     return refuse(ToolErrorCode::InvalidArguments,
-                                  fmt::format("a terrain set takes baseColor, normal and orm; '{}' is not one of them (put it in orm)", slot),
-                                  "name baseColor, normal or orm", json{{"field", "maps." + slot}});
+                                  fmt::format("a terrain set takes baseColor, normal, orm and height; '{}' is not one of them{}", slot,
+                                              slot == "emissive" ? "" : " (put it in orm)"),
+                                  "name baseColor, normal, orm or height", json{{"field", "maps." + slot}});
                 }
                 if (std::ranges::find(kSlots, slot) == std::end(kSlots)) {
                     const auto near = nearNames(slot, std::vector<std::string>(std::begin(kSlots), std::end(kSlots)));
@@ -414,6 +426,28 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             }
             set.slope = glm::vec2(t[0].get<float>(), t[1].get<float>());
         }
+        if (args.contains("cover")) {
+            const json& t = args.at("cover");
+            if (!t.is_number() || !(t.get<float>() >= 0.0f && t.get<float>() <= 1.0f)) {
+                return refuse(ToolErrorCode::OutOfRange, "cover must be a number from 0 to 1",
+                              "0 keeps rock to the slopes; 0.3 to 0.5 shows stones through a forest floor",
+                              json{{"field", "cover"}});
+            }
+            set.cover = t.get<float>();
+        }
+        if (args.contains("blendSoftness")) {
+            const json& t = args.at("blendSoftness");
+            if (!t.is_number() || !(t.get<float>() >= 0.01f && t.get<float>() <= 1.0f)) {
+                return refuse(ToolErrorCode::OutOfRange, "blendSoftness must be a number from 0.01 to 1",
+                              "0.15 is the default; smaller is a crisper edge", json{{"field", "blendSoftness"}});
+            }
+            set.blendSoftness = t.get<float>();
+        }
+        if (terrain && !set.height.empty() && set.baseColor.empty()) {
+            return refuse(ToolErrorCode::InvalidArguments,
+                          fmt::format("the {} set's height map rides in its colour map, so it needs a baseColor too", material),
+                          "pass maps.baseColor with the height map", json{{"field", "maps.height"}});
+        }
         if (terrain && !clear) { // the ground material reads at most this many maps in all
             int maps = 0;
             for (const auto& m : node->materialTextures) {
@@ -434,7 +468,8 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
                               "clear a slot with null");
             }
         }
-        const bool terrainOnly = args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope");
+        const bool terrainOnly = args.contains("tileMetres") || args.contains("antiTiling") || args.contains("slope") ||
+                                 args.contains("cover") || args.contains("blendSoftness");
         if (!clear && slotsGiven.empty() && clearedList.empty() && !args.contains("normalConvention") && !args.contains("uvScale") &&
             !args.contains("heightDepth") && !terrainOnly) {
             return refuse(ToolErrorCode::InvalidArguments, "nothing to set: no maps, normalConvention, uvScale, heightDepth or clear given",
@@ -499,6 +534,12 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
             if (one.slope.x >= 0.0f) {
                 single["slope"] = json::array({one.slope.x, one.slope.y});
             }
+            if (one.cover >= 0.0f) {
+                single["cover"] = one.cover;
+            }
+            if (one.blendSoftness >= 0.0f) {
+                single["blendSoftness"] = one.blendSoftness;
+            }
             block[material] = std::move(single);
         }
         const std::string pointer = fmt::format("/nodes/{}/materialTextures", index);
@@ -537,6 +578,12 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         }
         if (set.slope.x >= 0.0f) {
             out["slope"] = json::array({set.slope.x, set.slope.y});
+        }
+        if (set.cover >= 0.0f) {
+            out["cover"] = set.cover;
+        }
+        if (set.blendSoftness >= 0.0f) {
+            out["blendSoftness"] = set.blendSoftness;
         }
         out["warnings"] = warnings;
         out["dryRun"] = dryRun;

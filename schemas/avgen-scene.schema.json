@@ -1003,10 +1003,214 @@
           }
         },
         {
-          "description": "terrain: the ground, from the `world` block (typed here: the keys a height image needs) and the node's other blocks (`terrain`, `ecology`, `water`, ...), which are not typed.",
+          "description": "terrain: the ground, from the `world` block (typed here: the keys a height image needs), its `materialTextures` (typed) and the node's other blocks (`terrain`, `ecology`, `water`, ...), which are not typed.",
           "properties": {
             "kind": {
               "const": "terrain"
+            },
+            "materialTextures": {
+              "additionalProperties": false,
+              "description": "The ground drawn from tileable maps: \"ground\" everywhere, \"rock\" by slope and, with height maps, by height. At most 4 maps across both, height maps not counted. Written by material.set_textures.",
+              "properties": {
+                "ground": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "antiTiling": {
+                      "description": "How strongly repetition is hidden; default 0.6, 0 a plain repeat",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "baseColor": {
+                      "additionalProperties": false,
+                      "description": "Colour, sRGB, triplanar in world space",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "height": {
+                      "additionalProperties": false,
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "heightDepth": {
+                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "maximum": 0.5,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "normal": {
+                      "additionalProperties": false,
+                      "description": "Tangent-space normal map",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "normalConvention": {
+                      "description": "directx flips the green channel on load",
+                      "enum": [
+                        "opengl",
+                        "directx"
+                      ],
+                      "type": "string"
+                    },
+                    "orm": {
+                      "additionalProperties": false,
+                      "description": "Packed: R occlusion, G roughness, B metallic",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "tileMetres": {
+                      "description": "One tile's size in metres; default 4",
+                      "maximum": 1000.0,
+                      "minimum": 0.1,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "rock": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "antiTiling": {
+                      "description": "How strongly repetition is hidden; default 0.6, 0 a plain repeat",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "baseColor": {
+                      "additionalProperties": false,
+                      "description": "Colour, sRGB, triplanar in world space",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "blendSoftness": {
+                      "description": "How soft the edge where rock meets ground is; default 0.15",
+                      "maximum": 1.0,
+                      "minimum": 0.01,
+                      "type": "number"
+                    },
+                    "cover": {
+                      "description": "How much rock shows through flat ground where its height map stands above the ground's; default 0 (slopes only)",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "height": {
+                      "additionalProperties": false,
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "heightDepth": {
+                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "maximum": 0.5,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "normal": {
+                      "additionalProperties": false,
+                      "description": "Tangent-space normal map",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "normalConvention": {
+                      "description": "directx flips the green channel on load",
+                      "enum": [
+                        "opengl",
+                        "directx"
+                      ],
+                      "type": "string"
+                    },
+                    "orm": {
+                      "additionalProperties": false,
+                      "description": "Packed: R occlusion, G roughness, B metallic",
+                      "properties": {
+                        "asset": {
+                          "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asset"
+                      ],
+                      "type": "object"
+                    },
+                    "slope": {
+                      "description": "[low, high] steepness over which ground gives way to rock; default [0.28, 0.5], 0 <= low < high <= 4",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "tileMetres": {
+                      "description": "One tile's size in metres; default 4",
+                      "maximum": 1000.0,
+                      "minimum": 0.1,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
             },
             "world": {
               "additionalProperties": true,

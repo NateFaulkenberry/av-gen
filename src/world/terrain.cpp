@@ -723,19 +723,22 @@ scene::MaterialProgram terrainMaterialProgram(const BiomeSet& biomes, std::strin
 
 
 scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const TerrainMapLayer& ground,
-                                                     const TerrainMapLayer* rock, glm::vec2 slope) {
+                                                     const TerrainMapLayer* rock, const TerrainRockBlend& blend) {
     using Kind = scene::MaterialOpKind;
     scene::MaterialProgram program;
     program.name = std::move(name);
     std::vector<scene::MaterialOp>& ops = program.ops;
     const bool two = rock != nullptr;
     int imageCount = 0;
-    // A texture op reading `path` into `dst`: the image joins the program's list under a name of its own.
-    const auto sample = [&](Kind kind, int dst, const std::string& path, bool srgb, const TerrainMapLayer& layer) {
+    // A texture op reading `path` into `dst`: the image joins the program's list under a name of its own. `alpha` is the
+    // height map that rides in its alpha (ADR-3150; "" = none). Returns the op's index.
+    const auto sample = [&](Kind kind, int dst, const std::string& path, bool srgb, const TerrainMapLayer& layer,
+                            const std::string& alpha = {}) {
         scene::MaterialTexture texture;
         texture.name = "map" + std::to_string(imageCount++);
         texture.path = path;
         texture.srgb = srgb;
+        texture.alphaPath = alpha;
         program.textures.push_back(texture);
         scene::MaterialOp op = materialOp(kind, dst);
         op.texture = program.textures.back().name;
@@ -743,12 +746,17 @@ scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const Te
         op.constant2 = glm::vec4(0.0f, layer.normalDirectX ? -1.0f : 0.0f, 0.0f, 0.0f);
         op.constant3 = glm::vec4(std::clamp(layer.antiTiling, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
         ops.push_back(op);
+        return static_cast<int>(ops.size()) - 1;
     };
     const auto constant = [&](int dst, glm::vec4 v) {
         scene::MaterialOp op = materialOp(Kind::Constant, dst);
         op.constant = v;
         ops.push_back(op);
     };
+    // A height rides in the colour map, so a layer's height counts only when it has one (the loader refuses otherwise).
+    const bool groundHeight = !ground.height.empty() && !ground.baseColor.empty();
+    const bool rockHeight = two && !rock->height.empty() && !rock->baseColor.empty();
+    const bool heights = groundHeight || rockHeight;
     // Registers: r5 the rock mask, r6 colour, r1 normal, r2 the ORM, r7 roughness, r0 occlusion; r3 and r4 scratch.
     if (two) {
         scene::MaterialOp uv = materialOp(Kind::Input, 0);
@@ -758,24 +766,63 @@ scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const Te
         slopeOp.constant = {1.0f, 1.0f, 1.0f, 1.0f}; // uv.y is the slope
         ops.push_back(slopeOp);
         scene::MaterialOp mask = materialOp(Kind::Smoothstep, 5, 2);
-        mask.constant = {slope.x, slope.y, 0.0f, 0.0f};
+        mask.constant = {blend.slope.x, blend.slope.y, 0.0f, 0.0f};
         ops.push_back(mask);
+        if (blend.cover > 0.0f) { // ADR-3150: the mask's floor, so rock can show through flat ground
+            scene::MaterialOp cover = materialOp(Kind::Remap, 5, 5);
+            cover.value = 1.0f;
+            cover.constant = {0.0f, 1.0f, std::clamp(blend.cover, 0.0f, 1.0f), 1.0f};
+            ops.push_back(cover);
+        }
     }
+    int groundColourOp = -1;
+    int rockColourOp = -1;
     const int colourDst = two ? 3 : 6;
     if (!ground.baseColor.empty()) {
-        sample(Kind::TextureTriplanar, colourDst, ground.baseColor, true, ground);
+        groundColourOp = sample(Kind::TextureTriplanar, colourDst, ground.baseColor, true, ground, groundHeight ? ground.height : "");
     } else {
         constant(colourDst, {0.42f, 0.40f, 0.36f, 1.0f});
     }
     if (two) {
         if (!rock->baseColor.empty()) {
-            sample(Kind::TextureTriplanar, 4, rock->baseColor, true, *rock);
+            rockColourOp = sample(Kind::TextureTriplanar, 4, rock->baseColor, true, *rock, rockHeight ? rock->height : "");
         } else {
             constant(4, {0.36f, 0.35f, 0.33f, 1.0f});
+        }
+        if (heights) {
+            // ADR-3150: the mask becomes a height blend -- where it is partial, rock shows where it stands above the
+            // ground. A layer without a height map is flat at mid-grey. r2 and r1 are free until the ORM and the normal.
+            if (groundHeight) {
+                scene::MaterialOp gh = materialOp(Kind::Swizzle, 2, 3);
+                gh.constant = {3.0f, 3.0f, 3.0f, 3.0f};
+                ops.push_back(gh);
+            } else {
+                constant(2, glm::vec4(0.5f));
+            }
+            if (rockHeight) {
+                scene::MaterialOp rh = materialOp(Kind::Swizzle, 1, 4);
+                rh.constant = {3.0f, 3.0f, 3.0f, 3.0f};
+                ops.push_back(rh);
+            } else {
+                constant(1, glm::vec4(0.5f));
+            }
+            scene::MaterialOp hb = materialOp(Kind::HeightBlend, 5, 2, 1, 5);
+            hb.value = std::max(blend.softness, 1e-3f);
+            ops.push_back(hb);
         }
         ops.push_back(materialOp(Kind::MixBy, 6, 3, 4, 5));
     }
     program.baseColorRegister = 6;
+    if (heights) {
+        program.relief.groundOp = groundHeight ? groundColourOp : -1;
+        program.relief.rockOp = rockHeight ? rockColourOp : -1;
+        program.relief.rock = two;
+        program.relief.groundDepth = std::max(ground.heightDepth, 0.0f);
+        program.relief.rockDepth = two ? std::max(rock->heightDepth, 0.0f) : 0.0f;
+        program.relief.slope = blend.slope;
+        program.relief.cover = std::clamp(blend.cover, 0.0f, 1.0f);
+        program.relief.softness = std::max(blend.softness, 1e-3f);
+    }
 
     if (!ground.normal.empty() || (two && !rock->normal.empty())) {
         const int dst = two ? 3 : 1;

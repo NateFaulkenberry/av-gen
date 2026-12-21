@@ -17,6 +17,7 @@
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
 #include "support/gltf_fixture.hpp"
+#include "support/height_png.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -929,5 +930,569 @@ TEST_CASE("Height map cost at 1080p: the scene pass with and without the march, 
     for (std::size_t a = 0; a < std::size(arms); ++a) {
         std::printf("[height-maps cost] %-30s scene pass %.3f ms (least of three medians of %d frames)\n", arms[a].name,
                     best[a], kMeasure);
+    }
+}
+
+// ---- ADR-3150: height maps on a terrain's ground and rock -----------------------------------------------------------
+//
+// A flat 40 m terrain (no noise layers, no features), its ground and rock drawn from generated maps. Every map is
+// generated here. antiTiling 0 throughout, so a tile is the image read plainly and a half of it lands where the
+// arithmetic says.
+
+namespace {
+
+void writeGrey(const fs::path& file, std::uint32_t w, std::uint32_t h, const std::function<std::uint8_t(std::uint32_t, std::uint32_t)>& v) {
+    writeImage(file, w, h, [&](std::uint32_t x, std::uint32_t y) {
+        const std::uint8_t g = v(x, y);
+        return std::array<std::uint8_t, 3>{g, g, g};
+    });
+}
+
+struct ReliefFixture {
+    fs::path dir = testsupport::processTempDir() / "terrain_relief_gpu";
+    assets::AssetRegistry registry{dir};
+    params::ParameterSet params;
+    params::Modulator modulator;
+    std::unique_ptr<scene::Composition> comp;
+
+    // `maps` is the terrain's materialTextures; `camera` the scene's camera block; `sun` adds a grazing key light.
+    ReliefFixture(const nlohmann::json& maps, const nlohmann::json& camera, bool sun = false) {
+        fs::create_directories(dir / "art");
+        writeImage(dir / "art/green.png", 8, 8, [](std::uint32_t, std::uint32_t) { return std::array<std::uint8_t, 3>{30, 170, 40}; });
+        writeImage(dir / "art/red.png", 8, 8, [](std::uint32_t, std::uint32_t) { return std::array<std::uint8_t, 3>{210, 40, 30}; });
+        writeImage(dir / "art/grey.png", 8, 8, [](std::uint32_t, std::uint32_t) { return std::array<std::uint8_t, 3>{170, 170, 170}; });
+        // near half (rows < 32: v in [0, 0.5), z in [0, half a tile)) green, far half red; at a 40 m tile the only edge
+        // in view is z = 0 (the tile's seams are the terrain's edges)
+        writeImage(dir / "art/split.png", 64, 64, [](std::uint32_t, std::uint32_t y) {
+            return y < 32 ? std::array<std::uint8_t, 3>{30, 200, 30} : std::array<std::uint8_t, 3>{220, 30, 30};
+        });
+        writeGrey(dir / "art/mid.png", 8, 8, [](std::uint32_t, std::uint32_t) { return std::uint8_t{128}; });
+        writeGrey(dir / "art/black.png", 8, 8, [](std::uint32_t, std::uint32_t) { return std::uint8_t{0}; });
+        // white on the image's left half (u in [0, 0.5): x > 0 for a 40 m tile centred on the origin), black on its right
+        writeGrey(dir / "art/halves.png", 8, 8, [](std::uint32_t x, std::uint32_t) { return x < 4 ? std::uint8_t{255} : std::uint8_t{0}; });
+        // ridges across the view: every 16 rows a smooth rise towards +z and a sharp drop, so the sun (from -z) meets each
+        // ridge's wall and the hollow beyond it lies in its shadow
+        writeGrey(dir / "art/ridges.png", 64, 256, [](std::uint32_t, std::uint32_t y) { return static_cast<std::uint8_t>((y % 16) * 255 / 15); });
+        // the same at the colour map's size, so the composite keeps the colour's own texels (a larger height map would
+        // resample the colour to its size)
+        writeGrey(dir / "art/ridges64.png", 64, 64, [](std::uint32_t, std::uint32_t y) { return static_cast<std::uint8_t>((y % 16) * 255 / 15); });
+        const nlohmann::json world{{"name", "flat"}, {"size", {40, 40}}, {"layers", nlohmann::json::array()},
+                                   {"features", nlohmann::json::array()}};
+        nlohmann::json terrain{{"name", "ground"}, {"kind", "terrain"}, {"world", world},
+                               {"terrain", {{"chunkSize", 20.0}, {"resolution", 16}, {"lodLevels", 1}}},
+                               {"position", {0.0, 0.0, 0.0}}, {"materialTextures", maps}};
+        nlohmann::json document{{"format", "avgen-scene"},
+                                {"version", 1},
+                                {"name", "terrain-relief"},
+                                {"camera", camera},
+                                {"environment", {{"background", {0.0, 0.0, 0.0}}, {"intensity", 1.0}}},
+                                {"nodes", {terrain}}};
+        if (sun) {
+            document["lights"] = {{{"name", "sun"}, {"type", "directional"}, {"direction", {0.0, -0.3, 1.0}}, {"intensity", 4.0}}};
+        }
+        auto loaded = scene::Composition::fromJson(document, registry);
+        if (!loaded) {
+            FAIL(loaded.error().message);
+        }
+        comp = std::move(*loaded);
+        comp->attach(params, modulator);
+        for (int i = 0; i < 3; ++i) {
+            params.resetFinals();
+            FrameTime t{};
+            t.renderTime = 1.0;
+            comp->update(t);
+        }
+    }
+};
+
+const nlohmann::json kTopDown{{"mode", 1}, {"position", {0.0, 40.0, 0.01}}, {"target", {0.0, 0.0, 0.0}}, {"fov", 45.0}};
+const nlohmann::json kLow{{"mode", 1}, {"position", {0.0, 1.2, 3.0}}, {"target", {0.0, 0.0, 0.0}}, {"fov", 45.0}};
+
+nlohmann::json set(const char* colour, const char* height, double depth, double tile = 40.0) {
+    nlohmann::json s{{"baseColor", {{"asset", colour}}}, {"tileMetres", tile}, {"antiTiling", 0.0}};
+    if (height != nullptr) {
+        s["height"] = {{"asset", height}};
+        s["heightDepth"] = depth;
+    }
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("A terrain's rock shows where its height map stands above the ground's, not only where the slope says",
+          "[gpu][terrain][material-textures][height-maps]") {
+    Harness h;
+    // On flat ground with cover 0.5 the rock mask is a half everywhere: without height maps that is an even mix; with
+    // them, rock (red) takes the half of the ground where its map is white (x > 0) and the ground (green) the half
+    // where it is black (x < 0), the ground's own map being mid-grey.
+    const auto blockOf = [](bool heights, double cover) {
+        nlohmann::json rock = set("art/red.png", heights ? "art/halves.png" : nullptr, 0.0);
+        rock["cover"] = cover;
+        return nlohmann::json{{"ground", set("art/green.png", heights ? "art/mid.png" : nullptr, 0.0)}, {"rock", rock}};
+    };
+    gpu::Image8 mixed;
+    gpu::Image8 byHeight;
+    gpu::Image8 flatNoCover;
+    scene::Camera camera;
+    {
+        ReliefFixture f(blockOf(false, 0.5), kTopDown);
+        camera = f.comp->scene().camera;
+        mixed = h.render(f.comp->scene());
+    }
+    {
+        ReliefFixture f(blockOf(true, 0.5), kTopDown);
+        byHeight = h.render(f.comp->scene());
+    }
+    {
+        ReliefFixture f(blockOf(true, 0.0), kTopDown);
+        flatNoCover = h.render(f.comp->scene());
+    }
+    const Rect east = screenRect(camera, {4.0f, 0.0f, -8.0f}, {14.0f, 0.0f, 8.0f}, 2.0f);
+    const Rect west = screenRect(camera, {-14.0f, 0.0f, -8.0f}, {-4.0f, 0.0f, 8.0f}, 2.0f);
+    const glm::vec3 me = meanRgb(mixed, east), mw = meanRgb(mixed, west);
+    const glm::vec3 he = meanRgb(byHeight, east), hw = meanRgb(byHeight, west);
+    const glm::vec3 fe = meanRgb(flatNoCover, east), fw = meanRgb(flatNoCover, west);
+    INFO("mix: east " << me.x << "," << me.y << " west " << mw.x << "," << mw.y);
+    INFO("by height: east " << he.x << "," << he.y << " west " << hw.x << "," << hw.y);
+    INFO("no cover: east " << fe.x << "," << fe.y << " west " << fw.x << "," << fw.y);
+    // without heights, both halves are the same even mix of the two
+    CHECK(std::abs(me.x - mw.x) < 3.0f);
+    CHECK(std::abs(me.y - mw.y) < 3.0f);
+    // with heights, rock where the rock map is high, ground where it is low
+    CHECK(he.x > 2.0f * he.y);
+    CHECK(hw.y > 2.0f * hw.x);
+    // and with no cover, flat ground is all ground whatever the heights say: rock comes in only through the mask
+    CHECK(fe.y > 2.0f * fe.x);
+    CHECK(fw.y > 2.0f * fw.x);
+}
+
+TEST_CASE("A terrain's relief sinks its ground by its depth: a colour edge moves where the geometry says",
+          "[gpu][terrain][material-textures][height-maps]") {
+    Harness h;
+    // The ground's map black everywhere: the whole ground sits heightDepth below the mesh, so the red-green edge at z = 0
+    // is seen through it where the ray to it crosses y = 0: z0 = d x 3 / (1.2 + d), from a camera at (0, 1.2, 3).
+    constexpr float kDepth = 0.2f;
+    gpu::Image8 flat;
+    gpu::Image8 sunk;
+    scene::Camera camera;
+    h.renderer.setQuality(rendering::QualityTier::High); // the first tier that marches a terrain
+    {
+        ReliefFixture f(nlohmann::json{{"ground", set("art/split.png", nullptr, 0.0)}}, kLow);
+        camera = f.comp->scene().camera;
+        flat = h.render(f.comp->scene());
+    }
+    {
+        ReliefFixture f(nlohmann::json{{"ground", set("art/split.png", "art/black.png", kDepth)}}, kLow);
+        sunk = h.render(f.comp->scene());
+    }
+    const float flatRow = redGreenBoundary(flat);
+    const float sunkRow = redGreenBoundary(sunk);
+    const float expectedFlat = projectToPixel(camera, {0.0f, 0.0f, 0.0f}).y;
+    const float expectedSunk = projectToPixel(camera, {0.0f, 0.0f, kDepth * 3.0f / (1.2f + kDepth)}).y;
+    INFO("flat edge row " << flatRow << " (expected " << expectedFlat << "), sunk edge row " << sunkRow << " (expected "
+                          << expectedSunk << ")");
+    REQUIRE(flatRow > 0.0f);
+    REQUIRE(sunkRow > 0.0f);
+    CHECK(std::abs(flatRow - expectedFlat) <= 1.5f);
+    CHECK(std::abs(sunkRow - expectedSunk) <= 2.0f);
+    CHECK(sunkRow - flatRow > 8.0f);
+}
+
+TEST_CASE("A terrain's relief draws exactly flat where it must: depth 0, the march off, Realtime and Preview",
+          "[gpu][terrain][material-textures][height-maps]") {
+    Harness h;
+    h.renderer.setQuality(rendering::QualityTier::High);
+    const nlohmann::json deep{{"ground", set("art/split.png", "art/ridges64.png", 0.12, 8.0)}};
+    const nlohmann::json zero{{"ground", set("art/split.png", "art/ridges64.png", 0.0, 8.0)}};
+    const nlohmann::json none{{"ground", set("art/split.png", nullptr, 0.0, 8.0)}};
+    std::uint64_t deepHash = 0;
+    std::uint64_t zeroHash = 0;
+    std::uint64_t noneHash = 0;
+    {
+        ReliefFixture f(deep, kLow, true);
+        deepHash = gpu::hashImage(h.render(f.comp->scene()));
+        auto q = h.renderer.qualitySettings();
+        REQUIRE(rendering::SceneRenderer::setQualityArm(q, "norelief"));
+        h.renderer.setQualitySettings(q);
+        zeroHash = gpu::hashImage(h.render(f.comp->scene())); // the march turned off
+        h.renderer.setQuality(rendering::QualityTier::High);
+    }
+    {
+        ReliefFixture f(zero, kLow, true);
+        CHECK(gpu::hashImage(h.render(f.comp->scene())) == zeroHash); // a depth of 0 is the march off, exactly
+    }
+    {
+        ReliefFixture f(none, kLow, true);
+        noneHash = gpu::hashImage(h.render(f.comp->scene()));
+    }
+    CHECK(deepHash != zeroHash); // the relief is drawn
+    CHECK(zeroHash == noneHash); // a ground alone has nothing to blend: unmarched, its height map changes nothing
+    for (const auto tier : {rendering::QualityTier::Realtime, rendering::QualityTier::Preview}) { // neither marches
+        h.renderer.setQuality(tier);
+        std::uint64_t tierNone = 0;
+        {
+            ReliefFixture f(none, kLow, true);
+            tierNone = gpu::hashImage(h.render(f.comp->scene()));
+        }
+        ReliefFixture f(deep, kLow, true);
+        CHECK(gpu::hashImage(h.render(f.comp->scene())) == tierNone);
+    }
+    h.renderer.setQuality(rendering::QualityTier::Preview);
+    std::uint64_t previewNone = 0;
+    {
+        ReliefFixture f(none, kLow, true);
+        previewNone = gpu::hashImage(h.render(f.comp->scene()));
+    }
+    {
+        ReliefFixture f(deep, kLow, true);
+        CHECK(gpu::hashImage(h.render(f.comp->scene())) == previewNone); // Preview does not march
+    }
+}
+
+TEST_CASE("A terrain's relief shadows its own grooves, the Draft view turns it down, and a cold renderer draws the same",
+          "[gpu][terrain][material-textures][height-maps][draft]") {
+    // 12 cm, so the relief spans enough of this small frame's pixels to be drawn in full where it is measured
+    const nlohmann::json ridged{{"ground", set("art/grey.png", "art/ridges.png", 0.12, 4.0)}};
+    Harness h;
+    h.renderer.setQuality(rendering::QualityTier::Offline); // 24 steps and 12 to the sun
+    gpu::Image8 full;
+    gpu::Image8 unshadowed;
+    gpu::Image8 draft;
+    gpu::Image8 draftFull;
+    scene::Camera camera;
+    {
+        ReliefFixture f(ridged, kLow, true);
+        camera = f.comp->scene().camera;
+        full = h.render(f.comp->scene());
+        {
+            Harness again; // cold: nothing carried between frames
+            again.renderer.setQuality(rendering::QualityTier::Offline);
+            CHECK(gpu::hashImage(again.render(f.comp->scene())) == gpu::hashImage(full));
+        }
+        // Draft: the march at most 4 steps and no shadow; asked back to Full for height maps, the frame is Full's march
+        rendering::DraftRequest request;
+        request.mode = rendering::ViewMode::Draft;
+        CHECK(h.renderer.setDraft(request).empty());
+        CHECK(h.renderer.effectiveQualitySettings().reliefSteps <= 4u);
+        CHECK(h.renderer.effectiveQualitySettings().reliefShadowSteps == 0u);
+        CHECK(h.renderer.effectiveQualitySettings().parallaxShadowSteps == 0u);
+        bool listed = false;
+        for (const auto& row : h.renderer.draftState(f.comp->scene())) {
+            listed = listed || (row.feature == "heightMaps" && row.treatment == rendering::DraftTreatment::Reduced);
+        }
+        CHECK(listed); // the badge says so
+        draft = h.render(f.comp->scene());
+        request.overrides = {{"heightMaps", rendering::DraftTreatment::Full}};
+        CHECK(h.renderer.setDraft(request).empty());
+        CHECK(h.renderer.effectiveQualitySettings().reliefSteps == 24u);
+        draftFull = h.render(f.comp->scene());
+        h.renderer.setDraft(rendering::DraftRequest{});
+        CHECK(gpu::hashImage(h.render(f.comp->scene())) == gpu::hashImage(full)); // back in Full: the same frame
+        auto q = h.renderer.qualitySettings();
+        REQUIRE(rendering::SceneRenderer::setQualityArm(q, "noreliefshadow"));
+        h.renderer.setQualitySettings(q);
+        unshadowed = h.render(f.comp->scene());
+    }
+    CHECK(gpu::hashImage(draft) != gpu::hashImage(draftFull)); // Draft turned the march down
+    const Rect middle = screenRect(camera, {-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, 2.0f);
+    const double lit = meanLuma(unshadowed, middle);
+    const double dark = meanLuma(full, middle);
+    INFO("mean luma without self-shadowing " << lit << ", with " << dark);
+    CHECK(lit > 20.0);
+    CHECK(dark < 0.95 * lit);
+    // Draft's frame has no self-shadowing: it is brighter in the grooves than Full's march
+    CHECK(meanLuma(draft, middle) > dark);
+}
+
+// ---- ADR-3150: previews and the cost at 1080p (hidden: run by name) ----------------------------------------------
+//
+//   AVGEN_HEIGHT_PREVIEW_DIR=<folder> avgen_render_tests "[.terrain-relief-preview]"
+//   avgen_render_tests "[.perf][terrain-relief]"
+//
+// Every map is generated here: a forest floor (moss and leaf litter in soft lumps) and stones (hp::cobbles), each with a
+// normal map from its own height, so "before" is the same ground drawn as it was before height maps: rock by slope
+// alone, and the relief by its normal maps.
+
+namespace {
+
+namespace tr {
+
+hp::Field forestFloor(std::uint32_t size) {
+    hp::Field f;
+    f.size = size;
+    f.height.resize(static_cast<std::size_t>(size) * size);
+    f.albedo.resize(f.height.size());
+    const auto tiled = [](float x, float y, float period, int seed) { // value noise that wraps every `period`
+        const auto wrap = [period](float v) { return v - std::floor(v / period) * period; };
+        const float fx = wrap(x), fy = wrap(y);
+        const int xi = static_cast<int>(std::floor(fx)), yi = static_cast<int>(std::floor(fy));
+        const int p = static_cast<int>(period);
+        const float tx = fx - static_cast<float>(xi), ty = fy - static_cast<float>(yi);
+        const float sx = tx * tx * (3.0f - 2.0f * tx), sy = ty * ty * (3.0f - 2.0f * ty);
+        const auto h = [&](int i, int j) { return hp::hash(((i % p) + p) % p, ((j % p) + p) % p, seed); };
+        const float a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+        return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+    };
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
+            const float lumps = 0.55f * tiled(u * 6.0f, v * 6.0f, 6.0f, 11) + 0.3f * tiled(u * 17.0f, v * 17.0f, 17.0f, 12) +
+                                0.15f * tiled(u * 53.0f, v * 53.0f, 53.0f, 13);
+            const float moss = std::clamp((tiled(u * 4.0f, v * 4.0f, 4.0f, 21) - 0.35f) * 3.0f, 0.0f, 1.0f);
+            const float leaf = tiled(u * 31.0f, v * 31.0f, 31.0f, 22);
+            const std::size_t k = static_cast<std::size_t>(y) * size + x;
+            f.height[k] = std::clamp(lumps * (0.7f + 0.3f * moss), 0.0f, 1.0f);
+            const glm::vec3 litter = glm::mix(glm::vec3(0.20f, 0.12f, 0.06f), glm::vec3(0.36f, 0.22f, 0.10f), leaf);
+            const glm::vec3 green = glm::mix(glm::vec3(0.07f, 0.13f, 0.04f), glm::vec3(0.16f, 0.24f, 0.07f), leaf);
+            f.albedo[k] = glm::mix(litter, green, moss) * (0.75f + 0.35f * f.height[k]);
+        }
+    }
+    return f;
+}
+
+void writeField(const fs::path& dir, const std::string& name, const hp::Field& f, float tileMetres, float depth) {
+    const std::uint32_t n = f.size;
+    const auto at = [&](int x, int y) {
+        const int wx = ((x % static_cast<int>(n)) + static_cast<int>(n)) % static_cast<int>(n);
+        const int wy = ((y % static_cast<int>(n)) + static_cast<int>(n)) % static_cast<int>(n);
+        return f.height[static_cast<std::size_t>(wy) * n + static_cast<std::size_t>(wx)];
+    };
+    const float texel = tileMetres / static_cast<float>(n);
+    std::vector<std::uint8_t> colour, normal, height;
+    for (std::uint32_t y = 0; y < n; ++y) {
+        for (std::uint32_t x = 0; x < n; ++x) {
+            const std::size_t k = static_cast<std::size_t>(y) * n + x;
+            const glm::vec3 c = glm::clamp(f.albedo[k], glm::vec3(0.0f), glm::vec3(1.0f));
+            for (const float ch : {c.x, c.y, c.z}) {
+                colour.push_back(static_cast<std::uint8_t>(std::lround(hp::srgbEncode(ch) * 255.0f)));
+            }
+            colour.push_back(255);
+            const float dhdu = (at(static_cast<int>(x) + 1, static_cast<int>(y)) - at(static_cast<int>(x) - 1, static_cast<int>(y))) * depth / (2.0f * texel);
+            const float dhdv = (at(static_cast<int>(x), static_cast<int>(y) + 1) - at(static_cast<int>(x), static_cast<int>(y) - 1)) * depth / (2.0f * texel);
+            const glm::vec3 nrm = glm::normalize(glm::vec3(-dhdu, -dhdv, 1.0f)) * 0.5f + 0.5f;
+            for (const float ch : {nrm.x, nrm.y, nrm.z}) {
+                normal.push_back(static_cast<std::uint8_t>(std::lround(ch * 255.0f)));
+            }
+            normal.push_back(255);
+            const auto g = static_cast<std::uint8_t>(std::lround(f.height[k] * 255.0f));
+            height.insert(height.end(), {g, g, g, std::uint8_t{255}});
+        }
+    }
+    REQUIRE(assets::writePng(dir / (name + "_baseColor.png"), n, n, colour).has_value());
+    REQUIRE(assets::writePng(dir / (name + "_normal.png"), n, n, normal).has_value());
+    REQUIRE(assets::writePng(dir / (name + "_height.png"), n, n, height).has_value());
+}
+
+struct Maps {
+    fs::path dir = testsupport::processTempDir() / "terrain_relief_preview";
+    explicit Maps(std::uint32_t size) {
+        fs::create_directories(dir / "art");
+        writeField(dir / "art", "floor", forestFloor(size), 2.0f, 0.03f);
+        hp::Field stones = hp::cobbles(size, 5);
+        for (glm::vec3& c : stones.albedo) {
+            c *= 0.55f; // weathered stone, not paving
+        }
+        writeField(dir / "art", "stones", stones, 1.5f, 0.08f);
+        // a 60 m world with a hill rising to 14 m on its far side: slopes from flat to about 30 degrees
+        testsupport::writeHeightPng16(dir / "art/slope.png", 128, 128, [](std::uint32_t x, std::uint32_t y) {
+            const double u = static_cast<double>(x) / 127.0 - 0.5;
+            const double v = static_cast<double>(y) / 127.0;
+            const double ridge = std::clamp((0.62 - v) / 0.45, 0.0, 1.0);
+            return ridge * ridge * (3.0 - 2.0 * ridge) * (0.85 + 0.15 * std::cos(u * 9.0));
+        });
+    }
+};
+
+// The terrain's materialTextures: `after` adds the height maps, their depths and the cover.
+nlohmann::json floorMaps(bool after, double cover, bool slopes = false) {
+    nlohmann::json ground{{"baseColor", {{"asset", "art/floor_baseColor.png"}}}, {"normal", {{"asset", "art/floor_normal.png"}}},
+                          {"tileMetres", 2.0}};
+    nlohmann::json rock{{"baseColor", {{"asset", "art/stones_baseColor.png"}}}, {"normal", {{"asset", "art/stones_normal.png"}}},
+                        {"tileMetres", 1.5}};
+    if (slopes) {
+        rock["slope"] = {0.02, 0.12}; // the hill's own range of steepness (1 - normal.y), so rock climbs it
+    }
+    if (after) {
+        ground["height"] = {{"asset", "art/floor_height.png"}};
+        ground["heightDepth"] = 0.03;
+        rock["height"] = {{"asset", "art/stones_height.png"}};
+        rock["heightDepth"] = 0.08;
+        rock["cover"] = cover;
+        rock["blendSoftness"] = 0.12;
+    }
+    return nlohmann::json{{"ground", ground}, {"rock", rock}};
+}
+
+struct Ground {
+    assets::AssetRegistry registry;
+    params::ParameterSet params;
+    params::Modulator modulator;
+    std::unique_ptr<scene::Composition> comp;
+    Ground(const fs::path& dir, const nlohmann::json& maps, bool slope, glm::vec3 eye, glm::vec3 target, float sunElevation,
+           float size = 60.0f)
+        : registry(dir) {
+        nlohmann::json world{{"name", "floor"}, {"size", {size, size}}, {"layers", nlohmann::json::array()},
+                             {"features", nlohmann::json::array()}};
+        if (slope) {
+            world["heightImage"] = "art/slope.png";
+            world["imageHeight"] = 14.0;
+            world["imageBlend"] = 1.0;
+        }
+        const nlohmann::json terrain{{"name", "ground"}, {"kind", "terrain"}, {"world", world},
+                                     {"terrain", {{"chunkSize", size / 2.0f}, {"resolution", 96}, {"lodLevels", 1}}},
+                                     {"materialTextures", maps}};
+        const float el = glm::radians(sunElevation);
+        // from the far side (grazing across the floor towards the camera), or for a slope facing the camera, from the front
+        const float facing = slope ? 1.0f : -1.0f;
+        const glm::vec3 toSun = glm::normalize(glm::vec3(-0.5f * std::cos(el), std::sin(el), facing * 0.85f * std::cos(el)));
+        const nlohmann::json document{
+            {"format", "avgen-scene"},
+            {"version", 1},
+            {"name", "forest-floor"},
+            {"camera", {{"mode", 1}, {"position", {eye.x, eye.y, eye.z}}, {"target", {target.x, target.y, target.z}}, {"fov", 50.0}}},
+            {"environment", {{"background", {0.35, 0.42, 0.5}}, {"intensity", 0.6}}},
+            {"lights", {{{"name", "sun"}, {"type", "directional"}, {"direction", {-toSun.x, -toSun.y, -toSun.z}},
+                         {"intensity", 4.0}, {"color", {1.0, 0.93, 0.82}}}}},
+            {"nodes", {terrain}}};
+        auto loaded = scene::Composition::fromJson(document, registry);
+        if (!loaded) {
+            FAIL(loaded.error().message);
+        }
+        comp = std::move(*loaded);
+        comp->attach(params, modulator);
+        for (int i = 0; i < 3; ++i) {
+            params.resetFinals();
+            FrameTime t{};
+            t.renderTime = 1.0;
+            comp->update(t);
+        }
+    }
+};
+
+} // namespace tr
+
+} // namespace
+
+TEST_CASE("Terrain height map previews: forest floor and rocky slope, before and after, and grazing light",
+          "[.terrain-relief-preview]") {
+    const char* out = std::getenv("AVGEN_HEIGHT_PREVIEW_DIR");
+    if (out == nullptr) {
+        SKIP("set AVGEN_HEIGHT_PREVIEW_DIR");
+    }
+    const fs::path dir(out);
+    fs::create_directories(dir);
+    const tr::Maps maps(1024);
+    Harness h;
+    h.renderer.setQuality(rendering::QualityTier::Offline);
+    const glm::vec3 floorEye{0.0f, 1.1f, 4.0f};
+    const glm::vec3 floorTarget{0.0f, 0.0f, -1.5f};
+    const glm::vec3 slopeEye{2.0f, 4.0f, 26.0f};
+    const glm::vec3 slopeTarget{0.0f, 4.0f, 2.0f};
+    for (const bool after : {false, true}) {
+        const std::string tag = after ? "after" : "before";
+        {
+            tr::Ground g(maps.dir, tr::floorMaps(after, 0.25), false, floorEye, floorTarget, 24.0f);
+            hp::savePng(dir / ("06-forest-floor-" + tag + ".png"), hp::renderAt(h.renderer, g.comp->scene(), 1280, 720));
+        }
+        {
+            tr::Ground g(maps.dir, tr::floorMaps(after, 0.0, true), true, slopeEye, slopeTarget, 30.0f);
+            hp::savePng(dir / ("07-rocky-slope-" + tag + ".png"), hp::renderAt(h.renderer, g.comp->scene(), 1280, 720));
+        }
+    }
+    // the strip: sun at 5, 15, 30 and 60 degrees; top row the height blend alone (not marched), bottom row marched
+    std::vector<std::vector<gpu::Image8>> rows(2);
+    for (int row = 0; row < 2; ++row) {
+        for (const float el : {5.0f, 15.0f, 30.0f, 60.0f}) {
+            h.renderer.setQuality(rendering::QualityTier::Offline);
+            if (row == 0) {
+                auto q = h.renderer.qualitySettings();
+                REQUIRE(rendering::SceneRenderer::setQualityArm(q, "norelief"));
+                h.renderer.setQualitySettings(q);
+            }
+            tr::Ground g(maps.dir, tr::floorMaps(true, 0.25), false, floorEye, floorTarget, el);
+            rows[static_cast<std::size_t>(row)].push_back(hp::renderAt(h.renderer, g.comp->scene(), 480, 270));
+        }
+    }
+    hp::savePng(dir / "08-grazing-light-strip.png", hp::grid(rows));
+    // the ladder: Preview (blend only), Realtime, High, Offline, and the Draft view at Realtime
+    std::vector<std::vector<gpu::Image8>> ladder(1);
+    for (const auto tier : {rendering::QualityTier::Preview, rendering::QualityTier::Realtime, rendering::QualityTier::High,
+                            rendering::QualityTier::Offline}) {
+        h.renderer.setQuality(tier);
+        tr::Ground g(maps.dir, tr::floorMaps(true, 0.25), false, floorEye, floorTarget, 15.0f);
+        ladder[0].push_back(hp::renderAt(h.renderer, g.comp->scene(), 480, 270));
+    }
+    hp::savePng(dir / "09-terrain-quality-ladder.png", hp::grid(ladder));
+}
+
+TEST_CASE("Terrain relief cost at 1080p: the scene pass with and without, per tier", "[.perf][terrain-relief]") {
+    constexpr std::uint32_t kW = 1920;
+    constexpr std::uint32_t kH = 1080;
+    constexpr int kWarm = 15;
+    constexpr int kMeasure = 40;
+    const tr::Maps maps(2048);
+    const auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v.empty() ? -1.0 : v[v.size() / 2];
+    };
+    // Two views of a 200 m forest floor: walking (eye 1.7 m, the ground the lower 60 percent of the frame) and looking
+    // down at the ground ahead (it fills the frame: every pixel near enough to march).
+    struct View {
+        const char* name;
+        glm::vec3 eye, target;
+    };
+    const View views[] = {{"walk", {0.0f, 1.7f, 0.0f}, {0.0f, 1.0f, -10.0f}}, {"fill", {0.0f, 1.7f, 0.0f}, {0.0f, 0.0f, -2.5f}}};
+    struct Arm {
+        const char* name;
+        rendering::QualityTier tier;
+        bool heights;
+        const char* arm; // a quality arm, or null
+        std::uint32_t steps = 0; // > 0: march this many steps (unshadowed) whatever the tier says
+    };
+    const Arm arms[] = {
+        {"realtime, no height maps", rendering::QualityTier::Realtime, false, nullptr},
+        {"realtime (blend only)", rendering::QualityTier::Realtime, true, nullptr},
+        {"realtime + a 4-step march", rendering::QualityTier::Realtime, true, nullptr, 4},
+        {"high, no height maps", rendering::QualityTier::High, false, nullptr},
+        {"high, marched, no shadow", rendering::QualityTier::High, true, "noreliefshadow"},
+        {"high, marched + shadow", rendering::QualityTier::High, true, nullptr},
+        {"offline, no height maps", rendering::QualityTier::Offline, false, nullptr},
+        {"offline, marched + shadow", rendering::QualityTier::Offline, true, nullptr},
+    };
+    Harness h;
+    for (const View& view : views) {
+        std::vector<double> best(std::size(arms), 1e9);
+        for (int round = 0; round < 3; ++round) {
+            for (std::size_t a = 0; a < std::size(arms); ++a) {
+                const Arm& arm = arms[a];
+                tr::Ground g(maps.dir, tr::floorMaps(arm.heights, 0.25), false, view.eye, view.target, 24.0f, 200.0f);
+                h.renderer.setQuality(arm.tier);
+                if (arm.arm != nullptr || arm.steps > 0) {
+                    auto q = h.renderer.qualitySettings();
+                    if (arm.arm != nullptr) {
+                        REQUIRE(rendering::SceneRenderer::setQualityArm(q, arm.arm));
+                    }
+                    if (arm.steps > 0) {
+                        q.reliefSteps = arm.steps;
+                        q.reliefShadowSteps = 0;
+                    }
+                    h.renderer.setQualitySettings(q);
+                }
+                std::vector<double> scene;
+                for (int i = 0; i < kWarm + kMeasure; ++i) {
+                    REQUIRE(h.renderer.renderToImage(g.comp->scene(), hp::previewFrame(static_cast<std::uint64_t>(i)), kW, kH).has_value());
+                    if (i >= kWarm && h.renderer.timeline().msFor("scene") >= 0.0) {
+                        scene.push_back(h.renderer.timeline().msFor("scene"));
+                    }
+                }
+                CHECK(!scene.empty());
+                best[a] = std::min(best[a], median(scene));
+            }
+        }
+        for (std::size_t a = 0; a < std::size(arms); ++a) {
+            std::printf("[terrain-relief cost] %-5s %-28s scene pass %.3f ms (least of three medians of %d frames)\n", view.name,
+                        arms[a].name, best[a], kMeasure);
+        }
     }
 }

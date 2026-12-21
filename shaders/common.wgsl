@@ -293,7 +293,8 @@ struct ObjectUniforms {
     swayTiming: vec4<f32>,     // x = delay (s), y = flutter omega, z = bend curve, w = bend limit
     swayRandom: vec4<f32>,     // the model's randoms (x and z read); w = amplitude variance
     // ADR-3147: the material's height map. x = depth in metres from white to black (0 = off), y = the view march's most
-    // steps, z = the shadow march's steps (0 = none), w = 0. Read only with texture-mask bit 32 (pbr_shade.wgsl).
+    // steps, z = the shadow march's steps (0 = none), w = 0. Read only with texture-mask bit 32 (pbr_shade.wgsl), or with
+    // bit 64 for a material program's relief (ADR-3150: a terrain's height-mapped ground; x its deepest layer's depth).
     height: vec4<f32>,
 };
 

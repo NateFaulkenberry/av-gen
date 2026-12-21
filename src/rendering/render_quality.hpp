@@ -199,6 +199,12 @@ struct QualitySettings {
     // march toward each of the first two directional lights that shadows the grooves (0 = no self-shadowing).
     std::uint32_t parallaxSteps = 12;
     std::uint32_t parallaxShadowSteps = 6;
+    // ADR-3150: the same two marches on a terrain's height-mapped ground. Each step reads both sets' heights (hex-tiled,
+    // up to three reads each), so a terrain step costs several of a model's and the ladder is its own. 0 = the blend only,
+    // which is Realtime's choice: the march measured 1.2 ms (walking) to 3.9 ms (the floor filling the frame) at 1080p,
+    // over the live budget, so the live view draws the height blend and High and Offline draw the relief.
+    std::uint32_t reliefSteps = 0;
+    std::uint32_t reliefShadowSteps = 0;
     std::uint32_t skyCubeFloor = 0;      // the procedural sky's cube and its prefiltered specular
                                          // cube, whose first mip IS the visible sky, are at least
                                          // this many texels a face (0 = 256 and 128, the defaults)
@@ -455,6 +461,8 @@ struct QualitySettings {
             q.contactShadows = false; // ADR-1816: the preview tier skips the contact march
             q.parallaxSteps = 0;      // ADR-3147: and the parallax march (height maps draw flat, with their normal map)
             q.parallaxShadowSteps = 0;
+            q.reliefSteps = 0;        // ADR-3150: a terrain's height maps still blend rock into ground; nothing is marched
+            q.reliefShadowSteps = 0;
             q.glossySsr = false;      // ADR-1820
             q.aoSlices = 2;
             q.aoStepsPerSlice = 4;
@@ -500,6 +508,8 @@ struct QualitySettings {
             q.contactSteps = 16;
             q.parallaxSteps = 24; // ADR-3147
             q.parallaxShadowSteps = 12;
+            q.reliefSteps = 12; // ADR-3150
+            q.reliefShadowSteps = 4;
             q.aoSlices = 4;
             q.aoStepsPerSlice = 8;
             q.aoHistoryFrames = 12;
@@ -528,6 +538,8 @@ struct QualitySettings {
             q.contactSteps = 24;
             q.parallaxSteps = 48; // ADR-3147
             q.parallaxShadowSteps = 24;
+            q.reliefSteps = 24; // ADR-3150
+            q.reliefShadowSteps = 12;
             q.aoSlices = 6;
             q.aoStepsPerSlice = 12;
             q.aoResolutionScale = 1.0f;

@@ -159,6 +159,19 @@ struct TerrainMapLayer {
     bool normalDirectX = false;
     float tileMetres = 4.0f;            // the size of one tile in the world
     float antiTiling = 0.6f;            // 0..1, the hex-tile blend that hides repetition (ADR-1905)
+    // ADR-3150: a height map (white high; "" = none), carried in the colour map's alpha, so it needs `baseColor`; and how
+    // many metres its black sits below its white (the march's depth; 0 = the blend only).
+    std::string height;
+    float heightDepth = 0.02f;
+};
+
+// ADR-3150: how rock meets ground. `slope` [low, high] is the steepness range of the crossfade; `cover` 0..1 lifts the rock
+// mask everywhere (cover + (1 - cover) x the slope fade), so rock can show through flat ground; `softness` is the height
+// blend's edge (heightBlendWeight's range). The heights decide where in the mask rock shows: its high spots first.
+struct TerrainRockBlend {
+    glm::vec2 slope{0.28f, 0.50f};
+    float cover = 0.0f;
+    float softness = 0.15f;
 };
 
 // The ground material for a terrain that names texture sets instead of using its biome palette: `ground` triplanar in
@@ -167,8 +180,14 @@ struct TerrainMapLayer {
 // and a layer without a colour map reads a neutral grey. At most kMaxMaterialTextureOps maps in all; more is an invalid
 // program (the caller checks first). One slope-and-world-space program, so it costs what the generated ground does plus
 // its texture reads.
+//
+// ADR-3150: with a height map on either set (in its colour map's alpha), rock replaces ground by height as well as slope
+// (MaterialOpKind::HeightBlend: where the mask is partial, rock shows where it stands above the ground), and the program
+// carries a MaterialRelief for the lit shader's march. With no height map and `cover` 0 the program is op for op the
+// one this function made before height maps.
 [[nodiscard]] scene::MaterialProgram terrainTexturedMaterialProgram(std::string name, const TerrainMapLayer& ground,
-                                                                    const TerrainMapLayer* rock, glm::vec2 slope);
+                                                                    const TerrainMapLayer* rock,
+                                                                    const TerrainRockBlend& blend = {});
 
 // The six frustum planes (left, right, bottom, top, near, far) of a view-projection, in world
 // space, normalised, pointing inwards. rendering::frustumPlanes is the same construction for GPU

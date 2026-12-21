@@ -2242,6 +2242,11 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
          "parallaxSteps=0 (height maps drawn flat, with their normal maps)"},
         {"noparallaxshadow", [](QualitySettings& q) { q.parallaxShadowSteps = 0; },
          "parallaxShadowSteps=0 (the parallax march without self-shadowing)"},
+        // ADR-3150: a terrain's relief not marched (its rock-into-ground height blend still drawn), and marched unshadowed.
+        {"norelief", [](QualitySettings& q) { q.reliefSteps = 0; q.reliefShadowSteps = 0; },
+         "reliefSteps=0 (a terrain's height maps blend rock into ground; nothing is marched)"},
+        {"noreliefshadow", [](QualitySettings& q) { q.reliefShadowSteps = 0; },
+         "reliefShadowSteps=0 (the terrain relief's march without self-shadowing)"},
         {"noprograms", [](QualitySettings& q) { q.materialProgramsOff = true; },
          "materialProgramsOff (programs bypassed: what they cost, a diagnostic arm only)"},
         {"nomultiscatter", [](QualitySettings& q) { q.multiScatter = false; },
@@ -2360,6 +2365,16 @@ void SceneRenderer::setPassToggles(const PassToggles& toggles) {
     toggles_ = toggles;
 }
 
+namespace {
+// ADR-3150: a height map anywhere the Draft view's "Height maps" treatment reaches: a model's, or a terrain's relief.
+bool hasHeightMaps(const scene::Scene& scene) {
+    return std::any_of(scene.entities.begin(), scene.entities.end(),
+                       [](const scene::Entity& e) { return e.material.heightTexture.valid() && e.material.heightDepth > 0.0f; }) ||
+           std::any_of(scene.materialPrograms.begin(), scene.materialPrograms.end(),
+                       [](const scene::MaterialProgram& p) { return p.relief.active() && p.relief.maxDepth() > 0.0f; });
+}
+} // namespace
+
 bool SceneRenderer::draftCityLightsOn() const {
     return qualitySettings_.cityDraft && draftCityLights_ && !draftCityLightsDisabled(); // ADR-2515
 }
@@ -2369,8 +2384,14 @@ namespace {
 // unchanged, which is what keeps a Full frame bit-identical.
 QualitySettings applyDraftCeilings(const QualitySettings& s, DraftTreatment shadows, DraftTreatment volume,
                                    DraftTreatment motionBlurDof, DraftTreatment volumetricLight,
-                                   DraftTreatment clouds, DraftTreatment city) {
+                                   DraftTreatment clouds, DraftTreatment city, DraftTreatment heightMaps) {
     QualitySettings q = s;
+    if (heightMaps == DraftTreatment::Reduced) { // ADR-3150: fewer steps, no self-shadowing (0 stays 0: flat stays flat)
+        q.parallaxSteps = std::min(q.parallaxSteps, 8u);
+        q.parallaxShadowSteps = 0;
+        q.reliefSteps = std::min(q.reliefSteps, 4u);
+        q.reliefShadowSteps = 0;
+    }
     q.cityDraft = q.cityDraft || city == DraftTreatment::Reduced; // ADR-2421
     if (shadows == DraftTreatment::Reduced) {
         q.cascadeCount = std::min(q.cascadeCount, 1u);
@@ -2417,6 +2438,7 @@ std::vector<DraftDeclaration> SceneRenderer::draftDeclarations() const {
     out.push_back(ProceduralRenderer::draftDeclaration());
     out.push_back(particlesDraftDeclaration());
     out.push_back(waterDraftDeclaration());
+    out.push_back(heightMapsDraftDeclaration());
     out.push_back(atmosphericsDraftDeclaration());
     return out;
 }
@@ -2507,6 +2529,9 @@ std::vector<std::string> SceneRenderer::draftPresent(const scene::Scene& scene) 
     if (!scene.waters.empty()) {
         out.emplace_back("water");
     }
+    if (hasHeightMaps(scene)) {
+        out.emplace_back("heightMaps"); // ADR-3150
+    }
     if (scene.atmospherics.any()) {
         out.emplace_back("atmospherics");
     }
@@ -2542,6 +2567,9 @@ std::vector<DraftFeatureState> SceneRenderer::draftState(const scene::Scene& sce
     if (!scene.procedurals.empty()) {
         row(ProceduralRenderer::draftDeclaration(), "simplified by distance, nothing drawn out of view");
     }
+    if (hasHeightMaps(scene)) {
+        row(heightMapsDraftDeclaration(), "fewer steps, no self-shadowing");
+    }
     // A Reduced or StandIn row says what it is; "hidden" needs no detail. The details above describe Reduced.
     for (DraftFeatureState& st : out) {
         if (st.treatment != DraftTreatment::Reduced) {
@@ -2558,7 +2586,7 @@ void SceneRenderer::setQualitySettings(const QualitySettings& requested) {
             ? requested
             : applyDraftCeilings(requested, draftTreatment("shadows"), draftTreatment("volume"),
                                  draftTreatment("motionBlurDof"), draftTreatment("volumetricLight"),
-                                 draftTreatment("clouds"), draftTreatment("city"));
+                                 draftTreatment("clouds"), draftTreatment("city"), draftTreatment("heightMaps"));
     const float before = qualitySettings_.renderScale;
     qualitySettings_ = settings;
     // Only when it actually moved, and only when there is something to re-size. `resize()` is
@@ -4657,6 +4685,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     };
 
     std::uint32_t objectIndex = 0;
+    // ADR-3150: the programs with a marched relief this frame (a terrain's height-mapped ground), by name.
+    std::vector<std::pair<std::string_view, glm::vec4>> reliefs;
+    for (const scene::MaterialProgram& mp : scene.materialPrograms) {
+        if (const glm::vec4 packed = packRelief(mp.relief, qualitySettings_); packed.x > 0.0f) {
+            reliefs.emplace_back(mp.name, packed);
+        }
+    }
     // ADR-1819: whether a glass refracts this frame (the ladder's refraction, and pipelines that have not failed).
     const bool glassRefracts = qualitySettings_.refraction && !entityRefractFailed_;
     // Writes one 256-byte object slot and returns the draw item, or nothing when the budget is
@@ -4723,7 +4758,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (has(m.emissiveTexture)) mask |= 8;
         if (has(m.occlusionTexture)) mask |= 16;
         obj.height = packHeight(m, qualitySettings_, has(m.heightTexture)); // ADR-3147
-        if (obj.height.x > 0.0f) mask |= kHeightTextureBit;
+        if (obj.height.x > 0.0f) {
+            mask |= kHeightTextureBit;
+        } else if (!reliefs.empty() && !m.program.empty()) { // ADR-3150: the lane is free; a relief takes it
+            for (const auto& [name, packed] : reliefs) {
+                if (name == m.program) {
+                    obj.height = packed;
+                    mask |= kReliefTextureBit;
+                    break;
+                }
+            }
+        }
         obj.flags = glm::vec4(static_cast<float>(m.alphaMode), m.alphaCutoff, m.unlit ? 1.0f : 0.0f,
                               static_cast<float>(mask));
         // ADR-086: a skinned entity only counts as one if its mesh carries influences and the
