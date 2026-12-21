@@ -90,4 +90,21 @@ field covers a smoke or a cloud as the scene's air until a scene needs two volum
 
 ## Proof
 
-Each test failed before the change.
+- `tests/unit/test_grid_frames.cpp`: the frame-at-time rule (inside, before the start, past the end, looping, held);
+  the file loads on demand and the scene keeps only the keys; refusals (missing, the wrong size, a value that is not
+  finite in a late frame, keys that would do nothing); the store streams under a four-frame budget and answers a
+  read-ahead frame without another read; save, reopen and Save As carry the file.
+- `tests/rendering/test_grid_frames_gpu.cpp`: played at 30 fps, sought straight there, and sought past and back, the
+  grid table holds the same bytes, the blend of the clock's two frames, with no replay; on a frame boundary it is the
+  file's frame exactly; through the fog, a puff around the far box dims it at the first frame and is gone by the last,
+  and a fresh renderer sought into the middle draws the played pixels exactly.
+- `tests/integration/test_art_lane.cpp`, fake `claude`: the fake hython writes a three-frame sequence and the engine
+  agent's one patch loads it.
+- Hidden real `[.houdini]` (`tests/integration/test_houdini_lane.cpp`): the real Pyro Solver SOP on Apprentice, on the
+  CPU, sources a small box of density and temperature; 24 frames exported at 24 fps (14 x 29 x 14 after averaging);
+  the frames load, and the smoke's density-weighted height rises from frame 4 to frame 23. The milestone-1 case still
+  passes beside it, and Houdini's preferences were unchanged.
+
+Each test failed before the change (the GPU and CPU cases against a build with the loader stubbed; the first real pyro
+script named a parameter this Houdini does not have and was rewritten to set parameters only where they exist and say
+which ones were missing).
