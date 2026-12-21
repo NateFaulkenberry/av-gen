@@ -8,6 +8,9 @@
 #include "app/application.hpp"
 #include "ui/control_panel.hpp"
 
+#include <imgui.h>
+#include <imgui_internal.h>
+
 #include <fmt/format.h>
 
 namespace avgen::app::e2e {
@@ -96,6 +99,30 @@ StepResult clickFirst(Driver& d, const std::string& window, const std::string& n
         }
     }
     return d.click(byId(d.vars[std::string(var) + "_win"], d.vars[var]));
+}
+
+// A tab inside a panel (the Modulation panel's Routes, Sources and Presets) reports no label to the hooks, as a dock tab
+// does not: its place is its tab bar's, found by the tab's name.
+StepResult clickInnerTab(Driver& d, const char* name) {
+    if (d.phase() == 0) {
+        ImGuiContext* g = ImGui::GetCurrentContext();
+        for (int i = 0; i < g->TabBars.GetMapSize(); ++i) {
+            ImGuiTabBar* bar = g->TabBars.TryGetMapData(i);
+            if (bar == nullptr) {
+                continue;
+            }
+            for (ImGuiTabItem& t : bar->Tabs) {
+                const char* shown = ImGui::TabBarGetTabName(bar, &t);
+                if (shown != nullptr && std::string(shown) == name) {
+                    d.setNum("_tabX", bar->BarRect.Min.x + t.Offset + t.Width * 0.5f);
+                    d.setNum("_tabY", (bar->BarRect.Min.y + bar->BarRect.Max.y) * 0.5f);
+                    return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
+                }
+            }
+        }
+        return StepResult::fail(std::string("no tab called ") + name + " in any tab bar");
+    }
+    return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
 }
 
 } // namespace
@@ -423,8 +450,8 @@ void addModulationTests(std::vector<TestDef>& out) {
         T("modulation.agent-made-source", "modulation", "A source made with signal.create_source shows in the Sources tab, and the tab's x removes it")
             .screen("Advanced > Modulation > Sources")
             .component("Sources tab")
-            .expect("a noise source made through the engine API is listed in Sources as \"noise flicker\" with its noise.flicker "
-                    "level, and its x removes it from the project")
+            .expect("a noise source made through the engine API is listed in Sources as \"noise flicker\", the engine reports its noise.flicker "
+                    "signal, and its x removes it from the project")
             .step("project", needProject, 20.0)
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("the source, made through the API",
@@ -436,19 +463,21 @@ void addModulationTests(std::vector<TestDef>& out) {
             .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, kModulation, kModulation); })
             .waitFor("shown", [](Driver& d) { return d.present(exactly(kModulation, "Master gain")); }, "the Routes list", 5.0)
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
-            .click("the Sources tab", exactly(kModulation, "Sources"))
+            .step("the Sources tab", [](Driver& d) { return clickInnerTab(d, "Sources"); })
             .frames("settle", 6)
-            .check("the source is listed with its signal",
+            .check("the source is listed, and its signal is on the bus",
                    [](Driver& d) -> std::optional<std::string> {
                        if (!d.present(in(kModulation, "noise flicker"))) {
                            return "no \"noise flicker\" in Sources: " + d.items().near(kModulation, 30);
                        }
-                       if (!d.present(in(kModulation, "noise.flicker"))) {
-                           return "no noise.flicker level in Sources: " + d.items().near(kModulation, 30);
+                       const json got = d.callTool("signal.list", {{"query", "flicker"}});
+                       if (!got.is_object() || got.value("sources", json::array()).empty() ||
+                           got.at("sources").at(0).at("outputs").at(0) != "noise.flicker") {
+                           return "signal.list does not show its noise.flicker signal: " + got.dump();
                        }
                        return std::nullopt;
                    })
-            .click("its x", exactly(kModulation, "x"))
+            .click("its x (the one after the project's own control source)", exactly(kModulation, "x", 1))
             .frames("settle", 6)
             .check("it is gone from the tab and from the project",
                    [](Driver& d) -> std::optional<std::string> {
@@ -462,6 +491,12 @@ void addModulationTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .check("no error logged", noErrorsLogged)
+            .cleanup("the Routes tab back", [](Driver& d) { return clickInnerTab(d, "Routes"); })
+            .cleanup("the Routes list is shown again",
+                     [](Driver& d) {
+                         return d.present(exactly(kModulation, "Master gain")) ? StepResult::done()
+                                                                              : StepResult::fail("Routes did not come back: " + d.items().near(kModulation, 30));
+                     })
             .cleanup("no source left",
                      [](Driver& d) {
                          std::string err;
