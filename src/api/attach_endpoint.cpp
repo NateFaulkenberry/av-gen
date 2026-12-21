@@ -49,6 +49,9 @@ constexpr std::string_view kNeverOffered[] = {
     "project.create", "project.open", "project.close", "project.save", "project.save_as",
 };
 
+// The lifecycle tool whose offer is the role policy's to make (`AttachOptions::offered`), not refused outright.
+constexpr std::string_view kRoleScopedSave = "project.save";
+
 void setCloexec(int fd) {
     const int flags = ::fcntl(fd, F_GETFD);
     if (flags >= 0) {
@@ -525,6 +528,11 @@ struct AttachEndpoint::State {
         po.socket = true;
         po.role = role;
         po.offered = [role, narrow = options.offered, lifecycle = options.offerProjectLifecycle](std::string_view tool) {
+            // `project.save` is the one lifecycle tool the role policy may hand out (ADR-3157): with no policy to ask,
+            // nobody is offered it.
+            if (tool == kRoleScopedSave && !lifecycle) {
+                return narrow && narrow(role, tool);
+            }
             return attachOffersTool(tool, lifecycle) && (!narrow || narrow(role, tool));
         };
         po.callHook = options.hook;

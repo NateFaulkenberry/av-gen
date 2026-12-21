@@ -25,6 +25,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -697,6 +698,42 @@ TEST_CASE("tools/list over attach never offers transactions, the project lifecyc
     REQUIRE(meta.has_value());
     CHECK(meta->at("result").at("structuredContent").at("error").at("code") == "PERMISSION_DENIED");
     ::close(s.readFd);
+}
+
+TEST_CASE("The role policy may offer project.save, and only it, of the project lifecycle", "[api][attach][adr3157]") {
+    // The orchestrator is offered project.save; the engine agent is not; nobody is offered Save As, open, create or close.
+    const auto listed = [](const std::string& role) {
+        Rig rig;
+        auto ep = rig.endpoint({}, [](std::string_view who, std::string_view tool) {
+            return tool != "project.save" || who == "avgen"; // the policy: save is the orchestrator's alone
+        });
+        const std::string ticket = *ep->issueTicket(role);
+        registerSelf(*ep);
+        Stream s = connectRaw(ep->socketPath());
+        s.send(ticket);
+        s.send(initializeRequest(1));
+        REQUIRE(rig.answer(s, 1).has_value());
+        s.send(json{{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}});
+        const auto list = rig.answer(s, 2);
+        REQUIRE(list.has_value());
+        std::set<std::string> names;
+        for (const json& t : list->at("result").at("tools")) {
+            names.insert(t.at("_meta").at(api::kMcpMetaTool).get<std::string>());
+        }
+        ::close(s.readFd);
+        return names;
+    };
+    const std::set<std::string> orchestrator = listed("avgen");
+    const std::set<std::string> engine = listed("engine");
+    CHECK(orchestrator.contains("project.save"));
+    CHECK_FALSE(engine.contains("project.save"));
+    for (const std::set<std::string>* names : {&orchestrator, &engine}) {
+        CHECK_FALSE(names->contains("project.save_as"));
+        CHECK_FALSE(names->contains("project.open"));
+        CHECK_FALSE(names->contains("project.create"));
+        CHECK_FALSE(names->contains("project.close"));
+        CHECK(names->contains("project.validate"));
+    }
 }
 
 // ---- the call hook ---------------------------------------------------------------------------------------------------------
