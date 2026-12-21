@@ -184,7 +184,7 @@ void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
         ImGui::OpenPopup("##zoom-menu");
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Zoom. The wheel zooms at the pointer, a right-drag pans; F fits and 1 is 1:1.");
+        ImGui::SetTooltip("Zoom. The wheel zooms at the pointer, a drag pans; F fits and 1 is 1:1.");
     }
     if (ImGui::BeginPopup("##zoom-menu")) {
         if (ImGui::MenuItem("Fit", "F")) {
@@ -352,8 +352,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const float barH = active != nullptr ? ImGui::GetFrameHeight() + 6.0f : 0.0f;
     avail.y = std::max(avail.y - barH, 8.0f);
     ImGui::InvisibleButton("##stage", ImVec2(std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)),
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
-                               ImGuiButtonFlags_MouseButtonMiddle);
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
     hovered_ = hovered;
     ImDrawList& dl = *ImGui::GetWindowDrawList();
@@ -403,10 +402,38 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         card = mode == ViewMode::Flip && state_.flipB ? b : a;
         return mode == ViewMode::SideBySide ? left : stage;
     };
-    // ADR-2650: the left button marks (the notes'), except on the wipe's divider; the right and middle buttons pan.
+    // The 1:1 view of the pane under (x, y): one source pixel is one screen pixel. (`panes_` is rebuilt later in the
+    // frame, so this works from the geometry here.)
+    const auto oneToOneAt = [&](float mx, float my) {
+        const ResultCard* card = nullptr;
+        const ViewRect pane = paneAt(mx, my, card);
+        const ImVec2 sz = sizeOf(card);
+        const ViewRect fit = fitRect(pane, sz.x, sz.y);
+        state_.view = oneToOne(pane, fit.w, fit.h, sz.x);
+    };
+    // The left button pans the picture, except on the wipe's divider (it moves that). With Space held it marks instead
+    // (the notes'): a click pins, a drag boxes. The right and middle buttons pan. A Space tap, with no press between,
+    // keeps its old job (flip, or play and pause), done on the release.
     const bool wipe = mode == ViewMode::Wipe;
+    const bool spaceScope = (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) ||
+                             ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
+                            !io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
+    const bool spaceTap = spaceStep(space_, spaceScope && ImGui::IsKeyDown(ImGuiKey_Space), spaceScope,
+                                    ImGui::IsMouseDown(ImGuiMouseButton_Left));
+    if (spaceScope && ImGui::IsKeyDown(ImGuiKey_Space) &&
+        !(space_.pressed && !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+        // Space belongs to the viewer while it is held here, up to the end of a Space + click or drag: keyboard
+        // navigation must not press the button it last focused (that button would take the press of the click). Once the
+        // click is over the note's field is opening and asks navigation for its focus, so that is left alone.
+        ImGuiContext& g = *ImGui::GetCurrentContext();
+        g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = 0;
+    }
+    const bool spaceNow = spaceHeld(space_);
+    const auto leftPress = [&]() { return viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false, spaceNow); };
     if (hovered) {
-        if (wipe && viewerPress(PointerButton::Left, true, io.MousePos.x, divX, false) == ViewerPress::Divider) {
+        if (leftPress() == ViewerPress::Pan) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        } else if (wipe && leftPress() == ViewerPress::Divider) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         }
         if (io.MouseWheel != 0.0f) {
@@ -421,17 +448,46 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
                 state_.view = {};
             }
             if (ImGui::IsKeyPressed(ImGuiKey_1, false) && viewerKey(NoteKey::One, false, false) == KeyAction::OneToOne) {
-                oneToOneView();
+                oneToOneAt(io.MousePos.x, io.MousePos.y);
             }
         }
     }
+    bool markStarts = false;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-        drag_ = viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false) == ViewerPress::Divider ? Drag::Divider
-                                                                                                         : Drag::None;
+        const ViewerPress press = leftPress();
+        drag_ = press == ViewerPress::Divider ? Drag::Divider : press == ViewerPress::Pan ? Drag::Pan : Drag::None;
         dragButton_ = ImGuiMouseButton_Left;
-    } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right) || ImGui::IsItemClicked(ImGuiMouseButton_Middle)) {
-        drag_ = Drag::Pan;
-        dragButton_ = ImGui::IsItemClicked(ImGuiMouseButton_Right) ? ImGuiMouseButton_Right : ImGuiMouseButton_Middle;
+        markStarts = press == ViewerPress::Mark;
+    } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        // The right button opens the menu on the pane under the pointer.
+        const ResultCard* card = nullptr;
+        (void)paneAt(io.MousePos.x, io.MousePos.y, card);
+        menuJob_ = card != nullptr ? card->job : std::string();
+        menuFile_ = card == nullptr ? std::filesystem::path() : std::filesystem::path(card->image.empty() ? card->video : card->image);
+        menuAt_ = io.MousePos;
+        ImGui::OpenPopup("##viewer-menu");
+    }
+    if (ImGui::BeginPopup("##viewer-menu")) {
+        if (ImGui::MenuItem("Add note here", "Space+Click", false, !menuJob_.empty() && static_cast<bool>(addNote))) {
+            addNote(menuJob_, menuAt_.x, menuAt_.y);
+        }
+        if (ImGui::MenuItem("Fit", "F")) {
+            state_.view = {};
+        }
+        if (ImGui::MenuItem("Actual size", "1")) {
+            oneToOneAt(menuAt_.x, menuAt_.y);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Reveal in Finder", nullptr, false, !menuFile_.empty() && static_cast<bool>(reveal))) {
+            reveal(menuFile_);
+        }
+        ImGui::EndPopup();
+    }
+    if (markStarts) {
+        markLatched_ = true; // the mark belongs to the notes until the button comes up, even if Space is let go first
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        markLatched_ = false;
     }
     if (drag_ != Drag::None && !ImGui::IsMouseDown(dragButton_)) {
         drag_ = Drag::None;
@@ -444,12 +500,12 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         const ImVec2 sz = sizeOf(card);
         state_.view = panBy(state_.view, pane, sz.x, sz.y, io.MouseDelta.x, io.MouseDelta.y);
     }
-    // The notes may take a left press this frame unless it is the divider's (or a pan is under way).
-    marking_ = hovered && drag_ == Drag::None &&
-               viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false) == ViewerPress::Mark;
-    // Space flips (never while typing into a field). With a clip shown, Space plays and pauses instead, except in Flip.
-    if (mode == ViewMode::Flip && (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
-        !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+    if (drag_ == Drag::Pan) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    // The notes may take a left press this frame when it is a mark's: Space held, and not on the divider.
+    marking_ = hovered && drag_ == Drag::None && (markLatched_ || leftPress() == ViewerPress::Mark);
+    if (mode == ViewMode::Flip && spaceTap) {
         toggleFlip(state_);
     }
 
@@ -491,7 +547,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
                     !io.KeyCtrl && !io.KeySuper && !io.KeyAlt && active->opened();
         if (clipKeys_) {
             const int jump = io.KeyShift ? 10 : 1;
-            if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && mode != ViewMode::Flip) {
+            if (spaceTap && mode != ViewMode::Flip) {
                 active->toggle();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {

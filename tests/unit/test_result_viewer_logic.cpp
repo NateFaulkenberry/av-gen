@@ -353,3 +353,44 @@ TEST_CASE("Reopening: results from the journal's reviews and output.list are all
     CHECK(state.b == "u/job-1chorus");
     CHECK(cardLabel(*findCard(groups, state.b)) == "#1 chorus");
 }
+
+TEST_CASE("Space on the viewer: a tap is a tap, a press while held is a mark", "[result-viewer]") {
+    SECTION("press and release with nothing between is a tap, on the release frame") {
+        SpaceGesture g;
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK(spaceHeld(g));
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK(spaceStep(g, false, true, false));
+        CHECK_FALSE(spaceHeld(g));
+        CHECK_FALSE(spaceStep(g, false, true, false)); // and only once
+    }
+    SECTION("a left press while held is a mark: no tap on release") {
+        SpaceGesture g;
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK_FALSE(spaceStep(g, true, true, true));
+        CHECK_FALSE(spaceStep(g, true, true, true));
+        CHECK_FALSE(spaceStep(g, false, true, false));
+        CHECK_FALSE(spaceStep(g, false, true, false));
+        // the next tap is a tap again
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK(spaceStep(g, false, true, false));
+    }
+    SECTION("a left press that ended before Space came down is not a mark") {
+        SpaceGesture g;
+        CHECK_FALSE(spaceStep(g, false, true, true));
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK(spaceStep(g, false, true, false));
+    }
+    SECTION("leaving the viewer or typing drops the gesture without a tap") {
+        SpaceGesture g;
+        CHECK_FALSE(spaceStep(g, true, true, false));
+        CHECK_FALSE(spaceStep(g, true, false, false));
+        CHECK_FALSE(spaceHeld(g));
+        CHECK_FALSE(spaceStep(g, false, true, false));
+    }
+    SECTION("Space never held: nothing") {
+        SpaceGesture g;
+        CHECK_FALSE(spaceStep(g, false, true, false));
+        CHECK_FALSE(spaceHeld(g));
+    }
+}

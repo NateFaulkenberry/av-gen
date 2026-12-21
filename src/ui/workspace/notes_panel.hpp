@@ -115,6 +115,8 @@ public:
     // follow zoom, pan, wipe and side by side; a click on the picture pins, a drag boxes (when the pane says the left
     // button is the notes'), snapped through `render.probe` at that result's own moment.
     void drawViewerPane(ImDrawList& list, const ViewerPane& pane);
+    // The viewer's menu "Add note here": a pin on `job`'s picture at the screen point (x, y), opened on its next draw.
+    void requestPin(const std::string& job, float x, float y);
     // The field of a note made in the viewer, and the viewer's note keys (Delete, Esc); each frame after the viewer is
     // drawn.
     void drawViewerField(const ResultViewer& viewer);
@@ -186,6 +188,11 @@ private:
     [[nodiscard]] double now() const { return host.playhead ? host.playhead() : 0.0; }
 
     NoteTool viewportTool_;
+    struct PendingPin {
+        std::string job;
+        ImVec2 at;
+    };
+    std::optional<PendingPin> pendingPin_; // the viewer's menu asked for a pin at this screen point of this result
     NoteTool paneTool_;       // the viewer's gesture: always on (ADR-2650)
     char paneOwner_ = 0;      // the viewer pane ('A' or 'B') a gesture started on; 0: none
     InlineComposer composer_;

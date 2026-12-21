@@ -1891,6 +1891,13 @@ void Application::initStudioShell() {
     };
     // C1 notes (ADR-2277 amendment): a note's node opens in Inspect through D1's `openNote` (ADR-2368); a note's moment moves
     // the transport; the viewport pick answers which node a pin is on without touching the selection.
+    create_->reveal = [this](const std::filesystem::path& file) {
+        // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
+        log::info("create: reveal {}", file.string());
+        if (!options_.captureUi && options_.uiScript.empty()) {
+            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+        }
+    };
     create_->openNote = [this](const std::string& node) {
         if (inspect_ != nullptr) {
             inspect_->openNote({node});

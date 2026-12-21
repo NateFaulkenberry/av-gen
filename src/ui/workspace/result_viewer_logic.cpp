@@ -261,6 +261,25 @@ void setMode(ViewerState& state, ViewMode mode) {
     }
 }
 
+bool spaceStep(SpaceGesture& g, bool spaceDown, bool inScope, bool leftDown) {
+    if (!inScope) {
+        g = {};
+        return false;
+    }
+    if (spaceDown) {
+        g.held = true;
+        g.pressed = g.pressed || leftDown;
+        return false;
+    }
+    const bool tap = g.held && !g.pressed;
+    g = {};
+    return tap;
+}
+
+bool spaceHeld(const SpaceGesture& g) {
+    return g.held;
+}
+
 void toggleFlip(ViewerState& state) {
     if (effectiveMode(state) == ViewMode::Flip) {
         state.flipB = !state.flipB;

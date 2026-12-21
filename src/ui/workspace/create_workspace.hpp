@@ -112,6 +112,8 @@ public:
     std::function<double()> playhead;
     std::function<std::string()> selectedNode;
     std::function<void(double u, double v)> pickViewport;
+    // The result viewer's "Reveal in Finder": the host shows the file's folder (Studio's own reveal; a seam for the E2E).
+    std::function<void(const std::filesystem::path& file)> reveal;
     // The native multi-file picker (Application): calls back with every path chosen, none on Cancel.
     std::function<void(std::function<void(std::vector<std::string>)>)> pickFiles;
 

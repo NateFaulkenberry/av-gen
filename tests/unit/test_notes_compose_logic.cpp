@@ -191,15 +191,22 @@ TEST_CASE("the field hangs next to its mark and stays inside the pane", "[notes]
     CHECK_FALSE(tip2.x == Approx(tip.x));
 }
 
-TEST_CASE("the viewer's left button marks; the others pan", "[notes][compose][viewer]") {
-    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 0.0f, false) == ViewerPress::Mark);
+TEST_CASE("the viewer's left button pans, and marks with Space held; the right opens a menu, the middle does nothing", "[notes][compose][viewer]") {
+    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 0.0f, false) == ViewerPress::Pan);
+    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 0.0f, false, true) == ViewerPress::Mark);
     CHECK(viewerPress(PointerButton::Left, false, 300.0f, 0.0f, true) == ViewerPress::None); // a note's own click
-    CHECK(viewerPress(PointerButton::Right, false, 300.0f, 0.0f, false) == ViewerPress::Pan);
-    CHECK(viewerPress(PointerButton::Middle, true, 300.0f, 300.0f, false) == ViewerPress::Pan);
-    // In a wipe the divider keeps the left button within its grab distance, and only there.
+    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 0.0f, true, true) == ViewerPress::None);
+    CHECK(viewerPress(PointerButton::Right, false, 300.0f, 0.0f, false) == ViewerPress::Menu);
+    CHECK(viewerPress(PointerButton::Right, false, 300.0f, 0.0f, false, true) == ViewerPress::Menu);
+    CHECK(viewerPress(PointerButton::Right, true, 300.0f, 300.0f, false) == ViewerPress::Menu);
+    CHECK(viewerPress(PointerButton::Middle, true, 300.0f, 300.0f, false) == ViewerPress::None);
+    CHECK(viewerPress(PointerButton::Middle, false, 300.0f, 0.0f, false, true) == ViewerPress::None);
+    // In a wipe the divider keeps the left button within its grab distance, and only there (Space or not).
     CHECK(viewerPress(PointerButton::Left, true, 305.0f, 300.0f, false) == ViewerPress::Divider);
-    CHECK(viewerPress(PointerButton::Left, true, 309.0f, 300.0f, false) == ViewerPress::Mark);
-    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 300.0f, false) == ViewerPress::Mark); // no divider outside a wipe
+    CHECK(viewerPress(PointerButton::Left, true, 305.0f, 300.0f, false, true) == ViewerPress::Divider);
+    CHECK(viewerPress(PointerButton::Left, true, 309.0f, 300.0f, false) == ViewerPress::Pan);
+    CHECK(viewerPress(PointerButton::Left, true, 309.0f, 300.0f, false, true) == ViewerPress::Mark);
+    CHECK(viewerPress(PointerButton::Left, false, 300.0f, 300.0f, false) == ViewerPress::Pan); // no divider outside a wipe
 }
 
 TEST_CASE("the viewer's and the viewport's keys", "[notes][compose][viewer]") {
