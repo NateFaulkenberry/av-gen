@@ -164,6 +164,14 @@ struct ArtLaneStatus {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
+// Tests and the app-choice evaluation only (never set by the app): the lane answers as the applications of `apps` that
+// are `available`, every call going to `answer` instead of an application. Availability, the tools offered and the refusal
+// of an application that is off are the real lane's; only what a call returns is the stand-in's.
+struct ArtLaneStandIn {
+    ArtApps apps;
+    std::function<api::CallResult(const std::string& tool, const nlohmann::json& arguments)> answer;
+};
+
 class ArtLane {
 public:
     ArtLane() = default;
@@ -173,6 +181,8 @@ public:
 
     // A new configuration ends a running server; the next call starts one with it.
     void configure(ArtLaneConfig config);
+    // Tests and the app-choice evaluation: see ArtLaneStandIn. An empty `answer` turns it off again.
+    void useStandIn(ArtLaneStandIn standIn);
     [[nodiscard]] ArtLaneConfig config() const;
     // The open project's folder (empty: none; the lane then refuses). A change ends a running server.
     void setProject(std::filesystem::path folder);
@@ -221,6 +231,7 @@ private:
     std::vector<std::string> missing_;     // mapped blender-mcp tools the server did not list
     std::string startProblem_;             // the last start failure
     std::atomic<bool> busy_{false};
+    std::shared_ptr<const ArtLaneStandIn> standIn_; // under mutex_
     // What a cancel reaches, under its own mutex so `cancelRunning` never waits behind a server that is starting.
     mutable std::mutex handleMutex_;
     std::shared_ptr<McpStdioClient> runningClient_; // the server a call is using (or starting)
