@@ -18,6 +18,7 @@
 #include "app/claude_accounts.hpp"
 #include "assets/image.hpp"
 
+#include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -116,6 +117,9 @@ fs::path fakePainter(const fs::path& root) {
     writeFile(lib / "smart-materials" / "Metal" / "Iron Rusty.spsm", "spsm");
     writeFile(lib / "smart-materials" / "Wood" / "Wood Painted Worn.spsm", "spsm");
     writeFile(lib / "materials" / "Stone" / "rock_face.sbsar", "sbsar");
+    // The real install keeps same-named copies in hidden .alg_meta folders; Painter cannot load them as materials.
+    writeFile(lib / "materials" / "Stone" / ".alg_meta" / "rock_face.sbsar", "meta");
+    writeFile(lib / "smart-materials" / "Metal" / ".alg_meta" / "Copper Worn.spsm", "meta");
     return app;
 }
 
@@ -393,8 +397,39 @@ TEST_CASE("painter.list_materials reads Painter's bundled library from disk, by 
     REQUIRE(metal.result.at("materials").size() == 1);
     CHECK(metal.result.at("materials")[0] == json{{"name", "Iron Rusty"}, {"group", "Metal"}});
     const api::CallResult plain = lane.call("painter.list_materials", json{{"kind", "material"}}, r.project, kNever);
-    CHECK(plain.result.at("materials")[0].at("name") == "rock_face");
+    REQUIRE(plain.result.at("materials").size() == 1);
+    CHECK(plain.result.at("materials")[0] == json{{"name", "rock_face"}, {"group", "Stone"}});
     CHECK_FALSE(fs::exists(r.log)); // listing never starts Painter
+}
+
+TEST_CASE("painter.texture takes a material by name or as group/name, never a hidden .alg_meta copy", "[ai][art][painter]") {
+    const std::string lib = "Contents/Resources/starter_assets/";
+    for (const auto& [kind, asked, file] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"material", "rock_face", "materials/Stone/rock_face.sbsar"},
+             {"material", "Stone/rock_face", "materials/Stone/rock_face.sbsar"},
+             {"smartMaterial", "Copper Worn", "smart-materials/Metal/Copper Worn.spsm"},
+             {"smartMaterial", "Metal/Copper Worn", "smart-materials/Metal/Copper Worn.spsm"}}) {
+        Rig r("pick");
+        ai::PainterLane lane;
+        lane.configure(r.config);
+        CHECK(lane.status().smartMaterials == 3);
+        CHECK(lane.status().materials == 1);
+        const api::CallResult res =
+            lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {kind, asked}},
+                      r.project, kNever);
+        INFO(asked << " " << res.toWire().dump());
+        REQUIRE(res.success);
+        const json rec = r.record();
+        CHECK(rec.at("steps")[3].at("args").at("file") == (r.config.app / lib / file).string());
+    }
+    Rig r("pick-wrong");
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const api::CallResult wrong = lane.call(
+        "painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}, {"material", "Metal/rock_face"}},
+        r.project, kNever);
+    CHECK_FALSE(wrong.success);
+    CHECK_FALSE(fs::exists(r.log));
 }
 
 TEST_CASE("Painter on the art lane: offered while it can run, in the role text with its skill; off with a reason; a GLB "

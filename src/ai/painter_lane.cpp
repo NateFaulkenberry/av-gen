@@ -18,6 +18,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -94,11 +95,19 @@ std::vector<LibraryEntry> libraryOf(const fs::path& app, const char* folder, con
     std::error_code ec;
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
          it.increment(ec)) {
+        // Painter keeps same-named copies in hidden folders (.alg_meta) that it cannot load as materials.
+        if (it->path().filename().string().starts_with(".")) {
+            if (it->is_directory(ec)) {
+                it.disable_recursion_pending();
+            }
+            continue;
+        }
         if (it->is_regular_file(ec) && it->path().extension() == extension) {
             out.push_back(LibraryEntry{it->path().stem().string(), it->path().parent_path().filename().string(), it->path()});
         }
     }
-    std::sort(out.begin(), out.end(), [](const LibraryEntry& a, const LibraryEntry& b) { return a.name < b.name; });
+    std::sort(out.begin(), out.end(),
+              [](const LibraryEntry& a, const LibraryEntry& b) { return std::tie(a.name, a.group) < std::tie(b.name, b.group); });
     return out;
 }
 
@@ -880,7 +889,9 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         name = arguments.at(kind == "smart" ? "smartMaterial" : "material").get<std::string>();
         const auto entries =
             kind == "smart" ? libraryOf(c.app, "smart-materials", ".spsm") : libraryOf(c.app, "materials", ".sbsar");
-        const auto hit = std::find_if(entries.begin(), entries.end(), [&](const LibraryEntry& e) { return e.name == name; });
+        // The list shows a name and its group, so "Stone/rock_face" is taken as well as "rock_face".
+        const auto hit = std::find_if(entries.begin(), entries.end(),
+                                      [&](const LibraryEntry& e) { return e.name == name || e.group + "/" + e.name == name; });
         if (hit == entries.end()) {
             return refused(ToolErrorCode::NotFound, fmt::format("Painter has no {} '{}'", kind == "smart" ? "smart material" : "material", name),
                            "pick one from painter.list_materials");

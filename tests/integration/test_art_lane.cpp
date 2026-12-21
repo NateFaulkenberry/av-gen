@@ -1502,6 +1502,53 @@ result = {"verts": len(bm.verts), "v": list(Vector((1, 2, 3)) + Vector((1, 0, 0)
     CHECK(r.result.at("output").at("v") == json::array({2.0, 2.0, 3.0}));
 }
 
+TEST_CASE("Real headless Blender: an error names the script's line and its type; a bad `result` names the entry",
+          "[.blender][ai][art]") {
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    const fs::path root = freshDir("real-errors");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.home = realHome();
+    c.tempParent = root;
+    lane.configure(c);
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+
+    // A property set to a value this Blender refuses, on the script's third line.
+    const api::CallResult bad = lane.call(
+        "blender.run",
+        json{{"code", "x = 1\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.scene.render.engine = 'NOT_AN_ENGINE'\n"}},
+        [] { return false; });
+    INFO(bad.toWire().dump());
+    REQUIRE_FALSE(bad.success);
+    const std::string badText = bad.error->message;
+    CHECK(badText.find("line 3: bpy.context.scene.render.engine = 'NOT_AN_ENGINE'") != std::string::npos);
+    CHECK(badText.find("TypeError") != std::string::npos);
+
+    // A code object deep in `result`: the entry is named, not just the type.
+    const api::CallResult code = lane.call(
+        "blender.run", json{{"code", "def f():\n    return 1\nresult = {'ok': 1, 'parts': [1, {'fn': f.__code__}]}\n"}},
+        [] { return false; });
+    INFO(code.toWire().dump());
+    REQUIRE_FALSE(code.success);
+    CHECK(code.error->message.find("result['parts'][1]['fn'] is a code") != std::string::npos);
+
+    // A script that returns well still works through the wrapper, helpers and all.
+    const api::CallResult good =
+        lane.call("blender.run", json{{"code", "def g(n):\n    return n * 2\nresult = {'n': g(21)}\n"}}, [] { return false; });
+    INFO(good.toWire().dump());
+    REQUIRE(good.success);
+    CHECK(good.result.at("output").at("n") == 42);
+}
+
 TEST_CASE("Real headless Blender: a GLB in art/out on the CPU, and the sandbox refuses ~/.claude and writes outside art/",
           "[.blender][ai][art][adr2419][security]") {
     const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
