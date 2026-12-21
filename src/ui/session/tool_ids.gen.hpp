@@ -86,6 +86,9 @@ inline constexpr ToolId modulation_create{.name = "modulation.create", .domain =
 inline constexpr ToolId modulation_set_depth{.name = "modulation.set_depth", .domain = "modulation", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_set_route{.name = "modulation.set_route", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_remove{.name = "modulation.remove", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId signal_create_source{.name = "signal.create_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId signal_set_source{.name = "signal.set_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId signal_remove_source{.name = "signal.remove_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId performance_get_stats{.name = "performance.get_stats", .domain = "performance", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId performance_profile_scene{.name = "performance.profile_scene", .domain = "performance", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId performance_optimize_scene{.name = "performance.optimize_scene", .domain = "performance", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -169,7 +172,7 @@ inline constexpr ToolId project_validate_start{.name = "project.validate_start",
 inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 155> kAll{
+inline constexpr std::array<ToolId, 158> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -244,6 +247,9 @@ inline constexpr std::array<ToolId, 155> kAll{
     modulation_set_depth,
     modulation_set_route,
     modulation_remove,
+    signal_create_source,
+    signal_set_source,
+    signal_remove_source,
     performance_get_stats,
     performance_profile_scene,
     performance_optimize_scene,
