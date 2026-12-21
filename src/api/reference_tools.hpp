@@ -10,10 +10,12 @@
 
 #include <cstdint>
 #include <expected>
+#include <vector>
 #include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace avgen::api {
 
@@ -59,5 +61,27 @@ struct ReservedNames {
 inline constexpr std::uint64_t kFetchZipMaxTotal = 500ull << 20;
 inline constexpr std::uint64_t kFetchZipMaxFile = 200ull << 20;
 inline constexpr std::size_t kFetchZipMaxEntries = 2000;
+
+// ---- reference.fetch_texture_set ----
+//
+// A CC0 texture set from Poly Haven or ambientCG into references/textures/<name>/ (with references/textures/<name>.source.json
+// beside it): the fallback when the person's material library and a procedural Designer graph do not fit. Only these
+// sites, on every hop of every redirect.
+inline const std::vector<std::string> kTextureSetHosts{"polyhaven.com", "dl.polyhaven.org", "ambientcg.com"};
+inline constexpr std::size_t kTextureSetMaxUrls = 12;
+// What is unpacked from a texture set's .zip: past these the archive is refused.
+inline constexpr std::uint64_t kTextureZipMaxTotal = 600ull << 20;
+inline constexpr std::uint64_t kTextureZipMaxFile = 200ull << 20;
+inline constexpr std::size_t kTextureZipMaxEntries = 200;
+
+// What one file of a texture set is, from its name: the role ("baseColor", "normal", "ao", "roughness", "metalness",
+// "height", "orm" for a packed AO/roughness/metalness map such as Poly Haven's ARM, "opacity", "emissive", or "other")
+// and, for a normal map, its convention ("opengl", "directx", or "unknown" when the name does not say). AV Gen reads
+// OpenGL (Y+) normals.
+struct TextureMapKind {
+    std::string role;
+    std::string convention;
+};
+[[nodiscard]] TextureMapKind classifyTextureMap(std::string_view fileName);
 
 } // namespace avgen::api

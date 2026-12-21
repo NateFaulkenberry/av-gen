@@ -29,7 +29,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [project](#project) (18)
-- [reference](#reference) (3)
+- [reference](#reference) (4)
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
@@ -1501,6 +1501,22 @@ Download one model or animation file from the web into the open project's refere
 | `pageUrl` | string |  |  | The page the file was found on |
 | `purpose` | string |  |  | What it is for, kept in the source note: "a sit-down to retarget onto the sasquatch" |
 | `url` | string | yes |  | The file's https URL (the download link) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `reference.fetch_texture_set`: Fetch a CC0 texture set from Poly Haven or ambientCG
+
+MCP name `reference_fetch_texture_set`. Class `job`. Permissions: `write`, `network`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Download a CC0 PBR texture set (a moss, a forest floor, bark, rock) into the open project's references/textures/<name>/ folder: the fallback for when the person's material library and a Designer graph you could write do not fit. Only polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https download links, with no redirect to any other host. Pass one .zip (ambientCG: https://ambientcg.com/get?file=<Name>_2K-PNG.zip) or the set's image files one by one (Poly Haven, from its files API on dl.polyhaven.org: diff, nor_gl, arm or rough/ao/metal, disp). Prefer 2K, PNG, and the OpenGL normal map. Only PNG, JPEG and EXR images are kept (by their bytes); everything else in a zip is dropped and listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the licence you state, the date, what was kept and dropped) and shown to the person as a result card. The result maps the files to AV Gen's slots: `maps` {baseColor, normal, orm, height} (orm is Poly Haven's ARM; separate AO, roughness and metalness come as `ormFrom` to be packed), and `normal` says the convention: AV Gen reads OpenGL, a DirectX map is flagged with `flipGreen` and how to convert it. Use the height map with material.set_textures as `height` with a `heightDepth`. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, site, files, dropped, maps, ormFrom, normal, warnings}. At most 200 MB in all; https only, public addresses only, at most 5 redirects. A name already taken gets -2, -3. Needs a saved project and the session's network permission.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `licence` | string | yes |  | The licence the site gives the set, as the page states it: "CC0" |
+| `name` | string |  |  | The set's folder name (one plain name: letters, digits, spaces, - _ ( ) .); default: from the URL |
+| `pageUrl` | string |  |  | The set's page on the site |
+| `purpose` | string |  |  | What it is for, kept in the source note: "forest floor under the oak" |
+| `urls` | array of string | yes |  | One .zip, or 1 to 12 image files of the set |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 

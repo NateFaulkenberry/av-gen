@@ -2079,6 +2079,72 @@ TEST_CASE("Real Substance 3D Designer: a material Painter installs, rendered on 
     fs::remove_all(root); // nothing rendered from Adobe's material is kept
 }
 
+TEST_CASE("Real Substance 3D Designer: a material from the person's library, made here by its own cooker from a tiny "
+          "graph, is listed and rendered in place under the sandbox, and cannot be written to",
+          "[.substance-designer][library]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    if (named == nullptr || !ai::artSandboxSupported()) {
+        SKIP("AVGEN_TEST_SUBSTANCE_DESIGNER is not set");
+    }
+    const fs::path app = ai::locateDesigner(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    const fs::path root = freshDir("real_library");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const char* h = std::getenv("HOME");
+    REQUIRE(h != nullptr);
+    // The library lives in a folder of its own, under the temporary folder (never anyone's real library).
+    const fs::path library = root / "Library";
+    fs::create_directories(library / "Fixtures");
+    ai::DesignerConfig c;
+    c.app = app;
+    c.home = fs::weakly_canonical(h);
+    c.tempParent = root;
+    {
+        // Cook a tiny graph in a scratch project, then place its .sbsar in the library: a file made by Designer's own
+        // sbscooker from a graph written here, no Adobe content.
+        ai::DesignerLane maker;
+        maker.configure(c);
+        REQUIRE(maker.status().available);
+        const api::CallResult cooked = maker.call("designer.cook", json{{"name", "tint"}, {"xml", tintGraph()}}, project, kNever);
+        INFO(cooked.toWire().dump());
+        REQUIRE(cooked.success);
+        fs::copy_file(project / "art/materials/tint/tint.sbsar", library / "Fixtures" / "tint.sbsar");
+        maker.stop();
+        fs::remove_all(project / "art");
+    }
+    c.materialLibrary = library;
+    ai::DesignerLane lane;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    const std::string before = readFile(library / "Fixtures" / "tint.sbsar");
+
+    const api::CallResult listed = lane.call("designer.list_materials", json{{"category", "library"}}, project, kNever);
+    INFO(listed.toWire().dump());
+    REQUIRE(listed.success);
+    REQUIRE(listed.result.at("matched") == 1);
+    CHECK(listed.result.at("materials")[0].at("material") == "library:Fixtures/tint");
+    CHECK(listed.result.at("materials")[0].at("source") == "library");
+
+    const api::CallResult info = lane.call("designer.info", json{{"material", "Fixtures/tint"}}, project, kNever);
+    INFO(info.toWire().dump());
+    REQUIRE(info.success);
+    const api::CallResult r = lane.call("designer.render",
+                                        json{{"material", "library:Fixtures/tint"}, {"name", "tint"}, {"size", 32},
+                                             {"params", {{"color", json::array({0.1, 0.8, 0.2, 1.0})}}}},
+                                        project, kNever);
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    auto base = assets::loadImage(project / "art/materials/tint/tint_baseColor.png", false);
+    REQUIRE(base);
+    CHECK(base->data[1] > 150); // green: the library's own graph, rendered with the settings given
+    // Read in place: the library file is as it was and nothing of it is in the project.
+    CHECK(readFile(library / "Fixtures" / "tint.sbsar") == before);
+    CHECK_FALSE(fs::exists(project / "art" / "materials" / "tint" / "tint.sbsar"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("Real Substance 3D Designer: graphs written from the format reference, compiled by its cooker and rendered on "
           "the CPU; its docs read in place",
           "[.substance-designer]") {

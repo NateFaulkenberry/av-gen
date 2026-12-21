@@ -54,6 +54,14 @@ struct WebFetchPolicy {
     // reference.fetch_file's cap (a model, an animation or a .zip of them): the largest mocap packs and characters with
     // their textures embedded run to tens of megabytes. That tool fetches with maxBytes set to this.
     std::size_t maxFileBytes = 100u * 1024u * 1024u;
+    // reference.fetch_texture_set's cap: a PBR texture set (one .zip from ambientCG, or a few images from Poly Haven)
+    // at 4K runs to 60 to 150 MB; 8K PNG sets are larger than the engine can use. That tool fetches with maxBytes set to
+    // what is left of this across the set's files.
+    std::size_t maxTextureSetBytes = 200u * 1024u * 1024u;
+    // When not empty, only these hosts (exact names, case-insensitive) are connected to, on every hop of every redirect;
+    // any other host is refused before a connection. reference.fetch_texture_set sets its own list; a test's policy may
+    // name its server.
+    std::vector<std::string> allowedHosts;
     int maxRedirects = 5;
     std::chrono::seconds connectTimeout{10};
     std::chrono::seconds totalTimeout{60};
@@ -67,7 +75,7 @@ struct WebFetchResult {
 };
 
 struct WebFetchError {
-    // "invalid-url", "scheme", "credentials", "address", "redirect", "too-large", "timeout", "network", "http",
+    // "invalid-url", "scheme", "credentials", "address", "host", "redirect", "too-large", "timeout", "network", "http",
     // "cancelled", "unavailable"
     std::string kind;
     std::string message;
