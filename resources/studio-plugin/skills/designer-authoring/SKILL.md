@@ -22,7 +22,8 @@ for shapes and for putting maps on a model; Designer never makes geometry.
    `group`; take one by `library:<group>/<name>`, by `<group>/<name>` or by its name. Search it first (a moss, a forest
    floor, a particular stone): `designer.list_materials` with `"category": "library"`. Studio reads the file where it
    is, read-only; never copy it into the project. When nothing in the library or Designer's bundled set fits, write a
-   graph (below). Blender stitching is the last resort.
+   graph (below). Only when neither fits, bring in a CC0 texture set (`reference.fetch_texture_set`, art-apps). Blender
+   stitching is the last resort.
 2. `designer.info` on the one you picked. It lists each graph's **settings by identifier and type**, its image inputs,
    its presets and the maps it makes. **Never guess a setting name**: a name the material does not have is refused, with
    the valid names in the error.

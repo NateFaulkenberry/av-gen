@@ -172,6 +172,50 @@ std::vector<ResultCard> referenceCards(const std::filesystem::path& projectFolde
             out.push_back(std::move(c));
         }
     }
+    // A fetched texture set (references/textures/<name>/ with <name>.source.json beside it) is one card: its colour map,
+    // when the note names one a card can show.
+    const fs::path textures = projectFolder / "references" / "textures";
+    for (const fs::directory_entry& e : fs::is_directory(textures, ec) ? fs::directory_iterator(textures, ec) : fs::directory_iterator()) {
+        if (!e.is_regular_file(ec) || e.path().extension() != ".json" || e.path().stem().extension() != ".source") {
+            continue;
+        }
+        nlohmann::json j;
+        if (std::ifstream in(e.path()); in) {
+            j = nlohmann::json::parse(in, nullptr, false);
+        }
+        if (!j.is_object() || !j.value("textureSet", false) || !j.contains("cardImage") || !j.at("cardImage").is_string()) {
+            continue;
+        }
+        const fs::path image = projectFolder / j.at("cardImage").get<std::string>();
+        if (!fs::is_regular_file(image, ec) || !isPictureExtension(image)) {
+            continue;
+        }
+        ResultCard c;
+        c.reference = true;
+        c.kind = ResultKind::Still;
+        c.title = e.path().stem().stem().string();
+        c.image = image.string();
+        c.present = true;
+        c.current = true;
+        c.job = "ref:" + image.lexically_relative(projectFolder).generic_string();
+        c.at = str(j, "fetchedAt");
+        if (j.contains("finalUrls") && j.at("finalUrls").is_array() && !j.at("finalUrls").empty() && j.at("finalUrls")[0].is_string()) {
+            c.sourceUrl = j.at("finalUrls")[0].get<std::string>();
+        } else if (j.contains("urls") && j.at("urls").is_array() && !j.at("urls").empty() && j.at("urls")[0].is_string()) {
+            c.sourceUrl = j.at("urls")[0].get<std::string>();
+        }
+        c.source = hostOf(c.sourceUrl);
+        if (const auto made = parseIsoTime(c.at)) {
+            for (const IterationWindow& w : windows) {
+                if (*made >= w.from && (!w.to || *made <= *w.to)) {
+                    c.iteration = w.id;
+                    c.n = w.n;
+                    break;
+                }
+            }
+        }
+        out.push_back(std::move(c));
+    }
     std::sort(out.begin(), out.end(), [](const ResultCard& a, const ResultCard& b) { return a.job < b.job; });
     return out;
 }

@@ -310,6 +310,24 @@ std::optional<WebFetchError> checkWebUrl(const std::string& url, const WebFetchP
     if (const auto why = blockedAddressTextReason(host); why && !(policy.allowLoopback && isLoopbackReason(why))) {
         return error("address", fmt::format("{} is {}: only public addresses are fetched", host, *why));
     }
+    if (!policy.allowedHosts.empty()) {
+        const auto lowered = [](std::string text) {
+            for (char& c : text) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            return text;
+        };
+        const std::string wanted = lowered(host);
+        const bool listed = std::any_of(policy.allowedHosts.begin(), policy.allowedHosts.end(),
+                                        [&](const std::string& allowed) { return lowered(allowed) == wanted; });
+        if (!listed) {
+            std::string all;
+            for (const std::string& a : policy.allowedHosts) {
+                all += (all.empty() ? "" : ", ") + a;
+            }
+            return error("host", fmt::format("{} is not one of the sites this tool fetches from ({})", host, all));
+        }
+    }
     return std::nullopt;
 }
 

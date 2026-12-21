@@ -925,6 +925,283 @@ TEST_CASE("reference.fetch_file: every role may call it, it is a network tool, a
     CHECK(server.requests().empty());
 }
 
+// ---- reference.fetch_texture_set -----------------------------------------------------------------------------------------
+
+namespace {
+
+// The policy the texture tests use: the local server only, under the name "localhost" (127.0.0.1 is another host).
+assets::WebFetchPolicy texturePolicy(const Server& server) {
+    assets::WebFetchPolicy p = server.policy();
+    p.allowedHosts = {"localhost"};
+    return p;
+}
+
+json textureArgs(const std::vector<std::string>& urls, const std::string& name = {}) {
+    json a{{"urls", urls},
+           {"licence", "CC0"},
+           {"pageUrl", "https://ambientcg.com/view?id=Moss001"},
+           {"purpose", "forest floor under the oak"}};
+    if (!name.empty()) a["name"] = name;
+    return a;
+}
+
+void servePolyHavenSet(Server& server) {
+    const std::string png(server.png.begin(), server.png.end());
+    for (const char* f : {"rock_diff_1k.png", "rock_nor_gl_1k.png", "rock_nor_dx_1k.png", "rock_arm_1k.png", "rock_disp_1k.png"}) {
+        spit(server.files / f, png);
+    }
+    spit(server.files / "rock_bad_1k.png", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
+}
+
+} // namespace
+
+TEST_CASE("texture map names: the usual suffixes of ambientCG and Poly Haven are recognised, and a normal map says its "
+          "convention",
+          "[reference][fetch][texture]") {
+    struct Row {
+        const char* file;
+        const char* role;
+        const char* convention;
+    };
+    for (const Row& r : std::vector<Row>{
+             {"Moss001_2K-PNG_Color.png", "baseColor", ""},
+             {"Moss001_2K-PNG_NormalGL.png", "normal", "opengl"},
+             {"Moss001_2K-PNG_NormalDX.png", "normal", "directx"},
+             {"Moss001_2K-PNG_Roughness.jpg", "roughness", ""},
+             {"Moss001_2K-PNG_AmbientOcclusion.png", "ao", ""},
+             {"Moss001_2K-PNG_Displacement.png", "height", ""},
+             {"Moss001_2K-PNG_Metalness.png", "metalness", ""},
+             {"Moss001_2K-PNG_Opacity.png", "opacity", ""},
+             {"rock_boulder_diff_8k.png", "baseColor", ""},
+             {"rock_boulder_nor_gl_4k.exr", "normal", "opengl"},
+             {"rock_boulder_nor_dx_4k.png", "normal", "directx"},
+             {"rock_boulder_rough_2k.jpg", "roughness", ""},
+             {"rock_boulder_ao_1k.png", "ao", ""},
+             {"rock_boulder_disp_1k.png", "height", ""},
+             {"rock_boulder_arm_1k.png", "orm", ""},
+             {"rock_boulder_metal_1k.png", "metalness", ""},
+             {"Bark_albedo.png", "baseColor", ""},
+             {"Bark_normal.png", "normal", "unknown"},
+             {"Bark_height.png", "height", ""},
+             {"Bark_BaseColor.png", "baseColor", ""},
+             {"Bark_emission.png", "emissive", ""},
+             {"preview.png", "other", ""},
+             {"Moss001.png", "other", ""}}) {
+        INFO(r.file);
+        const api::TextureMapKind k = api::classifyTextureMap(r.file);
+        CHECK(k.role == r.role);
+        CHECK(k.convention == r.convention);
+    }
+}
+
+TEST_CASE("reference.fetch_texture_set: a zip's images land in references/textures/<name>/, everything else is dropped and "
+          "listed, the source note says where it came from, and the maps are mapped to AV Gen's slots",
+          "[reference][fetch][texture]") {
+    Server server("tex-zip");
+    Rig rig("tex-zip", texturePolicy(server));
+    const fs::path project = rig.create("Tex");
+    const json r = rig.fetch(textureArgs({server.url("/zip/tex")}, "moss floor"), "reference.fetch_texture_set");
+    INFO(r.dump(2));
+    REQUIRE(r.at("code") == "none");
+    const fs::path set = project / "references" / "textures" / "moss floor";
+    CHECK(r.at("result").at("relativePath") == "references/textures/moss floor");
+    for (const char* f : {"Color", "NormalGL", "NormalDX", "Roughness", "AmbientOcclusion", "Displacement", "Metalness"}) {
+        CHECK(fs::is_regular_file(set / (std::string("Moss001_2K-PNG_") + f + ".png")));
+    }
+    CHECK(fs::is_regular_file(set / "Moss001_2K-PNG_Extra.exr"));
+    // Dropped: anything that is not a PNG, JPEG or EXR by name and by its bytes, each with a reason.
+    std::set<std::string> dropped;
+    for (const json& d : r.at("result").at("dropped")) {
+        dropped.insert(d.at("name").get<std::string>());
+        CHECK_FALSE(d.at("why").get<std::string>().empty());
+    }
+    CHECK(dropped == std::set<std::string>{"Moss001_2K-PNG.usdc", "Moss001_2K-PNG.mtlx", "Moss001.png", "preview.mp4",
+                                           "license.txt", "run.sh"});
+    for (const std::string& d : dropped) CHECK_FALSE(fs::exists(set / d));
+    // The mapping: OpenGL normal over DirectX when both are there, height from the displacement, an occlusion/roughness/
+    // metalness trio still to be packed.
+    const json& maps = r.at("result").at("maps");
+    CHECK(maps.at("baseColor") == "references/textures/moss floor/Moss001_2K-PNG_Color.png");
+    CHECK(maps.at("normal") == "references/textures/moss floor/Moss001_2K-PNG_NormalGL.png");
+    CHECK(maps.at("height") == "references/textures/moss floor/Moss001_2K-PNG_Displacement.png");
+    CHECK(maps.at("orm").is_null());
+    CHECK(r.at("result").at("ormFrom").at("ao") == "references/textures/moss floor/Moss001_2K-PNG_AmbientOcclusion.png");
+    CHECK(r.at("result").at("ormFrom").at("roughness") == "references/textures/moss floor/Moss001_2K-PNG_Roughness.png");
+    CHECK(r.at("result").at("ormFrom").at("metalness") == "references/textures/moss floor/Moss001_2K-PNG_Metalness.png");
+    CHECK(r.at("result").at("normal").at("convention") == "opengl");
+    CHECK(r.at("result").at("normal").at("flipGreen") == false);
+    // The source note: URL, licence as stated, date, what was kept and dropped.
+    const json note = json::parse(slurp(project / "references" / "textures" / "moss floor.source.json"));
+    CHECK(note.at("textureSet") == true);
+    CHECK(note.at("urls") == json::array({server.url("/zip/tex")}));
+    CHECK(note.at("licence") == "CC0");
+    CHECK(note.at("pageUrl") == "https://ambientcg.com/view?id=Moss001");
+    CHECK(note.at("fetchedAt").get<std::string>().size() == 20); // 2026-12-21T15:00:00Z
+    CHECK(note.at("cardImage") == "references/textures/moss floor/Moss001_2K-PNG_Color.png");
+    CHECK(note.at("dropped").size() == 6);
+    CHECK(note.at("maps").at("normal") == maps.at("normal"));
+    // A name already taken gets -2: nothing is overwritten.
+    const json again = rig.fetch(textureArgs({server.url("/zip/tex")}, "moss floor"), "reference.fetch_texture_set");
+    REQUIRE(again.at("code") == "none");
+    CHECK(again.at("result").at("relativePath") == "references/textures/moss floor-2");
+}
+
+TEST_CASE("reference.fetch_texture_set: a DirectX normal map is flagged, with how to turn it to OpenGL; Poly Haven's separate "
+          "files and its packed ARM map are mapped too",
+          "[reference][fetch][texture]") {
+    Server server("tex-dx");
+    servePolyHavenSet(server);
+    Rig rig("tex-dx", texturePolicy(server));
+    rig.create("Dx");
+    const json dx = rig.fetch(textureArgs({server.url("/zip/texdx")}, "brick"), "reference.fetch_texture_set");
+    INFO(dx.dump(2));
+    REQUIRE(dx.at("code") == "none");
+    CHECK(dx.at("result").at("normal").at("convention") == "directx");
+    CHECK(dx.at("result").at("normal").at("flipGreen") == true);
+    const std::string how = dx.at("result").at("normal").at("how");
+    CHECK(how.find("green") != std::string::npos);
+    CHECK(how.find("OpenGL") != std::string::npos);
+    CHECK(dx.at("result").at("maps").at("normal") == "references/textures/brick/Brick_NormalDX.png");
+    bool warned = false;
+    for (const json& w : dx.at("result").at("warnings")) warned = warned || w.get<std::string>().find("DirectX") != std::string::npos;
+    CHECK(warned);
+
+    const json ph = rig.fetch(textureArgs({server.url("/rock_diff_1k.png"), server.url("/rock_nor_gl_1k.png"),
+                                           server.url("/rock_nor_dx_1k.png"), server.url("/rock_arm_1k.png"),
+                                           server.url("/rock_disp_1k.png"), server.url("/rock_bad_1k.png")},
+                                          "boulder"),
+                              "reference.fetch_texture_set");
+    INFO(ph.dump(2));
+    REQUIRE(ph.at("code") == "none");
+    const json& maps = ph.at("result").at("maps");
+    CHECK(maps.at("baseColor") == "references/textures/boulder/rock_diff_1k.png");
+    CHECK(maps.at("normal") == "references/textures/boulder/rock_nor_gl_1k.png");
+    CHECK(maps.at("orm") == "references/textures/boulder/rock_arm_1k.png"); // ARM is AO, roughness, metalness: AV Gen's orm
+    CHECK(maps.at("height") == "references/textures/boulder/rock_disp_1k.png");
+    CHECK(ph.at("result").at("dropped").size() == 1); // the one that is an SVG, not a picture
+    CHECK(ph.at("result").at("dropped")[0].at("name") == "rock_bad_1k.png");
+    CHECK_FALSE(fs::exists(rig.root / "work" / "Dx" / "references" / "textures" / "boulder" / "rock_bad_1k.png"));
+}
+
+TEST_CASE("reference.fetch_texture_set: only the allowed sites, on every hop; any other host and any redirect off the list is "
+          "refused with nothing saved",
+          "[reference][fetch][texture][security]") {
+    Server server("tex-hosts");
+    Rig rig("tex-hosts", texturePolicy(server));
+    const fs::path project = rig.create("Hosts");
+    const fs::path textures = project / "references" / "textures";
+    // The release list is the three sites, exactly.
+    CHECK(api::kTextureSetHosts == std::vector<std::string>{"polyhaven.com", "dl.polyhaven.org", "ambientcg.com"});
+    // The server's other name (127.0.0.1) is not on this test's list: refused before any connection.
+    const json other = rig.fetch(textureArgs({server.url("/zip/tex", "127.0.0.1")}), "reference.fetch_texture_set");
+    CHECK(other.at("code") == "PERMISSION_DENIED");
+    CHECK(server.requests().empty());
+    // A redirect from a listed host to an unlisted one is refused hop by hop; the first request was made, the second never.
+    const json hop = rig.fetch(
+        textureArgs({server.url("/redirect?to=" + server.url("/zip/tex", "127.0.0.1"))}), "reference.fetch_texture_set");
+    INFO(hop.dump(2));
+    CHECK(hop.at("code") == "PERMISSION_DENIED");
+    CHECK(hop.at("message").get<std::string>().find("redirect") != std::string::npos);
+    CHECK(server.requests().size() == 1);
+    CHECK_FALSE(fs::exists(textures));
+    // Under the release policy nothing but the three sites is reached: no connection to anything else, a look-alike
+    // included.
+    Rig release("tex-release", std::nullopt);
+    const fs::path rp = release.create("Release");
+    for (const char* url : {"https://example.com/Moss.zip", "https://polyhaven.com.evil.example/a.png",
+                            "https://evilpolyhaven.com/a.png", "https://www.polyhaven.com/a.png"}) {
+        INFO(url);
+        const json r = release.fetch(textureArgs({url}), "reference.fetch_texture_set");
+        CHECK(r.at("code") == "PERMISSION_DENIED");
+        CHECK(r.at("message").get<std::string>().find("polyhaven.com") != std::string::npos);
+    }
+    // The three sites pass the first check (and plain http or an address does not).
+    for (const char* url : {"http://ambientcg.com/get?file=a.zip", "https://127.0.0.1/a.zip", "https://user:pw@polyhaven.com/a.png"}) {
+        INFO(url);
+        CHECK(release.fetch(textureArgs({url}), "reference.fetch_texture_set").at("code") == "PERMISSION_DENIED");
+    }
+    CHECK_FALSE(fs::exists(rp / "references" / "textures"));
+}
+
+TEST_CASE("reference.fetch_texture_set: a set past the size cap is stopped and nothing is saved; the release cap is 200 MB",
+          "[reference][fetch][texture][security]") {
+    CHECK(assets::WebFetchPolicy{}.maxTextureSetBytes == 200u * 1024u * 1024u);
+    Server server("tex-big");
+    assets::WebFetchPolicy policy = texturePolicy(server);
+    policy.maxTextureSetBytes = 1u * 1024u * 1024u;
+    Rig rig("tex-big", policy);
+    const fs::path project = rig.create("Big");
+    for (const char* path : {"/big", "/big-declared"}) {
+        INFO(path);
+        const json r = rig.fetch(textureArgs({server.url(path)}), "reference.fetch_texture_set");
+        CHECK(r.at("code") == "INVALID_ARGUMENTS");
+        CHECK(r.at("message").get<std::string>().find("MB") != std::string::npos);
+    }
+    CHECK_FALSE(fs::exists(project / "references" / "textures"));
+}
+
+TEST_CASE("reference.fetch_texture_set: a zip with no image, a zip that escapes its folder and a page are refused, saving "
+          "nothing; the name, the licence and the permission are checked first",
+          "[reference][fetch][texture][security]") {
+    Server server("tex-bad");
+    spit(server.files / "pic.html", "<!doctype html><html><body>hi</body></html>");
+    Rig rig("tex-bad", texturePolicy(server));
+    const fs::path project = rig.create("Bad");
+    const fs::path textures = project / "references" / "textures";
+    for (const char* kind : {"texnone", "texslip"}) {
+        INFO(kind);
+        const json r = rig.fetch(textureArgs({server.url(std::string("/zip/") + kind)}, kind), "reference.fetch_texture_set");
+        CHECK(r.at("code") == "UNSUPPORTED");
+        CHECK_FALSE(fs::exists(textures / kind));
+        CHECK_FALSE(fs::exists(textures / (std::string(kind) + ".source.json")));
+    }
+    CHECK_FALSE(fs::exists(project / "references" / "evil.png"));
+    CHECK_FALSE(fs::exists(textures.parent_path() / "evil.png"));
+    CHECK(rig.fetch(textureArgs({server.url("/pic.html")}), "reference.fetch_texture_set").at("code") == "UNSUPPORTED");
+    // Before anything is fetched: no urls, too many, a zip mixed with images, a path for a name, no licence.
+    const size_t before = server.requests().size();
+    CHECK(rig.fetch(textureArgs({}), "reference.fetch_texture_set").at("code") == "INVALID_ARGUMENTS");
+    CHECK(rig.fetch(textureArgs(std::vector<std::string>(13, server.url("/ok.png"))), "reference.fetch_texture_set").at("code") ==
+          "INVALID_ARGUMENTS");
+    CHECK(rig.fetch(textureArgs({server.url("/ok.png")}, "../x"), "reference.fetch_texture_set").at("code") == "INVALID_ARGUMENTS");
+    json noLicence = textureArgs({server.url("/ok.png")});
+    noLicence.erase("licence");
+    CHECK(rig.fetch(noLicence, "reference.fetch_texture_set").at("code") == "INVALID_ARGUMENTS");
+    CHECK(server.requests().size() == before); // none of those reached the server
+    // A .zip is fetched alone: with other files beside it, nothing is kept.
+    const json mixed = rig.fetch(textureArgs({server.url("/zip/tex"), server.url("/ok.png")}, "mixed"), "reference.fetch_texture_set");
+    CHECK(mixed.at("code") == "INVALID_ARGUMENTS");
+    CHECK_FALSE(fs::exists(textures / "mixed"));
+    // A session without the network permission is refused before anything happens.
+    Rig nonet("tex-nonet", texturePolicy(server), false);
+    nonet.create("NoNet");
+    CHECK(nonet.fetch(textureArgs({server.url("/ok.png")}), "reference.fetch_texture_set").at("code") == "PERMISSION_DENIED");
+}
+
+TEST_CASE("reference.fetch_texture_set is a network tool for every role, and the art agent is told to use it only after the "
+          "library and a graph",
+          "[reference][fetch][texture][ai]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    api::SessionOptions o = ai::studioSessionOptions();
+    o.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", "1"};
+    auto s = api::Session::create(std::move(o), host);
+    REQUIRE(s.has_value());
+    const ai::ToolRegistry& tools = (*s)->tools();
+    const ai::Tool* tool = tools.find("reference.fetch_texture_set");
+    REQUIRE(tool != nullptr);
+    CHECK(tool->definition.annotations.permissions == std::vector<std::string>{"write", "network"});
+    for (const char* role : {"avgen", "engine", "art"}) {
+        INFO(role);
+        CHECK(ai::roleMayCall(role, "reference.fetch_texture_set", tools));
+    }
+    for (const ai::AgentRole& role : ai::defaultAgentRoles()) {
+        INFO(role.name);
+        CHECK(role.prompt.find("reference.fetch_texture_set") != std::string::npos);
+        CHECK(role.prompt.find("Poly Haven") != std::string::npos);
+    }
+}
+
 TEST_CASE("reference.board puts saved reference images on one picture in references/boards/, with a note naming each source",
           "[reference][board]") {
     Server server("board");

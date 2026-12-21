@@ -32,7 +32,19 @@ Where a surface comes from, in this order, stopping at the first that fits:
    "library"`): materials they downloaded from Substance 3D Assets into their own folder. Render it as it is.
 2. **A procedural Designer graph** you write and `designer.cook` (designer-authoring: it has moss and forest-floor
    guidance).
-3. **Stitching the surface together in Blender**, as the last resort.
+3. **A CC0 texture set** from Poly Haven or ambientCG (`reference.fetch_texture_set`), only when 1 and 2 do not fit (below).
+4. **Stitching the surface together in Blender**, as the last resort.
+
+**Fetching a CC0 texture set.** `reference.fetch_texture_set` takes one `.zip` (ambientCG's
+`https://ambientcg.com/get?file=<Name>_2K-PNG.zip`) or a Poly Haven set's image files one by one (from `dl.polyhaven.org`:
+the `diff`, `nor_gl`, `arm` (or `rough`, `ao`, `metal`) and `disp` files). Only those sites are reachable, a set is at most
+200 MB, and you state the licence the site gives (`"CC0"`). Ask for 2K, PNG and the OpenGL normal map. It saves the
+images to `references/textures/<name>/` with a note of where they came from, shows the person a card, and answers with
+`maps` (`baseColor`, `normal`, `orm`, `height`), `ormFrom` when occlusion, roughness and metalness are still separate files,
+and `normal`: AV Gen reads OpenGL normals, so a DirectX one (`NormalDX`, `nor_dx`) comes flagged with `flipGreen`; flip its
+green channel in Blender before use. The engine agent puts the maps on with `material.set_textures`; hand it the `height`
+map with a `heightDepth` too (a moss or forest floor reads with depth up close, on a model's material and on terrain).
+Say in your report which site and which set, and keep the licence in what you write.
 
 Tie-breakers:
 

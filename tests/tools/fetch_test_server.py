@@ -19,11 +19,28 @@ import io
 import json
 import ssl
 import sys
+import struct
 import urllib.parse
 import zipfile
+import zlib
 
 BVH = (b"HIERARCHY\nROOT hip\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n"
        b"End Site\n{\nOFFSET 0 10 0\n}\n}\nMOTION\nFrames: 2\nFrame Time: 0.0333333\n0 0 0 0 0 0\n0 0 1 0 0 0\n")
+
+
+def tiny_png(w=4, h=4, v=128):
+    """A valid small grey PNG."""
+    raw = b"".join(b"\x00" + bytes([v]) * (w * 3) for _ in range(h))
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+EXR = b"\x76\x2f\x31\x01" + b"\x02\x00\x00\x00" + b"\0" * 24
 
 
 def make_zip(kind):
@@ -44,6 +61,26 @@ def make_zip(kind):
             z.writestr("/tmp/evil.bvh", BVH)
         elif kind == "nomodel":
             z.writestr("readme.txt", b"nothing here\n")
+        elif kind == "tex":
+            # ambientCG's layout: one flat set, both normal conventions, and the extras its zips carry.
+            for suffix in ("Color", "NormalGL", "NormalDX", "Roughness", "AmbientOcclusion", "Displacement", "Metalness"):
+                z.writestr("Moss001_2K-PNG_%s.png" % suffix, tiny_png())
+            z.writestr("Moss001_2K-PNG_Extra.exr", EXR)
+            z.writestr("Moss001_2K-PNG.usdc", b"PXR-USDC")
+            z.writestr("Moss001_2K-PNG.mtlx", b"<materialx/>")
+            z.writestr("Moss001.png", b"#!/bin/sh\necho not a picture\n")
+            z.writestr("preview.mp4", b"\0\0\0\x18ftypmp42")
+            z.writestr("license.txt", b"CC0\n")
+            z.writestr("run.sh", b"#!/bin/sh\ntrue\n")
+        elif kind == "texdx":
+            for suffix in ("Color", "NormalDX", "Roughness"):
+                z.writestr("Brick_%s.png" % suffix, tiny_png())
+        elif kind == "texslip":
+            z.writestr("Moss_Color.png", tiny_png())
+            z.writestr("../evil.png", tiny_png())
+        elif kind == "texnone":
+            z.writestr("license.txt", b"CC0\n")
+            z.writestr("preview.mp4", b"\0\0\0\x18ftypmp42")
     return out.getvalue()
 
 

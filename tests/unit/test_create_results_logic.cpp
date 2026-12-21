@@ -12,6 +12,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+
 using namespace avgen;
 using namespace avgen::ui::workspace;
 using nlohmann::json;
@@ -164,4 +169,40 @@ TEST_CASE("Results are grouped by the iteration that made them, newest first, th
     CHECK(filterFromName("iteration") == ResultFilter::ThisIteration);
     CHECK_FALSE(filterFromName("comparisons").has_value());
     CHECK(std::string(filterLabel(ResultFilter::ThisIteration)) == "This iteration");
+}
+
+TEST_CASE("A fetched texture set is a result card: its colour map, the site it came from, its set's name",
+          "[ui][create][results][reference]") {
+    namespace fs = std::filesystem;
+    const fs::path project = fs::temp_directory_path() / ("avgen_texture_cards_" + std::to_string(::getpid()));
+    fs::remove_all(project);
+    const fs::path set = project / "references" / "textures" / "moss 2k";
+    fs::create_directories(set);
+    std::ofstream(set / "Moss_Color.png") << "png";
+    std::ofstream(set / "Moss_Roughness.png") << "png";
+    std::ofstream(project / "references" / "textures" / "moss 2k.source.json")
+        << json{{"textureSet", true},
+                {"urls", json::array({"https://ambientcg.com/get?file=Moss001_2K-PNG.zip"})},
+                {"finalUrls", json::array({"https://ambientcg.com/get?file=Moss001_2K-PNG.zip"})},
+                {"site", "ambientCG"},
+                {"licence", "CC0"},
+                {"fetchedAt", "2026-12-21T15:00:00Z"},
+                {"cardImage", "references/textures/moss 2k/Moss_Color.png"}}
+               .dump();
+    // A set with no readable note, and a folder with no picture to show, are not cards.
+    fs::create_directories(project / "references" / "textures" / "stray");
+    fs::create_directories(project / "references" / "textures" / "exr only");
+    std::ofstream(project / "references" / "textures" / "exr only.source.json")
+        << json{{"textureSet", true}, {"fetchedAt", "2026-12-21T15:00:00Z"}}.dump();
+
+    const std::vector<ResultCard> cards = referenceCards(project, {});
+    REQUIRE(cards.size() == 1);
+    CHECK(cards[0].reference);
+    CHECK(cards[0].title == "moss 2k");
+    CHECK(cards[0].image == (set / "Moss_Color.png").string());
+    CHECK(cards[0].source == "ambientcg.com");
+    CHECK(cards[0].sourceUrl == "https://ambientcg.com/get?file=Moss001_2K-PNG.zip");
+    CHECK(cards[0].at == "2026-12-21T15:00:00Z");
+    CHECK(cards[0].job == "ref:references/textures/moss 2k/Moss_Color.png");
+    fs::remove_all(project);
 }

@@ -30,7 +30,11 @@ namespace {
     "animation file to adapt "   \
     "(a motion-capture .bvh, a .glb, a binary .fbx, or a .zip of them), use reference.fetch_file with the file's "    \
     "own https URL, the page it was on and the licence the page gives it: prefer CC0 or public-domain sources, "     \
-    "never a site that needs a sign-in, never a paid store. Say the source when you use it, and fetch only what "     \
+    "never a site that needs a sign-in, never a paid store. A surface texture comes from the person's material "      \
+    "library first and a Designer graph second; only when neither fits, bring in a CC0 texture set with "             \
+    "reference.fetch_texture_set and its download link from Poly Haven or ambientCG (no other site), naming the "     \
+    "licence the site states: it keeps the images in references/textures/ with their source, and says which file "    \
+    "is the colour, normal, orm and height map. Say the source when you use it, and fetch only what "                 \
     "the request needs."
 
 // ADR-3086: what each agent may read. The person's attachments are in references/ (an attached archive is unpacked into
@@ -250,7 +254,7 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     }
     if (role == "art") {
         if (tool == "asset.import" || tool == "asset.get" || tool == "render.capture" || tool == "reference.fetch_image" ||
-            tool == "reference.fetch_file" ||
+            tool == "reference.fetch_file" || tool == "reference.fetch_texture_set" ||
             tool == "reference.board") {
             return true;
         }

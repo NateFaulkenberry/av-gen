@@ -37,6 +37,7 @@
 #include <cmath>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <tuple>
 
@@ -125,7 +126,7 @@ ai::ToolError fetchError(const assets::WebFetchError& e) {
     if (e.kind == "cancelled") {
         return jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_image again");
     }
-    if (e.kind == "address" || e.kind == "scheme" || e.kind == "credentials" || e.kind == "redirect") {
+    if (e.kind == "address" || e.kind == "host" || e.kind == "scheme" || e.kind == "credentials" || e.kind == "redirect") {
         return jobError(ToolErrorCode::PermissionDenied, e.message,
                         "fetch the image from its public https address (the page's own image link)");
     }
@@ -1007,6 +1008,465 @@ ToolResult startFileFetch(const json& args, ai::ToolContext& ctx) {
 
 } // namespace
 
+// ---- reference.fetch_texture_set --------------------------------------------------------------------------------------
+
+namespace {
+
+std::string lowered(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+std::vector<std::string> nameTokens(std::string_view fileName) {
+    std::string stem(fileName);
+    if (const std::size_t dot = stem.rfind('.'); dot != std::string::npos && dot > 0) {
+        stem = stem.substr(0, dot);
+    }
+    std::vector<std::string> tokens;
+    std::string cur;
+    for (const char ch : stem) {
+        if (std::isalnum(static_cast<unsigned char>(ch)) != 0) {
+            cur += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        } else if (!cur.empty()) {
+            tokens.push_back(std::move(cur));
+            cur.clear();
+        }
+    }
+    if (!cur.empty()) {
+        tokens.push_back(std::move(cur));
+    }
+    return tokens;
+}
+
+bool oneOf(const std::string& t, std::initializer_list<const char*> names) {
+    return std::any_of(names.begin(), names.end(), [&](const char* n) { return t == n; });
+}
+
+constexpr std::initializer_list<const char*> kNormalWords{"nor", "normal", "nrm", "normalmap"};
+
+} // namespace
+
+TextureMapKind classifyTextureMap(std::string_view fileName) {
+    const std::vector<std::string> tokens = nameTokens(fileName);
+    // The suffix decides (the asset's own name may say "metal"): the last token that names a map wins.
+    for (std::size_t i = tokens.size(); i-- > 0;) {
+        const std::string& t = tokens[i];
+        if (oneOf(t, {"gl", "opengl"}) && i > 0 && oneOf(tokens[i - 1], kNormalWords)) return {"normal", "opengl"};
+        if (oneOf(t, {"dx", "directx"}) && i > 0 && oneOf(tokens[i - 1], kNormalWords)) return {"normal", "directx"};
+        if (oneOf(t, {"normalgl", "normalopengl", "norgl"})) return {"normal", "opengl"};
+        if (oneOf(t, {"normaldx", "normaldirectx", "nordx"})) return {"normal", "directx"};
+        if (oneOf(t, kNormalWords)) return {"normal", "unknown"};
+        if (i > 0 && t == "color" && oneOf(tokens[i - 1], {"base"})) return {"baseColor", ""};
+        if (i > 0 && t == "occlusion" && tokens[i - 1] == "ambient") return {"ao", ""};
+        if (oneOf(t, {"color", "colour", "albedo", "diffuse", "diff", "basecolor", "col"})) return {"baseColor", ""};
+        if (oneOf(t, {"roughness", "rough", "rgh"})) return {"roughness", ""};
+        if (oneOf(t, {"ao", "ambientocclusion", "occlusion", "occ"})) return {"ao", ""};
+        if (oneOf(t, {"metalness", "metallic", "metal", "mtl"})) return {"metalness", ""};
+        if (oneOf(t, {"displacement", "disp", "height", "heightmap"})) return {"height", ""};
+        if (oneOf(t, {"arm", "orm"})) return {"orm", ""};
+        if (oneOf(t, {"opacity", "alpha"})) return {"opacity", ""};
+        if (oneOf(t, {"emission", "emissive", "emit"})) return {"emissive", ""};
+    }
+    return {"other", ""};
+}
+
+namespace {
+
+struct TextureSetRequest {
+    std::vector<std::string> urls;
+    std::string base;
+    std::string purpose;
+    std::string pageUrl;
+    std::string licence;
+    fs::path folder;  // <project>/references/textures
+    fs::path project;
+    assets::WebFetchPolicy policy;
+};
+
+std::string siteOf(const std::string& url) {
+    const std::string host = lowered(hostOfUrl(url));
+    if (host == "polyhaven.com" || host == "dl.polyhaven.org") return "Poly Haven";
+    if (host == "ambientcg.com") return "ambientCG";
+    return host;
+}
+
+// A file of a texture set is kept only when its name and its bytes both say PNG, JPEG or EXR (and a PNG or JPEG's header
+// is a size the engine decodes).
+std::string imageKeepProblem(const fs::path& file, std::string& kindOut) {
+    const std::string ext = lowered(file.extension().string());
+    if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".exr") {
+        return "not a PNG, JPEG or EXR image";
+    }
+    std::ifstream in(file, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string bytes = ss.str();
+    const std::span<const std::uint8_t> view(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    const std::string kind = assets::sniffImageContainer(view);
+    const std::string want = ext == ".png" ? "png" : ext == ".exr" ? "exr" : "jpeg";
+    if (kind != want) {
+        return fmt::format("its bytes are {}, not {}", kind.empty() ? std::string("not an image") : kind, want);
+    }
+    if (kind != "exr") {
+        const auto header = assets::imageSizeFromMemory(view);
+        if (!header) {
+            return "the image header does not read: " + header.error().message;
+        }
+        if (header->width > kReferenceMaxSide || header->height > kReferenceMaxSide ||
+            std::uint64_t(header->width) * header->height > kReferenceMaxPixels) {
+            return fmt::format("{} x {} pixels is more than AV Gen decodes", header->width, header->height);
+        }
+    }
+    kindOut = kind;
+    return {};
+}
+
+int extensionRank(const std::string& rel) {
+    const std::string ext = lowered(fs::path(rel).extension().string());
+    return ext == ".png" ? 0 : (ext == ".jpg" || ext == ".jpeg") ? 1 : 2;
+}
+
+json mapTextureSet(const std::string& setRel, const std::vector<std::string>& files) {
+    struct Pick {
+        std::string file;
+        std::string convention;
+        int rank = 99;
+    };
+    std::map<std::string, Pick> best;
+    const auto conventionRank = [](const std::string& c) { return c == "opengl" ? 0 : c == "unknown" ? 1 : c == "directx" ? 2 : 0; };
+    for (const std::string& rel : files) {
+        const TextureMapKind k = classifyTextureMap(fs::path(rel).filename().string());
+        if (k.role == "other") continue;
+        const int rank = conventionRank(k.convention) * 10 + extensionRank(rel);
+        Pick& p = best[k.role];
+        if (p.file.empty() || rank < p.rank) p = Pick{rel, k.convention, rank};
+    }
+    const auto at = [&](const std::string& rel) { return setRel + "/" + rel; };
+    json result;
+    json maps = json::object();
+    json warnings = json::array();
+    for (const char* slot : {"baseColor", "normal", "height"}) {
+        const auto it = best.find(slot);
+        maps[slot] = it == best.end() ? json(nullptr) : json(at(it->second.file));
+    }
+    json ormFrom = json::object();
+    if (const auto it = best.find("orm"); it != best.end()) {
+        maps["orm"] = at(it->second.file);
+    } else {
+        maps["orm"] = nullptr;
+        for (const char* part : {"ao", "roughness", "metalness"}) {
+            if (const auto p = best.find(part); p != best.end()) ormFrom[part] = at(p->second.file);
+        }
+        if (!ormFrom.empty()) {
+            warnings.push_back("AV Gen's orm map packs occlusion (R), roughness (G) and metalness (B) in one image: pack "
+                               "these separate maps in Blender (Combine Color) or Designer before using them");
+        }
+    }
+    json normal = json{{"file", nullptr}, {"convention", "none"}, {"flipGreen", false}, {"how", ""}};
+    if (const auto it = best.find("normal"); it != best.end()) {
+        const std::string& c = it->second.convention;
+        normal["file"] = at(it->second.file);
+        normal["convention"] = c;
+        normal["flipGreen"] = c == "directx";
+        if (c == "directx") {
+            normal["how"] = "AV Gen reads OpenGL normals (green up); this one is DirectX (green down). Invert its green "
+                            "channel before use (in Blender: Separate Color, Invert the green value, Combine Color), or "
+                            "fetch the OpenGL file of the same set (NormalGL, nor_gl).";
+            warnings.push_back("the only normal map is DirectX: flip its green channel to OpenGL before it goes on a material");
+        } else if (c == "unknown") {
+            normal["how"] = "the file name does not say its convention; ambientCG and Poly Haven both publish an OpenGL "
+                            "(NormalGL, nor_gl) and a DirectX (NormalDX, nor_dx) file: use the OpenGL one, or look at the "
+                            "map lit from above.";
+            warnings.push_back("the normal map's convention is not named: check it is OpenGL (green up) before use");
+        } else {
+            normal["how"] = "OpenGL, as AV Gen reads it: no change.";
+        }
+    }
+    for (const char* slot : {"baseColor", "normal", "height"}) {
+        if (maps[slot].is_string() && lowered(fs::path(maps[slot].get<std::string>()).extension().string()) == ".exr") {
+            warnings.push_back(std::string("the ") + slot + " map is an EXR: AV Gen's material maps read PNG or JPEG, so "
+                               "convert it (Blender) before use");
+        }
+    }
+    json unmapped = json::array();
+    for (const std::string& rel : files) {
+        const TextureMapKind k = classifyTextureMap(fs::path(rel).filename().string());
+        const bool used = std::any_of(best.begin(), best.end(), [&](const auto& e) { return e.second.file == rel; });
+        if (!used) unmapped.push_back(json{{"file", at(rel)}, {"role", k.role}, {"convention", k.convention}});
+    }
+    result = json{{"maps", maps}, {"ormFrom", ormFrom}, {"normal", normal}, {"warnings", warnings}, {"unused", unmapped}};
+    return result;
+}
+
+CpuJobOutcome runTextureFetch(const TextureSetRequest& request, CpuJobContext& job) {
+    CpuJobOutcome out;
+    std::error_code ec;
+    fs::create_directories(request.folder, ec);
+    const auto names = reserveReferenceFolder(request.folder, request.base);
+    if (!names) {
+        out.error = jobError(ToolErrorCode::Unavailable, names.error());
+        return out;
+    }
+    const fs::path setDir = names->image;
+    const auto undo = [&] {
+        fs::remove_all(setDir, ec);
+        fs::remove(names->source, ec);
+        fs::remove(request.folder, ec); // only when nothing else is in it
+    };
+    const auto relative = [&](const fs::path& p) { return p.lexically_relative(request.project).generic_string(); };
+    std::size_t used = 0;
+    json finalUrls = json::array();
+    json shas = json::array();
+    json dropped = json::array();
+    std::vector<std::string> kept; // relative to the set folder
+    std::string contentType;
+    bool sawZip = false;
+    for (std::size_t i = 0; i < request.urls.size(); ++i) {
+        if (job.cancelled()) {
+            undo();
+            out.error = jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_texture_set again");
+            return out;
+        }
+        job.progress(0.05 + 0.6 * static_cast<double>(i) / static_cast<double>(request.urls.size()), "fetching");
+        assets::WebFetchPolicy policy = request.policy;
+        policy.maxBytes = policy.maxTextureSetBytes > used ? policy.maxTextureSetBytes - used : 0;
+        assets::WebFetchResult fetched;
+        if (auto e = assets::fetchWeb(request.urls[i], policy, [&job] { return job.cancelled(); }, fetched)) {
+            undo();
+            ai::ToolError err = fetchError(*e);
+            if (e->kind == "too-large") {
+                err.recovery = "ask for a smaller resolution (1K, 2K or 4K): the set is capped at 200 MB in all";
+            } else if (err.code == ToolErrorCode::PermissionDenied) {
+                err.recovery = "fetch only from polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https download links";
+            }
+            out.error = std::move(err);
+            return out;
+        }
+        used += fetched.body.size();
+        finalUrls.push_back(fetched.finalUrl);
+        contentType = fetched.contentType;
+        const std::span<const std::uint8_t> bytes(fetched.body);
+        const std::string sha = sha256Hex(bytes);
+        shas.push_back(sha);
+        const std::string container = assets::sniffImageContainer(bytes);
+        const std::string_view data(reinterpret_cast<const char*>(fetched.body.data()), fetched.body.size());
+        if (container == "zip") {
+            sawZip = true;
+            if (request.urls.size() > 1) {
+                undo();
+                out.error = jobError(ToolErrorCode::InvalidArguments,
+                                     "one of the files is a .zip: a .zip is fetched alone, not with other files",
+                                     "call again with just the .zip's URL, or with the set's image files");
+                return out;
+            }
+            job.progress(0.7, "unpacking");
+            const fs::path temp = request.folder / fmt::format(".fetch-{}-{}.zip", sha.substr(0, 16), ::getpid());
+            if (auto r = writeFileAtomic(temp, data); !r) {
+                undo();
+                out.error = jobError(ToolErrorCode::Unavailable, fmt::format("cannot write the archive: {}", r.error().message));
+                return out;
+            }
+            assets::ArchiveLimits limits;
+            limits.maxTotalBytes = kTextureZipMaxTotal;
+            limits.maxFileBytes = kTextureZipMaxFile;
+            limits.maxEntries = kTextureZipMaxEntries;
+            limits.maxDepth = 8;
+            auto unpacked = assets::unpackArchive(temp, setDir, limits);
+            fs::remove(temp, ec);
+            if (!unpacked) {
+                undo();
+                out.error = jobError(ToolErrorCode::Unsupported, fmt::format("{}; nothing was saved", unpacked.error().message),
+                                     "find another download of the set, or its image files one by one");
+                return out;
+            }
+            for (const assets::ArchiveSkip& sk : unpacked->skipped) {
+                dropped.push_back(json{{"name", sk.name}, {"why", sk.why}});
+            }
+            for (const fs::path& rel : unpacked->files) {
+                std::string kind;
+                if (const std::string why = imageKeepProblem(setDir / rel, kind); !why.empty()) {
+                    fs::remove(setDir / rel, ec);
+                    dropped.push_back(json{{"name", rel.generic_string()}, {"why", why}});
+                } else {
+                    kept.push_back(rel.generic_string());
+                }
+            }
+        } else {
+            // One image of the set (Poly Haven serves its maps one file each).
+            const auto base = referenceBaseName(std::nullopt, request.urls[i]);
+            std::string fileName = base ? *base : std::string("map");
+            std::string urlLeaf = request.urls[i].substr(0, request.urls[i].find_first_of("?#"));
+            urlLeaf = urlLeaf.substr(urlLeaf.rfind('/') + 1);
+            const std::string ext = container == "jpeg" ? "jpg" : container;
+            fs::create_directories(setDir, ec);
+            const std::string label = urlLeaf.empty() ? fileName : urlLeaf;
+            if (container != "png" && container != "jpeg" && container != "exr") {
+                dropped.push_back(json{{"name", label},
+                                       {"why", fmt::format("{}, not a PNG, JPEG or EXR image",
+                                                           container.empty() ? std::string("not an image") : "a " + container + " file")}});
+                continue;
+            }
+            std::string stem = fileName;
+            for (int n = 2; fs::exists(setDir / (stem + "." + ext), ec) && n < 100; ++n) {
+                stem = fmt::format("{}-{}", fileName, n);
+            }
+            const fs::path file = setDir / (stem + "." + ext);
+            if (auto r = writeFileAtomic(file, data); !r) {
+                undo();
+                out.error = jobError(ToolErrorCode::Unavailable, fmt::format("cannot write the image: {}", r.error().message));
+                return out;
+            }
+            std::string kind;
+            if (const std::string why = imageKeepProblem(file, kind); !why.empty()) {
+                fs::remove(file, ec);
+                dropped.push_back(json{{"name", label}, {"why", why}});
+            } else {
+                kept.push_back(file.filename().string());
+            }
+        }
+    }
+    if (kept.empty()) {
+        undo();
+        out.error = jobError(ToolErrorCode::Unsupported,
+                             "no PNG, JPEG or EXR image came back; nothing was saved",
+                             "use the set's own download link (ambientCG's get?file=...-PNG.zip, or Poly Haven's image files)");
+        return out;
+    }
+    job.progress(0.9, "saving");
+    std::sort(kept.begin(), kept.end());
+    const std::string setRel = relative(setDir);
+    json mapping = mapTextureSet(setRel, kept);
+    // The card shows the colour map when it is a PNG or JPEG.
+    std::string cardImage;
+    if (mapping["maps"]["baseColor"].is_string()) {
+        const std::string c = mapping["maps"]["baseColor"].get<std::string>();
+        if (extensionRank(c) < 2) cardImage = c;
+    }
+    json keptJson = json::array();
+    for (const std::string& k : kept) keptJson.push_back(setRel + "/" + k);
+    const json source{{"textureSet", true},
+                      {"urls", request.urls},
+                      {"finalUrls", finalUrls},
+                      {"site", siteOf(finalUrls[0].get<std::string>())},
+                      {"pageUrl", request.pageUrl},
+                      {"licence", request.licence},
+                      {"fetchedAt", isoNow()},
+                      {"contentType", contentType},
+                      {"bytes", used},
+                      {"sha256", shas},
+                      {"files", keptJson},
+                      {"dropped", dropped},
+                      {"maps", mapping["maps"]},
+                      {"normalConvention", mapping["normal"]["convention"]},
+                      {"cardImage", cardImage.empty() ? json(nullptr) : json(cardImage)},
+                      {"purpose", request.purpose}};
+    const std::string sourceText = source.dump(2) + "\n";
+    if (auto r = writeFileAtomic(names->source, sourceText); !r) {
+        undo();
+        out.error = jobError(ToolErrorCode::Unavailable, fmt::format("cannot write the source note: {}", r.error().message));
+        return out;
+    }
+    out.result = json{{"path", setDir.string()},
+                      {"relativePath", setRel},
+                      {"source", names->source.string()},
+                      {"site", source.at("site")},
+                      {"licence", request.licence},
+                      {"files", keptJson},
+                      {"dropped", dropped},
+                      {"maps", mapping["maps"]},
+                      {"ormFrom", mapping["ormFrom"]},
+                      {"normal", mapping["normal"]},
+                      {"unused", mapping["unused"]},
+                      {"warnings", mapping["warnings"]},
+                      {"bytes", used},
+                      {"summary", fmt::format("saved {} image{} in {} ({} left out)", kept.size(), kept.size() == 1 ? "" : "s", setRel,
+                                              dropped.size())}};
+    out.outputs.push_back(json{{"path", setDir.string()}, {"bytes", used}});
+    out.outputs.push_back(json{{"path", names->source.string()}, {"bytes", sourceText.size()}, {"sha256", sha256Hex(sourceText)}});
+    (void)sawZip;
+    return out;
+}
+
+// The name a set is saved under when none is given: ambientCG's "file=Moss001_2K-PNG.zip", else the URL's last part.
+std::string textureNameSeed(const std::string& url) {
+    if (const std::size_t q = url.find("file="); q != std::string::npos) {
+        std::string v = url.substr(q + 5);
+        v = v.substr(0, v.find_first_of("&#"));
+        if (!v.empty()) return v;
+    }
+    return url;
+}
+
+ToolResult startTextureFetch(const json& args, ai::ToolContext& ctx) {
+    Session* session = ctx.session();
+    if (session == nullptr) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition, "'reference.fetch_texture_set' runs inside a session",
+                                   "call it through api::Session::call");
+    }
+    TextureSetRequest request;
+    request.policy = session->webFetchPolicy();
+    if (request.policy.allowedHosts.empty()) {
+        request.policy.allowedHosts = kTextureSetHosts;
+    }
+    const json& list = args.at("urls");
+    if (!list.is_array() || list.empty() || list.size() > kTextureSetMaxUrls) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                   fmt::format("urls holds 1 to {} https URLs: the set's .zip, or its image files", kTextureSetMaxUrls),
+                                   "pass ambientCG's .zip link, or Poly Haven's image links for the maps you want", json{{"field", "urls"}});
+    }
+    for (const json& u : list) {
+        if (!u.is_string()) {
+            return ToolResult::failure(ToolErrorCode::InvalidArguments, "urls holds text", "", json{{"field", "urls"}});
+        }
+        request.urls.push_back(u.get<std::string>());
+        if (const auto bad = assets::checkWebUrl(request.urls.back(), request.policy)) {
+            const ai::ToolError e = fetchError(*bad);
+            return ToolResult::failure(e.code, e.message,
+                                       e.code == ToolErrorCode::PermissionDenied
+                                           ? "fetch only from polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https download links"
+                                           : "pass the set's full https URLs",
+                                       json{{"field", "urls"}});
+        }
+    }
+    const std::string seed = list.size() == 1 ? textureNameSeed(request.urls[0]) : std::string("texture set");
+    const auto base = referenceFileBaseName(
+        args.contains("name") ? std::optional<std::string>(args.at("name").get<std::string>()) : std::nullopt, seed);
+    if (!base) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, base.error(),
+                                   "pass a plain name such as \"moss floor\", or leave name out", json{{"field", "name"}});
+    }
+    request.base = *base;
+    const auto licence = boundedText(args, "licence", 200, true);
+    if (!licence) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, licence.error(),
+                                   "say the licence the site gives the set (\"CC0\")", json{{"field", "licence"}});
+    }
+    request.licence = trim(*licence);
+    const auto pageUrl = boundedText(args, "pageUrl", 2000, false);
+    const auto purpose = boundedText(args, "purpose", 2000, false);
+    if (!pageUrl || !purpose) {
+        return ToolResult::failure(ToolErrorCode::InvalidArguments, !pageUrl ? pageUrl.error() : purpose.error());
+    }
+    request.pageUrl = *pageUrl;
+    request.purpose = *purpose;
+    request.project = ctx.paths().projectFolder();
+    if (request.project.empty()) {
+        return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                   "there is no project folder to save the textures in (the project has never been saved)",
+                                   "save the project first (project.save_as), then fetch the set");
+    }
+    const auto folder = ctx.paths().forWrite((request.project / "references" / "textures").string());
+    if (!folder) {
+        return ToolResult::failure(folder.error());
+    }
+    request.folder = *folder;
+    json jobRequest{{"urls", list}, {"name", request.base}};
+    return startCpuJob(*session, "reference.fetch_texture_set", "fetch", std::move(jobRequest),
+                       [request](CpuJobContext& job) { return runTextureFetch(request, job); });
+}
+
+} // namespace
+
 void registerReferenceTools(ai::ToolRegistry& registry) {
     ai::Tool tool;
     tool.definition.name = "reference.fetch_image";
@@ -1090,6 +1550,42 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
     file.definition.since = kApiLevel; // additive
     file.execute = startFileFetch;
     registry.add(std::move(file));
+    {
+        ai::Tool set;
+        set.definition.name = "reference.fetch_texture_set";
+        set.definition.title = "Fetch a CC0 texture set from Poly Haven or ambientCG";
+        set.definition.description =
+            "Download a CC0 PBR texture set (a moss, a forest floor, bark, rock) into the open project's "
+            "references/textures/<name>/ folder: the fallback for when the person's material library and a Designer graph "
+            "you could write do not fit. Only polyhaven.com, dl.polyhaven.org and ambientcg.com, from their own https "
+            "download links, with no redirect to any other host. Pass one .zip (ambientCG: "
+            "https://ambientcg.com/get?file=<Name>_2K-PNG.zip) or the set's image files one by one (Poly Haven, from its "
+            "files API on dl.polyhaven.org: diff, nor_gl, arm or rough/ao/metal, disp). Prefer 2K, PNG, and the OpenGL "
+            "normal map. Only PNG, JPEG and EXR images are kept (by their bytes); everything else in a zip is dropped and "
+            "listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the licence you "
+            "state, the date, what was kept and dropped) and shown to the person as a result card. The result maps the "
+            "files to AV Gen's slots: `maps` {baseColor, normal, orm, height} (orm is Poly Haven's ARM; separate AO, "
+            "roughness and metalness come as `ormFrom` to be packed), and `normal` says the convention: AV Gen reads "
+            "OpenGL, a DirectX map is flagged with `flipGreen` and how to convert it. Use the height map with "
+            "material.set_textures as `height` with a `heightDepth`. A CPU job: returns {job} at once; job.wait gives "
+            "{path, relativePath, source, site, files, dropped, maps, ormFrom, normal, warnings}. At most 200 MB in all; "
+            "https only, public addresses only, at most 5 redirects. A name already taken gets -2, -3. Needs a saved "
+            "project and the session's network permission.";
+        set.definition.inputSchema = schema::object(
+            {{"urls", schema::array(schema::string("An https download link on polyhaven.com, dl.polyhaven.org or ambientcg.com"),
+                                    "One .zip, or 1 to 12 image files of the set")},
+             {"licence", schema::string("The licence the site gives the set, as the page states it: \"CC0\"")},
+             {"pageUrl", schema::string("The set's page on the site")},
+             {"name", schema::string("The set's folder name (one plain name: letters, digits, spaces, - _ ( ) .); default: from "
+                                     "the URL")},
+             {"purpose", schema::string("What it is for, kept in the source note: \"forest floor under the oak\"")}},
+            {"urls", "licence"});
+        set.definition.outputSchema = jobOutput;
+        set.definition.annotations = fetchAnnotations;
+        set.definition.since = kApiLevel; // additive
+        set.execute = startTextureFetch;
+        registry.add(std::move(set));
+    }
     {
         ai::Tool board;
         board.definition.name = "reference.board";
