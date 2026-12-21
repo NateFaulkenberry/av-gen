@@ -16,9 +16,12 @@ worn paint", "dirty the barrel". For a tiling surface (a floor, a wall, ground) 
 
 1. `painter.list_materials` with words from the request (`"rust"`, `"worn paint"`, `"leather"`). Smart materials
    (the default kind) react to the model's shape: edges wear, cavities collect dirt. `kind: "material"` lists plain
-   materials, applied as one even fill.
+   materials, applied as one even fill. The person's own library (a folder they fill with Substance 3D Assets
+   downloads; Settings > Claude > Agents > Material library) is listed too, with `"source": "library"` and their folder
+   as `group`: `.sbsar` as plain materials, `.spsm` as smart materials. Look there first; a name in both is the
+   library's. Studio reads the file where it is and never copies it.
 2. `painter.texture` with `mesh` (the model inside the project: OBJ or FBX, or a GLB, which Studio converts with
-   Blender first), `asset` (its name), `smartMaterial` (a name from the list, exactly) and `size` (2048 by default; 1024
+   Blender first), `asset` (its name), `smartMaterial` or `material` (a name from the list, or `<group>/<name>`) and `size` (2048 by default; 1024
    for small props).
 3. Read the result: `maps` (the files by slot), `source` (the `.spp`), `timings`.
 

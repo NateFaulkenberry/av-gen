@@ -48,6 +48,29 @@ std::string savedDesignerPath() {
     return doc["claude"]["agents"].value("designer", std::string("<absent>"));
 }
 
+std::string savedMaterialLibrary() {
+    const json doc = savedSettings();
+    if (doc.is_discarded() || !doc.contains("claude") || !doc["claude"].contains("agents")) {
+        return "<absent>";
+    }
+    return doc["claude"]["agents"].value("materialLibrary", std::string("<absent>"));
+}
+
+fs::path libraryFolder() { return home() / "Substance Library"; }
+
+// The person's own library: files they downloaded, in folders. Dummy bytes: only the listing is under test.
+StepResult writeLibrary(Driver&) {
+    std::error_code ec;
+    fs::remove_all(libraryFolder(), ec);
+    for (const char* f : {"Forest/moss_dark.sbsar", "Forest/leaf_litter.sbsar", "Stone/mossy_rock.sbsar"}) {
+        fs::create_directories((libraryFolder() / f).parent_path(), ec);
+        std::ofstream(libraryFolder() / f) << "{}";
+    }
+    fs::create_directories(libraryFolder() / "Forest" / ".alg_meta", ec); // hidden: not counted
+    std::ofstream(libraryFolder() / "Forest" / ".alg_meta" / "moss_dark.sbsar") << "{}";
+    return StepResult::done();
+}
+
 fs::path materialsFolder(Driver& d) { return d.projectFile().parent_path() / "art" / "materials" / "wet_cobble"; }
 
 StepResult closeSettings(Driver& d) {
@@ -90,7 +113,10 @@ StepResult writeMaterial(Driver& d) {
 
 } // namespace
 
+void addDesignerLibraryTests(std::vector<TestDef>& out);
+
 void addDesignerTests(std::vector<TestDef>& out) {
+    addDesignerLibraryTests(out);
     out.push_back(
         T("regress.designer-floor-texture", "regress",
           "Set Substance 3D Designer in Settings, ask for a floor texture: the maps land in art/materials")
@@ -151,6 +177,60 @@ void addDesignerTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
+            .take());
+}
+
+void addDesignerLibraryTests(std::vector<TestDef>& out) {
+    out.push_back(
+        T("regress.settings-material-library", "regress",
+          "Settings > Claude > Agents > Material library: type a folder, choose one, see how many materials it holds")
+            .screen("Settings > Claude > Agents")
+            .component("the Material library field and its Choose... button")
+            .expect("typing a folder that is not there saves it and says Folder not found; Choose... with the library folder "
+                    "saves it and says 3 materials (hidden folders not counted); a path that is not a full path is refused "
+                    "and not saved; an empty field clears the setting")
+            .tag("regress")
+            .tag("real-input")
+            .tag("art")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("a library of materials", writeLibrary)
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Claude", exactly(kSettings, "Claude"))
+            .frames("the page", 6)
+            .step("scroll to the end", scrollSettingsToEnd, 15.0)
+            .frames("settled", 4)
+            .type("a folder that is not there", byId(kSettings, "##material-library"), (home() / "No Such Library").string())
+            .key("Enter", "Enter")
+            .waitFor("it is saved", [](Driver&) { return savedMaterialLibrary() == (home() / "No Such Library").string(); },
+                     "settings.json to name the folder", 10.0)
+            .waitFor("it says so", [](Driver& d) { return d.present(exactly(kSettings, "Folder not found")); },
+                     "Folder not found", 5.0)
+            .type("a relative path", byId(kSettings, "##material-library"), "Substance Library")
+            .key("Enter", "Enter")
+            .frames("refused", 6)
+            .check("the relative path was not saved",
+                   [](Driver&) -> std::optional<std::string> {
+                       return savedMaterialLibrary() == (home() / "No Such Library").string()
+                                  ? std::nullopt
+                                  : std::optional<std::string>("settings.json now says " + savedMaterialLibrary());
+                   })
+            .step("the picker's answer: the library",
+                  [](Driver& d) {
+                      d.answerNextDialog(libraryFolder().string());
+                      return StepResult::done();
+                  })
+            .click("Choose...", exactly(kSettings, "Choose..."))
+            .waitFor("the library is saved", [](Driver&) { return savedMaterialLibrary() == libraryFolder().string(); },
+                     "settings.json to name the library", 10.0)
+            .waitFor("it counts the materials", [](Driver& d) { return d.present(exactly(kSettings, "3 materials")); },
+                     "3 materials", 5.0)
+            .type("an empty field", byId(kSettings, "##material-library"), "")
+            .key("Enter", "Enter")
+            .waitFor("the setting is cleared", [](Driver&) { return savedMaterialLibrary().empty(); },
+                     "settings.json to hold no library", 10.0)
+            .step("close Settings", closeSettings)
             .take());
 }
 

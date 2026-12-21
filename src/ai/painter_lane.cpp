@@ -85,6 +85,8 @@ struct LibraryEntry {
     std::string name;  // "Copper Worn"
     std::string group; // "Metal"
     fs::path file;
+    std::string source = "bundled"; // or "library": the person's own folder
+    std::string folders;            // the library's folders above the file ("Stone/Mossy")
 };
 std::vector<LibraryEntry> libraryOf(const fs::path& app, const char* folder, const char* extension) {
     std::vector<LibraryEntry> out;
@@ -108,6 +110,20 @@ std::vector<LibraryEntry> libraryOf(const fs::path& app, const char* folder, con
     }
     std::sort(out.begin(), out.end(),
               [](const LibraryEntry& a, const LibraryEntry& b) { return std::tie(a.name, a.group) < std::tie(b.name, b.group); });
+    return out;
+}
+
+// The person's own folder first (a name in both is theirs), then what Painter installs.
+std::vector<LibraryEntry> materialsOf(const PainterConfig& c, const char* folder, const char* extension) {
+    std::vector<LibraryEntry> out;
+    for (const LibraryMaterial& m : listMaterialLibrary(c.materialLibrary, {extension})) {
+        out.push_back(LibraryEntry{m.name, m.group, m.file, "library", m.folders});
+    }
+    std::sort(out.begin(), out.end(),
+              [](const LibraryEntry& a, const LibraryEntry& b) { return std::tie(a.name, a.group) < std::tie(b.name, b.group); });
+    for (LibraryEntry& e : libraryOf(c.app, folder, extension)) {
+        out.push_back(std::move(e));
+    }
     return out;
 }
 
@@ -829,17 +845,17 @@ api::CallResult PainterLane::listMaterials(const json& arguments) const {
         }
     }
     const PainterConfig c = config();
-    const auto entries = kind == "smart" ? libraryOf(c.app, "smart-materials", ".spsm") : libraryOf(c.app, "materials", ".sbsar");
+    const auto entries = kind == "smart" ? materialsOf(c, "smart-materials", ".spsm") : materialsOf(c, "materials", ".sbsar");
     json items = json::array();
     int matched = 0;
     for (const LibraryEntry& e : entries) {
-        const std::string hay = lower(e.name + " " + e.group);
+        const std::string hay = lower(e.name + " " + e.group + " " + e.folders);
         if (!std::all_of(words.begin(), words.end(), [&](const std::string& w) { return hay.find(w) != std::string::npos; })) {
             continue;
         }
         ++matched;
         if (static_cast<int>(items.size()) < limit) {
-            items.push_back(json{{"name", e.name}, {"group", e.group}});
+            items.push_back(json{{"name", e.name}, {"group", e.group}, {"source", e.source}});
         }
     }
     api::CallResult r;
@@ -888,10 +904,12 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         kind = arguments.contains("smartMaterial") ? "smart" : "material";
         name = arguments.at(kind == "smart" ? "smartMaterial" : "material").get<std::string>();
         const auto entries =
-            kind == "smart" ? libraryOf(c.app, "smart-materials", ".spsm") : libraryOf(c.app, "materials", ".sbsar");
+            kind == "smart" ? materialsOf(c, "smart-materials", ".spsm") : materialsOf(c, "materials", ".sbsar");
         // The list shows a name and its group, so "Stone/rock_face" is taken as well as "rock_face".
         const auto hit = std::find_if(entries.begin(), entries.end(),
-                                      [&](const LibraryEntry& e) { return e.name == name || e.group + "/" + e.name == name; });
+                                      [&](const LibraryEntry& e) {
+                                          return e.name == name || e.group + "/" + e.name == name || e.folders + "/" + e.name == name;
+                                      });
         if (hit == entries.end()) {
             return refused(ToolErrorCode::NotFound, fmt::format("Painter has no {} '{}'", kind == "smart" ? "smart material" : "material", name),
                            "pick one from painter.list_materials");

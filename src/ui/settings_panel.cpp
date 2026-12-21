@@ -763,12 +763,14 @@ void SettingsPanel::drawClaudeAgents() {
         blenderMcpPath_ = cs.agents.blenderMcp;
         designerPath_ = cs.agents.designer;
         painterPath_ = cs.agents.painter;
+        materialLibraryPath_ = cs.agents.materialLibrary;
         blenderPathsSeeded_ = true;
     }
     resizableBuffer(blenderPath_, 1024);
     resizableBuffer(blenderMcpPath_, 1024);
     resizableBuffer(designerPath_, 1024);
     resizableBuffer(painterPath_, 1024);
+    resizableBuffer(materialLibraryPath_, 1024);
     ImGui::Spacing();
     // Each path has its label above it and the field below, across the whole width: beside a long label the field was
     // squeezed and its hint cut off.
@@ -799,6 +801,50 @@ void SettingsPanel::drawClaudeAgents() {
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##painter-path", "found automatically", painterPath_.data(), painterPath_.size());
     pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Material library");
+    ImGui::SameLine();
+    ImGui::TextDisabled("A folder of .sbsar materials you downloaded");
+    const float chooseWidth = ImGui::CalcTextSize("Choose...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(-(chooseWidth + ImGui::GetStyle().ItemSpacing.x));
+    ImGui::InputTextWithHint("##material-library", "none", materialLibraryPath_.data(), materialLibraryPath_.size());
+    pathsDone |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    if (ImGui::Button("Choose...##material-library") && pickFolder) {
+        pickFolder([this](std::string chosen) {
+            if (chosen.empty() || settings == nullptr || chosen.front() != '/') {
+                return; // cancelled
+            }
+            while (chosen.size() > 1 && chosen.back() == '/') {
+                chosen.pop_back();
+            }
+            materialLibraryPath_ = chosen;
+            materialLibraryPath_.resize(1024);
+            settings->claude.agents.materialLibrary = chosen;
+            if (onChanged) {
+                onChanged();
+            }
+        });
+    }
+    {
+        // What the folder holds, or that it is not there; re-read every couple of seconds so a download shows up.
+        const std::string shown = std::string(materialLibraryPath_.c_str());
+        const double now = ImGui::GetTime();
+        if (shown != libraryNoteFor_ || now - libraryNoteAt_ > 2.0) {
+            libraryNoteFor_ = shown;
+            libraryNoteAt_ = now;
+            const int n = shown.empty() || !materialLibraryCount ? 0 : materialLibraryCount(shown);
+            libraryNoteFound_ = shown.empty() || n >= 0;
+            libraryNote_ = shown.empty() ? std::string{}
+                           : n < 0       ? std::string("Folder not found")
+                           : n == 0      ? std::string("No materials in it")
+                                         : std::to_string(n) + (n == 1 ? " material" : " materials");
+        }
+        if (!libraryNote_.empty()) {
+            // A disabled row, not bare text, so it is something the E2E suite can find by its words.
+            ImGui::Selectable((libraryNote_ + "##material-library-note").c_str(), false, ImGuiSelectableFlags_Disabled);
+        }
+    }
     if (pathsDone) {
         // An absolute path or nothing (the settings reader drops anything else); trim stray spaces from a paste.
         const auto trimmed = [](const std::string& text) {
@@ -811,17 +857,20 @@ void SettingsPanel::drawClaudeAgents() {
         const std::string mcp = trimmed(blenderMcpPath_);
         const std::string designer = trimmed(designerPath_);
         const std::string painter = trimmed(painterPath_);
+        const std::string library = trimmed(materialLibraryPath_);
         const bool ok = (blender.empty() || blender.front() == '/') && (mcp.empty() || mcp.front() == '/') &&
-                        (designer.empty() || designer.front() == '/') && (painter.empty() || painter.front() == '/');
+                        (designer.empty() || designer.front() == '/') && (painter.empty() || painter.front() == '/') &&
+                        (library.empty() || library.front() == '/');
         if (ok) {
             cs.agents.blender = blender;
             cs.agents.blenderMcp = mcp;
             cs.agents.designer = designer;
             cs.agents.painter = painter;
+            cs.agents.materialLibrary = library;
             changed = true;
             agentsError_.clear();
         } else {
-            agentsError_ = "An application path must start with / (the full path), or be empty.";
+            agentsError_ = "A path must start with / (the full path), or be empty.";
         }
     }
     if (!agentsError_.empty()) {

@@ -154,7 +154,8 @@ AgentRole artRole(const ArtApps& apps) {
     if (apps.available("painter")) {
         prompt += "- painter_texture textures one specific model in Substance 3D Painter: Studio opens Painter (a window "
                   "shows briefly), bakes the model's maps, applies a smart material (painter_list_materials: worn "
-                  "metal, painted wood, dirty plastic) or a plain material fill, and writes "
+                  "metal, painted wood, dirty plastic; the person's own library comes first, source library) or a plain "
+                  "material fill, and writes "
                   "art/work/<asset>/maps/<asset>_baseColor.png, _orm.png and _normal.png plus the editable "
                   "art/src/painter/<asset>.spp. Give it the model as OBJ, FBX or GLB, with UVs. It is the first choice "
                   "for texturing one model; you only choose the material and the model, Studio runs every step. The "
@@ -168,8 +169,11 @@ AgentRole artRole(const ArtApps& apps) {
     }
     if (apps.available("designer")) {
         prompt += "- Your designer tools render Substance materials (stone, metal, wood, fabric, ground, wear and dirt) "
-                  "into texture maps, on the CPU in AV Gen's sandbox, with no window: designer_list_materials to find "
-                  "one, designer_info for its settings (never guess a setting name), designer_render to write the maps "
+                  "into texture maps, on the CPU in AV Gen's sandbox, with no window. Look for a surface in this order: "
+                  "first the person's own material library (designer_list_materials shows its "
+                  "materials with source library; take one by name or group/name: it is read where it is and never "
+                  "copied), then a graph you write and cook yourself, and only last stitching it together in Blender. "
+                  "designer_list_materials finds one, designer_info for its settings (never guess a setting name), designer_render to write the maps "
                   "into art/materials/<name>/ (or art/work/<asset>/maps/ for one model). Wear that follows one model: "
                   "designer_bake_mesh_maps, a generator in designer_render with the bakes as its image inputs, then "
                   "designer_blend_maps to mix the clean and the worn material by its mask. For a model already in the "
