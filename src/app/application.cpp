@@ -7252,8 +7252,14 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // ADR-2294: the registry's chords first (the file commands, undo and the edit actions, the workspaces,
             // Go to Anything). Modified chords are the registry's; the viewport's tool keys and the transport's keys
             // are still handled below. Not while typing, as before.
-            if (event.type == SDL_EVENT_KEY_DOWN && !imgui_->wantsTextInput() && !imgui_->itemActive() &&
-                store_ != nullptr) {
+            // Save and Save As also work while typing: they never edit the text, and a person expects Cmd+S to save
+            // from the message box as from anywhere else. Every other chord stays the field's while it has the keyboard.
+            const bool typing = imgui_->wantsTextInput() || imgui_->itemActive();
+            const auto saveChord = [](const std::optional<ui::shell::KeyChord>& c) {
+                return c && (c->label() == "Cmd+S" || c->label() == "Cmd+Shift+S");
+            };
+            if (event.type == SDL_EVENT_KEY_DOWN && store_ != nullptr &&
+                (!typing || saveChord(ui::shell::chordFromSdl(event.key.key, event.key.mod)))) {
                 const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod);
                 // ADR-2665: with text selected in a reply, Cmd+C and Cmd+A are the text's (the flow reads them from
                 // ImGui), not Edit > Copy / Select All on the scene.
