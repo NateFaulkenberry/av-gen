@@ -874,13 +874,31 @@ void addRegressTests(std::vector<TestDef>& out) {
                          return found == 2;
                      },
                      "a Reference card for the fetched image (img.example.org) and one for the board", 20.0)
+            .step("scroll the rail down to the card, as a person does (earlier results may fill it)",
+                  [](Driver& d) {
+                      // The rail scrolls: the wheel over its cards brings the lowest group, where a reference with no
+                      // iteration lands, into view.
+                      const auto cards = d.items().findAll(Query{"###create.results", "##card", true, true, 0, true});
+                      if (cards.empty()) {
+                          return StepResult::fail("no card is in sight to scroll the rail from");
+                      }
+                      const ImVec2 c = cards.front()->centre();
+                      return d.scroll(c.x, c.y, -30.0f, 6);
+                  })
+            .frames("the rail settles", 6)
             .step("click the fetched image's card",
                   [](Driver& d) {
                       int index = 0;
                       for (const auto& g : d.create()->results()) {
                           for (const auto& c : g.cards) {
                               if (c.job == "ref:references/web/e2e-ref.png") {
-                                  return d.click(withIndex(byId("###create.results", "##card"), index));
+                                  // The registry counts only the cards in sight: drop those scrolled away above it.
+                                  const auto all = d.items().findAll(Query{"###create.results", "##card", true, true, 0, false});
+                                  int above = 0;
+                                  for (int i = 0; i < index && i < static_cast<int>(all.size()); ++i) {
+                                      above += all[static_cast<std::size_t>(i)]->reachable() ? 0 : 1;
+                                  }
+                                  return d.click(withIndex(byId("###create.results", "##card"), index - above));
                               }
                               ++index;
                           }

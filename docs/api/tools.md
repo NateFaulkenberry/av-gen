@@ -29,7 +29,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [project](#project) (18)
-- [reference](#reference) (2)
+- [reference](#reference) (3)
 - [render](#render) (5)
 - [scene](#scene) (8)
 - [sequence](#sequence) (4)
@@ -1500,6 +1500,21 @@ Download one model or animation file from the web into the open project's refere
 | `url` | string | yes |  | The file's https URL (the download link) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"fetch","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `reference.board`: Make a reference board from saved reference images
+
+MCP name `reference_board`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, supportsCancellation, supportsProgress, deterministic.
+
+Put 2 to 16 reference images you already saved (reference.fetch_image) on one picture, a board the person can open in Create and note: use it when you want to show a set of references together (the mood of a place, the variety of a plant). Saved as references/boards/<name>.png with <name>.source.json beside it, which keeps each image's path and the address it came from. Images are shrunk to 256 px tiles in a grid. A CPU job: returns {job} at once; job.wait gives {path, relativePath, source, width, height, images}. A name already taken gets -2, -3: nothing is overwritten. Needs a saved project.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `columns` | integer |  | >= 0.0, <= 8.0 | Tiles per row, 1 to 8 (default: a near-square grid) |
+| `images` | array of string | yes |  | The images, in reading order (2 to 16) |
+| `name` | string |  |  | The board's file name without extension (default: board) |
+| `title` | string |  |  | What the board shows, kept in the note: "mossy bark, three trees" |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"board","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
 ## render
 
