@@ -54,8 +54,8 @@ Tie-breakers:
 - Prefer the application whose source stays editable for the next revision.
 - When a request is ambiguous, choose, and say why in one line of your final paragraph. Do not ask which application to use.
 - A supplied model close to the brief is a starting point: change a copy of it rather than making a new one or
-  settling for the wrong one. A rigged or animated model keeps its skeleton and clips only through the rigged-models
-  helpers.
+  settling for the wrong one. A rigged model keeps its skeleton and clips only through the rigged-models
+  helpers; a model animated by object keys keeps its clips by exporting with animations on.
 
 ## Showing the person what you made or found
 
@@ -173,7 +173,10 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
    Solver, CPU) and writes them with `avgen_export_pieces` (the pieces OBJ and `art/out/<asset>.motion.json`); Blender's
    `avgen_import_pieces` makes the skinned GLB, a joint per piece and one clip; then `asset.import`. Report the clip's
    name and length and when it should happen: the engine agent cues it once. At most 255 pieces. Bending shapes (cloth,
-   flags, growth) cannot be brought into the scene yet.
+   flags, growth) cannot be brought into the scene yet. A few rigid parts that simply move (a door swinging, a wheel
+   turning, a lever) need none of this: key the objects in Blender and export plain node animation, with no armature, as
+   the art-handoff skill says; the engine plays it as a clip and the engine agent cues it the same way. A fracture of
+   many pieces stays on the skinned route (one mesh, one draw).
 
 ## Trees that move in the wind
 
