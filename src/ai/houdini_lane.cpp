@@ -392,17 +392,18 @@ if not _avgen_serving:
     _avgen_write({"ok": True, "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
     raise SystemExit(0)
 
-AVGEN_ART = AVGEN_OUT = AVGEN_PREVIEW = AVGEN_WORK = AVGEN_SRC = ""
+AVGEN_ART = AVGEN_OUT = AVGEN_PREVIEW = AVGEN_WORK = AVGEN_SRC = AVGEN_SCRATCH = ""
 
 
 def _avgen_folders(art):
-    global AVGEN_ART, AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC
+    global AVGEN_ART, AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC, AVGEN_SCRATCH
     AVGEN_ART = art
     AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
     AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
     AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
     AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src", "houdini")
-    for d in (AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC):
+    AVGEN_SCRATCH = _avgen_os.path.join(AVGEN_WORK, "_scratch")
+    for d in (AVGEN_OUT, AVGEN_PREVIEW, AVGEN_WORK, AVGEN_SRC, AVGEN_SCRATCH):
         _avgen_os.makedirs(d, exist_ok=True)
     _avgen_os.chdir(AVGEN_ART)
 
@@ -1046,7 +1047,7 @@ def _avgen_describe_failure(exc):
 def _avgen_serve():
     _avgen_folders(_avgen_req["art"])
     _avgen_globals.update({"AVGEN_ART": AVGEN_ART, "AVGEN_OUT": AVGEN_OUT, "AVGEN_PREVIEW": AVGEN_PREVIEW,
-                           "AVGEN_WORK": AVGEN_WORK, "AVGEN_SRC": AVGEN_SRC, "result": None})
+                           "AVGEN_WORK": AVGEN_WORK, "AVGEN_SCRATCH": AVGEN_SCRATCH, "AVGEN_SRC": AVGEN_SRC, "result": None})
     try:
         if _avgen_req.get("hip"):
             hou.hipFile.load(_avgen_req["hip"], suppress_save_prompt=True, ignore_load_warnings=True)
@@ -1688,6 +1689,7 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     lock.unlock();
 
     const ArtFolderState before = scanArtFolder(realProject);
+    const ArtScratchState scratchBefore = scanArtScratch(realProject);
     const auto began = std::chrono::steady_clock::now();
     const fs::path resultFile = job / "result.json";
     ProcessEnd end;
@@ -1739,6 +1741,8 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         wake_.notify_all();
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    // The run's scratch goes before the diff, so it is neither listed as produced nor taken for an asset.
+    const std::vector<std::string> scratchCleared = pruneRunScratch(realProject, scratchBefore);
     std::vector<std::string> removed;
     std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
     const std::string log = tidyLog(readFrom(sessionLog, logFrom, kOutputCap));
@@ -1782,6 +1786,9 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         files += (files.empty() ? "" : ", ") + f.path;
     }
     json details{{"produced", producedJson}, {"removed", removed}, {"seconds", seconds}, {"log", log}};
+    if (!scratchCleared.empty()) {
+        details["scratchCleared"] = scratchCleared;
+    }
 
     lock.lock();
     if (doc.is_object()) {
@@ -1852,6 +1859,9 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
                     {"source", source},
                     {"session", json{{"started", started}, {"calls", calls}}},
                     {"log", log}};
+    if (!scratchCleared.empty()) {
+        r.result["scratchCleared"] = scratchCleared;
+    }
     if (doc.contains("hipError")) {
         r.result["sceneError"] = doc["hipError"];
     }

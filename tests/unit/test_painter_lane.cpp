@@ -59,7 +59,8 @@ TEST_CASE("Painter's command line and its export names", "[ai][art][painter]") {
     CHECK(ai::painterMapForFile("crate_mat_occlusionRoughnessMetallic.png") == "orm");
     CHECK(ai::painterMapForFile("crate_mat_normal.png") == "normal");
     CHECK(ai::painterMapForFile("crate_mat_emissive.png") == "emissive");
-    CHECK(ai::painterMapForFile("crate_mat_height.png").empty());
+    CHECK(ai::painterMapForFile("crate_mat_height.png") == "height");
+    CHECK(ai::painterMapForFile("crate_mat_opacity.png").empty());
     CHECK(ai::painterMapForFile("normal.png").empty());
 }
 

@@ -66,8 +66,11 @@ The engine draws a material's height map with depth up close: grooves hide behin
 sun leaves them in shadow. It reads as depth, but the model's outline stays the mesh's own.
 
 - **The file.** A greyscale 8-bit PNG, white high and black low, on the same UVs as the material's other maps:
-  `<asset>_height.png` beside the other maps (or `<material>_height.png` in `art/materials/<material>/`). Designer and
-  Sampler write one; Painter does not yet. glTF has no slot for it, so it is never inside the GLB: it stays a file.
+  `<asset>_height.png` beside the other maps (or `<material>_height.png` in `art/materials/<material>/`). Designer,
+  Sampler and Painter write one. glTF has no slot for it, so it is never inside the GLB: it stays a file.
+- **When it is worth it.** Hand on a height map when the surface has relief a viewer can get close to: bark, rock, bricks,
+  cobbles, scales, worn or hammered metal. Skip it for smooth or flat-painted surfaces, props seen only from far away,
+  and cut-outs; the normal map already covers them.
 - **The depth.** Say how many metres the black sits below the white: the real depth of the grooves, whatever the
   tiling: fine grain about 0.01 to 0.03, medium relief 0.02 to 0.06, coarse relief 0.03 to 0.12. Judge it from the
   references and the scale of the surface. At most 0.5. The engine agent passes it as `heightDepth` with the `height` map in `material.set_textures`.
@@ -111,6 +114,8 @@ and leave the banks without a hard rim at the waterline. Only when the person su
 sheet in it, give that material a plain name (`lake_water`): the engine agent can mark that material as water on its node.
 
 ## Previews
+
+Throwaway files (bakes, test renders, trial maps) go in `AVGEN_SCRATCH` (`art/work/_scratch/`): Studio removes it when the run ends, along with any new folder in `art/work` named `trial*`, `scratch*`, `tmp*` or `temp*`. Put anything a later step needs in the asset's `maps` folder, `art/out`, or `art/src`, never there.
 
 Every PNG you write into `AVGEN_PREVIEW` (`art/preview/`) becomes a card in Create's Results that the person can open
 and put notes on. Whenever you want them to see something, make a preview: do not describe it in words alone.

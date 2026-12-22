@@ -257,11 +257,12 @@ TEST_CASE("painter.texture end to end: the fixed steps in order, the shared name
     CHECK(steps[3].at("args").at("file") ==
           (r.config.app / "Contents/Resources/starter_assets/smart-materials/Metal/Copper Worn.spsm").string());
     CHECK(steps[4].at("args").at("preset") == "glTF PBR Metal Roughness");
+    CHECK(steps[4].at("args").at("height") == true);
     // Quit is Studio's: SIGTERM, never Painter's own close (which crashes the real one).
     CHECK(rec.value("signals", json::array()) == json::array({SIGTERM}));
 
     // The maps under the shared names, the handoff and the source.
-    for (const char* map : {"baseColor", "orm", "normal"}) {
+    for (const char* map : {"baseColor", "orm", "normal", "height"}) {
         INFO(map);
         CHECK(res.result.at("maps").at(map) == fmt::format("art/work/crate/maps/crate_{}.png", map));
         auto img = assets::loadImage(r.project / fmt::format("art/work/crate/maps/crate_{}.png", map), false);
@@ -277,12 +278,26 @@ TEST_CASE("painter.texture end to end: the fixed steps in order, the shared name
     CHECK(res.result.at("timings").contains("bake"));
     CHECK(artFiles(r.project) == std::vector<std::string>{"art/src/painter/crate.spp", "art/work/crate/crate.obj",
                                                           "art/work/crate/maps/crate_baseColor.png",
+                                                          "art/work/crate/maps/crate_height.png",
                                                           "art/work/crate/maps/crate_normal.png",
                                                           "art/work/crate/maps/crate_orm.png",
                                                           "art/work/crate/maps/handoff.json"});
     // Painter and the child it leaves behind are gone; its scratch export is gone.
     CHECK(r.nothingLeft());
     CHECK_FALSE(fs::exists(lane.scratch() / "job-1"));
+
+    SECTION("a set with no height channel: the other maps still come, with the reason") {
+        writeFile(r.project / "art/work/slab/slab.obj", sphereObj({"slab_mat"}));
+        ::setenv("AVGEN_FAKE_PAINTER_MODE", "no-height", 1);
+        const api::CallResult nh =
+            lane.call("painter.texture", json{{"mesh", "art/work/slab/slab.obj"}, {"asset", "slab"}}, r.project, kNever);
+        ::unsetenv("AVGEN_FAKE_PAINTER_MODE");
+        INFO(nh.toWire().dump());
+        REQUIRE(nh.success);
+        CHECK_FALSE(nh.result.at("maps").contains("height"));
+        CHECK(nh.result.at("maps").contains("normal"));
+        CHECK(nh.result.at("heightNote").get<std::string>().find("no height") != std::string::npos);
+    }
 
     SECTION("several texture sets: one map set each") {
         writeFile(r.project / "art/work/robot/robot.obj", sphereObj({"body", "head"}));
@@ -615,7 +630,7 @@ TEST_CASE("Real Substance 3D Painter: a generated sphere textured with a bundled
         project, [] { return false; });
     INFO(res.toWire().dump());
     REQUIRE(res.success);
-    for (const char* map : {"baseColor", "orm", "normal"}) {
+    for (const char* map : {"baseColor", "orm", "normal", "height"}) {
         INFO(map);
         auto img = assets::loadImage(project / fmt::format("art/work/ball/maps/ball_{}.png", map), false);
         REQUIRE(img);

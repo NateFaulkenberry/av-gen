@@ -43,7 +43,8 @@ constexpr std::size_t kLogCap = 64u << 10;   // Blender's output: the last this 
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
     "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
-    "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part), working files in AVGEN_WORK (art/work/) and small preview PNGs in "
+    "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part), working files in AVGEN_WORK (art/work/), throwaway files (bakes, test renders, trial maps) in AVGEN_SCRATCH (removed when the run ends; "
+    "so is any new art/work folder named trial*, scratch*, tmp* or temp*), and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/): each one is a card the person can open and note in Create, so call "
     "avgen_preview(name, target=None, turntable=False) whenever you want them to see the scene, one object or (turntable) "
     "eight views of it. Every run starts from an empty scene (or the .blend you name under the project) and "
@@ -936,6 +937,82 @@ ArtFolderState scanArtFolder(const fs::path& project) {
     return out;
 }
 
+namespace {
+bool isScratchName(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::size_t i = 0;
+    while (i < name.size() && (name[i] == '_' || name[i] == '.' || name[i] == '-')) {
+        ++i;
+    }
+    for (const char* prefix : {"trial", "scratch", "tmp", "temp"}) {
+        if (name.compare(i, std::string_view(prefix).size(), prefix) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void listScratchDirs(const fs::path& project, std::vector<fs::path>& out, bool& ok) {
+    const fs::path work = project / "art" / "work";
+    std::error_code ec;
+    ok = fs::is_directory(work, ec);
+    if (!ok) {
+        return;
+    }
+    for (fs::directory_iterator a(work, ec), end; !ec && a != end; a.increment(ec)) {
+        std::error_code sec;
+        if (!fs::is_directory(a->symlink_status(sec))) { // a link is not followed
+            continue;
+        }
+        out.push_back(a->path());
+        for (fs::directory_iterator b(a->path(), sec), bend; !sec && b != bend; b.increment(sec)) {
+            std::error_code tec;
+            if (fs::is_directory(b->symlink_status(tec))) {
+                out.push_back(b->path());
+            }
+        }
+    }
+}
+} // namespace
+
+ArtScratchState scanArtScratch(const fs::path& project) {
+    ArtScratchState out;
+    std::vector<fs::path> dirs;
+    bool ok = false;
+    listScratchDirs(project, dirs, ok);
+    for (const fs::path& d : dirs) {
+        out.insert(d.lexically_relative(project).generic_string());
+    }
+    return out;
+}
+
+std::vector<std::string> pruneRunScratch(const fs::path& project, const ArtScratchState& before) {
+    std::vector<std::string> removed;
+    std::vector<fs::path> dirs;
+    bool ok = false;
+    listScratchDirs(project, dirs, ok);
+    for (const fs::path& d : dirs) {
+        const std::string rel = d.lexically_relative(project).generic_string();
+        const fs::path inWork = d.lexically_relative(project / "art" / "work");
+        const bool underRunScratch = inWork.begin() != inWork.end() && inWork.begin()->string() == "_scratch";
+        if (before.contains(rel)) {
+            continue;
+        }
+        if (!underRunScratch && !isScratchName(d.filename().string())) {
+            continue;
+        }
+        std::error_code ec;
+        if (!fs::exists(d, ec)) {
+            continue; // inside a folder already removed
+        }
+        fs::remove_all(d, ec);
+        if (!ec) {
+            removed.push_back(rel);
+        }
+    }
+    return removed;
+}
+
 std::vector<ProducedFile> producedFiles(const fs::path& project, const ArtFolderState& before, const ArtFolderState& after,
                                         std::vector<std::string>* removed) {
     std::vector<ProducedFile> out;
@@ -1762,9 +1839,11 @@ AVGEN_OUT = _avgen_os.path.join(AVGEN_ART, "out")
 AVGEN_PREVIEW = _avgen_os.path.join(AVGEN_ART, "preview")
 AVGEN_WORK = _avgen_os.path.join(AVGEN_ART, "work")
 AVGEN_SRC = _avgen_os.path.join(AVGEN_ART, "src")
+AVGEN_SCRATCH = _avgen_os.path.join(AVGEN_WORK, "_scratch")
 _avgen_os.makedirs(AVGEN_OUT, exist_ok=True)
 _avgen_os.makedirs(AVGEN_PREVIEW, exist_ok=True)
 _avgen_os.makedirs(AVGEN_WORK, exist_ok=True)
+_avgen_os.makedirs(AVGEN_SCRATCH, exist_ok=True)
 _avgen_os.chdir(AVGEN_ART)
 @_avgen_bpy.app.handlers.persistent
 def _avgen_cpu_small(*_args):
@@ -2450,6 +2529,7 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     lock.unlock();
 
     const ArtFolderState before = scanArtFolder(project);
+    const ArtScratchState scratchBefore = scanArtScratch(project);
     const auto began = std::chrono::steady_clock::now();
     const RunEnd end = runGroup(argv, env, project / "art", timeout, cancelled, runningPid_, cancelRequested_, handleMutex_);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -2473,6 +2553,8 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
         }
     }
     const bool ok = doc.is_object() && doc.value("ok", false) && doc.contains("result");
+    // The run's scratch goes before the diff, so it is neither listed as produced nor taken for an asset.
+    const std::vector<std::string> scratchCleared = pruneRunScratch(project, scratchBefore);
     std::vector<std::string> removed;
     std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);
     // ADR-3091 (amended): a run that made an asset leaves its source in art/src/blender/.
@@ -2515,6 +2597,9 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
         producedJson.push_back(f.toJson());
     }
     json details{{"produced", producedJson}, {"removed", removed}, {"seconds", seconds}};
+    if (!scratchCleared.empty()) {
+        details["scratchCleared"] = scratchCleared;
+    }
     switch (end.how) {
     case RunEnd::How::NotStarted:
         return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + end.message, "", std::move(details));
@@ -2558,6 +2643,9 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     api::CallResult r;
     r.result = json{{"output", std::move(output)}, {"produced", producedJson}, {"removed", removed}, {"seconds", seconds},
                     {"source", source.empty() ? json(nullptr) : json(source)}};
+    if (!scratchCleared.empty()) {
+        r.result["scratchCleared"] = scratchCleared;
+    }
     std::string files;
     for (const ProducedFile& f : produced) {
         files += (files.empty() ? "" : ", ") + f.path;

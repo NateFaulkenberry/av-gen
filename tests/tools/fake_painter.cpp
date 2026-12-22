@@ -236,13 +236,19 @@ std::string doStep(const std::string& step, const json& args) {
                 {"baseColor", png(size, size, 180, 90, 40)},
                 {"occlusionRoughnessMetallic", png(size, size, 255, 140, 200)},
                 {"normal", png(size, size, 128, 128, 255)}};
-            for (const auto& [map, bytes] : maps) {
+            std::vector<std::pair<std::string, std::string>> all = maps;
+            if (args.value("height", false) && mode != "no-height") {
+                all.push_back({"height", png(size, size, 200, 200, 200)});
+            }
+            for (const auto& [map, bytes] : all) {
                 const std::string path = folder + "/" + set + "_" + map + ".png";
                 std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
                 files.push_back(path);
             }
         }
-        putResult(result, "exported", json{{"status", "ExportStatus.Success"}, {"message", ""}, {"files", files}});
+        putResult(result, "exported",
+                  json{{"status", "ExportStatus.Success"}, {"message", ""}, {"files", files},
+                       {"heightNote", mode == "no-height" ? "no height map: the set has no height channel" : ""}});
     } else if (step == "save") {
         std::ofstream(args.value("spp", std::string{}), std::ios::binary | std::ios::trunc) << "fake spp";
         putResult(result, "saved", args.value("spp", std::string{}));
