@@ -6,7 +6,9 @@
 //
 // A reader is sequential: `seek(n)` positions it so the next `readNext` returns frame n, and each `readNext` after
 // that returns the next frame in presentation order, so playback pays one decode per frame and a step or a scrub pays
-// one reposition. Frames are RGBA8, top-left origin, tightly packed. A reader belongs to one thread at a time.
+// one reposition. Frames are RGBA8, top-left origin, tightly packed, written into the caller's frame so its buffer is
+// reused from frame to frame. Decoding is VideoToolbox's, in hardware where the machine has it. A reader belongs to one
+// thread at a time.
 //
 // Frame numbers are the file's own: frame n is the n-th video sample in presentation order, shown at n / fps from the
 // track's start. A constant frame rate is assumed (every clip this project writes has one); a variable-rate file reads
@@ -29,6 +31,9 @@ struct VideoStreamInfo {
     double fps = 0.0;
     double durationSeconds = 0.0;
     bool hasAudio = false;
+    // The frames that start a group of pictures (keyframes), ascending: a reposition decodes from the one at or before
+    // its frame, so landing on one is the cheapest place to go.
+    std::vector<std::uint64_t> keyframes;
 };
 
 struct VideoFrame {
@@ -44,8 +49,11 @@ public:
     [[nodiscard]] virtual const VideoStreamInfo& info() const = 0;
     // The next `readNext` returns frame `index` (clamped to the last frame). Cheap when it is already the next one.
     [[nodiscard]] virtual Result<void> seek(std::uint64_t index) = 0;
-    // The next frame in presentation order; nothing at the end of the file.
-    [[nodiscard]] virtual Result<std::optional<VideoFrame>> readNext() = 0;
+    // The next frame in presentation order into `frame` (its `rgba` reused when the size matches); false at the end of
+    // the file. With `dropDisposable`, frames no other frame refers to (most B-frames) are passed over without being
+    // decoded, so the frame returned may be a later one (`frame.index` says which): how a reader behind the clock
+    // catches up while still showing pictures.
+    [[nodiscard]] virtual Result<bool> readNext(VideoFrame& frame, bool dropDisposable) = 0;
 };
 
 [[nodiscard]] Result<std::unique_ptr<VideoReader>> openVideoReader(const std::filesystem::path& file);

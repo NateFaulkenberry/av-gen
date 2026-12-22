@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -32,6 +33,9 @@ TEST_CASE("Video reader: frame count, frame rate and the frame at an index", "[v
     CHECK(info.height == 64);
     CHECK(std::abs(info.fps - 24.0) < 0.01);
     CHECK(std::abs(info.durationSeconds - 0.5) < 0.05);
+    REQUIRE_FALSE(info.keyframes.empty()); // the first frame always starts a group of pictures
+    CHECK(info.keyframes.front() == 0);
+    CHECK(std::is_sorted(info.keyframes.begin(), info.keyframes.end()));
 
     for (const std::uint64_t i : {0, 5, 11, 3, 4, 4, 0, 9}) { // forward, backward, repeated
         auto f = assets::readVideoFrame(**reader, i);
@@ -44,15 +48,35 @@ TEST_CASE("Video reader: frame count, frame rate and the frame at an index", "[v
     }
     // Sequential reads walk the frames in order and end after the last.
     REQUIRE((*reader)->seek(8).has_value());
+    assets::VideoFrame frame;
     for (std::uint64_t i = 8; i < 12; ++i) {
-        auto f = (*reader)->readNext();
+        auto f = (*reader)->readNext(frame, false);
         REQUIRE(f.has_value());
-        REQUIRE(f->has_value());
-        CHECK((*f)->index == i);
+        REQUIRE(*f);
+        CHECK(frame.index == i);
+        CHECK(testing::isClipColour(frame.rgba.data() + (32 * 64 + 32) * 4, i));
     }
-    auto end = (*reader)->readNext();
+    auto end = (*reader)->readNext(frame, false);
     REQUIRE(end.has_value());
-    CHECK_FALSE(end->has_value());
+    CHECK_FALSE(*end);
+    // Dropping the frames nothing refers to: fewer frames, each still its own picture, in order.
+    REQUIRE((*reader)->seek(0).has_value());
+    std::uint64_t got = 0;
+    std::int64_t previous = -1;
+    for (;;) {
+        auto f = (*reader)->readNext(frame, true);
+        REQUIRE(f.has_value());
+        if (!*f) {
+            break;
+        }
+        ++got;
+        CHECK(static_cast<std::int64_t>(frame.index) > previous);
+        previous = static_cast<std::int64_t>(frame.index);
+        INFO("frame " << frame.index);
+        CHECK(testing::isClipColour(frame.rgba.data() + (32 * 64 + 32) * 4, frame.index));
+    }
+    CHECK(got >= 1);
+    CHECK(got <= 12);
     // A seek past the end is clamped to the last frame.
     auto last = assets::readVideoFrame(**reader, 400);
     REQUIRE(last.has_value());

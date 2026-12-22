@@ -67,6 +67,8 @@ if(APPLE)
     # Keychain store and with it the Security framework: Claude Code keeps its own credential).
     target_link_libraries(avgen_core PUBLIC
         "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
+        # The clip player's decoder (assets/video_reader_apple.mm decodes its own samples).
+        "-framework VideoToolbox"
         "-framework CoreMIDI" "-framework CoreText" "-framework CoreGraphics"
         "-framework CoreFoundation"
         # The Core Audio capture backend (ADR-1522: audio/capture_coreaudio.cpp). miniaudio loads these at run time;

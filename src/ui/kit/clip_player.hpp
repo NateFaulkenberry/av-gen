@@ -3,12 +3,17 @@
 // The review viewer's clip player (ADR-2730): one video file, decoded off the UI thread, shown through one texture.
 //
 // THE PLAYHEAD is a frame number. `seek`, `step` and `play` move it; while playing, `pump(now)` advances it with the
-// clock at the clip's own frame rate (frame = start frame + elapsed * fps, so a slow decode drops frames and never
-// slows the clip), and stops it on the last frame. Everything the person sees is a frame the playhead names.
+// clock at the clip's own frame rate (clip::frameAt: start frame + elapsed * fps, read half a pump late so a display
+// whose rate is a multiple of the clip's never shows a frame twice and skips the next; a slow decode or a slow UI drops
+// frames and never slows the clip), and stops it on the last frame. Everything the person sees is a frame the playhead
+// names.
 //
-// THE WORKER owns the reader (assets::VideoReader). Standing still (scrubbing, stepping, paused) it decodes exactly the
-// playhead's frame; playing, it decodes ahead of the clock into a short queue, so the UI thread only uploads. A jump
-// bumps a generation: a frame decoded for an earlier one is dropped, never shown late.
+// THE WORKER owns the reader (assets::VideoReader) and runs at the user-interactive QoS, so builds loading every core
+// do not starve it. Standing still (scrubbing, stepping, paused) it decodes exactly the playhead's frame; playing, it
+// decodes ahead of the clock into a ring of reused frame buffers (clip::FrameRing), so the UI thread only uploads. Behind
+// the clock it shows frames a moment late, reads on past later ones uncopied, or goes to a keyframe ahead of the clock,
+// whichever brings a picture soonest (clip::planPlaying, with its measured costs). A jump bumps a generation: a frame
+// decoded for an earlier one is dropped, never shown late; the reader stays where it is, so a step forward reads on.
 //
 // THE TEXTURE is one RGBA8 texture the size of the clip, made on the UI thread by `makeSink` once the file's size is
 // known, and written in place by `pump` (one upload per new frame). The player is GPU-free: the sink is the seam.
@@ -17,11 +22,11 @@
 // UI thread: everything except the worker. `pump` once per frame.
 
 #include "assets/video_reader.hpp"
+#include "ui/kit/clip_pacing.hpp"
 #include "ui/kit/image_cache.hpp"
 
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -78,11 +83,15 @@ public:
     // Pauses and moves the playhead by `delta` frames (clamped).
     void step(int delta);
 
-private:
-    struct Queued {
-        std::uint64_t generation = 0;
-        assets::VideoFrame frame;
+    // ---- counts since the player opened (measurement) -------------------------------------------------------------
+    struct Stats {
+        std::uint64_t shown = 0;   // frames uploaded to the texture
+        std::uint64_t decoded = 0; // frames the reader returned
+        std::uint64_t dropped = 0; // frames passed by the clock before they could be shown
     };
+    [[nodiscard]] Stats stats() const;
+
+private:
     void work();
     void jump(std::uint64_t frame);
 
@@ -99,7 +108,9 @@ private:
     std::uint64_t playhead_ = 0;
     bool playing_ = false;
     double clock_ = 0.0;         // the last `pump` time
+    clip::PumpPeriod period_;    // how often `pump` runs (the display's frame interval while the UI keeps up)
     double playClock_ = 0.0;     // the clock when the playhead was last (re)based while playing
+    bool rebase_ = false;        // a jump since the last pump: the next pump is the play clock's zero
     std::uint64_t playFrom_ = 0; // the playhead then
 
     // Shared with the worker.
@@ -111,7 +122,8 @@ private:
     std::uint64_t want_ = 0;
     std::uint64_t generation_ = 0;
     bool wantPlaying_ = false;
-    std::deque<Queued> queue_;
+    Stats stats_;
+    clip::FrameRing ring_;      // decoded frames; a slot the UI thread holds is uploaded outside the lock
     bool stopping_ = false;
     std::thread thread_;
 };

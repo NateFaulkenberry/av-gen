@@ -18,11 +18,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <thread>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -1012,6 +1014,178 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return std::nullopt;
             })
             .cleanup("Escape", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
+    // ADR-2730 (playback): the owner found a rendered 1080p60 clip choppy in the viewer. A clip rendered here at 1920x1080
+    // and 60 fps plays for three seconds of the real clock by the play button: nine in ten of the frames its clock passed
+    // must reach the screen and the playhead must keep the clock. A machine loaded past its cores (other agents'
+    // builds) gets half, written in the report with the load: the floor that still catches a player that stalls or
+    // plays in slow motion. A step and a slider seek still land on their frame.
+    out.push_back(
+        T("regress.clip-playback-rate", "regress", "a 1080p60 clip plays at its own frame rate in Create's viewer")
+            .screen("Create > Results viewer")
+            .component("clip player")
+            .expect("played for three seconds, a rendered 1920x1080 60 fps clip shows at least 90% of the frames its clock "
+                    "passed (50% when the load average is above the core count), the playhead is within a tenth of a second "
+                    "of the clock, and Right and a slider drag land on their frame")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("render a four-second 1080p60 clip",
+                  [](Driver& d) {
+                      std::string err;
+                      const auto r = d.callTool("render.start", {{"range", "0:4"},
+                                                                 {"fps", 60},
+                                                                 {"width", 1920},
+                                                                 {"height", 1080},
+                                                                 {"output", "video"},
+                                                                 {"path", "renders/e2e-clip-1080p60.mp4"},
+                                                                 {"history", "seek"}},
+                                                &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("render.start refused: " + err);
+                      }
+                      d.vars["clipJob"] = r.value("job", std::string{});
+                      return StepResult::done();
+                  },
+                  60.0)
+            .waitFor("the clip is a card in Results",
+                     [](Driver& d) {
+                         for (const auto& g : d.create()->results()) {
+                             for (const auto& c : g.cards) {
+                                 if (c.job == d.vars["clipJob"] && c.present && !c.video.empty()) {
+                                     return true;
+                                 }
+                             }
+                         }
+                         return false;
+                     },
+                     "the render finished and its card listed", 900.0)
+            .click("click the clip's card", withIndex(byId("###create.results", "##card"), 0))
+            .waitFor("the clip is open on its first frame",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         return c != nullptr && c->file().filename() == "e2e-clip-1080p60.mp4" && c->frames() == 240 &&
+                                c->width() == 1920 && c->settled();
+                     },
+                     "the 1080p60 clip in the viewer, frame 0 decoded (is its card the first in the rail?)", 30.0)
+            .click("play", byId("###create.results", "##clip-play"))
+            .step("play three seconds",
+                  [](Driver& d) {
+                      auto* c = d.create()->viewer().clip();
+                      if (c == nullptr || !c->playing()) {
+                          return StepResult::fail("the play button did not start the clip");
+                      }
+                      const double now = ImGui::GetTime();
+                      if (d.phase() == 0) {
+                          d.setPhase(1);
+                          d.setNum("_t0", now);
+                          d.setNum("_f0", static_cast<double>(c->frame()));
+                          d.setNum("_last", static_cast<double>(c->shownFrame()));
+                          d.setNum("_shown", 0.0);
+                          d.setNum("_repeats", 0.0);
+                          d.vars["_dts"].clear();
+                          return StepResult::running();
+                      }
+                      d.vars["_dts"] += fmt::format("{:.3f} ", ImGui::GetIO().DeltaTime * 1000.0);
+                      // A frame reaches the screen when the picture changes (one at most a UI frame).
+                      if (static_cast<double>(c->shownFrame()) != d.num("_last")) {
+                          d.setNum("_shown", d.num("_shown") + 1.0);
+                          d.setNum("_last", static_cast<double>(c->shownFrame()));
+                      } else {
+                          d.setNum("_repeats", d.num("_repeats") + 1.0);
+                      }
+                      if (now - d.num("_t0") < 3.0) {
+                          return StepResult::running();
+                      }
+                      d.setNum("_elapsed", now - d.num("_t0"));
+                      d.setNum("_f1", static_cast<double>(c->frame()));
+                      return StepResult::done();
+                  },
+                  20.0)
+            .click("pause", byId("###create.results", "##clip-play"))
+            .check("the clip kept its rate", [](Driver& d) -> std::optional<std::string> {
+                std::vector<double> dts;
+                std::istringstream in(d.vars["_dts"]);
+                for (double v = 0.0; in >> v;) {
+                    dts.push_back(v);
+                }
+                std::sort(dts.begin(), dts.end());
+                const double p50 = dts.empty() ? 0.0 : dts[dts.size() / 2];
+                const double p95 = dts.empty() ? 0.0 : dts[dts.size() * 95 / 100];
+                const double worst = dts.empty() ? 0.0 : dts.back();
+                double load[3] = {0.0, 0.0, 0.0};
+                getloadavg(load, 3);
+                const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+                const bool loaded = load[0] > static_cast<double>(cores);
+                const double elapsed = d.num("_elapsed");
+                const double expected = elapsed * 60.0;
+                const double shown = d.num("_shown");
+                const double moved = d.num("_f1") - d.num("_f0");
+                const double floor = loaded ? 0.5 : 0.9;
+                const std::string facts =
+                    fmt::format("{:.2f} s played: {:.0f} of {:.0f} frames shown ({:.0f}%), {:.0f} UI frames with no new picture, playhead moved {:.0f}; "
+                                "UI frame p50 {:.1f} ms, p95 {:.1f} ms, worst {:.1f} ms; load {:.0f} on {} cores",
+                                elapsed, shown, expected, 100.0 * shown / std::max(1.0, expected), d.num("_repeats"), moved,
+                                p50, p95, worst, load[0], cores);
+                d.note(facts);
+                d.timing("1080p60 clip: UI frame while playing (p50)", p50, static_cast<int>(dts.size()), 1000.0 / 60.0, worst);
+                if (std::abs(moved - expected) > 6.0) {
+                    return "the playhead left the clip's clock: " + facts;
+                }
+                if (shown < floor * expected) {
+                    return fmt::format("fewer than {:.0f}% of the frames reached the screen: ", floor * 100.0) + facts;
+                }
+                return std::nullopt;
+            })
+            .step("pointer over the picture",
+                  [](Driver& d) {
+                      const auto& panes = d.create()->viewer().panes();
+                      if (panes.empty()) {
+                          return StepResult::fail("no pane");
+                      }
+                      return d.moveTo(panes.front().pane.x + panes.front().pane.w * 0.9f, panes.front().pane.y + 20.0f);
+                  })
+            .waitFor("paused on a frame",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         if (c == nullptr || c->playing() || !c->settled()) {
+                             return false;
+                         }
+                         d.setNum("_clipFrame", static_cast<double>(c->frame()));
+                         return true;
+                     },
+                     "the pause landed and its frame was decoded", 10.0)
+            .key("Right steps a frame", "Right")
+            .waitFor("frame + 1 shown",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         return c != nullptr && c->settled() && static_cast<double>(c->shownFrame()) == d.num("_clipFrame") + 1.0;
+                     },
+                     "Right moved the playhead one frame and its picture followed", 10.0)
+            .step("drag the slider to three quarters",
+                  [](Driver& d) {
+                      const ui::workspace::ViewRect r = d.create()->viewer().transportRects().scrub;
+                      if (r.w < 20.0f) {
+                          return StepResult::fail("the slider is not drawn");
+                      }
+                      d.setNum("_seekTo", std::round(0.75 * 239.0));
+                      return d.drag(r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.x + r.w * 0.75f, r.y + r.h * 0.5f, 10);
+                  },
+                  10.0)
+            .waitFor("the slider's frame shown",
+                     [](Driver& d) {
+                         auto* c = d.create()->viewer().clip();
+                         return c != nullptr && c->settled() && std::abs(static_cast<double>(c->shownFrame()) - d.num("_seekTo")) <= 1.0;
+                     },
+                     "the picture is the frame three quarters in", 15.0)
+            .cleanup("Escape", [](Driver& d) { return d.key("Escape"); })
+            .cleanup("the rail back at its top", [](Driver& d) {
+                if (d.create() != nullptr) {
+                    d.create()->resetResultsScroll();
+                }
+                return StepResult::done();
+            })
             .take());
 
     // A reference picture the agent kept in the project (reference.fetch_image, reference.board) is a card in Create's

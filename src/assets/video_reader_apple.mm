@@ -1,5 +1,9 @@
-// Native video reading: AVFoundation's AVAssetReader (see video_reader.hpp). Frames come out as 32BGRA pixel buffers
-// and are swizzled to RGBA8 on the CPU, one row at a time. Compiled with ARC (src/CMakeLists.txt).
+// Native video reading (see video_reader.hpp): AVAssetReader hands out the compressed samples (a pass-through read, no
+// decoding of its own) and a VideoToolbox decompression session decodes them on the reader's thread, marked real-time so
+// a loaded machine does not starve it, into 32BGRA pixel buffers swizzled to RGBA8 into the caller's frame. Samples come
+// in decode order; frames go out in presentation order through a short reorder queue. Decoding our own samples is what
+// lets a reader that is behind skip the frames no other frame refers to (most B-frames) without decoding them.
+// Compiled with ARC (src/CMakeLists.txt).
 
 #ifdef __APPLE__
 
@@ -11,10 +15,14 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <system_error>
+#include <vector>
 
 namespace avgen::assets {
 
@@ -48,11 +56,40 @@ NSArray<AVAssetTrack*>* loadTracks(AVAsset* asset, AVMediaType mediaType, NSErro
     return result;
 }
 
+// A sample's first attachment `key` (nullptr when it has none).
+const void* attachment(CMSampleBufferRef sample, CFStringRef key) {
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    if (attachments == nullptr || CFArrayGetCount(attachments) == 0) {
+        return nullptr;
+    }
+    return CFDictionaryGetValue(static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0)), key);
+}
+
+// A sample that starts a group of pictures (no NotSync attachment, or one that says false).
+bool isSync(CMSampleBufferRef sample) {
+    const void* notSync = attachment(sample, kCMSampleAttachmentKey_NotSync);
+    return notSync == nullptr || notSync == kCFBooleanFalse;
+}
+
+// A sample no other sample refers to (a B-frame, usually): skipping it costs no other frame.
+bool isDisposable(CMSampleBufferRef sample) {
+    return attachment(sample, kCMSampleAttachmentKey_IsDependedOnByOthers) == kCFBooleanFalse;
+}
+
 class NativeReader final : public VideoReader {
 public:
     explicit NativeReader(std::filesystem::path file) : file_(std::move(file)) {}
 
-    ~NativeReader() override { stop(); }
+    ~NativeReader() override {
+        stop();
+        if (session_ != nullptr) {
+            VTDecompressionSessionInvalidate(session_);
+            CFRelease(session_);
+        }
+        if (format_ != nullptr) {
+            CFRelease(format_);
+        }
+    }
 
     Result<void> open() {
         @autoreleasepool {
@@ -87,9 +124,19 @@ public:
             if (![counter startReading]) {
                 return fail("video: cannot read '{}': {}", file_.string(), errorText(counter.error));
             }
+            // The keyframes' times too: a sample whose attachments do not say NotSync starts a group of pictures. A
+            // pass-through read gives the samples' own times, which with B-frames start a few frames after the track's
+            // presentation start (the edit list that hides the reorder delay is not applied): they count from the
+            // earliest sample time, which is frame 0.
+            std::vector<double> keyTimes;
+            double earliest = std::numeric_limits<double>::infinity();
             while (CMSampleBufferRef sample = [out copyNextSampleBuffer]) {
                 if (CMSampleBufferGetNumSamples(sample) > 0) {
                     ++info_.frames;
+                    earliest = std::min(earliest, CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
+                    if (isSync(sample)) {
+                        keyTimes.push_back(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
+                    }
                 }
                 CFRelease(sample);
             }
@@ -104,6 +151,26 @@ public:
                 fps = static_cast<double>(info_.frames) / info_.durationSeconds;
             }
             info_.fps = fps > 0.0 ? fps : 30.0;
+            for (const double t : keyTimes) {
+                info_.keyframes.push_back(
+                    static_cast<std::uint64_t>(std::max<long long>(0, std::llround((t - earliest) * info_.fps - 0.25))));
+            }
+            std::sort(info_.keyframes.begin(), info_.keyframes.end());
+            earliest_ = earliest;
+            // The decoder: VideoToolbox, hardware where the machine has it, real-time so it keeps its priority under load.
+            NSArray* formats = track_.formatDescriptions;
+            if (formats.count == 0) {
+                return fail("video: '{}' has no format description", file_.string());
+            }
+            format_ = (__bridge CMVideoFormatDescriptionRef)formats[0];
+            CFRetain(format_);
+            NSDictionary* destination = @{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)};
+            const OSStatus made = VTDecompressionSessionCreate(kCFAllocatorDefault, format_, nullptr,
+                                                               (__bridge CFDictionaryRef)destination, nullptr, &session_);
+            if (made != noErr || session_ == nullptr) {
+                return fail("video: '{}' cannot be decoded here (VideoToolbox error {})", file_.string(), made);
+            }
+            VTSessionSetProperty(session_, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
         }
         return {};
     }
@@ -118,7 +185,7 @@ public:
         return restart(index);
     }
 
-    Result<std::optional<VideoFrame>> readNext() override {
+    Result<bool> readNext(VideoFrame& frame, bool dropDisposable) override {
         @autoreleasepool {
             if (reader_ == nil) {
                 if (auto r = restart(next_); !r) {
@@ -126,6 +193,28 @@ public:
                 }
             }
             for (;;) {
+                // A decoded frame leaves once the queue is deeper than any reordering (or the file has ended).
+                if (!pending_.empty() && (ended_ || pending_.size() > kReorder)) {
+                    auto first = std::min_element(pending_.begin(), pending_.end(),
+                                                  [](const Pending& x, const Pending& y) { return x.index < y.index; });
+                    const Pending out = *first;
+                    pending_.erase(first);
+                    if (out.index < next_) { // before the wanted frame (decoded only as a reference)
+                        CVPixelBufferRelease(out.pixels);
+                        continue;
+                    }
+                    frame.index = out.index;
+                    const bool ok = copyPixels(out.pixels, frame);
+                    CVPixelBufferRelease(out.pixels);
+                    if (!ok) {
+                        return fail("video: '{}' gave a frame in an unexpected pixel format", file_.string());
+                    }
+                    next_ = out.index + 1;
+                    return true;
+                }
+                if (ended_) {
+                    return false;
+                }
                 CMSampleBufferRef sample = [output_ copyNextSampleBuffer];
                 if (sample == nullptr) {
                     if (reader_.status == AVAssetReaderStatusFailed) {
@@ -133,42 +222,92 @@ public:
                         stop();
                         return fail("video: reading '{}' failed: {}", file_.string(), why);
                     }
-                    return std::optional<VideoFrame>{};
+                    VTDecompressionSessionWaitForAsynchronousFrames(session_);
+                    ended_ = true;
+                    continue;
                 }
-                CVImageBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
-                if (pixels == nullptr || CMSampleBufferGetNumSamples(sample) == 0) {
+                if (CMSampleBufferGetNumSamples(sample) == 0) {
                     CFRelease(sample);
                     continue;
                 }
-                const double seconds = CMTimeGetSeconds(CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(sample), start_));
-                const auto index = static_cast<std::uint64_t>(std::max<long long>(0, std::llround(seconds * info_.fps - 0.25)));
-                if (index < next_) { // before the wanted frame (the reader starts at a keyframe), or a duplicate time
-                    CFRelease(sample);
+                const auto index = indexOf(sample);
+                if (!synced_) {
+                    // Decoding starts on a keyframe at or before the wanted frame.
+                    if (!isSync(sample)) {
+                        CFRelease(sample);
+                        continue;
+                    }
+                    if (index > next_ && from_ > 0) {
+                        // The read began past the keyframe it needed: begin a group of pictures earlier.
+                        CFRelease(sample);
+                        const std::uint64_t wanted = next_;
+                        if (auto r = startAt(wanted, keyframeAtOrBefore(from_ - 1)); !r) {
+                            return std::unexpected(r.error());
+                        }
+                        continue;
+                    }
+                    synced_ = true;
+                }
+                if (isDisposable(sample) && (index < next_ || dropDisposable)) {
+                    CFRelease(sample); // nothing refers to it and it will not be shown: not decoded at all
                     continue;
                 }
-                VideoFrame frame;
-                frame.index = index;
-                const bool ok = copyPixels(pixels, frame);
+                VTDecodeInfoFlags flags = 0;
+                std::vector<Pending>* queue = &pending_;
+                const OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(
+                    session_, sample, 0, &flags,
+                    ^(OSStatus decoded, VTDecodeInfoFlags, CVImageBufferRef image, CMTime, CMTime) {
+                      if (decoded == noErr && image != nullptr) {
+                          queue->push_back(Pending{index, CVPixelBufferRetain(image)});
+                      }
+                    });
                 CFRelease(sample);
-                if (!ok) {
-                    return fail("video: '{}' gave a frame in an unexpected pixel format", file_.string());
+                if (status != noErr) {
+                    stop();
+                    return fail("video: decoding '{}' failed (VideoToolbox error {})", file_.string(), status);
                 }
-                next_ = index + 1;
-                return std::optional<VideoFrame>(std::move(frame));
             }
         }
     }
 
 private:
+    struct Pending {
+        std::uint64_t index = 0;
+        CVPixelBufferRef pixels = nullptr;
+    };
+    // Frames held back for reordering: B-frames come after the frames they sit between in decode order.
+    static constexpr std::size_t kReorder = 4;
+
+    // The frame a sample shows (its time counted from the earliest sample time, which is frame 0).
+    [[nodiscard]] std::uint64_t indexOf(CMSampleBufferRef sample) const {
+        const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)) - earliest_;
+        return static_cast<std::uint64_t>(std::max<long long>(0, std::llround(t * info_.fps - 0.25)));
+    }
+
     void stop() {
         if (reader_ != nil && reader_.status == AVAssetReaderStatusReading) {
             [reader_ cancelReading];
         }
         reader_ = nil;
         output_ = nil;
+        for (const Pending& p : pending_) {
+            CVPixelBufferRelease(p.pixels);
+        }
+        pending_.clear();
+        ended_ = false;
+        synced_ = false;
     }
 
-    Result<void> restart(std::uint64_t index) {
+    // The keyframe at or before frame `index`.
+    [[nodiscard]] std::uint64_t keyframeAtOrBefore(std::uint64_t index) const {
+        auto it = std::upper_bound(info_.keyframes.begin(), info_.keyframes.end(), index);
+        return it == info_.keyframes.begin() ? 0 : *(it - 1);
+    }
+
+    Result<void> restart(std::uint64_t index) { return startAt(index, keyframeAtOrBefore(index)); }
+
+    // Reads the compressed samples from keyframe `key` on, for frame `index`.
+    Result<void> startAt(std::uint64_t index, std::uint64_t key) {
         @autoreleasepool {
             stop();
             NSError* error = nil;
@@ -176,12 +315,11 @@ private:
             if (reader_ == nil) {
                 return fail("video: cannot read '{}': {}", file_.string(), errorText(error));
             }
-            NSDictionary* settings = @{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)};
-            output_ = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track_ outputSettings:settings];
+            output_ = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track_ outputSettings:nil];
             output_.alwaysCopiesSampleData = NO;
             [reader_ addOutput:output_];
-            // Half a frame early, so the wanted frame's own time is inside the range whatever the rounding.
-            const double from = std::max(0.0, (static_cast<double>(index) - 0.5) / info_.fps);
+            // Half a frame before the keyframe, so its own time is inside the range whatever the rounding.
+            const double from = std::max(0.0, (static_cast<double>(key) - 0.5) / info_.fps);
             reader_.timeRange = CMTimeRangeMake(CMTimeAdd(start_, CMTimeMakeWithSeconds(from, 60000)), kCMTimePositiveInfinity);
             if (![reader_ startReading]) {
                 const std::string why = errorText(reader_.error);
@@ -189,6 +327,7 @@ private:
                 return fail("video: cannot read '{}': {}", file_.string(), why);
             }
             next_ = index;
+            from_ = key;
         }
         return {};
     }
@@ -205,14 +344,15 @@ private:
         frame.width = w;
         frame.height = h;
         frame.rgba.resize(static_cast<std::size_t>(w) * h * 4);
+        // BGRA to RGBA a word at a time (swap bytes 0 and 2, alpha opaque), a loop the compiler vectorises.
         for (std::uint32_t y = 0; y < h; ++y) {
             const std::uint8_t* src = base + static_cast<std::size_t>(y) * stride;
             std::uint8_t* dst = frame.rgba.data() + static_cast<std::size_t>(y) * w * 4;
             for (std::uint32_t x = 0; x < w; ++x) {
-                dst[x * 4 + 0] = src[x * 4 + 2];
-                dst[x * 4 + 1] = src[x * 4 + 1];
-                dst[x * 4 + 2] = src[x * 4 + 0];
-                dst[x * 4 + 3] = 255;
+                std::uint32_t v;
+                std::memcpy(&v, src + x * 4, 4);
+                v = (v & 0x0000FF00u) | ((v >> 16) & 0xFFu) | ((v & 0xFFu) << 16) | 0xFF000000u;
+                std::memcpy(dst + x * 4, &v, 4);
             }
         }
         CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
@@ -226,6 +366,13 @@ private:
     AVAssetReader* reader_ = nil;
     AVAssetReaderTrackOutput* output_ = nil;
     CMTime start_ = kCMTimeZero;
+    double earliest_ = 0.0;  // the earliest sample time (frame 0), in the samples' own timeline
+    CMVideoFormatDescriptionRef format_ = nullptr;
+    VTDecompressionSessionRef session_ = nullptr;
+    std::vector<Pending> pending_;
+    bool ended_ = false;     // the samples ran out: what is queued leaves in order
+    bool synced_ = false;    // decoding has begun on a keyframe
+    std::uint64_t from_ = 0; // the keyframe the current read began on
     std::uint64_t next_ = 0; // the index the next `readNext` returns at the least
 };
 

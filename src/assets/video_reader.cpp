@@ -10,14 +10,15 @@ Result<VideoFrame> readVideoFrame(VideoReader& reader, std::uint64_t index) {
     if (auto s = reader.seek(index); !s) {
         return std::unexpected(s.error());
     }
-    auto frame = reader.readNext();
-    if (!frame) {
-        return std::unexpected(frame.error());
+    VideoFrame frame;
+    auto read = reader.readNext(frame, false);
+    if (!read) {
+        return std::unexpected(read.error());
     }
-    if (!frame->has_value()) {
+    if (!*read) {
         return fail("video: frame {} is past the end of the file", index);
     }
-    return std::move(**frame);
+    return frame;
 }
 
 bool isVideoFile(const std::filesystem::path& file) {
