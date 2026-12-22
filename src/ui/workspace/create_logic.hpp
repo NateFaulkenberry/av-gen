@@ -377,6 +377,7 @@ public:
     // (`flushWaiting`). Cleared on a project switch.
     void queue(std::string text) { waiting_.push_back(std::move(text)); }
     [[nodiscard]] const std::vector<std::string>& waiting() const { return waiting_; }
+    void clearWaiting() { waiting_.clear(); }
     // Starts the next iteration with the waiting messages, then `draft` when it is not empty. False when refused.
     bool sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now);
 
