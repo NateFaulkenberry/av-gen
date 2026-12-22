@@ -136,6 +136,9 @@ struct LiveEvent {
     ai::Activity call;
     bool running = false;
     bool failed = false;
+    bool dryRun = false;   // a refused dry run: the agent checking an edit, not a failure to show
+    std::string error;     // what the tool said when it failed (its title when it said nothing)
+    std::string failTitle; // the tool's name, for the error row
     std::size_t index = 0; // the step's position in the task's list: stable, so it keys the row
 };
 
@@ -143,6 +146,30 @@ struct LiveEvents {
     std::vector<LiveEvent> events;                          // the orchestrator's, with a marker where each delegation began
     std::map<std::string, std::vector<LiveEvent>> delegated; // an agent's calls, by the delegation they belong to
 };
+
+void noteFailure(LiveEvent& e, const ai::Activity& a) {
+    if (a.kind != ai::ActivityKind::ToolFailed) {
+        return;
+    }
+    e.dryRun = a.dryRun;
+    e.error = a.detail.empty() ? a.title : a.detail;
+    e.failTitle = a.title.empty() ? std::string("A step failed") : a.title;
+}
+
+// A failure the thread shows as its own row (a refused dry run is the agent checking an edit, and stays a step).
+bool isErrorRow(const LiveEvent& e) { return !e.text && !e.delegation && e.failed && !e.dryRun && !e.error.empty(); }
+
+ThreadRow errorRowOf(const Iteration& it, const LiveEvent& e, std::size_t& failures) {
+    ThreadRow r;
+    r.kind = ThreadRowKind::Error;
+    r.key = fmt::format("{}/fail{}", it.id, ++failures);
+    r.iteration = it.id;
+    r.n = it.n;
+    r.title = e.failTitle;
+    r.text = e.error;
+    r.folded = true;
+    return r;
+}
 
 LiveEvents liveEventsOf(const ai::AgentTask& task) {
     const std::vector<ai::Activity> steps = task.activities();
@@ -171,6 +198,7 @@ LiveEvents liveEventsOf(const ai::AgentTask& task) {
                     if (e.running && e.call.title == a.title) {
                         e.running = false;
                         e.failed = a.kind == ai::ActivityKind::ToolFailed;
+                        noteFailure(e, a);
                         e.call.target = a.target.empty() ? e.call.target : a.target;
                         e.call.mutates = a.mutates;
                         e.call.durationMs = a.durationMs;
@@ -193,15 +221,27 @@ LiveEvents liveEventsOf(const ai::AgentTask& task) {
             e.index = i;
             events.push_back(std::move(e));
         } else if (a.kind == ai::ActivityKind::ToolCompleted || a.kind == ai::ActivityKind::ToolFailed) {
+            bool matched = false;
             for (LiveEvent& e : events) {
                 if (!e.text && !e.delegation && e.running && e.call.title == a.title) {
                     e.running = false;
                     e.failed = a.kind == ai::ActivityKind::ToolFailed;
+                    noteFailure(e, a);
                     e.call.target = a.target.empty() ? e.call.target : a.target;
                     e.call.mutates = a.mutates;
                     e.call.durationMs = a.durationMs;
+                    matched = true;
                     break;
                 }
+            }
+            if (!matched && a.kind == ai::ActivityKind::ToolFailed) {
+                // A failure whose start the steps never showed is still a failure, where it was recorded.
+                LiveEvent e;
+                e.call = a;
+                e.failed = true;
+                noteFailure(e, a);
+                e.index = i;
+                events.push_back(std::move(e));
             }
         }
     }
@@ -251,10 +291,9 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
                 // from. It stays in the step list.
                 continue;
             } else if (a.kind == ai::ActivityKind::ToolFailed) {
+                // The failure itself is a row of `liveRows`, where it happened; here only that it happened.
                 ++failures;
                 recoveredAfterLast = false;
-                row(ThreadRowKind::Error, fmt::format("fail{}", failures), a.detail.empty() ? a.title : a.detail,
-                    a.title.empty() ? std::string("A step failed") : a.title);
             } else if (failures > 0 && a.kind == ai::ActivityKind::ToolCompleted && a.success) {
                 recoveredAfterLast = true;
             }
@@ -483,8 +522,15 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
     }
     // Pass 2: rows. A long run of calls keeps its newest `kVisibleSteps` and says how many it folded.
     std::set<std::string> placedAgents;
+    std::size_t failures = 0;
     std::size_t i = 0;
     while (i < events.size()) {
+        if (isErrorRow(events[i])) {
+            // A tool that failed: its own row, where it happened (folded; its words open on a click).
+            out.push_back(errorRowOf(it, events[i], failures));
+            ++i;
+            continue;
+        }
         if (events[i].delegation) {
             // ADR-2420: the agent's row, where the hand-off happened. Its calls are inside it, not in the thread.
             const std::string& id = events[i].call.delegation;
@@ -492,6 +538,13 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
             if (v != views.end() && placedAgents.insert(id).second) {
                 const auto calls = all.delegated.find(id);
                 out.push_back(delegationRow(it, *v, calls != all.delegated.end() ? calls->second : std::vector<LiveEvent>{}, elapsed));
+                if (calls != all.delegated.end()) {
+                    for (const LiveEvent& c : calls->second) {
+                        if (isErrorRow(c)) {
+                            out.push_back(errorRowOf(it, c, failures));
+                        }
+                    }
+                }
             }
             ++i;
             continue;
@@ -508,7 +561,7 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
             continue;
         }
         std::size_t j = i;
-        while (j < events.size() && !events[j].text && !events[j].delegation) {
+        while (j < events.size() && !events[j].text && !events[j].delegation && !isErrorRow(events[j])) {
             ++j;
         }
         const std::size_t run = j - i;
@@ -544,6 +597,13 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
         if (placedAgents.insert(v.toolUseId).second) {
             const auto calls = all.delegated.find(v.toolUseId);
             out.push_back(delegationRow(it, v, calls != all.delegated.end() ? calls->second : std::vector<LiveEvent>{}, elapsed));
+            if (calls != all.delegated.end()) {
+                for (const LiveEvent& c : calls->second) {
+                    if (isErrorRow(c)) {
+                        out.push_back(errorRowOf(it, c, failures));
+                    }
+                }
+            }
         }
     }
     if (statusOf(it) == IterationStatus::Working) {
@@ -716,6 +776,18 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         if (m.role != "agent" && !placed.contains(m.id)) {
             rows.push_back(messageRow(m, 0));
         }
+            if (card.kind == ThreadRowKind::Status && card.key.ends_with("/recovered")) {
+                // "Recovered." follows the last failure it speaks of, so the orchestrator's closing words stay last.
+                std::size_t at = rows.size();
+                for (std::size_t k = rows.size(); k-- > 0 && rows[k].iteration == it.id;) {
+                    if (rows[k].kind == ThreadRowKind::Error && rows[k].folded) {
+                        at = k + 1;
+                        break;
+                    }
+                }
+                rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at), std::move(card));
+                continue;
+            }
     }
     if (in.waiting != nullptr) {
         for (std::size_t i = 0; i < in.waiting->size(); ++i) {

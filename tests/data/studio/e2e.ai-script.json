@@ -367,6 +367,35 @@
       ]
     },
     {
+      "contains": "INLINE-ERRORS",
+      "turns": [
+        {
+          "text": "Trying two edits.",
+          "toolCalls": [
+            {
+              "id": "ie1",
+              "name": "document.patch",
+              "arguments": {
+                "document": "project",
+                "patch": [{"op": "add", "path": "/sequence/actors/-/bogus_one", "value": 1}]
+              }
+            },
+            {
+              "id": "ie2",
+              "name": "document.patch",
+              "arguments": {
+                "document": "project",
+                "patch": [{"op": "add", "path": "/sequence/actors/-/bogus_two", "value": 2}]
+              }
+            }
+          ]
+        },
+        {
+          "text": "Both edits were refused, so nothing changed."
+        }
+      ]
+    },
+    {
       "contains": "MODEL-B",
       "turns": [
         {

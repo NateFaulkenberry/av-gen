@@ -134,7 +134,7 @@ TEST_CASE("The thread is built from the journal: sections, messages, system card
     CHECK(keys.size() == rows.size());
 }
 
-TEST_CASE("A live step that failed is a card, and a later success says it recovered", "[ui][create][thread]") {
+TEST_CASE("A live step that failed is a folded row where it happened, and a later success says it recovered", "[ui][create][thread]") {
     Iteration it;
     it.id = "s-1/task-1";
     it.n = 1;
@@ -147,20 +147,24 @@ TEST_CASE("A live step that failed is a card, and a later success says it recove
     failed.detail = "wave.wgsl:41 unknown identifier `phaseOffset`";
     failed.success = false;
     it.task->append(failed);
-    std::vector<ThreadRow> cards = systemCards(it, {});
-    REQUIRE(cards.size() == 1);
+    // The failure is a row of the live events, where it happened (folded); the system cards say only that it recovered.
+    std::vector<ThreadRow> cards = liveRows(it, "");
+    REQUIRE(cards.size() == 2); // the failure, then "Working" (the task still runs)
     CHECK(cards[0].kind == ThreadRowKind::Error);
+    CHECK(cards[0].folded);
     CHECK(cards[0].title == "shader.compile");
     CHECK(cards[0].text == failed.detail);
+    CHECK(cards[1].kind == ThreadRowKind::Working);
+    CHECK(systemCards(it, {}).empty());
 
     ai::Activity ok;
     ok.kind = ai::ActivityKind::ToolCompleted;
     ok.title = "shader.compile";
     it.task->append(ok);
     cards = systemCards(it, {});
-    REQUIRE(cards.size() == 2);
-    CHECK(cards[1].kind == ThreadRowKind::Status);
-    CHECK(cards[1].text == "Recovered.");
+    REQUIRE(cards.size() == 1);
+    CHECK(cards[0].kind == ThreadRowKind::Status);
+    CHECK(cards[0].text == "Recovered.");
 }
 
 TEST_CASE("An account switch between iterations is a status line", "[ui][create][thread]") {
