@@ -561,7 +561,7 @@ int openOwnFolder(int parent, const char* name) {
 // art/src/blender/<asset>.blend. Read through no link, as readRunFile; written through art/src and art/src/blender only
 // when each is a real folder (a link there is refused, never followed), into a new file then renamed over the old one, so
 // a link left at the destination is replaced, not written through.
-Result<void> keepSource(int runDir, const fs::path& art, const std::string& asset) {
+Result<void> keepSource(int runDir, const fs::path& art, const std::string& name) {
     const int in = ::openat(runDir, "source.blend", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (in < 0) {
         return fail("the run saved no scene");
@@ -583,7 +583,6 @@ Result<void> keepSource(int runDir, const fs::path& art, const std::string& asse
         ::close(in);
         return fail("art/src/blender is not a folder of the project's");
     }
-    const std::string name = asset + ".blend";
     const std::string temp = fmt::format(".{}.avgen-{}-{}", name, ::getpid(), gScratchCounter.fetch_add(1));
     const int out = ::openat(dirFd, temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     bool ok = out >= 0;
@@ -612,6 +611,13 @@ Result<void> keepSource(int runDir, const fs::path& art, const std::string& asse
     ::close(in);
     if (out >= 0) {
         ok = ::close(out) == 0 && ok;
+    }
+    // The file it replaces is kept as <name>1 (Blender's own backup name), so a replaced source is never lost.
+    struct stat old{};
+    if (ok && ::fstatat(dirFd, name.c_str(), &old, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(old.st_mode)) {
+        const std::string backup = name + "1";
+        (void)::unlinkat(dirFd, backup.c_str(), 0);
+        ok = ::renameat(dirFd, name.c_str(), dirFd, backup.c_str()) == 0;
     }
     ok = ok && ::renameat(dirFd, temp.c_str(), dirFd, name.c_str()) == 0;
     const int err = errno;
@@ -2454,8 +2460,28 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
         const std::string asset =
             arguments.contains("asset") ? arguments.at("asset").get<std::string>() : assetFromProduced(produced);
         if (!asset.empty()) {
-            if (auto kept = keepSource(workFd, project / "art", asset); kept) {
-                source = "art/src/blender/" + asset + ".blend";
+            // The asset's source is replaced only by a run that opened it (or when there is none yet). Any other run
+            // naming the asset -- a side job in an empty scene, say -- keeps its scene beside it as <asset>-N.blend,
+            // so the model's own file is never overwritten by something else.
+            const fs::path dir = project / "art" / "src" / "blender";
+            std::string name = asset + ".blend";
+            std::error_code ec;
+            bool openedIt = false;
+            if (arguments.contains("blendFile") && arguments.at("blendFile").is_string()) {
+                const fs::path given{arguments.at("blendFile").get<std::string>()};
+                const fs::path full = given.is_absolute() ? given : project / given;
+                openedIt = fs::exists(dir / name, ec) && fs::equivalent(full, dir / name, ec);
+            }
+            if (!openedIt && fs::exists(dir / name, ec)) {
+                for (int n = 2; n < 10000; ++n) {
+                    name = fmt::format("{}-{}.blend", asset, n);
+                    if (!fs::exists(dir / name, ec)) {
+                        break;
+                    }
+                }
+            }
+            if (auto kept = keepSource(workFd, project / "art", name); kept) {
+                source = "art/src/blender/" + name;
                 removed.clear();
                 produced = producedFiles(project, before, scanArtFolder(project), &removed);
             } else {

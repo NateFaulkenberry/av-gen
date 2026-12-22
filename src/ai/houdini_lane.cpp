@@ -1701,12 +1701,19 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         if (!asset.empty()) {
             const fs::path dir = realProject / "art" / "src" / "houdini";
             source = json::object();
+            // A source this run replaces is kept beside it (<asset>.bak.py, <asset>.bak.<ext>), so it is never lost.
+            if (fs::is_regular_file(dir / (asset + ".py"), ec)) {
+                fs::rename(dir / (asset + ".py"), dir / (asset + ".bak.py"), ec);
+            }
             std::ofstream(dir / (asset + ".py"), std::ios::binary) << code;
             source["script"] = "art/src/houdini/" + asset + ".py";
             const fs::path saved{doc.value("hipSaved", std::string{})};
             const std::string ext = saved.extension().string();
             if (!saved.empty() && inside(resolvedPath(saved), resolvedPath(job)) && (ext == ".hip" || ext == ".hipnc" || ext == ".hiplc") &&
                 fs::is_regular_file(saved, ec)) {
+                if (fs::is_regular_file(dir / (asset + ext), ec)) {
+                    fs::rename(dir / (asset + ext), dir / (asset + ".bak" + ext), ec);
+                }
                 fs::copy_file(saved, dir / (asset + ext), fs::copy_options::overwrite_existing, ec);
                 if (!ec) {
                     source["scene"] = "art/src/houdini/" + asset + ext;
