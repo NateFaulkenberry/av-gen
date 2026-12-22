@@ -455,7 +455,10 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
     CHECK(prelude.find("compute_device_type = \"NONE\"") != std::string::npos);
     CHECK(prelude.find("_s.cycles.device = \"CPU\"") != std::string::npos);
     CHECK(prelude.find("load_post") != std::string::npos);
-    CHECK(prelude.find("512") != std::string::npos);
+    // A render is capped at 1280 on the long side: medium, enough to judge a picture by.
+    CHECK(prelude.find("_long > 1280") != std::string::npos);
+    CHECK(prelude.find("* 1280 / _long") != std::string::npos);
+    CHECK(prelude.find("_long > 512") == std::string::npos);
     CHECK(prelude.ends_with("# ---- the art agent's script ----\n"));
     // The CLI runs the code with an empty namespace: bpy, bmesh and mathutils must be imported by the prelude, before
     // anything uses them.
@@ -463,7 +466,10 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
           std::string::npos);
     CHECK(prelude.find("import bpy, bmesh, mathutils") < prelude.find("_avgen_bpy.app.handlers"));
     // The preview helper: the person's pictures, into the preview folder, with the scene's own settings put back.
-    CHECK(prelude.find("def avgen_preview(name, target=None, turntable=False, size=512)") != std::string::npos);
+    CHECK(prelude.find("def avgen_preview(name, target=None, turntable=False, size=1024)") != std::string::npos);
+    CHECK(prelude.find("min(int(size), 1280)") != std::string::npos);
+    CHECK(prelude.find("_cell = min(_size, 640) if turntable else _size") != std::string::npos);
+    CHECK(prelude.find("def avgen_preview_clip(clip, armature=None, frames=4, size=384, name=None)") != std::string::npos);
     CHECK(prelude.find("BLENDER_WORKBENCH") != std::string::npos);
     CHECK(prelude.find("AVGEN_PREVIEW, _stem + \".png\"") != std::string::npos);
     CHECK(prelude.find("_scene.render.engine, _scene.render.resolution_x") != std::string::npos);
@@ -509,6 +515,16 @@ avgen_preview("turn", target=_obj, turntable=True)
 _after = (_avgen_bpy.context.scene.render.engine, _avgen_bpy.context.scene.render.resolution_x, _avgen_bpy.context.scene.camera)
 assert _before == _after, (_before, _after)
 assert not _avgen_os.path.exists(_avgen_os.path.join(AVGEN_ART, "work", "_preview_frames"))
+def _dims(_n):
+    _i = _avgen_bpy.data.images.load(_avgen_os.path.join(AVGEN_PREVIEW, _n + ".png"))
+    _d = tuple(_i.size)
+    _avgen_bpy.data.images.remove(_i)
+    return _d
+assert _dims("one") == (1024, 1024), _dims("one")
+assert _dims("turn") == (2560, 1280), _dims("turn")
+assert _dims("whole")[0] == 1024, _dims("whole")
+avgen_preview("big", target=_obj, size=5000)
+assert _dims("big") == (1280, 1280), _dims("big")
 )PY";
     }
     const std::string command = "'" + blender.string() + "' -b --factory-startup --python-exit-code 1 --python '" + script.string() + "' > '" +
@@ -1856,7 +1872,8 @@ result = {"engine": scene.render.engine, "device": scene.cycles.device, "percent
     CHECK(out.at("engine") == "CYCLES");
     CHECK(out.at("device") == "CPU");
     CHECK(out.at("compute") == "NONE");
-    CHECK(out.at("percentage").get<int>() <= 27); // 1920 wide capped to 512
+    CHECK(out.at("percentage").get<int>() <= 66); // 1920 wide capped to 1280
+    CHECK(out.at("percentage").get<int>() >= 60);
     CHECK(fs::file_size(project / "art" / "out" / "obelisk.glb") > 100);
     bool glbListed = false;
     for (const json& f : made.result.at("produced")) {

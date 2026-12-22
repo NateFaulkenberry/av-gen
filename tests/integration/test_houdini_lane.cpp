@@ -591,6 +591,13 @@ TEST_CASE("Houdini's help: search over the installation's help zips, and one pag
     CHECK_FALSE(ai::HoudiniDocs(root / "missing").search("box", "", 5));
 }
 
+TEST_CASE("The Houdini preview is medium by default: 1024 pixels, at most 1280", "[ai][art][houdini][preview-size]") {
+    const std::string& src = ai::houdiniRunnerSource();
+    CHECK(src.find("def avgen_preview(node, asset, size=1024, samples=16)") != std::string::npos);
+    CHECK(src.find("size = max(64, min(int(size), 1280))") != std::string::npos);
+    CHECK(src.find("min(int(size), 512)") == std::string::npos);
+}
+
 TEST_CASE("The Houdini lane's code reads no credential and no environment", "[ai][art][houdini][adr3092][security]") {
     for (const char* file : {"src/ai/houdini_lane.cpp", "src/ai/houdini_lane.hpp", "src/ai/art_apps.cpp", "src/ai/art_apps.hpp"}) {
         std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / file);

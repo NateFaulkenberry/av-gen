@@ -9891,7 +9891,7 @@
             "type": "integer"
           },
           "height": {
-            "description": "Pixels (default: the project's render height)",
+            "description": "Pixels (default: the project's render height; a height alone sets the width the same way)",
             "maximum": 16384.0,
             "minimum": 1.0,
             "type": "integer"
@@ -9979,7 +9979,7 @@
             "type": "string"
           },
           "width": {
-            "description": "Pixels (default: the project's render width)",
+            "description": "Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)",
             "maximum": 16384.0,
             "minimum": 1.0,
             "type": "integer"
@@ -10386,7 +10386,7 @@
             "type": "number"
           },
           "height": {
-            "description": "Pixels (default: the project's render height)",
+            "description": "Pixels (default: the project's render height; a height alone sets the width the same way)",
             "maximum": 16384.0,
             "minimum": 1.0,
             "type": "integer"
@@ -10482,7 +10482,7 @@
             "type": "string"
           },
           "width": {
-            "description": "Pixels (default: the project's render width)",
+            "description": "Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)",
             "maximum": 16384.0,
             "minimum": 1.0,
             "type": "integer"

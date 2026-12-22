@@ -80,7 +80,7 @@ art/src/<app>/          editable sources, one folder per application (below)
 art/materials/<name>/   tileable texture maps not tied to one model (Designer), with their handoff.json
 art/work/<asset>/       what one application hands the next: <asset>.obj (or .glb, .fbx), maps/, handoff.json
 art/out/<asset>.glb     FINAL: the only model file asset.import takes
-art/preview/            small pictures the person sees as cards in Create: <asset>_<app>.png
+art/preview/            medium pictures (about 1024 px) the person sees as cards in Create: <asset>_<app>.png
 ```
 
 **Sources and engine-ready files stay apart.** An asset's editable source goes in `art/src/<app>/`, never in `art/out`

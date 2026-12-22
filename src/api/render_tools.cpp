@@ -519,8 +519,7 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     }
     const app::RenderSettings& project = engine.renderSettings();
     request.fps = args.value("fps", project.fps);
-    request.width = args.value("width", project.width);
-    request.height = args.value("height", project.height);
+    std::tie(request.width, request.height) = requestedSize(args, project.width, project.height);
     request.tier = args.value("tier", std::string{});
     request.preRoll = args.value("preRoll", true); // ADR-2235
     if (!(request.fps > 0.0) || request.width == 0 || request.height == 0) {
@@ -928,8 +927,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         schema::object({{"frame", schema::integer("The frame index at `fps` (frame / fps seconds)", 0.0)},
                         {"time", schema::number("Seconds; used when `frame` is not given", 0.0)},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
-                        {"width", schema::integer("Pixels (default: the project's render width)", 1.0, 16384.0)},
-                        {"height", schema::integer("Pixels (default: the project's render height)", 1.0, 16384.0)},
+                        {"width", schema::integer("Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)", 1.0, 16384.0)},
+                        {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
                         {"path", schema::string("The image to write, .png or .exr; relative to the project folder; "
                                                 "inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
@@ -994,8 +993,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
         schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"")},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
-                        {"width", schema::integer("Pixels (default: the project's render width)", 1.0, 16384.0)},
-                        {"height", schema::integer("Pixels (default: the project's render height)", 1.0, 16384.0)},
+                        {"width", schema::integer("Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)", 1.0, 16384.0)},
+                        {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
                         {"output", schema::string("png or exr (a folder of frames) or video (a file)",
                                                   {"png", "exr", "video"})},
                         {"path", schema::string("The folder (png, exr) or movie file (video, .mp4 or .mov); relative "

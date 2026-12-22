@@ -73,8 +73,8 @@ script again.
   as `art/work/<asset>/<asset>_pieces.obj` (a group per piece) and `art/out/<asset>.motion.json` (each piece's move and
   turn per frame). The node gives unpacked polygons with a primitive `name` per piece; each piece must keep its points
   over the range. At most 255 pieces. Returns the files;
-- `avgen_preview(node, asset, size=384, samples=16)`: a Karma CPU render framed on the geometry, into
-  `art/preview/<asset>_houdini.png` (at most 512 px);
+- `avgen_preview(node, asset, size=1024, samples=16)`: a Karma CPU render framed on the geometry, into
+  `art/preview/<asset>_houdini.png` (at most 1280 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
 
 The result also lists `produced` (the files the run wrote), `source` (the script and scene kept in

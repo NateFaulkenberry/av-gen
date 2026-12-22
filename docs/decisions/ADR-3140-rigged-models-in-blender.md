@@ -66,7 +66,7 @@ New clips are keyed on the supplied armature in Blender and exported beside the 
 - Two presets, `avgen_clip_idle` (breathing) and `avgen_clip_look_around`; the skill has recipes for sit down and sit
   idle, a wave and a walk cycle, and plain shared clip names (`Idle`, `LookAround`, `SitDown`, `SitIdle`, `Wave`, `Walk`)
   so a scene can name the same clip on every creature.
-- `avgen_preview_clip(clip, frames, size)` renders up to 8 frames at up to 256 pixels on the CPU (Cycles, 8 samples, a
+- `avgen_preview_clip(clip, frames, size)` renders up to 8 frames at up to 384 pixels (256 at first; the default is 384) on the CPU (Cycles, 8 samples, a
   temporary orthographic camera and sun framed on the skinned meshes) and writes one strip,
   `art/preview/<armature>_<clip>.png`. Temporary frames, camera, light and world are removed afterwards. (art/preview
   PNGs show as cards in the rail through separate work.)

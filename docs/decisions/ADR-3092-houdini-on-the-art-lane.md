@@ -40,7 +40,7 @@ and `houdini.read_doc`, the art agent's only.
   `watermarkedRenders`. "No licenses could be found" turns Houdini's half of the lane off with a reason; the lane never
   opens a login or a licence dialog.
 - **The runner's helpers.** `avgen_export_obj(node, asset)` writes `art/work/<asset>/<asset>.obj` and `handoff.json`;
-  `avgen_export_glb` refuses unless the licence allows glTF; `avgen_preview` renders a small Karma CPU preview into
+  `avgen_export_glb` refuses unless the licence allows glTF; `avgen_preview` renders a Karma CPU preview (1024 px by default, at most 1280; 384 and 512 at first) into
   `art/preview/<asset>_houdini.png`. `saveAs` keeps the script as `art/src/houdini/<name>.py`, the asset's source.
 - **The docs.** `houdini.search_docs` and `houdini.read_doc` read the installation's help zips with the system libarchive
   (as ADR-3088): no Houdini process, no licence, no network.

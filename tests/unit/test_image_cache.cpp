@@ -253,3 +253,26 @@ TEST_CASE("A solid colour comes out of the cache with the file's own RGB, within
         }
     }
 }
+
+TEST_CASE("A 1280 px review picture is a small thumbnail in the card cache and whole in the viewer cache",
+          "[ui][kit][images][preview-size]") {
+    const auto file = pngRgba("review-1280.png", 1280, 720, {90, 120, 200, 255});
+    {
+        ImageCache cards(std::make_unique<Recorder>()); // the Results cards: 320 x 180 slots
+        const ImageCache::Image img = settle(cards, file);
+        REQUIRE(img.ready());
+        CHECK(img.width <= 320);
+        CHECK(img.height <= 180);
+    }
+    {
+        ImageCache::Options viewer; // the result viewer: 1920 x 1080 slots
+        viewer.atlas = 4096;
+        viewer.slotWidth = 1920;
+        viewer.slotHeight = 1080;
+        ImageCache cache(viewer, std::make_unique<Recorder>());
+        const ImageCache::Image img = settle(cache, file);
+        REQUIRE(img.ready());
+        CHECK(img.width == 1280);
+        CHECK(img.height == 720);
+    }
+}

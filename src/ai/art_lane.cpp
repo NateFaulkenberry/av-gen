@@ -1349,7 +1349,7 @@ def avgen_clip_look_around(name="LookAround", bone="Head", seconds=4.0, degrees=
     return avgen_finish_clip(act, True, arm)
 
 
-def avgen_preview_clip(clip, armature=None, frames=4, size=256, name=None):
+def avgen_preview_clip(clip, armature=None, frames=4, size=384, name=None):
     """Render `frames` evenly spaced frames of a clip side by side into one PNG strip, art/preview/<name>.png (default
     <armature>_<clip>), on the CPU at `size` pixels a frame, framed on the model from the front-right. Look at it before
     you export. Returns the strip's path relative to the project."""
@@ -1359,7 +1359,7 @@ def avgen_preview_clip(clip, armature=None, frames=4, size=256, name=None):
         raise ValueError("no clip %r" % (clip,))
     scene = _avgen_bpy.context.scene
     frames = max(1, min(int(frames), 8))
-    size = max(64, min(int(size), 256))
+    size = max(64, min(int(size), 384))
     ad = arm.animation_data_create()
     old_action = ad.action
     mutes = [(t, t.mute) for t in ad.nla_tracks]
@@ -1617,18 +1617,19 @@ def avgen_retarget(source, target, name, bone_map=None, frames=None, root_motion
 
 // ---- the prelude ------------------------------------------------------------------------------------------------------
 
-// avgen_preview(name, target=None, turntable=False, size=512): a small picture of the scene (or of `target`, an object or
+// avgen_preview(name, target=None, turntable=False, size=1024): a medium picture of the scene (or of `target`, an object or
 // a list of them) in art/preview/<name>.png, where Create shows it to the person as a result card. Blender's Workbench
 // engine, which needs no lights, no GPU shading setup and no samples; headless. A scene with no camera gets one framing
-// the target. A turntable is a contact sheet of eight views around the target. The scene's own render settings, camera
+// the target. A turntable is a contact sheet of eight views around the target, each at most 640 px. The scene's own render settings, camera
 // and engine are put back afterwards, so the script goes on with Cycles on the CPU as before.
 // Kept apart from the fmt string below: Python's braces and fmt's do not mix.
 constexpr const char* kPreviewHelper = R"PY(
-def avgen_preview(name, target=None, turntable=False, size=512):
+def avgen_preview(name, target=None, turntable=False, size=1024):
     import math as _m
     import mathutils as _mu
     _scene = _avgen_bpy.context.scene
-    _size = max(64, min(int(size), 512))
+    _size = max(64, min(int(size), 1280))
+    _cell = min(_size, 640) if turntable else _size
     _stem = "".join(_c if (_c.isalnum() or _c in "-_ ") else "-" for _c in str(name)).strip(" .") or "preview"
     if target is None:
         _objs = [_o for _o in _scene.objects if _o.type in ("MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES") and not _o.hide_render]
@@ -1654,8 +1655,8 @@ def avgen_preview(name, target=None, turntable=False, size=512):
     _frames = []
     try:
         _scene.render.engine = "BLENDER_WORKBENCH"
-        _scene.render.resolution_x = _size
-        _scene.render.resolution_y = _size if (turntable or target is not None or _scene.camera is None) else int(_size * _kept[2] / max(_kept[1], 1))
+        _scene.render.resolution_x = _cell
+        _scene.render.resolution_y = _cell if (turntable or target is not None or _scene.camera is None) else int(_cell * _kept[2] / max(_kept[1], 1))
         _scene.render.resolution_percentage = 100
         _scene.render.image_settings.file_format = "PNG"
         _scene.display.shading.light = "STUDIO"
@@ -1686,17 +1687,17 @@ def avgen_preview(name, target=None, turntable=False, size=512):
             import numpy as _np
             _cols = 4
             _rows = (_views + _cols - 1) // _cols
-            _sheet = _np.zeros((_rows * _size, _cols * _size, 4), dtype=_np.float32)
+            _sheet = _np.zeros((_rows * _cell, _cols * _cell, 4), dtype=_np.float32)
             _sheet[..., 3] = 1.0
             for _i, _f in enumerate(_frames):
                 _img = _avgen_bpy.data.images.load(_f)
                 _w, _h = _img.size
                 _px = _np.array(_img.pixels[:], dtype=_np.float32).reshape(_h, _w, 4)
                 _r, _c = divmod(_i, _cols)
-                _y = (_rows - 1 - _r) * _size
-                _sheet[_y:_y + _h, _c * _size:_c * _size + _w] = _px
+                _y = (_rows - 1 - _r) * _cell
+                _sheet[_y:_y + _h, _c * _cell:_c * _cell + _w] = _px
                 _avgen_bpy.data.images.remove(_img)
-            _out = _avgen_bpy.data.images.new("_avgen_turntable", _cols * _size, _rows * _size)
+            _out = _avgen_bpy.data.images.new("_avgen_turntable", _cols * _cell, _rows * _cell)
             _out.pixels = _sheet.reshape(-1).tolist()
             _out.filepath_raw = _avgen_os.path.join(AVGEN_PREVIEW, _stem + ".png")
             _out.file_format = "PNG"
@@ -1752,8 +1753,8 @@ def _avgen_cpu_small(*_args):
         except Exception:
             pass
         _long = max(_s.render.resolution_x, _s.render.resolution_y) * _s.render.resolution_percentage / 100.0
-        if _long > 512:
-            _s.render.resolution_percentage = max(1, int(_s.render.resolution_percentage * 512 / _long))
+        if _long > 1280:
+            _s.render.resolution_percentage = max(1, int(_s.render.resolution_percentage * 1280 / _long))
 _avgen_bpy.app.handlers.load_post.append(_avgen_cpu_small)
 _avgen_cpu_small()
 )PY",
