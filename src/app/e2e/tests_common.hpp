@@ -96,5 +96,6 @@ void addDesignerTests(std::vector<TestDef>& out); // ADR-3093
 void addPainterTests(std::vector<TestDef>& out);  // ADR-3130
 void addUiBatchTests(std::vector<TestDef>& out);
 void addUiBatchThreadTests(std::vector<TestDef>& out);
+void addUiBatchTransportTests(std::vector<TestDef>& out);
 
 } // namespace avgen::app::e2e
