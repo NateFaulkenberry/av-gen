@@ -1398,6 +1398,53 @@ TEST_CASE("blender.run keeps the asset's source as art/src/blender/<asset>.blend
     lane.stop();
 }
 
+// A run that names an existing asset but did not open its source (a side job in an empty scene) must not replace the
+// model's own file: its scene is kept beside it as <asset>-N.blend. A run that opened the source replaces it, and the
+// file it replaced stays as <asset>.blend1.
+TEST_CASE("blender.run never overwrites an asset's source with a scene that did not open it", "[ai][art][adr3091]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("blendkeep");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    const fs::path src = project / "art" / "src" / "blender";
+    const auto bytes = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    REQUIRE(lane.call("blender.run", json{{"code", "glb out/bridge.glb 1 1 1\n"}, {"asset", "bridge"}}, [] { return false; })
+                .success);
+    REQUIRE(fs::is_regular_file(src / "bridge.blend"));
+    // Mark the model's own file, so any replacement of it shows (the stand-in writes the same bytes every time).
+    std::ofstream(src / "bridge.blend", std::ios::binary | std::ios::trunc) << "THE BRIDGE ITSELF";
+    const std::string first = bytes(src / "bridge.blend");
+
+    // A side job naming the asset, from an empty scene: the source stays as it was.
+    const api::CallResult side =
+        lane.call("blender.run", json{{"code", "sleep 1\n"}, {"asset", "bridge"}}, [] { return false; });
+    INFO(side.toWire().dump());
+    REQUIRE(side.success);
+    CHECK(bytes(src / "bridge.blend") == first);
+    CHECK(fs::is_regular_file(src / "bridge-2.blend"));
+    CHECK(side.result.at("source") == "art/src/blender/bridge-2.blend");
+
+    // A run that opened the source replaces it; the old one is kept as bridge.blend1.
+    const api::CallResult edit = lane.call(
+        "blender.run",
+        json{{"code", "glb out/bridge.glb 2 2 2\n"}, {"asset", "bridge"}, {"blendFile", "art/src/blender/bridge.blend"}},
+        [] { return false; });
+    INFO(edit.toWire().dump());
+    REQUIRE(edit.success);
+    CHECK(edit.result.at("source") == "art/src/blender/bridge.blend");
+    CHECK(fs::is_regular_file(src / "bridge.blend1"));
+    CHECK(bytes(src / "bridge.blend1") == first);
+    lane.stop();
+}
+
 TEST_CASE("blender.run returns a script's result whatever its JSON type, and refuses one json cannot hold",
           "[ai][art][adr3091]") {
     if (!ai::artSandboxSupported()) {
