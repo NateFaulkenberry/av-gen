@@ -39,7 +39,7 @@ void ClipPlayer::work() {
     // The picture someone is watching: the decode keeps its pace while builds and renders load every core.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-    auto opened = assets::openVideoReader(file_);
+    auto opened = assets::openClipReader(file_);
     {
         std::lock_guard lock(mutex_);
         if (!opened) {

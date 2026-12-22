@@ -61,6 +61,13 @@ public:
 // Frame `index` alone: `seek` then `readNext`.
 [[nodiscard]] Result<VideoFrame> readVideoFrame(VideoReader& reader, std::uint64_t index);
 
+// What the clip player opens: a video file, or an image sequence named by any one of its frames (a PNG whose name ends in
+// digits, like `frame_000042.png`): the frames of its folder with the same name and digit count, in order, shown at the
+// frame rate the sequence's own `avgen-render.json` records (30 when it records none).
+[[nodiscard]] Result<std::unique_ptr<VideoReader>> openClipReader(const std::filesystem::path& file);
+// A PNG named like a frame of a sequence (a name ending in digits).
+[[nodiscard]] bool isSequenceFrame(const std::filesystem::path& file);
+
 // The video files the viewer can open: .mp4 and .mov (case does not matter).
 [[nodiscard]] bool isVideoFile(const std::filesystem::path& file);
 

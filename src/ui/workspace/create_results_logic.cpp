@@ -291,9 +291,14 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.image = str(*first, "path");
             c.imageHash = str(*first, "sha256");
         }
+        // A rendered image sequence plays in the viewer like a video: it is named by its first frame.
+        c.sequence = c.kind == ResultKind::Clip && c.video.empty() && !c.image.empty();
+        if (c.sequence) {
+            c.video = c.image;
+        }
         const std::string named = !c.image.empty() ? c.image : !c.video.empty() ? c.video : str(files->front(), "path");
         const std::filesystem::path p(named);
-        c.title = c.kind == ResultKind::Clip && c.video.empty() ? p.parent_path().filename().string()
+        c.title = c.kind == ResultKind::Clip && (c.video.empty() || c.sequence) ? p.parent_path().filename().string()
                                                                  : p.stem().string();
         if (c.title.empty()) {
             c.title = c.job;
