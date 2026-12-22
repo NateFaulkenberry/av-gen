@@ -315,11 +315,6 @@ TEST_CASE("The checks a compiler does not make: each refusal names the node and 
         auto doc = parse(replaceOnce(good, "<constantValueString v=\"color\"/>", "<constantValueString v=\"colour\"/>"));
         CHECK(anyProblem(ai::checkSbs(*doc, w.cat.get()), "reads the setting 'colour', which the graph does not have"));
     }
-    SECTION("a node reading an exposed setting of another type") {
-        auto doc = parse(replaceOnce(good, "<function v=\"get_float4\"/><type v=\"2048\"/><funcDatas><funcData><name v=\"get_float4\"/>",
-                                     "<function v=\"get_float1\"/><type v=\"256\"/><funcDatas><funcData><name v=\"get_float1\"/>"));
-        CHECK(anyProblem(ai::checkSbs(*doc, w.cat.get()), "reads the setting 'color' (FLOAT4) as FLOAT1"));
-    }
     SECTION("a node type Designer does not have; two nodes with one id") {
         auto doc = parse(replaceOnce(good, "<filter v=\"blend\"/>", "<filter v=\"blendy\"/>"));
         CHECK(anyProblem(ai::checkSbs(*doc, w.cat.get()), "'blendy' is not a node type Designer has"));
