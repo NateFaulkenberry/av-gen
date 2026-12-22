@@ -806,8 +806,8 @@ void DemoDriver::buildC2() {
                 r.capture("09-box-note.png");
                 std::string why;
                 st.tasksBefore = a.ai_->history().size();
-                if (!invoke(ws::cmd::kRequestRevision, why)) {
-                    r.fail("9", "Request revision: " + why);
+                if (!invoke(ws::cmd::kSend, why)) {
+                    r.fail("9", "Send with the note: " + why);
                     return true;
                 }
                 st.stage = 1;
@@ -1262,8 +1262,8 @@ void DemoDriver::buildJourney() {
             ws::CreateWorkspace& create = *a.create_;
             if (st.stage == 0) {
                 std::string why;
-                if (!invoke(ws::cmd::kRequestRevision, why)) {
-                    r.fail("7", "Request revision: " + why);
+                if (!invoke(ws::cmd::kSend, why)) {
+                    r.fail("7", "Send with the notes: " + why);
                     return true;
                 }
                 st.stage = 1;

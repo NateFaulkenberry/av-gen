@@ -91,6 +91,7 @@ struct ThreadRow {
     std::string recovery;  // Error: what happened to the work ("Everything it changed was rolled back together.")
     std::string at;        // ISO-8601, shown relative
     std::size_t feedback = 0; // Person: notes on results sent with it (C1); 0 draws nothing
+    std::vector<std::string> feedbackLines; // Person: those notes' words, in the order they were made
     // Activity: where the call stands. `running` until its result; `failed` when the tool refused or errored; `undone`
     // when it changed the project and the iteration was rolled back (Stop, a failure).
     bool running = false;
@@ -110,6 +111,7 @@ struct ThreadInputs {
     const IterationLog* log = nullptr;
     const std::vector<std::string>* waiting = nullptr;
     const ThreadNotices* notices = nullptr;
+    const std::vector<app::JournalNote>* notes = nullptr; // the notes sent with an iteration are listed under its message
     std::function<std::string(const std::string&)> accountLabel;
 };
 [[nodiscard]] std::vector<ThreadRow> buildThread(const ThreadInputs& in);

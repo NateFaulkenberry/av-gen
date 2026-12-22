@@ -487,7 +487,9 @@ std::vector<const Note*> NotesController::shown() const {
         return out;
     }
     for (const Note* n : model->notes().live()) {
-        if (n->status != "resolved" || showResolved_) {
+        // What is still to be sent: a note sent with a message (or resolved before) has nothing left to do in the list. It
+        // stays stored, and the thread shows it with its request.
+        if (n->status == "open") {
             out.push_back(n);
         }
     }
@@ -654,14 +656,6 @@ void NotesController::drawRow(const Note& n, float width) {
         copyText(editText_, n.text);
     }
     ImGui::SameLine();
-    if (n.status == "resolved") {
-        if (ImGui::SmallButton("Reopen")) {
-            model->record(model->notes().reopen(n.id));
-        }
-    } else if (ImGui::SmallButton("Resolve")) {
-        model->record(model->notes().resolve(n.id));
-    }
-    ImGui::SameLine();
     if (ImGui::SmallButton("Delete")) {
         model->record(model->notes().remove(n.id));
     }
@@ -695,6 +689,12 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::PopID();
     (void)lineH;
 }
+
+void NotesController::beginTimeNote() {
+    NoteDraft d;
+    d.kind = "time";
+    d.source = "viewport";
+    d.time = now();
     // With a clip shown, the note is on that clip, at the frame under its playhead.
     if (clipNow_ && clipNow_->stamp + 2 >= ImGui::GetFrameCount()) {
         const ResultView& c = clipNow_->view;
@@ -709,106 +709,32 @@ void NotesController::drawRow(const Note& n, float width) {
             d.time = c.time;
         }
     }
-
-void NotesController::beginTimeNote() {
-    NoteDraft d;
-    d.kind = "time";
-    d.source = "viewport";
-    d.time = now();
     beginField(std::move(d), Surface::List);
 }
 
-void NotesController::drawSection(float maxHeight) {
+float NotesController::listHeight(float cap) const {
     if (model == nullptr || model->store == nullptr || !model->store->session.projectOpen()) {
-        return;
-    }
-    const Palette& p = palette();
-    const NotesModel& notes = model->notes();
-    const std::size_t openCount = notes.openCount();
-    std::size_t resolved = 0;
-    for (const Note* n : notes.live()) {
-        resolved += n->status == "resolved" ? 1 : 0;
+        return 0.0f;
     }
     const bool listField = field_ && field_->surface == Surface::List && !field_->script;
-    // ADR-2671: no notes, no section. The picture teaches how to make the first one; Time note is in the panel's menu.
-    if (notes.live().empty() && !listField && model->addressed().empty()) {
+    const std::size_t rows = shown().size();
+    if (rows == 0 && !listField) {
+        return 0.0f;
+    }
+    const float fieldH = listField ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 8.0f : 0.0f;
+    return std::min(cap, fieldH + (rows > 0 ? 8.0f + 66.0f * static_cast<float>(rows) : 0.0f));
+}
+
+void NotesController::drawList(float height) {
+    if (height <= 0.0f || model == nullptr) {
         return;
     }
-    kit::gap(kit::Gap::Group);
-    // The header: what there is, then the actions on the right, Request revision the primary one while notes are open.
-    kit::row();
-    kit::strong("Notes");
-    ImGui::SameLine();
-    muted(openCount == 0 ? std::string("none open") : fmt::format("{} open", openCount));
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const auto buttonW = [&](const char* label) { return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f; };
-    const float revisionW = std::max(kit::metrics().dialogButtonMinWidth,
-                                     ImGui::CalcTextSize("Request revision").x + kit::metrics().dialogButtonPadX * 2.0f);
-    const float resolvedW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Resolved").x;
-    float total = buttonW("Time note");
-    total += resolved > 0 ? resolvedW + style.ItemSpacing.x : 0.0f;
-    total += openCount > 0 ? revisionW + style.ItemSpacing.x : 0.0f;
-    // Right-aligned on the header's line when they fit; a narrow region wraps them (ADR-2672).
-    kit::sameLineRight(total);
-    bool firstAction = true;
-    if (resolved > 0) {
-        ImGui::Checkbox("Resolved", &showResolved_);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Show the resolved notes too");
-        }
-        firstAction = false;
-    }
-    if (!firstAction) {
-        kit::flow(buttonW("Time note"));
-    }
-    if (ImGui::Button("Time note")) {
-        beginTimeNote();
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
-    }
-    if (openCount > 0) {
-        kit::flow(revisionW);
-        const session::Gate gate = host.revisionGate ? host.revisionGate() : session::Gate::ok();
-        if (kit::dialogButton("Request revision", true, gate) && host.requestRevision) {
-            host.requestRevision();
-        }
-        if (gate.enabled() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Start the next iteration with the open notes in its briefing. What you typed in the "
-                              "message box goes with it.");
-        }
-    }
-    // What the last iteration addressed.
-    for (const CreateModel::Addressed& a : model->addressed()) {
-        ImGui::PushID(a.iteration.c_str());
-        kit::row();
-        ImGui::PushStyleColor(ImGuiCol_Text, p.success);
-        ImGui::TextUnformatted(fmt::format("Iteration #{} was sent {} note{}.", a.n, a.notes.size(),
-                                           a.notes.size() == 1 ? "" : "s")
-                                   .c_str());
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        if (ImGui::Button(a.notes.size() == 1 ? "Resolve it" : "Resolve them")) {
-            model->record(model->notes().resolveSentWith(a.iteration));
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Keep open")) {
-            model->record(model->notes().reopenSentWith(a.iteration));
-        }
-        ImGui::PopID();
-    }
-    drawListField();
-    const std::vector<const Note*> rows = shown();
-    if (rows.empty()) {
-        if (!notes.live().empty()) {
-            muted("Every note is resolved. Tick Resolved to see them.", true);
-        }
-        return;
-    }
-    const float width = ImGui::GetContentRegionAvail().x;
-    const float height = std::min(maxHeight, 8.0f + 66.0f * static_cast<float>(rows.size()));
+    // The open notes sit above the message box: the list grows with each note up to `height`, then scrolls. A note leaves it
+    // when it is sent with a message (it stays stored with that request).
     if (ImGui::BeginChild("notes-list", ImVec2(0.0f, height), ImGuiChildFlags_None)) {
-        for (const Note* n : rows) {
+        drawListField();
+        const float width = ImGui::GetContentRegionAvail().x;
+        for (const Note* n : shown()) {
             drawRow(*n, width - 4.0f);
         }
     }
@@ -871,9 +797,6 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // ADR-2670: the stage's own hover, never `IsWindowHovered()`: on the press frame the stage button is the active item
     // and the window reads as not hovered, so a click on the picture was never seen.
     const bool overPicture = pane.hovered && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
-        if (pane.clip && pane.role == 'A') {
-            clipNow_ = ClipNow{target, ImGui::GetFrameCount()}; // what a time note made now would be on
-        }
     // The notes first, so a press on one selects it rather than starting a mark.
     // A clip's notes show while the playhead is on the frame they were made on (ADR-2730).
     std::vector<const Note*> mine;
@@ -947,6 +870,9 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
         }
         if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
             target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
+        }
+        if (pane.clip && pane.role == 'A') {
+            clipNow_ = ClipNow{target, ImGui::GetFrameCount()}; // what a time note made now would be on
         }
         std::optional<NoteDraft> made = paneTool_.update(rect, over, "result", target.time);
         if (!made && pendingPin_ && pendingPin_->job == card.job) {

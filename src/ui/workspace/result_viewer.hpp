@@ -75,6 +75,8 @@ public:
     std::function<std::vector<std::uint64_t>(const ResultCard&)> noteFrames;
     // The right-click menu's hooks: a pin on a result at a screen point, and the host revealing a result's file.
     std::function<void(const std::string& job, float x, float y)> addNote;
+    // The transport row's Time note: a note on the moment shown (set by the host; the button shows only when it is).
+    std::function<void()> timeNote;
     std::function<void(const std::filesystem::path& file)> reveal;
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;

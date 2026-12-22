@@ -61,7 +61,6 @@ inline constexpr const char* kSend = "create.send";
 inline constexpr const char* kStop = "create.stop";
 inline constexpr const char* kUndoIteration = "create.undo_iteration";
 inline constexpr const char* kToggleDetails = "create.toggle_details";
-inline constexpr const char* kRequestRevision = "create.request_revision"; // C1: send the open notes as the next iteration
 } // namespace cmd
 
 // ---- an iteration's status ---------------------------------------------------------------------------------------
@@ -263,14 +262,15 @@ struct ComposerFacts {
     bool taskRunning = false; // a task is running, paused or waits for a decision (the plane runs one at a time)
     bool hasText = false;
     std::size_t waiting = 0;  // messages kept for the orchestrator's next turn
+    std::size_t openNotes = 0; // notes that go with the next message (Send carries them)
     bool showActive = false;  // a show is running: nothing is sent on its own
 };
 // Send: while an iteration runs, Send keeps the message for the next turn ("N waiting"); otherwise it starts one with
 // the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
 [[nodiscard]] session::Gate stopGate(const ComposerFacts& f);
-// C1: Request revision starts the next iteration with the open notes in its briefing. Like Send, but it needs notes, and
-// it never queues: it waits for the running iteration to end.
+// C1: sending with open notes starts the next iteration with them in its briefing. It needs notes, and it never queues: the
+// notes wait for the running iteration to end.
 [[nodiscard]] session::Gate revisionGate(const ComposerFacts& f, std::size_t openNotes);
 // What Send does now.
 enum class SendAction : std::uint8_t { Start, Queue };

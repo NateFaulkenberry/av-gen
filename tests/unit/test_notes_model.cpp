@@ -331,6 +331,20 @@ TEST_CASE("Sent notes are resolved or reopened with their iteration", "[ui][note
     CHECK(m.openCount() == 0);
 }
 
+TEST_CASE("Send carries open notes: it needs no words when notes are open, and never queues them", "[ui][notes][gate]") {
+    ComposerFacts f;
+    f.hasPlane = true;
+    f.configured = true;
+    f.projectOpen = true;
+    CHECK(sendGate(f).state == GateState::Disabled); // no words, no notes
+    f.openNotes = 2;
+    CHECK(sendGate(f).enabled()); // the notes alone are a request
+    f.taskRunning = true;
+    CHECK(sendGate(f).state == GateState::Disabled); // while it runs, only words queue; the notes wait for it to end
+    f.hasText = true;
+    CHECK(sendGate(f).enabled());
+}
+
 TEST_CASE("Request revision needs notes, an assistant and a free control plane", "[ui][notes][gate]") {
     ComposerFacts f;
     f.hasPlane = true;

@@ -13,6 +13,8 @@ namespace {
 
 std::optional<std::string> transportVisible(Driver& d) {
     const std::string where = fmt::format("at {:.0f}x{:.0f}", d.windowWidth(), d.windowHeight());
+    const Item* timeNote = d.find(exactly(kResults, "Time note"));
+    const Item* play = d.find(byId(kResults, "##clip-play"));
     for (const char* id : {"##clip-back", "##clip-play", "##clip-forward", "##clip-scrub"}) {
         const Item* it = d.find(byId(kResults, id));
         if (it == nullptr) {
@@ -24,17 +26,28 @@ std::optional<std::string> transportVisible(Driver& d) {
                                std::max(0.0f, it->rect.y1 - it->clip.y1), it->rect.y1 - it->rect.y0);
         }
     }
+    if (timeNote == nullptr) {
+        return fmt::format("{}: Time note is not in the Results panel", where);
+    }
+    const Item* scrub = d.find(byId(kResults, "##clip-scrub"));
+    // Time note is in the transport row: level with the buttons, after the slider and the readout, whole.
+    if (std::abs((timeNote->rect.y0 + timeNote->rect.y1) - (play->rect.y0 + play->rect.y1)) > 8.0f) {
+        return fmt::format("{}: Time note is not level with the transport buttons", where);
+    }
+    if (timeNote->rect.x0 < scrub->rect.x1 || timeNote->rect.x1 > timeNote->clip.x1 + 0.5f) {
+        return fmt::format("{}: Time note is not whole, after the readout", where);
+    }
     return std::nullopt;
 }
 
 } // namespace
 
 void addUiBatchTransportTests(std::vector<TestDef>& out) {
-    T t("regress.clip-transport-room", "regress", "the clip's previous, play and next buttons are whole at every window size");
+    T t("regress.clip-transport-room", "regress", "the clip's previous, play and next buttons are whole, with Time note in their row, at every window size");
     t.screen("Create > Results viewer")
         .component("result viewer transport, notes row")
         .expect("with a clip shown, at the default, the smallest and a large window, the three buttons and the slider are "
-                "fully inside the viewer")
+                "fully inside the viewer, and Time note sits in their row after the readout")
         .tag("real-input")
         .tag("regress")
         .step("project", needProject, 20.0)
