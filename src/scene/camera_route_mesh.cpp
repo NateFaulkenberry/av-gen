@@ -96,7 +96,8 @@ glm::vec3 closestPointOnTriangle(const glm::vec3& p, const glm::vec3& a, const g
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
 
-TriBvh::TriBvh(const std::vector<glm::vec3>& positions, const std::vector<std::uint32_t>& indices) {
+TriBvh::TriBvh(const std::vector<glm::vec3>& positions, const std::vector<std::uint32_t>& indices,
+               const std::vector<std::uint32_t>& labels) {
     std::vector<Tri> src;
     src.reserve(indices.size() / 3);
     double flatArea = 0.0, area = 0.0;
@@ -105,7 +106,7 @@ TriBvh::TriBvh(const std::vector<glm::vec3>& positions, const std::vector<std::u
         if (ia >= positions.size() || ib >= positions.size() || ic >= positions.size()) {
             continue;
         }
-        Tri t{positions[ia], positions[ib], positions[ic], false};
+        Tri t{positions[ia], positions[ib], positions[ic], false, i / 3 < labels.size() ? labels[i / 3] : kNoLabel};
         const glm::vec3 n = glm::cross(t.b - t.a, t.c - t.a);
         const float twice = glm::length(n);
         if (!(twice > 1e-12f)) {
@@ -215,6 +216,7 @@ TriBvh::Nearest TriBvh::nearest(const glm::vec3& p, float bound, TriFilter filte
                     best.found = true;
                     best.closest = c;
                     best.triangle = i;
+                    best.label = t.label;
                 }
             }
             continue;
@@ -262,6 +264,7 @@ TriBvh::Hit TriBvh::ray(const glm::vec3& origin, const glm::vec3& dir, float tMa
                     best.found = true;
                     best.t = h;
                     best.triangle = i;
+                    best.label = t.label;
                 }
             }
             continue;

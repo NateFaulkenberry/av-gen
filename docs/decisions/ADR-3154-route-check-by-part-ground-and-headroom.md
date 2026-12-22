@@ -44,9 +44,7 @@ clearance by hand, which is the check not doing its job for the two things it mo
   preset's is 12 % of the height, and a gust seldom reaches it), which errs towards reporting a branch the wind might
   put in the lens, never towards missing one. Sweeping the sway through time would make the answer depend on the time of
   the check and on wind that the render's own seek reproduces but this tool does not run; a bound does not. A skinned
-  character is one box in its pose at the moment of the check (a note says so): its animation moves limbs further than
-  any bound short of the clip's whole extent, and a character in a camera's way is better moved by the Auto-director's
-  shot than by a route. A model on ADR-360's wind body is tested at rest, with a note.
+  model was one box in its pose at the moment of the check here; ADR-3179 tests it by its triangles, limb by limb. A model on ADR-360's wind body is tested at rest, with a note.
 - **Same API, new fields.** `from`, `to`, `radius`, `ignore` and `maxProblems` keep their meaning; `groundClearance` and
   `headroomClearance` are new. Problems gain kind `overhead` and a `part`; the result gains `minGround` and
   `minHeadroom`; `tested.boxes` is now `tested.obstacles` (what is tested is no longer always a box), with `triangles`.

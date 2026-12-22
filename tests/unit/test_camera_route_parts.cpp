@@ -281,3 +281,94 @@ TEST_CASE("five thousand scatter instances are checked in a fraction of a second
     const auto again = rig.call("camera.check_route", json{});
     CHECK(again.result == r.result);
 }
+
+namespace {
+
+// A skinned tree in one primitive: a trunk on joint 0 and a limb on joint 1. As one box it is 8.8 x 6 x 0.8, so the
+// whole space under the limb is "inside" it.
+testsupport::GlbMesh skinnedTree(const std::string& node) {
+    testsupport::GlbMesh m;
+    m.node = node;
+    m.material = node;
+    m.color = {0.4f, 0.3f, 0.2f};
+    m.skinned = true;
+    m.jointNames = {"trunk", "limb"};
+    testsupport::appendBox(m, {-0.4f, 0.0f, -0.4f}, {0.4f, 6.0f, 0.4f});
+    const std::size_t trunkVerts = m.positions.size();
+    testsupport::appendBox(m, {0.0f, 4.0f, -0.2f}, {8.0f, 4.4f, 0.2f});
+    for (std::size_t v = 0; v < m.positions.size(); ++v) {
+        m.vertexJoint.push_back(v < trunkVerts ? 0 : 1);
+    }
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("a skinned tree is tested by its triangles: the space under a limb is free, and a limb in the way is named",
+          "[api][camera][route][parts][skinned]") {
+    Rig rig("skinned");
+    const std::array<testsupport::GlbMesh, 1> tree = {skinnedTree("oak")};
+    rig.addModel("oak", "skinned_oak", tree);
+    // Along z at x = 4, under the limb (its underside is 4.0 m up; the eye is 1.7 m up).
+    REQUIRE(rig.run({4.0f, 1.7f, -10.0f}, {4.0f, 1.7f, 10.0f}).success);
+    const auto under = rig.call("camera.check_route", json{});
+    REQUIRE(under.success);
+    INFO(under.result.dump(1));
+    CHECK(under.result.at("clear") == true);
+    REQUIRE(under.result.at("minHeadroom").is_object());
+    CHECK(under.result.at("minHeadroom").at("headroom").get<double>() == Approx(2.3).margin(0.05));
+    CHECK(under.result.at("minHeadroom").at("part") == "limb");
+    // Through the limb: refused, and the limb is named.
+    REQUIRE(rig.run({4.0f, 4.2f, -10.0f}, {4.0f, 4.2f, 10.0f}).success);
+    const auto through = rig.call("camera.check_route", json{});
+    REQUIRE(through.success);
+    INFO(through.result.dump(1));
+    CHECK(through.result.at("clear") == false);
+    REQUIRE(through.result.at("problemCount").get<int>() >= 1);
+    CHECK(through.result.at("problems")[0].at("what") == "oak");
+    CHECK(through.result.at("problems")[0].at("part") == "limb");
+    // Into the trunk: the trunk is named, not the limb.
+    REQUIRE(rig.run({-6.0f, 1.7f, 0.0f}, {0.0f, 1.7f, 0.0f}).success);
+    const auto trunk = rig.call("camera.check_route", json{});
+    REQUIRE(trunk.success);
+    REQUIRE(trunk.result.at("problemCount").get<int>() >= 1);
+    CHECK(trunk.result.at("problems")[0].at("part") == "trunk");
+}
+
+TEST_CASE("a hero tree's limbs block grows its limbs by how far they can bend", "[api][camera][route][parts][skinned]") {
+    Rig rig("skinned_limbs");
+    const std::array<testsupport::GlbMesh, 1> tree = {skinnedTree("oak")};
+    fs::copy_file(testsupport::writeMeshesGlb("routeparts_limbs", tree), rig.folder / "assets/models/limbs.glb",
+                  fs::copy_options::overwrite_existing);
+    const json node{{"name", "oak"}, {"kind", "gltf"}, {"asset", "asset://project/models/limbs.glb"},
+                    {"limbs", {{"strength", 1.0}, {"maxBend", 20.0}}}};
+    const auto made = rig.call("document.patch", json{{"document", "scene"},
+                                                      {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/-"}, {"value", node}}})}});
+    INFO(code(made));
+    REQUIRE(made.success);
+    rig.settle();
+    // The same path as above: 2.3 m under the limb at rest. A 20 degree bend moves the limb's far end about 3 m, so the
+    // path may be inside it when the tree sways: it is reported, and it names the limb.
+    REQUIRE(rig.run({7.0f, 1.7f, -10.0f}, {7.0f, 1.7f, 10.0f}).success);
+    const auto r = rig.call("camera.check_route", json{});
+    REQUIRE(r.success);
+    INFO(r.result.dump(1));
+    CHECK(r.result.at("clear") == false);
+    bool limb = false;
+    for (const json& p : r.result.at("problems")) {
+        limb = limb || p.at("part") == "limb";
+    }
+    CHECK(limb);
+    // At rest (no limbs block) the same path is clear: the allowance is what changed it.
+    Rig still("skinned_still");
+    still.addModel("oak", "still_oak", tree);
+    REQUIRE(still.run({7.0f, 1.7f, -10.0f}, {7.0f, 1.7f, 10.0f}).success);
+    const auto rest = still.call("camera.check_route", json{});
+    REQUIRE(rest.success);
+    CHECK(rest.result.at("clear") == true);
+    // The trunk's foot does not move, so a path along the ground beside it stays clear.
+    REQUIRE(rig.run({-3.0f, 1.7f, -10.0f}, {-3.0f, 1.7f, 10.0f}).success);
+    const auto beside = rig.call("camera.check_route", json{});
+    REQUIRE(beside.success);
+    CHECK(beside.result.at("clear") == true);
+}

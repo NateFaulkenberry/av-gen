@@ -22,8 +22,14 @@ enum class TriFilter : std::uint8_t { All, SkipFlat, OnlyFlat };
 
 class TriBvh {
 public:
-    // `indices` are triples into `positions`; a triple with an index out of range or no area is dropped.
-    TriBvh(const std::vector<glm::vec3>& positions, const std::vector<std::uint32_t>& indices);
+    // What a triangle carries when it was given no label.
+    static constexpr std::uint32_t kNoLabel = 0xFFFFFFFFu;
+
+    // `indices` are triples into `positions`; a triple with an index out of range or no area is dropped. `labels`, when
+    // given, has one entry per triple (a number the caller understands: the limb a triangle belongs to), and a query's
+    // answer carries the label of the triangle it found.
+    TriBvh(const std::vector<glm::vec3>& positions, const std::vector<std::uint32_t>& indices,
+           const std::vector<std::uint32_t>& labels = {});
 
     [[nodiscard]] std::size_t triangles() const { return tris_.size(); }
     [[nodiscard]] glm::vec3 boundsMin() const { return lo_; }
@@ -38,6 +44,7 @@ public:
         float distance = 0.0f;
         glm::vec3 closest{0.0f};
         std::uint32_t triangle = 0;
+        std::uint32_t label = kNoLabel;
     };
     [[nodiscard]] Nearest nearest(const glm::vec3& p, float bound, TriFilter filter) const;
 
@@ -47,6 +54,7 @@ public:
         bool found = false;
         float t = 0.0f;
         std::uint32_t triangle = 0;
+        std::uint32_t label = kNoLabel;
     };
     [[nodiscard]] Hit ray(const glm::vec3& origin, const glm::vec3& dir, float tMax, TriFilter filter) const;
 
@@ -54,6 +62,7 @@ private:
     struct Tri {
         glm::vec3 a, b, c;
         bool flat = false;
+        std::uint32_t label = kNoLabel;
     };
     struct Node {
         glm::vec3 lo, hi;

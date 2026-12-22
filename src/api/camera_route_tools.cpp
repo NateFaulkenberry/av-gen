@@ -267,6 +267,9 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
             for (const std::string& s : set.skipped) {
                 notes.push_back(s);
             }
+            for (const std::string& s : set.notes) {
+                notes.push_back("a skinned model is tested by its triangles in its pose now, grown by how far it can move: " + s);
+            }
             json problems = json::array();
             for (const route::Problem& p : rep.problems) {
                 json j{{"time", std::round(p.time * 100.0) / 100.0},
