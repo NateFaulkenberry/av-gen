@@ -215,17 +215,25 @@ Prefer these three tools to rewriting a whole graph's XML: they check what the c
 - `designer.node_catalogue` finds the nodes you can use, read from the installed Designer: the atomic nodes (blend,
   levels, blur, gradient, warp, uniform colour, ...) and library graphs. Search by words, or pass `node` for one in full:
   image inputs, outputs, and every setting with type, default and choices. Use the names exactly as written. Nodes that
-  need a function graph or an image resource are marked: write those with `designer.cook`.
+  need a function graph or an image resource are marked: write those with `designer.cook`. To read several nodes in full,
+  pass `nodes` (a list of up to 8, each `{node, package}`) in one call instead of one call per node; search once for the
+  area, then read the candidates together, and do not look up a node you have already read.
 - `designer.edit_graph` takes `sbs` (or `name` to start a new empty graph) and `edits`, applied in order:
   `set_param {node, name, value}`, `set_default {setting, value}`, `add_node {type | library (+package), as, params,
   inputs}`, `remove_node {node}`, `connect {node, input, from}`, `disconnect {node, input}`, `expose_input {id, type,
   default, min, max, group, as}` (a setting, or an image input with `image_color` / `image_gray`), `expose_output {id,
-  from, usage}`, `bind_param {node, name, setting}`. A source is a node id, `node.output`, or a name given with `as`
+  from, usage}`, `remove_output {id}` (the exposed output and its output node go together; to replace one, remove it and
+  expose it again), `bind_param {node, name, setting}`. Every node also takes Designer's common settings: `randomseed`,
+  `outputsize` (log2 width and height), `format`, `tiling`, `pixelsize`, `pixelratio`. A source that is just a node id
+  works when the node has one output, or one output named `output` among several; otherwise write `node.output`. A source is a node id, `node.output`, or a name given with `as`
   earlier in the call. Values: a number, a list for vectors and colours, true/false, text. If any edit cannot be applied
   or would break the graph, nothing is written and the reason comes back. Otherwise the previous file is kept as
   `<name>.sbs1`, the graph is compiled to `art/materials/<name>/` and rendered small: `proof.outputs` gives each
   output's mean RGBA and, when the graph compiled before, `changed` and `before`. Read it. An output that came out black or
   unchanged when you meant to change it is a wrong edit even though the compile worked. `check: true` only checks.
+
+An edit is all or nothing. Do not render, or read, the maps an edit adds until that edit has come back successful: they
+do not exist before it, and a render started beside it fails.
 
 A usual order: inspect, search the catalogue for the node, edit, read the proof, render the material at a real size with
 `designer.render` and look at the maps.
