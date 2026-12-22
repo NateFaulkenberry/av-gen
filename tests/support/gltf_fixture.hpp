@@ -99,6 +99,10 @@ struct GlbMesh {
     std::vector<glm::vec3> normals;
     std::vector<std::uint32_t> indices;
     bool skinned = false;
+    // A skinned mesh with several joints: the joint each vertex is on (one per position) and the joints' names. Both
+    // empty: the one-joint skin above.
+    std::vector<std::uint8_t> vertexJoint;
+    std::vector<std::string> jointNames;
     float alpha = 1.0f;   // the base colour's alpha
     bool blend = false;   // alphaMode BLEND (otherwise OPAQUE)
     // ADR-2177. All optional: a mesh that sets none of them writes the same file as before they existed.
@@ -224,7 +228,12 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
             attributes["TEXCOORD_1"] = accessors.size() - 1;
         }
         if (m.skinned) {
-            const std::vector<std::uint8_t> joints(count * 4, 0);
+            std::vector<std::uint8_t> joints(count * 4, 0);
+            if (m.vertexJoint.size() == count) {
+                for (std::size_t v = 0; v < count; ++v) {
+                    joints[v * 4] = m.vertexJoint[v];
+                }
+            }
             std::vector<float> weights(count * 4, 0.0f);
             for (std::size_t v = 0; v < count; ++v) {
                 weights[v * 4] = 1.0f;
@@ -262,9 +271,14 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
                                                 {"material", materials.size() - 1}}}}});
         nlohmann::json node{{"name", m.node}, {"mesh", gltfMeshes.size() - 1}};
         if (m.skinned) {
-            nodes.push_back({{"name", m.node + "_joint"}});
-            skins.push_back({{"joints", {nodes.size() - 1}}});
-            roots.push_back(nodes.size() - 1);
+            nlohmann::json jointList = nlohmann::json::array();
+            const std::size_t jointCount = m.jointNames.empty() ? 1 : m.jointNames.size();
+            for (std::size_t j = 0; j < jointCount; ++j) {
+                nodes.push_back({{"name", m.jointNames.empty() ? m.node + "_joint" : m.jointNames[j]}});
+                jointList.push_back(nodes.size() - 1);
+                roots.push_back(nodes.size() - 1);
+            }
+            skins.push_back({{"joints", jointList}});
             node["skin"] = skins.size() - 1;
         }
         nodes.push_back(std::move(node));

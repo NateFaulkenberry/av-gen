@@ -13,7 +13,9 @@
 //     mesh the path runs over). A ground mesh is never an obstacle for being under the eye; only its steep faces are.
 //   * What is overhead: the first thing straight above the eye (a limb over the path), as headroom.
 //
-// A part that moves (a swaying tree) is tested where it rests, grown by how far it can travel at that height.
+// A part that moves (a swaying tree) is tested where it rests, grown by how far it can travel at that height. A
+// skinned model is tested by its triangles in the pose it has at the moment of the check, each triangle named by the
+// limb (the joint) that moves it, and grown by the travel measured from its clips or its limbs' bend limit.
 //
 // A uniform grid over the obstacles' extents answers "what is within r of this point" by looking at the few cells
 // around it, so the cost of a sample does not grow with the forest. Samples are dense in space as well as time (never
@@ -38,6 +40,14 @@ namespace avgen::scene::route {
 constexpr std::uint32_t kNoPart = 0xFFFFFFFFu;
 constexpr std::uint32_t kTerrainGroup = 0xFFFFFFFFu; // a ground problem's group when the ground is the terrain
 
+// How far a skinned model's surface can travel from where the check found it, by height: `bins` are even slices of world
+// height from `y0`, each `dy` tall, holding the most any vertex in that slice can move (metres).
+struct SwayProfile {
+    float y0 = 0.0f;
+    float dy = 1.0f;
+    std::vector<float> bins;
+};
+
 struct Obstacle {
     glm::vec3 centre{0.0f};
     glm::vec3 half{0.0f}; // half-extents along the box's own axes
@@ -56,6 +66,8 @@ struct Obstacle {
     float swayRootY = 0.0f;
     float swayHeight = 1.0f;
     float swayCurve = 1.0f;
+    // A skinned model: the measured travel by height, used in place of the curve above (the larger of the two applies).
+    std::shared_ptr<const SwayProfile> swayProfile;
 };
 
 struct ObstacleSet {
@@ -65,6 +77,9 @@ struct ObstacleSet {
     std::vector<Obstacle> items;
     // What was left out and why, so the report can say the check was not looking at it.
     std::vector<std::string> skipped;
+    // What a moving model's allowance was measured from ("its limbs bend up to 2.5 degrees a joint"), so the report can
+    // say how the margin was found.
+    std::vector<std::string> notes;
 };
 
 // How far a swaying part can have moved from its rest at height y (0 for one that stands still).

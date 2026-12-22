@@ -148,8 +148,22 @@ float swayMargin(const Obstacle& o, float y) {
     if (!(o.swayReach > 0.0f)) {
         return 0.0f;
     }
-    const float f = std::clamp((y - o.swayRootY) / std::max(o.swayHeight, 1e-3f), 0.0f, 1.0f);
-    return o.swayReach * std::pow(f, o.swayCurve);
+    float formula = 0.0f;
+    if (o.swayHeight > 0.0f && o.swayCurve > 0.0f) {
+        const float f = std::clamp((y - o.swayRootY) / std::max(o.swayHeight, 1e-3f), 0.0f, 1.0f);
+        formula = o.swayReach * std::pow(f, o.swayCurve);
+    }
+    if (!o.swayProfile || o.swayProfile->bins.empty()) {
+        return formula;
+    }
+    // The slice the point is in and its two neighbours: a triangle straddling a slice boundary is covered by both.
+    const SwayProfile& pr = *o.swayProfile;
+    const auto last = static_cast<int>(pr.bins.size()) - 1;
+    const int k = std::clamp(static_cast<int>(std::floor((y - pr.y0) / std::max(pr.dy, 1e-4f))), 0, last);
+    float m = pr.bins[static_cast<std::size_t>(k)];
+    m = std::max(m, pr.bins[static_cast<std::size_t>(std::max(k - 1, 0))]);
+    m = std::max(m, pr.bins[static_cast<std::size_t>(std::min(k + 1, last))]);
+    return std::max(m, formula);
 }
 
 namespace {
@@ -164,6 +178,7 @@ glm::vec3 toLocal(const Obstacle& o, const glm::vec3& p) {
 struct Gap {
     bool found = false;
     float metres = 0.0f;
+    std::uint32_t part = kNoPart; // the limb of the model that was nearest, when the model's triangles name their limbs
 };
 
 Gap shapeGap(const ObstacleSet& set, const Obstacle& o, const glm::vec3& p, float bound) {
@@ -195,13 +210,15 @@ Gap shapeGap(const ObstacleSet& set, const Obstacle& o, const glm::vec3& p, floa
     if (d - m < bound) {
         g.found = true;
         g.metres = d - m;
+        g.part = n.label;
     }
     return g;
 }
 
 // The first thing the vertical ray from p meets on this obstacle (dirY = +1 up, -1 down), in metres, or a negative
 // number. `flatOnly` looks only at floors (the ground); otherwise a ground mesh's floors are skipped.
-float verticalHit(const ObstacleSet& set, const Obstacle& o, const glm::vec3& p, float dirY, float reach, bool flatOnly) {
+float verticalHit(const ObstacleSet& set, const Obstacle& o, const glm::vec3& p, float dirY, float reach, bool flatOnly,
+                  std::uint32_t* label = nullptr) {
     if (o.mesh < 0) {
         if (flatOnly) {
             return -1.0f;
@@ -234,6 +251,9 @@ float verticalHit(const ObstacleSet& set, const Obstacle& o, const glm::vec3& p,
     const glm::vec3 ld = glm::vec3(glm::dot(up, o.axes[0]), glm::dot(up, o.axes[1]), glm::dot(up, o.axes[2])) / o.scale;
     const TriBvh::Hit h = set.meshes[static_cast<std::size_t>(o.mesh)]->ray(
         toLocal(o, p), ld, reach, flatOnly ? TriFilter::OnlyFlat : (o.ground ? TriFilter::SkipFlat : TriFilter::All));
+    if (h.found && label != nullptr) {
+        *label = h.label;
+    }
     return h.found ? h.t : -1.0f;
 }
 
@@ -313,6 +333,7 @@ Report checkRoute(const ObstacleSet& set, const SurfaceFn& surface, const EyeFn&
         bool haveBest = false;
         float best = reach;
         std::size_t bestIndex = 0;
+        std::uint32_t bestPart = kNoPart;
         for (const std::size_t i : cand) {
             const Obstacle& o = set.items[i];
             const float bound = std::max(options.radius, std::min(best, reach));
@@ -320,18 +341,20 @@ Report checkRoute(const ObstacleSet& set, const SurfaceFn& surface, const EyeFn&
             if (!g.found) {
                 continue;
             }
+            const std::uint32_t named = g.part != kNoPart ? g.part : o.part;
             if (g.metres < options.radius) {
-                contact(ProblemKind::Obstacle, o.group, o.part, o.instance, t, p, g.metres);
+                contact(ProblemKind::Obstacle, o.group, named, o.instance, t, p, g.metres);
             }
             if (g.metres < best || (!haveBest && g.metres <= best)) {
                 best = g.metres;
                 bestIndex = i;
+                bestPart = named;
                 haveBest = true;
             }
         }
         if (haveBest) {
             const Obstacle& o = set.items[bestIndex];
-            offer(report.minimum, best, t, ProblemKind::Obstacle, o.group, o.part, o.instance, p);
+            offer(report.minimum, best, t, ProblemKind::Obstacle, o.group, bestPart, o.instance, p);
         }
 
         // The ground: the terrain's surface, and the highest ground mesh under the eye.
@@ -398,9 +421,11 @@ Report checkRoute(const ObstacleSet& set, const SurfaceFn& surface, const EyeFn&
         bool haveHead = false;
         float head = hr;
         const Obstacle* headO = nullptr;
+        std::uint32_t headPart = kNoPart;
         for (const std::size_t i : cand) {
             const Obstacle& o = set.items[i];
-            float up = verticalHit(set, o, p, 1.0f, std::min(head, hr), false);
+            std::uint32_t upLabel = TriBvh::kNoLabel;
+            float up = verticalHit(set, o, p, 1.0f, std::min(head, hr), false, &upLabel);
             if (up < 0.0f) {
                 continue;
             }
@@ -408,15 +433,16 @@ Report checkRoute(const ObstacleSet& set, const SurfaceFn& surface, const EyeFn&
             if (up < head || (!haveHead && up <= head)) {
                 head = up;
                 headO = &o;
+                headPart = upLabel != TriBvh::kNoLabel ? upLabel : o.part;
                 haveHead = true;
             }
         }
         if (haveHead) {
-            offer(report.headroom, head, t, ProblemKind::Overhead, headO->group, headO->part, headO->instance, p);
+            offer(report.headroom, head, t, ProblemKind::Overhead, headO->group, headPart, headO->instance, p);
             if (head < options.headroomClearance) {
-                const Key inContact{static_cast<int>(ProblemKind::Obstacle), headO->group, headO->part, headO->instance};
+                const Key inContact{static_cast<int>(ProblemKind::Obstacle), headO->group, headPart, headO->instance};
                 if (std::find(seen.begin(), seen.end(), inContact) == seen.end()) {
-                    contact(ProblemKind::Overhead, headO->group, headO->part, headO->instance, t, p, head);
+                    contact(ProblemKind::Overhead, headO->group, headPart, headO->instance, t, p, head);
                 }
             }
         }
