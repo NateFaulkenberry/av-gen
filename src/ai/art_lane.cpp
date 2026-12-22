@@ -54,7 +54,7 @@ constexpr const char* kRunDescription =
     "armature, the prelude defines helpers that keep its skeleton, weights and every clip: avgen_import_model (GLB, "
     "glTF or FBX), avgen_attach_to_bone, avgen_export_rigged (a copy, art/out/<asset>_<variant>.glb); new clips with "
     "avgen_new_clip, avgen_key_rotation, avgen_finish_clip and a preview strip with avgen_preview_clip; motion from a "
-    ".bvh with avgen_import_bvh and avgen_retarget. Each run has 10 minutes; ask for up to 30 with `timeoutSeconds`. Split "
+    ".bvh with avgen_import_bvh and avgen_retarget. Call avgen_help() to list every helper with its signature and what it does; inspect.getsource shows its code. Each run has 10 minutes; ask for up to 30 with `timeoutSeconds`. Split "
     "very long work (rigging, baking, many objects, simulations) over several runs, each continuing from the .blend the "
     "last one saved (`blendFile`). An error names your script's line. No network. The "
     "result lists the files the run produced and the source it kept. A run is cut off when a show starts.";
@@ -262,7 +262,10 @@ try:
 {}    with open(_AVGEN_JOB, encoding="utf-8") as _f:
         _avgen_code = _f.read()
     _ns = {{"result": {{}}}}
-    exec(compile(_avgen_code, "<avgen run>", "exec"), _ns)
+    # A real filename with its source in linecache, so inspect.getsource and tracebacks can show the prelude's lines.
+    import linecache as _avgen_linecache
+    _avgen_linecache.cache[_AVGEN_JOB] = (len(_avgen_code), None, _avgen_code.splitlines(True), _AVGEN_JOB)
+    exec(compile(_avgen_code, _AVGEN_JOB, "exec"), _ns)
     _result = _ns["result"]
     if not isinstance(_result, dict):
         raise TypeError("The `result` variable must be a dict, not " + type(_result).__name__)
@@ -1729,6 +1732,24 @@ def avgen_preview(name, target=None, turntable=False, size=1024):
     return _avgen_os.path.join(AVGEN_PREVIEW, _stem + ".png")
 )PY";
 
+// avgen_help(): every helper the prelude defines, with its signature and the first line of its docstring.
+constexpr const char* kHelpHelper = R"PY(
+def avgen_help():
+    """List the prelude's helpers: name, signature and the first line of what each does. Prints the list and returns it."""
+    import inspect as _inspect
+    _rows = []
+    for _name, _fn in sorted(globals().items()):
+        if _name.startswith("avgen_") and callable(_fn) and _inspect.isfunction(_fn):
+            try:
+                _sig = str(_inspect.signature(_fn))
+            except (TypeError, ValueError):
+                _sig = "(...)"
+            _doc = (_inspect.getdoc(_fn) or "").strip().splitlines()
+            _rows.append(_name + _sig + (" - " + _doc[0] if _doc else ""))
+    print("\n".join(_rows))
+    return _rows
+)PY";
+
 std::string artPrelude(const fs::path& artFolder) {
     // The paths were checked by the sandbox profile (no quote, backslash or control character), so a plain literal holds.
     const std::string prelude = fmt::format(R"PY(# ---- AV Gen Studio's art lane prelude (CPU only, small; ADR-2419) ----
@@ -1766,7 +1787,7 @@ _avgen_cpu_small()
 )PY",
                                             artFolder.string());
     return prelude + kRigCore + kRigClips + kRigRetarget + kPreviewHelper + treeWindBlenderHelpers() +
-           piecesBlenderHelpers() + "# ---- the art agent's script ----\n";
+           piecesBlenderHelpers() + kHelpHelper + "# ---- the art agent's script ----\n";
 }
 
 // ---- the lane ---------------------------------------------------------------------------------------------------------
