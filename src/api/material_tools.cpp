@@ -87,9 +87,18 @@ ai::ToolResult refuse(ai::ToolErrorCode code, std::string message, std::string r
     return ai::ToolResult::failure(code, std::move(message), std::move(recovery), std::move(details));
 }
 
+// A scatter is a procedural node that copies an imported model (its mesh source) to many placements.
+bool isScatter(const scene::CompositionNode& node) {
+    return node.kind == scene::NodeKind::Procedural && node.proceduralRest.source.kind == scene::PrimitiveKind::Mesh &&
+           !node.proceduralRest.source.asset.empty();
+}
+
 // A material name the model's own entities carry, in file order.
 std::vector<std::string> materialsOf(const scene::CompositionNode& node) {
     std::vector<std::string> names;
+    if (isScatter(node)) {
+        return node.materialPartNames;
+    }
     if (node.sceneAsset) {
         for (const scene::Entity& e : node.sceneAsset->scene.entities) {
             if (!e.materialName.empty() && std::ranges::find(names, e.materialName) == names.end()) {
@@ -122,7 +131,8 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
     tool.definition.title = "Set a material's textures";
     tool.definition.description =
         "Point one material of a model in the scene at texture images in the project, so maps from Substance Designer or "
-        "Painter apply without a re-export from Blender. `node` is a glTF node (scene.find_nodes), `material` one of the "
+        "Painter apply without a re-export from Blender. `node` is a glTF node or a scatter of a model (scene.find_nodes), "
+        "`material` one of the "
         "names its model gives its materials (scene.get_node lists them). `maps` takes baseColor (sRGB), normal, orm "
         "(packed: R occlusion, G roughness, B metallic) or the three single-channel maps occlusion, roughness and metallic "
         "(packed for you; one size), and emissive (sRGB). A slot you name takes the map as its whole value, replacing "
@@ -135,6 +145,8 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         "surface detail such as bark, rock, cobbles and forest floor; it does not change the model's outline. "
         "`clear: true` puts the model's own material back. `dryRun` checks and reports and changes "
         "nothing. The edit is one undo step and saves with the project. "
+        "On a scatter the maps apply to every instance; maps set on a model node also reach a scatter made from the same "
+        "model file, unless the scatter has its own. "
         "A TERRAIN node takes the same call with `material` \"ground\" or \"rock\": the ground is drawn from these maps, "
         "triplanar in world space, ground everywhere and rock where the slope is steep (`slope` [low, high] on rock, default "
         "[0.28, 0.5]). Slots are baseColor, normal, orm and height (at most 4 maps across ground and rock, not counting "
@@ -205,20 +217,21 @@ void registerMaterialTools(ai::ToolRegistry& registry) {
         if (node == nullptr) {
             std::vector<std::string> gltfNodes;
             for (const auto& n : comp->nodes()) {
-                if (n && (n->kind == scene::NodeKind::Gltf || n->kind == scene::NodeKind::Terrain)) {
+                if (n && (n->kind == scene::NodeKind::Gltf || n->kind == scene::NodeKind::Terrain || isScatter(*n))) {
                     gltfNodes.push_back(n->name);
                 }
             }
             const auto near = nearNames(nodeName, gltfNodes);
             return refuse(ToolErrorCode::NotFound,
                           fmt::format("no node named '{}'{}", nodeName, near.empty() ? "" : "; did you mean " + quoted(near) + "?"),
-                          "scene.find_nodes {kind: gltf} or {kind: terrain} lists the nodes", json{{"didYouMean", near}});
+                          "scene.find_nodes {kind: gltf}, {kind: scatter} or {kind: terrain} lists the nodes", json{{"didYouMean", near}});
         }
-        if (node->kind != scene::NodeKind::Gltf && node->kind != scene::NodeKind::Terrain) {
+        if (node->kind != scene::NodeKind::Gltf && node->kind != scene::NodeKind::Terrain && !isScatter(*node)) {
             return refuse(ToolErrorCode::InvalidArguments,
-                          fmt::format("'{}' is a {} node; only a node made from a model, or a terrain, has materials to re-texture",
+                          fmt::format("'{}' is a {} node; only a node made from a model, a scatter of a model, or a terrain, has "
+                                      "materials to re-texture",
                                       nodeName, scene::nodeKindName(node->kind)),
-                          "pick a gltf node (scene.find_nodes {kind: gltf}) or a terrain");
+                          "pick a gltf node (scene.find_nodes {kind: gltf}), a scatter or a terrain");
         }
         const bool terrain = node->kind == scene::NodeKind::Terrain;
         const std::vector<std::string> available = terrain ? std::vector<std::string>{"ground", "rock"} : materialsOf(*node);
