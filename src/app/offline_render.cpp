@@ -49,6 +49,8 @@ public:
           history_(history), debug_(debug), maxFrames_(maxFramesPerStep), onStarted_(std::move(onStarted)) {}
 
     Result<void> start(const api::CompileWaitFn& onCompileWait) override;
+    Result<bool> startSlice(const api::CompileWaitFn& onCompileWait, double budgetSeconds) override;
+    void setYielding(bool on) { yielding_ = on; }
     // ADR-2341: a hybrid job traces each frame on its tracer's thread. Before start.
     void setHybrid(std::unique_ptr<HybridFrameTracer> tracer) { tracer_ = std::move(tracer); }
     // Before start.
@@ -116,10 +118,29 @@ private:
     std::unique_ptr<HybridFrameTracer> tracer_;
     std::uint64_t compiled_ = 0;
     std::uint64_t errorsBefore_ = 0;
+    bool yielding_ = false;
+    // The RenderJob over the engine, made once (start, or the first startSlice).
+    void makeJob();
+    // Runs `fn` with the host's compile-wait hook in front of the process's (and the process's put back after).
+    template <typename Fn> auto withCompileHook(const api::CompileWaitFn& onCompileWait, Fn&& fn);
 };
 
-Result<void> GpuJob::start(const api::CompileWaitFn& onCompileWait) {
+void GpuJob::makeJob() {
     errorsBefore_ = backend_.context().errorCount();
+    job_ = std::make_shared<RenderJob>(backend_.context(), backend_.shaders(), std::move(engine_), settings_, base_);
+    job_->setDebugOptions(debug_);
+    job_->setHistory(history_);
+    job_->setYielding(yielding_);
+    if (tracer_) {
+        HybridFrameTracer* tracer = tracer_.get();
+        RenderJob* job = job_.get();
+        job_->setFrameHook([tracer, job](Engine& engine, const FrameTime& time, rendering::SceneRenderer& renderer) {
+            return tracer->frameHook(*job, engine, time, renderer);
+        });
+    }
+}
+
+template <typename Fn> auto GpuJob::withCompileHook(const api::CompileWaitFn& onCompileWait, Fn&& fn) {
     const gpu::PipelineCompileProgress before = gpu::pipelineCompileProgress();
     // The host's hook goes in front of whatever the process had installed (Studio's keeps the window alive while a
     // compile waits), and that one is put back afterwards rather than cleared.
@@ -132,22 +153,36 @@ Result<void> GpuJob::start(const api::CompileWaitFn& onCompileWait) {
             }
         });
     }
-    job_ = std::make_shared<RenderJob>(backend_.context(), backend_.shaders(), std::move(engine_), settings_, base_);
-    job_->setDebugOptions(debug_);
-    job_->setHistory(history_);
-    if (tracer_) {
-        HybridFrameTracer* tracer = tracer_.get();
-        RenderJob* job = job_.get();
-        job_->setFrameHook([tracer, job](Engine& engine, const FrameTime& time, rendering::SceneRenderer& renderer) {
-            return tracer->frameHook(*job, engine, time, renderer);
-        });
-    }
-    auto r = job_->start();
+    auto r = fn();
     if (onCompileWait) {
         gpu::setPipelineWaitHook(std::move(previous));
     }
-    compiled_ = gpu::pipelineCompileProgress().landed - before.landed;
+    compiled_ += gpu::pipelineCompileProgress().landed - before.landed;
+    return r;
+}
+
+Result<void> GpuJob::start(const api::CompileWaitFn& onCompileWait) {
+    yielding_ = false; // a whole start is the blocking job's
+    makeJob();
+    auto r = withCompileHook(onCompileWait, [&] { return job_->start(); });
     if (r && onStarted_) {
+        onStarted_(job_);
+    }
+    return r;
+}
+
+Result<bool> GpuJob::startSlice(const api::CompileWaitFn& onCompileWait, double budgetSeconds) {
+    if (!yielding_) {
+        if (auto r = start(onCompileWait); !r) {
+            return std::unexpected(r.error());
+        }
+        return true;
+    }
+    if (!job_) {
+        makeJob();
+    }
+    auto r = withCompileHook(onCompileWait, [&] { return job_->startSlice(budgetSeconds); });
+    if (r && *r && onStarted_) {
         onStarted_(job_);
     }
     return r;
@@ -305,6 +340,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     auto job = std::make_unique<GpuJob>(*this, std::move(*engine), std::move(s), q.outputDir, history,
                                         rendering::DebugViewOptions{}, 1 << 20,
                                         std::function<void(std::shared_ptr<RenderJob>)>{});
+    job->setYielding(options_.yieldingJobs);
     if (options_.onRenderStarted) {
         job->setOnStarted([hook = options_.onRenderStarted, id = q.jobId](std::shared_ptr<RenderJob> started) {
             hook(id, std::move(started));

@@ -14,6 +14,7 @@
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "core/hash.hpp"
+#include "core/log.hpp"
 #include "scene/camera_move.hpp"
 #include "pathtrace/denoise.hpp"
 #include "support/temp_dir.hpp"
@@ -138,6 +139,12 @@ struct FakeStats {
     std::atomic<int> devices{0};
     std::atomic<int> started{0};
     int frameSleepMs = 0;
+    // The capture-freeze fix: where the snapshot loads (`create`), how long it takes, and a warning it logs.
+    std::thread::id hostThread;
+    std::atomic<int> createdOnHost{0};
+    std::atomic<int> createdElsewhere{0};
+    std::atomic<int> createSleepMs{0};
+    std::string createWarning;
     // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
     std::atomic<bool> traceHold{false};
 };
@@ -265,6 +272,13 @@ public:
     bool deviceCreated() const override { return device_; }
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& q) override {
         ++stats_.created;
+        (std::this_thread::get_id() == stats_.hostThread ? stats_.createdOnHost : stats_.createdElsewhere)++;
+        if (stats_.createSleepMs > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(stats_.createSleepMs.load()));
+        }
+        if (!stats_.createWarning.empty()) {
+            log::warn("{}", stats_.createWarning);
+        }
         stats_.last = q;
         std::ifstream in(q.project);
         const json doc = json::parse(in, nullptr, false);
@@ -2039,4 +2053,62 @@ TEST_CASE("A capture asked for a width alone keeps the project's aspect", "[api]
     CHECK(api::requestedSize(json{{"width", 640}, {"height", 640}}, 1920, 1080) ==
           std::pair<std::uint32_t, std::uint32_t>{640, 640});
     CHECK(api::requestedSize(json{{"width", 1}}, 1920, 1080).second == 1); // never zero
+}
+
+// The capture-freeze fix: Studio's host loads an API job's snapshot on a worker thread and polls it, so the frame loop
+// that steps the jobs never runs the load; what the load logs still reaches the job's record, and a job cancelled while
+// it loads is dropped at once, its worker left to finish on its own.
+TEST_CASE("engine host jobs: with prepareOnWorker the snapshot loads off the host thread, its warnings reach the record, "
+          "and a cancel while it loads does not wait for it",
+          "[api][jobs][capture-freeze]") {
+    Rig rig("prepare-worker", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    rig.stats.hostThread = std::this_thread::get_id();
+    rig.stats.createSleepMs = 300;
+    rig.stats.createWarning = "capture-freeze: the snapshot's load warns";
+    const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32},
+                                          {"output", "png"}, {"path", "renders/w"}});
+    // No step runs the load: each returns while the worker is busy.
+    double worstMs = 0.0;
+    int steps = 0;
+    while (rig.stats.created == 0 || rig.session->jobs().get(id)->state == api::JobState::Preparing) {
+        const auto t0 = std::chrono::steady_clock::now();
+        (void)rig.host->stepJobs();
+        worstMs = std::max(worstMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        ++steps;
+        if (steps > 100000) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const json done = rig.wait(id);
+    INFO(done.dump());
+    CHECK(done.at("state") == "succeeded");
+    CHECK(rig.stats.createdOnHost == 0);
+    CHECK(rig.stats.createdElsewhere == 1);
+    CHECK(worstMs < 250.0); // the load takes 300 ms; a step that ran it would take that long
+    CHECK(steps > 5);
+    CHECK(done.at("result").at("timing").at("loadSeconds").get<double>() >= 0.25);
+    bool warned = false;
+    for (const json& w : done.at("result").at("warnings")) {
+        warned = warned || w.get<std::string>().find("the snapshot's load warns") != std::string::npos;
+    }
+    CHECK(warned);
+
+    // A job cancelled while its snapshot loads: the cancel lands at the next step, which does not wait for the worker.
+    rig.stats.createSleepMs = 1500;
+    rig.stats.createWarning.clear();
+    const std::string slow = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "renders/c"}});
+    (void)rig.host->stepJobs(); // the worker starts
+    REQUIRE(rig.call("job.cancel", json{{"id", slow}}).success);
+    const auto t0 = std::chrono::steady_clock::now();
+    (void)rig.host->stepJobs();
+    CHECK(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() < 500.0);
+    CHECK(rig.session->jobs().get(slow)->state == api::JobState::Cancelled);
+    // Without the option the load runs in the step, on the host thread (avgen serve, avgen call).
+    Rig inline_("prepare-inline");
+    inline_.stats.hostThread = std::this_thread::get_id();
+    const std::string here = inline_.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "renders/i"}});
+    CHECK(inline_.wait(here).at("state") == "succeeded");
+    CHECK(inline_.stats.createdOnHost == 1);
+    CHECK(inline_.stats.createdElsewhere == 0);
 }

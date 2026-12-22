@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "gpu/blob_cache.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/surface.hpp"
 
@@ -77,6 +78,7 @@ std::string Context::toString(wgpu::StringView view) {
 
 Context::~Context() {
     primarySurface_.reset(); // unconfigures before the device goes away
+    releaseRetainedPipelines(device_); // the capture-freeze fix's kept variants must not keep the device alive
     if (blobCache_) {
         const BlobCacheStats s = blobCache_->stats();
         log::info("pipeline cache: {} hit(s) ({:.1f} MB), {} miss(es), {} stored ({:.1f} MB), {} discarded as damaged, "

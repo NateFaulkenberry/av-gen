@@ -162,3 +162,32 @@ asset.import_audio, `modulation.create audio.bass -> nodes/resonator/emissiveBoo
 - A client that needs a second request answered while it waits: `job.wait` then belongs on a request pool.
 - A job class that is not a render (`render.pathtrace`, profiling): the FIFO and the record are generic; only the
   backend is render-shaped.
+
+## Amendment (2026-12-22, eng/capture-no-freeze): a host whose thread is a frame loop prepares on a worker and yields
+
+"A job stepped in slices between pumps" held only once a job was running. In Studio the host thread is the frame loop
+(ADR-2165), and the step that started a job ran the whole start, so an agent's capture froze the window for its
+duration (ADR-364's second amendment has the measurements). Two options, both off by default and on in Studio only:
+
+- `EngineHostOptions::prepareOnWorker`: an API job's CPU half (`RenderBackend::create`: the snapshot's fresh Offline
+  engine) runs on a `std::async` worker and the step polls it. The engine is private to the job, as `project.validate`'s
+  is (ADR-2440). What the load logs at warn reaches the job's `warnings` (the warning sink keys its targets by thread).
+  A job cancelled while it loads is retired, not waited for; the host's destructor waits for its worker. The operator's
+  own jobs' `prepare` stays on the host thread.
+- `GpuBackendOptions::yieldingJobs` (`RenderJob::setYielding`): `GpuRenderJob::startSlice` starts the job a stage per
+  step -- setup, the warm-up renderer's init in `SceneRenderer::kInitParts` parts, its engine update, its two frames
+  (each submitted and its queue-done future polled; `start()` reads them back, which only waits), the job's renderer in
+  parts, its settings, the outputs, the position -- and `step` renders the seek pre-roll's frames the way it renders a
+  `Play` history. A discarded frame, the range's frame and the end of the job are submitted or finished only when none
+  of the job's work is on the GPU (polled with `Context::waitFor(future, 0)`, retried every 0.2 ms within the slice);
+  the ADR-2343 timestamp baseline and `finish()`'s timestamp read poll instead of sleeping.
+
+The GPU commands, their order and the engine's updates are the blocking job's; only where the CPU waits moved. The GPU
+test `[capture-freeze]` renders a played capture, a sought capture with a pre-roll (a continuous particle system) and a
+12-frame sought sequence through a blocking host and a yielding one: the frame hashes and the files' sha256 are equal,
+and so are the pre-roll frame counts. The E2E fixture's captures (1920x1080 offline) are the same PNG bytes before and
+after (sha256 6a570f6a...). Cost: the played capture (180 history frames) renders in 1.2 s where it took 0.84 s (one
+job frame on the GPU at a time gives up the CPU/GPU overlap two allowed); the sought one is unchanged (0.16 s against
+0.31 s, noise); both stills of the request finish in 1.9 s against 1.8 s.
+
+`avgen serve` and `avgen call` keep both off: their host thread does nothing else, and their jobs block as before.

@@ -88,6 +88,11 @@ struct EngineHostOptions {
     // While a job's start waits for a pipeline compile, also pump the host queue (calls stay answered). Studio
     // turns it off: its own pipeline wait hook keeps the window alive, and its assistant's calls wait for the frame.
     bool pumpWhileCompiling = true;
+    // The capture-freeze fix: an API job's CPU half (the snapshot's fresh Offline engine) is made on a worker thread
+    // and polled, so the thread that steps the jobs -- Studio's frame loop -- does not wait for the load. Studio turns
+    // it on; `avgen serve`/`call`, whose host thread does nothing else, keep it inline. The operator's own jobs'
+    // `prepare` always runs on the host thread.
+    bool prepareOnWorker = false;
 };
 
 // What `EngineHost` reports about a job beside the RenderJob's own numbers (for tests and results).
@@ -205,6 +210,8 @@ private:
     bool deviceFailed_ = false;
     std::deque<std::unique_ptr<Pending>> pending_;
     std::unique_ptr<Pending> active_;
+    // Workers still preparing jobs that were cancelled meanwhile: dropped when they finish (the destructor waits).
+    std::vector<std::unique_ptr<Pending>> retiring_;
     std::unique_ptr<GpuLock> lock_;
     bool jobHoldsLock_ = false;
     bool inStep_ = false;

@@ -225,6 +225,14 @@ public:
     // Builds the renderer, warms up, positions the engine. The GPU lock is held. While it waits for a pipeline to
     // compile it calls `onCompileWait` (on this thread), which the host uses to report progress and keep pumping.
     [[nodiscard]] virtual Result<void> start(const CompileWaitFn& onCompileWait) = 0;
+    // The same a stage at a time (a yielding job, stepped by a window's frame loop): true once started, false while a
+    // stage waits for the GPU or has spent about `budgetSeconds`. A job that does not yield starts whole.
+    [[nodiscard]] virtual Result<bool> startSlice(const CompileWaitFn& onCompileWait, double /*budgetSeconds*/) {
+        if (auto r = start(onCompileWait); !r) {
+            return std::unexpected(r.error());
+        }
+        return true;
+    }
     // Renders for about `budgetSeconds`. True when the job is complete, failed or cancelled.
     [[nodiscard]] virtual bool step(double budgetSeconds) = 0;
     virtual void cancel() = 0;

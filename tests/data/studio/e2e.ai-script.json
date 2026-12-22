@@ -614,6 +614,54 @@
       ]
     },
     {
+      "contains": "Capture two review stills while I keep typing",
+      "turns": [
+        {
+          "text": "Capturing two stills of the scene for review.",
+          "toolCalls": [
+            {
+              "id": "rsp1",
+              "name": "render.capture",
+              "arguments": {
+                "time": 6.0,
+                "tier": "offline",
+                "path": "renders/e2e-responsive-play.png"
+              }
+            },
+            {
+              "id": "rsp2",
+              "name": "render.capture",
+              "arguments": {
+                "time": 10.0,
+                "history": "seek",
+                "tier": "offline",
+                "path": "renders/e2e-responsive-seek.png"
+              }
+            },
+            {
+              "id": "rsw1",
+              "name": "job.wait",
+              "arguments": {
+                "id": "${rsp1:/result/job}",
+                "timeoutMs": 300000
+              }
+            },
+            {
+              "id": "rsw2",
+              "name": "job.wait",
+              "arguments": {
+                "id": "${rsp2:/result/job}",
+                "timeoutMs": 300000
+              }
+            }
+          ]
+        },
+        {
+          "text": "Both stills are in renders/."
+        }
+      ]
+    },
+    {
       "contains": "Place the textured tree while renders run",
       "turns": [
         {

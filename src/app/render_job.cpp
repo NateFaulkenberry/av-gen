@@ -130,9 +130,234 @@ void RenderJob::fail(std::string message) {
 }
 
 Result<void> RenderJob::start() {
-    if (started_) {
+    if (started_ || stage_ != StartStage::Setup) {
         return avgen::fail("render job already started");
     }
+    if (auto r = startSetup(); !r) {
+        return r;
+    }
+    // Warm-up: the first frames drawn with freshly compiled pipelines in a process differ by 1 LSB
+    // in a few scattered pixels from every later render (Metal replaces the pipelines' GPU
+    // binaries shortly after creation; Dawn caches pipeline objects device-wide, so a throwaway
+    // renderer warms the real one's). Rendering two frames first makes the job's output identical
+    // to any later job's. AVGEN_NO_WARMUP=1 reproduces the difference (development log,
+    // 2026-09-09 investigation).
+    if (std::getenv("AVGEN_NO_WARMUP") == nullptr) {
+        rendering::SceneRenderer warm(context_, shaders_);
+        warm.setSplitSubmissions(std::getenv("AVGEN_NO_BAND_TARGET") == nullptr); // ADR-2710: its frames were one command buffer of 1 s or more, the longest the job submits
+        if (auto r = warm.init(); !r) {
+            return r;
+        }
+        if (auto r = warm.resize(settings_.width, settings_.height); !r) {
+            return r;
+        }
+        // One engine update with deltaTime 0 (no integration drifts), rendered twice. ADR-2159: a `Play` render warms
+        // up where it will start playing, so its engine has seen nothing a render from 0 did not.
+        const double warmAt = history_ == RenderHistory::Play ? playStartSeconds() : settings_.startSeconds;
+        FixedStepClock warmClock(settings_.fps);
+        warmClock.restartAt(frameInstant(warmAt, settings_.fps, 0));
+        engine_->seekSeconds(warmAt);
+        const FrameTime t = engine_->tick(warmClock);
+        engine_->setViewport(settings_.width, settings_.height);
+        engine_->update(t);
+        const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
+                                                  engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
+                                                  engine_->barPhase()};
+        for (int i = 0; i < 2; ++i) {
+            if (auto img = warm.renderToImage(engine_->scene(), t, settings_.width, settings_.height, &inputs); !img) {
+                return std::unexpected(img.error());
+            }
+        }
+    }
+    if (auto r = startRenderer(); !r) {
+        return r;
+    }
+    if (auto r = startOutputs(); !r) {
+        return r;
+    }
+    if (auto r = startPosition(); !r) {
+        return r;
+    }
+    startEncoders();
+    stage_ = StartStage::Started;
+    return {};
+}
+
+// The capture-freeze fix: the stages of `start()`, one per call, with the warm-up's frames submitted and polled.
+Result<bool> RenderJob::startSlice(double budgetSeconds) {
+    if (!yielding_) {
+        return avgen::fail("render job: startSlice is for a yielding job");
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    const auto spent = [&] {
+        return budgetSeconds > 0.0 &&
+               std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds;
+    };
+    for (;;) {
+        switch (stage_) {
+        case StartStage::Setup:
+            if (started_) {
+                return avgen::fail("render job already started");
+            }
+            if (auto r = startSetup(); !r) {
+                return std::unexpected(r.error());
+            }
+            stage_ = std::getenv("AVGEN_NO_WARMUP") == nullptr ? StartStage::WarmRenderer : StartStage::Renderer;
+            break;
+        case StartStage::WarmRenderer:
+            // start()'s throwaway renderer, its init a part per step
+            if (!warm_) {
+                warm_ = std::make_unique<rendering::SceneRenderer>(context_, shaders_);
+                warm_->setSplitSubmissions(std::getenv("AVGEN_NO_BAND_TARGET") == nullptr); // as start()'s
+                initPart_ = 0;
+            }
+            if (auto r = warm_->initPart(initPart_); !r) {
+                return std::unexpected(r.error());
+            }
+            if (++initPart_ < rendering::SceneRenderer::kInitParts) {
+                break;
+            }
+            if (auto r = warm_->resize(settings_.width, settings_.height); !r) {
+                return std::unexpected(r.error());
+            }
+            stage_ = StartStage::WarmEngine;
+            break;
+        case StartStage::WarmEngine:
+            if (auto r = startWarmEngine(); !r) {
+                return std::unexpected(r.error());
+            }
+            stage_ = StartStage::WarmSubmit;
+            break;
+        case StartStage::WarmSubmit: {
+            // `start()`'s warm-up frame exactly (`renderToImage` is `render` into an RGBA8 target, submitted), without
+            // its readback: the frame is thrown away, and only the pipelines it ran matter.
+            const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
+                                                      engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
+                                                      engine_->barPhase()};
+            const gpu::TargetView target{warmTarget_.CreateView(), wgpu::TextureFormat::RGBA8Unorm, settings_.width,
+                                         settings_.height};
+            wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
+            if (auto r = warm_->render(encoder, engine_->scene(), warmTime_, target, &inputs); !r) {
+                return std::unexpected(r.error());
+            }
+            wgpu::CommandBuffer commands = context_.finishStamped(encoder, "warm-up frame tail");
+            context_.submit(commands);
+            gpuIdle_ = context_.queue().OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
+                                                            [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
+            ++warmFrames_;
+            stage_ = StartStage::WarmWait;
+            return false; // the frame is on the GPU: the window's frame goes next
+        }
+        case StartStage::WarmWait:
+            if (!gpuIdlePolled()) {
+                return false;
+            }
+            if (warmFrames_ < 2) {
+                stage_ = StartStage::WarmSubmit;
+                break;
+            }
+            warm_.reset();
+            warmTarget_ = nullptr;
+            stage_ = StartStage::Renderer;
+            break;
+        case StartStage::Renderer:
+            // startRenderer(), its renderer's init a part per step
+            if (!renderer_) {
+                engine_->resetCameraState(); // ADR-398, as startRenderer()
+                renderer_ = std::make_unique<rendering::SceneRenderer>(context_, shaders_);
+                initPart_ = 0;
+            }
+            if (auto r = renderer_->initPart(initPart_); !r) {
+                return std::unexpected(r.error());
+            }
+            if (++initPart_ < rendering::SceneRenderer::kInitParts) {
+                break;
+            }
+            stage_ = StartStage::RendererSetup;
+            break;
+        case StartStage::RendererSetup:
+            if (auto r = startRendererSetup(); !r) {
+                return std::unexpected(r.error());
+            }
+            stage_ = StartStage::Outputs;
+            break;
+        case StartStage::Outputs:
+            if (auto r = startOutputs(); !r) {
+                return std::unexpected(r.error());
+            }
+            stage_ = StartStage::Position;
+            break;
+        case StartStage::Position:
+            if (auto r = startPosition(); !r) {
+                return std::unexpected(r.error());
+            }
+            startEncoders();
+            stage_ = StartStage::Started;
+            return true;
+        case StartStage::Started:
+            return true;
+        }
+        if (spent()) {
+            return false;
+        }
+    }
+}
+
+// `start()`'s warm-up renderer and its one engine update, for the yielding stages.
+
+Result<void> RenderJob::startWarmEngine() {
+    const double warmAt = history_ == RenderHistory::Play ? playStartSeconds() : settings_.startSeconds;
+    FixedStepClock warmClock(settings_.fps);
+    warmClock.restartAt(frameInstant(warmAt, settings_.fps, 0));
+    engine_->seekSeconds(warmAt);
+    warmTime_ = engine_->tick(warmClock);
+    engine_->setViewport(settings_.width, settings_.height);
+    engine_->update(warmTime_);
+    wgpu::TextureDescriptor desc{};
+    desc.label = "render-job-warm-up";
+    desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc; // renderToImage's target
+    desc.dimension = wgpu::TextureDimension::e2D;
+    desc.size = {settings_.width, settings_.height, 1};
+    desc.format = wgpu::TextureFormat::RGBA8Unorm;
+    warmTarget_ = context_.device().CreateTexture(&desc);
+    if (warmTarget_ == nullptr) {
+        return avgen::fail("cannot create the {}x{} warm-up target", settings_.width, settings_.height);
+    }
+    return {};
+}
+
+bool RenderJob::gpuIdlePolled() {
+    if (gpuIdle_ && !context_.waitFor(*gpuIdle_, 0)) {
+        return false;
+    }
+    gpuIdle_.reset();
+    return true;
+}
+
+bool RenderJob::discardedLanded() {
+    while (!discardedInFlight_.empty() && context_.waitFor(discardedInFlight_.front(), 0)) {
+        discardedInFlight_.pop_front();
+    }
+    return discardedInFlight_.empty();
+}
+
+bool RenderJob::mayRenderDiscarded() {
+    return discardedLanded();
+}
+
+bool RenderJob::outputSettled() {
+    if (auto r = drain(false); !r) {
+        fail(r.error().message);
+        return true;
+    }
+    if ((ring_ && ring_->inFlight() > 0) || (aovRing_ && aovRing_->inFlight() > 0)) {
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    return !error_.empty() || (queue_.empty() && written_ >= handedToEncoders_);
+}
+
+Result<void> RenderJob::startSetup() {
     if (engine_ == nullptr || engine_->mode() != EngineMode::Offline) {
         return avgen::fail("render job needs an offline engine");
     }
@@ -195,39 +420,10 @@ Result<void> RenderJob::start() {
         log::info("render: through {}", describeRenderCamera(settings_.camera));
     }
 
-    // Warm-up: the first frames drawn with freshly compiled pipelines in a process differ by 1 LSB
-    // in a few scattered pixels from every later render (Metal replaces the pipelines' GPU
-    // binaries shortly after creation; Dawn caches pipeline objects device-wide, so a throwaway
-    // renderer warms the real one's). Rendering two frames first makes the job's output identical
-    // to any later job's. AVGEN_NO_WARMUP=1 reproduces the difference (development log,
-    // 2026-09-09 investigation).
-    if (std::getenv("AVGEN_NO_WARMUP") == nullptr) {
-        rendering::SceneRenderer warm(context_, shaders_);
-        warm.setSplitSubmissions(std::getenv("AVGEN_NO_BAND_TARGET") == nullptr); // ADR-2710: its frames were one command buffer of 1 s or more, the longest the job submits
-        if (auto r = warm.init(); !r) {
-            return r;
-        }
-        if (auto r = warm.resize(settings_.width, settings_.height); !r) {
-            return r;
-        }
-        // One engine update with deltaTime 0 (no integration drifts), rendered twice. ADR-2159: a `Play` render warms
-        // up where it will start playing, so its engine has seen nothing a render from 0 did not.
-        const double warmAt = history_ == RenderHistory::Play ? playStartSeconds() : settings_.startSeconds;
-        FixedStepClock warmClock(settings_.fps);
-        warmClock.restartAt(frameInstant(warmAt, settings_.fps, 0));
-        engine_->seekSeconds(warmAt);
-        const FrameTime t = engine_->tick(warmClock);
-        engine_->setViewport(settings_.width, settings_.height);
-        engine_->update(t);
-        const rendering::ShaderFrameInputs inputs{&engine_->shaderLayers(),
-                                                  engine_->hasFrame() ? &engine_->latestFrame() : nullptr,
-                                                  engine_->barPhase()};
-        for (int i = 0; i < 2; ++i) {
-            if (auto img = warm.renderToImage(engine_->scene(), t, settings_.width, settings_.height, &inputs); !img) {
-                return std::unexpected(img.error());
-            }
-        }
-    }
+    return {};
+}
+
+Result<void> RenderJob::startRenderer() {
     // ADR-398. The warm-up above is a PIPELINE warm-up on a throwaway renderer, for a 1-LSB Metal
     // effect; it is not a history warm-up and the two should not be confused. But it drives the
     // real engine to get a scene to render, and `Engine::update` consumes the one-shot
@@ -241,6 +437,11 @@ Result<void> RenderJob::start() {
     if (auto r = renderer_->init(); !r) {
         return r;
     }
+    return startRendererSetup();
+}
+
+// The renderer's settings for this deliverable, after its init.
+Result<void> RenderJob::startRendererSetup() {
     // ADR-2255: this renderer draws an offline deliverable, so it may be handed a traced frame (a hybrid job). It
     // changes nothing unless one is.
     renderer_->setOfflineDeliverable(true);
@@ -354,6 +555,11 @@ Result<void> RenderJob::start() {
         // without its water is the kind of file somebody ships.
         log::warn("render: this is a DIAGNOSTIC render -- phase(s) disabled: {}", list);
     }
+    return {};
+}
+
+// The rest of the renderer's set-up: the composition, the targets, the readback rings, the AOVs and the output.
+Result<void> RenderJob::startOutputs() {
     compositor_ = std::make_unique<rendering::CompositionRenderer>(context_, shaders_);
     if (auto r = compositor_->init(); !r) {
         return r;
@@ -526,6 +732,10 @@ Result<void> RenderJob::start() {
         }
     }
 
+    return {};
+}
+
+Result<void> RenderJob::startPosition() {
     // Position the offline engine at the start of the range -- or, with a temporal history to fill, that many frames
     // before it (ADR-1932): the pre-roll leaves the clock and the engine exactly where a plain start would, one frame
     // short of the range, with the ring full.
@@ -549,6 +759,10 @@ Result<void> RenderJob::start() {
         }
     }
 
+    return {};
+}
+
+void RenderJob::startEncoders() {
     int threads = settings_.encoderThreads;
     if (threads <= 0) {
         threads = static_cast<int>(std::thread::hardware_concurrency()) - 1;
@@ -566,7 +780,6 @@ Result<void> RenderJob::start() {
     log::info("render: {} frames {}x{} @ {} fps, {:.3f}s..{:.3f}s -> {} ({}, {} encoder thread(s), {} readback slots)",
               total_, settings_.width, settings_.height, settings_.fps, settings_.startSeconds, end_, output_.string(),
               renderOutputName(settings_.output), threads, ring_->slots());
-    return {};
 }
 
 // ADR-251: bring a supersampled HDR frame down to the output size.
@@ -1154,6 +1367,17 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     const auto began = std::chrono::steady_clock::now();
     clock_->restartAt(frameInstant(preStart, settings_.fps, 0));
     engine_->seekSeconds(preStart);
+    if (yielding_) {
+        // The capture-freeze fix: the same frames, rendered by `step` one at a time before the range.
+        preRollTotal_ = frames;
+        preRollSim_ = simFrames;
+        preRollStartSeconds_ = preStart;
+        preRollRing_ = ring;
+        preRollClouds_ = clouds;
+        preRollParticles_ = particles;
+        preRollBegan_ = began;
+        return frames;
+    }
     for (std::uint32_t i = 0; i < frames; ++i) {
         if (auto r = renderDiscarded(i < simFrames); !r) {
             return std::unexpected(r.error());
@@ -1326,6 +1550,26 @@ Result<void> RenderJob::drainDiscarded() {
 Result<bool> RenderJob::renderOne() {
     if (rendered_ == 0) {
         discardedAtRangeStart_ = discardedInFlight_.size();
+    }
+    if (!gpuBaselined_ && renderer_ && renderer_->timeline().available() && yielding_) {
+        // The same baseline without a wait: the queue's idle is polled, then the timeline is collected for the 50 ms
+        // the blocking job sleeps through, a step at a time. Nothing has been ticked yet: the next step comes back here.
+        if (!baselineIdleAt_) {
+            if (!gpuIdle_) {
+                gpuIdle_ = context_.queue().OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
+                                                                [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
+            }
+            if (!gpuIdlePolled()) {
+                return false;
+            }
+            baselineIdleAt_ = std::chrono::steady_clock::now();
+        }
+        renderer_->timeline().collect();
+        if (std::chrono::steady_clock::now() - *baselineIdleAt_ < std::chrono::milliseconds(50)) {
+            return false;
+        }
+        gpuBaselined_ = true;
+        gpuFramesSeen_ = renderer_->timeline().completedFrames();
     }
     if (!gpuBaselined_ && renderer_ && renderer_->timeline().available()) {
         // ADR-2343: the warm-up, pre-roll and history frames' timestamps are read and set aside before the range's
@@ -1557,6 +1801,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         }
         if (error_.empty() && !stopEncoders_) {
             queue_.push_back(Pending{frame.index, std::move(frame.image), std::move(frame.imageF)});
+            ++handedToEncoders_;
         }
     }
     cv_.notify_one();
@@ -1698,6 +1943,7 @@ Result<void> RenderJob::drain(bool all) {
                 }
                 if (error_.empty() && !stopEncoders_) {
                     queue_.push_back(std::move(item));
+                    ++handedToEncoders_;
                 }
             }
             cv_.notify_one();
@@ -1741,7 +1987,12 @@ Result<void> RenderJob::finish() {
         }
     }
     // ADR-2343: the last frames' timestamps land after the queue is idle; give them a moment (bounded) to be read.
-    if (renderer_ && renderer_->timeline().available() && rendered_ > 0) {
+    if (renderer_ && renderer_->timeline().available() && rendered_ > 0 && yielding_) {
+        // Yielding: the readbacks are in (outputSettled), so the frames' work is done; what timestamps have landed are
+        // read once, without the wait (a diagnostic for the log).
+        renderer_->timeline().collect();
+        sampleGpuTime();
+    } else if (renderer_ && renderer_->timeline().available() && rendered_ > 0) {
         context_.waitForQueue();
         for (int i = 0; i < 100 && gpuFramesTimed_ < rendered_; ++i) {
             renderer_->timeline().collect();
@@ -1869,19 +2120,71 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
         return true;
     }
     const auto begin = std::chrono::steady_clock::now();
+    // Yielding: the job's previous frame is still on the GPU. Within the slice, look again shortly (the slice is the
+    // host's to spend: the GPU's finishing a cheap frame should not cost a whole UI frame), past it, end the step.
+    const auto retry = [&] {
+        if (budgetSeconds <= 0.0 ||
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        return true;
+    };
     for (int i = 0; i < maxFrames; ++i) {
         if (cancelled_ || rendered_ >= total_) {
             break;
         }
+        // Yielding: the temporal pre-roll's frames, which `start()` renders in one go (temporalPreRoll), one at a
+        // time and each only when the job has nothing else on the GPU.
+        if (preRollRendered_ < preRollTotal_) {
+            if (!mayRenderDiscarded()) {
+                if (retry()) {
+                    continue;
+                }
+                break;
+            }
+            if (auto r = renderDiscarded(preRollRendered_ < preRollSim_); !r) {
+                fail(r.error().message);
+                cancelled_ = true;
+                break;
+            }
+            ++preRollRendered_;
+            if (budgetSeconds > 0.0 &&
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds) {
+                break;
+            }
+            continue;
+        }
+        if (preRollTotal_ > 0 && preRollFrames_ == 0) {
+            if (!discardedLanded()) {
+                if (retry()) {
+                    continue;
+                }
+                break; // drainDiscarded, polled
+            }
+            preRollSimOnlyFrames_ = preRollSim_;
+            preRollFrames_ = preRollTotal_;
+            preRollSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - preRollBegan_).count();
+            log::info("render: temporal pre-roll -- {} frame(s) from {:.3f}s in {:.1f}s, so the history at {:.3f}s is a "
+                      "play-through's (ring {}, clouds {}, particles {}; {} simulate-only)",
+                      preRollTotal_, preRollStartSeconds_, preRollSeconds_, settings_.startSeconds, preRollRing_,
+                      preRollClouds_, preRollParticles_, preRollSim_);
+        }
         // ADR-2159: a `Play` render's history first, a frame at a time, in the same slices as the range.
         if (historyRendered_ < historyTotal_) {
+            if (yielding_ && !mayRenderDiscarded()) {
+                if (retry()) {
+                    continue;
+                }
+                break;
+            }
             if (auto r = renderDiscarded(); !r) {
                 fail(r.error().message);
                 cancelled_ = true;
                 break;
             }
             ++historyRendered_;
-            if (historyRendered_ == historyTotal_) {
+            if (historyRendered_ == historyTotal_ && !yielding_) { // yielding: polled before the range's first frame
                 if (auto r = drainDiscarded(); !r) {
                     fail(r.error().message);
                     cancelled_ = true;
@@ -1893,6 +2196,31 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
                 break;
             }
             continue;
+        }
+        // Yielding: the range's frame is submitted when the job has nothing on the GPU (the history's last frames
+        // landed, the previous frame read back) and the encoders have room for it.
+        if (yielding_) {
+            if (!discardedLanded()) {
+                if (retry()) {
+                    continue;
+                }
+                break;
+            }
+            if (auto d = drain(false); !d) {
+                fail(d.error().message);
+                cancelled_ = true;
+                break;
+            }
+            if (ring_->inFlight() > 0 || (aovRing_ && aovRing_->inFlight() > 0)) {
+                if (retry()) {
+                    continue;
+                }
+                break;
+            }
+            std::lock_guard lock(mutex_);
+            if (!queue_.empty() && queue_.size() + 1 + aovs_.size() > queueLimit_) {
+                break;
+            }
         }
         const auto r = renderOne();
         if (!r) {
@@ -1909,6 +2237,9 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
         }
     }
     if (cancelled_ || rendered_ >= total_) {
+        if (yielding_ && !outputSettled()) {
+            return false; // finish() would wait for the readbacks and the encoders: polled, a step at a time
+        }
         (void)finish();
         return true;
     }

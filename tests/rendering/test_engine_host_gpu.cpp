@@ -91,7 +91,9 @@ struct GpuRig {
     std::unique_ptr<api::EngineHost> host;
     std::unique_ptr<api::Session> session;
 
-    explicit GpuRig(const std::string& name) {
+    // `yielding`: the host as Studio makes it (the capture-freeze fix): the snapshot prepared on a worker, the job's
+    // start and frames submitted a stage at a time and polled.
+    explicit GpuRig(const std::string& name, bool yielding = false, const char* scene = nullptr) {
         static bool logInit = false;
         if (!logInit) {
             log::init(log::Level::Warn);
@@ -102,10 +104,16 @@ struct GpuRig {
         for (const char* f : {"jobs.json", "jobs.scene.json", "clicks.wav"}) {
             fs::copy_file(source / f, root / f, fs::copy_options::overwrite_existing);
         }
+        if (scene != nullptr) {
+            std::ofstream(root / "jobs.scene.json") << scene;
+        }
         api::EngineHostOptions o;
         app::GpuBackendOptions gpuOptions;
         gpuOptions.shaderSearchDirs = {fs::path(AVGEN_SHADER_SOURCE_DIR)};
         gpuOptions.pipelineCache = false;
+        gpuOptions.yieldingJobs = yielding;
+        o.prepareOnWorker = yielding;
+        o.sliceMs = yielding ? 10.0 : o.sliceMs; // Studio's slice
         o.renderBackend = app::gpuRenderBackendFactory(std::move(gpuOptions));
         o.gpuLockPath = root / "avgen-gpu.lock"; // the suite already runs under the machine's lock
         host = std::make_unique<api::EngineHost>(std::move(o));
@@ -595,4 +603,101 @@ TEST_CASE("engine host: performance mode holds a running render and a queued one
         REQUIRE(w2.success);
         CHECK(w2.result.at("result").at("frameHashes") == reference.at("result").at("frameHashes"));
     }
+}
+
+// The capture-freeze fix (ADR-364's second amendment, ADR-2159's amendment): Studio's host steps an agent's capture in its
+// frame loop, a stage and a frame at a time, and never waits for the GPU. The frames it writes must be the blocking job's
+// exactly -- the same GPU commands in the same order, only the waits polled -- on a scene with history (the envelope
+// route), a seek pre-roll (a continuous particle system: its frames are rendered by `step` in yielding mode) and a
+// sequence (a kept frame at a time). And the yielding job's start is many steps, not one.
+TEST_CASE("engine host: a yielding job writes the blocking job's frames, and its start is spread over many steps",
+          "[gpu][api][jobs][capture-freeze]") {
+    constexpr const char* kParticles = R"({
+  "format": "avgen-scene", "version": 1, "name": "jobs",
+  "camera": { "mode": 1, "position": [-3.0, 1.5, 6.0], "target": [0.0, 0.0, 0.0], "fov": 45.0 },
+  "environment": { "background": [0.02, 0.02, 0.05] },
+  "lights": [ { "name": "key", "type": "directional", "direction": [-0.5, -0.7, -0.4], "intensity": 3.0 } ],
+  "nodes": [
+    { "name": "box", "kind": "procedural", "procedural": {
+        "source": { "kind": "box", "size": [2, 1, 1] },
+        "material": { "emissiveColor": [1, 0.5, 0.2], "emissiveIntensity": 1.5 } } },
+    { "name": "drizzle", "kind": "particles", "particles": {
+        "enabled": true, "capacity": 2048, "seed": 3, "shape": "box", "position": [0.0, 2.0, 0.0],
+        "extent": [2.0, 0.1, 2.0], "spawnRate": 300.0, "lifetimeMin": 1.0, "lifetimeMax": 1.0,
+        "direction": [0.0, -1.0, 0.0], "spread": 0.1, "speedMin": 1.0, "speedMax": 1.0,
+        "sizeStart": 0.04, "sizeEnd": 0.04, "emissive": 2.0 } }
+  ]
+})";
+    struct Run {
+        std::vector<std::string> hashes;      // capture frame hashes, then the sequence's
+        std::vector<std::string> files;       // sha256 of every file written
+        std::size_t steps = 0;                // stepJobs calls over all the jobs
+        std::size_t startSteps = 0;           // of those, before the first job reached Running
+        double worstStepMs = 0.0;
+        double seconds = 0.0;
+        std::vector<std::uint64_t> preRoll;   // each job's pre-roll frames
+    };
+    const auto drive = [&](bool yielding) {
+        Run out;
+        GpuRig rig(yielding ? "yield" : "block", yielding, kParticles);
+        const auto began = std::chrono::steady_clock::now();
+        const auto job = [&](const std::string& tool, const json& args) {
+            const api::CallResult r = rig.require(tool, args);
+            REQUIRE(r.job.has_value());
+            bool running = false;
+            for (;;) {
+                const auto rec = rig.session->jobs().get(*r.job);
+                REQUIRE(rec.has_value());
+                if (api::jobFinished(rec->state)) {
+                    INFO(rec->toJson().dump());
+                    REQUIRE(rec->state == api::JobState::Succeeded);
+                    return rec->toJson();
+                }
+                running = running || rec->state == api::JobState::Running;
+                const auto t0 = std::chrono::steady_clock::now();
+                (void)rig.host->stepJobs();
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                out.worstStepMs = std::max(out.worstStepMs, ms);
+                ++out.steps;
+                out.startSteps += running ? 0 : 1;
+            }
+        };
+        for (const auto& [frame, history] : std::vector<std::pair<int, std::string>>{{12, "play"}, {30, "seek"}}) {
+            const std::string path = fmt::format("c-{}-{}.png", history, frame);
+            const json done = job("render.capture", json{{"frame", frame}, {"fps", 24}, {"width", 320}, {"height", 180},
+                                                         {"history", history}, {"path", path}});
+            out.hashes.push_back(done.at("result").at("frameHash").get<std::string>());
+            out.files.push_back(*sha256File(rig.root / path));
+            const json& pre = done.at("result").at("preRoll");
+            out.preRoll.push_back(pre.is_object() ? pre.at("frames").get<std::uint64_t>() : 0);
+        }
+        const json seq = job("render.start", json{{"range", "0.5:1.0"}, {"fps", 24}, {"width", 320}, {"height", 180},
+                                                  {"output", "png"}, {"history", "seek"}, {"path", "seq"}});
+        for (const auto& h : seq.at("result").at("frameHashes")) {
+            out.hashes.push_back(h.get<std::string>());
+        }
+        for (int i = 0; i < 12; ++i) {
+            out.files.push_back(*sha256File(rig.root / "seq" / fmt::format("frame_{:06d}.png", i)));
+        }
+        out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return out;
+    };
+    const Run blocking = drive(false);
+    const Run yielding = drive(true);
+    WARN("blocking: " << blocking.steps << " step(s), worst " << blocking.worstStepMs << " ms, " << blocking.seconds
+                      << " s; yielding: " << yielding.steps << " step(s) (" << yielding.startSteps
+                      << " before the first job ran), worst " << yielding.worstStepMs << " ms, " << yielding.seconds
+                      << " s");
+    REQUIRE(blocking.hashes.size() == 14);
+    CHECK(yielding.hashes == blocking.hashes);
+    CHECK(yielding.files == blocking.files);
+    // The seek capture and the sequence had a pre-roll to render (the drizzle's particles alive at their start), so the
+    // deferred pre-roll is what this compares.
+    CHECK(blocking.preRoll.at(1) > 0);
+    CHECK(yielding.preRoll == blocking.preRoll);
+    // Each blocking job loads and starts in the one step that finds it at the front; each yielding one loads on a
+    // worker and starts a stage or two per step (setup, the warm-up's renderer and engine, two warm-up frames each
+    // submitted and polled, the renderer, the outputs, the position): at least five steps for each of the three jobs.
+    CHECK(blocking.startSteps == 3);
+    CHECK(yielding.startSteps >= 15);
 }

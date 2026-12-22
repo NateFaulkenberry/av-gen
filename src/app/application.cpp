@@ -4304,6 +4304,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         gpuOptions.onRenderStarted = [this](const std::string&, std::shared_ptr<RenderJob> started) {
             apiJob_ = std::move(started);
         };
+        gpuOptions.yieldingJobs = !options.headless;
         hostOptions.renderBackend = gpuRenderBackendFactory(std::move(gpuOptions));
         // A render job used to step four frames or 10 ms per UI frame (`job_->step(4, 0.010)`); a headless one ran
         // a frame at a time. The slice is the host's; the frame cap is the job's (submitRenderJob).
@@ -4311,6 +4312,10 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         hostOptions.gpuLockPollSeconds = 0.25;
         // The window's own pipeline wait hook keeps it alive while a job compiles; the assistant waits for the frame.
         hostOptions.pumpWhileCompiling = false;
+        // A render nobody at the editor started (an agent's capture, Create's review set) shares the frame loop: its
+        // snapshot loads on a worker, and its GPU work is submitted a stage and a frame at a time and polled, never
+        // waited on (ADR-364's second amendment). A headless run has no frames to keep.
+        hostOptions.prepareOnWorker = !options.headless;
         host_ = std::make_unique<api::EngineHost>(*engine_, std::move(hostOptions));
     }
     // ADR-2133: live control is off in every engine until this turns it on. Before the project loads, so the project's

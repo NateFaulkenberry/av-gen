@@ -891,6 +891,29 @@ void addRegressTests(std::vector<TestDef>& out) {
             .waitFor("Results lists both",
                      [](Driver& d) { return d.present(byId("###create.results", "##card")) && d.find(withIndex(byId("###create.results", "##card"), 1)) != nullptr; },
                      "two cards in the rail (the rail is listed again within 15 s)", 90.0)
+            // The window keeps running while the clip renders (it no longer waits for the job), so the clip's card can be
+            // in the rail before its file is written: click it once the render has finished.
+            .waitFor("the clip rendered",
+                     [](Driver& d) {
+                         std::string err;
+                         const auto r = d.callTool("job.status", {{"id", d.vars["clipJob"]}}, &err);
+                         return err.empty() && r.value("state", "") == "succeeded";
+                     },
+                     "the clip's render job to succeed", 90.0)
+            .waitFor("the clip's card shows its picture",
+                     [](Driver& d) {
+                         if (d.create() == nullptr) {
+                             return false;
+                         }
+                         for (const auto& [job, ready] : d.create()->thumbsDrawn()) {
+                             if (ready && job.find(d.vars["clipJob"]) != std::string::npos) {
+                                 return true;
+                             }
+                         }
+                         return false;
+                     },
+                     "the finished clip's card drawn with its thumbnail (the rail listed again)", 30.0)
+            .frames("the rail settles", 10)
             .click("click the clip's card", withIndex(byId("###create.results", "##card"), 0))
             .waitFor("the clip is the viewer's A",
                      [](Driver& d) {
@@ -1735,7 +1758,224 @@ void addRegressTests(std::vector<TestDef>& out) {
                 d.create()->closeDetails();
                 return StepResult::done();
             })
-            .check("no error logged", noErrorsLogged);
+            .check("no error logged", noErrorsLogged)
+            // The 4K sequence outlives the test now that the window keeps running beside it: cancel it, and let the host's
+            // loop empty (the review set that followed the request finishes), so the next test's renders have the queue.
+            .cleanup("cancel the long sequence",
+                     [](Driver& d) {
+                         std::string err;
+                         const nlohmann::json list = d.callAssistantTool("job.list", {{"limit", 50}}, &err);
+                         for (const auto& j : list.value("jobs", nlohmann::json::array())) {
+                             const std::string state = j.value("state", "");
+                             if (state == "queued" || state == "preparing" || state == "running") {
+                                 (void)d.callAssistantTool("job.cancel", {{"id", j.value("id", "")}}, &err);
+                             }
+                         }
+                         return StepResult::done();
+                     })
+            .cleanup("the renders end", [](Driver& d) {
+                return d.renderJobInLoop() ? StepResult::running("renders in the host's loop") : StepResult::done();
+            }, 120.0);
+        out.push_back(t.take());
+    }
+
+    // The owner's report: "the orchestrator just captured a few frames and every time it was rendering the whole app froze
+    // up til it was done". An agent's capture is a job nobody at the editor started; the window keeps answering input and
+    // drawing its panels while it renders (the viewport at its reduced rate), and the stills come out right.
+    {
+        struct Watch {
+            using Clock = std::chrono::steady_clock;
+            bool on = false;
+            bool clicked = false;
+            bool sawJob = false;
+            Clock::time_point began, last, queuedAt;
+            std::vector<double> intervals; // ms between consecutive frames from Send until the captures were done
+            std::string typed;             // what the message box must end with
+            bool typing = false;
+            int frame = 0, queuedFrame = 0, letters = 0, seen = 0;
+            double worstLatencyMs = 0.0;
+            int worstLatencyFrames = 0;
+            double load = 0.0; // the machine's 1-minute load average when the captures began
+        };
+        auto w = std::make_shared<Watch>();
+        // The window's own budgets. A frame of 100 ms is about three missed frames of a 30 Hz panel: visible, but no
+        // freeze; it is well above the worst frames this machine draws under heavy build load with no render at all, and
+        // far below the seconds-long frames of a frozen window.
+        constexpr double kWorstFrameMs = 100.0;
+        constexpr double kWorstLatencyMs = 150.0; // a typed letter is in the box within this much wall time
+        constexpr int kWorstLatencyFrames = 4;    // ... and within this many frames
+        T t("regress.capture-keeps-ui-responsive", "regress",
+            "An agent's frame captures do not freeze the window: typing and panels stay interactive while they render");
+        t.screen("Create")
+            .component("the render job host, the frame loop")
+            .expect("while the orchestrator captures two 1920x1080 offline stills (one played from 0, one sought), the person "
+                    "types into the message box: every letter is in the box within a few frames, no UI frame takes more "
+                    "than 100 ms, and both stills succeed at the project's size")
+            .tag("regress")
+            .tag("real-input")
+            .tag("ai")
+            .step("needs a project", needProject)
+            .step("no render in the host's loop (an earlier test's)", [](Driver& d) {
+                return d.renderJobInLoop() ? StepResult::running("renders in the host's loop") : StepResult::done();
+            }, 120.0)
+            // Set-up, not measured: one capture first, so the offline tier's pipelines are compiled (the scratch HOME's
+            // pipeline cache starts cold; a person's is warm after their first render with a build).
+            .step("an offline capture first, waited for (compiles the offline pipelines)",
+                  [](Driver& d) {
+                      std::string err;
+                      const nlohmann::json r = d.callAssistantTool(
+                          "render.capture", {{"time", 0.5}, {"tier", "offline"}, {"path", "renders/e2e-responsive-warm.png"}},
+                          &err);
+                      if (!err.empty() || !r.contains("job")) {
+                          return StepResult::fail("render.capture: " + err + " " + r.dump().substr(0, 300));
+                      }
+                      const nlohmann::json w2 =
+                          d.callAssistantTool("job.wait", {{"id", r["job"]}, {"timeoutMs", 300000}}, &err);
+                      if (!err.empty() || w2.value("state", "") != "succeeded") {
+                          return StepResult::fail("job.wait: " + err + " " + w2.dump().substr(0, 300));
+                      }
+                      return StepResult::done();
+                  },
+                  320.0);
+        chatSend(t, "Capture two review stills while I keep typing")
+            .step("type a letter every quarter second while the captures render; time every frame",
+                  [w](Driver& d) -> StepResult {
+                      const auto now = Watch::Clock::now();
+                      const auto ms = [](Watch::Clock::duration dt) {
+                          return std::chrono::duration<double, std::milli>(dt).count();
+                      };
+                      ++w->frame;
+                      if (!w->on) {
+                          w->on = true;
+                          w->began = w->last = w->queuedAt = now;
+                          double avg[3] = {0.0, 0.0, 0.0};
+                          if (getloadavg(avg, 3) > 0) {
+                              w->load = avg[0];
+                          }
+                      } else {
+                          w->intervals.push_back(ms(now - w->last));
+                          w->last = now;
+                      }
+                      w->sawJob = w->sawJob || d.renderJobInLoop();
+                      if (!w->clicked) {
+                          const StepResult r = d.click(byId(kThreadWindow, "##message"));
+                          if (r.state == StepState::Failed) {
+                              return r;
+                          }
+                          w->clicked = r.state == StepState::Done;
+                          if (!w->clicked) {
+                              return StepResult::running("clicking into the message box");
+                          }
+                      }
+                      auto* c = d.create();
+                      if (c == nullptr) {
+                          return StepResult::fail("no Create workspace");
+                      }
+                      const std::string draft = c->draft();
+                      const bool pending = w->seen < w->letters;
+                      if (pending && draft.size() >= w->typed.size() &&
+                          draft.compare(draft.size() - w->typed.size(), w->typed.size(), w->typed) == 0) {
+                          w->seen = w->letters;
+                          w->worstLatencyMs = std::max(w->worstLatencyMs, ms(now - w->queuedAt));
+                          w->worstLatencyFrames = std::max(w->worstLatencyFrames, w->frame - w->queuedFrame);
+                      } else if (pending && ms(now - w->queuedAt) > 10'000.0) {
+                          return StepResult::fail(fmt::format("a letter typed 10 s ago is not in the message box (it holds "
+                                                              "'{}', expected it to end with '{}')",
+                                                              draft, w->typed));
+                      }
+                      if (w->typing) {
+                          const StepResult r = d.typeText(std::string(1, w->typed.back()));
+                          if (r.state == StepState::Failed) {
+                              return r;
+                          }
+                          w->typing = r.state == StepState::Running;
+                      } else if (w->seen == w->letters && ms(now - w->queuedAt) >= 250.0) {
+                          static constexpr std::string_view kWords = "keep typing while it renders ";
+                          w->typed.push_back(kWords[static_cast<std::size_t>(w->letters) % kWords.size()]);
+                          ++w->letters;
+                          w->queuedAt = now;
+                          w->queuedFrame = w->frame;
+                          d.setPhase(0); // a fresh gesture for this letter
+                          const StepResult r = d.typeText(std::string(1, w->typed.back()));
+                          if (r.state == StepState::Failed) {
+                              return r;
+                          }
+                          w->typing = r.state == StepState::Running;
+                      }
+                      // Done when both captures have been through the host's loop and it is empty again.
+                      if (w->sawJob && !d.renderJobInLoop() && !w->typing && w->seen == w->letters) {
+                          return StepResult::done(fmt::format("{} frame(s) over {:.1f} s, {} letter(s) typed",
+                                                              w->intervals.size(), ms(now - w->began) / 1000.0,
+                                                              w->letters));
+                      }
+                      return StepResult::running(w->sawJob ? "the captures are rendering" : "waiting for the captures");
+                  },
+                  600.0)
+            .waitFor("the request ends", [](Driver& d) { return !taskRunning(d); }, "the orchestrator's job.wait calls", 120.0)
+            .check("the window stayed interactive while the captures rendered",
+                   [w](Driver& d) -> std::optional<std::string> {
+                       if (w->intervals.size() < 10 || w->letters < 4) {
+                           return fmt::format("the captures were too short to measure ({} frame(s), {} letter(s))",
+                                              w->intervals.size(), w->letters);
+                       }
+                       std::vector<double> sorted = w->intervals;
+                       std::sort(sorted.begin(), sorted.end());
+                       const double worst = sorted.back();
+                       const double p95 = sorted[sorted.size() * 95 / 100];
+                       double sum = 0.0;
+                       for (const double v : sorted) {
+                           sum += v;
+                       }
+                       const std::size_t over50 = static_cast<std::size_t>(
+                           std::count_if(sorted.begin(), sorted.end(), [](double v) { return v > 50.0; }));
+                       const std::string facts = fmt::format(
+                           "{} frame(s) in {:.1f} s while the captures rendered: mean {:.1f} ms, p95 {:.1f} ms, worst {:.1f} "
+                           "ms, {} over 50 ms; {} letter(s) typed, the slowest in the box after {:.1f} ms ({} frame(s)); "
+                           "load average {:.1f}",
+                           sorted.size(), sum / 1000.0, sum / static_cast<double>(sorted.size()), p95, worst, over50,
+                           w->letters, w->worstLatencyMs, w->worstLatencyFrames, w->load);
+                       d.note(facts);
+                       d.timing("UI frame while an agent's captures render", sum / static_cast<double>(sorted.size()),
+                                static_cast<int>(sorted.size()), kWorstFrameMs, worst);
+                       if (worst > kWorstFrameMs || w->worstLatencyMs > kWorstLatencyMs ||
+                           w->worstLatencyFrames > kWorstLatencyFrames) {
+                           return "the window was not interactive: " + facts;
+                       }
+                       return std::nullopt;
+                   })
+            .check("both stills succeeded at the project's size", [](Driver& d) -> std::optional<std::string> {
+                std::string err;
+                const nlohmann::json list = d.callAssistantTool("job.list", {{"detail", true}, {"limit", 50}}, &err);
+                if (!err.empty()) {
+                    return "job.list: " + err;
+                }
+                int found = 0;
+                for (const auto& j : list.value("jobs", nlohmann::json::array())) {
+                    const std::string path = j.value("request", nlohmann::json::object()).value("path", std::string{});
+                    if (j.value("tool", "") != "render.capture" || (path.find("e2e-responsive-play") == std::string::npos &&
+                                                                    path.find("e2e-responsive-seek") == std::string::npos)) {
+                        continue;
+                    }
+                    ++found;
+                    if (j.value("state", "") != "succeeded") {
+                        return fmt::format("{} {}: {}", path, j.value("state", ""), j.dump().substr(0, 600));
+                    }
+                    const auto image = assets::loadImage(path, false);
+                    if (!image || image->width != 1920 || image->height != 1080) {
+                        return fmt::format("{} is not a 1920x1080 image", path);
+                    }
+                }
+                return found == 2 ? std::nullopt : std::optional<std::string>(fmt::format("{} capture job(s), not 2", found));
+            })
+            .check("no error logged", noErrorsLogged)
+            // The draft cleared as a person would, and the box let go, so the next test's keys reach what it points at.
+            .cleanup("select the draft", [](Driver& d) { return d.key("Cmd+A"); })
+            .cleanup("delete it", [](Driver& d) { return d.key("Backspace"); })
+            .cleanup("let go of the message box", [](Driver&) {
+                ImGui::ClearActiveID();
+                ImGui::SetWindowFocus(nullptr);
+                return StepResult::done();
+            });
         out.push_back(t.take());
     }
 
