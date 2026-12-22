@@ -87,6 +87,7 @@ struct ThreadRow {
     int n = 0;             // that iteration's number
     std::string title;     // Section: its status; Error: its code ("Failed", a tool's name)
     std::string text;      // the body, verbatim
+    bool folded = false;   // Error: a tool's failure, one line (its first line and the tool's name) that opens on a click
     std::string recovery;  // Error: what happened to the work ("Everything it changed was rolled back together.")
     std::string at;        // ISO-8601, shown relative
     std::size_t feedback = 0; // Person: notes on results sent with it (C1); 0 draws nothing

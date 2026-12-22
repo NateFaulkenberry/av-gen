@@ -450,7 +450,7 @@ TEST_CASE("A refused dry run is no error card in the chat; a refused real call s
     const json real = through("engine", "document.patch", json{{"document", "scene"}, {"patch", badPatch}});
     REQUIRE(real.at("success") == false);
     std::size_t errors = 0;
-    for (const ThreadRow& c : systemCards(iterationOf(task), {})) {
+    for (const ThreadRow& c : liveRows(iterationOf(task), "")) {
         errors += c.kind == ThreadRowKind::Error ? 1 : 0;
     }
     CHECK(errors == 1);

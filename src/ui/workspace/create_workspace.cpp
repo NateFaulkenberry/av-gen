@@ -1262,6 +1262,15 @@ void CreateWorkspace::drawThreadRegion() {
         }
         ImGui::EndChild();
     } else if (empty) {
+std::vector<ThreadRow> CreateWorkspace::threadRows() const {
+    ThreadInputs in;
+    in.log = &model_.log();
+    in.waiting = &model_.waiting();
+    in.notices = &notices_;
+    in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
+    return buildThread(in);
+}
+
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
                             "Write to the orchestrator below and send it with Enter. It looks at the project "
@@ -1442,6 +1451,32 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         // The feedback sub-row: the notes sent with this message (C1). Nothing when there are none.
         if (row.kind == ThreadRowKind::Person && row.feedback > 0) {
             muted(fmt::format("Feedback on {} result{}", row.feedback, row.feedback == 1 ? "" : "s"));
+        if (row.folded) {
+            // A tool's failure: one line (the tool and the first line of what it said) that opens on a click.
+            const bool open = expandAll_ || expanded_.contains(row.key);
+            const ImVec2 head = ImGui::GetCursorScreenPos();
+            const float lineH = ImGui::GetTextLineHeightWithSpacing();
+            if (ImGui::InvisibleButton("##error-fold", ImVec2(width, lineH + 2.0f))) {
+                if (open) {
+                    expanded_.erase(row.key);
+                    expandAll_ = false;
+                } else {
+                    expanded_.insert(row.key);
+                }
+            }
+            const bool hot = ImGui::IsItemHovered();
+            dl->AddRectFilled(head, ImVec2(head.x + width, head.y + lineH + 2.0f), withAlpha(p.error, hot ? 0.16f : 0.08f), 4.0f);
+            dl->AddText(ImVec2(head.x + 10.0f, head.y + 1.0f), p.error, kit::icon::kError);
+            const float tx = head.x + 10.0f + ImGui::CalcTextSize(kit::icon::kError).x + 8.0f;
+            dl->AddText(ImVec2(tx, head.y + 1.0f), p.textMuted, row.title.c_str());
+            const float titleW = ImGui::CalcTextSize(row.title.c_str()).x;
+            const std::string first = row.text.substr(0, row.text.find('\n'));
+            const float room = std::max(40.0f, head.x + width - 10.0f - (tx + titleW + 12.0f));
+            dl->AddText(ImVec2(tx + titleW + 12.0f, head.y + 1.0f), p.text, fitLine(first, room).c_str());
+            if (!open) {
+                break;
+            }
+        }
         }
         ImGui::EndGroup();
         const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
