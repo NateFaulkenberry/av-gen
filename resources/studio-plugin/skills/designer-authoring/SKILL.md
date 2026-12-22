@@ -201,6 +201,55 @@ Give each `graphoutput` a usage, and `designer.render` writes it under the share
 their own files. An output with no usage is written only when asked for by its identifier in `maps`. Make outputs
 greyscale (`comptype` 2) for roughness, metallic, occlusion and height.
 
+### Inspect, look up and edit a graph in small steps
+
+Prefer these three tools to rewriting a whole graph's XML: they check what the compiler does not.
+
+- `designer.inspect_graph` with `sbs` (`art/src/designer/<name>.sbs`, or `designer:<package>` for one of Designer's own
+  packages, to learn from) gives a compact map: each graph's exposed settings, image inputs and outputs, and every
+  node with its `id`, `type`, the settings set on it (`"=name"` when it follows an exposed setting), what it reads (`in`:
+  input name to node id, or `node.output`), and its output ids (`out`). `problems` lists what is wrong (a connection to a
+  node that does not exist, an input a node does not have, an image where a value is wanted, a loop, a misspelled
+  setting, a value of the wrong type, a node reading an exposed setting that is not there). A big graph comes in parts:
+  pass `nextNodeOffset` as `offset`.
+- `designer.node_catalogue` finds the nodes you can use, read from the installed Designer: the atomic nodes (blend,
+  levels, blur, gradient, warp, uniform colour, ...) and library graphs. Search by words, or pass `node` for one in full:
+  image inputs, outputs, and every setting with type, default and choices. Use the names exactly as written. Nodes that
+  need a function graph or an image resource are marked: write those with `designer.cook`.
+- `designer.edit_graph` takes `sbs` (or `name` to start a new empty graph) and `edits`, applied in order:
+  `set_param {node, name, value}`, `set_default {setting, value}`, `add_node {type | library (+package), as, params,
+  inputs}`, `remove_node {node}`, `connect {node, input, from}`, `disconnect {node, input}`, `expose_input {id, type,
+  default, min, max, group, as}` (a setting, or an image input with `image_color` / `image_gray`), `expose_output {id,
+  from, usage}`, `bind_param {node, name, setting}`. A source is a node id, `node.output`, or a name given with `as`
+  earlier in the call. Values: a number, a list for vectors and colours, true/false, text. If any edit cannot be applied
+  or would break the graph, nothing is written and the reason comes back. Otherwise the previous file is kept as
+  `<name>.sbs1`, the graph is compiled to `art/materials/<name>/` and rendered small: `proof.outputs` gives each
+  output's mean RGBA and, when the graph compiled before, `changed` and `before`. Read it. An output that came out black or
+  unchanged when you meant to change it is a wrong edit even though the compile worked. `check: true` only checks.
+
+A usual order: inspect, search the catalogue for the node, edit, read the proof, render the material at a real size with
+`designer.render` and look at the maps.
+
+### Combining two materials at the map level
+
+To mix two surfaces (a base and a layer over it, a worn and a clean version) do not use one compiled material as a node of
+another: that copies the whole material into the new one, which is huge and slow. Render each material's maps with
+`designer.render` first, then combine the PNGs in a small graph of your own:
+
+1. `designer.edit_graph` with `name` starts a new graph. Expose one `image_color` input per colour map and one `image_gray`
+   input per greyscale map for each surface (base colour, height, ...), plus a `float` setting for how much of the layer
+   shows.
+2. Make the mask in the graph (a noise through a `histogram_scan`, or a gradient, or the layer's own height) and bind
+   its position to the setting with `bind_param`.
+3. Add one `blend` per map with the mask as `opacity`: colour blended with colour, height with height; or pick the winner
+   by height (blend the heights, then use a `levels` of their difference as the mask for the other maps).
+4. `expose_output` each result with its usage (`baseColor`, `height`, `roughness`, ...).
+5. Render the combined graph with `designer.render`, passing the PNGs through `inputs` (each is a file under the
+   project), and look at the result. Change only the setting to vary the mix. For wear that follows one model, use
+   `designer.blend_maps` with a baked mask instead.
+
+The combined graph is a few kilobytes, compiles at once and never holds a copy of the surfaces it mixes.
+
 ### Building a layered natural surface
 
 When no library material fits, build the surface from layers instead of stitching it in Blender. Read what it should

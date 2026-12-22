@@ -189,8 +189,11 @@ AgentRole artRole(const ArtApps& apps) {
                   "model, build its material from the maps in Blender and export the GLB. Only when no library "
                   "material fits, author your own graph: read the format with designer_search_docs and "
                   "designer_read_doc (the .sbs reference, a template or a library graph as a model), then pass its XML "
-                  "to designer_cook with a name; Studio keeps it as art/src/designer/<name>.sbs and compiles it. The "
-                  "designer-authoring skill has the details.\n";
+                  "to designer_cook with a name; Studio keeps it as art/src/designer/<name>.sbs and compiles it. To read or "
+                  "change a graph, use designer_inspect_graph (nodes, connections, settings, problems), "
+                  "designer_node_catalogue (the nodes you can use) and designer_edit_graph (checked edits, then compiled "
+                  "and rendered as proof) instead of rewriting the XML; to mix two materials, render their maps and blend "
+                  "them in a small graph of your own. The designer-authoring skill has the details.\n";
     }
     prompt +=
         "- Export each asset as a GLB into AVGEN_OUT (art/out/<name>.glb): Y-up, transforms applied, one root node per "
