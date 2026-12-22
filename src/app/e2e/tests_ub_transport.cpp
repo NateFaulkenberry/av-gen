@@ -57,12 +57,12 @@ void addUiBatchTransportTests(std::vector<TestDef>& out) {
             d.setNum("_h", d.windowHeight());
             return StepResult::done();
         })
-        .step("render a clip", [](Driver& d) { return renderClip(d, "renders/e2e-t1.mp4"); }, 60.0)
-        .waitFor("its card is listed", [](Driver& d) { return d.create() != nullptr && cardOf(d, "e2e-t1.mp4") >= 0; },
+        .step("render a clip", [](Driver& d) { return renderClip(d, "renders/e2e-t1.mov"); }, 60.0)
+        .waitFor("its card is listed", [](Driver& d) { return d.create() != nullptr && cardOf(d, "e2e-t1.mov") >= 0; },
                  "the clip's card", 90.0)
-        .step("click the card", [](Driver& d) { return d.click(withIndex(byId(kResults, "##card"), cardOf(d, "e2e-t1.mp4"))); })
+        .step("click the card", [](Driver& d) { return clickCard(d, jobOf(d, "e2e-t1.mov")); })
         .waitFor("the clip is shown",
-                 [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frames() == 12 && c->settled(); },
+                 [](Driver& d) { auto* c = d.create()->viewer().clip(); return d.create()->viewer().state().a == jobOf(d, "e2e-t1.mov") && c != nullptr && c->frames() == 12 && c->settled(); },
                  "the clip loaded", 30.0)
         .frames("settle", 10)
         .check("default size", transportVisible)
@@ -73,7 +73,7 @@ void addUiBatchTransportTests(std::vector<TestDef>& out) {
         .frames("settle", 30)
         .check("large window", transportVisible)
         .cleanup("the window back", [](Driver& d) { return d.resizeWindow(static_cast<int>(d.num("_w")), static_cast<int>(d.num("_h"))); })
-        .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-t1.mp4"}); return StepResult::done(); });
+        .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-t1.mov"}); return StepResult::done(); });
     out.push_back(t.take());
 }
 
