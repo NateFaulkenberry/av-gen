@@ -10,9 +10,15 @@
 #include <chrono>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <thread>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
 using namespace avgen;
 
@@ -175,4 +181,151 @@ TEST_CASE("Clip player: a 1080p clip plays at its frame rate without dropping fr
     CHECK(shown >= (kFrames - 1) * 9 / 10);                       // at least nine frames in ten were shown
     CHECK(worstGap < 0.12);                                       // no pause longer than about three and a half frames
     std::filesystem::remove(file);
+}
+
+// Measurement, not a check: AVGEN_CLIP_BENCH=<clip> times the reader's decode per frame and plays the clip through the
+// player at a 60 Hz pump on the real clock, reporting frames shown, repeated and skipped. Hidden; run by name.
+TEST_CASE("Clip player bench", "[.clip-bench]") {
+    const char* env = std::getenv("AVGEN_CLIP_BENCH");
+    if (env == nullptr) {
+        SKIP("AVGEN_CLIP_BENCH not set");
+    }
+    using Clock = std::chrono::steady_clock;
+    const std::filesystem::path file = env;
+    const double hz = std::getenv("AVGEN_CLIP_BENCH_HZ") != nullptr ? std::atof(std::getenv("AVGEN_CLIP_BENCH_HZ")) : 60.0;
+    {
+        auto reader = assets::openVideoReader(file);
+        REQUIRE(reader);
+        const auto& info = (*reader)->info();
+        std::string keys;
+        for (std::size_t i = 0; i < std::min<std::size_t>(info.keyframes.size(), 8); ++i) {
+            keys += std::to_string(info.keyframes[i]) + " ";
+        }
+        WARN("keyframes: " << info.keyframes.size() << ", the first " << keys);
+        // The same 300 frames read at the default QoS and at the user-interactive one (the player's decode thread's), so
+        // a loaded run shows what the QoS buys.
+        const auto decodePass = [&](const char* qos) {
+            REQUIRE((*reader)->seek(0));
+            std::vector<double> ms;
+            assets::VideoFrame frame;
+            const std::size_t n = std::min<std::uint64_t>(info.frames, 300);
+            const auto all = Clock::now();
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto t = Clock::now();
+                auto f = (*reader)->readNext(frame, false);
+                ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t).count());
+                REQUIRE(f);
+                REQUIRE(*f);
+            }
+            const double total = std::chrono::duration<double>(Clock::now() - all).count();
+            std::sort(ms.begin(), ms.end());
+            WARN("decode " << info.width << "x" << info.height << "@" << info.fps << " (" << qos << "): " << n
+                           << " frames in " << total << " s (" << n / total << " a second), p50 " << ms[n / 2]
+                           << " ms, p95 " << ms[n * 95 / 100] << " max " << ms.back());
+        };
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_DEFAULT, 0);
+        decodePass("default QoS");
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        decodePass("user-interactive QoS");
+#else
+        decodePass("default QoS");
+#endif
+        // A seek into the middle (a keyframe restart).
+        {
+            // Reading on while dropping the frames nothing refers to (how the player catches up).
+            REQUIRE((*reader)->seek(0));
+            assets::VideoFrame frame;
+            const auto all = Clock::now();
+            std::uint64_t got = 0;
+            while (frame.index + 1 < std::min<std::uint64_t>(info.frames, 300)) {
+                auto f = (*reader)->readNext(frame, true);
+                REQUIRE(f);
+                if (!*f) {
+                    break;
+                }
+                ++got;
+            }
+            const double total = std::chrono::duration<double>(Clock::now() - all).count();
+            WARN("decode dropping disposable frames: " << got << " pictures for " << frame.index + 1 << " frames in "
+                                                       << total << " s (" << (frame.index + 1) / total
+                                                       << " clip frames a second)");
+        }
+        const auto t = Clock::now();
+        auto f = assets::readVideoFrame(**reader, info.frames / 2 + 7);
+        REQUIRE(f);
+        const double seekMs = std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+        WARN("seek to mid+7: " << seekMs << " ms");
+    }
+    struct CountSink final : ui::kit::TextureSink {
+        std::uint64_t create(std::uint32_t w, std::uint32_t h) override { staging.resize(std::size_t(w) * h * 4); return 5; }
+        void write(std::uint32_t, std::uint32_t, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) override {
+            const auto t = Clock::now();
+            std::memcpy(staging.data(), rgba, std::size_t(w) * h * 4); // what WriteTexture's staging copy costs
+            writeMs += std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+            ++writes;
+        }
+        std::vector<std::uint8_t> staging;
+        double writeMs = 0.0;
+        int writes = 0;
+    };
+    CountSink* sink = nullptr;
+    ui::kit::ClipPlayer player(file, [&sink] {
+        auto s = std::make_unique<CountSink>();
+        sink = s.get();
+        return std::unique_ptr<ui::kit::TextureSink>(std::move(s));
+    });
+    const auto t0 = Clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    while (!player.settled() && seconds() < 20.0) {
+        player.pump(seconds());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(player.settled());
+    const double playFor = 5.0;
+#ifdef __APPLE__
+    // The pumps stand in for Studio's main thread, which macOS runs at the user-interactive QoS: without it, this thread
+    // is what a loaded machine starves, and the bench measures its own late wake-ups.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+    player.play();
+    const double start = seconds();
+    auto tick = Clock::now();
+    std::uint64_t last = player.shownFrame();
+    int ticks = 0, repeats = 0, skips = 0, skipped = 0, changes = 0, latePumps = 0;
+    std::string jumpsAt; // the frames shown after a jump (where in the clip the player fell behind)
+    double lastPump = seconds();
+    while (player.playing() && seconds() - start < playFor) {
+        tick += std::chrono::microseconds(static_cast<long long>(1e6 / hz));
+        std::this_thread::sleep_until(tick);
+        const double pumpAt = seconds();
+        if (pumpAt - lastPump > 1.5 / hz) {
+            ++latePumps; // the bench's own thread woke late: a frame interval was missed, not the player's doing
+        }
+        lastPump = pumpAt;
+        player.pump(pumpAt);
+        ++ticks;
+        const std::uint64_t s = player.shownFrame();
+        if (s == last) {
+            ++repeats;
+        } else {
+            ++changes;
+            if (s > last + 1) {
+                ++skips;
+                skipped += static_cast<int>(s - last - 1);
+                if (jumpsAt.size() < 160) {
+                    jumpsAt += std::to_string(s) + " ";
+                }
+            }
+        }
+        last = s;
+    }
+    const double played = seconds() - start;
+    const auto st = player.stats();
+    WARN("jumps landed on frames: " << jumpsAt);
+    WARN("player: decoded " << st.decoded << ", dropped by the clock " << st.dropped << ", uploaded " << st.shown);
+    WARN("play at " << hz << " Hz pumps for " << played << " s: expected " << played * player.fps() << " frames, shown "
+                    << changes << ", pumps " << ticks << " (" << latePumps << " more than 1.5 intervals after the last), pumps with no new frame " << repeats << ", jumps " << skips
+                    << " (" << skipped << " frames skipped), upload copy mean "
+                    << (sink->writes > 0 ? sink->writeMs / sink->writes : 0.0) << " ms");
 }

@@ -1,15 +1,14 @@
 #include "ui/kit/clip_player.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
-namespace avgen::ui::kit {
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
-namespace {
-constexpr std::size_t kAhead = 4;        // frames decoded beyond the clock while playing
-constexpr std::size_t kQueueCap = 6;     // decoded frames held at most
-constexpr std::uint64_t kSeekGap = 8;    // further behind than this, a seek is cheaper than decoding up to the clock
-} // namespace
+namespace avgen::ui::kit {
 
 ClipPlayer::ClipPlayer(std::filesystem::path file, SinkFactory makeSink)
     : file_(std::move(file)), makeSink_(std::move(makeSink)) {
@@ -30,7 +29,16 @@ std::string ClipPlayer::error() const {
     return error_;
 }
 
+ClipPlayer::Stats ClipPlayer::stats() const {
+    std::lock_guard lock(mutex_);
+    return stats_;
+}
+
 void ClipPlayer::work() {
+#ifdef __APPLE__
+    // The picture someone is watching: the decode keeps its pace while builds and renders load every core.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     auto opened = assets::openVideoReader(file_);
     {
         std::lock_guard lock(mutex_);
@@ -46,15 +54,20 @@ void ClipPlayer::work() {
     }
     assets::VideoReader& reader = **opened;
     const std::uint64_t frames = workerInfo_.frames;
+    const double fps = workerInfo_.fps;
     std::uint64_t next = 0;           // the frame the reader returns next
-    bool positioned = false;          // the reader is where `next` says (false after a jump: seek first)
+    bool positioned = false;          // the reader has been positioned and returns `next` next
     std::uint64_t lastGeneration = 0; // the generation the worker last served
     bool served = false;              // standing: the playhead's frame of `lastGeneration` was delivered
     std::uint64_t servedWant = 0;
+    assets::VideoFrame frame;         // the reader writes here; its buffer is swapped with a ring slot's
+    clip::DecoderCosts costs;         // measured: a frame read on, and a reposition
     for (;;) {
         std::uint64_t want = 0;
         std::uint64_t generation = 0;
         bool playing = false;
+        int slot = -1;
+        clip::DecodeStep plan;
         {
             std::unique_lock lock(mutex_);
             const auto pending = [&] {
@@ -62,13 +75,14 @@ void ClipPlayer::work() {
                     return true;
                 }
                 if (generation_ != lastGeneration) {
-                    return true;
+                    return ring_.hasFree();
                 }
                 if (!wantPlaying_) {
-                    return !(served && servedWant == want_); // standing: the playhead's frame, once
+                    return !(served && servedWant == want_) && ring_.hasFree(); // standing: the playhead's frame, once
                 }
-                // Playing: ahead of the clock, while the queue has room.
-                return queue_.size() < kQueueCap && (!positioned || next <= std::min<std::uint64_t>(want_ + kAhead, frames - 1));
+                // Playing: ahead of the clock, while the ring has room.
+                return ring_.hasFree() &&
+                       (!positioned || next <= std::min<std::uint64_t>(want_ + clip::kAhead, frames - 1));
             };
             wake_.wait(lock, pending);
             if (stopping_) {
@@ -77,32 +91,51 @@ void ClipPlayer::work() {
             want = want_;
             generation = generation_;
             playing = wantPlaying_;
+            if (generation != lastGeneration) {
+                // A jump. The reader is still where `next` says: a step forward, or play from the frame just shown,
+                // reads on instead of restarting at a keyframe.
+                lastGeneration = generation;
+                served = false;
+            }
+            if (positioned && playing) {
+                plan = clip::planPlaying(next, want, fps, costs, reader.info().keyframes, frames);
+            } else {
+                plan.seek = !positioned || next != want; // standing: exactly the wanted frame
+                plan.seekTo = want;
+            }
+            slot = ring_.acquire();
+            std::swap(frame.rgba, ring_.slot(slot).pixels);
         }
-        if (generation != lastGeneration) {
-            lastGeneration = generation;
-            positioned = false;
-            served = false;
-        }
-        // Standing, exactly the wanted frame; playing, on from where the reader is unless it is far behind the clock or
-        // past it.
-        const bool inPlace = positioned && (playing ? next + kSeekGap >= want && next <= want + kAhead + 1 : next == want);
-        if (!inPlace) {
-            if (auto s = reader.seek(want); !s) {
+        const auto giveBack = [&] {
+            if (slot >= 0) {
+                std::lock_guard lock(mutex_);
+                std::swap(frame.rgba, ring_.slot(slot).pixels);
+                ring_.abandon(slot);
+            }
+        };
+        const auto readStart = std::chrono::steady_clock::now();
+        if (plan.seek) {
+            if (auto s = reader.seek(plan.seekTo); !s) {
+                giveBack();
                 std::lock_guard lock(mutex_);
                 error_ = s.error().message;
                 return;
             }
-            next = std::min<std::uint64_t>(want, frames - 1);
+            next = std::min<std::uint64_t>(plan.seekTo, frames - 1);
             positioned = true;
         }
-        auto frame = reader.readNext();
-        if (!frame) {
+        const std::uint64_t from = next;
+        auto read = reader.readNext(frame, plan.dropDisposable);
+        if (!read) {
+            giveBack();
             std::lock_guard lock(mutex_);
-            error_ = frame.error().message;
+            error_ = read.error().message;
             return;
         }
-        if (!frame->has_value()) {
-            // The file ended before its last counted frame: nothing more to decode until a jump.
+        if (!*read) {
+            giveBack();
+            // The file ended before its last counted frame: nothing more to decode until a jump, which repositions.
+            positioned = false;
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [&] { return stopping_ || generation_ != lastGeneration; });
             if (stopping_) {
@@ -110,16 +143,33 @@ void ClipPlayer::work() {
             }
             continue;
         }
-        next = (*frame)->index + 1;
+        next = frame.index + 1;
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - readStart).count();
+        if (plan.seek) {
+            costs.seekSeconds = took; // what a reposition costs here: the lead the next one takes
+        } else {
+            // Per clip frame the reader moved on (dropping, one read can pass several).
+            const double per = took / static_cast<double>(std::max<std::uint64_t>(1, frame.index + 1 - from));
+            double& cost = plan.dropDisposable ? costs.dropSeconds : costs.frameSeconds;
+            cost = cost > 0.0 ? cost + (per - cost) * 0.2 : per;
+        }
         if (!playing) {
             served = true;
             servedWant = want;
         }
-        {
-            std::lock_guard lock(mutex_);
-            if (generation == generation_) {
-                queue_.push_back(Queued{generation, std::move(**frame)});
-            }
+        std::lock_guard lock(mutex_);
+        ++stats_.decoded;
+        if (frame.index > from && !plan.seek) {
+            stats_.dropped += frame.index - from; // passed over undecoded, to catch up with the clock
+        }
+        auto& s = ring_.slot(slot);
+        std::swap(frame.rgba, s.pixels);
+        s.width = frame.width;
+        s.height = frame.height;
+        if (generation == generation_) {
+            ring_.publish(slot, frame.index, generation);
+        } else {
+            ring_.abandon(slot);
         }
     }
 }
@@ -128,11 +178,12 @@ void ClipPlayer::jump(std::uint64_t frame) {
     playhead_ = std::min<std::uint64_t>(frame, info_.frames > 0 ? info_.frames - 1 : 0);
     playFrom_ = playhead_;
     playClock_ = clock_;
+    rebase_ = true; // the clip's time zero is the next pump, so later pumps fall on its grid
     {
         std::lock_guard lock(mutex_);
         want_ = playhead_;
         ++generation_;
-        queue_.clear();
+        ring_.clear();
         wantPlaying_ = playing_;
     }
     wake_.notify_all();
@@ -171,6 +222,9 @@ void ClipPlayer::pause() {
 }
 
 void ClipPlayer::pump(double now) {
+    if (clock_ > 0.0) {
+        period_.add(now - clock_);
+    }
     clock_ = now;
     if (!opened_) {
         std::lock_guard lock(mutex_);
@@ -184,9 +238,12 @@ void ClipPlayer::pump(double now) {
         sink_ = makeSink_();
         texture_ = sink_ != nullptr ? sink_->create(info_.width, info_.height) : 0;
     }
+    if (playing_ && rebase_) {
+        playClock_ = now;
+    }
+    rebase_ = false;
     if (playing_) {
-        const auto elapsed = static_cast<std::uint64_t>(std::max(0.0, std::floor((now - playClock_) * info_.fps)));
-        const std::uint64_t to = std::min<std::uint64_t>(playFrom_ + elapsed, info_.frames - 1);
+        const std::uint64_t to = clip::frameAt(playFrom_, now - playClock_, info_.fps, period_.seconds(), info_.frames);
         if (to != playhead_) {
             playhead_ = to;
             {
@@ -201,32 +258,29 @@ void ClipPlayer::pump(double now) {
         }
     }
     // The newest decoded frame the clock has reached (while standing: the playhead's frame, exactly).
-    assets::VideoFrame pick;
-    bool have = false;
+    int slot = -1;
     {
         std::lock_guard lock(mutex_);
-        while (!queue_.empty()) {
-            Queued& q = queue_.front();
-            if (q.generation != generation_) {
-                queue_.pop_front();
-            } else if (q.frame.index <= playhead_) {
-                pick = std::move(q.frame);
-                have = true;
-                queue_.pop_front();
-            } else {
-                break;
-            }
-        }
+        std::size_t dropped = 0;
+        slot = ring_.take(playhead_, generation_, &dropped);
+        stats_.dropped += dropped;
         if (!playing_ && wantPlaying_) {
             wantPlaying_ = false; // it stopped on the last frame
         }
     }
-    wake_.notify_all();
-    if (have && sink_ != nullptr && texture_ != 0) {
-        sink_->write(0, 0, pick.width, pick.height, pick.rgba.data());
-        hasPicture_ = true;
-        shown_ = pick.index;
+    if (slot >= 0) {
+        // The slot is this thread's until released: the decoder never writes a held slot.
+        const auto& s = ring_.slot(slot);
+        if (sink_ != nullptr && texture_ != 0) {
+            sink_->write(0, 0, s.width, s.height, s.pixels.data());
+            hasPicture_ = true;
+            shown_ = s.index;
+        }
+        std::lock_guard lock(mutex_);
+        ++stats_.shown;
+        ring_.release(slot);
     }
+    wake_.notify_all();
 }
 
 } // namespace avgen::ui::kit
