@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -14,6 +15,14 @@ namespace avgen::ui::kit {
 
 // A small rounded label: a status chip, a badge. `fill` 0 draws an outlined chip. Returns true when clicked.
 bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tooltip = nullptr);
+
+// The busy glyph (a loader ring) that turns, one turn a second, for something running. `busyGlyph` is an item of the glyph's
+// size at the cursor in the current text colour; `busyGlyphAt` draws it on a list at a point. `busyAngle` is the angle (radians)
+// of the last glyph drawn and `busyDrawCount` how many have been drawn: what the E2E suite reads to see it turn.
+void busyGlyph();
+void busyGlyphAt(ImDrawList* dl, ImVec2 at, ImU32 colour);
+[[nodiscard]] float busyAngle();
+[[nodiscard]] std::size_t busyDrawCount();
 
 // A menu item bound to a gate: drawn disabled with the gate's reason (and "try again when...") in the tooltip, a
 // lock glyph when Locked, not drawn when Hidden. Returns true when chosen.

@@ -1387,7 +1387,11 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         const Iteration* it = model_.log().find(row.iteration);
         const IterationStatus s = it != nullptr ? statusOf(*it) : IterationStatus::NoOutcome;
         ImGui::PushStyleColor(ImGuiCol_Text, colourFor(s));
-        ImGui::TextUnformatted(glyphFor(s));
+        if (s == IterationStatus::Working) {
+            kit::busyGlyph();
+        } else {
+            ImGui::TextUnformatted(glyphFor(s));
+        }
         ImGui::PopStyleColor();
         ImGui::SameLine();
         muted(row.title);
@@ -1547,7 +1551,11 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         const ImU32 colour = row.failed ? p.error : row.running ? p.agent : row.undone ? p.textMuted : p.success;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
         ImGui::PushStyleColor(ImGuiCol_Text, colour);
-        ImGui::TextUnformatted(row.failed ? kit::icon::kFailed : row.running ? kit::icon::kBusy : kit::icon::kCheck);
+        if (row.running && !row.failed) {
+            kit::busyGlyph();
+        } else {
+            ImGui::TextUnformatted(row.failed ? kit::icon::kFailed : kit::icon::kCheck);
+        }
         ImGui::PopStyleColor();
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, row.undone ? p.textMuted : p.text);
@@ -1679,7 +1687,11 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
         }
         for (const DelegationStep& s : d.steps) {
             const ImU32 colour = s.failed ? p.error : s.running ? p.agent : s.undone ? p.textMuted : p.success;
-            dl->AddText(ImVec2(indent, y), colour, s.failed ? kit::icon::kFailed : s.running ? kit::icon::kBusy : kit::icon::kCheck);
+            if (s.running && !s.failed) {
+                kit::busyGlyphAt(dl, ImVec2(indent, y), colour);
+            } else {
+                dl->AddText(ImVec2(indent, y), colour, s.failed ? kit::icon::kFailed : kit::icon::kCheck);
+            }
             const float tx = indent + 22.0f;
             dl->AddText(ImVec2(tx, y), s.undone ? p.textMuted : p.text, s.title.c_str());
             if (!s.target.empty()) {
