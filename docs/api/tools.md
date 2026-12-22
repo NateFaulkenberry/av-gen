@@ -31,7 +31,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [project](#project) (18)
 - [reference](#reference) (4)
 - [render](#render) (5)
-- [scene](#scene) (8)
+- [scene](#scene) (10)
 - [sequence](#sequence) (4)
 - [sequencer](#sequencer) (6)
 - [session](#session) (1)
@@ -1711,7 +1711,7 @@ Everything about one node: transform, visibility, emissive boost, roughness scal
 |---|---|---|---|---|
 | `name` | string | yes |  | Node name from scene.find_nodes |
 
-Output schema: `{"additionalProperties":true,"properties":{"kind":{"description":"Node kind","type":"string"},"materials":{"description":"A model node's materials, with any maps material.set_textures gave them","items":{"description":"{name, textures?: slot -> file, uvScale?, normalConvention?}"},"type":"array"},"name":{"description":"Canonical node name","type":"string"},"parameters":{"description":"The parameters that drive it","items":{"description":"path","type":"string"},"type":"array"}},"required":["name","kind","parameters"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"kind":{"description":"Node kind","type":"string"},"materials":{"description":"A model node's materials, with any maps material.set_textures gave them","items":{"description":"{name, water?: the water settings it is drawn with, textures?: slot -> file, uvScale?, normalConvention?}"},"type":"array"},"name":{"description":"Canonical node name","type":"string"},"parameters":{"description":"The parameters that drive it","items":{"description":"path","type":"string"},"type":"array"}},"required":["name","kind","parameters"],"type":"object"}`
 
 ### `scene.set_node_transform`: Move a node
 
@@ -1740,6 +1740,45 @@ Set a node's visibility. On a nested scene node this propagates through the whol
 | `visible` | boolean | yes |  | Whether the node is drawn |
 
 Output schema: `{"additionalProperties":true,"properties":{"name":{"description":"The node","type":"string"},"visible":{"description":"Drawn","type":"boolean"}},"required":["name","visible"],"type":"object"}`
+
+### `scene.create_water`: Create a body of water
+
+MCP name `scene_create_water`. Class `structural`. Permissions: `read`. Requires: `composition`. Since API 4. Flags: mutatesProject, undoable.
+
+Put the engine's real water in the scene: a pond, a lake or a stream bed's worth of still water. Use this, never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the surface meets the ground, colour that deepens with depth, and it reflects the trees and sky around it. Give the shape one of three ways. `outline`: the bank as [x, z] points in metres, in order round the water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centreline of [x, z] or [x, y, z] points with a `width` in metres, for a stream bed: it is smoothed into a bending channel and a bend tighter than the width is refused; y per point lets the surface step down along the run. `level` is the water's height in world metres (y), for an outline or an ellipse and for a path whose points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m over the bed), and below the banks: where the ground rises through the surface the water ends, softly, so the outline only has to be roughly right and may run under the bank (make it wider than the visible pool by a metre or two). The ground must dip below the level there, or no water shows: shape the terrain or the model first, then lay the water in the hollow. This water is still: it does not flow along a stream yet. `look` picks the starting colours and ripples (pond: green-brown and calm; lake: clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors (scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of water; sky: the sky alone, the cheapest). `water` overrides any of these settings: absorption, chop, clarity, deepColor, edgeFade, emissiveColor, emissiveIntensity, enabled, foam, foamColor, foamWidth, fresnel, glow, glowColor, glowCoverage, glowDepth, glowScale, maxOpacity, reflectBlended, reflection, reflectionRays, reflectionTint, refraction, ripple, rippleScale, rippleSpeed, roughness, roughnessVariation, shallow, shallowColor, skyMirror, sparkle, sparkleColor, specular, ssr, ssrBlur, ssrDistance, ssrEdgeFade, ssrGain, ssrSteps, ssrTint, swell, transmission, undulation, undulationScale. Colours are linear [r, g, b]; clarity is metres of water the bed shows through; ripple and rippleScale (cycles per metre) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. A scene draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a model and adds a node for it at the surface's centre; change it later with scene.set_water, move it with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one undo step and saves with the project. `dryRun` checks and reports and changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `dryRun` | boolean |  |  | Check only; write nothing and change nothing |
+| `ellipse` | object |  |  |  |
+| `level` | number |  | >= -10000.0, <= 10000.0 | The surface's height in world metres (y) |
+| `look` | string, one of `pond`, `lake`, `stream` |  |  | Starting colours and ripples (default pond) |
+| `name` | string | yes |  | Node name; must not already exist |
+| `outline` | array of array of number |  |  | The bank, in order |
+| `path` | array of any |  |  | The stream's centreline, in order |
+| `reflections` | string, one of `scene`, `sky` |  |  | scene (default) or sky |
+| `water` | any |  |  | Water settings that override the look (see the description for the keys) |
+| `width` | number |  | >= 0.1, <= 2000.0 | For a path: the channel's width in metres |
+
+Output schema: `{"additionalProperties":true,"properties":{"areaSquareMetres":{"description":"The surface's area","type":"number"},"asset":{"description":"The sheet's model in the project, when written","type":"string"},"bounds":{"description":"{min, max}: the sheet's world extent in metres"},"changed":{"description":"The scene was edited","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"level":{"description":"The surface's height (world y); the lowest point, when a path steps down","type":"number"},"look":{"description":"The look used","type":"string"},"name":{"description":"The node","type":"string"},"triangles":{"description":"Triangles in the sheet","type":"integer"},"warnings":{"description":"Things worth a look; the call still went ahead","items":{"description":"warning","type":"string"},"type":"array"},"waterSurfaces":{"description":"Water surfaces the scene now draws (at most 8)","type":"integer"}},"required":["name","dryRun","changed"],"type":"object"}`
+
+### `scene.set_water`: Change a body of water
+
+MCP name `scene_set_water`. Class `structural`. Permissions: `read`. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Change the look of water made by scene.create_water, or of any glTF node's water material (scene.get_node shows a `water` entry on a material that is drawn as water). Only what you give changes: `water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves the whole surface to a new world height; the shape does not change (to reshape it, delete the node and create it again). `material` names the glTF material when the node has more than one water material (the water made by scene.create_water has one, "Water"). The edit is one undo step and saves with the project. `dryRun` checks and changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `dryRun` | boolean |  |  | Check only; change nothing |
+| `level` | number |  | >= -10000.0, <= 10000.0 | Move the surface to this world height (y) |
+| `look` | string, one of `pond`, `lake`, `stream` |  |  | Start over from this look |
+| `material` | string |  |  | The glTF material, when the node has several water materials |
+| `name` | string | yes |  | The water node |
+| `reflections` | string, one of `scene`, `sky` |  |  | scene or sky |
+| `water` | any |  |  | Water settings to change (the keys scene.create_water lists) |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The scene was edited","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"level":{"description":"The node's y, when this call moved it","type":"number"},"material":{"description":"The material changed","type":"string"},"name":{"description":"The node","type":"string"},"warnings":{"description":"Things worth a look","items":{"description":"warning","type":"string"},"type":"array"},"water":{"description":"The material's water settings now"}},"required":["name","material","dryRun","changed"],"type":"object"}`
 
 ## sequence
 

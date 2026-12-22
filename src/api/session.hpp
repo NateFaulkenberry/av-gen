@@ -544,6 +544,8 @@ void registerDocumentTools(ai::ToolRegistry& registry);
 [[nodiscard]] ai::ToolResult applySceneDocumentPatch(const nlohmann::json& patch, bool dryRun, ai::ToolContext& ctx);
 // material.set_textures (api/material_tools.cpp).
 void registerMaterialTools(ai::ToolRegistry& registry);
+// scene.create_water and scene.set_water (api/water_tools.cpp, ADR-3171).
+void registerWaterTools(ai::ToolRegistry& registry);
 //
 // {project, scene, savedAt, dirty}: how session.info, project.diff_saved and the transaction results
 // report `Engine::revisions()` (ADR-2154).

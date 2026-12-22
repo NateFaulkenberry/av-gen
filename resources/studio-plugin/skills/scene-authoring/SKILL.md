@@ -53,6 +53,37 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   and checked with `camera.check_route` (see "Flying a long camera route").
 - **Anything the tools do not cover** can be a `document.patch` on the scene or project document. See below.
 
+## Water
+
+Ponds, lakes and streams are made with `scene.create_water`, never with a flat box or plane given a glossy, see-through
+material. A plain material cannot show ripples, a shoreline that thins out against the bank, colour that deepens with
+depth, or the reflection of the trees and sky around it; the engine's water does all of that. If you find yourself
+drawing a stand-in because "the engine has no water", stop: it has, and this is how to reach it.
+
+- **Shape.** An `outline` (the bank as [x, z] points in order round the water: an irregular loop of 8 to 20 points
+  looks natural, a ring of equal spacing looks like a drawing), an `ellipse` for a round pool, or a `path` with a
+  `width` for the bed of a stream (it is smoothed into a bending channel). A stream's water is still for now: it
+  ripples but does not flow downstream.
+- **Level against the ground.** The water is a flat sheet at `level` (world y). It shows only where the ground is
+  lower than that, and it ends softly where the ground rises through it. So the ground must already have a hollow:
+  read the ground's height at the bed and at the banks first (a render frame, `camera.check_route`'s ground clearance,
+  or the model's bounds), then set the level a little above the bed (about 0.1 to 0.4 m for a shallow pool, more for a
+  deep one) and below the banks. A level above the banks floods the land; a level below the bed shows nothing.
+- **Banks.** Make the outline a metre or two wider than the pool you want to see. Where it runs under the bank the
+  shoreline fades out on its own, which is what hides the edge; an outline exactly on the waterline shows a hard edge.
+  Foam, `edgeFade` and `clarity` (metres of water the bed shows through) soften it further. If the bank needs
+  stones, mud or reeds, scatter them along the outline's edge with the scatter tools.
+- **Look.** `look` (pond, lake or stream) is a starting point; override single settings with `water`: `clarity`,
+  `shallowColor` and `deepColor` (linear colours), `ripple` and `rippleScale` (how much and how fine the surface
+  moves), `fresnel` (0.05 to 0.15 in daylight, 0.25 to 0.35 at night), `roughness`, `foam`. `scene.set_water`
+  changes a body afterwards, and `scene.get_node` shows a water material's settings. Judge the look from a rendered
+  frame, not from the numbers.
+- **Cost.** `reflections` `scene` (the default) mirrors the trees, banks and sky around the water and costs a
+  couple of milliseconds a frame on a screen full of water; `sky` mirrors the sky alone and is cheapest. A scene
+  holds at most eight water surfaces: one body is one surface, so draw one large outline rather than many small ones.
+- **Move it.** `scene.set_node_transform` moves a body, `scene.delete_node` removes it. The water is a node like any
+  other, so a timeline can key its position (a tide) but its settings are set, not routed.
+
 ## Flying a long camera route
 
 For a move of a minute or more through a crowded scene (a forest, a village), do not key the camera point by point. Build it

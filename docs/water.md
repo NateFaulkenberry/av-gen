@@ -37,6 +37,19 @@ Water settings live on a terrain node, beside the terrain that holds them:
                "sparkle": 0.6 } } }
 ```
 
+### A body of water placed by a tool (ADR-3171)
+
+`scene.create_water` makes a still body without a terrain and without a model that has a sheet in it. From an
+`outline`, an `ellipse` or a `path` (centreline and width) at a `level` it writes a flat sheet into the project
+(`assets/water/<name>.glb`, one material, `Water`) and adds a gltf node for it whose `waterMaterials.Water` is the
+settings above (ADR-2020). The sheet is the extent: the surface exists inside the outline only where the ground is
+below the level, and the shoreline fades where the ground rises through it. `look` (pond, lake, stream) starts the
+settings from daylight values and `reflections` (`scene`: frame march, sky mirror, refracted bed; `sky`: environment
+only) picks the cost; `water` overrides single keys, and a key the settings do not have is refused with the near names
+(the scene file itself ignores it). `scene.set_water` edits a body afterwards. Limits: still water (a sheet has no flow
+direction, so ripples drift along +X at `rippleSpeed` times 0.05 m/s), at most 8 surfaces in a scene, no routes onto a
+gltf water's settings, and the level is checked by eye, not by the engine.
+
 ### The four knobs that decide whether it reads as water
 
 Everything else is trim. These are the ones to reach for first.

@@ -91,7 +91,8 @@ anything else the scene does not have yet, is a structural edit (below).
 
 **Structural edits** go through the scene document: document.get, then document.patch (RFC 6902).
 Prefer a dedicated tool where one exists (parameter.set and environment.set for values,
-scene.create_node for a model, camera.* and modulation.*); patch only for structure. Never guess a
+scene.create_node for a model, scene.create_water for a pond, lake or stream (never a glossy box), camera.* and
+modulation.*); patch only for structure. Never guess a
 key: before patching a block you have not written in this conversation, call document.schema
 {pointer} for the keys it takes, their types and defaults and a minimal example ("" is the top
 level, whose example is a basic test scene). The ones most often guessed wrong: a light casts
