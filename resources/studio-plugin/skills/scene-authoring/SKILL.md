@@ -166,8 +166,8 @@ drives the live window and an offline render identically.
 ## Check your work
 
 `render.capture` renders one frame of the project as it is now, unsaved edits included, to a PNG inside the project
-folder. It returns a job: `job.wait` for it, then read the image. Use `view: draft` for a fast look and a small `width`
-and `height`; a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
+folder. It returns a job: `job.wait` for it, then read the image. Give a `width` of 1280 for a look (the height follows the project's aspect; go smaller
+only with a reason); `view: draft` is a fast look, and a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
 
 ## Do not
 

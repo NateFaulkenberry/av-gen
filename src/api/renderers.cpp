@@ -3,6 +3,8 @@
 #include "ai/tool_api.hpp"
 #include "pathtrace/denoise.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace avgen::api {
@@ -92,6 +94,25 @@ json rendererSettings(const app::PathTraceSettings& projectDefaults) {
                       "top; denoise defaults on when this build has the denoiser and the block does not say; "
                       "supersampling is off (the trace anti-aliases)"}},
     });
+}
+
+std::pair<std::uint32_t, std::uint32_t> requestedSize(const nlohmann::json& args, std::uint32_t projectWidth,
+                                                      std::uint32_t projectHeight) {
+    const auto given = [&](const char* key) -> std::uint32_t {
+        const auto it = args.find(key);
+        return it != args.end() && it->is_number() ? static_cast<std::uint32_t>(std::max<double>(0.0, it->get<double>())) : 0;
+    };
+    std::uint32_t w = given("width"), h = given("height");
+    const std::uint32_t pw = std::max<std::uint32_t>(projectWidth, 1), ph = std::max<std::uint32_t>(projectHeight, 1);
+    if (w == 0 && h == 0) {
+        return {projectWidth, projectHeight};
+    }
+    if (h == 0) {
+        h = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::llround(static_cast<double>(w) * ph / pw)));
+    } else if (w == 0) {
+        w = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::llround(static_cast<double>(h) * pw / ph)));
+    }
+    return {w, h};
 }
 
 } // namespace avgen::api

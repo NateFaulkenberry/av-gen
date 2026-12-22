@@ -2029,3 +2029,14 @@ TEST_CASE("hybrid jobs: coverage rows carry their finding codes; render.coverage
     show.on = false;
     CHECK(rig.call("render.coverage", json{{"time", 0.5}}).success);
 }
+
+TEST_CASE("A capture asked for a width alone keeps the project's aspect", "[api][render][preview-size]") {
+    using json = nlohmann::json;
+    CHECK(api::requestedSize(json::object(), 1920, 1080) == std::pair<std::uint32_t, std::uint32_t>{1920, 1080});
+    CHECK(api::requestedSize(json{{"width", 1280}}, 1920, 1080) == std::pair<std::uint32_t, std::uint32_t>{1280, 720});
+    CHECK(api::requestedSize(json{{"width", 1280}}, 1080, 1080) == std::pair<std::uint32_t, std::uint32_t>{1280, 1280});
+    CHECK(api::requestedSize(json{{"height", 720}}, 1920, 1080) == std::pair<std::uint32_t, std::uint32_t>{1280, 720});
+    CHECK(api::requestedSize(json{{"width", 640}, {"height", 640}}, 1920, 1080) ==
+          std::pair<std::uint32_t, std::uint32_t>{640, 640});
+    CHECK(api::requestedSize(json{{"width", 1}}, 1920, 1080).second == 1); // never zero
+}

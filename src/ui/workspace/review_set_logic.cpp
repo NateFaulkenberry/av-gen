@@ -57,7 +57,7 @@ std::string reviewPath(int iterationNumber, const app::JournalMoment& moment) {
 }
 
 nlohmann::json reviewCaptureArgs(int iterationNumber, const app::JournalMoment& moment) {
-    return nlohmann::json{{"time", moment.time}, {"history", "seek"}, {"path", reviewPath(iterationNumber, moment)}};
+    return nlohmann::json{{"time", moment.time}, {"width", 1280}, {"history", "seek"}, {"path", reviewPath(iterationNumber, moment)}};
 }
 
 std::string momentTimeText(double seconds) {

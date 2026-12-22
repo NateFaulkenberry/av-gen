@@ -549,8 +549,9 @@ TEST_CASE("designer.render: settings checked against the material, 8-bit maps un
     REQUIRE(fs::is_regular_file(preview));
     auto sheet = assets::loadImage(preview, false);
     REQUIRE(sheet);
-    CHECK(sheet->width > 192);
-    CHECK(sheet->height >= 192);
+    CHECK(sheet->width >= 1024); // four 256 px maps across, about 1024 wide
+    CHECK(sheet->width <= 1280);
+    CHECK(sheet->height >= 256);
     bool listed = false;
     for (const json& f : r.result.at("produced")) {
         listed = listed || f.at("path") == "art/preview/wet_cobble_designer.png";

@@ -2678,7 +2678,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             return it == byUsage.end() ? nullptr : &it->second;
         };
         if (const scene::TextureData* base = find("baseColor")) {
-            lit = assets::litPlane(*base, find("normal"), 192);
+            lit = assets::litPlane(*base, find("normal"), 256);
             tiles.push_back(&lit);
         }
         for (const char* u : {"baseColor", "normal", "roughness", "metallic", "ambientOcclusion", "height", "emissive",
@@ -2688,7 +2688,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             }
         }
         if (!tiles.empty()) {
-            const scene::TextureData sheet = assets::contactSheet(tiles, 192, std::min<std::size_t>(tiles.size(), 4));
+            const scene::TextureData sheet = assets::contactSheet(tiles, 256, std::min<std::size_t>(tiles.size(), 4));
             const fs::path previewDir = project / "art" / "preview";
             fs::create_directories(previewDir, ec);
             (void)savePng(previewDir / (name + "_designer.png"), sheet);

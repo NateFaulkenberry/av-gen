@@ -941,11 +941,11 @@ def avgen_export_pieces(node, asset, frames, fps=None, name="name"):
     return [_avgen_rel(obj), _avgen_rel(path)]
 
 
-def avgen_preview(node, asset, size=384, samples=16):
+def avgen_preview(node, asset, size=1024, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
     sop = _avgen_sop(node)
-    size = max(64, min(int(size), 512))
+    size = max(64, min(int(size), 1280))
     bb = sop.geometry().boundingBox()
     c = bb.center()
     r = max(bb.sizevec().length() * 0.5, 1e-3)

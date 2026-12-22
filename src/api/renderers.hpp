@@ -12,7 +12,9 @@
 
 #include "app/render_settings.hpp"
 
+#include <cstdint>
 #include <nlohmann/json.hpp>
+#include <utility>
 
 namespace avgen::api {
 
@@ -29,5 +31,11 @@ namespace avgen::api {
 
 // render.renderers: each renderer with its settings schema and this project's defaults.
 [[nodiscard]] nlohmann::json rendererSettings(const app::PathTraceSettings& projectDefaults);
+
+// The pixel size a render.capture / render.start call asks for, given the project's own: both given are used as they
+// are; one given, the other follows the project's aspect (so a width alone never stretches the picture); neither given,
+// the project's size.
+[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> requestedSize(const nlohmann::json& args, std::uint32_t projectWidth,
+                                                                    std::uint32_t projectHeight);
 
 } // namespace avgen::api

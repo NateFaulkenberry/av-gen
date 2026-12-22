@@ -71,7 +71,7 @@ under the name you give it. Name clips plainly and the same way across models: `
 | `avgen_finish_clip(action, loop=True)` | Closes the clip (a loop's last frame repeats its first), keeps it on the armature with the others, and puts the pose back at rest. Returns `{clip, frames, seconds}`. |
 | `avgen_clip_idle(name, bone, seconds, degrees, bob, root)` | A ready breathing idle: the chest bone rises and settles, the root bobs a centimetre. |
 | `avgen_clip_look_around(name, bone, seconds, degrees)` | A ready look around: the head turns left, holds, turns right, holds, comes back. |
-| `avgen_preview_clip(clip, frames=4, size=256)` | Renders that many frames of the clip side by side into one PNG strip, `art/preview/<armature>_<clip>.png`, on the CPU. Look at it before you export. |
+| `avgen_preview_clip(clip, frames=4, size=384)` | Renders that many frames of the clip side by side into one PNG strip, `art/preview/<armature>_<clip>.png`, on the CPU. Look at it before you export. |
 
 Recipes (bone names are the rig's own: read `avgen_bone_names()` first; key the same bones at the start and the end):
 

@@ -48,7 +48,7 @@ nothing is installed without the owner.
 5. **CPU only is a rule, not a wall** (R5). Blender probes Metal at start-up and crashes when IOKit is denied, so the
    sandbox cannot keep it off the GPU. A `render_pre` handler cannot either: the render's settings are copied before it
    runs. The prelude Studio prepends to every `blender.run` sets Cycles on the CPU, no GPU compute device, at most 32
-   samples and 512 pixels on the long side, re-applied after any file load; the role text says never the GPU, EEVEE or
+   samples and 1280 pixels on the long side (512 until the review images were raised to a size the person can judge), re-applied after any file load; the role text says never the GPU, EEVEE or
    Workbench.
 6. **The second lane.** `blender.*` calls run on the runner's second worker, so a long Blender run does not block the
    engine agent. Holds, decisions, budgets (one count across both lanes), cancel and attribution apply to both. A Blender

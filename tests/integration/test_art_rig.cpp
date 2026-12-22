@@ -436,7 +436,7 @@ TEST_CASE("The Blender prelude carries the clip helpers: new clip, key a turn or
     // A finished clip stays on the armature (a muted NLA track), so the export finds it with the others.
     CHECK(has(prelude, "nla_tracks.new()"));
     // The preview renders on the CPU at a small size into art/preview/.
-    CHECK(has(prelude, "min(int(size), 256)"));
+    CHECK(has(prelude, "min(int(size), 384)"));
     CHECK(has(prelude, "AVGEN_PREVIEW"));
     CHECK(prelude.ends_with("# ---- the art agent's script ----\n"));
     const std::string rig = slurp(pluginSkill("rigged-models"));

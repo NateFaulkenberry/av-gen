@@ -108,6 +108,8 @@ TEST_CASE("Moments have file-safe, unique names and a path inside the project", 
     const json args = reviewCaptureArgs(2, chorus);
     CHECK(args["history"] == "seek");
     CHECK(args["time"] == 60.0);
+    CHECK(args["width"] == 1280); // medium: the height follows the project's aspect
+    CHECK_FALSE(args.contains("height"));
     CHECK(args["path"] == "renders/review/it2-chorus.png");
     CHECK(momentTimeText(12.5) == "12.5 s");
     CHECK(momentTimeText(62.5) == "1:02.5");
