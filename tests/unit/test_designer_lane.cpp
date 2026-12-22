@@ -211,10 +211,11 @@ TEST_CASE("Shared map names for Substance's output usages", "[ai][art][designer]
 TEST_CASE("The designer tools: schemas, annotations, and text an agent reads with no development wording",
           "[ai][art][designer]") {
     const auto tools = ai::designerToolDefinitions();
-    REQUIRE(tools.size() == 8);
+    REQUIRE(tools.size() == 11);
     for (const char* name : {"designer.list_materials", "designer.info", "designer.render", "designer.cook",
                              "designer.bake_mesh_maps", "designer.blend_maps", "designer.search_docs",
-                             "designer.read_doc"}) {
+                             "designer.read_doc", "designer.inspect_graph", "designer.node_catalogue",
+                             "designer.edit_graph"}) {
         CHECK(ai::isDesignerTool(name));
     }
     CHECK_FALSE(ai::isDesignerTool("blender.run"));
@@ -256,6 +257,17 @@ TEST_CASE("The designer tools: schemas, annotations, and text an agent reads wit
             }
         }
     }
+    // Reading a graph and the catalogue start no process and write nothing; editing one compiles and renders.
+    for (const char* name : {"designer.inspect_graph", "designer.node_catalogue"}) {
+        const ai::DesignerToolSpec* spec = ai::findDesignerTool(name);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->readOnly);
+        CHECK_FALSE(spec->launchesApp);
+    }
+    const ai::DesignerToolSpec* edit = ai::findDesignerTool("designer.edit_graph");
+    REQUIRE(edit != nullptr);
+    CHECK_FALSE(edit->readOnly);
+    CHECK(edit->launchesApp);
     // designer.cook takes a path under art/src or a graph written through the call, with its name.
     for (const ai::Tool& t : tools) {
         if (t.definition.name == "designer.cook") {

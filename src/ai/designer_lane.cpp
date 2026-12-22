@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
@@ -214,6 +215,50 @@ json inputSchemaFor(std::string_view tool) {
                                     "The designer-authoring skill has a minimal graph; designer.read_doc has the format.")},
              {"sbs", schema::string("Instead of name and xml: a graph already under art/src "
                                     "(\"art/src/designer/tiles.sbs\")")}});
+    }
+    if (tool == "designer.inspect_graph") {
+        return schema::object(
+            {{"sbs", schema::string("The graph: an .sbs under art/src (\"art/src/designer/tiles.sbs\"), or one of Designer's "
+                                    "own packages as \"designer:grunge_spots\" (read where it is, to model a graph on)")},
+             {"graph", schema::string("Only this graph of the package (its identifier); default: all of them")},
+             {"offset", schema::integer("For a graph with many nodes: the first node to list (the answer's nextNodeOffset)", 0,
+                                        1000000)}},
+            {"sbs"});
+    }
+    if (tool == "designer.node_catalogue") {
+        return schema::object(
+            {{"query", schema::string("Words to look for in a node's name, label, category or description (\"blur\", \"cloud noise\", "
+                                      "\"mask\"); leave out to list the atomic nodes")},
+             {"kind", schema::string("Only atomic nodes (built into Designer: blend, levels, blur, ...) or library graphs "
+                                     "(clouds, grunge, histogram scan, ...)",
+                                     {"atomic", "library"})},
+             {"node", schema::string("Instead of a search: one node in full, by name (\"blend\", \"clouds_2\")")},
+             {"package", schema::string("With node: the package, when a library graph's name is in several")},
+             {"limit", schema::integer("At most this many results (default 20)", 1, 100)}});
+    }
+    if (tool == "designer.edit_graph") {
+        json edit = schema::object({{"op", schema::string("The edit",
+                                                          {"set_param", "set_default", "add_node", "remove_node", "connect",
+                                                           "disconnect", "expose_input", "expose_output", "bind_param"})}},
+                                   {"op"}, true);
+        edit["description"] =
+            "One edit, an object with \"op\" and: set_param {node, name, value}; set_default {setting, value}; add_node "
+            "{type (atomic) or library (+ package), as, params {name: value}, inputs {input: \"node\" or \"node.output\"}}; "
+            "remove_node {node}; connect {node, input, from}; disconnect {node, input}; expose_input {id, type (float, "
+            "float2..4, int, bool, image_color, image_gray), default, min, max, group, as}; expose_output {id, from, usage}; "
+            "bind_param {node, name, setting} (the node's setting follows an exposed setting). A node is its id from "
+            "designer.inspect_graph, or the name given with \"as\" earlier in the same call.";
+        return schema::object(
+            {{"sbs", schema::string("The graph to edit: an .sbs under art/src (\"art/src/designer/tiles.sbs\")")},
+             {"name", nameSchema("Instead of sbs: make a new empty graph called this, art/src/designer/<name>.sbs "
+                                 "(refused when it exists), and edit it.")},
+             {"graph", schema::string("Which graph of a package with several (its identifier)")},
+             {"edits", schema::array(edit, "The edits, applied in order; the first that cannot be applied stops the call and "
+                                           "nothing is written")},
+             {"check", schema::boolean("Only check the edits and report: write and compile nothing (default false)")},
+             {"render", schema::boolean("After compiling, render the graph small and report what each output looks like and "
+                                        "whether it changed (default true)")}},
+            {"edits"});
     }
     if (tool == "designer.search_docs") {
         return schema::object(
@@ -1604,6 +1649,31 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "output as the mask. Every map must be the mask's size. Runs in AV Gen on the CPU; Studio keeps the settings "
          "as art/src/designer/<name>.recipe.json.",
          false, false},
+        {"designer.inspect_graph", "Read a Designer graph",
+         "One Designer graph file (.sbs) as a compact map: for each graph its exposed settings (type, default, range), image "
+         "inputs and outputs (with usage), and every node with its id, type, the settings set on it (\"=name\" when it follows "
+         "an exposed setting), the node outputs it reads and its output ids; plus the problems Designer's compiler would not "
+         "tell you (a connection to a node that does not exist, an input a node does not have, an image where a value is "
+         "wanted, a loop, a misspelled setting, a value of the wrong type). Read this before designer.edit_graph, and to learn "
+         "from one of Designer's own packages (\"designer:grunge_spots\"). A graph with many nodes comes in parts: pass "
+         "nextNodeOffset as offset.",
+         true, false},
+        {"designer.node_catalogue", "Search the nodes a graph can use",
+         "The nodes you can put in a Designer graph, read from the installed Designer: the atomic nodes (blend, levels, blur, "
+         "gradient, warp, uniform colour, ...) and the library graphs (clouds, grunge, histogram scan, edge detect, ...). Search "
+         "by words, or give node for one in full: its image inputs, its outputs and every setting with its type, default and "
+         "choices. Use the names and setting names exactly as written, with designer.edit_graph.",
+         true, false},
+        {"designer.edit_graph", "Edit a Designer graph",
+         "Change a graph under art/src in small, checked steps instead of rewriting its XML: set a node's setting, change an "
+         "exposed setting's default, add or remove a node (an atomic node, or a library graph), connect or disconnect an "
+         "input, expose a setting, an image input or an output, bind a node's setting to an exposed one. Studio checks the "
+         "result itself (nodes and outputs that exist, inputs a node has, types that match, no loop, setting names and value "
+         "types) and refuses an edit that would break the graph, saying why; nothing is written then. Otherwise the previous "
+         "file is kept beside it as <name>.sbs1, the graph is compiled into art/materials/<name>/ and rendered small, and the "
+         "result says what each output looks like and whether it changed: look at it, because a compile that succeeds does not "
+         "mean the picture is right. With name instead of sbs it starts a new empty graph. With check true it only reports.",
+         false, true},
         {"designer.search_docs", "Search Designer's docs",
          "Search the docs Substance 3D Designer installs, read in place: the .sbs graph format reference, the Python "
          "API, the Python samples that build graphs, the material templates and the library graphs (by name and "
@@ -1710,6 +1780,7 @@ void DesignerLane::configure(DesignerConfig config) {
     library_ = library;
     info_.clear();
     docs_ = config_.app.empty() ? nullptr : std::make_shared<DesignerDocs>(designerResources(resolvedPath(config_.app)));
+    catalogue_ = config_.app.empty() ? nullptr : std::make_shared<DesignerCatalogue>(designerResources(resolvedPath(config_.app)));
 }
 
 DesignerConfig DesignerLane::config() const {
@@ -2086,11 +2157,25 @@ api::CallResult DesignerLane::call(const std::string& tool, const json& argument
             return refused(ToolErrorCode::InvalidArguments, fmt::format("an argument has the wrong type: {}", e.what()));
         }
     }
+    if (tool == "designer.node_catalogue" ||
+        (tool == "designer.inspect_graph" && arguments.value("sbs", std::string{}).rfind("designer:", 0) == 0)) {
+        try {
+            return tool == "designer.node_catalogue" ? nodeCatalogue(arguments) : inspectGraph(arguments, project);
+        } catch (const json::exception& e) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("an argument has the wrong type: {}", e.what()));
+        }
+    }
     if (project.empty()) {
         return refused(ToolErrorCode::FailedPrecondition, "no project is open in AV Gen Studio",
                        "the person must open or create a project first");
     }
     try {
+        if (tool == "designer.inspect_graph") {
+            return inspectGraph(arguments, project);
+        }
+        if (tool == "designer.edit_graph") {
+            return editGraph(arguments, project, cancelled);
+        }
         if (tool == "designer.list_materials") {
             return listMaterials(arguments, project);
         }
@@ -3186,5 +3271,401 @@ api::CallResult DesignerLane::blend(const json& arguments, const fs::path& proje
     return r;
 }
 
-} // namespace avgen::ai
+// ---- reading and editing a graph --------------------------------------------------------------------------------------
 
+namespace {
+
+constexpr std::size_t kDesignerPackageMaxBytes = 16u << 20;
+
+// An .sbs the agent names under the project's art/src folder, as designer.cook takes one.
+Result<fs::path> sbsUnderArtSrc(const std::string& given, const fs::path& project) {
+    const fs::path root = resolvedPath(project);
+    const fs::path g{given};
+    const fs::path full = resolvedPath(g.is_absolute() ? g : root / g);
+    if (!inside(full, root / "art" / "src") || full.extension() != ".sbs") {
+        return fail("'{}' is not an .sbs under the project's art/src folder", given);
+    }
+    return full;
+}
+
+// Whole-image statistics of one rendered output.
+json outputStats(const scene::TextureData& t) {
+    std::array<double, 4> sum{};
+    const std::size_t px = static_cast<std::size_t>(t.width) * t.height;
+    for (std::size_t i = 0; i < px && i * 4 + 3 < t.data.size(); ++i) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            sum[c] += t.data[i * 4 + c];
+        }
+    }
+    json mean = json::array();
+    for (const double v : sum) {
+        mean.push_back(px == 0 ? 0.0 : std::round(v / static_cast<double>(px) / 255.0 * 1000.0) / 1000.0);
+    }
+    return json{{"mean", mean}};
+}
+
+} // namespace
+
+api::CallResult DesignerLane::nodeCatalogue(const json& arguments) {
+    std::shared_ptr<DesignerCatalogue> cat;
+    {
+        const std::lock_guard lock(mutex_);
+        cat = catalogue_;
+    }
+    if (cat == nullptr) {
+        return refused(ToolErrorCode::Unavailable, "Substance 3D Designer's node definitions are not available");
+    }
+    api::CallResult out;
+    if (arguments.contains("node")) {
+        auto d = cat->detail(arguments.at("node").get<std::string>(), arguments.value("package", std::string{}));
+        if (!d) {
+            return refused(ToolErrorCode::NotFound, d.error().message);
+        }
+        out.result = std::move(*d);
+        out.summary = fmt::format("read the node '{}'", out.result.value("name", std::string{}));
+        return out;
+    }
+    auto r = cat->search(arguments.value("query", std::string{}), arguments.value("kind", std::string{}),
+                         std::clamp(arguments.value("limit", 20), 1, 100));
+    if (!r) {
+        return refused(ToolErrorCode::InvalidArguments, r.error().message);
+    }
+    out.result = std::move(*r);
+    out.summary = fmt::format("{} node(s) found", out.result.value("total", 0));
+    return out;
+}
+
+api::CallResult DesignerLane::inspectGraph(const json& arguments, const fs::path& project) {
+    if (!arguments.contains("sbs") || !arguments.at("sbs").is_string()) {
+        return refused(ToolErrorCode::InvalidArguments, "give sbs: a graph under art/src, or designer:<package>");
+    }
+    std::shared_ptr<DesignerCatalogue> cat;
+    {
+        const std::lock_guard lock(mutex_);
+        cat = catalogue_;
+    }
+    const std::string given = arguments.at("sbs").get<std::string>();
+    fs::path full;
+    std::string shown;
+    std::size_t cap = kSbsMaxBytes;
+    if (given.rfind("designer:", 0) == 0) {
+        const std::string pkg = given.substr(9);
+        if (cat == nullptr || !cat->ensureLoaded()) {
+            return refused(ToolErrorCode::Unavailable, "Substance 3D Designer's packages are not available");
+        }
+        if (!std::regex_match(pkg, std::regex("^[A-Za-z0-9_]+$"))) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a Designer package name", pkg));
+        }
+        full = cat->packagesDir() / (pkg + ".sbs");
+        shown = "designer:" + pkg;
+        cap = kDesignerPackageMaxBytes;
+        std::error_code ec;
+        if (!fs::is_regular_file(full, ec)) {
+            return refused(ToolErrorCode::NotFound, fmt::format("Designer has no package '{}' (search designer.node_catalogue: a library graph's package is listed)", pkg));
+        }
+    } else {
+        auto f = sbsUnderArtSrc(given, project);
+        if (!f) {
+            return refused(ToolErrorCode::InvalidArguments, f.error().message,
+                           "name an .sbs under art/src/designer/, or designer:<package>");
+        }
+        full = *f;
+        shown = full.lexically_relative(resolvedPath(project)).generic_string();
+        std::error_code ec;
+        if (!fs::is_regular_file(full, ec)) {
+            return refused(ToolErrorCode::NotFound, fmt::format("there is no .sbs '{}' in the project", given));
+        }
+    }
+    std::error_code ec;
+    if (fs::file_size(full, ec) > cap) {
+        return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is larger than {} MB, the most designer.inspect_graph reads", shown, cap >> 20));
+    }
+    const std::string text = readCapped(full, cap + 1);
+    auto root = parseSbsXml(text);
+    if (!root) {
+        return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}': {}", shown, root.error().message));
+    }
+    SbsInspectOptions opt;
+    opt.graph = arguments.value("graph", std::string{});
+    opt.nodeOffset = arguments.value("offset", static_cast<std::size_t>(0));
+    auto j = inspectSbs(**root, opt, cat.get());
+    if (!j) {
+        return refused(ToolErrorCode::NotFound, j.error().message);
+    }
+    api::CallResult out;
+    out.result = std::move(*j);
+    out.result["source"] = shown;
+    out.summary = fmt::format("read {}", shown);
+    return out;
+}
+
+Result<std::map<std::string, scene::TextureData>> DesignerLane::proofRender(const fs::path& sbsar, const std::string& graph,
+                                                                            const fs::path& project,
+                                                                            const std::function<bool()>& cancelled) {
+    auto graphs = infoFor(sbsar, project, cancelled);
+    if (!graphs) {
+        return std::unexpected(graphs.error());
+    }
+    const SbsarGraph* g = nullptr;
+    for (const SbsarGraph& c : *graphs) {
+        if (c.name == graph) {
+            g = &c;
+        }
+    }
+    if (g == nullptr && !graphs->empty()) {
+        g = &graphs->front();
+    }
+    if (g == nullptr) {
+        return fail("the compiled material has no graph");
+    }
+    fs::path dir;
+    {
+        const std::lock_guard lock(mutex_);
+        if (auto s = ensureScratchLocked(); !s) {
+            return std::unexpected(s.error());
+        }
+        dir = scratch_ / "proof" / fmt::format("{}", ++runs_);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    auto run = runTool("sbsrender",
+                       {"render", "--engine", "neon", "--output-bit-depth", "8", "--output-format", "png", "--output-name",
+                        "{outputNodeName}", "--input-graph", g->url, "--cpu-count", "2", "--memory-budget", "2000", "--set-value",
+                        "$outputsize@6,6", "--output-path", dir.string(), sbsar.string()},
+                       project, cancelled);
+    if (!run) {
+        fs::remove_all(dir, ec);
+        return std::unexpected(run.error());
+    }
+    if (run->cutOff || run->timedOut || run->exitCode != 0) {
+        fs::remove_all(dir, ec);
+        return fail(run->cutOff ? "cut off" : run->timedOut ? "the proof render ran too long" : "the proof render failed");
+    }
+    auto outputs = parseSbsrenderResult(run->out);
+    if (!outputs) {
+        fs::remove_all(dir, ec);
+        return std::unexpected(outputs.error());
+    }
+    std::map<std::string, scene::TextureData> maps;
+    for (const SbsarOutput& want : g->outputs) {
+        const auto at = std::find_if(outputs->begin(), outputs->end(), [&](const RenderedOutput& o) { return o.id == want.id; });
+        if (at == outputs->end() || !inside(resolvedPath(at->file), resolvedPath(dir))) {
+            continue;
+        }
+        if (auto img = loadMap(resolvedPath(at->file)); img && img->width > 0) {
+            maps.emplace(want.id, std::move(*img));
+        }
+    }
+    fs::remove_all(dir, ec);
+    return maps;
+}
+
+api::CallResult DesignerLane::editGraph(const json& arguments, const fs::path& project, const std::function<bool()>& cancelled) {
+    const bool byPath = arguments.contains("sbs");
+    const bool byName = arguments.contains("name");
+    if (byPath == byName) {
+        return refused(ToolErrorCode::InvalidArguments,
+                       "give either sbs (a graph under art/src) or name (to start a new empty graph), not both");
+    }
+    if (!arguments.contains("edits") || !arguments.at("edits").is_array() || arguments.at("edits").empty()) {
+        return refused(ToolErrorCode::InvalidArguments, "give edits: a list of edits (see this tool's description)");
+    }
+    std::shared_ptr<DesignerCatalogue> cat;
+    {
+        const std::lock_guard lock(mutex_);
+        cat = catalogue_;
+    }
+    if (cat == nullptr || !cat->ensureLoaded()) {
+        return refused(ToolErrorCode::Unavailable, "Substance 3D Designer's node definitions are not available");
+    }
+    const fs::path root = resolvedPath(project);
+    fs::path full;
+    std::string stem;
+    std::error_code ec;
+    std::string text;
+    bool created = false;
+    if (byPath) {
+        auto f = sbsUnderArtSrc(arguments.at("sbs").get<std::string>(), project);
+        if (!f) {
+            return refused(ToolErrorCode::InvalidArguments, f.error().message, "name an .sbs under art/src/designer/");
+        }
+        full = *f;
+        if (!fs::is_regular_file(full, ec)) {
+            return refused(ToolErrorCode::NotFound, fmt::format("there is no .sbs '{}' in the project (to start one, pass name)",
+                                                                arguments.at("sbs").get<std::string>()));
+        }
+        if (fs::file_size(full, ec) > kSbsMaxBytes) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("the graph is larger than {} MB, the most designer.edit_graph takes", kSbsMaxBytes >> 20));
+        }
+        stem = lower(full.stem().string());
+        text = readCapped(full, kSbsMaxBytes + 1);
+    } else {
+        stem = arguments.at("name").get<std::string>();
+        if (!std::regex_match(stem, kNamePattern)) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a usable name", stem),
+                           "lower case letters, digits, '_' and '-' (\"terracotta_tiles\")");
+        }
+        full = root / "art" / "src" / "designer" / (stem + ".sbs");
+        if (fs::exists(full, ec)) {
+            return refused(ToolErrorCode::InvalidArguments, fmt::format("art/src/designer/{}.sbs exists: edit it with sbs", stem));
+        }
+        text = newSbsPackage(stem);
+        created = true;
+    }
+    if (!std::regex_match(stem, kNamePattern)) {
+        return refused(ToolErrorCode::InvalidArguments,
+                       fmt::format("'{}' is not a usable material name: rename the .sbs with lower case letters, digits, '_' and '-'",
+                                   full.stem().string()));
+    }
+    auto doc = parseSbsXml(text);
+    if (!doc) {
+        return refused(ToolErrorCode::InvalidArguments, fmt::format("the graph cannot be read: {}", doc.error().message),
+                       "fix the file's XML first");
+    }
+    auto edited = editSbs(**doc, arguments.value("graph", std::string{}), arguments.at("edits"), cat.get());
+    if (!edited) {
+        return refused(ToolErrorCode::InvalidArguments, edited.error().message, "nothing was written; fix the edit and call again");
+    }
+    {
+        std::string why;
+        int n = 0;
+        for (const SbsProblem& p : edited->introduced) {
+            if (p.severity == "error" && n++ < 4) {
+                why += fmt::format("{}{}: {}", why.empty() ? "" : "; ", p.where, p.message);
+            }
+        }
+        if (n > 0) {
+            return refused(ToolErrorCode::InvalidArguments,
+                           fmt::format("the edits would leave the graph with {} problem(s): {}", n, why),
+                           "nothing was written; fix the edits and call again");
+        }
+    }
+    if (auto ok = checkSbsGraph(edited->xml, full, root); !ok) {
+        return refused(ToolErrorCode::InvalidArguments, ok.error().message, "nothing was written");
+    }
+    const std::string rel = full.lexically_relative(root).generic_string();
+    api::CallResult r;
+    r.result = json{{"source", rel}, {"applied", edited->report.at("applied")}, {"nodes", edited->report.at("created")},
+                    {"problems", edited->report.at("problems")}};
+    if (created) {
+        r.result["newGraph"] = true;
+    }
+    if (arguments.value("check", false)) {
+        r.result["written"] = false;
+        r.summary = fmt::format("checked {} edit(s) to {}: nothing written", edited->report.at("applied").size(), rel);
+        return r;
+    }
+    const bool prove = arguments.value("render", true);
+    // What the outputs looked like before, from the file as it is now.
+    std::map<std::string, scene::TextureData> before;
+    std::string graphId = arguments.value("graph", std::string{});
+    if (graphId.empty()) {
+        graphId = (*doc)->child("content") != nullptr && (*doc)->child("content")->child("graph") != nullptr
+                      ? (*doc)->child("content")->child("graph")->childV("identifier")
+                      : stem;
+    }
+    if (prove && !created) {
+        fs::path dir;
+        {
+            const std::lock_guard lock(mutex_);
+            if (auto s = ensureScratchLocked(); !s) {
+                return refused(ToolErrorCode::Internal, s.error().message);
+            }
+            dir = scratch_ / "before" / fmt::format("{}", ++runs_);
+        }
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        auto cooked = runTool("sbscooker", {"--output-path", dir.string(), "--output-name", "before", full.string()}, project, cancelled);
+        if (cooked && !cooked->cutOff && cooked->exitCode == 0 && fs::is_regular_file(dir / "before.sbsar", ec)) {
+            if (auto b = proofRender(dir / "before.sbsar", graphId, project, cancelled)) {
+                before = std::move(*b);
+            }
+        }
+        fs::remove_all(dir, ec);
+        if (cancelled && cancelled()) {
+            return refused(ToolErrorCode::Cancelled, "designer.edit_graph was cut off: AV Gen stopped the Designer run",
+                           "do not retry it now", json{{"cutOff", true}});
+        }
+    }
+    // Write: the old file kept beside it, the new one in its place.
+    const fs::path backup = full.parent_path() / (full.filename().string() + "1");
+    std::string original;
+    if (!created) {
+        original = text;
+        fs::copy_file(full, backup, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            return refused(ToolErrorCode::Internal, fmt::format("cannot keep the previous '{}': {}", rel, ec.message()));
+        }
+    }
+    const auto restore = [&] {
+        if (created) {
+            fs::remove(full, ec);
+        } else {
+            fs::copy_file(backup, full, fs::copy_options::overwrite_existing, ec);
+        }
+    };
+    {
+        fs::create_directories(full.parent_path(), ec);
+        const fs::path tmp = full.parent_path() / ("." + stem + ".sbs.tmp");
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out << edited->xml;
+            if (!out) {
+                fs::remove(tmp, ec);
+                return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", rel));
+            }
+        }
+        fs::rename(tmp, full, ec);
+        if (ec) {
+            fs::remove(tmp, ec);
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", rel));
+        }
+    }
+    api::CallResult cooked = cook(json{{"sbs", rel}}, project, cancelled);
+    if (!cooked.success) {
+        restore();
+        const std::string why = cooked.error ? cooked.error->message : std::string{"the graph did not compile"};
+        if (cooked.error && cooked.error->code == ToolErrorCode::Cancelled) {
+            return cooked;
+        }
+        return refused(ToolErrorCode::InvalidArguments,
+                       fmt::format("the edited graph did not compile, so the file is as it was: {}", why),
+                       "fix the edits and call again");
+    }
+    r.result["written"] = true;
+    if (!created) {
+        r.result["backup"] = backup.lexically_relative(root).generic_string();
+    }
+    for (const char* k : {"material", "produced", "warnings", "graphs", "droppedGraphs"}) {
+        if (cooked.result.contains(k)) {
+            r.result[k] = cooked.result.at(k);
+        }
+    }
+    if (prove) {
+        const fs::path sbsar = root / cooked.result.at("material").get<std::string>();
+        auto after = proofRender(sbsar, graphId, project, cancelled);
+        if (after) {
+            json outs = json::object();
+            for (const auto& [id, img] : *after) {
+                json o = outputStats(img);
+                if (const auto b = before.find(id); b != before.end()) {
+                    o["before"] = outputStats(b->second).at("mean");
+                    o["changed"] = b->second.data != img.data;
+                }
+                outs[id] = std::move(o);
+            }
+            r.result["proof"] = json{{"size", 64}, {"outputs", outs}, {"compared", !before.empty()}};
+        } else if (cancelled && cancelled()) {
+            return refused(ToolErrorCode::Cancelled, "designer.edit_graph was cut off: AV Gen stopped the Designer run",
+                           "do not retry it now", json{{"cutOff", true}});
+        } else {
+            r.result["proof"] = json{{"error", after.error().message}};
+        }
+    }
+    r.summary = fmt::format("edited {}: {} edit(s), compiled into {}", rel, edited->report.at("applied").size(),
+                            cooked.result.value("material", std::string{}));
+    return r;
+}
+
+} // namespace avgen::ai
