@@ -6,6 +6,7 @@
 
 #include <fmt/format.h>
 
+#include <cmath>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +17,7 @@ namespace avgen::app::e2e {
 namespace {
 
 constexpr const char* kThread = "###create.thread";
+constexpr const char* kStopLabel = "\xee\x86\xb2##composer-stop"; // the Stop pill: an X
 namespace fs = std::filesystem;
 
 // The pids file the fake Blender wrote ("<blender pid> <its child pid>"), wherever the run's folder put it.
@@ -40,16 +42,43 @@ bool alive(long pid) { return pid > 0 && ::kill(static_cast<pid_t>(pid), 0) == 0
 
 void addUiBatchStopTests(std::vector<TestDef>& out) {
     out.push_back(
-        T("regress.stop-while-agent-works", "regress", "Stop is in the composer while the art agent works, beside Send once words are typed, and stops it")
+        T("regress.stop-while-agent-works", "regress", "Send and the Stop pill are always in the composer, enabled when they can act; Stop stops the art agent's request")
             .screen("Create > composer")
             .component("composer buttons, stop, art agent, Blender")
-            .expect("while the art agent runs a long job (the orchestrator waiting on it), Stop is there; words typed in the box "
-                    "show Send beside it, and Send queues them; Stop ends the request as stopped, with the art agent's Blender "
-                    "and its child gone")
+            .expect("idle, Send and the Stop pill are both there, Send disabled with an empty box and Stop disabled; while the art agent "
+                    "runs a long job, Stop is enabled; words typed in the box enable Send, which queues them; Stop ends the "
+                    "request as stopped, with the art agent's Blender and its child gone")
             .tag("real-input")
             .tag("regress")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .frames("settle", 6)
+            .check("idle: Send and Stop are both there, both disabled with an empty box",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const Item* stop = d.find(byId(kThread, kStopLabel));
+                       const Item* send = d.find(exactly(kThread, "Send"));
+                       if (stop == nullptr || send == nullptr) {
+                           return std::string("Send or the Stop pill is not drawn while nothing works");
+                       }
+                       if (!stop->disabled) {
+                           return std::string("the Stop pill is enabled while nothing works");
+                       }
+                       if (!send->disabled) {
+                           return std::string("Send is enabled with an empty box");
+                       }
+                       return std::nullopt;
+                   })
+            .step("remember where they are", [](Driver& d) {
+                const Item* stop = d.find(byId(kThread, kStopLabel));
+                const Item* send = d.find(exactly(kThread, "Send"));
+                if (stop == nullptr || send == nullptr) {
+                    return StepResult::fail("no buttons");
+                }
+                d.setNum("_stopX", stop->rect.x0);
+                d.setNum("_sendX", send->rect.x0);
+                d.setNum("_sendW", send->rect.x1 - send->rect.x0);
+                return StepResult::done();
+            })
             .type("the request", byId(kThread, "##message"), "STOP-ART run the long job")
             .click("Send", exactly(kThread, "Send"))
             .waitFor("the art agent's Blender runs", [](Driver& d) { return pidsOf(d).first != 0; }, "the fake Blender's pids file", 60.0)
@@ -60,27 +89,43 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 10)
-            .check("Stop is there with the box empty",
+            .check("Stop is enabled with the box empty, Send disabled, and neither moved",
                    [](Driver& d) -> std::optional<std::string> {
-                       if (d.find(exactly(kThread, "Stop")) == nullptr) {
-                           return std::string("no Stop while the art agent works");
+                       const Item* stop = d.find(byId(kThread, kStopLabel));
+                       const Item* send = d.find(exactly(kThread, "Send"));
+                       if (stop == nullptr || send == nullptr) {
+                           return std::string("a button went away while the art agent works");
+                       }
+                       if (stop->disabled) {
+                           return std::string("the Stop pill is disabled while the art agent works");
+                       }
+                       if (!send->disabled) {
+                           return std::string("Send is enabled with an empty box while the art agent works");
+                       }
+                       if (std::abs(stop->rect.x0 - static_cast<float>(d.num("_stopX"))) > 0.5f ||
+                           std::abs(send->rect.x0 - static_cast<float>(d.num("_sendX"))) > 0.5f) {
+                           return std::string("a button moved when the state changed");
                        }
                        return std::nullopt;
                    })
             .type("words for the next turn", byId(kThread, "##message"), "and then make it blue")
             .frames("settle", 6)
-            .check("Stop stays, and Send is beside it",
+            .check("Send is enabled, Stop stays, and nothing moved",
                    [](Driver& d) -> std::optional<std::string> {
-                       const Item* stop = d.find(exactly(kThread, "Stop"));
+                       const Item* stop = d.find(byId(kThread, kStopLabel));
                        const Item* send = d.find(exactly(kThread, "Send"));
-                       if (stop == nullptr) {
-                           return std::string("typing words took Stop away");
+                       if (stop == nullptr || send == nullptr) {
+                           return std::string("a button went away when words were typed");
                        }
-                       if (send == nullptr) {
-                           return std::string("no Send beside Stop");
+                       if (send->disabled) {
+                           return std::string("Send is disabled with words typed");
                        }
-                       if (stop->rect.x1 > send->rect.x0 + 0.5f && send->rect.x1 > stop->rect.x0 + 0.5f) {
-                           return std::string("Stop and Send overlap");
+                       if (stop->disabled) {
+                           return std::string("typing words disabled Stop");
+                       }
+                       if (std::abs(stop->rect.x0 - static_cast<float>(d.num("_stopX"))) > 0.5f ||
+                           std::abs(send->rect.x0 - static_cast<float>(d.num("_sendX"))) > 0.5f) {
+                           return std::string("a button moved when words were typed");
                        }
                        return std::nullopt;
                    })
@@ -96,7 +141,7 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .click("Stop", exactly(kThread, "Stop"))
+            .click("Stop", byId(kThread, kStopLabel))
             .waitFor("the request is stopped",
                      [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning; },
                      "the request to end", 30.0)

@@ -1879,13 +1879,13 @@ void CreateWorkspace::drawComposer() {
         drawWeeklyGuard();
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
-    // While any agent of the request works (the status bar's "Claude working"), Stop is there: alone when the box is empty, and
-    // beside Send once something is typed (Send then queues the words for the next turn; Stop stops the whole request).
+    // Send and Stop are always there, in fixed places: Send is enabled when there is something to send, and Stop (a pill with an
+    // X) while any agent of the request works (the status bar's "Claude working"); it stops the whole request. Sending while
+    // something works queues the words for the next turn.
+    const float sendW = ImGui::CalcTextSize("Send").x + style.FramePadding.x * 2.0f;
+    const float stopW = ImGui::CalcTextSize(kit::icon::kClose).x + style.FramePadding.x * 3.0f;
     const shell::Command* stopCmd = commands != nullptr ? commands->find(cmd::kStop) : nullptr;
-    const bool stopShown = stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
-    const bool sendShown = !stopShown || !draft_.empty();
-    const float buttonsW = stopShown && sendShown ? sendW * 2.0f + style.ItemSpacing.x : sendW;
+    const float buttonsW = sendW + stopW + style.ItemSpacing.x;
     // The box grows with what is in it, from three lines to 40% of the panel, then scrolls inside. The wrapped height is
     // measured again only when the text or the width changed (a long paste is costly to wrap).
     const float attachW = ImGui::CalcTextSize("Attach").x + style.FramePadding.x * 2.0f;
@@ -1961,23 +1961,33 @@ void CreateWorkspace::drawComposer() {
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
     if (commands != nullptr) {
-        if (stopShown) {
+        if (const shell::Command* c = commands->find(cmd::kSend)) {
             ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-            if (kit::gatedButton("Stop", commands->gateOf(*stopCmd, ctx), ImVec2(sendW, 0.0f))) {
-                (void)commands->invoke(cmd::kStop, ctx);
+            if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
+                (void)commands->invoke(cmd::kSend, ctx);
             }
             ImGui::PopStyleColor();
-            if (sendShown) {
-                ImGui::SameLine();
-            }
         }
-        if (sendShown) {
-            if (const shell::Command* c = commands->find(cmd::kSend)) {
-                ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-                if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
-                    (void)commands->invoke(cmd::kSend, ctx);
+        if (stopCmd != nullptr) {
+            ImGui::SameLine();
+            const session::Gate stopGateNow = commands->gateOf(*stopCmd, ctx);
+            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFrameHeight() * 0.5f);
+            ImGui::BeginDisabled(!stopGateNow.enabled());
+            const std::string label = fmt::format("{}##composer-stop", kit::icon::kClose);
+            const bool pressed = ImGui::Button(label.c_str(), ImVec2(stopW, 0.0f));
+            ImGui::EndDisabled();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            if (stopGateNow.enabled()) {
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Stop the current request");
                 }
-                ImGui::PopStyleColor();
+            } else {
+                kit::gateTooltip(stopGateNow);
+            }
+            if (pressed && stopGateNow.enabled()) {
+                (void)commands->invoke(cmd::kStop, ctx);
             }
         }
     }
@@ -2242,7 +2252,11 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
         return;
     }
     const IterationStatus s = statusOf(*it);
-    kit::chip("details-state", fmt::format("{} {}", glyphFor(s), statusLabel(s, rolledBack(*it))), 0, colourFor(s));
+    if (s == IterationStatus::Working) {
+        kit::chip("details-state", statusLabel(s, rolledBack(*it)), 0, colourFor(s), nullptr, true);
+    } else {
+        kit::chip("details-state", fmt::format("{} {}", glyphFor(s), statusLabel(s, rolledBack(*it))), 0, colourFor(s));
+    }
     const bool undone = edits != nullptr && it->task && it->task->finished() &&
                         edits->history().isUndone(it->task->outcome().editState);
     if (undone) {

@@ -719,8 +719,10 @@ void drawOpening(const AppState& state) {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs)) {
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        ImGui::Text("%s Opening %s%s%s", kit::icon::kBusy, state.openingName.c_str(),
-                    state.openingStage.empty() ? "" : ": ", state.openingStage.c_str());
+        kit::busyGlyph();
+        ImGui::SameLine();
+        ImGui::Text("Opening %s%s%s", state.openingName.c_str(), state.openingStage.empty() ? "" : ": ",
+                    state.openingStage.c_str());
     }
     ImGui::End();
 }
