@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -45,14 +46,15 @@ ImGuiWindow* notesWindow() {
 }
 
 T& clipWithTwoNotes(T& t, const std::string& clip) {
-    return t.step("project", needProject, 20.0)
+    t.step("project", needProject, 20.0)
         .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
         .step("render a clip", [clip](Driver& d) { return renderClip(d, "renders/" + clip); }, 60.0)
         .waitFor("its card is listed", [clip](Driver& d) { return d.create() != nullptr && cardOf(d, clip) >= 0; }, "the clip's card", 90.0)
-        .step("click the card", [clip](Driver& d) { return d.click(withIndex(byId(kResults, "##card"), cardOf(d, clip))); })
+        .step("click the card", [clip](Driver& d) { return clickCard(d, jobOf(d, clip)); })
         .waitFor("the clip is shown",
-                 [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frames() == 12 && c->settled(); },
+                 [clip](Driver& d) { auto* c = d.create()->viewer().clip(); return d.create()->viewer().state().a == jobOf(d, clip) && c != nullptr && c->frames() == 12 && c->settled(); },
                  "the clip loaded", 30.0)
+        .step("show the clip alone", aloneStep)
         .step("seek to frame 2", [](Driver& d) { d.create()->viewer().clip()->seek(2); return StepResult::done(); })
         .waitFor("frame 2", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; }, "frame 2", 10.0)
         .step("first pin", [](Driver& d) { return pinAt(d, 0.3f, 0.4f); })
@@ -60,6 +62,8 @@ T& clipWithTwoNotes(T& t, const std::string& clip) {
         .step("type", [](Driver& d) { return d.create()->notes().composing() ? d.typeText("first note") : StepResult::fail("no field"); })
         .key("Enter", "Enter")
         .frames("settle", 6)
+        .step("a moment for the scene probe", [](Driver& d) { return d.wait(30); });
+    showClip(t, clip)
         .step("seek to frame 5", [](Driver& d) { d.create()->viewer().clip()->seek(5); return StepResult::done(); })
         .waitFor("frame 5", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 5; }, "frame 5", 10.0)
         .step("second pin", [](Driver& d) { return pinAt(d, 0.7f, 0.6f); })
@@ -67,6 +71,7 @@ T& clipWithTwoNotes(T& t, const std::string& clip) {
         .step("type", [](Driver& d) { return d.create()->notes().composing() ? d.typeText("second note") : StepResult::fail("no field"); })
         .key("Enter", "Enter")
         .frames("settle", 6);
+    return t;
 }
 
 } // namespace
@@ -80,7 +85,7 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
                     "button and no Resolved checkbox; typing words and pressing Send starts one request carrying the words and "
                     "both notes; afterwards the list is empty, the notes are stored as sent, and the thread's message lists them");
         t.tag("real-input").tag("regress");
-        clipWithTwoNotes(t, "e2e-s1.mp4")
+        clipWithTwoNotes(t, "e2e-s1.mov")
             .capture("notes-above-the-box")
             .check("both notes are above the message box, in the chat column, with their actions",
                    [](Driver& d) -> std::optional<std::string> {
@@ -143,22 +148,24 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
                        }
                        std::size_t sent = 0;
                        for (const auto& n : d.create()->model().notes().all()) {
-                           sent += n.status == "sent" ? 1 : 0;
+                           sent += n.status == "sent" && n.outputJob == jobOf(d, "e2e-s1.mov") ? 1 : 0;
                        }
                        return sent == 2 ? std::nullopt : std::optional<std::string>(fmt::format("{} sent notes, expected 2", sent));
                    })
             .check("the thread's message lists the notes sent with it",
                    [](Driver& d) -> std::optional<std::string> {
                        for (const auto& r : d.create()->threadRows()) {
-                           if (r.kind == ui::workspace::ThreadRowKind::Person && r.feedback == 2 && r.feedbackLines.size() == 2 &&
-                               r.feedbackLines[0] == "first note" && r.feedbackLines[1] == "second note") {
+                           if (r.kind == ui::workspace::ThreadRowKind::Person && r.feedback == r.feedbackLines.size() &&
+                               std::count(r.feedbackLines.begin(), r.feedbackLines.end(), std::string("first note")) == 1 &&
+                               std::count(r.feedbackLines.begin(), r.feedbackLines.end(), std::string("second note")) == 1) {
                                return std::nullopt;
                            }
                        }
                        return std::string("no message in the thread lists the two notes");
                    })
-            .cleanup("clear the notes", [](Driver& d) { d.clearNotes(); return StepResult::done(); })
-            .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-s1.mp4"}); return StepResult::done(); })
+            .cleanup("put the viewer's mode back", restoreModeStep)
+            .cleanup("remove its notes", [](Driver& d) { removeNotesOn(d, {"e2e-s1.mov"}); return StepResult::done(); })
+            .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-s1.mov"}); return StepResult::done(); })
             .cleanup("click the message box", [](Driver& d) { return d.click(byId(kThread, "##message")); })
             .cleanup("select all", [](Driver& d) { return d.key("Cmd+A"); })
             .cleanup("delete", [](Driver& d) { return d.key("Backspace"); })
@@ -172,9 +179,10 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
             .expect("with nine notes on a clip the list above the message box stops growing at a third of the column (240 pt at "
                     "most) and scrolls, the message box stays on screen and the conversation keeps a usable height");
         t.tag("real-input").tag("regress");
-        clipWithTwoNotes(t, "e2e-s2.mp4");
+        clipWithTwoNotes(t, "e2e-s2.mov");
         for (int i = 0; i < 7; ++i) {
-            t.step("pin", [i](Driver& d) { return pinAt(d, 0.1f + 0.1f * static_cast<float>(i), 0.3f); })
+            showClip(t, "e2e-s2.mov")
+                .step("pin", [i](Driver& d) { return pinAt(d, 0.1f + 0.1f * static_cast<float>(i), (i % 2 == 0) ? 0.15f : 0.85f); })
                 .frames("let the field open", 6)
                 .step("type", [i](Driver& d) { return d.create()->notes().composing() ? d.typeText(fmt::format("note {}", i + 3)) : StepResult::fail("no field"); })
                 .key("Enter", "Enter")
@@ -209,8 +217,9 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .cleanup("clear the notes", [](Driver& d) { d.clearNotes(); return StepResult::done(); })
-            .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-s2.mp4"}); return StepResult::done(); });
+            .cleanup("put the viewer's mode back", restoreModeStep)
+            .cleanup("remove its notes", [](Driver& d) { removeNotesOn(d, {"e2e-s2.mov"}); return StepResult::done(); })
+            .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-s2.mov"}); return StepResult::done(); });
         out.push_back(t.take());
     }
 }

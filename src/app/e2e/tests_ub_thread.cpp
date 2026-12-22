@@ -15,10 +15,17 @@ constexpr const char* kThread = "###create.thread";
 using ui::workspace::ThreadRow;
 using ui::workspace::ThreadRowKind;
 
+// The error rows of the newest iteration (the conversation holds every earlier test's too).
 std::vector<const ThreadRow*> errorsOf(const std::vector<ThreadRow>& rows) {
     std::vector<const ThreadRow*> out;
+    std::string newest;
     for (const ThreadRow& r : rows) {
-        if (r.kind == ThreadRowKind::Error) {
+        if (r.kind == ThreadRowKind::Orchestrator && r.text.find("Both edits were refused") != std::string::npos) {
+            newest = r.iteration;
+        }
+    }
+    for (const ThreadRow& r : rows) {
+        if (r.kind == ThreadRowKind::Error && r.iteration == newest) {
             out.push_back(&r);
         }
     }

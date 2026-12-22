@@ -29,17 +29,18 @@ void addUiBatchTests(std::vector<TestDef>& out) {
             .tag("regress")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
-            .step("render the first clip", [](Driver& d) { return renderClip(d, "renders/e2e-n1.mp4"); }, 60.0)
-            .waitFor("its card is listed", [](Driver& d) { return d.create() != nullptr && cardOf(d, "e2e-n1.mp4") >= 0; },
+            .step("render the first clip", [](Driver& d) { return renderClip(d, "renders/e2e-n1.mov"); }, 60.0)
+            .waitFor("its card is listed", [](Driver& d) { return d.create() != nullptr && cardOf(d, "e2e-n1.mov") >= 0; },
                      "the first clip's card (the rail is listed again within 15 s)", 90.0)
             .step("click the first clip's card",
-                  [](Driver& d) { return d.click(withIndex(byId(kResults, "##card"), cardOf(d, "e2e-n1.mp4"))); })
+                  [](Driver& d) { return clickCard(d, jobOf(d, "e2e-n1.mov")); })
             .waitFor("the first clip is shown",
                      [](Driver& d) {
                          auto* c = d.create()->viewer().clip();
-                         return d.create()->viewer().state().a == jobOf(d, "e2e-n1.mp4") && c != nullptr && c->frames() == 12 && c->settled();
+                         return d.create()->viewer().state().a == jobOf(d, "e2e-n1.mov") && c != nullptr && c->frames() == 12 && c->settled();
                      },
                      "the first clip loaded", 30.0)
+            .step("show the clip alone", aloneStep)
             .step("seek to frame 2", [](Driver& d) { d.create()->viewer().clip()->seek(2); return StepResult::done(); })
             .waitFor("frame 2",
                      [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; },
@@ -62,7 +63,7 @@ void addUiBatchTests(std::vector<TestDef>& out) {
             .waitFor("its card is listed", [](Driver& d) { return cardOf(d, "e2e-n2/frame_000000.png") >= 0; },
                      "the second clip's card", 90.0)
             .step("click the second clip's card",
-                  [](Driver& d) { return d.click(withIndex(byId(kResults, "##card"), cardOf(d, "e2e-n2/frame_000000.png"))); })
+                  [](Driver& d) { return clickCard(d, jobOf(d, "e2e-n2/frame_000000.png")); })
             .waitFor("the second clip is shown",
                      [](Driver& d) {
                          auto* c = d.create()->viewer().clip();
@@ -73,25 +74,31 @@ void addUiBatchTests(std::vector<TestDef>& out) {
             .waitFor("it plays",
                      [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frame() >= 3; },
                      "the second clip advancing", 15.0)
-            .check("the first clip's note is still on the first clip",
+            .check("the first clip's note is still on the first clip, and the second has none",
                    [](Driver& d) -> std::optional<std::string> {
-                       const auto live = d.create()->model().notes().live();
-                       if (live.size() != 1) {
-                           return fmt::format("{} notes, expected 1", live.size());
+                       std::size_t first = 0;
+                       for (const auto* n : d.create()->model().notes().live()) {
+                           if (n->outputJob == jobOf(d, "e2e-n2/frame_000000.png")) {
+                               return std::string("the second clip has a note");
+                           }
+                           if (n->outputJob == jobOf(d, "e2e-n1.mov")) {
+                               ++first;
+                               if (!n->outputFrame || *n->outputFrame != 2) {
+                                   return std::string("the note is not on the first clip's frame 2");
+                               }
+                           }
                        }
-                       if (live.front()->outputJob != jobOf(d, "e2e-n1.mp4") || !live.front()->outputFrame || *live.front()->outputFrame != 2) {
-                           return std::string("the note is not on the first clip's frame 2");
-                       }
-                       return std::nullopt;
+                       return first == 1 ? std::nullopt : std::optional<std::string>(fmt::format("{} notes on the first clip, expected 1", first));
                    })
+            .cleanup("put the viewer's mode back", restoreModeStep)
             .cleanup("pause", [](Driver& d) {
                 if (auto* c = d.create()->viewer().clip(); c != nullptr && c->playing()) {
                     c->pause();
                 }
                 return StepResult::done();
             })
-            .cleanup("clear the notes", [](Driver& d) { d.clearNotes(); return StepResult::done(); })
-            .cleanup("remove the clips", [](Driver& d) { removeRenders(d, {"e2e-n1.mp4", "e2e-n2"}); return StepResult::done(); })
+            .cleanup("remove its notes", [](Driver& d) { removeNotesOn(d, {"e2e-n1.mov", "e2e-n2/frame_000000.png"}); return StepResult::done(); })
+            .cleanup("remove the clips", [](Driver& d) { removeRenders(d, {"e2e-n1.mov", "e2e-n2"}); return StepResult::done(); })
             .take());
 }
 
