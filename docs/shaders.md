@@ -100,6 +100,26 @@ the generated prologue length map them back to the file.
 **Examples:** `shaders/examples/plasma.wgsl` (single pass, audio-reactive) and
 `shaders/examples/feedback.wgsl` (persistent half-resolution trail, beat-driven).
 
+### Layers an agent writes
+
+The assistant's engine agent can write a layer itself, through the shader tools (`docs/api/tools.md`):
+`shader.check` checks a source and renders a preview of the project with it, changing nothing; `shader.add` adds a
+passed check's source to the project as `shaders/<name>.wgsl` (a new file per version) in one undo step;
+`shader.set`, `shader.remove` and `shader.list` do the rest. A project entry may name its layer (`"name"`), so the
+parameters stay `shader/<name>/...` when the layer's file changes.
+
+Such a layer must pass a static guard before any GPU sees it, then a compile and a timed probe on the GPU:
+
+- no `loop` or `while`; a `for` counts a `var` from an integer literal or module-scope `const` to another by a fixed
+  step towards it, at most 256 times, and never writes its counter in the body;
+- at most 4096 loop trips per pixel, nested loops and calls into looping functions multiplied;
+- at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, 32 inputs, 64 KB of source, private
+  arrays of at most 1024 elements, and no `@group`/`@binding` of its own;
+- compile errors are reported on the author's lines; the layer alone is drawn at 64x36 first (each frame waited for
+  with a timeout) and refused when its estimated cost at 1920x1080 is over 25 ms.
+
+Files a person loads or edits are not held to this (ADR-3186, ADR-3187, ADR-3188).
+
 ## Later
 
 - GLSL/ISF bodies via a translation front end (Tint's SPIR-V reader with a from-source Dawn, or

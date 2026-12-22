@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <map>
 
 namespace avgen::shaders {
 
@@ -51,12 +52,32 @@ std::string ShaderLayerSet::uniqueName(const std::string& base) const {
     }
 }
 
-Result<std::uint32_t> ShaderLayerSet::add(const std::filesystem::path& path, LayerStage stage) {
+std::string ShaderLayerSet::defaultName(const std::filesystem::path& path) {
+    std::string name = path.stem().string();
+    for (auto& c : name) {
+        if (c == '/' || c == ' ' || c == '.') {
+            c = '_';
+        }
+    }
+    return name;
+}
+
+ShaderLayer* ShaderLayerSet::findByName(const std::string& name) {
+    for (auto& layer : layers_) {
+        if (layer->name == name) {
+            return layer.get();
+        }
+    }
+    return nullptr;
+}
+
+Result<std::uint32_t> ShaderLayerSet::add(const std::filesystem::path& path, LayerStage stage, const std::string& name) {
     auto layer = std::make_unique<ShaderLayer>();
     layer->id = nextId_++;
     layer->path = path;
     layer->stage = stage;
-    layer->name = uniqueName(path.stem().string());
+    layer->name = uniqueName(name.empty() ? path.stem().string() : name);
+    layer->namedInProject = !name.empty() && layer->name != defaultName(path);
     if (auto r = parseInto(*layer, false); !r) {
         --nextId_;
         return std::unexpected(r.error());
@@ -184,6 +205,68 @@ void ShaderLayerSet::unregisterInputs(ShaderLayer& layer) {
     layer.inputParams.clear();
 }
 
+Result<void> ShaderLayerSet::repath(std::uint32_t id, const std::filesystem::path& path) {
+    ShaderLayer* layer = find(id);
+    if (layer == nullptr) {
+        return fail("no shader layer {}", id);
+    }
+    auto parsed = parseShaderFile(path);
+    if (!parsed) {
+        return std::unexpected(parsed.error());
+    }
+    // Values by input name and type, so an input the new version keeps keeps its value wherever it now sits.
+    std::map<std::string, std::pair<InputType, std::vector<float>>> previous;
+    for (std::size_t i = 0; i < layer->inputParams.size() && i < layer->parsed.description.inputs.size(); ++i) {
+        const params::IParameter* p = layer->inputParams[i];
+        std::vector<float> v;
+        for (std::size_t c = 0; c < p->componentCount(); ++c) {
+            v.push_back(p->baseComponent(c));
+        }
+        previous[layer->parsed.description.inputs[i].name] = {layer->parsed.description.inputs[i].type, std::move(v)};
+    }
+    unregisterInputs(*layer);
+    watcher_.unwatch(layer->path);
+    const std::string keptName = layer->name;
+    layer->path = path;
+    layer->parsed = std::move(*parsed);
+    layer->layout = computeInputsLayout(layer->parsed.description);
+    layer->moduleSource = generateModuleSource(layer->parsed.description, layer->parsed.body);
+    layer->parseError.clear();
+    layer->name = keptName;
+    layer->namedInProject = layer->name != defaultName(path);
+    std::vector<std::vector<float>> values;
+    bool any = false;
+    for (const auto& input : layer->parsed.description.inputs) {
+        const auto it = previous.find(input.name);
+        if (it != previous.end() && it->second.first == input.type) {
+            values.push_back(it->second.second);
+            any = true;
+        } else {
+            values.push_back(input.defaultValue); // registerInputs reads the defaults from the description
+        }
+    }
+    registerInputs(*layer, any ? &values : nullptr);
+    watcher_.watch(path);
+    ++layer->version;
+    return {};
+}
+
+void ShaderLayerSet::reorder(const std::vector<std::uint32_t>& ids) {
+    std::vector<std::unique_ptr<ShaderLayer>> ordered;
+    for (const std::uint32_t id : ids) {
+        auto it = std::find_if(layers_.begin(), layers_.end(), [&](const auto& l) { return l && l->id == id; });
+        if (it != layers_.end()) {
+            ordered.push_back(std::move(*it));
+        }
+    }
+    for (auto& rest : layers_) {
+        if (rest) {
+            ordered.push_back(std::move(rest));
+        }
+    }
+    layers_ = std::move(ordered);
+}
+
 bool ShaderLayerSet::remove(std::uint32_t id) {
     auto it = std::find_if(layers_.begin(), layers_.end(), [&](const auto& l) { return l->id == id; });
     if (it == layers_.end()) {
@@ -295,7 +378,11 @@ void ShaderLayerSet::reattach() {
 nlohmann::json ShaderLayerSet::toJson() const {
     nlohmann::json arr = nlohmann::json::array();
     for (const auto& layer : layers_) {
-        arr.push_back({{"path", layer->path.string()}, {"stage", layerStageName(layer->stage)}, {"enabled", layer->enabled}});
+        nlohmann::json entry{{"path", layer->path.string()}, {"stage", layerStageName(layer->stage)}, {"enabled", layer->enabled}};
+        if (layer->namedInProject) {
+            entry["name"] = layer->name; // ADR-3186
+        }
+        arr.push_back(std::move(entry));
     }
     return arr;
 }
@@ -313,7 +400,8 @@ Result<void> ShaderLayerSet::fromJson(const nlohmann::json& j) {
         if (!stage) {
             return std::unexpected(stage.error());
         }
-        auto id = add(entry["path"].get<std::string>(), *stage);
+        const std::string name = entry.contains("name") && entry["name"].is_string() ? entry["name"].get<std::string>() : std::string{};
+        auto id = add(entry["path"].get<std::string>(), *stage, name);
         if (!id) {
             log::warn("project shader skipped: {}", id.error().message);
             continue;

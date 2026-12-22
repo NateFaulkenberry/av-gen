@@ -32,6 +32,7 @@ struct ShaderLayer {
     std::uint32_t id = 0;
     std::filesystem::path path;
     std::string name;             // parameter group: shader/<name>
+    bool namedInProject = false;  // ADR-3186: the name was given (saved as "name"), not taken from the file's stem
     LayerStage stage = LayerStage::Background;
     bool enabled = true;
     std::uint64_t version = 1;    // bumped when the source changes (hot reload)
@@ -49,8 +50,17 @@ class ShaderLayerSet {
 public:
     ShaderLayerSet(params::ParameterSet& params, double watchIntervalSeconds = 0.25);
 
-    // Parses the file and registers its inputs. Returns the layer id.
-    Result<std::uint32_t> add(const std::filesystem::path& path, LayerStage stage);
+    // Parses the file and registers its inputs. Returns the layer id. `name` (ADR-3186) names the layer and its
+    // parameter group; empty takes it from the file's stem (made unique).
+    Result<std::uint32_t> add(const std::filesystem::path& path, LayerStage stage, const std::string& name = {});
+    // ADR-3186: points a layer at another file (a new version of its source). Inputs that keep their name and type
+    // keep their values; the rest start at their defaults. On a parse failure the layer is unchanged.
+    Result<void> repath(std::uint32_t id, const std::filesystem::path& path);
+    // ADR-3186: puts the layers in this order (ids not listed keep their place after the listed ones).
+    void reorder(const std::vector<std::uint32_t>& ids);
+    [[nodiscard]] ShaderLayer* findByName(const std::string& name);
+    // The name a file would get with no name given: its stem with '/', ' ' and '.' made '_' (before uniqueness).
+    [[nodiscard]] static std::string defaultName(const std::filesystem::path& path);
     bool remove(std::uint32_t id);
     void clear();
     [[nodiscard]] ShaderLayer* find(std::uint32_t id);

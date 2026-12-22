@@ -546,6 +546,13 @@ void registerDocumentTools(ai::ToolRegistry& registry);
 void registerMaterialTools(ai::ToolRegistry& registry);
 // scene.create_water and scene.set_water (api/water_tools.cpp, ADR-3171).
 void registerWaterTools(ai::ToolRegistry& registry);
+// shader.check, shader.add, shader.remove, shader.set and shader.list (api/shader_tools.cpp, ADR-3186).
+void registerShaderTools(ai::ToolRegistry& registry);
+// A render job as render.capture submits it (api/render_tools.cpp), with `amend` run on the project copy it renders
+// before the job is queued (ADR-3187: shader.check puts its candidate layer in the copy).
+[[nodiscard]] ai::ToolResult submitRenderJob(const nlohmann::json& args, ai::ToolContext& ctx, const std::string& tool,
+                                             RenderRequest request, const std::filesystem::path& reported,
+                                             const std::function<Result<void>(const std::filesystem::path&)>& amend);
 //
 // {project, scene, savedAt, dirty}: how session.info, project.diff_saved and the transaction results
 // report `Engine::revisions()` (ADR-2154).

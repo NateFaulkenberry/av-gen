@@ -81,11 +81,12 @@ A rollback restores the document captured at `begin` (`ai::SnapshotStore::captur
 | Restored | Not restored |
 |---|---|
 | parameter base values (every serialised parameter) | the source rack, the audio track, stems and feeds |
-| modulation routes and chains | the environment-map path, shader layers |
+| modulation routes and chains | the environment-map path |
 | presets | the transport position (the playhead) |
 | the timeline (tracks and keys) | the project path, and which project is open |
 | the composition (`Composition::toJson`: nodes, lights, environment, post, kept keys; ADR-2151) | files on disk (see "Files") |
 | the sequence (shots, markers, overlays) | the live-quality ceilings and settings |
+| the shader layers (`projectBlocks.shaders`: each layer's file, stage, enabled flag and input values; ADR-3186) | |
 | | the Director's kept evaluations (`Engine::directingEvaluations`) |
 
 A rollback is a restore, not a reverse diff: whatever else changed the same domains while the transaction

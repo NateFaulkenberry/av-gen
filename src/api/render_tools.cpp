@@ -510,7 +510,7 @@ json renderCameraJson(const RenderRequest& q) {
 namespace {
 
 ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
-                  const fs::path& reported) {
+                  const fs::path& reported, const std::function<Result<void>(const fs::path&)>& amend = {}) {
     Session* session = ctx.session();
     app::Engine& engine = ctx.engine();
     if (!session->host().canRender()) {
@@ -551,6 +551,14 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     if (auto r = engine.writeProjectCopy(snapshot); !r) {
         return ToolResult::failure(ToolErrorCode::Internal,
                                    fmt::format("cannot snapshot the project for the render: {}", r.error().message));
+    }
+    if (amend) { // ADR-3187: shader.check renders the project with its candidate layer in place
+        if (auto r = amend(snapshot); !r) {
+            std::error_code ignored;
+            fs::remove(snapshot, ignored);
+            return ToolResult::failure(ToolErrorCode::Internal,
+                                       fmt::format("cannot prepare the project copy for the render: {}", r.error().message));
+        }
     }
     request.project = snapshot;
     const std::uint64_t frames = framesIn(request.startSeconds, request.endSeconds, request.fps);
@@ -900,6 +908,14 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
 }
 
 } // namespace
+
+ToolResult submitRenderJob(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
+                           const fs::path& reported, const std::function<Result<void>(const fs::path&)>& amend) {
+    if (ctx.session() == nullptr) {
+        return noSession(tool);
+    }
+    return submit(args, ctx, tool, std::move(request), reported, amend);
+}
 
 CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
     CallResult out;

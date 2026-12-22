@@ -9,7 +9,7 @@ namespace fs = std::filesystem;
 namespace {
 constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",        "art-apps",
                                          "houdini-authoring", "designer-authoring", "rigged-models",
-                                         "painter-authoring", "sampler-authoring"};
+                                         "painter-authoring", "sampler-authoring", "shader-layers"};
 }
 
 const std::vector<std::string>& studioSkillNames() {
@@ -26,6 +26,9 @@ const std::vector<std::string>& studioSkillNames() {
 std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& apps) {
     const auto name = [](const char* folder) { return fmt::format("{}:{}", kStudioPluginName, folder); };
     std::vector<std::string> out{name("scene-authoring"), name("art-handoff")};
+    if (role == "engine") {
+        out.push_back(name("shader-layers")); // ADR-3186: the engine agent writes shader layers; the art agent does not
+    }
     if (role == "art" && apps.any()) {
         out.push_back(name("art-apps"));
     }
