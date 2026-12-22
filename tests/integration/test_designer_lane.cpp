@@ -28,6 +28,7 @@
 #include "app/job_system.hpp"
 #include "assets/image.hpp"
 #include "core/hash.hpp"
+#include "integration/designer_graph_fixtures.hpp"
 #include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -112,6 +113,7 @@ fs::path fakeDesigner(const fs::path& root) {
               "<?xml version=\"1.0\" encoding=\"UTF-8\"?><package><identifier v=\"Unsaved Package\"/><content><graph>"
               "<identifier v=\"empty\"/><attributes><icon><strdata v=\"" + std::string(3000, 'Q') +
               "\"/></icon></attributes><graphOutputs/><compNodes/></graph></content></package>");
+    designer_fixtures::writeResources(res);
     writeFile(res / "packages" / "my_noise.sbs",
               "<?xml version=\"1.0\" encoding=\"UTF-8\"?><package><identifier v=\"my_noise\"/><content><graph>"
               "<identifier v=\"my_noise\"/><attributes><description v=\"A soft cloudy noise.\"/></attributes>"
@@ -1259,6 +1261,170 @@ TEST_CASE("designer.cook of a graph the agent writes: kept as art/src/designer/<
     fs::remove_all(root);
 }
 
+TEST_CASE("designer.node_catalogue and designer.inspect_graph read Designer's folders and a project graph in place, with no process",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("graph_read");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    const auto call = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, project, kNever);
+        INFO(tool << " " << r.toWire().dump().substr(0, 3000));
+        return r;
+    };
+    const api::CallResult found = call("designer.node_catalogue", json{{"query", "blend"}});
+    REQUIRE(found.success);
+    CHECK(found.result.at("results")[0].at("name") == "blend");
+    const api::CallResult one = call("designer.node_catalogue", json{{"node", "histogram_scan"}});
+    REQUIRE(one.success);
+    CHECK(one.result.at("inputs")[0].at("id") == "Input_1");
+    CHECK_FALSE(call("designer.node_catalogue", json{{"node", "nope"}}).success);
+    CHECK_FALSE(call("designer.node_catalogue", json{{"query", "x"}, {"kind", "bogus"}}).success);
+    // a catalogue call needs no project
+    CHECK(lane.call("designer.node_catalogue", json{{"query", "clouds"}}, {}, kNever).success);
+
+    writeFile(project / "art/src/designer/tint.sbs", designer_fixtures::editGraph());
+    const api::CallResult map = call("designer.inspect_graph", json{{"sbs", "art/src/designer/tint.sbs"}});
+    REQUIRE(map.success);
+    CHECK(map.result.at("source") == "art/src/designer/tint.sbs");
+    CHECK(map.result.at("graphs")[0].at("nodes").size() == 5);
+    CHECK(map.result.at("problems").empty());
+    // one of Designer's own packages, by name; a path outside art/src or a missing file is refused
+    const api::CallResult lib = call("designer.inspect_graph", json{{"sbs", "designer:histogram_scan"}});
+    REQUIRE(lib.success);
+    CHECK(lib.result.at("source") == "designer:histogram_scan");
+    CHECK_FALSE(call("designer.inspect_graph", json{{"sbs", "designer:../etc"}}).success);
+    CHECK_FALSE(call("designer.inspect_graph", json{{"sbs", "designer:nope_package"}}).success);
+    CHECK_FALSE(call("designer.inspect_graph", json{{"sbs", "../outside.sbs"}}).success);
+    CHECK_FALSE(call("designer.inspect_graph", json{{"sbs", "art/src/designer/missing.sbs"}}).success);
+    writeFile(project / "art/src/designer/broken.sbs", "<package><identifier v=\"x\"></package>");
+    const api::CallResult broken = call("designer.inspect_graph", json{{"sbs", "art/src/designer/broken.sbs"}});
+    REQUIRE_FALSE(broken.success);
+    CHECK(broken.error->message.find("not well-formed") != std::string::npos);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.edit_graph: checked edits, the old file kept, compiled and rendered as proof; a refused edit writes nothing",
+          "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("graph_edit");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    const auto call = [&](const json& args) {
+        const api::CallResult r = lane.call("designer.edit_graph", args, project, kNever);
+        INFO(r.toWire().dump().substr(0, 3000));
+        return r;
+    };
+    const fs::path src = project / "art/src/designer/tint.sbs";
+    const std::string original = designer_fixtures::editGraph();
+    writeFile(src, original);
+
+    // a refused edit: nothing is written, nothing compiled
+    const api::CallResult refused = call(json{{"sbs", "art/src/designer/tint.sbs"},
+                                              {"edits", json::array({{{"op", "set_param"}, {"node", "1500"}, {"name", "blendmode"}, {"value", 1}}})}});
+    REQUIRE_FALSE(refused.success);
+    CHECK(refused.error->message.find("no setting 'blendmode'") != std::string::npos);
+    CHECK(readFile(src) == original);
+    CHECK_FALSE(fs::exists(project / "art/materials/tint/tint.sbsar"));
+    // an edit that makes a loop is refused as a whole
+    const api::CallResult loop = call(json{{"sbs", "art/src/designer/tint.sbs"},
+                                           {"edits", json::array({{{"op", "add_node"}, {"type", "levels"}, {"as", "a"}, {"inputs", {{"input1", "1500"}}}},
+                                                                  {{"op", "connect"}, {"node", "1500"}, {"input", "opacity"}, {"from", "a"}}})}});
+    REQUIRE_FALSE(loop.success);
+    CHECK(loop.error->message.find("loop") != std::string::npos);
+    CHECK(readFile(src) == original);
+    // check: true reports and writes nothing
+    const api::CallResult dry = call(json{{"sbs", "art/src/designer/tint.sbs"}, {"check", true},
+                                          {"edits", json::array({{{"op", "set_param"}, {"node", "1500"}, {"name", "blendingmode"}, {"value", 3}}})}});
+    REQUIRE(dry.success);
+    CHECK(dry.result.at("written") == false);
+    CHECK(readFile(src) == original);
+    // outside art/src, a missing file, both sbs and name
+    CHECK_FALSE(call(json{{"sbs", "../x.sbs"}, {"edits", json::array({{{"op", "remove_node"}, {"node", "1"}}})}}).success);
+    CHECK_FALSE(call(json{{"sbs", "art/src/designer/none.sbs"}, {"edits", json::array({{{"op", "remove_node"}, {"node", "1"}}})}}).success);
+    CHECK_FALSE(call(json{{"sbs", "art/src/designer/tint.sbs"}, {"name", "x"}, {"edits", json::array({{{"op", "remove_node"}, {"node", "1"}}})}}).success);
+
+    // the edit that works
+    const api::CallResult ok = call(json{{"sbs", "art/src/designer/tint.sbs"},
+                                         {"edits", json::array({{{"op", "set_param"}, {"node", "1500"}, {"name", "blendingmode"}, {"value", 3}},
+                                                                {{"op", "add_node"}, {"type", "levels"}, {"as", "lv"}, {"inputs", {{"input1", "1500"}}}},
+                                                                {{"op", "expose_output"}, {"id", "leveled"}, {"from", "lv"}, {"usage", "roughness"}}})}});
+    REQUIRE(ok.success);
+    CHECK(ok.result.at("written") == true);
+    CHECK(ok.result.at("applied").size() == 3);
+    CHECK(ok.result.at("backup") == "art/src/designer/tint.sbs1");
+    CHECK(readFile(project / "art/src/designer/tint.sbs1") == original); // the previous file, as it was
+    CHECK(readFile(src) != original);
+    CHECK(ok.result.at("material") == "art/materials/tint/tint.sbsar");
+    CHECK(fs::is_regular_file(project / "art/materials/tint/tint.sbsar"));
+    REQUIRE(ok.result.contains("proof"));
+    CHECK(ok.result.at("proof").at("outputs").contains("basecolor"));
+    CHECK(ok.result.at("proof").at("outputs").at("basecolor").at("mean").size() == 4);
+    CHECK(ok.result.at("proof").at("compared") == true);
+    // the edited file reads back through the inspector with nothing wrong
+    const api::CallResult map = lane.call("designer.inspect_graph", json{{"sbs", "art/src/designer/tint.sbs"}}, project, kNever);
+    REQUIRE(map.success);
+    CHECK(map.result.at("problems").empty());
+    CHECK(map.result.at("graphs")[0].at("outputs").size() == 3);
+
+    // a new graph starts from nothing
+    const api::CallResult fresh = call(json{{"name", "mixed"},
+                                            {"edits", json::array({{{"op", "add_node"}, {"type", "uniform"}, {"as", "u"}, {"params", {{"outputcolor", json::array({0.1, 0.5, 0.2, 1})}}}},
+                                                                   {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "u"}, {"usage", "baseColor"}}})}});
+    REQUIRE(fresh.success);
+    CHECK(fresh.result.at("newGraph") == true);
+    CHECK(fs::is_regular_file(project / "art/src/designer/mixed.sbs"));
+    CHECK_FALSE(fs::exists(project / "art/src/designer/mixed.sbs1"));
+    CHECK(fs::is_regular_file(project / "art/materials/mixed/mixed.sbsar"));
+    CHECK_FALSE(call(json{{"name", "mixed"}, {"edits", json::array({{{"op", "remove_node"}, {"node", "1"}}})}}).success); // exists
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("designer.edit_graph puts the file back as it was when the edited graph does not compile", "[ai][art][designer]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("graph_restore");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    fs::create_directories(project);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    // a widget with no options: the compiler will not read it, before or after the edit
+    std::string original = designer_fixtures::editGraph();
+    const std::string widget = "<defaultWidget><name v=\"color\"/><options/></defaultWidget>";
+    original.replace(original.find(widget), widget.size(), "<defaultWidget><name v=\"color\"/></defaultWidget>");
+    const fs::path src = project / "art/src/designer/tint.sbs";
+    writeFile(src, original);
+    const api::CallResult r = lane.call("designer.edit_graph",
+                                        json{{"sbs", "art/src/designer/tint.sbs"},
+                                             {"edits", json::array({{{"op", "set_param"}, {"node", "1500"}, {"name", "blendingmode"}, {"value", 3}}})}},
+                                        project, kNever);
+    INFO(r.toWire().dump());
+    REQUIRE_FALSE(r.success);
+    CHECK(r.error->message.find("the file is as it was") != std::string::npos);
+    CHECK(readFile(src) == readFile(project / "art/src/designer/tint.sbs1"));
+    CHECK(readFile(src).find("blendingmode") != std::string::npos);
+    CHECK(readFile(src).find("<constantValueInt32 v=\"3\"/>") == std::string::npos);
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("designer.cook refuses, before anything runs, a graph that escapes the project, refers outside it, is too big "
           "or is not well-formed XML",
           "[ai][art][designer][security]") {
@@ -2324,4 +2490,179 @@ TEST_CASE("Real Substance 3D Designer: graphs written from the format reference,
     lane.stop();
     fs::remove_all(root); // every compiled material and map made with Designer's library is deleted
     CHECK_FALSE(fs::exists(root));
+}
+
+TEST_CASE("Real Substance 3D Designer: the node catalogue reads its folders and the checks find no error in any package it "
+          "installs",
+          "[.substance-designer]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    if (named == nullptr || !ai::artSandboxSupported()) {
+        SKIP("AVGEN_TEST_SUBSTANCE_DESIGNER is not set");
+    }
+    const fs::path app = ai::locateDesigner(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    ai::DesignerCatalogue cat(ai::designerResources(app));
+    REQUIRE(cat.ensureLoaded());
+    WARN("catalogue: " << cat.atomicCount() << " atomic nodes, " << cat.libraryCount() << " library graphs");
+    CHECK(cat.atomicCount() >= 20);
+    CHECK(cat.libraryCount() >= 900);
+    const ai::SbsNodeDef* blend = cat.atomic("blend");
+    REQUIRE(blend != nullptr);
+    CHECK(blend->input("source") != nullptr);
+    CHECK(blend->input("destination") != nullptr);
+    CHECK(blend->input("opacity") != nullptr);
+    REQUIRE(blend->setting("blendingmode") != nullptr);
+    CHECK(blend->setting("blendingmode")->values.size() >= 10);
+    for (const char* n : {"levels", "uniform", "blur", "normal", "gradient", "hsl", "warp", "transformation", "emboss"}) {
+        INFO(n);
+        CHECK(cat.atomic(n) != nullptr);
+    }
+    CHECK(cat.atomic("blendingmode") == nullptr); // an enumeration is not a node
+    // every package Designer installs, checked: not one error
+    std::size_t files = 0;
+    std::size_t errorsFound = 0;
+    std::string firstErrors;
+    for (const auto& e : fs::directory_iterator(cat.packagesDir())) {
+        if (e.path().extension() != ".sbs" || fs::file_size(e.path()) > (16u << 20)) {
+            continue;
+        }
+        auto doc = ai::parseSbsXml(readFile(e.path()));
+        REQUIRE(doc);
+        ++files;
+        for (const ai::SbsProblem& p : ai::checkSbs(**doc, &cat)) {
+            if (p.severity == "error") {
+                ++errorsFound;
+                if (errorsFound <= 12) {
+                    firstErrors += fmt::format("{}: {} {}: {}\n", e.path().filename().string(), p.graph, p.where, p.message);
+                }
+            }
+        }
+    }
+    WARN("checked " << files << " packages, " << errorsFound << " error(s)");
+    INFO(firstErrors);
+    CHECK(files > 400);
+    CHECK(errorsFound == 0);
+}
+
+TEST_CASE("Real Substance 3D Designer: edits to a graph are compiled and rendered, and the render shows each change; two sets of "
+          "maps are combined by a mask in a graph built by edits alone",
+          "[.substance-designer]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    if (named == nullptr || !ai::artSandboxSupported()) {
+        SKIP("AVGEN_TEST_SUBSTANCE_DESIGNER is not set");
+    }
+    const fs::path app = ai::locateDesigner(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    const fs::path root = freshDir("real_edit");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const char* h = std::getenv("HOME");
+    REQUIRE(h != nullptr);
+    ai::DesignerLane lane;
+    ai::DesignerConfig c;
+    c.app = app;
+    c.home = fs::weakly_canonical(h);
+    c.tempParent = root;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    const auto call = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, project, kNever);
+        INFO(tool << " " << r.toWire().dump().substr(0, 4000));
+        return r;
+    };
+    // a graph the agent wrote through designer.cook: a colour setting into a uniform node, and a second grey one blended in
+    const std::string base =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package><identifier v=\"tint\"/><formatVersion v=\"1.1.0.202601\"/>"
+        "<updaterVersion v=\"1.1.0.202601\"/><fileUID v=\"{00000000-0000-0000-0000-000000000001}\"/><versionUID v=\"0\"/>"
+        "<dependencies/><content><graph><identifier v=\"tint\"/><uid v=\"1000\"/><graphtype v=\"material\"/>"
+        "<paraminputs><paraminput><identifier v=\"color\"/><uid v=\"1001\"/><type v=\"2048\"/><defaultValue>"
+        "<constantValueFloat4 v=\"0.6 0.3 0.2 1\"/></defaultValue><defaultWidget><name v=\"color\"/><options/></defaultWidget>"
+        "</paraminput></paraminputs><graphOutputs><graphoutput><identifier v=\"basecolor\"/><uid v=\"1100\"/><usages><usage>"
+        "<components v=\"RGBA\"/><name v=\"baseColor\"/></usage></usages></graphoutput></graphOutputs><compNodes>"
+        "<compNode><uid v=\"1200\"/><GUILayout><gpos v=\"-80 0 0\"/></GUILayout><compOutputs><compOutput><uid v=\"1201\"/>"
+        "<comptype v=\"1\"/></compOutput></compOutputs><compImplementation><compFilter><filter v=\"uniform\"/><parameters>"
+        "<parameter><name v=\"outputcolor\"/><paramValue><dynamicValue><rootnode v=\"1210\"/><paramNodes><paramNode>"
+        "<uid v=\"1210\"/><function v=\"get_float4\"/><type v=\"2048\"/><funcDatas><funcData><name v=\"get_float4\"/>"
+        "<constantValue><constantValueString v=\"color\"/></constantValue></funcData></funcDatas></paramNode></paramNodes>"
+        "</dynamicValue></paramValue></parameter></parameters></compFilter></compImplementation></compNode>\n"
+        "<compNode><uid v=\"1300\"/><connections><connection><identifier v=\"inputNodeOutput\"/><connRef v=\"1200\"/>"
+        "<connRefOutput v=\"1201\"/></connection></connections><GUILayout><gpos v=\"176 0 0\"/></GUILayout>"
+        "<compImplementation><compOutputBridge><output v=\"1100\"/></compOutputBridge></compImplementation></compNode>\n"
+        "</compNodes><baseParameters/><root><rootOutputs><rootOutput><output v=\"1100\"/><format v=\"0\"/><usertag v=\"\"/>"
+        "</rootOutput></rootOutputs></root></graph></content></package>\n";
+    writeFile(project / "art/src/designer/tint.sbs", base);
+    // the catalogue and the map, from the real Designer
+    const api::CallResult found = call("designer.node_catalogue", json{{"query", "histogram scan"}, {"kind", "library"}});
+    REQUIRE(found.success);
+    CHECK_FALSE(found.result.at("results").empty());
+    const api::CallResult map0 = call("designer.inspect_graph", json{{"sbs", "art/src/designer/tint.sbs"}});
+    REQUIRE(map0.success);
+    CHECK(map0.result.at("problems").empty());
+
+    // 1. edit: the colour's default changes, a levels node darkens the output
+    const api::CallResult e1 = call("designer.edit_graph",
+        json{{"sbs", "art/src/designer/tint.sbs"},
+             {"edits", json::array({{{"op", "set_default"}, {"setting", "color"}, {"value", json::array({0.9, 0.1, 0.1, 1})}}})}});
+    REQUIRE(e1.success);
+    CHECK(e1.result.at("proof").at("outputs").at("basecolor").at("changed") == true);
+    const auto mean0 = e1.result.at("proof").at("outputs").at("basecolor").at("mean");
+    CHECK(mean0[0].get<double>() > mean0[1].get<double>()); // red now
+    const api::CallResult e2 = call("designer.edit_graph",
+        json{{"sbs", "art/src/designer/tint.sbs"},
+             {"edits", json::array({{{"op", "add_node"}, {"type", "hsl"}, {"as", "h"}, {"inputs", {{"input1", "1200"}}}, {"params", {{"luminosity", 0.2}}}},
+                                    {{"op", "disconnect"}, {"node", "1300"}, {"input", "inputNodeOutput"}},
+                                    {{"op", "connect"}, {"node", "1300"}, {"input", "inputNodeOutput"}, {"from", "h"}}})}});
+    REQUIRE(e2.success);
+    CHECK(e2.result.at("proof").at("outputs").at("basecolor").at("changed") == true);
+    CHECK(fs::is_regular_file(project / "art/src/designer/tint.sbs1"));
+
+    // 2. a graph of edits alone that blends two sets of maps by a mask made inside it
+    const api::CallResult made = call("designer.edit_graph",
+        json{{"name", "mapmix"},
+             {"edits", json::array({
+                 {{"op", "expose_input"}, {"id", "under_color"}, {"type", "image_color"}, {"as", "uc"}},
+                 {{"op", "expose_input"}, {"id", "over_color"}, {"type", "image_color"}, {"as", "oc"}},
+                 {{"op", "expose_input"}, {"id", "coverage"}, {"type", "float"}, {"default", 0.5}},
+                 {{"op", "add_node"}, {"library", "clouds_2"}, {"as", "noise"}},
+                 {{"op", "add_node"}, {"library", "histogram_scan"}, {"as", "mask"}, {"inputs", {{"Input_1", "noise"}}}},
+                 {{"op", "bind_param"}, {"node", "mask"}, {"name", "Position"}, {"setting", "coverage"}},
+                 {{"op", "add_node"}, {"type", "blend"}, {"as", "mix"}, {"inputs", {{"source", "oc"}, {"destination", "uc"}, {"opacity", "mask"}}}},
+                 {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "mix"}, {"usage", "baseColor"}}})}});
+    REQUIRE(made.success);
+    // two small colour images stand in for two materials' rendered maps
+    const auto solid = [&](const std::string& file, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+        scene::TextureData t;
+        t.width = 32;
+        t.height = 32;
+        t.data.resize(32 * 32 * 4);
+        for (std::size_t i = 0; i < 32 * 32; ++i) {
+            t.data[i * 4] = r;
+            t.data[i * 4 + 1] = g;
+            t.data[i * 4 + 2] = b;
+            t.data[i * 4 + 3] = 255;
+        }
+        REQUIRE(assets::writePng(project / "art/work/maps" / file, t.width, t.height, std::span<const std::uint8_t>(t.data)));
+    };
+    solid("under.png", 20, 40, 220);
+    solid("over.png", 230, 40, 20);
+    std::vector<double> reds;
+    for (const double cov : {0.1, 0.9}) {
+        const std::string nm = cov < 0.5 ? "mix_low" : "mix_high";
+        const api::CallResult r = call("designer.render",
+            json{{"material", "art/materials/mapmix/mapmix.sbsar"}, {"name", nm}, {"size", 64},
+                 {"params", {{"coverage", cov}}},
+                 {"inputs", {{"under_color", "art/work/maps/under.png"}, {"over_color", "art/work/maps/over.png"}}}});
+        REQUIRE(r.success);
+        auto img = assets::loadImage(project / "art/materials" / nm / (nm + "_baseColor.png"), false);
+        REQUIRE(img);
+        double red = 0;
+        for (std::size_t i = 0; i < img->data.size(); i += 4) {
+            red += img->data[i];
+        }
+        reds.push_back(red / static_cast<double>(img->data.size() / 4));
+    }
+    WARN("mean red at coverage 0.1: " << reds[0] << ", at 0.9: " << reds[1]);
+    CHECK(reds[0] != reds[1]); // the exposed setting moves the mask, and so the mix
+    lane.stop();
+    fs::remove_all(root);
 }

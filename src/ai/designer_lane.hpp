@@ -10,6 +10,11 @@
 //                             under art/src, or one the agent writes through the call (art/src/designer/<name>.sbs)
 //   designer.search_docs      Designer's own bundled docs (the .sbs format reference, the Python API, the samples, the
 //   designer.read_doc         templates and the library graphs), searched and read in place by Studio: no process
+//   designer.inspect_graph    one .sbs (a graph under art/src, or one of Designer's own packages) as a compact map: nodes, their
+//                             settings, connections, exposed settings, image inputs and outputs, and what is wrong with it
+//   designer.node_catalogue   the nodes a graph can use (atomic and library), searched by words, read from Designer in place
+//   designer.edit_graph       targeted edits to a graph under art/src (set a setting, add or remove a node, connect, expose
+//                             an input or output), checked, kept with a backup, compiled and rendered as proof
 //   designer.bake_mesh_maps   ambient occlusion, curvature and thickness baked from a model in the project
 //
 // Every call but the docs' and designer.blend_maps (both run in Studio) runs one of the command-line tools Designer
@@ -31,6 +36,7 @@
 // nothing: no variable of Studio's own environment reaches them.
 
 #include "ai/art_apps.hpp"
+#include "ai/designer_graph.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
 #include "core/error.hpp"
@@ -290,6 +296,15 @@ private:
                          const std::function<bool()>& cancelled);
     api::CallResult blend(const nlohmann::json& arguments, const std::filesystem::path& project) const;
     api::CallResult docs(const std::string& tool, const nlohmann::json& arguments);
+    api::CallResult inspectGraph(const nlohmann::json& arguments, const std::filesystem::path& project);
+    api::CallResult nodeCatalogue(const nlohmann::json& arguments);
+    api::CallResult editGraph(const nlohmann::json& arguments, const std::filesystem::path& project,
+                              const std::function<bool()>& cancelled);
+    // A material's graph rendered small, every output read back: output id -> its 8-bit RGBA pixels.
+    [[nodiscard]] Result<std::map<std::string, scene::TextureData>> proofRender(const std::filesystem::path& sbsar,
+                                                                                const std::string& graph,
+                                                                                const std::filesystem::path& project,
+                                                                                const std::function<bool()>& cancelled);
     api::CallResult bake(const nlohmann::json& arguments, const std::filesystem::path& project,
                          const std::function<bool()>& cancelled);
 
@@ -300,6 +315,7 @@ private:
     int bundled_ = 0; // Painter's .sbsar count, at configure
     int library_ = 0; // the person's library's .sbsar count, at configure
     std::shared_ptr<DesignerDocs> docs_; // Designer's bundled docs, at configure
+    std::shared_ptr<DesignerCatalogue> catalogue_; // Designer's node definitions, read on first use
     struct CachedInfo {
         std::uintmax_t bytes = 0;
         std::int64_t modified = 0;
