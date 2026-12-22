@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::scene {
@@ -55,6 +56,18 @@ struct AnimationChannel {
     [[nodiscard]] std::size_t keyCount() const { return times.size(); }
 };
 
+// A glTF `weights` channel: `count` morph weights, from `first` in Pose::weights, keyed together (one mesh's targets).
+// `values` holds `count` floats per key; for CubicSpline, three runs of `count` per key: in-tangents, values,
+// out-tangents, as glTF lays them out.
+struct MorphChannel {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+    Interpolation interpolation = Interpolation::Linear;
+    std::vector<float> times;  // ascending, seconds
+    std::vector<float> values;
+    [[nodiscard]] bool valid() const;
+};
+
 struct AnimationClip {
     std::string name;
     // The range the keys actually cover. `start` is the *first* key time across every channel and
@@ -69,6 +82,7 @@ struct AnimationClip {
     float start = 0.0f;
     float duration = 0.0f; // the last key time across every channel
     std::vector<AnimationChannel> channels;
+    std::vector<MorphChannel> morph; // the clip's morph weights (glTF `weights` channels); empty on most clips
     [[nodiscard]] float length() const { return duration > start ? duration - start : 0.0f; }
     [[nodiscard]] bool valid() const;
 };
@@ -76,7 +90,8 @@ struct AnimationClip {
 // `time` folded into [0, duration). Zero-length clips return 0.
 [[nodiscard]] float wrapTime(float time, float duration);
 
-// Samples every channel of `clip` at `time` into `pose`. Channels the clip does not carry leave
+// Samples every channel of `clip` at `time` into `pose` (its morph channels into `pose.weights`). Channels the clip
+// does not carry leave
 // `pose` untouched, so a caller seeds it with the rest pose once and re-samples in place -- which
 // is what makes a clip that animates fifty of a rig's sixty joints leave the other ten alone
 // instead of collapsing them to the origin.
@@ -410,6 +425,10 @@ struct SkinnedRig {
     Pose pose;                              // the local pose the player produced, then layered
     std::vector<glm::mat4> palette;         // paletteSize() joint matrices; what the GPU reads
     std::vector<glm::mat4> previousPalette; // the palette this rig was drawn with last frame
+    std::vector<float> previousWeights;     // the morph weights it was drawn with last frame (`pose.weights` now)
+    // Morph weights a scene sets by name (a gltf node's `morph` key, perhaps routed): index into `pose.weights`, value.
+    // Applied after the clip and the layers, so they win for the weights they name and leave the rest to the clip.
+    std::vector<std::pair<std::uint32_t, float>> morphOverrides;
     double draftHeldAt = -1.0e30;           // ADR-2470: the timeline second a Draft-held rig was last held at
     double paletteTime = -1.0;              // the timeline second `palette` was evaluated at
     std::uint64_t paletteVersion = 0;       // bumped whenever `palette` changes

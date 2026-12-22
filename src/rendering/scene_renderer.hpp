@@ -560,8 +560,13 @@ struct ObjectUniforms {
     // view march's most steps, z = the shadow march's steps. Read only with texture-mask bit 32 set. ADR-3150: or, with
     // bit 64, a terrain's relief (rendering/height_pack.hpp packRelief): x = its deepest layer's depth, y and z the same.
     glm::vec4 height{0.0f};
+    // Morph targets (pbr_skinned.wgsl `morphVertex`), on a skinned draw only. x = the mesh's first offset in the morph
+    // buffer (vec4s), y = its vertex count, z = its active-target record in the rig's slice (mat4s; the next one is last
+    // frame's), w = 1 when it morphs. w = 0 everywhere else, and the vertex stage takes no morph branch.
+    glm::vec4 morph{0.0f};
 };
-static_assert(sizeof(ObjectUniforms) == 656);
+static_assert(sizeof(ObjectUniforms) == 672);
+static_assert(offsetof(ObjectUniforms, morph) == 656);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);
 static_assert(offsetof(ObjectUniforms, prevModel) == 128);

@@ -974,6 +974,13 @@
               "description": "glTF material name -> the image files that replace its maps (ADR-3110). Written by material.set_textures.",
               "type": "object"
             },
+            "morph": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "description": "Morph target name -> weight: overrides the clip's weight for every target of that name in the model (names as the file gives them, e.g. Blender's shape keys). Each registers nodes/<name>/morph/<target>, so a route can move it.",
+              "type": "object"
+            },
             "motion": {
               "$ref": "#/$defs/motion"
             },

@@ -56,6 +56,52 @@ void applyValue(Transform& transform, AnimationPath path, const glm::vec4& value
     }
 }
 
+// One morph channel at clip second `t` into `weights` (glTF's three interpolations, per weight).
+void sampleMorph(const MorphChannel& channel, float t, std::vector<float>& weights) {
+    const std::size_t n = channel.count;
+    if (channel.times.empty() || n == 0 || std::size_t{channel.first} + n > weights.size()) {
+        return;
+    }
+    const bool cubic = channel.interpolation == Interpolation::CubicSpline;
+    const std::size_t stride = cubic ? 3 * n : n;
+    if (channel.values.size() < channel.times.size() * stride) {
+        return;
+    }
+    float* out = weights.data() + channel.first;
+    const auto value = [&](std::size_t key, std::size_t i) {
+        return channel.values[key * stride + (cubic ? n : 0) + i];
+    };
+    const std::size_t keys = channel.times.size();
+    if (keys == 1 || t <= channel.times.front() || t >= channel.times.back()) {
+        const std::size_t key = (keys == 1 || t <= channel.times.front()) ? 0 : keys - 1;
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = value(key, i);
+        }
+        return;
+    }
+    const std::size_t k = keyBefore(channel.times, t);
+    const float span = channel.times[k + 1] - channel.times[k];
+    const float u = span > 0.0f ? (t - channel.times[k]) / span : 0.0f;
+    for (std::size_t i = 0; i < n; ++i) {
+        switch (channel.interpolation) {
+        case Interpolation::Step:
+            out[i] = value(k, i);
+            break;
+        case Interpolation::Linear:
+            out[i] = value(k, i) + (value(k + 1, i) - value(k, i)) * u;
+            break;
+        case Interpolation::CubicSpline: {
+            const float out0 = channel.values[k * stride + 2 * n + i];
+            const float in1 = channel.values[(k + 1) * stride + i];
+            out[i] = cubicSpline(glm::vec4(value(k, i)), glm::vec4(out0), glm::vec4(in1), glm::vec4(value(k + 1, i)),
+                                 span, u)
+                         .x;
+            break;
+        }
+        }
+    }
+}
+
 } // namespace
 
 const char* animationPathName(AnimationPath path) {
@@ -93,9 +139,18 @@ bool AnimationChannel::valid() const {
     return std::is_sorted(times.begin(), times.end());
 }
 
+bool MorphChannel::valid() const {
+    if (times.empty() || count == 0) {
+        return false;
+    }
+    const std::size_t perKey = interpolation == Interpolation::CubicSpline ? 3 * std::size_t{count} : count;
+    return values.size() == times.size() * perKey && std::is_sorted(times.begin(), times.end());
+}
+
 bool AnimationClip::valid() const {
-    return !channels.empty() && duration >= 0.0f &&
-           std::all_of(channels.begin(), channels.end(), [](const AnimationChannel& c) { return c.valid(); });
+    return (!channels.empty() || !morph.empty()) && duration >= 0.0f &&
+           std::all_of(channels.begin(), channels.end(), [](const AnimationChannel& c) { return c.valid(); }) &&
+           std::all_of(morph.begin(), morph.end(), [](const MorphChannel& c) { return c.valid(); });
 }
 
 float wrapTime(float time, float duration) {
@@ -165,6 +220,9 @@ void sampleClip(const AnimationClip& clip, float time, Pose& pose) {
             break;
         }
         }
+    }
+    for (const MorphChannel& channel : clip.morph) {
+        sampleMorph(channel, t, pose.weights);
     }
 }
 
@@ -551,8 +609,9 @@ void SkinnedRig::hold() {
     // A rig that is not posed this frame has not moved, and the velocity target has to be told so.
     // The version bump is what makes the renderer re-upload the (now equal) previous palette; skip
     // it and a rate-limited character smears along the last step it took, every frame, for ever.
-    if (previousPalette != palette) {
+    if (previousPalette != palette || previousWeights != pose.weights) {
         previousPalette = palette;
+        previousWeights = pose.weights;
         ++paletteVersion;
     }
 }
@@ -595,7 +654,7 @@ bool SkinnedRig::layersActive() const {
 
 std::uint64_t SkinnedRig::poseKey(double now, float hz) const {
     if (!semanticsCache || layersActive() || !rootMotion.empty() || hasExternalPose || !player.active() ||
-        reseedPrevious) {
+        reseedPrevious || !morphOverrides.empty()) {
         return 0;
     }
     const double t = sampleTime(now, hz);
@@ -629,10 +688,14 @@ bool SkinnedRig::adoptPose(const SkinnedRig& source, double now, float hz) {
         return false;
     }
     previousPalette = palette;
+    previousWeights = pose.weights;
     pose = source.pose;
     palette = source.palette;
     if (previousPalette.size() != palette.size()) {
         previousPalette = palette;
+    }
+    if (previousWeights.size() != pose.weights.size()) {
+        previousWeights = pose.weights;
     }
     layerStats = {};
     rootMotionApplied = false;
@@ -646,7 +709,11 @@ bool SkinnedRig::evaluate(double now, float hz) {
         return false;
     }
     const double t = sampleTime(now, hz);
-    if (!palette.empty() && paletteTime >= 0.0 && t == paletteTime) {
+    // A scene's morph override that moved (a routed weight while the clock stands) is a new pose at the same second.
+    const bool overrideMoved = std::any_of(morphOverrides.begin(), morphOverrides.end(), [&](const auto& o) {
+        return o.first < pose.weights.size() && pose.weights[o.first] != o.second;
+    });
+    if (!palette.empty() && paletteTime >= 0.0 && t == paletteTime && !overrideMoved) {
         hold();
         return false; // the grid has not moved on: the same pose, and therefore no motion
     }
@@ -654,6 +721,7 @@ bool SkinnedRig::evaluate(double now, float hz) {
     reseedPrevious = false;
     if (!reseed) {
         previousPalette = palette;
+        previousWeights = pose.weights;
     }
     // Phase B: an externally supplied base pose replaces the clip player's, and nothing else
     // changes. Consumed rather than latched -- see `hasExternalPose` -- so a driver that stops
@@ -700,10 +768,23 @@ bool SkinnedRig::evaluate(double now, float hz) {
         }
     }
     layerStats = layers.apply(skeleton, clips, t, pose);
+    // The morph weights: a pose built without them (an external driver's) keeps the file's rest weights, and the
+    // scene's overrides go on last.
+    if (pose.weights.size() != skeleton.morphRest.size()) {
+        pose.weights = skeleton.morphRest;
+    }
+    for (const auto& [index, value] : morphOverrides) {
+        if (index < pose.weights.size()) {
+            pose.weights[index] = value;
+        }
+    }
     skinningPalette(skeleton, pose, scratchModel, palette);
     if (reseed || previousPalette.size() != palette.size()) {
         // A discontinuity, or the first evaluation: nothing moved to get here.
         previousPalette = palette;
+    }
+    if (reseed || previousWeights.size() != pose.weights.size()) {
+        previousWeights = pose.weights;
     }
     paletteTime = t;
     ++paletteVersion;

@@ -46,6 +46,7 @@ void setRestPose(const Skeleton& skeleton, Pose& pose) {
     for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
         pose.local[i] = skeleton.joints[i].rest;
     }
+    pose.weights.assign(skeleton.morphRest.begin(), skeleton.morphRest.end());
 }
 
 void poseToModel(const Skeleton& skeleton, const Pose& pose, std::vector<glm::mat4>& out) {
@@ -152,6 +153,18 @@ void blendPose(const Pose& a, const Pose& b, float weight, Pose& out) {
     }
     for (std::size_t i = 0; i < count; ++i) {
         out.local[i] = blendTransform(a.local[i], b.local[i], weight);
+    }
+    // Morph weights cross-fade linearly, which is what blending the two shapes' positions would give. Two poses that
+    // disagree about how many there are (one built without them) leave the incoming pose's as they are.
+    if (a.weights.size() != b.weights.size()) {
+        if (&out != &b) {
+            out.weights = b.weights;
+        }
+        return;
+    }
+    out.weights.resize(b.weights.size());
+    for (std::size_t i = 0; i < b.weights.size(); ++i) {
+        out.weights[i] = a.weights[i] + (b.weights[i] - a.weights[i]) * weight;
     }
 }
 

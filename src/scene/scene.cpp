@@ -105,8 +105,60 @@ bool TextureData::valid() const {
     return width > 0 && height > 0 && data.size() == static_cast<std::size_t>(width) * height * bytesPerPixel();
 }
 
+std::uint32_t activeMorphTargets(std::span<const float> weights, std::span<ActiveMorph> out) {
+    std::uint32_t n = 0;
+    const auto limit = static_cast<std::uint32_t>(std::min<std::size_t>(out.size(), kMaxActiveMorphTargets));
+    if (limit == 0) {
+        return 0;
+    }
+    // An insertion into a short list kept sorted by |weight| descending, then target ascending: O(targets x 8).
+    for (std::size_t t = 0; t < weights.size(); ++t) {
+        const float w = weights[t];
+        if (w == 0.0f || !std::isfinite(w)) {
+            continue;
+        }
+        const float a = std::abs(w);
+        std::uint32_t at = n;
+        while (at > 0 && std::abs(out[at - 1].weight) < a) {
+            --at;
+        }
+        if (at >= limit) {
+            continue;
+        }
+        const std::uint32_t last = std::min(n, limit - 1);
+        for (std::uint32_t k = last; k > at; --k) {
+            out[k] = out[k - 1];
+        }
+        out[at] = ActiveMorph{static_cast<std::uint32_t>(t), w};
+        n = std::min(n + 1, limit);
+    }
+    return n;
+}
+
+void morphVertex(const MeshData& mesh, std::span<const ActiveMorph> active, std::size_t index, glm::vec3& position,
+                 glm::vec3& normal) {
+    const MorphTargets& morph = mesh.morph;
+    const std::size_t vertices = mesh.vertices.size();
+    if (morph.empty() || active.empty() || index >= vertices || !morph.valid(vertices)) {
+        return;
+    }
+    for (const ActiveMorph& a : active) {
+        if (a.target >= morph.count) {
+            continue;
+        }
+        const std::size_t at = std::size_t{a.target} * vertices + index;
+        position += a.weight * morph.positions[at];
+        normal += a.weight * morph.normals[at];
+    }
+    const float len = glm::length(normal);
+    normal = len > 1e-12f ? normal / len : mesh.vertices[index].normal;
+}
+
 bool MeshData::valid() const {
     if (vertices.empty() || indices.empty() || indices.size() % 3 != 0) {
+        return false;
+    }
+    if (!morph.valid(vertices.size())) {
         return false;
     }
     const auto count = static_cast<std::uint32_t>(vertices.size());
@@ -520,6 +572,22 @@ CullBounds entityCullBounds(const Scene& scene, const Entity& entity, float padF
             lo = posed->min;
             hi = posed->max;
             out.posed = true;
+        }
+    }
+    // A morphing mesh reaches past its rest box by at most each target's longest offset times its weight's size. Every
+    // weight rather than only the drawn ones: a superset is still a bound, and this is a handful of multiplies.
+    if (mesh.morphed() && entity.morphFirst != Entity::kNoMorph && entity.rig < scene.rigs.size()) {
+        const std::vector<float>& weights = scene.rigs[entity.rig].pose.weights;
+        if (std::size_t{entity.morphFirst} + mesh.morph.count <= weights.size() &&
+            mesh.morph.reach.size() == mesh.morph.count) {
+            float grow = 0.0f;
+            for (std::uint32_t t = 0; t < mesh.morph.count; ++t) {
+                grow += std::abs(weights[entity.morphFirst + t]) * mesh.morph.reach[t];
+            }
+            if (std::isfinite(grow) && grow > 0.0f) {
+                lo -= glm::vec3(grow);
+                hi += glm::vec3(grow);
+            }
         }
     }
 

@@ -13,6 +13,8 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <array>
+#include <span>
 
 namespace avgen::pathtrace {
 namespace {
@@ -370,10 +372,30 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         const bool hasUv = true; // scene::Vertex always carries a uv; it is zero when unauthored
         if (hasUv) out.uvs.reserve(src.vertices.size());
 
+        // Morph targets: the targets the raster blends this frame (the same choice), before the skin.
+        const auto activeMorphs = [](const scene::Scene& from, const scene::Entity& entity,
+                                     std::array<scene::ActiveMorph, scene::kMaxActiveMorphTargets>& out) {
+            if (entity.rig >= from.rigs.size() || entity.mesh >= from.meshes.size() ||
+                entity.morphFirst == scene::Entity::kNoMorph || !from.meshes[entity.mesh].morphed()) {
+                return std::uint32_t{0};
+            }
+            const std::vector<float>& weights = from.rigs[entity.rig].pose.weights;
+            const std::uint32_t count = from.meshes[entity.mesh].morph.count;
+            if (std::size_t{entity.morphFirst} + count > weights.size()) {
+                return std::uint32_t{0};
+            }
+            return scene::activeMorphTargets(std::span<const float>(weights.data() + entity.morphFirst, count), out);
+        };
+        std::array<scene::ActiveMorph, scene::kMaxActiveMorphTargets> morphs{};
+        const std::uint32_t morphCount = palette != nullptr ? activeMorphs(scene, e, morphs) : 0;
+        out.deforming = out.deforming || morphCount > 0;
         for (std::size_t vi = 0; vi < src.vertices.size(); ++vi) {
             const scene::Vertex& v = src.vertices[vi];
             glm::vec3 pos = v.position;
             glm::vec3 nrm = v.normal;
+            if (morphCount > 0) {
+                scene::morphVertex(src, std::span<const scene::ActiveMorph>(morphs.data(), morphCount), vi, pos, nrm);
+            }
             if (palette != nullptr && vi < src.skin.size()) {
                 const glm::mat4 sk = skinMatrix(src.skin[vi], *palette);
                 pos = glm::vec3(sk * glm::vec4(pos, 1.0f));
@@ -408,8 +430,15 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                         ppalette = &previous->rigs[pe.rig].palette;
                     }
                     out.previousPositions.reserve(psrc.vertices.size());
+                    std::array<scene::ActiveMorph, scene::kMaxActiveMorphTargets> pmorphs{};
+                    const std::uint32_t pmorphCount = ppalette != nullptr ? activeMorphs(*previous, pe, pmorphs) : 0;
                     for (std::size_t vi = 0; vi < psrc.vertices.size(); ++vi) {
                         glm::vec3 pos = psrc.vertices[vi].position;
+                        if (pmorphCount > 0) {
+                            glm::vec3 unused = psrc.vertices[vi].normal;
+                            scene::morphVertex(psrc, std::span<const scene::ActiveMorph>(pmorphs.data(), pmorphCount),
+                                               vi, pos, unused);
+                        }
                         if (ppalette != nullptr && vi < psrc.skin.size()) {
                             pos = glm::vec3(skinMatrix(psrc.skin[vi], *ppalette) * glm::vec4(pos, 1.0f));
                         }

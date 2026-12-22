@@ -163,6 +163,12 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    "visible": true, "keys": [], "clips": [{"time": <second>, "clip": <clip>, "speed": 1, "playback": "once"}]}`, or, when
    the project has no `/sequence` yet, add `/sequence` as `{"actors": [that actor]}`. `once` holds the last frame, so the
    rubble stays down; before the cue the pieces stand at rest. Capture before and after the cue.
+   A bending shape (a GLB with morph targets and a clip of their weights: a flag, cloth, a growth) is placed as any
+   model, and its clip plays on the scene's clock from the start, looping, so a waving flag needs nothing else. A
+   one-off (a growth that happens once) is held and cued like the pieces above. To set a shape's weight yourself,
+   add `"morph": {"<target name>": <weight>}` to the node (the art agent's reply names the targets); each becomes the
+   parameter `nodes/<node>/morph/<target>`, which a route can move (a sail's billow on the bass). Capture at two times
+   to see it move.
 4. A warning means fix the model in Blender and import again with `ifExists: "version"`; the engine never edits a GLB.
 
 Full contract: `docs/api/gltf-export.md` in the repository.

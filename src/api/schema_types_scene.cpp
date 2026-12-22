@@ -551,6 +551,11 @@ json nodeDef() {
                  {"motion", ref("motion")},
                  {"limbs", limbsDef()},
                  {"animation", untyped("ADR-086: a skinned character's opening state.")},
+                 {"morph",
+                  described({{"type", "object"}, {"additionalProperties", number()}},
+                            "Morph target name -> weight: overrides the clip's weight for every target of that name "
+                            "in the model (names as the file gives them, e.g. Blender's shape keys). Each registers "
+                            "nodes/<name>/morph/<target>, so a route can move it.")},
                  {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
                  {"materialTextures", gltfMaterialTextures()}};
     json group = {{"kind", constant("group")}, {"motion", ref("motion")}};

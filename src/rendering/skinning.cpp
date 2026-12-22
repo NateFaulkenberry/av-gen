@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 namespace avgen::rendering {
 
@@ -98,7 +99,7 @@ Result<void> SkinningRenderer::init(const wgpu::BindGroupLayout& frameLayout,
     depthFormat_ = depthFormat;
     const auto& device = context_.device();
 
-    std::array<wgpu::BindGroupLayoutEntry, 3> entries{};
+    std::array<wgpu::BindGroupLayoutEntry, 4> entries{};
     entries[0].binding = 0;
     entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
     entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -114,6 +115,11 @@ Result<void> SkinningRenderer::init(const wgpu::BindGroupLayout& frameLayout,
     entries[2].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
     entries[2].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
     entries[2].buffer.minBindingSize = 256;
+    // Morph targets: every morphing mesh's offsets (vec4 pairs), read by `morphVertex`.
+    entries[3].binding = 3;
+    entries[3].visibility = wgpu::ShaderStage::Vertex;
+    entries[3].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
+    entries[3].buffer.minBindingSize = 32;
     wgpu::BindGroupLayoutDescriptor layoutDesc{};
     layoutDesc.label = "skinned-object-layout";
     layoutDesc.entryCount = entries.size();
@@ -135,7 +141,18 @@ Result<void> SkinningRenderer::init(const wgpu::BindGroupLayout& frameLayout,
     if (auto r = createPipelines(module_); !r) {
         return r;
     }
-    // A one-slice buffer so the bind group exists before any rig does; update() grows it.
+    // A two-vec4 morph buffer and a one-slice joint buffer, so the bind group exists before any morph or rig does;
+    // update() grows both.
+    {
+        wgpu::BufferDescriptor desc{};
+        desc.label = "morph-offsets";
+        desc.size = 32;
+        desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+        morphBuffer_ = context_.device().CreateBuffer(&desc);
+        morphBufferBytes_ = desc.size;
+        const std::array<float, 8> zero{};
+        gpu::writeBuffer(context_.queue(), morphBuffer_, 0, zero.data(), sizeof(zero));
+    }
     ensureBuffer(kOffsetAlignment, 1);
     ready_ = true;
     return {};
@@ -310,10 +327,10 @@ void SkinningRenderer::waitForCompiledMaterials() {
 }
 
 void SkinningRenderer::rebuildObjectGroup() {
-    if (!objectUniforms_ || !jointBuffer_ || !entityFx_) {
+    if (!objectUniforms_ || !jointBuffer_ || !entityFx_ || !morphBuffer_) {
         return;
     }
-    std::array<wgpu::BindGroupEntry, 3> entries{};
+    std::array<wgpu::BindGroupEntry, 4> entries{};
     entries[0].binding = 0;
     entries[0].buffer = objectUniforms_;
     entries[0].size = objectSize_;
@@ -325,6 +342,9 @@ void SkinningRenderer::rebuildObjectGroup() {
     entries[2].binding = 2;
     entries[2].buffer = entityFx_;
     entries[2].size = entityFxSize_;
+    entries[3].binding = 3;
+    entries[3].buffer = morphBuffer_;
+    entries[3].size = morphBufferBytes_;
     wgpu::BindGroupDescriptor groupDesc{};
     groupDesc.label = "skinned-object-bind-group";
     groupDesc.layout = objectLayout_;
@@ -384,6 +404,7 @@ void SkinningRenderer::update(const scene::Scene& scene) {
     const bool sceneChanged = !sameScene;
     scene_ = &scene;
     sceneIdentity_ = scene.identity;
+    uploadMorphTargets(scene);
     stats_.rigs = 0;
     stats_.joints = 0;
     stats_.uploadBytes = 0;
@@ -393,10 +414,17 @@ void SkinningRenderer::update(const scene::Scene& scene) {
         return;
     }
     const auto rigCount = static_cast<std::uint32_t>(std::min<std::size_t>(scene.rigs.size(), kMaxRigs));
+    // A slice holds two palettes, then two active-target records per morph run (sliceMatrices).
+    const auto sliceMatrices = [](const scene::SkinnedRig& rig) {
+        return static_cast<std::uint32_t>(rig.palette.size() * 2 +
+                                          rig.skeleton.morphRuns.size() * kMorphRecordMatrices);
+    };
     std::uint32_t maxJoints = 0;
+    std::uint32_t maxMatrices = 0;
     for (std::uint32_t i = 0; i < rigCount; ++i) {
         if (finitePalette(scene.rigs[i].palette) && finitePalette(scene.rigs[i].previousPalette)) {
             maxJoints = std::max(maxJoints, static_cast<std::uint32_t>(scene.rigs[i].palette.size()));
+            maxMatrices = std::max(maxMatrices, sliceMatrices(scene.rigs[i]));
         }
     }
     if (maxJoints == 0) {
@@ -407,7 +435,7 @@ void SkinningRenderer::update(const scene::Scene& scene) {
                   scene.rigs.size(), kMaxRigs);
     }
     // Two palettes per rig -- this frame's and the one it was drawn with last -- in one slice.
-    const std::uint32_t sliceBytes = alignUp(maxJoints * 2 * kMatrixBytes, kOffsetAlignment);
+    const std::uint32_t sliceBytes = alignUp(maxMatrices * kMatrixBytes, kOffsetAlignment);
     const bool rebuilt = !jointBuffer_ || sliceBytes != sliceBytes_ || rigCount != sliceCount_;
     ensureBuffer(sliceBytes, rigCount);
 
@@ -430,7 +458,9 @@ void SkinningRenderer::update(const scene::Scene& scene) {
             if (shared.valid() && shared.jointCount == joints && src.palette.size() == joints &&
                 src.previousPalette.size() == joints && rig.previousPalette.size() == joints &&
                 std::memcmp(src.palette.data(), rig.palette.data(), joints * kMatrixBytes) == 0 &&
-                std::memcmp(src.previousPalette.data(), rig.previousPalette.data(), joints * kMatrixBytes) == 0) {
+                std::memcmp(src.previousPalette.data(), rig.previousPalette.data(), joints * kMatrixBytes) == 0 &&
+                src.pose.weights == rig.pose.weights && src.previousWeights == rig.previousWeights &&
+                src.skeleton.morphRuns == rig.skeleton.morphRuns) {
                 slices_[i] = shared;
                 ++stats_.rigs;
                 ++stats_.sharedSlices;
@@ -452,6 +482,29 @@ void SkinningRenderer::update(const scene::Scene& scene) {
                                                                     : rig.palette.data();
         std::memcpy(dst + static_cast<std::size_t>(joints) * kMatrixBytes, previous,
                     static_cast<std::size_t>(joints) * kMatrixBytes);
+        // Each morph run's active targets, this frame's and last frame's: up to eight (target, weight) pairs in a
+        // mat4, the largest |weight| first and unused pairs zero (the vertex stage stops at the first zero weight).
+        const std::vector<float>& weightsNow = rig.pose.weights;
+        const std::vector<float>& weightsBefore =
+            rig.previousWeights.size() == weightsNow.size() ? rig.previousWeights : weightsNow;
+        std::uint8_t* records = dst + static_cast<std::size_t>(joints) * 2 * kMatrixBytes;
+        for (const glm::uvec2& run : rig.skeleton.morphRuns) {
+            for (int half = 0; half < 2; ++half) {
+                const std::vector<float>& w = half == 0 ? weightsNow : weightsBefore;
+                std::array<float, 16> record{};
+                if (std::size_t{run.x} + run.y <= w.size()) {
+                    std::array<scene::ActiveMorph, scene::kMaxActiveMorphTargets> active{};
+                    const std::uint32_t n =
+                        scene::activeMorphTargets(std::span<const float>(w.data() + run.x, run.y), active);
+                    for (std::uint32_t k = 0; k < n; ++k) {
+                        record[k * 2] = static_cast<float>(active[k].target);
+                        record[k * 2 + 1] = active[k].weight;
+                    }
+                }
+                std::memcpy(records, record.data(), sizeof(record));
+                records += kMatrixBytes;
+            }
+        }
         uploadedVersions_[i] = rig.paletteVersion;
         stats_.joints += joints * 2;
         lo = std::min(lo, sliceBytes * i);
@@ -463,6 +516,81 @@ void SkinningRenderer::update(const scene::Scene& scene) {
         gpu::writeBuffer(context_.queue(), jointBuffer_, lo, staging_.data() + lo, hi - lo);
         stats_.uploadBytes = hi - lo;
     }
+}
+
+void SkinningRenderer::uploadMorphTargets(const scene::Scene& scene) {
+    if (morphMeshVersion_ == scene.meshVersion && morphSceneIdentity_ == scene.identity &&
+        morphBase_.size() == scene.meshes.size()) {
+        return;
+    }
+    morphMeshVersion_ = scene.meshVersion;
+    morphSceneIdentity_ = scene.identity;
+    morphBase_.assign(scene.meshes.size(), kNoMorphBase);
+    // The default storage binding limit, and what an object record's float lane holds exactly (2^24 vec4s).
+    wgpu::Limits limits{};
+    context_.device().GetLimits(&limits);
+    const std::uint64_t budget = std::min<std::uint64_t>(limits.maxStorageBufferBindingSize, 1ULL << 28);
+    std::uint64_t vec4s = 0;
+    std::uint32_t meshes = 0;
+    for (std::size_t m = 0; m < scene.meshes.size(); ++m) {
+        const scene::MeshData& mesh = scene.meshes[m];
+        if (!mesh.morphed() || !mesh.skinned() || !mesh.morph.valid(mesh.vertices.size())) {
+            continue;
+        }
+        const std::uint64_t need = 2ULL * mesh.morph.count * mesh.vertices.size();
+        if ((vec4s + need) * 16 > budget) {
+            log::warn("mesh '{}': its morph targets do not fit the {} MiB morph buffer; drawn without them",
+                      mesh.name, budget >> 20);
+            continue;
+        }
+        morphBase_[m] = static_cast<std::uint32_t>(vec4s);
+        vec4s += need;
+        ++meshes;
+    }
+    std::vector<glm::vec4> packed(std::max<std::uint64_t>(vec4s, 2), glm::vec4(0.0f));
+    for (std::size_t m = 0; m < scene.meshes.size(); ++m) {
+        if (morphBase_[m] == kNoMorphBase) {
+            continue;
+        }
+        const scene::MeshData& mesh = scene.meshes[m];
+        const std::size_t count = std::size_t{mesh.morph.count} * mesh.vertices.size();
+        glm::vec4* dst = packed.data() + morphBase_[m];
+        for (std::size_t i = 0; i < count; ++i) {
+            dst[2 * i] = glm::vec4(mesh.morph.positions[i], 0.0f);
+            dst[2 * i + 1] = glm::vec4(mesh.morph.normals[i], 0.0f);
+        }
+    }
+    const std::uint64_t bytes = packed.size() * sizeof(glm::vec4);
+    if (bytes != morphBufferBytes_ || !morphBuffer_) {
+        wgpu::BufferDescriptor desc{};
+        desc.label = "morph-offsets";
+        desc.size = bytes;
+        desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+        morphBuffer_ = context_.device().CreateBuffer(&desc);
+        morphBufferBytes_ = bytes;
+        rebuildObjectGroup();
+    }
+    gpu::writeBuffer(context_.queue(), morphBuffer_, 0, packed.data(), bytes);
+    stats_.morphMeshes = meshes;
+    stats_.morphBytes = static_cast<std::uint32_t>(std::min<std::uint64_t>(bytes, 0xFFFFFFFFu));
+}
+
+glm::vec4 SkinningRenderer::morphLane(const scene::Scene& scene, const scene::Entity& entity,
+                                      const Slice& slice) const {
+    if (!slice.valid() || entity.morphFirst == scene::Entity::kNoMorph || entity.mesh >= morphBase_.size() ||
+        morphBase_[entity.mesh] == kNoMorphBase || entity.rig >= scene.rigs.size()) {
+        return glm::vec4(0.0f);
+    }
+    const scene::MeshData& mesh = scene.meshes[entity.mesh];
+    const std::vector<glm::uvec2>& runs = scene.rigs[entity.rig].skeleton.morphRuns;
+    for (std::size_t r = 0; r < runs.size(); ++r) {
+        if (runs[r].x == entity.morphFirst && runs[r].y == mesh.morph.count) {
+            const auto record = slice.jointCount * 2 + static_cast<std::uint32_t>(r) * kMorphRecordMatrices;
+            return glm::vec4(static_cast<float>(morphBase_[entity.mesh]), static_cast<float>(mesh.vertices.size()),
+                             static_cast<float>(record), 1.0f);
+        }
+    }
+    return glm::vec4(0.0f);
 }
 
 SkinningRenderer::Slice SkinningRenderer::slice(scene::RigId rig) const {

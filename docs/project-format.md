@@ -267,6 +267,17 @@ sits below its white (default 0.02, at most 0.5). It applies to opaque, lit mate
                                   "heightDepth": 0.03, "uvScale": [2, 4] } } }
 ```
 
+A `gltf` node whose model has morph targets (glTF blend shapes; Blender's shape keys) plays them: the file's `weights`
+clips drive them as any clip does (states, cues, `speed`, seek), and its default weights hold without one. It may carry
+`"morph"`, an object of target name -> weight, to set a weight by name: it overrides the clip for every target of that
+name in the model and leaves the others to the clip. Each entry registers the parameter `nodes/<name>/morph/<target>`,
+so a route can move it. A name the model has no target for is a warning listing the names it has. Only `gltf` nodes take
+it; a weight must be a finite number. Written back with the parameter's base value.
+
+```json
+{ "name": "flag", "kind": "gltf", "asset": "art/out/flag.glb", "morph": { "Billow": 0.4 } }
+```
+
 A `terrain` node takes the same key with two sets, `"ground"` and `"rock"` (ADR-3120): the ground is drawn from their
 maps, triplanar in world space, ground everywhere and rock on steep slopes. Each set takes `baseColor`, `normal`, `orm`
 and `height` (each `{"asset": file}`), `normalConvention`, `tileMetres` (one tile's size in metres, default 4) and
@@ -391,6 +402,7 @@ Parameters a composition registers (all saveable in a project and modulatable):
 |---|---|
 | `nodes/<name>/position`, `rotation` (degrees), `scale` | offset from the node's rest transform |
 | `nodes/<name>/visible`, `emissiveBoost`, `roughnessScale`, `opacity` | per-instance overrides (a node's `opacity` key, 0..1, sets the last one's starting value; under 1 the node draws blended) |
+| `nodes/<name>/morph/<target>` | a morph target's weight, for each target the node's `morph` key names |
 | `nodes/<name>/nodes/<child>/…` | the same for nodes of a nested scene |
 | `particles/<name>/…` | the particle node's system (see `docs/rendering.md`) |
 | `camera/distance`, `height`, `orbitSpeed`, `fov`; `env/intensity`, `env/rotation`; `scene/brightness`, `scene/gridIntensity`; `root/scale`, `root/rotationSpeed`, `root/impulse` | as in the orb and glTF scenes |

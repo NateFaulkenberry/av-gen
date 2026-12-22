@@ -5435,6 +5435,7 @@ Result<CompositionNode*> Composition::addNode(CompositionNode node) {
     node.visibleParam = nullptr;
     node.emissiveParam = nullptr;
     node.roughnessParam = nullptr;
+    node.morphParams.clear();
     node.opacityParam = nullptr;
     node.particleParams = {};
 
@@ -6968,6 +6969,13 @@ void Composition::registerNodeParameters(CompositionNode& node) {
     }
     node.roughnessParam =
         &params_->add(floatDesc(base + "roughnessScale", node.roughnessScale, 0.0f, 2.0f, 0.0f, 2.0f));
+    // Morph targets the node sets by name: one parameter each, so a route can move a shape.
+    node.morphParams.clear();
+    for (const auto& [target, weight] : node.morph) {
+        params::ParamDesc<float> d = floatDesc(base + "morph/" + target, weight, -10.0f, 10.0f, 0.0f, 1.0f);
+        d.label = target;
+        node.morphParams.push_back(&params_->add(std::move(d)));
+    }
     // ADR-385: the whole-node fade. Hard range [0,1] so nothing can ramp it past opaque.
     node.opacityParam =
         &params_->add(floatDesc(base + "opacity", node.opacityScale, 0.0f, 1.0f, 0.0f, 1.0f));
@@ -7305,6 +7313,10 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
               "lightIntensity", "lightColor"}) {
             params_->remove(base + suffix);
         }
+        for (const auto& entry : node.morph) {
+            params_->remove(base + "morph/" + entry.first);
+        }
+        node.morphParams.clear();
         // ADR-375: the wind body's leaves, by their exact paths. A suffix table and never a prefix
         // sweep -- ADR-207 is explicit that an exact list is what stops an unregister taking
         // something that happens to share a prefix.
@@ -7423,6 +7435,7 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
     node.visibleParam = nullptr;
     node.emissiveParam = nullptr;
     node.roughnessParam = nullptr;
+    node.morphParams.clear();
     node.opacityParam = nullptr;
     node.particleParams = {};
 }
@@ -7474,6 +7487,7 @@ void Composition::detach() {
         node->visibleParam = nullptr;
         node->emissiveParam = nullptr;
         node->roughnessParam = nullptr;
+        node->morphParams.clear();
         node->opacityParam = nullptr;
         node->lightIntensityParam = nullptr;
         node->lightColorParam = nullptr;
@@ -9929,6 +9943,67 @@ void Composition::groundCharactersOnTiles() {
     }
 }
 
+// A gltf node's `morph` weights, by target name, onto its rigs: every weight of that name in each rig, the parameter's
+// value (so a route moves it). A name no rig of the node has is said once, with the names it does have.
+void Composition::applyMorphOverrides() {
+    for (const auto& nodePtr : nodes_) {
+        CompositionNode& node = *nodePtr;
+        if (node.morph.empty() || node.rigs.empty()) {
+            continue;
+        }
+        std::vector<bool> found(node.morph.size(), false);
+        for (const RigId id : node.rigs) {
+            if (id >= scene_.rigs.size()) {
+                continue;
+            }
+            SkinnedRig& rig = scene_.rigs[id];
+            rig.morphOverrides.clear();
+            const std::vector<std::string>& names = rig.skeleton.morphNames;
+            for (std::size_t k = 0; k < node.morph.size(); ++k) {
+                const float value = k < node.morphParams.size() && node.morphParams[k] != nullptr
+                                        ? node.morphParams[k]->value()
+                                        : node.morph[k].second;
+                for (std::size_t w = 0; w < names.size(); ++w) {
+                    if (names[w] == node.morph[k].first) {
+                        rig.morphOverrides.emplace_back(static_cast<std::uint32_t>(w), value);
+                        found[k] = true;
+                    }
+                }
+            }
+        }
+        if (!node.morphWarned) {
+            std::vector<std::string> missing;
+            for (std::size_t k = 0; k < node.morph.size(); ++k) {
+                if (!found[k]) {
+                    missing.push_back(node.morph[k].first);
+                }
+            }
+            if (!missing.empty()) {
+                std::vector<std::string> known;
+                for (const RigId id : node.rigs) {
+                    if (id < scene_.rigs.size()) {
+                        for (const std::string& name : scene_.rigs[id].skeleton.morphNames) {
+                            if (!name.empty() && std::find(known.begin(), known.end(), name) == known.end()) {
+                                known.push_back(name);
+                            }
+                        }
+                    }
+                }
+                const auto list = [](const std::vector<std::string>& names) {
+                    std::string out;
+                    for (const std::string& name : names) {
+                        out += (out.empty() ? "'" : ", '") + name + "'";
+                    }
+                    return out.empty() ? std::string("none") : out;
+                };
+                log::warn("node '{}': morph: the model has no target named {}; it has {}", node.name, list(missing),
+                          list(known));
+                node.morphWarned = true;
+            }
+        }
+    }
+}
+
 void Composition::updateCharacters(const FrameTime& time) {
     if (scene_.rigs.empty()) {
         rigStats_ = RigStats{};
@@ -10000,6 +10075,7 @@ void Composition::updateCharacters(const FrameTime& time) {
         }
         node.animationPushed = true; // whether or not it landed: do not warn again every frame
     }
+    applyMorphOverrides();
     driveCrowds(); // ADR-2117
     rigStats_ = updateRigs(scene_, time);
     driveLimbTrees(time);
@@ -11426,6 +11502,11 @@ void Composition::applyParameters() {
         }
         if (node.roughnessParam != nullptr) {
             node.roughnessScale = node.roughnessParam->base();
+        }
+        for (std::size_t k = 0; k < node.morphParams.size() && k < node.morph.size(); ++k) {
+            if (node.morphParams[k] != nullptr) {
+                node.morph[k].second = node.morphParams[k]->base();
+            }
         }
         if (node.opacityParam != nullptr) {
             node.opacityScale = node.opacityParam->base();
@@ -13685,6 +13766,13 @@ nlohmann::json Composition::toJson() const {
         }
         if (!node.waterMaterialsJson.is_null()) {
             n["waterMaterials"] = node.waterMaterialsJson; // ADR-2020: as authored, written only when authored
+        }
+        if (node.kind == NodeKind::Gltf && !node.morph.empty()) {
+            json morph = json::object();
+            for (const auto& [target, weight] : node.morph) {
+                morph[target] = weight;
+            }
+            n["morph"] = std::move(morph);
         }
         if (!node.materialTextures.empty()) {
             n["materialTextures"] = materialTexturesToJson(node.materialTextures); // written only when set
@@ -15973,6 +16061,25 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                     return fail("node '{}': 'program' must be a string", node.name);
                 }
                 node.program = it->get<std::string>();
+            }
+            if (const auto it = item.find("morph"); it != item.end()) {
+                if (node.kind != NodeKind::Gltf) {
+                    return fail("node '{}': 'morph' applies to gltf nodes only", node.name);
+                }
+                if (!it->is_object()) {
+                    return fail("node '{}': 'morph' must be an object of morph target name -> weight", node.name);
+                }
+                node.morph.clear();
+                for (const auto& [target, weight] : it->items()) {
+                    if (target.empty() || target.find('/') != std::string::npos) {
+                        return fail("node '{}': morph: '{}' is not a target name (non-empty, no '/')", node.name,
+                                    target);
+                    }
+                    if (!weight.is_number() || !std::isfinite(weight.get<double>())) {
+                        return fail("node '{}': morph '{}' must be a finite number", node.name, target);
+                    }
+                    node.morph.emplace_back(target, weight.get<float>());
+                }
             }
             if (const auto it = item.find("waterMaterials"); it != item.end()) { // ADR-2020
                 if (node.kind != NodeKind::Gltf) {

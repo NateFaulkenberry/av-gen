@@ -401,12 +401,49 @@ struct SkinInfluence {
     glm::vec4 weights{0.0f}; // normalised on import; sums to 1
 };
 
+// Morph targets (glTF blend shapes): per target, a position and a normal offset for every vertex of the mesh. The
+// drawn vertex is `rest + sum(w_t * delta_t)` (the normal renormalised), in the mesh's own (bind) space, before any
+// skinning. The weights are not the mesh's: they are a pose's (`Pose::weights`), found through the entity's morph slot,
+// so one mesh shared by two entities can morph differently in each.
+struct MorphTargets {
+    std::uint32_t count = 0;              // targets
+    std::vector<glm::vec3> positions;     // count x vertices, target-major
+    std::vector<glm::vec3> normals;       // count x vertices, target-major
+    std::vector<std::string> names;       // count, or empty when the file names none
+    std::vector<float> reach;             // count: each target's longest position offset (the cull box grows by it)
+    [[nodiscard]] bool empty() const { return count == 0; }
+    [[nodiscard]] bool valid(std::size_t vertexCount) const {
+        return count == 0 || (positions.size() == count * vertexCount && normals.size() == count * vertexCount &&
+                              reach.size() == count && (names.empty() || names.size() == count));
+    }
+};
+// The most targets one mesh may carry, and the most a draw blends at once (the largest |weight| each frame).
+inline constexpr std::uint32_t kMaxMorphTargets = 256;
+inline constexpr std::uint32_t kMaxActiveMorphTargets = 8;
+
+// One target a draw blends, and how much.
+struct ActiveMorph {
+    std::uint32_t target = 0;
+    float weight = 0.0f;
+};
+// The targets a draw blends from `weights` (one per target): at most kMaxActiveMorphTargets, the largest |weight| first,
+// ties to the lower target; a zero weight is never active. Returns how many were written. The GPU blends exactly
+// these, so anything on the CPU that must agree with a drawn frame (the path tracer, the bounds) asks the same question.
+std::uint32_t activeMorphTargets(std::span<const float> weights, std::span<ActiveMorph> out);
+
+// The vertex `index` of `mesh` morphed by `active` targets. The CPU twin of `morphVertex` in pbr_skinned.wgsl.
+struct MeshData;
+void morphVertex(const MeshData& mesh, std::span<const ActiveMorph> active, std::size_t index, glm::vec3& position,
+                 glm::vec3& normal);
+
 struct MeshData {
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
     // Empty for a static mesh; otherwise exactly as long as `vertices`.
     std::vector<SkinInfluence> skin;
+    MorphTargets morph; // empty for a mesh with no blend shapes
+    [[nodiscard]] bool morphed() const { return !morph.empty(); }
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool skinned() const { return !skin.empty() && skin.size() == vertices.size(); }
     [[nodiscard]] std::pair<glm::vec3, glm::vec3> bounds() const; // min, max (zeros when empty)
@@ -491,6 +528,10 @@ struct Entity {
     // `transform` places the character in the world and the joint matrices do the rest: a skinned
     // glTF node's own transform is ignored on import, as the specification requires.
     RigId rig = kInvalidRig;
+    // The first of this entity's morph weights in its rig's pose (`Pose::weights`), or kNoMorph. Set by the importer
+    // for a mesh with morph targets; the mesh's target count says how many follow.
+    static constexpr std::uint32_t kNoMorph = 0xFFFFFFFFu;
+    std::uint32_t morphFirst = kNoMorph;
     Material material;
     // The name the source asset gave this entity's material, when it gave one. Carried on the
     // entity rather than on the Material because Material is compared by value to decide what can

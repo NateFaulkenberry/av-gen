@@ -942,6 +942,70 @@ def avgen_export_pieces(node, asset, frames, fps=None, name="name"):
     return [_avgen_rel(obj), _avgen_rel(path)]
 
 
+def avgen_export_point_cache(node, asset, frames, fps=None):
+    """Write a bending shape (a waving flag, cloth, a growth, any deforming mesh that keeps its points) for Blender to
+    make morph targets the engine plays: art/work/<asset>/<asset>_rest.obj (the mesh at the first frame),
+    art/work/<asset>/<asset>.points.bin (every frame's point positions, float32, frames x points x 3, metres, Y up) and
+    art/out/<asset>.pointcache.json (fps, frames, points, the two files). The topology must not change: every frame
+    has the first frame's points and polygons (a sim that remeshes is refused, naming the frame). Unpack packed
+    geometry first. Returns the files written."""
+    import numpy as _np
+    sop = _avgen_sop(node)
+    first, last = int(frames[0]), int(frames[1])
+    if last <= first or last - first + 1 > 10000:
+        raise ValueError("frames must be (first, last) with first < last and at most 10000 frames")
+    rate = float(fps) if fps else float(hou.fps())
+
+    def shape_at(f):
+        hou.setFrame(f)
+        geo = sop.geometry()
+        if geo is None:
+            raise ValueError("%r does not cook at frame %d" % (node, f))
+        if any(isinstance(p, hou.PackedPrim) for p in geo.iterPrims()):
+            raise ValueError("%r holds packed geometry: unpack it first (an Unpack SOP)" % (node,))
+        pts = _np.array(geo.pointFloatAttribValues("P"), dtype=_np.float32).reshape(-1, 3)
+        topo = [tuple(v.point().number() for v in prim.vertices()) for prim in geo.iterPrims()]
+        return geo, pts, topo
+
+    geo0, pts0, topo0 = shape_at(first)
+    if len(pts0) == 0 or not topo0:
+        raise ValueError("%r has no polygons at frame %d" % (node, first))
+    count = last - first + 1
+    if count * len(pts0) * 12 > 512 * 1024 * 1024:
+        raise ValueError("%d frames of %d points is more than 512 MB: cache fewer frames or a coarser mesh" %
+                         (count, len(pts0)))
+    folder = _avgen_os.path.join(AVGEN_WORK, asset)
+    _avgen_os.makedirs(folder, exist_ok=True)
+    obj = _avgen_os.path.join(folder, asset + "_rest.obj")
+    rest = hou.Geometry()
+    rest.merge(geo0)
+    rest.saveToFile(obj)
+    cache = _np.empty((count, len(pts0), 3), dtype=_np.float32)
+    cache[0] = pts0
+    for k in range(1, count):
+        _geo, pts, topo = shape_at(first + k)
+        if len(pts) != len(pts0) or topo != topo0:
+            raise ValueError("frame %d has %d points and %d polygons where frame %d has %d and %d (or they are joined "
+                             "differently): a point cache needs fixed topology (deform the mesh, do not remesh it)" %
+                             (first + k, len(pts), len(topo), first, len(pts0), len(topo0)))
+        cache[k] = pts
+    if not _np.all(_np.isfinite(cache)):
+        raise ValueError("%r produced a non-finite point position" % (node,))
+    binary = _avgen_os.path.join(folder, asset + ".points.bin")
+    cache.astype("<f4").tofile(binary)
+    moved = float(_np.max(_np.linalg.norm(cache - cache[0], axis=2)))
+    header = {"asset": asset, "fps": rate, "frames": count, "firstFrame": first, "points": int(len(pts0)),
+              "polygons": len(topo0), "units": "metres", "upAxis": "Y", "obj": _avgen_rel(obj),
+              "points_bin": _avgen_rel(binary), "layout": "float32 little-endian, frames x points x 3",
+              "largestMove": round(moved, 6)}
+    path = _avgen_os.path.join(AVGEN_OUT, asset + ".pointcache.json")
+    with open(path, "w") as fh:
+        _avgen_json.dump(header, fh, indent=2)
+    _avgen_handoff(asset, [obj, binary, path],
+                   "a point cache: avgen_import_point_cache in Blender makes the GLB with morph targets")
+    return [_avgen_rel(obj), _avgen_rel(binary), _avgen_rel(path)]
+
+
 def avgen_preview(node, asset, size=1024, samples=16):
     """A small Karma CPU render of a SOP into art/preview/<asset>_houdini.png, framed on its bounds, lit by a key light
     and an environment light. Watermarked on an Apprentice licence. Returns the path relative to the project."""
@@ -987,6 +1051,7 @@ _avgen_globals = {
     "avgen_zone_weight": avgen_zone_weight,
     "avgen_scatter_attributes": avgen_scatter_attributes,
     "avgen_export_pieces": avgen_export_pieces,
+    "avgen_export_point_cache": avgen_export_point_cache,
     "avgen_preview": avgen_preview,
 }
 # The scene file this licence writes: Apprentice and Education save .hipnc, Indie .hiplc, the rest .hip.
