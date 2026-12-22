@@ -335,6 +335,10 @@ struct SkinnedRig {
     Skeleton skeleton;
     ClipList clips; // ADR-3066: shared by every copy of this rig until one changes its own
     AnimationPlayer player;
+    // ADR-3159: this rig is the file's plain node animation (a door, a wheel, a rigid piece), not a skin: its joints are
+    // the nodes that carry meshes, with the nodes above them, each mesh is bound wholly to its own joint, and its clips
+    // are the file's animations on those nodes. It plays through the same states, cues and seek as a skin.
+    bool nodeAnimation = false;
     // ADR-821: what each clip IS -- loop or one-shot, flight and peak, plants -- measured on first
     // request and shared by every copy of this rig (rigs are copied per node; the clips are not
     // edited after load). Set by the asset loader; null on a rig built by hand, which answers null.

@@ -40,7 +40,7 @@ right when `import.warnings` is empty and the counts are what you made.**
 | Emission | Emitted radiance = `emissiveTexture.rgb` × `emissiveFactor` × `KHR_materials_emissive_strength`, as glTF defines it. The emissive texture is sRGB (decoded to linear); its alpha is not read. It is sampled through the material's UV channel (below), so its `texCoord` and `KHR_texture_transform` are honoured. **The factor is required**: glTF's default `emissiveFactor` is zero, and a zero factor emits nothing whatever the texture holds, so a textured emitter sets the factor (Blender writes (1, 1, 1) with an emission texture). A node's `emissiveBoost` multiplies the result, textured or not, and the route audit counts a surface as emitting when its factor and strength are non-zero. |
 | Glass | `KHR_materials_transmission` (factor; the transmission texture is ignored with a warning), `KHR_materials_ior`, `KHR_materials_volume` (thickness, attenuation colour and distance). |
 | Skins | One rig per skin, up to 256 joints. **Four influences per vertex**: `JOINTS_0` and `WEIGHTS_0` (weights are renormalised); `JOINTS_1`/`WEIGHTS_1` and beyond are dropped with a warning. `inverseBindMatrices` are read (identity, with a warning, when malformed). The rig includes the joints' ancestors, so an armature node above the skeleton can carry root motion. |
-| Animation | **Skinned animation only**: translation, rotation and scale channels whose target is a joint of a skin (or an ancestor of one), with STEP, LINEAR and CUBICSPLINE interpolation. Each glTF animation becomes a clip on every rig it drives (`clipDetail` names them). |
+| Animation | Translation, rotation and scale channels whose target is a joint of a skin (or an ancestor of one), or a node that carries a plain mesh (or sits above one), with STEP, LINEAR and CUBICSPLINE interpolation. Each glTF animation becomes a clip on every rig it drives (`clipDetail` names them). A plain mesh the animation moves (it, or an ancestor) is one more rig, named `nodes`: a joint per such mesh node, up to 256, each primitive bound wholly to its node's joint; a file may have skinned clips, node clips or both. A node no animation moves stays a plain entity. |
 | Lights | `KHR_lights_punctual` point, spot and directional lights become scene lights named `<node>/<light>`, placed with the node. Intensity, colour, range and cone angles are copied as the file states them; the loader converts no photometric units. |
 | Cameras | Perspective cameras are read and counted; orthographic cameras are ignored with a warning. Use `camera.set` to frame a shot. |
 | Other extensions | `KHR_texture_transform` (offset, rotation, scale and its `texCoord` override) is honoured through the material's UV channel (below). `KHR_mesh_quantization` is accepted by the parser. |
@@ -61,7 +61,7 @@ material and each texture's set. A material whose textures name a set the primit
 | Feature | What happens |
 |---|---|
 | Morph targets (shape keys) | Ignored with a warning (`morph targets ignored`); their animation channels are dropped. |
-| Node (object) animation | A channel whose target is not a joint of any skin is dropped; a clip left with no channel is dropped with a warning, and a file with animations but no skin warns that they are ignored. Bake object motion into an armature, or animate the node through the API (keyframes, modulation). |
+| Node animation on a light or camera, or on a node that carries no mesh and has none below it | The channel is dropped; a clip left with no channel is dropped with a warning, and a file whose animations move nothing the engine draws warns that they are ignored. More than 256 mesh nodes moved by animation: the animation is not played (join the parts that move together). |
 | Draco (`KHR_draco_mesh_compression`) | Not supported. Required (as exporters write it): the file does not load. |
 | GPU instancing (`EXT_mesh_gpu_instancing`) | Not supported. Required: the file does not load; optional: the instancing attributes are ignored and the mesh draws once at its node. |
 | Unlit (`KHR_materials_unlit`) | Not enabled: an unlit material is shaded as PBR (silently), and a file that requires it does not load. |
@@ -90,7 +90,7 @@ material and each texture's set. A material whose textures name a set the primit
 4. Emission through `emissiveFactor` (non-zero) and `KHR_materials_emissive_strength` for values above 1. An
    emissive texture (sRGB) localises and colours it; keep the factor non-zero (white when the colour lives in
    the texture), and give all of a material's textures one UV set and one transform.
-5. Characters: one skin, at most 256 joints, at most four weights per vertex; animation on the armature only.
+5. Characters: one skin, at most 256 joints, at most four weights per vertex; animation on the armature. A part that only moves rigidly (a door, a wheel) needs no armature: key the object and export node animation.
    A new part on a character (a horn, a lantern) is skinned to a bone in that one skin, not parented to the bone node;
    export every action (Blender: animation mode Actions), not the active one. Studio's art agent does both through
    the Blender prelude's rig helpers (ADR-3140), which also refuse to write over the model they were made from.

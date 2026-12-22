@@ -8,9 +8,68 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace avgen::scene {
+
+namespace {
+
+// ADR-3159: the box a mesh bound to one joint of a node-animation rig sweeps through over every clip the rig has, in the
+// mesh's own model space (the rig's joint matrices carry the file's scene space, which is where the entity's transform
+// puts it). Each clip is sampled at its own keys and on 128 even steps; the rest pose is included; the box is grown by a
+// hundredth of its size, which is more than the arc between two samples of a 128-step turn can stand proud of the
+// corners. A pose is a pure function of the clip, so the answer does not depend on the time of the check.
+std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene, MeshId meshId, RigId rigId) {
+    if (meshId >= scene.meshes.size() || rigId >= scene.rigs.size()) {
+        return std::nullopt;
+    }
+    const MeshData& mesh = scene.meshes[meshId];
+    const SkinnedRig& rig = scene.rigs[rigId];
+    if (!mesh.skinned() || !rig.skeleton.valid()) {
+        return std::nullopt;
+    }
+    const std::uint32_t k = mesh.skin.front().joints[0];
+    if (k >= rig.skeleton.paletteSize()) {
+        return std::nullopt;
+    }
+    const auto& [lo, hi] = scene.meshBounds(meshId);
+    glm::vec3 sweepLo(std::numeric_limits<float>::max());
+    glm::vec3 sweepHi(std::numeric_limits<float>::lowest());
+    Pose pose;
+    std::vector<glm::mat4> scratch;
+    std::vector<glm::mat4> palette;
+    const auto take = [&] {
+        skinningPalette(rig.skeleton, pose, scratch, palette);
+        for (int c = 0; c < 8; ++c) {
+            const glm::vec3 corner((c & 1) != 0 ? hi.x : lo.x, (c & 2) != 0 ? hi.y : lo.y, (c & 4) != 0 ? hi.z : lo.z);
+            const glm::vec3 p = glm::vec3(palette[k] * glm::vec4(corner, 1.0f));
+            sweepLo = glm::min(sweepLo, p);
+            sweepHi = glm::max(sweepHi, p);
+        }
+    };
+    setRestPose(rig.skeleton, pose);
+    take();
+    for (const AnimationClip& clip : rig.clips) {
+        std::vector<float> times;
+        for (int i = 0; i <= 128; ++i) {
+            times.push_back(clip.start + clip.length() * static_cast<float>(i) / 128.0f);
+        }
+        for (const AnimationChannel& channel : clip.channels) {
+            times.insert(times.end(), channel.times.begin(), channel.times.end());
+        }
+        for (const float t : times) {
+            setRestPose(rig.skeleton, pose);
+            sampleClip(clip, t, pose);
+            take();
+        }
+    }
+    const glm::vec3 pad = (sweepHi - sweepLo) * 0.01f;
+    return std::pair{sweepLo - pad, sweepHi + pad};
+}
+
+} // namespace
 
 route::ObstacleSet collectRouteObstacles(const Composition& composition, const std::vector<std::string>& ignore) {
     route::ObstacleSet set;
@@ -41,7 +100,7 @@ route::ObstacleSet collectRouteObstacles(const Composition& composition, const s
         set.meshes.push_back(std::move(tree));
         return static_cast<std::int32_t>(set.meshes.size() - 1);
     };
-    bool skinnedNoted = false, windNoted = false;
+    bool skinnedNoted = false, windNoted = false, movedNoted = false;
 
     // Model parts: each drawn entity is a part, tested by its own triangles through the entity's transform. A part
     // that is wide and mostly flat (a ground mesh) is ground: its flat faces are what the eye stands over.
@@ -61,7 +120,12 @@ route::ObstacleSet collectRouteObstacles(const Composition& composition, const s
         }
         const bool skinned = entity.rig != kInvalidRig;
         std::pair<glm::vec3, glm::vec3> box = scene.meshBounds(entity.mesh);
-        if (skinned) {
+        const bool moved = skinned && entity.rig < scene.rigs.size() && scene.rigs[entity.rig].nodeAnimation;
+        if (moved) {
+            if (const auto swept = nodeClipSweep(scene, entity.mesh, entity.rig)) {
+                box = *swept;
+            }
+        } else if (skinned) {
             if (const auto posed = scene.posedMeshBounds(entity.mesh, entity.rig)) {
                 box = {posed->min, posed->max};
             }
@@ -83,7 +147,13 @@ route::ObstacleSet collectRouteObstacles(const Composition& composition, const s
         }
         o.part = static_cast<std::uint32_t>(set.parts.size());
         set.parts.push_back(std::move(part));
-        if (skinned) {
+        if (moved) {
+            if (!movedNoted) {
+                movedNoted = true;
+                set.skipped.push_back("a part moved by node animation is tested as one box around everything its clips "
+                                      "sweep it through, not by its triangles");
+            }
+        } else if (skinned) {
             if (!skinnedNoted) {
                 skinnedNoted = true;
                 set.skipped.push_back("a skinned character is tested as one box around its pose at the moment of the check, "

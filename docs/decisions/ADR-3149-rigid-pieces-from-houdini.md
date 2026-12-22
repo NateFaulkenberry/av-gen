@@ -28,7 +28,7 @@ clip. Rejected or deferred:
 - Alembic through Blender: Apprentice does not write Alembic.
 - Morph targets from a point cache (bending shapes): engine import and GPU blending, about 2 to 3 ew. Milestone 2.
 - A vertex-animation texture: about 2 ew; the alternative for very dense meshes.
-- Teaching the importer to play non-skinned node animation: about 1 ew; not needed while Blender makes the skeleton.
+- Teaching the importer to play non-skinned node animation: about 1 ew; not needed while Blender makes the skeleton. (Done in ADR-3159: a few rigid parts now go as node animation with no skeleton; this route stays for a fracture, where one mesh and one draw beat a draw per piece.)
 
 ### Houdini: `avgen_export_pieces(node, asset, frames=(first, last), fps=None, name="name")`
 

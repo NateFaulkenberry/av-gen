@@ -6771,7 +6771,10 @@ void Composition::applyLimbTrees() {
         std::size_t rig = kInvalidRig;
         glm::mat4 modelToWorld(1.0f);
         for (std::size_t e = r.firstEntity; e < r.firstEntity + r.entityCount && e < scene_.entities.size(); ++e) {
-            if (scene_.entities[e].rig != kInvalidRig && scene_.entities[e].rig < scene_.rigs.size()) {
+            // ADR-3159: the file's plain node animation is a rig too, but its joints are parts that move rigidly, not
+            // limbs: the tree's springs would take over its clips and bend nothing sensible.
+            if (scene_.entities[e].rig != kInvalidRig && scene_.entities[e].rig < scene_.rigs.size() &&
+                !scene_.rigs[scene_.entities[e].rig].nodeAnimation) {
                 rig = scene_.entities[e].rig;
                 modelToWorld = scene_.entities[e].transform.matrix();
                 break;
@@ -6779,7 +6782,7 @@ void Composition::applyLimbTrees() {
         }
         if (rig == kInvalidRig) {
             log::warn("node '{}': limbs: the model has no skinned mesh, so nothing moves (export it with its armature "
-                      "and skinning)",
+                      "and skinning; parts moved by node animation are not limbs)",
                       node.name);
             continue;
         }

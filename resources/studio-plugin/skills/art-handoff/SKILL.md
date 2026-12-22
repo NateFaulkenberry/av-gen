@@ -33,8 +33,13 @@ Blender into `art/`.
 - Triangles only, with normals pointing out and one UV set. A single-sided mesh wound inside out draws nothing: recalculate
   normals outside, or make the material double sided. No Draco, no GPU instancing, no unlit extension (a file that requires
   one does not load). PNG or JPEG textures only.
-- Skinned characters: one skin, at most 256 joints, at most four weights per vertex, animation on the armature only. Object
-  animation and shape keys are dropped.
+- Skinned characters: one skin, at most 256 joints, at most four weights per vertex, animation on the armature. Shape keys
+  are dropped.
+- **A part that moves rigidly** (a door swinging, a wheel turning, a lever, a piece sliding) is exported as plain node
+  animation: no armature and no skin. Keep each moving part its own object (parented to what carries it),
+  key its location, rotation or scale, and export with animations on (every action, not only the active one). The engine
+  plays each such action as a clip on the model, with a child riding its parent. At most 256 moving mesh objects in one
+  file; join parts that always move together. A file may have both node clips and a skin.
 - **Editing a supplied rig** (a horn on a horse, a new material, more clips, an FBX to convert): work on a copy and
   export it under a new name, `art/out/<name>_<variant>.glb`; the person's file stays in `references/`. Do not apply
   transforms or the armature modifier on a rigged model: the rigged-models skill has the helpers that import every
@@ -119,8 +124,8 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    the same way and plays on the scene's clock: frame 0 shows at `frameStart` seconds (0 unless you set it; set it to
    start the puff on a beat), then the frames follow at `frameRate`, blended, holding the last one (or `"loop": true`).
    A seek or a render of any range shows the same frame as a play. Capture at two times to see it move.
-   Moving rigid pieces (a fracture: a GLB with one clip, from Houdini through Blender) are placed held on the clip's
-   first frame: `document.patch {document: "scene"}` adding to `/nodes/-` `{"name": <node>, "kind": "gltf", "asset":
+   Moving rigid pieces (a fracture: a GLB with one clip, from Houdini through Blender) and a model with node animation
+   (a door, a wheel) are placed held on the clip's first frame: `document.patch {document: "scene"}` adding to `/nodes/-` `{"name": <node>, "kind": "gltf", "asset":
    <the id>, "animation": {"state": <clip>, "speed": 0}}` (without it the clip would loop from the start). Then cue the clip once at its moment in the project's sequence with
    `document.patch {document: "project"}`: add to `/sequence/actors/-` the actor `{"id": <node>, "node": <node>,
    "visible": true, "keys": [], "clips": [{"time": <second>, "clip": <clip>, "speed": 1, "playback": "once"}]}`, or, when

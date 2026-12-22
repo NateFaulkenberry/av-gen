@@ -21,6 +21,7 @@
 #include <map>
 #include <numbers>
 #include <set>
+#include <tuple>
 #include <span>
 #include <string>
 #include <string_view>
@@ -211,30 +212,37 @@ private:
     // node animates *that* node's translation. Keeping only the skin's own joints would import a
     // character whose limbs move and whose body never leaves the origin, silently.
     void importRigs() {
-        if (asset_.skins.empty()) {
-            if (!asset_.animations.empty()) {
-                warn(fmt::format("{} animation(s) ignored: the file has no skin to drive",
-                                 asset_.animations.size()));
-            }
-            return;
-        }
-        std::vector<int> parent(asset_.nodes.size(), -1);
+        parent_.assign(asset_.nodes.size(), -1);
         for (std::size_t i = 0; i < asset_.nodes.size(); ++i) {
             for (const std::size_t child : asset_.nodes[i].children) {
-                if (child < parent.size()) {
-                    parent[child] = static_cast<int>(i);
+                if (child < parent_.size()) {
+                    parent_[child] = static_cast<int>(i);
                 }
             }
         }
         nodeToJoint_.assign(asset_.skins.size(), {});
         for (std::size_t s = 0; s < asset_.skins.size(); ++s) {
-            auto rig = buildRig(s, parent);
+            auto rig = buildRig(s, parent_);
             if (!rig) {
                 rigForSkin_.push_back(-1);
                 continue;
             }
             rigForSkin_.push_back(static_cast<int>(local_.rigs.size()));
             local_.rigs.push_back(std::move(*rig));
+        }
+        // ADR-3159: plain node animation, as one more rig after the skins' (its index is `skins.size()` in the two
+        // per-skin tables, which no node's skin index can name).
+        if (auto rig = buildNodeRig()) {
+            rigForSkin_.push_back(static_cast<int>(local_.rigs.size()));
+            nodeRig_ = rigForSkin_.back();
+            local_.rigs.push_back(std::move(*rig));
+        }
+        if (local_.rigs.empty()) {
+            if (!asset_.animations.empty()) {
+                warn(fmt::format("{} animation(s) ignored: no skin and no mesh node for them to move",
+                                 asset_.animations.size()));
+            }
+            return;
         }
         importClips();
         for (scene::SkinnedRig& rig : local_.rigs) {
@@ -243,6 +251,131 @@ private:
             // measurement, taken when first asked for.
             rig.semanticsCache = std::make_shared<scene::ClipSemanticsCache>();
         }
+    }
+
+    // Depth-first from the roots, in index order, so a parent always precedes its children and two loads of the same
+    // file produce the same joint order. Fills `order` (node -> joint, -1 for a node left out) and the rig's joints.
+    void orderJoints(const std::vector<bool>& needed, const std::vector<int>& parent, std::vector<int>& order,
+                     scene::SkinnedRig& rig) const {
+        order.assign(asset_.nodes.size(), -1);
+        std::vector<std::size_t> stack;
+        for (std::size_t i = asset_.nodes.size(); i-- > 0;) {
+            if (parent[i] < 0) {
+                stack.push_back(i);
+            }
+        }
+        while (!stack.empty()) {
+            const std::size_t node = stack.back();
+            stack.pop_back();
+            if (needed[node]) {
+                scene::Joint joint;
+                joint.name = nodeLabel(asset_.nodes[node]);
+                joint.parent = parent[node] >= 0 ? order[static_cast<std::size_t>(parent[node])] : -1;
+                joint.rest = restTransform(asset_.nodes[node]);
+                order[node] = static_cast<int>(rig.skeleton.joints.size());
+                rig.skeleton.joints.push_back(std::move(joint));
+            }
+            const auto& children = asset_.nodes[node].children;
+            for (std::size_t c = children.size(); c-- > 0;) {
+                if (children[c] < asset_.nodes.size()) {
+                    stack.push_back(children[c]);
+                }
+            }
+        }
+    }
+
+    // ADR-3159: a rig for the nodes an animation moves that carry a plain (unskinned) mesh, or sit above one. A mesh
+    // node the animation moves, or whose ancestor it moves, becomes a joint; each of its primitives is bound wholly to
+    // that joint (see importMeshNode), with an identity inverse bind, so the joint's model matrix is the node's world
+    // matrix at the clip's time and the mesh (in its node's own space) is drawn where the file puts it. A node that no
+    // animation moves, and a mesh below none that does, stay baked into world space as they always were.
+    std::optional<scene::SkinnedRig> buildNodeRig() {
+        std::vector<bool> moved(asset_.nodes.size(), false);
+        bool any = false;
+        for (const auto& animation : asset_.animations) {
+            for (const auto& channel : animation.channels) {
+                const bool transformPath = channel.path == fastgltf::AnimationPath::Translation ||
+                                           channel.path == fastgltf::AnimationPath::Rotation ||
+                                           channel.path == fastgltf::AnimationPath::Scale;
+                if (transformPath && channel.nodeIndex.has_value() && *channel.nodeIndex < moved.size()) {
+                    moved[*channel.nodeIndex] = true;
+                    any = true;
+                }
+            }
+        }
+        if (!any) {
+            return std::nullopt;
+        }
+        // A node is affected when it or an ancestor is moved.
+        std::vector<signed char> affected(asset_.nodes.size(), -1); // -1 unknown, 0 no, 1 yes
+        const auto isAffected = [&](std::size_t node) {
+            std::vector<std::size_t> chain;
+            int n = static_cast<int>(node);
+            signed char known = 0;
+            while (n >= 0) {
+                const auto u = static_cast<std::size_t>(n);
+                if (affected[u] >= 0) {
+                    known = affected[u];
+                    break;
+                }
+                if (moved[u]) {
+                    known = 1;
+                    affected[u] = 1;
+                    break;
+                }
+                chain.push_back(u);
+                n = parent_[u];
+            }
+            for (const std::size_t u : chain) {
+                affected[u] = known;
+            }
+            return known == 1;
+        };
+        std::vector<std::size_t> meshNodes;
+        for (std::size_t i = 0; i < asset_.nodes.size(); ++i) {
+            const auto& node = asset_.nodes[i];
+            if (node.meshIndex.has_value() && !node.skinIndex.has_value() && isAffected(i)) {
+                meshNodes.push_back(i);
+            }
+        }
+        if (meshNodes.empty()) {
+            return std::nullopt;
+        }
+        if (meshNodes.size() > scene::kMaxPaletteJoints) {
+            warn(fmt::format("{} animated mesh nodes exceed the {} the palette holds; the node animation is not played "
+                             "(export fewer, or join the parts that move together)",
+                             meshNodes.size(), scene::kMaxPaletteJoints));
+            return std::nullopt;
+        }
+        std::vector<bool> needed(asset_.nodes.size(), false);
+        for (const std::size_t mesh : meshNodes) {
+            for (int n = static_cast<int>(mesh); n >= 0 && !needed[static_cast<std::size_t>(n)];
+                 n = parent_[static_cast<std::size_t>(n)]) {
+                needed[static_cast<std::size_t>(n)] = true;
+            }
+        }
+        scene::SkinnedRig rig;
+        rig.name = options_.namePrefix + "nodes";
+        rig.nodeAnimation = true;
+        std::vector<int> order;
+        orderJoints(needed, parent_, order, rig);
+        rig.skeleton.name = "nodes";
+        nodePalette_.assign(asset_.nodes.size(), -1);
+        for (const std::size_t mesh : meshNodes) {
+            nodePalette_[mesh] = static_cast<int>(rig.skeleton.palette.size());
+            rig.skeleton.palette.push_back(static_cast<std::uint32_t>(order[mesh]));
+        }
+        rig.skeleton.inverseBind.assign(rig.skeleton.palette.size(), glm::mat4(1.0f));
+        if (!rig.skeleton.valid()) {
+            warn("the node animation's hierarchy could not be ordered; it is not played");
+            nodePalette_.clear();
+            return std::nullopt;
+        }
+        nodeToJoint_.push_back(std::move(order));
+        rig.pose = scene::restPose(rig.skeleton);
+        scene::skinningPalette(rig.skeleton, rig.pose, rig.scratchModel, rig.palette);
+        rig.previousPalette = rig.palette;
+        return rig;
     }
 
     std::optional<scene::SkinnedRig> buildRig(std::size_t skinIndex, const std::vector<int>& parent) {
@@ -271,36 +404,10 @@ private:
                 needed[static_cast<std::size_t>(n)] = true;
             }
         }
-        // Depth-first from the roots, in index order, so a parent always precedes its children and
-        // two loads of the same file produce the same joint order.
         std::vector<int>& order = nodeToJoint_[skinIndex];
-        order.assign(asset_.nodes.size(), -1);
         scene::SkinnedRig rig;
         rig.name = options_.namePrefix + label;
-        std::vector<std::size_t> stack;
-        for (std::size_t i = asset_.nodes.size(); i-- > 0;) {
-            if (parent[i] < 0) {
-                stack.push_back(i);
-            }
-        }
-        while (!stack.empty()) {
-            const std::size_t node = stack.back();
-            stack.pop_back();
-            if (needed[node]) {
-                scene::Joint joint;
-                joint.name = nodeLabel(asset_.nodes[node]);
-                joint.parent = parent[node] >= 0 ? order[static_cast<std::size_t>(parent[node])] : -1;
-                joint.rest = restTransform(asset_.nodes[node]);
-                order[node] = static_cast<int>(rig.skeleton.joints.size());
-                rig.skeleton.joints.push_back(std::move(joint));
-            }
-            const auto& children = asset_.nodes[node].children;
-            for (std::size_t c = children.size(); c-- > 0;) {
-                if (children[c] < asset_.nodes.size()) {
-                    stack.push_back(children[c]);
-                }
-            }
-        }
+        orderJoints(needed, parent, order, rig);
         rig.skeleton.name = label;
         rig.skeleton.palette.reserve(skin.joints.size());
         for (const std::size_t joint : skin.joints) {
@@ -363,7 +470,7 @@ private:
                 ++placed;
             }
             if (placed == 0) {
-                warn(fmt::format("animation '{}': no channel targets a joint of any skin; clip dropped",
+                warn(fmt::format("animation '{}': no channel moves a joint of a skin or a node that carries a mesh; clip dropped",
                                  name));
             }
         }
@@ -490,13 +597,23 @@ private:
         // matrices already carry the chain from the file's scene root, so applying the node
         // transform as well would apply it twice; the entity's transform is left identity for
         // whatever places the character in the world.
-        const scene::RigId rig = rigFor(node);
+        scene::RigId rig = rigFor(node);
+        // ADR-3159: a plain mesh the file's animation moves is bound wholly to its own joint of the node rig, which
+        // carries the node's whole chain from the scene root, so the entity's own transform is left identity too.
+        int palette = -1;
+        if (rig == scene::kInvalidRig && !node.skinIndex.has_value() && nodeRig_ >= 0) {
+            const auto nodeIndex = static_cast<std::size_t>(&node - asset_.nodes.data());
+            if (nodeIndex < nodePalette_.size() && nodePalette_[nodeIndex] >= 0) {
+                palette = nodePalette_[nodeIndex];
+                rig = static_cast<scene::RigId>(nodeRig_);
+            }
+        }
         const scene::Transform transform =
             rig == scene::kInvalidRig ? scene::Transform::fromMatrix(world) : scene::Transform{};
         const bool multi = mesh.primitives.size() > 1;
         for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
             const auto& primitive = mesh.primitives[p];
-            const scene::MeshId meshId = meshFor(meshIndex, p, label);
+            const scene::MeshId meshId = meshFor(meshIndex, p, label, palette);
             if (meshId == scene::kInvalidMesh) {
                 continue;
             }
@@ -511,14 +628,21 @@ private:
         }
     }
 
-    scene::MeshId meshFor(std::size_t meshIndex, std::size_t primitiveIndex, const std::string& label) {
-        const auto key = std::make_pair(meshIndex, primitiveIndex);
+    scene::MeshId meshFor(std::size_t meshIndex, std::size_t primitiveIndex, const std::string& label,
+                          int palette = -1) {
+        const auto key = std::make_tuple(meshIndex, primitiveIndex, palette);
         if (const auto it = meshCache_.find(key); it != meshCache_.end()) {
             return it->second;
         }
         scene::MeshId id = scene::kInvalidMesh;
         if (auto data = convertPrimitive(asset_.meshes[meshIndex].primitives[primitiveIndex], label,
                                          primitiveIndex)) {
+            if (palette >= 0) { // ADR-3159: every vertex follows the node's joint, whole
+                scene::SkinInfluence whole;
+                whole.joints[0] = static_cast<std::uint16_t>(palette);
+                whole.weights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                data->skin.assign(data->vertices.size(), whole);
+            }
             id = local_.addMesh(std::move(*data));
         }
         meshCache_.emplace(key, id);
@@ -1057,13 +1181,17 @@ private:
     std::string fileLabel_;
     scene::Scene local_;
     std::vector<std::string> warnings_;
-    std::map<std::pair<std::size_t, std::size_t>, scene::MeshId> meshCache_;
+    std::map<std::tuple<std::size_t, std::size_t, int>, scene::MeshId> meshCache_;
     std::map<std::pair<std::size_t, bool>, scene::TextureId> textureCache_;
     std::set<std::size_t> materialsUsed_;
     std::map<std::size_t, UvChannel> uvChannels_; // ADR-2177, by material index
     // ADR-086: skin index -> rig index in `local_`, and per skin, node index -> joint index.
     std::vector<int> rigForSkin_;
     std::vector<std::vector<int>> nodeToJoint_;
+    // ADR-3159: node -> parent node, the node animation's rig (-1: none) and node -> its palette entry in that rig.
+    std::vector<int> parent_;
+    int nodeRig_ = -1;
+    std::vector<int> nodePalette_;
 };
 
 // Appends everything from `from` into `into`, offsetting mesh and texture ids.

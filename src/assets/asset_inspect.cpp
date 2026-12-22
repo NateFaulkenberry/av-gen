@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <functional>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -330,6 +331,25 @@ json describeGltfStructure(const json& doc, const fs::path& baseDir, std::size_t
     out["dependencies"] = std::move(dependencies);
     out["skins"] = std::move(skins);
 
+    // ADR-3159: a node an animation can move on screen without a skin is one with a plain (unskinned) mesh at or below it.
+    std::vector<signed char> meshBelow(nodeCount, -1);
+    std::function<bool(std::size_t, std::size_t)> hasPlainMesh = [&](std::size_t node, std::size_t depth) {
+        if (meshBelow[node] >= 0) {
+            return meshBelow[node] == 1;
+        }
+        const json& n = doc.at("nodes")[node];
+        bool found = n.contains("mesh") && !n.contains("skin");
+        if (!found && depth < 256 && n.contains("children") && n.at("children").is_array()) {
+            for (const json& c : n.at("children")) {
+                if (c.is_number_integer() && c.get<std::size_t>() < nodeCount && hasPlainMesh(c.get<std::size_t>(), depth + 1)) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        meshBelow[node] = found ? 1 : 0;
+        return found;
+    };
     // Animations.
     json animations = json::array();
     for (std::size_t a = 0; a < countOf(doc, "animations"); ++a) {
@@ -346,21 +366,28 @@ json describeGltfStructure(const json& doc, const fs::path& baseDir, std::size_t
         }
         std::size_t channels = 0;
         std::size_t onJoints = 0;
+        std::size_t onNodes = 0;
         if (anim.contains("channels") && anim.at("channels").is_array()) {
             for (const json& c : anim.at("channels")) {
                 ++channels;
                 const json target = c.value("target", json::object());
-                if (target.contains("node") && target.at("node").is_number_integer() &&
-                    skinJoints.contains(target.at("node").get<std::size_t>())) {
-                    ++onJoints;
+                if (target.contains("node") && target.at("node").is_number_integer()) {
+                    const auto node = target.at("node").get<std::size_t>();
+                    const std::string path = target.value("path", std::string{});
+                    if (skinJoints.contains(node)) {
+                        ++onJoints;
+                    } else if (node < nodeCount && (path == "translation" || path == "rotation" || path == "scale") &&
+                               hasPlainMesh(node, 0)) {
+                        ++onNodes;
+                    }
                 }
             }
         }
         animations.push_back(json{{"name", anim.value("name", std::string{})},
                                   {"seconds", seconds},
                                   {"channels", channels},
-                                  {"targets", json{{"joints", onJoints}, {"other", channels - onJoints}}},
-                                  {"imported", onJoints > 0}}); // the loader keeps only clips that move a skin's joints
+                                  {"targets", json{{"joints", onJoints}, {"nodes", onNodes}, {"other", channels - onJoints - onNodes}}},
+                                  {"imported", onJoints + onNodes > 0}}); // the loader keeps the clips that move a skin's joints or a node that carries a mesh
     }
     out["animations"] = std::move(animations);
     out["cameras"] = cameras;
