@@ -149,3 +149,52 @@ s after the model appeared, viewport suspended.
 
 Tests: `test_render_settings.cpp` (the policy and the cadence), `test_api_jobs.cpp` (`operatorJobInLoop`), E2E
 `regress.agent-model-shows-during-render`.
+
+## Amendment (2026-12-22, eng/capture-no-freeze): a render nobody at the editor started never holds the frame
+
+**What happened.** The owner: "the orchestrator just captured a few frames and every time it was rendering the whole app
+froze up til it was done". The amendment above kept the viewport drawing at 8 fps for an agent's render, but the frame
+loop itself stopped: Studio steps the host's jobs once per UI frame (`EngineHost::stepJobs`, about 10 ms a slice), and
+a slice was not 10 ms. The one step that found a capture at the front of the FIFO loaded the snapshot into a fresh
+Offline engine, built two `SceneRenderer`s (the warm-up's and the job's), rendered and read back the two warm-up frames,
+and played the seek pre-roll, all before it returned (`EngineHost::stepJobs` -> `GpuJob::start` -> `RenderJob::start`);
+the first frame then waited for its compiled-materials variant (`CompiledMaterialVariants::waitUntilReady`, a sleep
+loop), the history kept two discarded frames in flight and waited on the older, and `finish()` waited for the queue
+and slept up to 200 ms for timestamps. Measured with the new E2E `regress.capture-keeps-ui-responsive` (two 1920x1080
+offline captures by the orchestrator, one played from 0 to 6 s, one sought to 10 s, while the person types): 34 UI
+frames in 2.0 s, mean 57.7 ms, p95 350 ms, worst 673.5 ms, a typed letter in the box after 673.5 ms (load average 75).
+With the pipeline cache cold (a scratch HOME: the first capture after a build) one UI frame took 28 s, and `sample`
+put 98% of the main thread in `GpuJob::start` -> `RenderJob::start` -> the warm-up's `renderToImage` -> a pipeline
+compile wait (`gpu::compileRenderPipeline` -> `waitTicking`).
+
+**Decision.** A job the operator did not start yields to the frame (ADR-2159's amendment has the mechanics):
+
+1. Its snapshot loads on a worker thread (`EngineHostOptions::prepareOnWorker`), polled by the step.
+2. Its start is a stage per step (`RenderJob::startSlice`): each renderer's init a quarter at a time
+   (`SceneRenderer::initPart`), the warm-up's frames submitted and polled rather than read back, the seek pre-roll's
+   frames rendered by `step` like a `Play` history.
+3. At most one of its frames is on the GPU when the next is submitted, so a frame of the window's queues behind at most
+   one of the job's; every wait is a poll, retried within the slice and otherwise left to the next step.
+4. A compiled-materials variant's pipelines are kept alive process-wide (`gpu::retainPipeline`, the newest 128), so the
+   next capture of the same project gets Dawn's identical pipeline at once instead of compiling it while the frame
+   waits.
+
+The operator's own render (the Render panel, `--render`) is unchanged: it suspends the viewport and blocks as before.
+After: the same E2E, 127-241 UI frames over 2.1-2.9 s, mean 11-16 ms, p95 26-36 ms, worst 66-88 ms, every letter in
+the box within 45-74 ms and one frame (load average 6-127, other agents' builds). The worst frames are one job step
+(about 30 ms under that load: a renderer init part, the warm-up's engine update, a frame's encode) plus the window's
+own frame and its wait for a drawable behind the job's frame on the GPU.
+
+**What is not fixed.** One frame of the job is still one GPU submission: a frame of the window can wait behind one of
+the capture's frames on the GPU (40-50 ms for the E2E fixture at 1920x1080 offline; a scene whose offline frame takes
+400 ms stutters the window at that cadence while it renders). And a pipeline compiled for the first time in the
+process (a cold Metal cache after a build) is still waited for inside the frame that first draws with it.
+
+Two E2E tests had leaned on the freeze: `regress.agent-model-shows-during-render` now cancels its 4K sequence and waits
+for the host's loop to empty (its renders used to finish inside the frozen frames; left running they filled the API
+queue and the next tests' captures were refused `Busy`), and `regress.clip-review` waits for its clip's job to succeed
+and its card to show the thumbnail before clicking it (the card is in the rail while the clip still renders).
+
+Tests: E2E `regress.capture-keeps-ui-responsive` (failed before the fix: worst 673.5 ms), GPU `[capture-freeze]` in
+`test_engine_host_gpu.cpp` (a yielding job writes the blocking job's frames byte for byte), CPU `[capture-freeze]` in
+`test_api_jobs.cpp` (the load runs off the host thread).

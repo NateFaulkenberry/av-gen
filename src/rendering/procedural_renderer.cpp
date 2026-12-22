@@ -1244,8 +1244,10 @@ void ProceduralRenderer::Impl::buildMaterialVariant(std::span<const scene::Mater
         static_cast<void>(gpu::pipelineCountersNoteAsync());
         context.device().CreateRenderPipelineAsync(
             &desc, wgpu::CallbackMode::AllowProcessEvents,
-            [slot, member](wgpu::CreatePipelineAsyncStatus status, wgpu::RenderPipeline pipeline, wgpu::StringView msg) {
+            [slot, member, device = context.device()](wgpu::CreatePipelineAsyncStatus status, wgpu::RenderPipeline pipeline,
+                                                      wgpu::StringView msg) {
                 if (status == wgpu::CreatePipelineAsyncStatus::Success && pipeline) {
+                    gpu::retainPipeline(device, pipeline); // the next render job's identical variant is Dawn's at once
                     (*slot).*member = std::move(pipeline);
                 } else {
                     slot->failed = true;

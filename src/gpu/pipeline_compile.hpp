@@ -65,6 +65,18 @@ void startComputePipeline(const wgpu::Device& device, const wgpu::ComputePipelin
                           wgpu::ComputePipeline* out);
 [[nodiscard]] std::size_t pipelinesInFlight();
 
+// The capture-freeze fix: a compiled-materials variant (ADR-1812) belongs to its renderer, and an offline render job's
+// renderer -- with its variants -- is gone when the job ends, so the next capture of the same project compiled the same
+// pipelines again on Dawn's workers while the frame loop waited for them (100-300 ms a capture under load). Dawn hands
+// back a live pipeline for an identical descriptor at once, so the newest variants' pipelines are kept alive here (at
+// most `kRetainedPipelines`, the oldest let go first). Nothing reads them: Dawn's own content cache decides what is
+// identical, so a pipeline is only ever reused for exactly the descriptor it was made from. Thread-safe.
+inline constexpr std::size_t kRetainedPipelines = 128;
+void retainPipeline(const wgpu::Device& device, const wgpu::RenderPipeline& pipeline);
+[[nodiscard]] std::size_t retainedPipelines();
+// Lets go of the device's (gpu::Context's destructor: a retained pipeline must not keep its device alive).
+void releaseRetainedPipelines(const wgpu::Device& device);
+
 // ADR-1805: a pipeline compiled in the background with no one waiting for it. The live editor's renderers use it for
 // a pipeline first needed mid-performance (the refraction pipelines took 17 s to compile cold, on the main thread,
 // when a set first switched to a scene with glass): the surface draws its defined fallback until `done`. The callback

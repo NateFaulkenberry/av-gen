@@ -235,10 +235,54 @@ SceneRenderer::~SceneRenderer() = default;
 // ---- construction -------------------------------------------------------------------------------
 
 Result<void> SceneRenderer::init() {
-    const auto& device = context_.device();
     // ADR-1562: the heavy pipelines below are started rather than created, compile on Dawn's workers in parallel
     // with the rest of init, and are waited for at the end (the batch's destructor also waits on an early return).
-    gpu::PipelineBatch pipelineBatch(device);
+    gpu::PipelineBatch pipelineBatch(context_.device());
+    for (int part = 0; part < kInitParts; ++part) {
+        if (auto r = initPartImpl(part); !r) {
+            return r;
+        }
+    }
+    // ADR-1562: every pipeline started above (the heavy ones) has been compiling in parallel with the rest; wait.
+    if (auto r = pipelineBatch.finish(); !r) {
+        return r;
+    }
+    return initTail();
+}
+
+// The capture-freeze fix: the same initialisation a part at a time, each part's pipelines started and finished within
+// it, so a render job stepped by the frame loop spends no step on the whole of it.
+Result<void> SceneRenderer::initPart(int part) {
+    if (part < 0 || part >= kInitParts) {
+        return fail("renderer: no init part {}", part);
+    }
+    {
+        gpu::PipelineBatch pipelineBatch(context_.device());
+        if (auto r = initPartImpl(part); !r) {
+            return r;
+        }
+        if (auto r = pipelineBatch.finish(); !r) {
+            return r;
+        }
+    }
+    return part + 1 == kInitParts ? initTail() : Result<void>{};
+}
+
+Result<void> SceneRenderer::initPartImpl(int part) {
+    switch (part) {
+    case 0:
+        return initPart0(); // layouts, default textures, lights, shadows, AO
+    case 1:
+        return initPart1(); // the scene pipelines, environment, particles, procedurals
+    case 2:
+        return initPart2(); // SDFs, skinning, the entity variants, water, ribbons, wire
+    default:
+        return initPart3(); // the environments, shells, debug, volumes, simulation, post, temporal, distortion
+    }
+}
+
+Result<void> SceneRenderer::initPart0() {
+    [[maybe_unused]] const auto& device = context_.device();
 
     // ---- bind group layouts ----
     {
@@ -527,6 +571,11 @@ Result<void> SceneRenderer::init() {
         return r;
     }
     rebuildFrameBindGroups();
+    return {};
+}
+
+Result<void> SceneRenderer::initPart1() {
+    [[maybe_unused]] const auto& device = context_.device();
 
     if (auto r = createPipelines(); !r) {
         return r;
@@ -542,6 +591,11 @@ Result<void> SceneRenderer::init() {
         !r) {
         return r;
     }
+    return {};
+}
+
+Result<void> SceneRenderer::initPart2() {
+    [[maybe_unused]] const auto& device = context_.device();
     if (auto r = sdfs_->init(kHdrFormat, kDepthFormat, frameLayout_, objectLayout_, materialLayout_, iblLayout_,
                              fields_->buffer());
         !r) {
@@ -591,6 +645,11 @@ Result<void> SceneRenderer::init() {
     if (auto r = meshWire_->init(context_, shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
         return r;
     }
+    return {};
+}
+
+Result<void> SceneRenderer::initPart3() {
+    [[maybe_unused]] const auto& device = context_.device();
     // ADR-1200: the ecosystem runs its own passes after the lit pass, on the shared targets.
     if (auto r = ecosystem_->init(context_, shaders_, kHdrFormat, kDepthFormat); !r) {
         return r;
@@ -634,10 +693,10 @@ Result<void> SceneRenderer::init() {
     if (auto r = distortion_->init(frameLayout_, kHdrFormat, kEmissionFormat); !r) {
         return r;
     }
-    // ADR-1562: every pipeline started above (the heavy ones) has been compiling in parallel with the rest; wait.
-    if (auto r = pipelineBatch.finish(); !r) {
-        return r;
-    }
+    return {};
+}
+
+Result<void> SceneRenderer::initTail() {
     sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_); // Mesh-mode objects draw as entities
     if (context_.errorCount() > 0) {
         return fail("renderer initialisation raised {} GPU error(s): {}", context_.errorCount(),
@@ -949,7 +1008,9 @@ Result<void> SceneRenderer::createLightResources() {
     }
     // The linearly transformed cone table (ADR-033): fitted at startup, never shipped as data.
     {
-        const LtcTable table = buildLtcTable();
+        // Deterministic and the same for every renderer: fitted once per process (a render job builds two renderers in
+        // the frame loop, and the fit was a fifth of each one's init).
+        static const LtcTable table = buildLtcTable();
         auto upload = [&](const std::vector<glm::vec4>& source, const char* label) {
             gpu::GpuTexture out;
             wgpu::TextureDescriptor desc{};

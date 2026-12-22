@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -173,6 +174,40 @@ wgpu::ComputePipeline compileComputePipeline(const wgpu::Device& device,
     }
     notePipelineTime("compute", label, msSince(start));
     return result;
+}
+
+namespace {
+std::mutex gRetainedMutex;
+struct Retained {
+    WGPUDevice device = nullptr;
+    wgpu::RenderPipeline pipeline;
+};
+std::deque<Retained>& retained() {
+    static auto* list = new std::deque<Retained>(); // never destroyed; each device's are let go with its Context
+    return *list;
+}
+} // namespace
+
+void retainPipeline(const wgpu::Device& device, const wgpu::RenderPipeline& pipeline) {
+    if (!pipeline || !device) {
+        return;
+    }
+    const std::lock_guard lock(gRetainedMutex);
+    auto& list = retained();
+    list.push_back(Retained{device.Get(), pipeline});
+    while (list.size() > kRetainedPipelines) {
+        list.pop_front();
+    }
+}
+
+std::size_t retainedPipelines() {
+    const std::lock_guard lock(gRetainedMutex);
+    return retained().size();
+}
+
+void releaseRetainedPipelines(const wgpu::Device& device) {
+    const std::lock_guard lock(gRetainedMutex);
+    std::erase_if(retained(), [&](const Retained& r) { return r.device == device.Get(); });
 }
 
 void startBackgroundRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc,

@@ -634,6 +634,11 @@ public:
     ~SceneRenderer();
 
     [[nodiscard]] Result<void> init();
+    // The capture-freeze fix: `init()` a part at a time, parts 0 .. kInitParts - 1 in order (the last one finishes it),
+    // so a render job stepped in a window's frame loop spends a fraction of it per step. The renderer is the one
+    // `init()` makes.
+    static constexpr int kInitParts = 4;
+    [[nodiscard]] Result<void> initPart(int part);
     // (Re)creates the HDR target. Idempotent for equal sizes.
     [[nodiscard]] Result<void> resize(std::uint32_t width, std::uint32_t height);
     // Invalidates camera/model/AO temporal state after an in-place scene reload.
@@ -1167,6 +1172,12 @@ private:
     };
 
     // Renders into a fresh RGBA8 texture with CopySrc usage, submits and waits (the sync path).
+    [[nodiscard]] Result<void> initPartImpl(int part);
+    [[nodiscard]] Result<void> initPart0();
+    [[nodiscard]] Result<void> initPart1();
+    [[nodiscard]] Result<void> initPart2();
+    [[nodiscard]] Result<void> initPart3();
+    [[nodiscard]] Result<void> initTail();
     Result<wgpu::Texture> renderSubmitted(const scene::Scene& scene, const FrameTime& time, std::uint32_t width,
                                           std::uint32_t height, const ShaderFrameInputs* shaderInputs);
     Result<void> createPipelines();

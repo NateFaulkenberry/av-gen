@@ -14,6 +14,8 @@
 #include <cstdio>
 #include <fstream>
 #include <cstdlib>
+#include <future>
+#include <map>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -28,20 +30,27 @@ using Clock = std::chrono::steady_clock;
 // The warnings a job logs on the host thread while it starts and steps (the job's `warnings` in its result). One
 // sink for the host's life: spdlog's sink list is not safe to change while another thread logs.
 struct JobWarningSink final : spdlog::sinks::base_sink<std::mutex> {
-    std::thread::id host;
-    std::vector<std::string>* target = nullptr; // set only while a job slice runs (guarded by the sink's mutex)
+    // Per thread: the host thread's while a job slice runs, and a worker's while it prepares a job (guarded by the
+    // sink's mutex).
+    std::map<std::thread::id, std::vector<std::string>*> targets;
 
     void collect(std::vector<std::string>* into) {
         const std::lock_guard lock(mutex_);
-        host = std::this_thread::get_id();
-        target = into;
+        if (into != nullptr) {
+            targets[std::this_thread::get_id()] = into;
+        } else {
+            targets.erase(std::this_thread::get_id());
+        }
     }
 
 protected:
     void sink_it_(const spdlog::details::log_msg& msg) override {
-        if (target != nullptr && msg.level >= spdlog::level::warn && std::this_thread::get_id() == host &&
-            target->size() < 64) {
-            target->emplace_back(msg.payload.data(), msg.payload.size());
+        if (msg.level < spdlog::level::warn) {
+            return;
+        }
+        const auto it = targets.find(std::this_thread::get_id());
+        if (it != targets.end() && it->second->size() < 64) {
+            it->second->emplace_back(msg.payload.data(), msg.payload.size());
         }
     }
     void flush_() override {}
@@ -74,6 +83,13 @@ struct EngineHost::Pending {
     bool local = false;
     bool held = false;
     bool lockTaken = false;
+    // EngineHostOptions::prepareOnWorker: the CPU half running on a worker thread, and what it logged.
+    struct Prepared {
+        Result<std::unique_ptr<GpuRenderJob>> job = std::unexpected(Error{"not prepared"});
+        std::vector<std::string> warnings;
+    };
+    std::future<Prepared> preparing;
+    bool starting = false; // the job's start has begun (a yielding job's runs a stage per step)
     [[nodiscard]] const std::string& id() const { return request.jobId; }
 };
 
@@ -205,7 +221,8 @@ EngineHost::~EngineHost() {
     local_.queue().shutdown();
     // The jobs go before the backend that owns their device, and the lock goes with them.
     active_.reset();
-    pending_.clear();
+    pending_.clear();   // a job still loading on a worker is waited for here (its future's destructor)
+    retiring_.clear();  // and so is a cancelled one's: the worker uses the backend
     backend_.reset();
     lock_.reset();
     if (warnings_) {
@@ -505,6 +522,9 @@ bool EngineHost::stepJobs() {
     } reset{inStep_};
     waitingForLock_ = false;
     tracing_ = false;
+    std::erase_if(retiring_, [](const std::unique_ptr<Pending>& p) {
+        return p->preparing.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
 
     // Jobs cancelled while queued (or held) never start.
     for (auto it = pending_.begin(); it != pending_.end();) {
@@ -522,6 +542,9 @@ bool EngineHost::stepJobs() {
             r.state = JobState::Cancelled;
             r.phase = "cancelled before it started";
         });
+        if (p.preparing.valid()) {
+            retiring_.push_back(std::move(*it)); // its engine is dropped when the worker is done, not waited for
+        }
         it = pending_.erase(it);
     }
 
@@ -579,12 +602,42 @@ bool EngineHost::stepJobs() {
 
         // PREPARING, CPU half: a fresh Offline engine from the snapshot. Before the lock: the GPU is not involved.
         if (!p.job) {
-            p.loadBegan = Clock::now();
-            p.table->update(p.id(), [](JobRecord& r) {
-                r.state = JobState::Preparing;
-                r.phase = "loading the project snapshot";
-            });
-            auto made = p.prepare ? p.prepare() : backend_->create(p.request);
+            if (!p.preparing.valid()) {
+                p.loadBegan = Clock::now();
+                p.table->update(p.id(), [](JobRecord& r) {
+                    r.state = JobState::Preparing;
+                    r.phase = "loading the project snapshot";
+                });
+                if (options_.prepareOnWorker && !p.local) {
+                    // The capture-freeze fix: the snapshot's load (a fresh Offline engine: the scene, its assets, the
+                    // audio analysis) is CPU work on an engine nobody else touches, as project.validate's private engine
+                    // is (ADR-2440). Off the frame loop's thread; polled here.
+                    p.preparing = std::async(std::launch::async,
+                                             [backend = backend_.get(), request = p.request, sink = warnings_] {
+                                                 Pending::Prepared out;
+                                                 if (sink) {
+                                                     sink->collect(&out.warnings);
+                                                 }
+                                                 out.job = backend->create(request);
+                                                 if (sink) {
+                                                     sink->collect(nullptr);
+                                                 }
+                                                 return out;
+                                             });
+                }
+            }
+            if (p.preparing.valid() &&
+                p.preparing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return true;
+            }
+            Result<std::unique_ptr<GpuRenderJob>> made = std::unexpected(Error{"not prepared"});
+            if (p.preparing.valid()) {
+                Pending::Prepared prepared = p.preparing.get();
+                p.warnings.insert(p.warnings.end(), prepared.warnings.begin(), prepared.warnings.end());
+                made = std::move(prepared.job);
+            } else {
+                made = p.prepare ? p.prepare() : backend_->create(p.request);
+            }
             p.loadSeconds = secondsSince(p.loadBegan);
             if (!made) {
                 // The operator's job reports the loader's own words, as the Render panel and --render always did.
@@ -658,36 +711,42 @@ bool EngineHost::stepJobs() {
         }
 
         // The device, lazily, under the lock.
-        p.startBegan = Clock::now();
-        const bool hadDevice = backend_->deviceCreated();
-        if (!hadDevice) {
-            p.table->update(p.id(), [](JobRecord& r) { r.phase = "creating the GPU device"; });
+        if (!p.starting) {
+            p.startBegan = Clock::now();
+            const bool hadDevice = backend_->deviceCreated();
+            if (!hadDevice) {
+                p.table->update(p.id(), [](JobRecord& r) { r.phase = "creating the GPU device"; });
+            }
+            if (auto r = backend_->ensureDevice(); !r) {
+                deviceFailed_ = true;
+                failJob(p, jobError(ai::ToolErrorCode::Unavailable,
+                                    fmt::format("no GPU device could be created: {}", r.error().message),
+                                    "this machine or session has no usable GPU"));
+                drop();
+                return !pending_.empty();
+            }
+            p.deviceCreatedHere = !hadDevice;
+            p.table->update(p.id(), [](JobRecord& r) { r.phase = "compiling pipelines and warming up"; });
+            p.starting = true;
         }
-        if (auto r = backend_->ensureDevice(); !r) {
-            deviceFailed_ = true;
-            failJob(p, jobError(ai::ToolErrorCode::Unavailable,
-                                fmt::format("no GPU device could be created: {}", r.error().message),
-                                "this machine or session has no usable GPU"));
-            drop();
-            return !pending_.empty();
-        }
-        p.deviceCreatedHere = !hadDevice;
-        p.table->update(p.id(), [](JobRecord& r) { r.phase = "compiling pipelines and warming up"; });
         // While the start waits for a compile: say how far it has got, and (unless the host's own hook keeps it
-        // alive) keep answering calls.
+        // alive) keep answering calls. A yielding job starts a stage per step (the capture-freeze fix).
         Pending* raw = &p;
         const bool pump = options_.pumpWhileCompiling;
-        auto started = p.job->start([this, raw, pump](const CompileProgress& c) {
-            const std::string phase = "compiling pipelines";
-            const std::string message = fmt::format("{} of {} pipeline(s) compiled{}{}", c.landed, c.started,
-                                                    c.waitingFor.empty() ? "" : "; waiting for ", c.waitingFor);
-            raw->table->update(raw->id(), [&](JobRecord& r) {
-                r.phase = phase + ": " + message;
-            });
-            if (pump) {
-                local_.queue().pump(ai::MainThreadQueue::kDefaultBudgetMs);
-            }
-        });
+        auto started = p.job->startSlice(
+            [this, raw, pump](const CompileProgress& c) {
+                const std::string phase = "compiling pipelines";
+                const std::string message = fmt::format("{} of {} pipeline(s) compiled{}{}", c.landed, c.started,
+                                                        c.waitingFor.empty() ? "" : "; waiting for ", c.waitingFor);
+                raw->table->update(raw->id(), [&](JobRecord& r) { r.phase = phase + ": " + message; });
+                if (pump) {
+                    local_.queue().pump(ai::MainThreadQueue::kDefaultBudgetMs);
+                }
+            },
+            options_.sliceMs / 1000.0);
+        if (started && !*started) {
+            return true; // the next stage on the next step
+        }
         p.startSeconds = secondsSince(p.startBegan);
         if (!started) {
             failJob(p, p.local ? jobError(ai::ToolErrorCode::Internal, started.error().message)

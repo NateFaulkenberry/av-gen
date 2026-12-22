@@ -1,6 +1,7 @@
 #include "rendering/compiled_materials.hpp"
 
 #include "core/log.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
 #include "rendering/lit_features.hpp"
 #include "scene/material_compiler.hpp"
@@ -113,9 +114,10 @@ void CompiledMaterialVariants::build(std::span<const scene::MaterialProgramGpu> 
         static_cast<void>(gpu::pipelineCountersNoteAsync());
         context_.device().CreateRenderPipelineAsync(
             &d, wgpu::CallbackMode::AllowProcessEvents,
-            [slot, i, label](wgpu::CreatePipelineAsyncStatus status, wgpu::RenderPipeline pipeline,
+            [slot, i, label, device = context_.device()](wgpu::CreatePipelineAsyncStatus status, wgpu::RenderPipeline pipeline,
                              wgpu::StringView msg) {
                 if (status == wgpu::CreatePipelineAsyncStatus::Success && pipeline) {
+                    gpu::retainPipeline(device, pipeline); // the next render job's identical variant is Dawn's at once
                     slot->pipelines[i] = std::move(pipeline);
                 } else {
                     slot->failed = true;

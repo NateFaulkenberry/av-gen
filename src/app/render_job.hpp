@@ -128,6 +128,21 @@ public:
     // Renders up to `maxFrames` frames (or until `budgetSeconds` of wall time is spent, when
     // > 0). Returns true when the job is complete (finish() has run) or failed.
     [[nodiscard]] bool step(int maxFrames = 1, double budgetSeconds = 0.0);
+
+    // ---- yielding (the capture-freeze fix: a job stepped by a window's frame loop never waits on the GPU) ----------
+    //
+    // A job the frame loop steps for someone not at the editor (an agent's capture) must leave the frame its time. In
+    // yielding mode every wait becomes a poll: `startSlice` starts the job a stage at a time (the warm-up's two frames
+    // are submitted and polled, not read back), the temporal pre-roll's frames are rendered by `step` like a `Play`
+    // history, at most one discarded or kept frame of the job is on the GPU when the next is submitted (so a frame of
+    // the window's queues behind at most one of the job's), and the end of the job waits for its readback and its
+    // encoders by polling. The GPU commands, their order and the engine's updates are the blocking job's exactly: the
+    // frames are the same pixels. Before `start`/`startSlice`.
+    void setYielding(bool on) { yielding_ = on; }
+    [[nodiscard]] bool yielding() const { return yielding_; }
+    // Yielding only: one stage of `start()`. True once the job has started (then `step` renders it); false while a
+    // stage waits for the GPU or has spent `budgetSeconds`; an error as `start()` returns it.
+    [[nodiscard]] Result<bool> startSlice(double budgetSeconds);
     // Renders everything. Returns the first error, if any.
     [[nodiscard]] Result<void> run();
     void cancel(); // stops after the current frame; partial output is kept (video is finished)
@@ -280,6 +295,42 @@ private:
     std::uint64_t gpuFramesTimed_ = 0;
     double gpuMsSum_ = 0.0;
     double gpuMsMax_ = 0.0; // ADR-2341: the frame a Pending hook holds, re-offered on the next step
+    // The stages `start()` runs in one go and `startSlice` one at a time.
+    [[nodiscard]] Result<void> startSetup();
+    [[nodiscard]] Result<void> startWarmEngine();
+    [[nodiscard]] Result<void> startRenderer();
+    [[nodiscard]] Result<void> startRendererSetup();
+    [[nodiscard]] Result<void> startOutputs();
+    [[nodiscard]] Result<void> startPosition();
+    void startEncoders();
+    // Yielding: the queue-done future of the job's newest submission is complete (polled, never waited on), and the
+    // discarded frames' futures that have landed are dropped.
+    [[nodiscard]] bool gpuIdlePolled();
+    [[nodiscard]] bool discardedLanded();
+    // Yielding: a discarded frame of the pre-roll or the history may be submitted now (none of the job's is on the GPU).
+    [[nodiscard]] bool mayRenderDiscarded();
+    // Yielding: the readbacks are in and the encoders have written every frame (polled).
+    [[nodiscard]] bool outputSettled();
+    bool yielding_ = false;
+    enum class StartStage : std::uint8_t {
+        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, Renderer, RendererSetup, Outputs, Position, Started
+    };
+    int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
+    StartStage stage_ = StartStage::Setup;
+    std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
+    FrameTime warmTime_{};
+    int warmFrames_ = 0;
+    wgpu::Texture warmTarget_;
+    std::optional<wgpu::Future> gpuIdle_; // yielding: the newest submission's queue-done future
+    std::optional<std::chrono::steady_clock::time_point> baselineIdleAt_; // yielding: the ADR-2343 baseline's idle
+    // Yielding: the temporal pre-roll's frames, rendered by `step` before the range (and before a Play history).
+    std::uint32_t preRollTotal_ = 0;
+    std::uint32_t preRollRendered_ = 0;
+    std::uint32_t preRollSim_ = 0;
+    double preRollStartSeconds_ = 0.0;
+    std::uint64_t preRollRing_ = 0, preRollClouds_ = 0, preRollParticles_ = 0;
+    std::chrono::steady_clock::time_point preRollBegan_{};
+    std::uint64_t handedToEncoders_ = 0; // frames and AOVs queued for the encoders (written_ counts them out)
     // ADR-1932: the temporal history's pre-roll -- the frames before the range that the ring reads, rendered on the
     // real renderer and discarded, so a render of a range draws its first frame with the history a play-through had.
     [[nodiscard]] Result<std::uint32_t> temporalPreRoll();
