@@ -996,6 +996,34 @@ void keepResult(const char* file, const api::CallResult& r, double seconds) {
 
 } // namespace
 
+TEST_CASE("Real Houdini: a failed cook names the node, its errors, and the erroring input upstream",
+          "[.houdini][ai][art][houdini][errors]") {
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    if (hython == nullptr || *hython == '\0') {
+        SKIP("set AVGEN_TEST_HYTHON to a hython (run under tools/gpu-lock.sh)");
+    }
+    const fs::path root = freshDir("realerrors");
+    ai::HoudiniLane lane;
+    lane.configure(realConfig(root));
+    lane.waitForProbe();
+    REQUIRE(lane.status().available);
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const api::CallResult r = runAs(lane, project, "real", R"PY(
+geo = hou.node("/obj").createNode("geo", "broken")
+src = geo.createNode("file", "load_missing")
+src.parm("file").set("missing_file_for_the_test.bgeo")
+after = geo.createNode("xform", "after_load")
+after.setInput(0, src)
+after.cook(force=True)
+)PY");
+    INFO(r.toWire().dump().substr(0, 3000));
+    REQUIRE_FALSE(r.success);
+    const std::string message = r.error->message;
+    CHECK(message.find("Node /obj/broken/after_load errors: ") != std::string::npos);
+    CHECK(message.find("Upstream /obj/broken/load_missing errors: Unable to read file") != std::string::npos);
+}
+
 TEST_CASE("Real Houdini terrain: avgen_export_heightfield writes the height image the engine reads as the ground",
           "[.houdini][ai][art][houdini][terrain][adr3143]") {
     const char* hython = std::getenv("AVGEN_TEST_HYTHON");
