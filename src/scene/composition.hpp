@@ -508,6 +508,12 @@ struct CompositionNode {
     // origin was already over when the cue was reached (a snap). NaN: the fade starts at `animationAppliedAt`.
     double animationBlendFrom = std::numeric_limits<double>::quiet_NaN();
     bool animationPushed = false;  // cleared by a rebuild: push the same request at the same second
+    // Morph targets set by name (`"morph": {"<target>": weight}` on a gltf node), in file order, each a parameter
+    // nodes/<name>/morph/<target> a route can move. They override the clip's weight for every target of that name in
+    // the model; the rest stay the clip's.
+    std::vector<std::pair<std::string, float>> morph;
+    std::vector<params::Parameter<float>*> morphParams; // parallel to `morph` while attached
+    bool morphWarned = false;                           // a name the model has no target for, said once
     bool animationRebase = false;  // ADR-089: force the phase origin, even re-entering the same state
     // ADR-821: the request's looping, when it said (a sequencer cue's `playback`); unset keeps the
     // state's own, which is what every behaviour's request does -- so a character's autonomous clips
@@ -2304,6 +2310,7 @@ private:
     void registerCameraChannels(params::ParameterSet& params, float reach);
     double currentTime_ = 0.0;
     void updateCharacters(const FrameTime& time); // ADR-086
+    void applyMorphOverrides();
     RigStats rigStats_;   // ADR-086: what the last update() spent posing skinned characters
     // ADR-2117: one parameter set per crowd the nodes name. `look` (0..1) weights every member's "crowd-look" aim
     // layer toward `lookTarget` (world); `sway` (0..1) weights its "crowd-sway" layers; `lag` (seconds) is how far

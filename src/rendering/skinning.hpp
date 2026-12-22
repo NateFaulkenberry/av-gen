@@ -37,6 +37,8 @@ class ShaderLibrary;
 namespace avgen::rendering {
 
 struct SkinningStats {
+    std::uint32_t morphMeshes = 0; // meshes whose morph targets are on the GPU
+    std::uint32_t morphBytes = 0;  // the size of the morph offset buffer
     std::uint32_t rigs = 0;        // rigs with a palette on the GPU this frame
     std::uint32_t joints = 0;      // joint matrices uploaded this frame (0 when nothing moved)
     std::uint32_t uploadBytes = 0; // bytes written to the joint buffer this frame
@@ -96,6 +98,13 @@ public:
 
     // The slice for `rig`, or a zero slice when the rig has no palette on the GPU.
     [[nodiscard]] Slice slice(scene::RigId rig) const;
+    // Morph targets. The object record's `morph` lane for an entity drawn from `slice`: (first offset of the mesh in
+    // the morph buffer, its vertex count, the run's active-target record in the slice, 1), or all zero when it does
+    // not morph (no targets, no run, or the mesh did not fit the buffer).
+    [[nodiscard]] glm::vec4 morphLane(const scene::Scene& scene, const scene::Entity& entity, const Slice& slice) const;
+    // The record of a rig's morph run: this frame's active targets, then last frame's, two mat4s from the slice's
+    // start. The palettes come first (2 x joints), then two per run in Skeleton::morphRuns order.
+    static constexpr std::uint32_t kMorphRecordMatrices = 2;
     [[nodiscard]] bool ready() const { return ready_; }
 
     // ADR-1812: the compiled-materials variant's pipeline when one is ready for this frame's programs.
@@ -128,6 +137,7 @@ private:
     std::unique_ptr<CompiledMaterialVariants> compiled_; // ADR-1812: opaque cull, opaque two-sided, blend
     void ensureBuffer(std::uint32_t sliceBytes, std::uint32_t rigCount);
     void rebuildObjectGroup();
+    void uploadMorphTargets(const scene::Scene& scene);
 
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
@@ -144,6 +154,14 @@ private:
     wgpu::Buffer entityFx_;
     std::uint64_t entityFxSize_ = 0;
     wgpu::Buffer jointBuffer_;
+    // Every morphing mesh's offsets, end to end (vec4 pairs: position, normal), and where each mesh starts (in vec4s;
+    // kNoMorphBase for a mesh with none). Rebuilt when the scene's meshes change.
+    static constexpr std::uint32_t kNoMorphBase = 0xFFFFFFFFu;
+    wgpu::Buffer morphBuffer_;
+    std::uint64_t morphBufferBytes_ = 0;
+    std::vector<std::uint32_t> morphBase_;
+    std::uint64_t morphMeshVersion_ = ~0ULL;
+    std::uint64_t morphSceneIdentity_ = 0;
     wgpu::BindGroup objectGroup_;
     std::uint32_t sliceBytes_ = 0;
     std::uint32_t sliceCount_ = 0;

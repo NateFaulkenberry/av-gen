@@ -16,6 +16,7 @@
 #include <fastgltf/math.hpp>
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
+#include <simdjson.h>
 #include <limits>
 #include <memory>
 #include <map>
@@ -111,11 +112,12 @@ scene::PunctualLight::Type toLightType(fastgltf::LightType type) {
 class Importer {
 public:
     Importer(const fastgltf::Asset& asset, std::filesystem::path directory, const GltfLoadOptions& options,
-             std::string fileLabel)
+             std::string fileLabel, std::map<std::size_t, std::vector<std::string>> targetNames = {})
         : asset_(asset)
         , directory_(std::move(directory))
         , options_(options)
-        , fileLabel_(std::move(fileLabel)) {}
+        , fileLabel_(std::move(fileLabel))
+        , targetNames_(std::move(targetNames)) {}
 
     void run() {
         noteUnsupportedTopLevel();
@@ -237,6 +239,7 @@ private:
             nodeRig_ = rigForSkin_.back();
             local_.rigs.push_back(std::move(*rig));
         }
+        planMorphs();
         if (local_.rigs.empty()) {
             if (!asset_.animations.empty()) {
                 warn(fmt::format("{} animation(s) ignored: no skin and no mesh node for them to move",
@@ -378,6 +381,107 @@ private:
         return rig;
     }
 
+    // ---- morph targets ---------------------------------------------------------------------------
+    //
+    // Each mesh node with morph targets gets a run of morph weights in a rig, which plays its `weights` channels: the
+    // node's skin's rig when it is skinned (a character's face), otherwise the file's morph rig, a single identity
+    // joint every unskinned morphing mesh is bound to wholly. A morph mesh is therefore always drawn by the skinned
+    // path, and the rig is its clip player: states, cues, speed, seek and cross-fades come with it.
+    struct MorphRun {
+        int rig = -1;
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+        int palette = -1;       // >= 0: the mesh is bound wholly to this palette entry (it has no skin of its own)
+        bool keepWorld = false; // the entity keeps the node's world transform (the rig's joint is the identity)
+    };
+
+    int morphRig() {
+        if (morphRig_ >= 0) {
+            return morphRig_;
+        }
+        scene::SkinnedRig rig;
+        rig.name = options_.namePrefix + "morph";
+        // Like the node rig: its joint is no limb (a limb tree must not take it over) and it moves nothing rigidly.
+        rig.nodeAnimation = true;
+        rig.skeleton.name = "morph";
+        scene::Joint joint;
+        joint.name = "morph";
+        rig.skeleton.joints.push_back(std::move(joint));
+        rig.skeleton.palette = {0};
+        rig.skeleton.inverseBind = {glm::mat4(1.0f)};
+        rig.pose = scene::restPose(rig.skeleton);
+        scene::skinningPalette(rig.skeleton, rig.pose, rig.scratchModel, rig.palette);
+        rig.previousPalette = rig.palette;
+        morphRig_ = static_cast<int>(local_.rigs.size());
+        local_.rigs.push_back(std::move(rig));
+        return morphRig_;
+    }
+
+    void planMorphs() {
+        for (std::size_t i = 0; i < asset_.nodes.size(); ++i) {
+            const auto& node = asset_.nodes[i];
+            if (!node.meshIndex.has_value() || *node.meshIndex >= asset_.meshes.size()) {
+                continue;
+            }
+            const auto& mesh = asset_.meshes[*node.meshIndex];
+            const std::size_t count = mesh.primitives.empty() ? 0 : mesh.primitives.front().targets.size();
+            if (count == 0) {
+                continue;
+            }
+            const std::string label = nodeLabel(node);
+            if (count > scene::kMaxMorphTargets) {
+                warn(fmt::format("node '{}': {} morph targets, more than the {} a mesh may carry; drawn without them "
+                                 "(export fewer shape keys, or key a long simulation at fewer frames)",
+                                 label, count, scene::kMaxMorphTargets));
+                continue;
+            }
+            MorphRun run;
+            run.count = static_cast<std::uint32_t>(count);
+            const scene::RigId skinned = rigFor(node);
+            if (skinned != scene::kInvalidRig) {
+                run.rig = static_cast<int>(skinned);
+            } else if (nodeRig_ >= 0 && i < nodePalette_.size() && nodePalette_[i] >= 0) {
+                // A mesh the file's node animation also moves: its weights play on that rig, beside its joint.
+                run.rig = nodeRig_;
+                run.palette = nodePalette_[i];
+            } else {
+                run.rig = morphRig();
+                run.palette = 0;
+                run.keepWorld = true;
+            }
+            scene::Skeleton& skeleton = local_.rigs[static_cast<std::size_t>(run.rig)].skeleton;
+            run.first = static_cast<std::uint32_t>(skeleton.morphRest.size());
+            // The default weights: the node's own, else the mesh's, else zero (glTF 2.0, "Morph Targets").
+            std::vector<float> defaults(count, 0.0f);
+            if (node.weights.size() == count) {
+                std::transform(node.weights.begin(), node.weights.end(), defaults.begin(),
+                               [](auto w) { return static_cast<float>(w); });
+            } else if (mesh.weights.size() == count) {
+                std::transform(mesh.weights.begin(), mesh.weights.end(), defaults.begin(),
+                               [](auto w) { return static_cast<float>(w); });
+            } else if (!node.weights.empty() || !mesh.weights.empty()) {
+                warn(fmt::format("node '{}': default weights do not match its {} morph targets; zero used", label,
+                                 count));
+            }
+            const auto names = targetNames_.find(*node.meshIndex);
+            for (std::size_t t = 0; t < count; ++t) {
+                skeleton.morphRest.push_back(defaults[t]);
+                skeleton.morphNames.push_back(names != targetNames_.end() && names->second.size() == count
+                                                  ? names->second[t]
+                                                  : std::string());
+            }
+            skeleton.morphRuns.emplace_back(run.first, run.count);
+            morphRuns_.emplace(i, run);
+        }
+        // The rest pose now carries the default weights.
+        for (scene::SkinnedRig& rig : local_.rigs) {
+            if (!rig.skeleton.morphRest.empty()) {
+                rig.pose = scene::restPose(rig.skeleton);
+                rig.previousWeights = rig.pose.weights;
+            }
+        }
+    }
+
     std::optional<scene::SkinnedRig> buildRig(std::size_t skinIndex, const std::vector<int>& parent) {
         const auto& skin = asset_.skins[skinIndex];
         const std::string label = skin.name.empty() ? fmt::format("skin{}", skinIndex) : toStd(skin.name);
@@ -462,12 +566,19 @@ private:
                 if (rigForSkin_[s] < 0) {
                     continue;
                 }
-                scene::AnimationClip clip = buildClip(animation, name, s);
-                if (clip.channels.empty()) {
+                scene::AnimationClip clip = buildClip(animation, name, &nodeToJoint_[s], rigForSkin_[s]);
+                if (clip.channels.empty() && clip.morph.empty()) {
                     continue;
                 }
                 local_.rigs[static_cast<std::size_t>(rigForSkin_[s])].clips.push_back(std::move(clip));
                 ++placed;
+            }
+            if (morphRig_ >= 0) {
+                scene::AnimationClip clip = buildClip(animation, name, nullptr, morphRig_);
+                if (!clip.morph.empty()) {
+                    local_.rigs[static_cast<std::size_t>(morphRig_)].clips.push_back(std::move(clip));
+                    ++placed;
+                }
             }
             if (placed == 0) {
                 warn(fmt::format("animation '{}': no channel moves a joint of a skin or a node that carries a mesh; clip dropped",
@@ -476,16 +587,88 @@ private:
         }
     }
 
+    // One morph `weights` channel, when its node's run is in rig `rigIndex`.
+    std::optional<scene::MorphChannel> buildMorphChannel(const fastgltf::Animation& animation,
+                                                         const fastgltf::AnimationChannel& channel,
+                                                         const std::string& name, int rigIndex) {
+        const auto run = morphRuns_.find(*channel.nodeIndex);
+        if (run == morphRuns_.end()) {
+            warn(fmt::format("animation '{}': a weights channel moves a node with no morph targets; channel dropped",
+                             name));
+            return std::nullopt;
+        }
+        if (run->second.rig != rigIndex || channel.samplerIndex >= animation.samplers.size()) {
+            return std::nullopt;
+        }
+        const auto& sampler = animation.samplers[channel.samplerIndex];
+        if (sampler.inputAccessor >= asset_.accessors.size() || sampler.outputAccessor >= asset_.accessors.size()) {
+            return std::nullopt;
+        }
+        const auto& input = asset_.accessors[sampler.inputAccessor];
+        const auto& output = asset_.accessors[sampler.outputAccessor];
+        if (input.type != fastgltf::AccessorType::Scalar || input.count == 0 ||
+            output.type != fastgltf::AccessorType::Scalar) {
+            warn(fmt::format("animation '{}': a weights sampler is not scalar keys and scalar weights; channel dropped",
+                             name));
+            return std::nullopt;
+        }
+        scene::MorphChannel out;
+        out.first = run->second.first;
+        out.count = run->second.count;
+        switch (sampler.interpolation) {
+        case fastgltf::AnimationInterpolation::Step:
+            out.interpolation = scene::Interpolation::Step;
+            break;
+        case fastgltf::AnimationInterpolation::CubicSpline:
+            out.interpolation = scene::Interpolation::CubicSpline;
+            break;
+        case fastgltf::AnimationInterpolation::Linear:
+            out.interpolation = scene::Interpolation::Linear;
+            break;
+        }
+        const std::size_t perKey = (out.interpolation == scene::Interpolation::CubicSpline ? 3 : 1) * out.count;
+        if (output.count != input.count * perKey) {
+            warn(fmt::format("animation '{}': a weights sampler has {} values for {} keys of {} targets; channel "
+                             "dropped",
+                             name, output.count, input.count, out.count));
+            return std::nullopt;
+        }
+        out.times.resize(input.count);
+        fastgltf::iterateAccessorWithIndex<float>(asset_, input, [&](float t, std::size_t i) { out.times[i] = t; });
+        out.values.resize(output.count);
+        fastgltf::iterateAccessorWithIndex<float>(asset_, output, [&](float v, std::size_t i) { out.values[i] = v; });
+        if (!out.valid()) {
+            warn(fmt::format("animation '{}': keyframe times are not ascending; channel dropped", name));
+            return std::nullopt;
+        }
+        return out;
+    }
+
+    // The clip of `animation` for rig `rigIndex`: its joint channels through `order` (node -> joint; null for a rig
+    // with no joints of the file's), and its morph weights channels for the meshes whose runs the rig holds.
     scene::AnimationClip buildClip(const fastgltf::Animation& animation, const std::string& name,
-                                   std::size_t skinIndex) {
+                                   const std::vector<int>* order, int rigIndex) {
         scene::AnimationClip clip;
         clip.name = name;
-        const std::vector<int>& order = nodeToJoint_[skinIndex];
+        bool keyed = false;
+        const auto cover = [&](const std::vector<float>& times) {
+            clip.start = keyed ? std::min(clip.start, times.front()) : times.front();
+            clip.duration = std::max(clip.duration, times.back());
+            keyed = true;
+        };
         for (const auto& channel : animation.channels) {
-            if (!channel.nodeIndex.has_value() || *channel.nodeIndex >= order.size()) {
+            if (channel.path == fastgltf::AnimationPath::Weights && channel.nodeIndex.has_value() &&
+                *channel.nodeIndex < asset_.nodes.size()) {
+                if (auto morph = buildMorphChannel(animation, channel, name, rigIndex)) {
+                    cover(morph->times);
+                    clip.morph.push_back(std::move(*morph));
+                }
                 continue;
             }
-            const int joint = order[*channel.nodeIndex];
+            if (order == nullptr || !channel.nodeIndex.has_value() || *channel.nodeIndex >= order->size()) {
+                continue;
+            }
+            const int joint = (*order)[*channel.nodeIndex];
             if (joint < 0 || channel.samplerIndex >= animation.samplers.size()) {
                 continue;
             }
@@ -514,9 +697,7 @@ private:
                 out.path = scene::AnimationPath::Translation;
                 break;
             default:
-                // Morph-target weights: this engine has no morph targets, and convertPrimitive
-                // already warns that the targets themselves were ignored.
-                continue;
+                continue; // weights channels are read above
             }
             switch (sampler.interpolation) {
             case fastgltf::AnimationInterpolation::Step:
@@ -566,9 +747,7 @@ private:
             }
             // Both ends of the range the keys cover. `start` is what Blender's exporter leaves at
             // 1/30 s on a take authored from frame 1, and it is the clip's loop origin.
-            clip.start = clip.channels.empty() ? out.times.front()
-                                               : std::min(clip.start, out.times.front());
-            clip.duration = std::max(clip.duration, out.times.back());
+            cover(out.times);
             clip.channels.push_back(std::move(out));
         }
         return clip;
@@ -598,18 +777,26 @@ private:
         // transform as well would apply it twice; the entity's transform is left identity for
         // whatever places the character in the world.
         scene::RigId rig = rigFor(node);
+        // A morphing mesh plays its weights through a rig (see planMorphs); an unskinned one keeps its node's world
+        // transform, its rig's one joint being the identity.
+        const auto nodeIndex = static_cast<std::size_t>(&node - asset_.nodes.data());
+        const auto run = morphRuns_.find(nodeIndex);
+        int palette = -1;
+        bool keepWorld = rig == scene::kInvalidRig;
         // ADR-3159: a plain mesh the file's animation moves is bound wholly to its own joint of the node rig, which
         // carries the node's whole chain from the scene root, so the entity's own transform is left identity too.
-        int palette = -1;
-        if (rig == scene::kInvalidRig && !node.skinIndex.has_value() && nodeRig_ >= 0) {
-            const auto nodeIndex = static_cast<std::size_t>(&node - asset_.nodes.data());
-            if (nodeIndex < nodePalette_.size() && nodePalette_[nodeIndex] >= 0) {
-                palette = nodePalette_[nodeIndex];
-                rig = static_cast<scene::RigId>(nodeRig_);
-            }
+        if (rig == scene::kInvalidRig && !node.skinIndex.has_value() && nodeRig_ >= 0 &&
+            nodeIndex < nodePalette_.size() && nodePalette_[nodeIndex] >= 0) {
+            palette = nodePalette_[nodeIndex];
+            rig = static_cast<scene::RigId>(nodeRig_);
+            keepWorld = false;
         }
-        const scene::Transform transform =
-            rig == scene::kInvalidRig ? scene::Transform::fromMatrix(world) : scene::Transform{};
+        if (run != morphRuns_.end()) {
+            rig = static_cast<scene::RigId>(run->second.rig);
+            palette = run->second.palette;
+            keepWorld = run->second.keepWorld;
+        }
+        const scene::Transform transform = keepWorld ? scene::Transform::fromMatrix(world) : scene::Transform{};
         const bool multi = mesh.primitives.size() > 1;
         for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
             const auto& primitive = mesh.primitives[p];
@@ -624,6 +811,9 @@ private:
             scene::Entity& entity = local_.addEntity(std::move(entityName), meshId);
             entity.transform = transform;
             entity.rig = rig;
+            if (run != morphRuns_.end() && local_.meshes[meshId].morph.count == run->second.count) {
+                entity.morphFirst = run->second.first;
+            }
             entity.material = materialFor(primitive, label, &entity.materialName);
         }
     }
@@ -637,7 +827,11 @@ private:
         scene::MeshId id = scene::kInvalidMesh;
         if (auto data = convertPrimitive(asset_.meshes[meshIndex].primitives[primitiveIndex], label,
                                          primitiveIndex)) {
-            if (palette >= 0) { // ADR-3159: every vertex follows the node's joint, whole
+            if (const auto names = targetNames_.find(meshIndex);
+                names != targetNames_.end() && names->second.size() == data->morph.count) {
+                data->morph.names = names->second;
+            }
+            if (palette >= 0) { // every vertex follows its one joint, whole
                 scene::SkinInfluence whole;
                 whole.joints[0] = static_cast<std::uint16_t>(palette);
                 whole.weights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
@@ -673,9 +867,6 @@ private:
         if (primitive.dracoCompression) {
             warn(fmt::format("{}: KHR_draco_mesh_compression not supported; primitive skipped", where));
             return std::nullopt;
-        }
-        if (!primitive.targets.empty()) {
-            warn(fmt::format("{}: morph targets ignored", where));
         }
         const auto* positions = accessorFor(primitive, "POSITION", fastgltf::AccessorType::Vec3);
         if (positions == nullptr) {
@@ -758,7 +949,84 @@ private:
             }
         }
         readSkinInfluences(primitive, data, where);
+        readMorphTargets(primitive, data, where);
         return data;
+    }
+
+    // POSITION and NORMAL offsets per target (TANGENT is not read: this engine's vertex has no tangent to move). A
+    // target with no NORMAL offsets gets them from its own shape: its smooth normals less the rest normals, exact at
+    // weight 1, which is how a keyed simulation plays each key. A malformed target drops them all: a mesh that morphs
+    // some of the way is worse than one that does not.
+    void readMorphTargets(const fastgltf::Primitive& primitive, scene::MeshData& data, const std::string& where) {
+        const std::size_t count = primitive.targets.size();
+        if (count == 0) {
+            return;
+        }
+        if (count > scene::kMaxMorphTargets) {
+            return; // planMorphs said so, per node
+        }
+        const std::size_t vertices = data.vertices.size();
+        scene::MorphTargets morph;
+        morph.count = static_cast<std::uint32_t>(count);
+        morph.positions.assign(count * vertices, glm::vec3(0.0f));
+        morph.normals.assign(count * vertices, glm::vec3(0.0f));
+        morph.reach.assign(count, 0.0f);
+        std::size_t derived = 0;
+        for (std::size_t t = 0; t < count; ++t) {
+            const auto read = [&](std::string_view attribute, std::vector<glm::vec3>& into) -> int {
+                const auto it = primitive.findTargetAttribute(t, attribute);
+                if (it == primitive.targets[t].cend()) {
+                    return 0;
+                }
+                if (it->accessorIndex >= asset_.accessors.size() ||
+                    asset_.accessors[it->accessorIndex].type != fastgltf::AccessorType::Vec3 ||
+                    asset_.accessors[it->accessorIndex].count != vertices) {
+                    return -1;
+                }
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                    asset_, asset_.accessors[it->accessorIndex], [&](fastgltf::math::fvec3 v, std::size_t i) {
+                        into[t * vertices + i] = {v.x(), v.y(), v.z()};
+                    });
+                return 1;
+            };
+            const int positions = read("POSITION", morph.positions);
+            const int normals = read("NORMAL", morph.normals);
+            if (positions < 0 || normals < 0) {
+                warn(fmt::format("{}: morph target {} has a POSITION or NORMAL offset that is not one vec3 per vertex; "
+                                 "drawn without its morph targets",
+                                 where, t));
+                return;
+            }
+            if (normals == 0 && positions == 1) {
+                scene::MeshData shape;
+                shape.vertices = data.vertices;
+                shape.indices = data.indices;
+                for (std::size_t v = 0; v < vertices; ++v) {
+                    shape.vertices[v].position += morph.positions[t * vertices + v];
+                }
+                shape.computeNormals();
+                for (std::size_t v = 0; v < vertices; ++v) {
+                    morph.normals[t * vertices + v] = shape.vertices[v].normal - data.vertices[v].normal;
+                }
+                ++derived;
+            }
+            float reach = 0.0f;
+            for (std::size_t v = 0; v < vertices; ++v) {
+                const glm::vec3& d = morph.positions[t * vertices + v];
+                if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z)) {
+                    warn(fmt::format("{}: morph target {} has a non-finite offset; drawn without its morph targets",
+                                     where, t));
+                    return;
+                }
+                reach = std::max(reach, glm::length(d));
+            }
+            morph.reach[t] = reach;
+        }
+        if (derived > 0) {
+            log::debug("{}: {} morph target(s) carry no NORMAL offsets; derived from each target's shape", where,
+                       derived);
+        }
+        data.morph = std::move(morph);
     }
 
     // ADR-086: JOINTS_0 / WEIGHTS_0 into MeshData::skin. Only the first influence set is read;
@@ -1192,6 +1460,11 @@ private:
     std::vector<int> parent_;
     int nodeRig_ = -1;
     std::vector<int> nodePalette_;
+    // Morph targets: node index -> its run of weights, the file's morph rig (-1: none yet), and mesh index -> the
+    // target names the file gives (`extras.targetNames`, which Blender writes from the shape key names).
+    std::map<std::size_t, MorphRun> morphRuns_;
+    int morphRig_ = -1;
+    std::map<std::size_t, std::vector<std::string>> targetNames_;
 };
 
 // Appends everything from `from` into `into`, offsetting mesh and texture ids.
@@ -1264,12 +1537,34 @@ Result<GltfLoadSummary> loadGltf(const std::filesystem::path& path, scene::Scene
     constexpr auto kOptions = fastgltf::Options::LoadExternalBuffers |
                               fastgltf::Options::GenerateMeshIndices |
                               fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::AllowDouble;
+    // A mesh's `extras.targetNames`: the names of its morph targets, as Blender's exporter writes them (the shape keys').
+    std::map<std::size_t, std::vector<std::string>> targetNames;
+    parser.setUserPointer(&targetNames);
+    parser.setExtrasParseCallback([](simdjson::dom::object* extras, std::size_t index, fastgltf::Category category,
+                                     void* user) {
+        if (category != fastgltf::Category::Meshes || extras == nullptr || user == nullptr) {
+            return;
+        }
+        simdjson::dom::array list;
+        if ((*extras)["targetNames"].get_array().get(list) != simdjson::SUCCESS) {
+            return;
+        }
+        std::vector<std::string> names;
+        for (const simdjson::dom::element item : list) {
+            std::string_view name;
+            if (item.get_string().get(name) != simdjson::SUCCESS) {
+                return;
+            }
+            names.emplace_back(name);
+        }
+        (*static_cast<std::map<std::size_t, std::vector<std::string>>*>(user))[index] = std::move(names);
+    });
     auto asset = parser.loadGltf(data.get(), path.parent_path(), kOptions);
     if (asset.error() != fastgltf::Error::None) {
         return fail("failed to parse glTF '{}': {}", path.string(), fastgltf::getErrorMessage(asset.error()));
     }
 
-    Importer importer(asset.get(), path.parent_path(), options, path.stem().string());
+    Importer importer(asset.get(), path.parent_path(), options, path.stem().string(), std::move(targetNames));
     importer.run();
 
     scene::Scene& local = importer.local();

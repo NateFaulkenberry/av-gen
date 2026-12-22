@@ -4848,6 +4848,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             static_cast<float>(scene::packPickId(scene::PickSpace::Entity, thisEntity)),
             static_cast<float>(thisEntity + 1), 1.0f,
                             static_cast<float>(skin.jointCount));
+        // Morph targets: where the mesh's offsets and its run's active targets are (zero: no morph branch).
+        if (skin.valid() && entity.morphFirst != scene::Entity::kNoMorph) {
+            obj.morph = skinning_->morphLane(scene, entity, skin);
+        }
         // ADR-360: the wind body, if this mesh is part of one. Everything here is the body's, not
         // the mesh's, so five meshes of one tree hand the shader identical numbers and cannot come
         // apart at the joints between them. Off (strength 0) leaves all three lanes zero and the

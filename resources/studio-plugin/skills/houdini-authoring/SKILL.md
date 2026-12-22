@@ -73,6 +73,12 @@ script again.
   as `art/work/<asset>/<asset>_pieces.obj` (a group per piece) and `art/out/<asset>.motion.json` (each piece's move and
   turn per frame). The node gives unpacked polygons with a primitive `name` per piece; each piece must keep its points
   over the range. At most 255 pieces. Returns the files;
+- `avgen_export_point_cache(node, asset, frames=(first, last), fps=None)`: a bending shape (a waving flag, cloth, a
+  growth, any mesh that deforms and keeps its points) for Blender to make morph targets the engine plays: the mesh at
+  the first frame as `art/work/<asset>/<asset>_rest.obj`, every frame's point positions as
+  `art/work/<asset>/<asset>.points.bin`, and `art/out/<asset>.pointcache.json` (fps, frames, points). The topology
+  must stay fixed over the range (the same points and polygons every frame); a node that remeshes is refused, naming
+  the frame. Returns the files;
 - `avgen_preview(node, asset, size=1024, samples=16)`: a Karma CPU render framed on the geometry, into
   `art/preview/<asset>_houdini.png` (at most 1280 px);
 - assign a JSON-serialisable dict to `result` to return data (counts, bounds, paths).
@@ -155,9 +161,15 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
   `voronoifracture` of the shape by them (it names each piece), the `rbdbulletsolver` on it (CPU; `useground` 1 for a
   ground plane), an `unpack` after the solver only if its pieces come out packed (transfer `name`), then
   `avgen_export_pieces(node, "wall", frames=(1, 72), fps=24)`. Keep it under 255 pieces (fewer fracture points, or split into two models). Then in
-  Blender `avgen_import_pieces` (the rigged-models skill) makes the GLB; import it and report the clip. Bending shapes
-  (cloth, a flag, growth) cannot reach the engine yet: say so. (RBD Material Fracture does not cook here: its OpenCL
-  nodes have no device in the art sandbox.)
+  Blender `avgen_import_pieces` (the rigged-models skill) makes the GLB; import it and report the clip. (RBD Material
+  Fracture does not cook here: its OpenCL nodes have no device in the art sandbox.)
+- **A bending shape (cloth, a flag, a growth, a deforming object):** build it at fixed topology and deform it with CPU
+  nodes: a `grid` or the shape, then an `attribwrangle` (VEX on the point position `P`, driven by the frame or the time), a `mountain` with
+  an animated offset, a `bend` or `twist` with animated parameters, a `pointdeform`, or a CPU solver in a `solver` SOP.
+  Pin what must not move (weight the deformation by the distance from a pole edge or a base). Vellum does not cook
+  here (its solver is GPU). Then `avgen_export_point_cache(node, "flag", frames=(1, 48), fps=24)`, and in Blender
+  `avgen_import_point_cache` (the art-apps skill) makes the GLB with morph targets. Keep the mesh modest (a few
+  thousand points): the cache is every point every frame, and the engine blends at most 8 targets at a time.
 - **A small fixed set (tens of copies) baked into one model:** `copytopoints` with **pack off**, so the copies are
   real geometry in one GLB.
 - **Real units:** metres, Y up. Scale in Houdini, not later.

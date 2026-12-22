@@ -48,6 +48,12 @@ struct Skeleton {
     std::vector<Joint> joints;            // parents before children
     std::vector<std::uint32_t> palette;   // indices into `joints`, in the mesh's JOINTS_0 order
     std::vector<glm::mat4> inverseBind;   // parallel to `palette`
+    // Morph weights the rig's clips drive (glTF `weights` channels), all the rig's morphing meshes end to end: an
+    // entity's run starts at `Entity::morphFirst` and is as long as its mesh's target count. These are the rest values
+    // (the file's default weights); a pose carries the current ones in `Pose::weights`. Empty on a rig with none.
+    std::vector<float> morphRest;
+    std::vector<std::string> morphNames; // parallel to `morphRest`: each weight's target name ("" when unnamed)
+    std::vector<glm::uvec2> morphRuns;   // (first, count) in `morphRest` of each morphing mesh node, in file order
 
     // A skeleton is valid when every parent precedes its child, every palette entry names a real
     // joint, the inverse binds are parallel to the palette, and the palette fits kMaxPaletteJoints.
@@ -62,6 +68,7 @@ struct Skeleton {
 // One local transform per joint. Model-space matrices are derived from it, never stored in it.
 struct Pose {
     std::vector<Transform> local;
+    std::vector<float> weights; // morph weights, parallel to Skeleton::morphRest (empty on a rig with none)
     [[nodiscard]] bool empty() const { return local.empty(); }
     [[nodiscard]] std::size_t size() const { return local.size(); }
 };

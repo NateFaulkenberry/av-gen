@@ -17,7 +17,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 |---|---|---|
 | A hand-shaped object, hero prop, character; anything rigged or animated by keys; UV unwrapping; making the final GLB | Blender | Houdini (on a licence that exports glTF) |
 | Rule-based geometry: scatter and arrangements, many variations, fracture, terrain and rock forms, growth, arrays | Houdini | Blender (geometry nodes or a bpy loop) |
-| Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only); a cloud, smoke or fog volume (still or playing on the clock) reaches the scene as chain 9, and a wall shattering or debris falling (rigid pieces) as chain 11 | Blender; or say it cannot be brought into the scene yet |
+| Simulation or effects: smoke, fire, liquid, destruction, volumes | Houdini (CPU solvers only); a cloud, smoke or fog volume (still or playing on the clock) reaches the scene as chain 9, a wall shattering or debris falling (rigid pieces) as chain 11, and a bending shape (cloth, a flag, a growth) as chain 12 | Blender; or say it cannot be brought into the scene yet |
 | Converting, fixing or checking a model (OBJ to GLB, decimating, applying transforms) | Blender | Houdini |
 | A surface or material: stone, brick, rust, bark, fabric, ground, wear and dirt; a tiling floor or wall texture | Substance 3D Designer (`designer.render`) | Blender shader nodes, baked to maps |
 | A surface no library material can make (a specific pattern or layout) | Designer: write your own graph and `designer.cook` it (designer-authoring, "Your own graph"); only after `designer.list_materials` found nothing that fits | Blender shader nodes, baked to maps |
@@ -172,11 +172,26 @@ Y, `licence`, `notes`). Read it before the next step. Texture maps, when there a
 11. **Rigid pieces that move** (a wall shattering, debris falling, blocks tumbling). Houdini simulates them (RBD Bullet
    Solver, CPU) and writes them with `avgen_export_pieces` (the pieces OBJ and `art/out/<asset>.motion.json`); Blender's
    `avgen_import_pieces` makes the skinned GLB, a joint per piece and one clip; then `asset.import`. Report the clip's
-   name and length and when it should happen: the engine agent cues it once. At most 255 pieces. Bending shapes (cloth,
-   flags, growth) cannot be brought into the scene yet. A few rigid parts that simply move (a door swinging, a wheel
+   name and length and when it should happen: the engine agent cues it once. At most 255 pieces. Bending shapes are
+   chain 12. A few rigid parts that simply move (a door swinging, a wheel
    turning, a lever) need none of this: key the objects in Blender and export plain node animation, with no armature, as
    the art-handoff skill says; the engine plays it as a clip and the engine agent cues it the same way. A fracture of
    many pieces stays on the skinned route (one mesh, one draw).
+12. **A bending shape** (a flag or sail waving, cloth, a growth, a squash, any mesh that deforms). It reaches the scene
+   as morph targets (shape keys) and a clip of their weights. Two ways:
+   - **From Houdini:** deform the mesh at fixed topology on CPU nodes (the houdini-authoring skill), then
+     `avgen_export_point_cache(node, "<asset>", frames=(first, last), fps=24)`. In `blender.run`,
+     `avgen_import_point_cache('art/out/<asset>.pointcache.json', '<asset>', clip="Play", tolerance=None,
+     max_keys=48)` compresses the frames to key shapes (linear between neighbouring keys, within `tolerance` metres,
+     default 0.2% of the mesh's size), keys them as shape keys and exports `art/out/<asset>.glb`. It returns the keys,
+     the largest miss (`error`) and the clip; if the miss shows (a fast or noisy sim), lower `tolerance` or raise
+     `max_keys` (at most 256), or cache fewer frames.
+   - **In Blender alone:** author shape keys on the mesh (a Basis and one per shape) and animate their values in an
+     action on the mesh's shape keys (one action per clip), then `avgen_export_morph("<asset>", obj)`. It exports every
+     shape key as a target and every such action as a clip, and checks the file.
+   Then `asset.import`. In your final paragraph give the clip's name and length, whether it loops, and the target names
+   (a scene can set a target's weight by name). The engine blends at most 8 targets at once and draws the morph in
+   every pass; the mesh does not also sway in the scene's wind, so put any wind in the shape itself.
 
 ## Trees that move in the wind
 

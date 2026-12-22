@@ -296,6 +296,9 @@ struct ObjectUniforms {
     // steps, z = the shadow march's steps (0 = none), w = 0. Read only with texture-mask bit 32 (pbr_shade.wgsl), or with
     // bit 64 for a material program's relief (ADR-3150: a terrain's height-mapped ground; x its deepest layer's depth).
     height: vec4<f32>,
+    // Morph targets (pbr_skinned.wgsl), skinned draws only: x = first offset in morphDeltas (vec4s), y = vertex count,
+    // z = the active-target record in the rig's slice (mat4s; z + 1 is last frame's), w = 1 when it morphs (0 = off).
+    morph: vec4<f32>,
 };
 
 // ADR-703 (FXL): one owner's folded effect state, 16 lanes. Mirrors world::EntityFxRecord; the
