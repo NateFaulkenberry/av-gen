@@ -1880,10 +1880,16 @@ void CreateWorkspace::drawComposer() {
     }
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     const float sendW = std::max(ImGui::CalcTextSize("Send").x, ImGui::CalcTextSize("Stop").x) + style.FramePadding.x * 2.0f;
+    // While any agent of the request works (the status bar's "Claude working"), Stop is there: alone when the box is empty, and
+    // beside Send once something is typed (Send then queues the words for the next turn; Stop stops the whole request).
+    const shell::Command* stopCmd = commands != nullptr ? commands->find(cmd::kStop) : nullptr;
+    const bool stopShown = stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
+    const bool sendShown = !stopShown || !draft_.empty();
+    const float buttonsW = stopShown && sendShown ? sendW * 2.0f + style.ItemSpacing.x : sendW;
     // The box grows with what is in it, from three lines to 40% of the panel, then scrolls inside. The wrapped height is
     // measured again only when the text or the width changed (a long paste is costly to wrap).
     const float attachW = ImGui::CalcTextSize("Attach").x + style.FramePadding.x * 2.0f;
-    const float measureW = std::max(100.0f, ImGui::GetContentRegionAvail().x - attachW - sendW - style.ItemSpacing.x * 2.0f);
+    const float measureW = std::max(100.0f, ImGui::GetContentRegionAvail().x - attachW - buttonsW - style.ItemSpacing.x * 2.0f);
     const std::size_t draftHash = std::hash<std::string>{}(draft_);
     if (draftHash != draftMeasuredHash_ || measureW != draftMeasuredW_) {
         draftMeasuredHash_ = draftHash;
@@ -1912,7 +1918,7 @@ void CreateWorkspace::drawComposer() {
         focusComposer_ = false;
     }
     // The draft stays editable while an iteration runs (Send then keeps it for the next turn) and during a show.
-    const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - sendW - style.ItemSpacing.x);
+    const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW - style.ItemSpacing.x);
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
     const bool entered = ImGui::InputTextMultiline(
@@ -1955,20 +1961,23 @@ void CreateWorkspace::drawComposer() {
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
     if (commands != nullptr) {
-        // While an iteration can be stopped and the box is empty, the button is Stop (a chat app's send/stop button).
-        // Typing turns it back into Send, which queues the message for the next turn; Enter always sends.
-        const shell::Command* stopCmd = commands->find(cmd::kStop);
-        const bool showStop = draft_.empty() && stopCmd != nullptr && commands->gateOf(*stopCmd, ctx).enabled();
-        if (showStop) {
+        if (stopShown) {
             ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
             if (kit::gatedButton("Stop", commands->gateOf(*stopCmd, ctx), ImVec2(sendW, 0.0f))) {
                 (void)commands->invoke(cmd::kStop, ctx);
             }
             ImGui::PopStyleColor();
-        } else if (const shell::Command* c = commands->find(cmd::kSend)) {
-            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-            if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
-                (void)commands->invoke(cmd::kSend, ctx);
+            if (sendShown) {
+                ImGui::SameLine();
+            }
+        }
+        if (sendShown) {
+            if (const shell::Command* c = commands->find(cmd::kSend)) {
+                ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
+                if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
+                    (void)commands->invoke(cmd::kSend, ctx);
+                }
+                ImGui::PopStyleColor();
             }
         }
     }

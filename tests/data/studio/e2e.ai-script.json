@@ -404,6 +404,35 @@
       ]
     },
     {
+      "contains": "STOP-ART",
+      "turns": [
+        {
+          "text": "Asking the art agent for a long Blender job.",
+          "delegations": [
+            {
+              "id": "e2e_stop_art",
+              "agent": "art",
+              "description": "A long Blender job",
+              "prompt": "Run the long Blender job.",
+              "text": "The job finished.",
+              "toolCalls": [
+                {
+                  "id": "e2e_stop_blender",
+                  "name": "blender.run",
+                  "arguments": {
+                    "code": "blender 120000 e2e_stop.pids\n"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "The art agent finished the job."
+        }
+      ]
+    },
+    {
       "contains": "SPIN-ITER",
       "turns": [
         {
