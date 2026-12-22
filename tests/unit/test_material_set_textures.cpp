@@ -433,6 +433,62 @@ TEST_CASE("material.set_textures refuses what it cannot apply, and says what was
     CHECK(rig.node()->materialTextures.empty()); // every refusal changed nothing
 }
 
+TEST_CASE("material.set_textures retextures a scatter of a model, on the scatter or on its source model, every instance",
+          "[api][material-textures][scatter]") {
+    ToolRig rig("scatter");
+    {
+        std::ofstream out(rig.folder / "art/pts.json");
+        out << R"({"points": [[0,0,0, 0,0,0,1, 1,1,1], [5,0,0, 0,0,0,1, 1,1,1], [0,0,5, 0,0,0,1, 1,1,1]]})";
+    }
+    const auto made = rig.s->call("scene.create_node", json{{"name", "field"}, {"kind", "scatter"},
+                                                            {"asset", "asset://project/models/rock.glb"},
+                                                            {"points", "art/pts.json"}});
+    INFO(code(made));
+    REQUIRE(made.success);
+    const auto texturedParts = [&] {
+        rig.frames();
+        int textured = 0;
+        for (const scene::ProceduralGeometry& pg : rig.engine.scene().procedurals) {
+            if (pg.name.find("field") != std::string::npos && pg.material.baseColorTexture.valid() &&
+                rig.engine.scene().textures[pg.material.baseColorTexture.texture].data[1] == 180) {
+                ++textured;
+            }
+        }
+        return textured;
+    };
+    REQUIRE(texturedParts() == 0);
+
+    SECTION("set on the scatter") {
+        json args = goodArgs();
+        args["node"] = "field";
+        const auto r = rig.set(args);
+        INFO(code(r));
+        REQUIRE(r.success);
+        CHECK(texturedParts() == 1); // the Rock part carries the map; the Plain part keeps its own material
+    }
+    SECTION("set on its source model: the scatter made from the same file takes it too") {
+        REQUIRE(rig.set(goodArgs()).success);
+        CHECK(texturedParts() == 1);
+    }
+    SECTION("a scatter's material that its model lacks is refused with the names it has") {
+        json args = goodArgs();
+        args["node"] = "field";
+        args["material"] = "Rok";
+        const auto r = rig.set(args);
+        REQUIRE_FALSE(r.success);
+        CHECK(code(r) == "INVALID_ARGUMENTS");
+        CHECK(r.error->details.at("didYouMean") == json::array({"Rock"}));
+    }
+    SECTION("a group is still refused") {
+        REQUIRE(rig.s->call("scene.create_node", json{{"name", "pile"}, {"kind", "group"}}).success);
+        json args = goodArgs();
+        args["node"] = "pile";
+        const auto r = rig.set(args);
+        REQUIRE_FALSE(r.success);
+        CHECK(code(r) == "INVALID_ARGUMENTS");
+    }
+}
+
 TEST_CASE("a dry run reports and changes nothing; clear puts the model's own material back", "[api][material-textures]") {
     ToolRig rig("dry");
     const json before = rig.engine.composition()->toJson();

@@ -554,7 +554,7 @@ json nodeDef() {
                  {"waterMaterials", untyped("ADR-2020: glTF material name -> water.")},
                  {"materialTextures", gltfMaterialTextures()}};
     json group = {{"kind", constant("group")}, {"motion", ref("motion")}};
-    json procedural = {{"kind", constant("procedural")}};
+    json procedural = {{"kind", constant("procedural")}, {"materialTextures", gltfMaterialTextures()}};
     // A terrain's `world` block is the geography. Only the keys a painted or Houdini-made height needs are typed
     // here; layers, features, biomes and the rest stay the world file's own.
     json terrain = {{"kind", constant("terrain")},

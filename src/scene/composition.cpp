@@ -9186,6 +9186,42 @@ void Composition::rebuild() {
                     }
                     return resolved;
                 };
+                // The node's `materialTextures` (material.set_textures): the same maps a model node takes, applied to a
+                // part's material, so every instance of a scatter shows them. A tiled uvScale swaps the part's mesh.
+                // The scatter's own maps, else those of a model node made from the same file (its source model).
+                const std::vector<CompositionNode::MaterialTextures>* textures = &node.materialTextures;
+                if (textures->empty()) {
+                    for (const auto& other : nodes_) {
+                        if (other && other->kind == NodeKind::Gltf && !other->materialTextures.empty() &&
+                            other->asset.generic_string() == pg.source.asset) {
+                            textures = &other->materialTextures;
+                            break;
+                        }
+                    }
+                }
+                std::map<std::pair<MeshId, std::uint64_t>, MeshId> tiledMeshes; // unused: a scatter's mesh is its own copy
+                const auto retexture = [&](const AssetPart& part, Material& material, std::shared_ptr<const MeshData>& mesh) {
+                    const auto mt = std::ranges::find_if(*textures, [&](const CompositionNode::MaterialTextures& m) {
+                        return m.material == part.name;
+                    });
+                    if (mt == textures->end()) {
+                        return;
+                    }
+                    Entity carrier;
+                    carrier.material = material;
+                    carrier.mesh = static_cast<MeshId>(scene_.meshes.size()); // no scene mesh: the tiling is done below
+                    applyMaterialTextures(registry_, *mt, node.name, scene_, textureSharing, carrier, tiledMeshes,
+                                          mutableNode.materialTextureProblems);
+                    material = carrier.material;
+                    if (mt->uvScale != glm::vec2(1.0f) && mesh) {
+                        auto tiled = std::make_shared<MeshData>(*mesh);
+                        for (Vertex& v : tiled->vertices) {
+                            v.uv *= mt->uvScale;
+                        }
+                        mesh = std::move(tiled);
+                    }
+                };
+                mutableNode.materialTextureProblems.clear();
                 mutableNode.materialPartNames.clear();
                 for (const AssetPart& part : parts) {
                     mutableNode.materialPartNames.push_back(part.name);
@@ -9206,10 +9242,15 @@ void Composition::rebuild() {
                 if (!parts.empty()) {
                     pg.source.assetMesh = parts[0].mesh;
                     pg.source.meshBudget = partBudget(parts, 0, pg.source.meshBudget);
-                    mutableNode.proceduralRest.source.assetMesh = pg.source.assetMesh;
-                    mutableNode.proceduralRest.source.meshBudget = pg.source.meshBudget;
                     if (parts[0].hasMaterial) {
                         pg.material = resolveMaterial(parts[0]);
+                    }
+                    if (!textures->empty()) {
+                        retexture(parts[0], pg.material, pg.source.assetMesh);
+                    }
+                    mutableNode.proceduralRest.source.assetMesh = pg.source.assetMesh;
+                    mutableNode.proceduralRest.source.meshBudget = pg.source.meshBudget;
+                    if (parts[0].hasMaterial || !textures->empty()) {
                         mutableNode.proceduralRest.material = pg.material;
                     }
                 }
@@ -9228,6 +9269,9 @@ void Composition::rebuild() {
                     sub.source.meshBudget = partBudget(parts, part, node.proceduralRest.source.meshBudget);
                     if (parts[part].hasMaterial) {
                         sub.material = resolveMaterial(parts[part]);
+                    }
+                    if (!textures->empty()) {
+                        retexture(parts[part], sub.material, sub.source.assetMesh);
                     }
                     mutableNode.proceduralSubRest.push_back(sub);
                     subs.push_back(std::move(sub));
@@ -15962,8 +16006,8 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 node.waterMaterialsJson = *it;
             }
             if (const auto it = item.find("materialTextures"); it != item.end()) {
-                if (node.kind != NodeKind::Gltf && node.kind != NodeKind::Terrain) {
-                    return fail("node '{}': 'materialTextures' applies to gltf and terrain nodes only", node.name);
+                if (node.kind != NodeKind::Gltf && node.kind != NodeKind::Terrain && node.kind != NodeKind::Procedural) {
+                    return fail("node '{}': 'materialTextures' applies to gltf, scatter and terrain nodes only", node.name);
                 }
                 auto read = materialTexturesFromJson(*it, node.name, node.kind == NodeKind::Terrain);
                 if (!read) {
