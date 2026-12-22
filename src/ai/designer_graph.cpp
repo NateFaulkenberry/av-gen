@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -151,6 +152,27 @@ bool commonParam(const std::string& n) {
                                               "randomseed", "$outputsize", "$format",  "$pixelsize", "$pixelratio",
                                               "$tiling",    "$randomseed"};
     return common.count(n) != 0;
+}
+
+// A common setting as a typed setting, as Designer's own packages write each one.
+const SbsSetting* commonSetting(const std::string& n) {
+    static const std::map<std::string, SbsSetting> all = [] {
+        std::map<std::string, SbsSetting> m;
+        const std::pair<const char*, const char*> kinds[] = {{"outputsize", "INTEGER2"}, {"format", "INTEGER1"},
+                                                             {"pixelsize", "FLOAT2"},    {"pixelratio", "INTEGER1"},
+                                                             {"tiling", "INTEGER1"},     {"randomseed", "INTEGER1"}};
+        for (const auto& [k, t] : kinds) {
+            SbsSetting st;
+            st.type = t;
+            st.id = k;
+            m[k] = st;
+            st.id = std::string("$") + k;
+            m[st.id] = st;
+        }
+        return m;
+    }();
+    const auto it = all.find(n);
+    return it == all.end() ? nullptr : &it->second;
 }
 
 const char* valueTag(const std::string& type) {
@@ -1114,10 +1136,10 @@ public:
         }
         const std::string kind = op.at("op").get<std::string>();
         static const std::vector<std::string> known{"set_param", "set_default", "add_node",    "remove_node", "connect",
-                                                    "disconnect", "expose_input", "expose_output", "bind_param"};
+                                                    "disconnect", "expose_input", "expose_output", "bind_param", "remove_output"};
         if (std::find(known.begin(), known.end(), kind) == known.end()) {
             return fail("unknown edit '{}' (edits: set_param, set_default, add_node, remove_node, connect, disconnect, "
-                        "expose_input, expose_output, bind_param)",
+                        "expose_input, expose_output, bind_param, remove_output)",
                         kind);
         }
         const auto allowed = [&](std::initializer_list<const char*> keys) -> Result<void> {
@@ -1166,6 +1188,10 @@ public:
         if (kind == "expose_output") {
             if (auto r = allowed({"id", "from", "usage"}); !r) return r;
             return exposeOutput(op);
+        }
+        if (kind == "remove_output") {
+            if (auto r = allowed({"id"}); !r) return r;
+            return removeOutput(op);
         }
         if (auto r = allowed({"node", "name", "setting"}); !r) return r;
         return bindParam(op);
@@ -1252,6 +1278,7 @@ private:
         }
         const SbsNodeDef* def = defOf(*n);
         const SbsSetting* st = def != nullptr ? def->setting(*name) : nullptr;
+        if (st == nullptr && def != nullptr) st = commonSetting(*name);
         if (def == nullptr) {
             return fail("node {} ({}) is not a node this tool knows the settings of", n->uid, n->type);
         }
@@ -1287,6 +1314,7 @@ private:
         }
         const SbsNodeDef* def = defOf(n);
         const SbsSetting* st = def != nullptr ? def->setting(name) : nullptr;
+        if (st == nullptr && def != nullptr) st = commonSetting(name);
         if (st == nullptr) {
             return fail("node {} has no setting '{}'", n.uid, name);
         }
@@ -1395,14 +1423,25 @@ private:
         }
         const OutInfo* chosen = nullptr;
         if (outPart.empty()) {
-            if (outs.size() > 1) {
+            const OutInfo* main = nullptr;
+            int mains = 0;
+            for (const OutInfo& o : outs) {
+                if (o.name == "output") {
+                    main = &o;
+                    ++mains;
+                }
+            }
+            if (outs.size() > 1 && mains == 1) {
+                chosen = main; // Designer's main output
+            } else if (outs.size() > 1) {
                 std::string l;
                 for (const OutInfo& o : outs) {
                     l += (l.empty() ? "" : ", ") + (o.name.empty() ? o.uid : o.name);
                 }
                 return fail("node {} has {} outputs ({}): write it as node.output", n->uid, outs.size(), l);
+            } else {
+                chosen = &outs[0];
             }
-            chosen = &outs[0];
         } else {
             for (const OutInfo& o : outs) {
                 if (o.uid == outPart || (!o.name.empty() && o.name == outPart)) {
@@ -1514,8 +1553,9 @@ private:
         auto n = node(*nodeRef);
         if (!n) return std::unexpected(n.error());
         if (n->kind == Kind::Input || n->kind == Kind::Output) {
-            return fail("node {} is the graph's {} node: it goes with the exposed {}, which this tool does not remove", n->uid,
-                        n->kind == Kind::Input ? "input" : "output", n->kind == Kind::Input ? "input" : "output");
+            return fail("node {} is the graph's {} node: it goes with the exposed {}, which {} removes", n->uid,
+                        n->kind == Kind::Input ? "input" : "output", n->kind == Kind::Input ? "input" : "output",
+                        n->kind == Kind::Input ? "this tool does not" : "remove_output");
         }
         for (const NodeInfo& o : nodesOf(graph_)) {
             if (const SbsXml* cs = o.el->child("connections")) {
@@ -1529,6 +1569,58 @@ private:
         }
         graph_.child("compNodes")->eraseKid(n->el);
         applied.push_back(fmt::format("removed node {}", n->uid));
+        return {};
+    }
+
+    // An exposed output goes with its output node and its root entry.
+    Result<void> removeOutput(const json& op) {
+        auto id = str(op, "id");
+        if (!id) return std::unexpected(id.error());
+        SbsXml* gos = graph_.child("graphOutputs");
+        SbsXml* go = nullptr;
+        std::string names;
+        if (gos != nullptr) {
+            for (auto& k : gos->kids) {
+                if (k->name == "graphoutput") {
+                    names += (names.empty() ? "" : ", ") + k->childV("identifier");
+                    if (k->childV("identifier") == *id) {
+                        go = k.get();
+                    }
+                }
+            }
+        }
+        if (go == nullptr) {
+            return fail("the graph has no output '{}' (outputs: {})", *id, names.empty() ? "none" : names);
+        }
+        const std::string uid = go->childV("uid");
+        SbsXml* cn = graph_.child("compNodes");
+        std::vector<SbsXml*> bridges;
+        for (auto& k : cn->kids) {
+            if (k->name != "compNode") continue;
+            const SbsXml* impl = k->child("compImplementation");
+            const SbsXml* br = impl != nullptr ? impl->child("compOutputBridge") : nullptr;
+            if (br != nullptr && br->childV("output") == uid) {
+                bridges.push_back(k.get());
+            }
+        }
+        for (SbsXml* b : bridges) {
+            cn->eraseKid(b);
+        }
+        if (SbsXml* root = graph_.child("root")) {
+            if (SbsXml* ros = root->child("rootOutputs")) {
+                std::vector<SbsXml*> gone;
+                for (auto& k : ros->kids) {
+                    if (k->name == "rootOutput" && k->childV("output") == uid) {
+                        gone.push_back(k.get());
+                    }
+                }
+                for (SbsXml* g : gone) {
+                    ros->eraseKid(g);
+                }
+            }
+        }
+        gos->eraseKid(go);
+        applied.push_back(fmt::format("removed output '{}'", *id));
         return {};
     }
 
@@ -1901,7 +1993,7 @@ Result<SbsEditResult> editSbs(SbsXml& root, const std::string& graph, const json
     }
     if (!ops.is_array() || ops.empty()) {
         return fail("give \"edits\": a list of edits (set_param, set_default, add_node, remove_node, connect, disconnect, "
-                    "expose_input, expose_output, bind_param)");
+                    "expose_input, expose_output, bind_param, remove_output)");
     }
     if (ops.size() > 200) {
         return fail("at most 200 edits in a call");

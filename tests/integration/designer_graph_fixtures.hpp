@@ -149,11 +149,28 @@ inline const char* kScanPackage =
     "</defaultWidget></paraminput></paraminputs><graphOutputs><graphoutput><identifier v=\"Output\"/><uid v=\"24\"/>"
     "</graphoutput></graphOutputs><compNodes/></graph></content></package>\n";
 
+
+// A library package whose generator has outputs ['output', 'direction_map'].
+inline const char* kTwinPackage =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package><identifier v=\"twin\"/><formatVersion v=\"1.1.0.202601\"/>"
+    "<content><graph><identifier v=\"twin\"/><uid v=\"31\"/><graphtype v=\"texture_generator\"/><attributes>"
+    "<category v=\"Noises\"/><label v=\"twin\"/></attributes><paraminputs/><graphOutputs><graphoutput><identifier v=\"output\"/><uid v=\"40\"/></graphoutput><graphoutput><identifier v=\"direction_map\"/><uid v=\"41\"/></graphoutput></graphOutputs>"
+    "<compNodes/></graph></content></package>\n";
+
+// A library package whose generator has outputs ['first', 'second'].
+inline const char* kPairPackage =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package><identifier v=\"pair\"/><formatVersion v=\"1.1.0.202601\"/>"
+    "<content><graph><identifier v=\"pair\"/><uid v=\"31\"/><graphtype v=\"texture_generator\"/><attributes>"
+    "<category v=\"Noises\"/><label v=\"pair\"/></attributes><paraminputs/><graphOutputs><graphoutput><identifier v=\"first\"/><uid v=\"40\"/></graphoutput><graphoutput><identifier v=\"second\"/><uid v=\"41\"/></graphoutput></graphOutputs>"
+    "<compNodes/></graph></content></package>\n";
+
 inline void writeResources(const fs::path& res) {
     put(res / "documentation" / "pythonapi" / "html" / "_sources" / "pythonapi" / "modules" / "sbs_compositing.rst.txt",
         kReference);
     put(res / "packages" / "noise_clouds_2.sbs", kCloudsPackage);
     put(res / "packages" / "histogram_scan.sbs", kScanPackage);
+    put(res / "packages" / "twin.sbs", kTwinPackage);
+    put(res / "packages" / "pair.sbs", kPairPackage);
 }
 
 // A graph to edit: a colour setting feeds a uniform colour node; a second uniform node feeds a blend; two outputs.

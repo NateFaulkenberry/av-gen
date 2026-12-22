@@ -234,18 +234,22 @@ json inputSchemaFor(std::string_view tool) {
                                      {"atomic", "library"})},
              {"node", schema::string("Instead of a search: one node in full, by name (\"blend\", \"clouds_2\")")},
              {"package", schema::string("With node: the package, when a library graph's name is in several")},
+             {"nodes", schema::array(schema::object({{"node", schema::string("The node's name")},
+                                                   {"package", schema::string("Its package, when a name is in several")}},
+                                                  {"node"}),
+                                     "Instead of a search: several nodes in full in one call (up to 8)")},
              {"limit", schema::integer("At most this many results (default 20)", 1, 100)}});
     }
     if (tool == "designer.edit_graph") {
         json edit = schema::object({{"op", schema::string("The edit",
                                                           {"set_param", "set_default", "add_node", "remove_node", "connect",
-                                                           "disconnect", "expose_input", "expose_output", "bind_param"})}},
+                                                           "disconnect", "expose_input", "expose_output", "bind_param", "remove_output"})}},
                                    {"op"}, true);
         edit["description"] =
             "One edit, an object with \"op\" and: set_param {node, name, value}; set_default {setting, value}; add_node "
             "{type (atomic) or library (+ package), as, params {name: value}, inputs {input: \"node\" or \"node.output\"}}; "
             "remove_node {node}; connect {node, input, from}; disconnect {node, input}; expose_input {id, type (float, "
-            "float2..4, int, bool, image_color, image_gray), default, min, max, group, as}; expose_output {id, from, usage}; "
+            "float2..4, int, bool, image_color, image_gray), default, min, max, group, as}; expose_output {id, from, usage}; remove_output {id} (an exposed output goes with its output node); "
             "bind_param {node, name, setting} (the node's setting follows an exposed setting). A node is its id from "
             "designer.inspect_graph, or the name given with \"as\" earlier in the same call.";
         return schema::object(
@@ -3316,6 +3320,33 @@ api::CallResult DesignerLane::nodeCatalogue(const json& arguments) {
         return refused(ToolErrorCode::Unavailable, "Substance 3D Designer's node definitions are not available");
     }
     api::CallResult out;
+    if (arguments.contains("nodes")) {
+        const json& list = arguments.at("nodes");
+        if (!list.is_array() || list.empty() || list.size() > 8) {
+            return refused(ToolErrorCode::InvalidArguments, "nodes is a list of 1 to 8 nodes: a name, or {node, package}");
+        }
+        json found = json::array();
+        for (const json& item : list) {
+            std::string name;
+            std::string package;
+            if (item.is_string()) {
+                name = item.get<std::string>();
+            } else if (item.is_object() && item.contains("node") && item.at("node").is_string()) {
+                name = item.at("node").get<std::string>();
+                package = item.value("package", std::string{});
+            } else {
+                return refused(ToolErrorCode::InvalidArguments, "nodes is a list of 1 to 8 nodes: a name, or {node, package}");
+            }
+            auto d = cat->detail(name, package);
+            if (!d) {
+                return refused(ToolErrorCode::NotFound, d.error().message);
+            }
+            found.push_back(std::move(*d));
+        }
+        out.result = json{{"nodes", std::move(found)}};
+        out.summary = fmt::format("read {} nodes", list.size());
+        return out;
+    }
     if (arguments.contains("node")) {
         auto d = cat->detail(arguments.at("node").get<std::string>(), arguments.value("package", std::string{}));
         if (!d) {

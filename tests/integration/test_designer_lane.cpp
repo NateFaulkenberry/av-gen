@@ -2624,6 +2624,17 @@ TEST_CASE("Real Substance 3D Designer: edits to a graph are compiled and rendere
     CHECK(e2.result.at("proof").at("outputs").at("basecolor").at("changed") == true);
     CHECK(fs::is_regular_file(project / "art/src/designer/tint.sbs1"));
 
+    // 1b. a library node whose random seed is set cooks, and an exposed output is replaced
+    const api::CallResult e3 = call("designer.edit_graph",
+        json{{"sbs", "art/src/designer/tint.sbs"},
+             {"edits", json::array({{{"op", "add_node"}, {"library", "clouds_2"}, {"package", "noise_clouds_2"}, {"as", "cl"},
+                                     {"params", {{"randomseed", 7}}}},
+                                    {{"op", "remove_output"}, {"id", "basecolor"}},
+                                    {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "cl"}, {"usage", "baseColor"}}})}});
+    INFO(e3.toWire().dump().substr(0, 3000));
+    REQUIRE(e3.success);
+    CHECK(e3.result.at("proof").at("outputs").at("basecolor").at("changed") == true);
+
     // 2. a graph of edits alone that blends two sets of maps by a mask made inside it
     const api::CallResult made = call("designer.edit_graph",
         json{{"name", "mapmix"},

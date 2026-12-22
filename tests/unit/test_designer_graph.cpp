@@ -118,7 +118,7 @@ TEST_CASE("The node catalogue is read from Designer's own folders: atomic nodes 
     REQUIRE(w.cat->ensureLoaded());
     // Four atomic nodes (the graph's own output bridge is not one a graph holds as a filter), two library graphs.
     CHECK(w.cat->atomicCount() == 4);
-    CHECK(w.cat->libraryCount() == 2);
+    CHECK(w.cat->libraryCount() == 4);
     const ai::SbsNodeDef* blend = w.cat->atomic("blend");
     REQUIRE(blend != nullptr);
     CHECK(blend->label == "Blend");
@@ -567,5 +567,59 @@ TEST_CASE("remove_node, disconnect and rewiring leave the graph consistent", "[a
             CHECK_FALSE(n.at("in").contains("source"));
             CHECK(n.at("in").at("destination") == "1200");
         }
+    }
+}
+
+TEST_CASE("Common settings, a main output among several, and removing an exposed output", "[ai][designer][graph]") {
+    World w;
+    const auto edit = [&](const json& edits) { return ai::editSbs(*parse(designer_fixtures::editGraph()), "", edits, w.cat.get()); };
+    SECTION("a node takes Designer's common settings, atomic or library, written as Designer writes them") {
+        auto r = edit(json::array({
+            op({{"op", "set_param"}, {"node", "1500"}, {"name", "randomseed"}, {"value", 7}}),
+            op({{"op", "set_param"}, {"node", "1500"}, {"name", "outputsize"}, {"value", json::array({9, 9})}}),
+            op({{"op", "add_node"}, {"library", "clouds_2"}, {"as", "cl"},
+                {"params", json{{"randomseed", 5}, {"tiling", 3}, {"pixelsize", json::array({1, 1})}}}}),
+            op({{"op", "expose_input"}, {"id", "seed"}, {"type", "int"}, {"default", 3}}),
+            op({{"op", "bind_param"}, {"node", "cl"}, {"name", "randomseed"}, {"setting", "seed"}}),
+        }));
+        REQUIRE(r);
+        CHECK(r->introduced.empty());
+        CHECK(r->xml.find("<name v=\"randomseed\"/>") != std::string::npos);
+        CHECK(r->xml.find("<constantValueInt2 v=\"9 9\"/>") != std::string::npos);
+        CHECK(r->xml.find("<constantValueFloat2 v=\"1 1\"/>") != std::string::npos);
+        CHECK(ai::checkSbs(*parse(r->xml), w.cat.get()).empty());
+        // a wrong type is still refused
+        auto bad = edit(json::array({op({{"op", "set_param"}, {"node", "1500"}, {"name", "randomseed"}, {"value", "x"}})}));
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().message.find("INTEGER1") != std::string::npos);
+    }
+    SECTION("a node with several outputs is read from its output named output, unless that is ambiguous") {
+        auto r = edit(json::array({op({{"op", "add_node"}, {"library", "twin"}, {"as", "t"}}),
+                                   op({{"op", "connect"}, {"node", "1500"}, {"input", "opacity"}, {"from", "t"}})}));
+        REQUIRE(r);
+        auto amb = edit(json::array({op({{"op", "add_node"}, {"library", "pair"}, {"as", "p"}}),
+                                     op({{"op", "connect"}, {"node", "1500"}, {"input", "opacity"}, {"from", "p"}})}));
+        REQUIRE_FALSE(amb);
+        CHECK(amb.error().message.find("write it as node.output") != std::string::npos);
+    }
+    SECTION("remove_output takes the exposed output and its output node together") {
+        auto r = edit(json::array({op({{"op", "remove_output"}, {"id", "mixed"}})}));
+        REQUIRE(r);
+        CHECK(r->introduced.empty());
+        auto back = parse(r->xml);
+        CHECK(ai::checkSbs(*back, w.cat.get()).empty());
+        auto map = ai::inspectSbs(*back, {}, w.cat.get());
+        REQUIRE(map);
+        const json& g = map->at("graphs")[0];
+        CHECK(g.at("outputs").size() == 1);
+        CHECK(g.at("nodeCount") == 4);
+        CHECK(r->xml.find("v=\"1101\"") == std::string::npos);
+        // replace: remove and expose again
+        auto again = edit(json::array({op({{"op", "remove_output"}, {"id", "mixed"}}),
+                                       op({{"op", "expose_output"}, {"id", "mixed"}, {"from", "1400"}})}));
+        REQUIRE(again);
+        auto gone = edit(json::array({op({{"op", "remove_output"}, {"id", "nope"}})}));
+        REQUIRE_FALSE(gone);
+        CHECK(gone.error().message.find("no output 'nope'") != std::string::npos);
     }
 }
