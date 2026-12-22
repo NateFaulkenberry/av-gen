@@ -729,7 +729,7 @@ Gate sendGate(const ComposerFacts& f) {
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
     }
-    if (!f.hasText && (f.taskRunning || f.waiting == 0)) {
+    if (!f.hasText && (f.taskRunning || (f.waiting == 0 && f.openNotes == 0))) {
         return {GateState::Disabled, "Describe a change first", {}};
     }
     return Gate::ok();
@@ -1133,12 +1133,18 @@ bool CreateModel::requestRevision(std::string words, const BriefingFacts& hostFa
     }
     BriefingFacts facts = briefingFacts(hostFacts.nodeExists);
     const std::string briefing = revisionBriefing(open, facts);
-    if (words.empty()) {
-        words = kRevisionDefaultRequest;
+    // The messages kept for the next turn go first, then the typed words; with none of either, the default request.
+    std::vector<std::string> messages = waiting_;
+    if (!words.empty()) {
+        messages.push_back(std::move(words));
     }
-    if (!submitWith({std::move(words)}, briefing, now)) {
+    if (messages.empty()) {
+        messages.push_back(kRevisionDefaultRequest);
+    }
+    if (!submitWith(std::move(messages), briefing, now)) {
         return false;
     }
+    waiting_.clear();
     // The new iteration is the newest now (submit adopted it); the notes go with it.
     if (const Iteration* it = log_.newest()) {
         record(notes_.markSent(ids, it->id));
@@ -1354,6 +1360,7 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     f.taskRunning = current != nullptr && !current->finished();
     f.hasText = hasText;
     f.waiting = waiting_.size();
+    f.openNotes = notes_.openCount();
     f.showActive = store != nullptr && store->show.active;
     return f;
 }

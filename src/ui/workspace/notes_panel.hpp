@@ -70,8 +70,6 @@ struct NotesHost {
     // Ask the viewport's id target which node is under (u, v), 0..1 of the picture. The answer comes back through
     // `NotesController::viewportPicked` (the next frame, when the pick has read back).
     std::function<void(double u, double v)> pickViewport;
-    std::function<void()> requestRevision;                     // Create's Request revision, with the person's words
-    std::function<session::Gate()> revisionGate;
 };
 
 class NotesController {
@@ -100,14 +98,12 @@ public:
     void viewportPicked(const std::string& node, bool hit);
 
     // ---- Create ----------------------------------------------------------------------------------------------------
-    // The notes list, at most `maxHeight` tall, under the viewer: a header (the count, Time note, Resolved, and Request
-    // revision while notes are open) and the rows. Draws nothing without a project, and nothing while there are no notes
-    // (ADR-2671: the picture teaches the first one).
-    void drawSection(float maxHeight);
-    // Opens the time note field at the playhead (the section's Time note, and the Results menu's).
+    // The open notes, in the chat column above the message box (C1; the notes redesign): `listHeight` is what the list wants,
+    // at most `cap` (0 without a project or without notes); `drawList` draws it in that height, scrolling past it.
+    [[nodiscard]] float listHeight(float cap) const;
+    void drawList(float height);
+    // Opens the time note field at the playhead (the viewer's transport row, and the Results menu).
     void beginTimeNote();
-    // Resolved notes are listed and drawn too (the section's Resolved, and the Results menu's).
-    [[nodiscard]] bool& showResolved() { return showResolved_; }
     // Small numbered marks on a result card's thumbnail (the picture's rectangle on screen).
     void drawMarks(ImDrawList* list, const CanvasRect& picture, const std::string& job);
     // ---- the result viewer (ADR-2360 amendment; ADR-2650) --------------------------------------------------------------
@@ -144,16 +140,16 @@ private:
         std::string job, file, sha, title;
         bool current = false;
         std::optional<double> time;
+        std::optional<std::int64_t> frame; // a clip's frame (ADR-2730)
+        std::optional<double> clipTime;
+        double aspect = 0.0; // the picture's width over height when known (a viewer pane knows it); 0: look it up
+    };
     // The clip shown as A last frame: a time note made then is on it (its frame and project moment).
     struct ClipNow {
         ResultView view;
         int stamp = 0;
     };
     std::optional<ClipNow> clipNow_;
-        std::optional<std::int64_t> frame; // a clip's frame (ADR-2730)
-        std::optional<double> clipTime;
-        double aspect = 0.0; // the picture's width over height when known (a viewer pane knows it); 0: look it up
-    };
     enum class Surface : std::uint8_t { Viewport, Pane, List };
     // What the open field needs besides its words and draft (`composer_`): where it is, and the node question.
     struct Field {
@@ -220,7 +216,6 @@ private:
     std::string editing_;
     std::array<char, 1024> editText_{};
     bool editFocus_ = false;
-    bool showResolved_ = false;
 };
 
 } // namespace avgen::ui::workspace

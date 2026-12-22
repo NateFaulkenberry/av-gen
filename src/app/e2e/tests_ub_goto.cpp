@@ -58,8 +58,7 @@ void addUiBatchGotoTests(std::vector<TestDef>& out) {
             .frames("settle", 6)
             .step("seek to frame 6", [](Driver& d) { d.create()->viewer().clip()->seek(6); return StepResult::done(); })
             .waitFor("frame 6", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 6; }, "frame 6", 10.0)
-            .click("More", in(kResults, "More"))
-            .click("Time note", exactly("", "Time note", 0))
+            .click("Time note, in the transport row", exactly(kResults, "Time note"))
             .frames("let the field open", 6)
             .step("type the words", [](Driver& d) { return d.create()->notes().composing() ? d.typeText("the time") : StepResult::fail("no field"); })
             .key("Enter adds it", "Enter")
@@ -72,7 +71,7 @@ void addUiBatchGotoTests(std::vector<TestDef>& out) {
                      [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frames() == 12 && c->settled(); }, "loaded", 20.0)
             .click("play it", byId(kResults, "##clip-play"))
             .waitFor("it plays", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->playing(); }, "playing", 10.0)
-            .click("Go to frame", exactly(kResults, "Go to frame"))
+            .click("Go to frame", exactly("###create.thread", "Go to frame"))
             .waitFor("the first clip, paused on frame 2", [](Driver& d) { return shows(d, "e2e-g1.mp4", 2); },
                      "the pin's clip shown and paused on its frame", 20.0)
             .step("click the second clip's card", [](Driver& d) { return d.click(withIndex(byId(kResults, "##card"), cardOf(d, "e2e-g2.mp4"))); })
@@ -82,7 +81,7 @@ void addUiBatchGotoTests(std::vector<TestDef>& out) {
                      [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->frames() == 12 && c->settled(); }, "loaded", 20.0)
             .click("play it", byId(kResults, "##clip-play"))
             .waitFor("it plays", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->playing(); }, "playing", 10.0)
-            .click("Go to time", exactly(kResults, "Go to time"))
+            .click("Go to time", exactly("###create.thread", "Go to time"))
             .waitFor("the first clip, paused on frame 6", [](Driver& d) { return shows(d, "e2e-g1.mp4", 6); },
                      "the time note's clip shown and paused on its frame", 20.0)
             .cleanup("pause", [](Driver& d) {

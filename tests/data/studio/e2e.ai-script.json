@@ -396,6 +396,14 @@
       ]
     },
     {
+      "contains": "REVISE-NOTES",
+      "turns": [
+        {
+          "text": "Revised."
+        }
+      ]
+    },
+    {
       "contains": "SPIN-ITER",
       "turns": [
         {

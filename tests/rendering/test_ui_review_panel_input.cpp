@@ -230,11 +230,11 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     h.body = [&] {
         cache.pump();
         notes.update();
-        // As Create draws them (ADR-2671): the viewer's controls on one row, the picture, then the notes under it.
+        // As Create draws them (ADR-2671): the viewer's controls on one row, the picture; the notes list sits in the chat column.
         viewer.drawControls(groups);
         viewer.draw(groups, ImVec2(0.0f, 520.0f));
         notes.drawViewerField(viewer);
-        notes.drawSection(200.0f);
+        notes.drawList(notes.listHeight(200.0f));
     };
     h.frames(3);
     REQUIRE(viewer.panes().size() == 1);
@@ -311,8 +311,9 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
         CHECK(liveCount() == 0);
     }
 
-    SECTION("the Time note button opens its field; typing and Enter add a time note") {
-        // The notes' header shows once there is a note (ADR-2671): make one the way a person does.
+    SECTION("Time note opens its field in the list; typing and Enter add a time note") {
+        // The button is in a clip's transport row (and the Results menu has the item); both call `beginTimeNote`. A still has no
+        // transport row, so this drives the action itself and checks the field in the list and the note it makes.
         h.noteClick(at(picture, 0.5f, 0.5f));
         REQUIRE(notes.composing());
         h.frames(2);
@@ -320,11 +321,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
         h.key(ImGuiKey_Enter);
         REQUIRE(liveCount() == 1);
         h.frames(1);
-        const float below = picture.y + picture.h;
-        const ImVec2 button = h.find("host", "Time note", ImVec2(0.0f, below), ImVec2(1280.0f, below + 80.0f));
-        REQUIRE(button.x >= 0.0f);
-        h.press();
-        h.release();
+        notes.beginTimeNote();
         REQUIRE(notes.composing());
         h.frames(2);
         h.type("the drop hits late");
@@ -434,7 +431,7 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
         viewer.drawControls(groups);
         viewer.draw(groups, ImVec2(0.0f, 520.0f));
         notes.drawViewerField(viewer);
-        notes.drawSection(200.0f);
+        notes.drawList(notes.listHeight(200.0f));
     };
     h.frames(3);
     REQUIRE(viewer.panes().size() == 1);
@@ -567,7 +564,7 @@ struct ClipRig {
             viewer.drawControls(groups);
             viewer.draw(groups, ImVec2(0.0f, 480.0f));
             notes.drawViewerField(viewer);
-            notes.drawSection(160.0f);
+            notes.drawList(notes.listHeight(160.0f));
             // The rail, as Create draws it: the same card, clicked the same way.
             cardMin.clear();
             cardMax.clear();

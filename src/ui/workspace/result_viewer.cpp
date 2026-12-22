@@ -633,7 +633,8 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
               : std::string("Opening...");
     const std::string widest = "00:00.00 / 00:00.00  \xc2\xb7  frame 000000 / 000000";
     const float labelW = std::max(ImGui::CalcTextSize(label.c_str()).x, ImGui::CalcTextSize(widest.c_str()).x);
-    const float trackW = std::max(40.0f, ImGui::GetContentRegionAvail().x - labelW - ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    const float noteW = timeNote ? ImGui::CalcTextSize("Time note").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+    const float trackW = std::max(40.0f, ImGui::GetContentRegionAvail().x - labelW - noteW - ImGui::GetStyle().ItemSpacing.x * 2.0f);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##clip-scrub", ImVec2(trackW, h));
     transportRects_.scrub = ViewRect{at.x, at.y, trackW, h};
@@ -674,6 +675,13 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label.c_str());
+    if (timeNote) {
+        // A note on the moment under the playhead, in the row that shows it.
+        ImGui::SameLine();
+        if (ImGui::Button("Time note")) {
+            timeNote();
+        }
+    }
     (void)width;
 }
 

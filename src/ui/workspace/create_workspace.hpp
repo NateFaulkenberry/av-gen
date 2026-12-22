@@ -137,7 +137,6 @@ public:
     void undoIteration();
     void toggleDetails() { detailsOpen_ = !detailsOpen_; }
     // C1: the next iteration, carrying the open notes (and the words in the message box, if any) in its briefing.
-    void requestRevision();
     void switchAndResume(const std::string& accountId);
     void resumePaused();
     // U-4 (ADR-2391): a Held task's card. `answerDecision` is the engine's, with the option's id; `resumeHeld` after a
@@ -171,10 +170,10 @@ public:
     void closeDetails() { detailsOpen_ = false; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
     // How many delegation cards in the thread are unfolded now (the Studio E2E reads it).
+    [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }
     // The thread's rows as drawn (for the E2E suite), and whether a row (a delegation or a tool's failure) is open.
     [[nodiscard]] std::vector<ThreadRow> threadRows() const;
     [[nodiscard]] bool rowOpen(const std::string& key) const { return expanded_.contains(key); }
-    [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }
     [[nodiscard]] const std::string& statusLine() const { return status_; }
     // The thread's scroll and the composer box's height, as last drawn (the Studio E2E reads them).
     [[nodiscard]] float threadScrollY() const { return threadScrollY_; }

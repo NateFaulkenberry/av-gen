@@ -703,10 +703,27 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             previousAccount = it.account;
         }
 
+        // The notes sent with this iteration: listed under its first message, in the order made.
+        std::vector<std::string> sentNotes;
+        if (in.notes != nullptr) {
+            for (const app::JournalNote& n : *in.notes) {
+                if (n.sentIn == it.id && n.status != "deleted") {
+                    sentNotes.push_back(n.text);
+                }
+            }
+        }
+        const auto withNotes = [&](ThreadRow r) {
+            if (!sentNotes.empty()) {
+                r.feedback = sentNotes.size();
+                r.feedbackLines = std::move(sentNotes);
+                sentNotes.clear();
+            }
+            return r;
+        };
         bool person = false;
         for (const app::JournalMessage& m : messages) {
             if (m.iteration == it.id && m.role == "person") {
-                rows.push_back(messageRow(m, it.n));
+                rows.push_back(withNotes(messageRow(m, it.n)));
                 placed.insert(m.id);
                 person = true;
             }
@@ -720,7 +737,7 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             r.n = it.n;
             r.text = it.request;
             r.at = it.at;
-            rows.push_back(std::move(r));
+            rows.push_back(withNotes(std::move(r)));
         }
         // Notices (a switch of account or of model, ADR-3082) sit after the person's message, before what the turn did.
         if (in.notices != nullptr) {
@@ -759,6 +776,18 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             }
         }
         for (ThreadRow& card : systemCards(it, in.accountLabel)) {
+            if (card.kind == ThreadRowKind::Status && card.key.ends_with("/recovered")) {
+                // "Recovered." follows the last failure it speaks of, so the orchestrator's closing words stay last.
+                std::size_t at = rows.size();
+                for (std::size_t k = rows.size(); k-- > 0 && rows[k].iteration == it.id;) {
+                    if (rows[k].kind == ThreadRowKind::Error && rows[k].folded) {
+                        at = k + 1;
+                        break;
+                    }
+                }
+                rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at), std::move(card));
+                continue;
+            }
             rows.push_back(std::move(card));
         }
         for (const app::JournalMessage& m : messages) {
@@ -776,18 +805,6 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         if (m.role != "agent" && !placed.contains(m.id)) {
             rows.push_back(messageRow(m, 0));
         }
-            if (card.kind == ThreadRowKind::Status && card.key.ends_with("/recovered")) {
-                // "Recovered." follows the last failure it speaks of, so the orchestrator's closing words stay last.
-                std::size_t at = rows.size();
-                for (std::size_t k = rows.size(); k-- > 0 && rows[k].iteration == it.id;) {
-                    if (rows[k].kind == ThreadRowKind::Error && rows[k].folded) {
-                        at = k + 1;
-                        break;
-                    }
-                }
-                rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at), std::move(card));
-                continue;
-            }
     }
     if (in.waiting != nullptr) {
         for (std::size_t i = 0; i < in.waiting->size(); ++i) {

@@ -212,6 +212,7 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
+    viewer_.timeNote = [this] { notes_.beginTimeNote(); };
     viewer_.reveal = [this](const std::filesystem::path& file) {
         if (reveal) {
             reveal(file);
@@ -234,7 +235,7 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     viewer_.noteFrames = [this](const ResultCard& card) {
         std::vector<std::uint64_t> frames;
         for (const Note* n : model_.notes().live()) {
-            if (n->outputFrame && onResult(*n, card.job)) {
+            if (n->outputFrame && n->status == "open" && onResult(*n, card.job)) {
                 frames.push_back(static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n->outputFrame)));
             }
         }
@@ -256,8 +257,6 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
         }
     };
     h.hideMarks = [this] { return hideMarks && hideMarks(); };
-    h.requestRevision = [this] { requestRevision(); };
-    h.revisionGate = [this] { return revisionGate(composerFacts(), model_.notes().openCount()); };
 }
 
 void CreateWorkspace::registerCommands() {
@@ -282,16 +281,6 @@ void CreateWorkspace::registerCommands() {
                  "waits for the next turn";
         c.gate = [this] { return sendGate(composerFacts()); };
         c.run = [this] { send(); };
-        add(std::move(c));
-    }
-    {
-        shell::Command c;
-        c.id = cmd::kRequestRevision;
-        c.label = "Request Revision";
-        c.category = "Create";
-        c.help = "start the next iteration with the open notes in its briefing";
-        c.gate = [this] { return revisionGate(composerFacts(), model_.notes().openCount()); };
-        c.run = [this] { requestRevision(); };
         add(std::move(c));
     }
     {
@@ -357,7 +346,7 @@ void CreateWorkspace::send() {
         return;
     }
     std::string text = sendBody();
-    if (text.empty() && facts.waiting == 0) {
+    if (text.empty() && facts.waiting == 0 && model_.notes().openCount() == 0) {
         draft_.clear();
         return;
     }
@@ -373,7 +362,13 @@ void CreateWorkspace::send() {
     if (!weeklyGuardAllows(false)) {
         return;
     }
-    if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
+    // The open notes go with the message, as the next iteration's briefing: one send, the same payload a revision always had.
+    BriefingFacts briefing;
+    briefing.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+    const bool sent = model_.notes().openCount() > 0
+                          ? model_.requestRevision(std::move(text), briefing, std::chrono::system_clock::now())
+                          : model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now());
+    if (sent) {
         followThread_ = true;
         draft_.clear();
         attached_.clear();
@@ -588,11 +583,7 @@ void CreateWorkspace::drawWeeklyGuard() {
     muted("Your message is kept in the box below.");
     if (anyway) {
         weeklyPass_ = true;
-        if (weeklyPromptRevision_) {
-            requestRevision();
-        } else {
-            send();
-        }
+        send();
         weeklyPass_ = false;
         weeklyPrompt_.clear();
     } else if (switchAccount) {
@@ -612,28 +603,6 @@ void CreateWorkspace::drawWeeklyGuard() {
         } else if (openSettings) {
             openSettings();
         }
-    }
-}
-
-void CreateWorkspace::requestRevision() {
-    if (!revisionGate(composerFacts(), model_.notes().openCount()).enabled()) {
-        return;
-    }
-    std::string text = draft_;
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
-        text.pop_back();
-    }
-    if (!weeklyGuardAllows(true)) {
-        return;
-    }
-    BriefingFacts facts;
-    facts.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
-    if (model_.requestRevision(std::move(text), facts, std::chrono::system_clock::now())) {
-        draft_.clear();
-        selectedId_.clear();
-        status_.clear();
-    } else {
-        status_ = "The revision could not start: an iteration is already running";
     }
 }
 
@@ -1133,6 +1102,7 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
         in.log = &model_.log();
         in.waiting = &model_.waiting();
         in.notices = &notices_;
+    in.notes = &model_.notes().all();
         in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
         ImGui::SetClipboardText(conversationText(buildThread(in)).c_str());
         status_ = "Copied the conversation";
@@ -1254,7 +1224,11 @@ void CreateWorkspace::drawThreadRegion() {
                             (!weeklyPrompt_.empty() && !facts.taskRunning
                                  ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing()
                                  : 0.0f);
-    const float threadH = std::max(60.0f, ImGui::GetContentRegionAvail().y - composerH);
+    // The open notes sit above the message box: the list grows with each note up to a third of the column (at most 240 pt),
+    // then scrolls, and the conversation keeps the rest.
+    const float availH = ImGui::GetContentRegionAvail().y;
+    const float notesH = notes_.listHeight(std::min(240.0f, std::max(90.0f, availH * 0.33f)));
+    const float threadH = std::max(60.0f, availH - composerH - notesH);
     const bool empty = model_.log().iterations().empty() && model_.waiting().empty();
     if (!facts.configured && empty) {
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
@@ -1262,15 +1236,6 @@ void CreateWorkspace::drawThreadRegion() {
         }
         ImGui::EndChild();
     } else if (empty) {
-std::vector<ThreadRow> CreateWorkspace::threadRows() const {
-    ThreadInputs in;
-    in.log = &model_.log();
-    in.waiting = &model_.waiting();
-    in.notices = &notices_;
-    in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
-    return buildThread(in);
-}
-
         if (ImGui::BeginChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
                             "Write to the orchestrator below and send it with Enter. It looks at the project "
@@ -1292,8 +1257,19 @@ std::vector<ThreadRow> CreateWorkspace::threadRows() const {
     } else {
         drawThread(threadH);
     }
+    notes_.drawList(notesH);
     drawComposer();
     ImGui::End();
+}
+
+std::vector<ThreadRow> CreateWorkspace::threadRows() const {
+    ThreadInputs in;
+    in.log = &model_.log();
+    in.waiting = &model_.waiting();
+    in.notices = &notices_;
+    in.notes = &model_.notes().all();
+    in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
+    return buildThread(in);
 }
 
 void CreateWorkspace::drawThread(float height) {
@@ -1301,6 +1277,7 @@ void CreateWorkspace::drawThread(float height) {
     in.log = &model_.log();
     in.waiting = &model_.waiting();
     in.notices = &notices_;
+    in.notes = &model_.notes().all();
     in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
     const std::vector<ThreadRow> rows = buildThread(in);
 
@@ -1454,7 +1431,26 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         }
         // The feedback sub-row: the notes sent with this message (C1). Nothing when there are none.
         if (row.kind == ThreadRowKind::Person && row.feedback > 0) {
-            muted(fmt::format("Feedback on {} result{}", row.feedback, row.feedback == 1 ? "" : "s"));
+            muted(fmt::format("{} note{} sent with it", row.feedback, row.feedback == 1 ? "" : "s"));
+            for (std::size_t i = 0; i < row.feedbackLines.size(); ++i) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
+                selectableText(fmt::format("{}/note{}", row.key, i), row.feedbackLines[i], std::max(60.0f, width - kAvatar - 50.0f),
+                               p.textMuted);
+            }
+        }
+        ImGui::EndGroup();
+        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
+        split.SetCurrentChannel(dl, 0);
+        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + cardW, bottomY), p.lane, 4.0f);
+        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f,
+                          ImDrawFlags_RoundCornersLeft);
+        split.Merge(dl);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+        break;
+    }
+    case ThreadRowKind::Error: {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
         if (row.folded) {
             // A tool's failure: one line (the tool and the first line of what it said) that opens on a click.
             const bool open = expandAll_ || expanded_.contains(row.key);
@@ -1481,20 +1477,6 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
                 break;
             }
         }
-        }
-        ImGui::EndGroup();
-        const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
-        split.SetCurrentChannel(dl, 0);
-        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + cardW, bottomY), p.lane, 4.0f);
-        dl->AddRectFilled(ImVec2(x0, at.y), ImVec2(x0 + 3.0f, bottomY), withAlpha(accent, 0.9f), 2.0f,
-                          ImDrawFlags_RoundCornersLeft);
-        split.Merge(dl);
-        ImGui::SetCursorScreenPos(ImVec2(at.x, bottomY));
-        ImGui::Dummy(ImVec2(width, 0.0f));
-        break;
-    }
-    case ThreadRowKind::Error: {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImDrawListSplitter split;
         split.Split(dl, 2);
@@ -1988,7 +1970,6 @@ void CreateWorkspace::drawComposer() {
             if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
                 (void)commands->invoke(cmd::kSend, ctx);
             }
-            ImGui::PopStyleColor();
         }
     }
     ImGui::EndGroup();
@@ -2050,7 +2031,6 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
-    ImGui::MenuItem("Show resolved notes", nullptr, &notes_.showResolved(), project);
     ImGui::Separator();
     kit::caption("The list shows");
     for (ResultFilter f : {ResultFilter::Everything, ResultFilter::Stills, ResultFilter::Clips, ResultFilter::ThisIteration}) {
@@ -2117,7 +2097,6 @@ void CreateWorkspace::drawResults() {
         return;
     }
     if (everything.empty()) {
-        notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.45f));
         kit::emptyState(kit::icon::kRender, "No results yet",
                         "The renders the orchestrator makes in each iteration appear here, newest first. Renders made "
                         "by hand show under Other results.");
@@ -2139,7 +2118,6 @@ void CreateWorkspace::drawResults() {
             captureMode_.reset();
         }
     }
-    notes_.drawSection(std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.5f));
     if (groups.empty()) {
         kit::gap(kit::Gap::Group);
         muted(fmt::format("Nothing matches the filter ({}). Change it under More.", filterLabel(filter_)), true);
