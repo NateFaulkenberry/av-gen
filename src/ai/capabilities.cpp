@@ -82,10 +82,14 @@ const std::vector<DomainCapability> kDomains = {
      "Not exposed in this pass. Terrain generation is being reworked concurrently and its "
      "parameter surface is in flux. The LOD and view-distance knobs on an existing terrain node "
      "are reachable through the parameter domain today."},
-    {"water", "Water", {}, false,
-     "Not exposed in this pass. Water bodies and their rendering are being reworked concurrently. "
-     "Whatever water parameters the current scene registers can be found and set through the "
-     "parameter domain."},
+    // ADR-3171: water bodies are placed with scene.create_water and changed with scene.set_water (scene domain).
+    {"water", "Water",
+     "Still water bodies (ponds, lakes, a stream bed's worth of water) made with scene.create_water from an outline, an "
+     "ellipse or a centreline and a level, and changed with scene.set_water: ripples, a soft shoreline, depth colour and "
+     "reflections of the scene around it.",
+     true,
+     "Not exposed: water that flows along a stream, waterfalls, and routing a body's settings to a signal. Whatever water "
+     "parameters a terrain's own water registers can be found and set through the parameter domain."},
     {"navigation", "Navigation and character behaviour", {}, false,
      "Not exposed in this pass. The navigation and entity-behaviour surfaces are being reworked "
      "concurrently."},

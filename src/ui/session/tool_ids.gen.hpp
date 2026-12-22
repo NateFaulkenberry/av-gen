@@ -170,9 +170,11 @@ inline constexpr ToolId document_patch{.name = "document.patch", .domain = "docu
 inline constexpr ToolId project_validate{.name = "project.validate", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId project_validate_start{.name = "project.validate_start", .domain = "project", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
+inline constexpr ToolId scene_create_water{.name = "scene.create_water", .domain = "scene", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to draw the new surface, which stalls the live frame"};
+inline constexpr ToolId scene_set_water{.name = "scene.set_water", .domain = "scene", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to redraw the water, which stalls the live frame"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 158> kAll{
+inline constexpr std::array<ToolId, 160> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -330,6 +332,8 @@ inline constexpr std::array<ToolId, 158> kAll{
     document_patch,
     project_validate,
     project_validate_start,
-    material_set_textures};
+    material_set_textures,
+    scene_create_water,
+    scene_set_water};
 
 } // namespace avgen::ui::session::tool

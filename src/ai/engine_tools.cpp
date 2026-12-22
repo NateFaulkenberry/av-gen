@@ -455,6 +455,9 @@ json nodeSummary(const scene::CompositionNode& node, bool full) {
                 }
                 seen.push_back(e.materialName);
                 json m{{"name", e.materialName}};
+                if (!node.waterMaterialsJson.is_null() && node.waterMaterialsJson.contains(e.materialName)) {
+                    m["water"] = node.waterMaterialsJson.at(e.materialName); // ADR-3171: drawn as the engine's water
+                }
                 for (const auto& mt : node.materialTextures) {
                     if (mt.material != e.materialName) {
                         continue;
@@ -739,7 +742,7 @@ json outputSchemaFor(std::string_view name) {
         json n = node;
         n["properties"]["parameters"] = schema::array(schema::string("path"), "The parameters that drive it");
         n["required"].push_back("parameters");
-        n["properties"]["materials"] = schema::array(any("{name, textures?: slot -> file, uvScale?, normalConvention?}"),
+        n["properties"]["materials"] = schema::array(any("{name, water?: the water settings it is drawn with, textures?: slot -> file, uvScale?, normalConvention?}"),
                                                      "A model node's materials, with any maps material.set_textures gave them");
         return n;
     }

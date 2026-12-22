@@ -98,6 +98,18 @@ shows how one works.
 - **Call `bpy.context.view_layer.update()`** before reading `matrix_world` or other computed values after changing a
   transform, a parent or a modifier.
 
+## Water
+
+Do not model water for the engine to show as water, and do not texture a plane to look like it. Model the **ground**
+that holds it: a hollow for the pond, a trough for the stream bed, banks that rise on either side, with a bed material
+(mud, gravel, sand) that is right when seen through a few centimetres of clear water. The engine agent lays the water
+over the hollow with `scene.create_water`: ripples, reflections and a soft shoreline come from the engine, not from the
+mesh. Hand over, in your closing paragraph, where the hollow is and how deep it is: the world position of the lowest
+point of the bed, the height of the lowest bank, and the outline of the pool or the centreline and width of the stream,
+in metres, so the water can be set between them. Keep the bed lower than the banks everywhere inside that outline,
+and leave the banks without a hard rim at the waterline. Only when the person supplies a model that already has a lake
+sheet in it, give that material a plain name (`lake_water`): the engine agent can mark that material as water on its node.
+
 ## Previews
 
 Every PNG you write into `AVGEN_PREVIEW` (`art/preview/`) becomes a card in Create's Results that the person can open
