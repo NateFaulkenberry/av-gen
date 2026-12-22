@@ -938,6 +938,32 @@ std::vector<SbsNodeDef> parseAtomic(const std::string& text) {
 
 // ---- the catalogue ----------------------------------------------------------------------------------------------------
 
+namespace {
+// The type of a node's value as a package sets it: its constant, or what a plain read of a setting returns.
+std::string learnedType(const SbsXml& v) {
+    static const std::map<std::string, std::string> tags{
+        {"constantValueFloat1", "FLOAT1"}, {"constantValueFloat2", "FLOAT2"}, {"constantValueFloat3", "FLOAT3"},
+        {"constantValueFloat4", "FLOAT4"}, {"constantValueInt32", "INTEGER1"}, {"constantValueInt1", "INTEGER1"},
+        {"constantValueInt2", "INTEGER2"}, {"constantValueInt3", "INTEGER3"}, {"constantValueInt4", "INTEGER4"},
+        {"constantValueBool", "BOOLEAN"}, {"constantValueString", "STRING"}};
+    if (const auto it = tags.find(v.name); it != tags.end()) {
+        return it->second;
+    }
+    if (v.name == "dynamicValue") {
+        if (const SbsXml* pns = v.child("paramNodes"); pns != nullptr && pns->kids.size() == 1) {
+            static const std::map<std::string, std::string> gets{
+                {"get_float1", "FLOAT1"},     {"get_float2", "FLOAT2"},     {"get_float3", "FLOAT3"},   {"get_float4", "FLOAT4"},
+                {"get_integer1", "INTEGER1"}, {"get_integer2", "INTEGER2"}, {"get_integer3", "INTEGER3"}, {"get_integer4", "INTEGER4"},
+                {"get_bool", "BOOLEAN"}};
+            if (const auto it = gets.find(pns->kids[0]->childV("function")); it != gets.end()) {
+                return it->second;
+            }
+        }
+    }
+    return {};
+}
+} // namespace
+
 Result<void> DesignerCatalogue::ensureLoaded() {
     const std::lock_guard lock(mutex_);
     if (loaded_) {
@@ -961,6 +987,22 @@ Result<void> DesignerCatalogue::ensureLoaded() {
         }
     }
     std::sort(files.begin(), files.end());
+    // A setting a node takes that the reference does not list (older names still in use) is learned from how Designer's own
+    // packages set it, so a graph that uses one is not called wrong.
+    const auto learn = [&](const std::string& filter, const std::string& name, const std::string& type) {
+        for (SbsNodeDef& d : atomic) {
+            if (d.name == filter) {
+                if (d.setting(name) == nullptr) {
+                    SbsSetting s;
+                    s.id = name;
+                    s.type = type;
+                    s.label = name;
+                    d.settings.push_back(std::move(s));
+                }
+                return;
+            }
+        }
+    };
     for (const fs::path& f : files) {
         const auto size = fs::file_size(f, ec);
         if (ec || size > (16u << 20)) {
@@ -982,6 +1024,26 @@ Result<void> DesignerCatalogue::ensureLoaded() {
             stack.pop_back();
             for (const auto& k : e->kids) {
                 if (k->name == "graph") {
+                    if (const SbsXml* cn = k->child("compNodes")) {
+                        for (const SbsXml* node : cn->children("compNode")) {
+                            const SbsXml* ci = node->child("compImplementation");
+                            const SbsXml* cf = ci != nullptr ? ci->child("compFilter") : nullptr;
+                            const SbsXml* ps = cf != nullptr ? cf->child("parameters") : nullptr;
+                            if (ps == nullptr) {
+                                continue;
+                            }
+                            for (const SbsXml* p : ps->children("parameter")) {
+                                const SbsXml* pv = p->child("paramValue");
+                                if (pv == nullptr || pv->kids.empty()) {
+                                    continue;
+                                }
+                                std::string type = learnedType(*pv->kids[0]);
+                                if (!type.empty()) {
+                                    learn(cf->childV("filter"), p->childV("name"), type);
+                                }
+                            }
+                        }
+                    }
                     SbsNodeDef d = sbsGraphInterface(*k);
                     if (d.name.empty() || d.outputs.empty()) {
                         continue;

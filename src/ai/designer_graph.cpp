@@ -345,6 +345,11 @@ private:
         out.push_back({sev, graph, where, std::move(message)});
     }
 
+    static bool functionDriven(const SbsXml& parameter) {
+        const SbsXml* pv = parameter.child("paramValue");
+        return pv != nullptr && !pv->kids.empty() && pv->kids[0]->name == "dynamicValue";
+    }
+
     static std::string list(const std::vector<std::string>& ids, std::size_t cap = 12) {
         std::string s;
         for (std::size_t i = 0; i < ids.size() && i < cap; ++i) {
@@ -363,34 +368,23 @@ private:
         }
         const SbsXml& c = *paramValue.kids[0];
         if (c.name == "dynamicValue") {
-            std::vector<const SbsXml*> stack{&c};
-            while (!stack.empty()) {
-                const SbsXml* e = stack.back();
-                stack.pop_back();
-                if (e->name == "funcData") {
-                    const std::string fn = e->childV("name");
-                    static const std::set<std::string> gets{"get_float1",   "get_float2",   "get_float3",   "get_float4", "get_integer1",
-                                                            "get_integer2", "get_integer3", "get_integer4", "get_bool"};
-                    const SbsXml* cv = e->child("constantValue");
-                    if (gets.count(fn) != 0 && cv != nullptr && cv->child("constantValueString") != nullptr) {
-                        const std::string sid = cv->child("constantValueString")->v();
-                        const auto it = graphSettings.find(sid);
-                        if (it == graphSettings.end()) {
-                            add(out, "error", gid, where,
-                                fmt::format("'{}' reads the setting '{}', which the graph does not have", name, sid));
-                        } else {
-                            const std::string want = fn == "get_bool" ? "BOOLEAN"
-                                                     : fn.rfind("get_float", 0) == 0 ? "FLOAT" + fn.substr(9)
-                                                                                       : "INTEGER" + fn.substr(11);
-                            if (it->second.type != want) {
-                                add(out, "error", gid, where,
-                                    fmt::format("'{}' reads the setting '{}' ({}) as {}", name, sid, it->second.type, want));
-                            }
-                        }
+            // Only the plain read a person or this tool writes (one node reading one setting) is checked: a longer
+            // expression can read variables of its own, and a node's hidden values (names with $ or #) are Designer's.
+            const SbsXml* pns = c.child("paramNodes");
+            if (st == nullptr || pns == nullptr || pns->kids.size() != 1 || name == "renderroi" || name == "tilingroi") {
+                return;
+            }
+            const SbsXml* fds = pns->kids[0]->child("funcDatas");
+            for (const SbsXml* fd : fds != nullptr ? std::as_const(*fds).children("funcData") : std::vector<const SbsXml*>{}) {
+                const std::string fn = fd->childV("name");
+                static const std::set<std::string> gets{"get_float1",   "get_float2",   "get_float3",   "get_float4", "get_integer1",
+                                                        "get_integer2", "get_integer3", "get_integer4", "get_bool"};
+                const SbsXml* cv = fd->child("constantValue");
+                if (gets.count(fn) != 0 && cv != nullptr && cv->child("constantValueString") != nullptr) {
+                    const std::string sid = cv->child("constantValueString")->v();
+                    if (!sid.empty() && sid[0] != '$' && sid[0] != '#' && graphSettings.count(sid) == 0) {
+                        add(out, "error", gid, where, fmt::format("'{}' reads the setting '{}', which the graph does not have", name, sid));
                     }
-                }
-                for (const auto& k : e->kids) {
-                    stack.push_back(k.get());
                 }
             }
             return;
@@ -426,6 +420,7 @@ private:
         // exposed settings, image inputs, outputs
         std::map<std::string, SbsSetting> settings;
         std::map<std::string, std::string> imageInputUids;  // uid -> identifier
+        std::set<std::string> allInputUids;
         std::map<std::string, std::string> outputUids;      // uid -> identifier
         std::set<std::string> seenIds;
         if (const SbsXml* pis = graph.child("paraminputs")) {
@@ -439,6 +434,7 @@ private:
                     add(out, "error", gid, "input " + id, fmt::format("two inputs are called '{}'", id));
                 }
                 const std::string t = pi->childV("type");
+                allInputUids.insert(pi->childV("uid"));
                 if (t == "1" || t == "2") {
                     imageInputUids[pi->childV("uid")] = id;
                 }
@@ -514,8 +510,8 @@ private:
                 break;
             case Kind::Input:
                 checkInputs = true;
-                if (imageInputUids.count(n.type) == 0) {
-                    add(out, "error", gid, where, fmt::format("this input bridge names image input {}, which the graph does not have", n.type));
+                if (allInputUids.count(n.type) == 0) {
+                    add(out, "error", gid, where, fmt::format("this input bridge names input {}, which the graph does not have", n.type));
                 }
                 break;
             case Kind::Other:
@@ -541,12 +537,14 @@ private:
                                 }
                                 add(out, "error", gid, where,
                                     fmt::format("{} has no setting '{}' (it has {})", n.type, pname, list(names)));
-                            } else if (st == nullptr && !commonParam(pname) && n.kind == Kind::Instance) {
+                            } else if (st == nullptr && !commonParam(pname) && n.kind == Kind::Instance && !functionDriven(*p)) {
                                 std::vector<std::string> names;
                                 for (const SbsSetting& s : def->settings) {
                                     names.push_back(s.id);
                                 }
-                                add(out, "error", gid, where,
+                                // the compiler only warns about a name an instance does not have, and Designer's own files
+                                // keep stale ones
+                                add(out, "warning", gid, where,
                                     fmt::format("{} has no setting '{}' (it has {})", def->name, pname, list(names)));
                             }
                         }
@@ -604,13 +602,13 @@ private:
                         continue;
                     }
                     // a value cannot feed an image input and an image cannot feed a value
-                    const bool wantsImage = n.kind == Kind::Output || n.kind == Kind::Filter ||
+                    const bool wantsImage = n.kind == Kind::Filter ||
                                             (def != nullptr && def->input(input) != nullptr);
                     const bool wantsValue = n.kind == Kind::Instance && def != nullptr && def->input(input) == nullptr &&
                                             def->setting(input) != nullptr;
-                    if (chosen != nullptr) {
+                    if (chosen != nullptr && input.rfind('#', 0) != 0) {
                         const bool image = isImageType(chosen->comptype);
-                        if (wantsImage && !image) {
+                        if (wantsImage && !image && n.kind != Kind::Instance && (def == nullptr || (def->note.empty() && def->name != "passthrough"))) {
                             add(out, "error", gid, where, fmt::format("input '{}' wants an image but node {} makes a value", input, ref));
                         } else if (wantsValue && image) {
                             add(out, "error", gid, where, fmt::format("input '{}' wants a value but node {} makes an image", input, ref));

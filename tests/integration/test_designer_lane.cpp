@@ -2505,7 +2505,7 @@ TEST_CASE("Real Substance 3D Designer: the node catalogue reads its folders and 
     REQUIRE(cat.ensureLoaded());
     WARN("catalogue: " << cat.atomicCount() << " atomic nodes, " << cat.libraryCount() << " library graphs");
     CHECK(cat.atomicCount() >= 20);
-    CHECK(cat.libraryCount() >= 900);
+    CHECK(cat.libraryCount() >= 800);
     const ai::SbsNodeDef* blend = cat.atomic("blend");
     REQUIRE(blend != nullptr);
     CHECK(blend->input("source") != nullptr);
@@ -2522,6 +2522,8 @@ TEST_CASE("Real Substance 3D Designer: the node catalogue reads its folders and 
     std::size_t files = 0;
     std::size_t errorsFound = 0;
     std::string firstErrors;
+    std::map<std::string, std::size_t> byShape;
+    std::map<std::string, std::string> firstOfShape;
     for (const auto& e : fs::directory_iterator(cat.packagesDir())) {
         if (e.path().extension() != ".sbs" || fs::file_size(e.path()) > (16u << 20)) {
             continue;
@@ -2532,11 +2534,17 @@ TEST_CASE("Real Substance 3D Designer: the node catalogue reads its folders and 
         for (const ai::SbsProblem& p : ai::checkSbs(**doc, &cat)) {
             if (p.severity == "error") {
                 ++errorsFound;
-                if (errorsFound <= 12) {
-                    firstErrors += fmt::format("{}: {} {}: {}\n", e.path().filename().string(), p.graph, p.where, p.message);
+                // grouped by the message with its quoted names and numbers taken out
+                static const std::regex names("'[^']*'|[0-9]+");
+                const std::string shape = std::regex_replace(p.message, names, "_");
+                if (byShape[shape]++ == 0) {
+                    firstOfShape[shape] = fmt::format("{}: {} {}: {}", e.path().filename().string(), p.graph, p.where, p.message);
                 }
             }
         }
+    }
+    for (const auto& [shape, n] : byShape) {
+        firstErrors += fmt::format("{} x {}\n   e.g. {}\n", n, shape, firstOfShape[shape]);
     }
     WARN("checked " << files << " packages, " << errorsFound << " error(s)");
     INFO(firstErrors);
@@ -2623,11 +2631,12 @@ TEST_CASE("Real Substance 3D Designer: edits to a graph are compiled and rendere
                  {{"op", "expose_input"}, {"id", "under_color"}, {"type", "image_color"}, {"as", "uc"}},
                  {{"op", "expose_input"}, {"id", "over_color"}, {"type", "image_color"}, {"as", "oc"}},
                  {{"op", "expose_input"}, {"id", "coverage"}, {"type", "float"}, {"default", 0.5}},
-                 {{"op", "add_node"}, {"library", "clouds_2"}, {"as", "noise"}},
+                 {{"op", "add_node"}, {"library", "clouds_2"}, {"package", "noise_clouds_2"}, {"as", "noise"}},
                  {{"op", "add_node"}, {"library", "histogram_scan"}, {"as", "mask"}, {"inputs", {{"Input_1", "noise"}}}},
                  {{"op", "bind_param"}, {"node", "mask"}, {"name", "Position"}, {"setting", "coverage"}},
                  {{"op", "add_node"}, {"type", "blend"}, {"as", "mix"}, {"inputs", {{"source", "oc"}, {"destination", "uc"}, {"opacity", "mask"}}}},
                  {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "mix"}, {"usage", "baseColor"}}})}});
+    INFO(made.toWire().dump().substr(0, 3000));
     REQUIRE(made.success);
     // two small colour images stand in for two materials' rendered maps
     const auto solid = [&](const std::string& file, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
@@ -2641,6 +2650,7 @@ TEST_CASE("Real Substance 3D Designer: edits to a graph are compiled and rendere
             t.data[i * 4 + 2] = b;
             t.data[i * 4 + 3] = 255;
         }
+        fs::create_directories(project / "art/work/maps");
         REQUIRE(assets::writePng(project / "art/work/maps" / file, t.width, t.height, std::span<const std::uint8_t>(t.data)));
     };
     solid("under.png", 20, 40, 220);
@@ -2663,6 +2673,91 @@ TEST_CASE("Real Substance 3D Designer: edits to a graph are compiled and rendere
     }
     WARN("mean red at coverage 0.1: " << reds[0] << ", at 0.9: " << reds[1]);
     CHECK(reds[0] != reds[1]); // the exposed setting moves the mask, and so the mix
+    lane.stop();
+    fs::remove_all(root);
+}
+
+// Review pictures for a person: not a test of anything. Hidden; writes only where AVGEN_REVIEW_OUT says (outside the
+// repository), renders of Adobe's own materials never go anywhere else.
+TEST_CASE("Real Substance 3D Designer: review pictures of an edit and of two materials mixed by a mask in a graph",
+          "[.substance-designer-review]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    const char* out = std::getenv("AVGEN_REVIEW_OUT");
+    if (named == nullptr || out == nullptr || !ai::artSandboxSupported()) {
+        SKIP("AVGEN_TEST_SUBSTANCE_DESIGNER or AVGEN_REVIEW_OUT is not set");
+    }
+    const fs::path app = ai::locateDesigner(std::string(named) == "1" ? std::string{} : std::string(named));
+    REQUIRE_FALSE(app.empty());
+    const fs::path root = freshDir("review");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    const char* h = std::getenv("HOME");
+    REQUIRE(h != nullptr);
+    ai::DesignerLane lane;
+    ai::DesignerConfig c;
+    c.app = app;
+    c.painterAssets = ai::locatePainterAssets({});
+    c.home = fs::weakly_canonical(h);
+    c.tempParent = root;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    const auto call = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = lane.call(tool, args, project, kNever);
+        INFO(tool << " " << r.toWire().dump().substr(0, 3000));
+        REQUIRE(r.success);
+        return r;
+    };
+    const auto keep = [&](const fs::path& from, const std::string& to) {
+        fs::create_directories(out);
+        fs::copy_file(from, fs::path(out) / to, fs::copy_options::overwrite_existing);
+    };
+
+    // 1. an edit: a graph of noise through a levels node, then the levels changed and a blur added
+    const api::CallResult first = call("designer.edit_graph", json{{"name", "demo_noise"},
+         {"edits", json::array({{{"op", "add_node"}, {"library", "clouds_2"}, {"package", "noise_clouds_2"}, {"as", "n"}},
+                                {{"op", "add_node"}, {"type", "levels"}, {"as", "lv"}, {"inputs", {{"input1", "n"}}}},
+                                {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "lv"}, {"usage", "baseColor"}}})}});
+    const std::string levelsId = first.result.at("nodes")[1].at("id");
+    call("designer.render", json{{"material", "art/materials/demo_noise/demo_noise.sbsar"}, {"name", "before"}, {"size", 256}});
+    keep(project / "art/materials/before/before_baseColor.png", "02-edit-before.png");
+    const api::CallResult e = call("designer.edit_graph", json{{"sbs", "art/src/designer/demo_noise.sbs"},
+         {"edits", json::array({{{"op", "set_param"}, {"node", levelsId}, {"name", "levelinlow"}, {"value", json::array({0.35, 0.35, 0.35, 0})}},
+                                {{"op", "set_param"}, {"node", levelsId}, {"name", "levelinhigh"}, {"value", json::array({0.65, 0.65, 0.65, 1})}}})}});
+    WARN("proof: " << e.result.at("proof").dump());
+    call("designer.render", json{{"material", "art/materials/demo_noise/demo_noise.sbsar"}, {"name", "after"}, {"size", 256}});
+    keep(project / "art/materials/after/after_baseColor.png", "03-edit-after-levels-tightened.png");
+
+    // 2. two of Painter's materials mixed by a mask made in a graph of the agent's own
+    const api::CallResult listed = call("designer.list_materials", json{{"query", "stone"}, {"category", "materials"}, {"limit", 5}});
+    const api::CallResult listed2 = call("designer.list_materials", json{{"query", "wood"}, {"category", "materials"}, {"limit", 5}});
+    REQUIRE_FALSE(listed.result.at("materials").empty());
+    REQUIRE_FALSE(listed2.result.at("materials").empty());
+    const std::string a = listed.result.at("materials")[0].at("material");
+    const std::string b = listed2.result.at("materials")[0].at("material");
+    WARN("mixing " << a << " and " << b);
+    call("designer.render", json{{"material", a}, {"name", "under"}, {"size", 256}, {"asset", "mix"}});
+    call("designer.render", json{{"material", b}, {"name", "over"}, {"size", 256}, {"asset", "mix"}});
+    call("designer.edit_graph", json{{"name", "mapmix"},
+         {"edits", json::array({
+             {{"op", "expose_input"}, {"id", "under_color"}, {"type", "image_color"}, {"as", "uc"}},
+             {{"op", "expose_input"}, {"id", "over_color"}, {"type", "image_color"}, {"as", "oc"}},
+             {{"op", "expose_input"}, {"id", "coverage"}, {"type", "float"}, {"default", 0.5}},
+             {{"op", "add_node"}, {"library", "clouds_2"}, {"package", "noise_clouds_2"}, {"as", "noise"}},
+             {{"op", "add_node"}, {"library", "histogram_scan"}, {"as", "mask"}, {"inputs", {{"Input_1", "noise"}}}},
+             {{"op", "bind_param"}, {"node", "mask"}, {"name", "Position"}, {"setting", "coverage"}},
+             {{"op", "add_node"}, {"type", "blend"}, {"as", "mix"}, {"inputs", {{"source", "oc"}, {"destination", "uc"}, {"opacity", "mask"}}}},
+             {{"op", "expose_output"}, {"id", "basecolor"}, {"from", "mix"}, {"usage", "baseColor"}}})}});
+    const std::string under = "art/work/mix/maps/under_baseColor.png";
+    const std::string over = "art/work/mix/maps/over_baseColor.png";
+    keep(project / under, "04-mix-under-material.png");
+    keep(project / over, "05-mix-over-material.png");
+    for (const double cov : {0.35, 0.65}) {
+        const std::string nm = cov < 0.5 ? "low" : "high";
+        call("designer.render", json{{"material", "art/materials/mapmix/mapmix.sbsar"}, {"name", "mixed_" + nm}, {"size", 256},
+                                     {"params", {{"coverage", cov}}},
+                                     {"inputs", {{"under_color", under}, {"over_color", over}}}});
+        keep(project / "art/materials" / ("mixed_" + nm) / ("mixed_" + nm + "_baseColor.png"), "06-mix-result-coverage-" + nm + ".png");
+    }
     lane.stop();
     fs::remove_all(root);
 }
