@@ -39,7 +39,7 @@ script again.
 
 `hou`, and:
 
-- `AVGEN_ART`, `AVGEN_OUT` (`art/out`), `AVGEN_WORK` (`art/work`), `AVGEN_PREVIEW`, `AVGEN_SRC`;
+- `AVGEN_ART`, `AVGEN_OUT` (`art/out`), `AVGEN_WORK` (`art/work`), `AVGEN_PREVIEW`, `AVGEN_SRC`, `AVGEN_SCRATCH` (throwaway files; removed when the run ends);
 - `AVGEN_CAPABILITIES`: `licence`, `gltfExport`, `objExport`, `watermarkedRenders`;
 - `avgen_export_obj(node, asset)`: a SOP's geometry to `art/work/<asset>/<asset>.obj` plus `handoff.json`. Geometry,
   normals and UVs only: no materials. Finish it in Blender (see the art-apps skill);

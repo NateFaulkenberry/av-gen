@@ -572,6 +572,72 @@ TEST_CASE("The produced-file diff: new and changed files under art/, hashed; lin
     fs::remove_all(project);
 }
 
+TEST_CASE("A run's scratch is removed when it ends: new trial/scratch folders and AVGEN_SCRATCH, nothing else",
+          "[ai][art][scratch]") {
+    const fs::path project = freshDir("scratch");
+    // What an earlier run left, and what a run keeps.
+    writeFile(project / "art" / "work" / "trial_old" / "keep.png", "old");
+    writeFile(project / "art" / "work" / "crate" / "maps" / "crate_baseColor.png", "c");
+    writeFile(project / "art" / "src" / "blender" / "crate.blend", "s");
+    const ai::ArtScratchState before = ai::scanArtScratch(project);
+    // What this run makes.
+    writeFile(project / "art" / "work" / "trial_1" / "a.png", "a");
+    writeFile(project / "art" / "work" / "Scratch-2" / "b.png", "b");
+    writeFile(project / "art" / "work" / "_scratch" / "bake" / "n.npy", "n");
+    writeFile(project / "art" / "work" / "crate" / "tmp_bake" / "m.npy", "m");
+    writeFile(project / "art" / "work" / "crate" / "trial_3" / "t.png", "t");
+    writeFile(project / "art" / "work" / "crate" / "maps" / "crate_height.png", "h");
+    writeFile(project / "art" / "work" / "terrain_valley" / "t.obj", "o"); // "t" is not a scratch name
+    writeFile(project / "art" / "out" / "crate.glb", "g");
+    writeFile(project / "art" / "preview" / "trial_view.png", "p"); // a file, outside work: kept
+    const std::vector<std::string> gone = ai::pruneRunScratch(project, before);
+    CHECK(std::set<std::string>(gone.begin(), gone.end()) ==
+          std::set<std::string>{"art/work/trial_1", "art/work/Scratch-2", "art/work/_scratch", "art/work/crate/tmp_bake",
+                                "art/work/crate/trial_3"});
+    CHECK_FALSE(fs::exists(project / "art/work/_scratch"));
+    CHECK_FALSE(fs::exists(project / "art/work/crate/trial_3"));
+    // Kept: the older folder, the maps, the source, the export, the preview, an ordinary work folder.
+    for (const char* kept : {"art/work/trial_old/keep.png", "art/work/crate/maps/crate_baseColor.png",
+                             "art/work/crate/maps/crate_height.png", "art/src/blender/crate.blend", "art/out/crate.glb",
+                             "art/preview/trial_view.png", "art/work/terrain_valley/t.obj"}) {
+        INFO(kept);
+        CHECK(fs::is_regular_file(project / kept));
+    }
+    CHECK(ai::pruneRunScratch(project, ai::scanArtScratch(project)).empty());
+    fs::remove_all(project);
+}
+
+TEST_CASE("blender.run clears the run's scratch before it lists what it produced", "[ai][art][scratch]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("scratchrun");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    const api::CallResult r = lane.call(
+        "blender.run",
+        json{{"code", "glb out/crate.glb 0.5 0.5 0.5\npng work/trial_1/test.png 1 2 3\npng work/_scratch/bake.png 1 2 3\npng work/crate/maps/crate_height.png 9 9 9\n"},
+             {"asset", "crate"}},
+        [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK_FALSE(fs::exists(project / "art/work/trial_1"));
+    CHECK_FALSE(fs::exists(project / "art/work/_scratch"));
+    CHECK(fs::is_regular_file(project / "art/work/crate/maps/crate_height.png"));
+    CHECK(fs::is_regular_file(project / "art/out/crate.glb"));
+    CHECK(fs::is_regular_file(project / "art/src/blender/crate.blend"));
+    CHECK(r.result.at("scratchCleared").size() == 2);
+    for (const json& f : r.result.at("produced")) {
+        CHECK(f.at("path").get<std::string>().find("trial_1") == std::string::npos);
+        CHECK(f.at("path").get<std::string>().find("_scratch") == std::string::npos);
+    }
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("Finding blender-mcp: its venv, its source checkout and its interpreter under its real name; uv and env refused",
           "[ai][art][adr2419]") {
     const fs::path root = freshDir("inspect");

@@ -50,6 +50,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -123,6 +124,17 @@ struct ProducedFile {
 // New and changed files (hashed), and the paths that went away.
 [[nodiscard]] std::vector<ProducedFile> producedFiles(const std::filesystem::path& project, const ArtFolderState& before,
                                                       const ArtFolderState& after, std::vector<std::string>* removed = nullptr);
+// ---- a run's scratch ----
+
+// The folders under art/work (and art/work/<asset>) a run's scratch may be in, as they were before it began.
+using ArtScratchState = std::set<std::string>;
+[[nodiscard]] ArtScratchState scanArtScratch(const std::filesystem::path& project);
+// When a run ends: removes what it left as scratch. That is every folder it made under art/work/_scratch (the run's own
+// scratch folder, AVGEN_SCRATCH), and any new folder directly under art/work or art/work/<asset> whose name starts with
+// trial, scratch, tmp or temp (any case, with or without a leading underscore, dot or dash). Folders that were there
+// before the run, and everything outside art/work (sources, exports, previews, maps), are never touched. Returns the
+// folders removed, relative to the project.
+std::vector<std::string> pruneRunScratch(const std::filesystem::path& project, const ArtScratchState& before);
 // An asset name Studio accepts for a source file: letters, digits, - and _, at most 64.
 [[nodiscard]] bool plainAssetName(const std::string& name);
 // The asset a run made, when it was not named: the first GLB it wrote into art/out, else the first art/work/<asset>/

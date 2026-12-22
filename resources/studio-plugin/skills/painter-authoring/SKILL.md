@@ -34,10 +34,11 @@ The model needs UVs. One call is about 20 s for a simple model at 2048.
 | `art/work/<asset>/maps/<asset>_baseColor.png` | colour, sRGB |
 | `art/work/<asset>/maps/<asset>_orm.png` | R ambient occlusion, G roughness, B metallic |
 | `art/work/<asset>/maps/<asset>_normal.png` | tangent-space normal, **OpenGL** |
+| `art/work/<asset>/maps/<asset>_height.png` | height, greyscale, white high (the same file Designer writes); the result carries `heightNote` instead if the model's texture set has no height |
 | `art/work/<asset>/maps/handoff.json` | what made the maps |
 | `art/src/painter/<asset>.spp` | the editable Painter project: the source |
 
-Painter writes no height map yet (its export bakes the relief into the normal map).
+The height map is the relief you painted or baked, kept as its own file so a surface can show depth up close; the normal map still carries the light. Whether to hand it on, and its depth in metres, is in the art-handoff skill.
 
 A model with several materials has one texture set each: the files are then `<asset>_<set>_<map>.png` and `maps` is
 grouped by set.

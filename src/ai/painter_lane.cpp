@@ -437,7 +437,27 @@ constexpr const char* kExport = R"(try:
                                                    'sizeLog2': int(ARGS['size']).bit_length() - 1}}]}
     result = ex.export_project_textures(config)
     files = [f for v in result.textures.values() for f in v]
-    _avgen_put('exported', {'status': str(result.status), 'message': result.message, 'files': files})
+    note = ''
+    if ARGS.get('height'):
+        # The height map, white high, as one more grey file per texture set. It is optional: a set without a height
+        # channel still exports its other maps, and the reason goes back with them.
+        try:
+            hp = {'name': 'avgen_height', 'maps': [{'fileName': '$textureSet_height', 'channels': [
+                {'destChannel': 'L', 'srcChannel': 'L', 'srcMapType': 'documentMap', 'srcMapName': 'height'}],
+                'parameters': {'fileFormat': 'png', 'bitDepth': '8', 'dithering': False}}]}
+            hc = {'exportShaderParams': False, 'exportPath': ARGS['folder'], 'exportPresets': [hp],
+                  'defaultExportPreset': 'avgen_height',
+                  'exportList': [{'rootPath': _avgen_name(t)} for t in ts.all_texture_sets()],
+                  'exportParameters': [{'parameters': {'paddingAlgorithm': 'infinite',
+                                                       'sizeLog2': int(ARGS['size']).bit_length() - 1}}]}
+            hr = ex.export_project_textures(hc)
+            hfiles = [f for v in hr.textures.values() for f in v]
+            files = files + hfiles
+            if not hfiles:
+                note = 'no height map: ' + str(hr.message)
+        except Exception as e:
+            note = 'no height map: ' + repr(e)
+    _avgen_put('exported', {'status': str(result.status), 'message': result.message, 'files': files, 'heightNote': note})
 except Exception as e:
     _avgen_put('error', 'export: ' + repr(e))
 )";
@@ -649,7 +669,7 @@ std::string painterMapForFile(std::string_view fileName) {
         stem.resize(dot);
     }
     static const std::vector<std::pair<std::string, std::string>> kSuffixes{
-        {"_occlusionRoughnessMetallic", "orm"}, {"_baseColor", "baseColor"}, {"_normal", "normal"}, {"_emissive", "emissive"}};
+        {"_occlusionRoughnessMetallic", "orm"}, {"_baseColor", "baseColor"}, {"_normal", "normal"}, {"_emissive", "emissive"}, {"_height", "height"}};
     for (const auto& [suffix, map] : kSuffixes) {
         if (stem.size() > suffix.size() && stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0) {
             return map;
@@ -668,7 +688,7 @@ const std::vector<PainterToolSpec>& painterToolSpecs() {
          "Texture one model in Substance 3D Painter: Studio opens Painter (a window shows briefly), loads the model, bakes "
          "its mesh maps, applies the smart material (or a plain material fill) to every texture set, exports "
          "art/work/<asset>/maps/<asset>_baseColor.png, _orm.png (R occlusion, G roughness, B metallic) and _normal.png "
-         "(OpenGL), saves the editable project as art/src/painter/<asset>.spp, and closes Painter. About 20 s for a "
+         "(OpenGL) and _height.png (grey, white high; its depth in metres is yours to choose), saves the editable project as art/src/painter/<asset>.spp, and closes Painter. About 20 s for a "
          "simple model at 2048. The model needs UVs. A run is cut off when a show starts.",
          false, true},
     };
@@ -1079,7 +1099,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
             return *r;
         }
     }
-    if (auto r = runStep(PainterStep::Export, json{{"folder", exportDir.string()}, {"preset", kExportPreset}, {"size", size}})) {
+    if (auto r = runStep(PainterStep::Export, json{{"folder", exportDir.string()}, {"preset", kExportPreset}, {"size", size}, {"height", true}})) {
         return *r;
     }
     if (auto r = runStep(PainterStep::Save, json{{"spp", (project / srcRel).string()}})) {
@@ -1089,6 +1109,9 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         return *r;
     }
     const json done = readResult(result);
+    const std::string heightNote = done.contains("exported") && done.at("exported").is_object()
+                                       ? done.at("exported").value("heightNote", std::string{})
+                                       : std::string{};
     endGroup(*pid, std::chrono::milliseconds{10000});
     timings["total"] = elapsed();
 
@@ -1152,6 +1175,9 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
                     {"painterVersion", done.value("ready", std::string{})},
                     {"produced", producedJson(produced)},
                     {"removed", removed}};
+    if (!heightNote.empty()) {
+        r.result["heightNote"] = heightNote;
+    }
     std::string list;
     for (const auto& [k, v] : maps.items()) {
         list += (list.empty() ? "" : ", ") + k;

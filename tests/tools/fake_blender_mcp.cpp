@@ -307,8 +307,15 @@ std::string pngBytes(int r, int g, int b) {
 }
 
 bool writeFile(const std::string& path, const std::string& bytes, int& err) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     err = errno;
+    if (fd < 0 && err == ENOENT) { // the folder is not there yet (a script's makedirs): make it, then try once more
+        for (std::size_t at = path.find('/', 1); at != std::string::npos; at = path.find('/', at + 1)) {
+            ::mkdir(path.substr(0, at).c_str(), 0755);
+        }
+        fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        err = errno;
+    }
     if (fd < 0) {
         return false;
     }
