@@ -349,7 +349,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     if (active == nullptr && clipCard_ != nullptr) {
         active = clip();
     }
-    const float barH = active != nullptr ? ImGui::GetFrameHeight() + 6.0f : 0.0f;
+    // The transport's bar: its buttons' full height, the item spacing above and below the row (the stage, the spacer, the
+    // row), and a gap before whatever is under the viewer (the Notes row).
+    const float barH = active != nullptr ? ImGui::GetFrameHeight() + 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f + 8.0f : 0.0f;
     avail.y = std::max(avail.y - barH, 8.0f);
     ImGui::InvisibleButton("##stage", ImVec2(std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
