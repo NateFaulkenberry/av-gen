@@ -922,6 +922,9 @@ void EngineHost::finishActive() {
         {"warnings", a.warnings},
         {"renderer", rendererName(q.renderer)},
         {"trace", out.trace}};
+    if (!out.shaderCheck.is_null()) {
+        result["shaderCheck"] = out.shaderCheck; // ADR-3187: a shader.check job's probe, passed or not
+    }
     if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
         json rows = json::array();
         for (const auto& f : out.draftFeatures) {
@@ -949,7 +952,12 @@ void EngineHost::finishActive() {
         if (state == JobState::Succeeded) {
             r.progress = 1.0;
         }
-        if (state == JobState::Failed) {
+        if (state == JobState::Failed && out.shaderCheck.is_object() && !out.shaderCheck.value("passed", false)) {
+            // ADR-3187: the layer's own fault, not the renderer's: what to fix is in result.shaderCheck.diagnostics.
+            r.error = jobError(ai::ToolErrorCode::InvalidArguments, out.error,
+                               "fix the lines result.shaderCheck.diagnostics names, then check the layer again",
+                               json{{"diagnostics", out.shaderCheck.value("diagnostics", json::array())}});
+        } else if (state == JobState::Failed) {
             r.error = a.local ? jobError(ai::ToolErrorCode::Internal, out.error)
                               : jobError(ai::ToolErrorCode::Internal, out.error, "the host log has the renderer's error");
         }

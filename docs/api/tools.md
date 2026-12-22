@@ -35,6 +35,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [sequence](#sequence) (4)
 - [sequencer](#sequencer) (6)
 - [session](#session) (1)
+- [shader](#shader) (5)
 - [signal](#signal) (4)
 - [timeline](#timeline) (10)
 - [transaction](#transaction) (4)
@@ -1943,6 +1944,78 @@ Who this session is and what it may do: the client, the permissions (read roots,
 | `tools` | array of string |  |  | Tools to answer supported/available/permitted for, by name |
 
 Output schema: `{"additionalProperties":true,"properties":{"assistant":{"description":"U-4 (ADR-2391): null, or the assistant's current task {task {id, state, prompt}, held, hold {reason: decision | show, decision, show {reasons[], ended}, refused[], since}, decision {id, kind, prompt, options[], default, tool, subject}|null}"},"client":{"description":"{kind, name, version}"},"permissions":{"description":"The session's fixed permissions"},"policy":{"description":"authoring or live","enum":["authoring","live"],"type":"string"},"project":{"description":"{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}, externalCount, external[], unmanagedCount, unmanaged[] {pointer, path, kind, bytes}}"},"revisions":{"additionalProperties":false,"properties":{"dirty":{"description":"project != savedAt: changed since the last save","type":"boolean"},"project":{"description":"Bumped by every authored change to the project","type":"integer"},"savedAt":{"description":"`project` at the last save, open or new document","type":"integer"},"scene":{"description":"Bumped by every authored change to the composition","type":"integer"}},"required":["project","scene","savedAt","dirty"],"type":"object"},"rollbackPoints":{"description":"Snapshots this session holds","type":"integer"},"session":{"description":"The session's id in this process","type":"integer"},"show":{"description":"ADR-2167/2176: {active, reasons[] (output | share | performance), remainingSeconds|null, gpuLock: null | {held, contended, holder: null | {pid, name}, path, attempts, lastAttemptMs, maxAttemptMs}}"},"showRunning":{"description":"A live host is running a show now","type":"boolean"},"state":{"description":"ready or closing","type":"string"},"timePolicy":{"additionalProperties":false,"properties":{"effective":{"description":"What governs time now: running while a live transport plays","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"offered":{"description":"What transport.set_policy accepts on this host","items":{"description":"policy","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"type":"array"},"policy":{"description":"The host's setting","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"renderTime":{"description":"The world clock, seconds","type":"number"},"stepped":{"description":"transport.step: frames advanced","type":"integer"}},"required":["policy","effective","offered","renderTime"],"type":"object"},"toolDetail":{"description":"Per named tool, when `tools` was passed","items":{"description":"{name, supported, available, permitted, reasons}"},"type":"array"},"tools":{"description":"{supported, available, permitted, unavailable[], notPermitted[]}"},"transaction":{"description":"The open explicit transaction, or null"},"transactionSink":{"description":"What backs a transaction","type":"string"},"version":{"description":"api::version(): engine, revision, api level, formats"}},"type":"object"}`
+
+## shader
+
+### `shader.check`: Check a shader layer
+
+MCP name `shader_check`. Class `job`. Permissions: `gpu`, `write`. Requires: `composition`. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the default: over the scene before tone mapping), late (after the trails and temporal effects) or background (behind the scene, drawn where nothing else is). The static checks run at once: a header or limit problem is refused with the line in your source and nothing else happens. Then it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer of this name is already in the project, the preview shows this source in its place. `inputs` sets input values for the preview (and for shader.add). Nothing in the project changes; to add the layer, call shader.add with this job's id. A shader layer is WGSL: an optional JSON header in a block comment, /*{ "INPUTS": [...], "PASSES": [...] }*/, then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum (binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `inputs` | any |  |  | Input values for the preview, by input name: a number, true/false or an array |
+| `name` | string | yes |  | The layer's name: letters, digits and _, starting with a letter (at most 48) |
+| `source` | string | yes |  | The whole WGSL file: the optional /*{...}*/ header, then the body with mainImage |
+| `stage` | string, one of `post`, `late`, `background` |  |  | post (default), late or background |
+| `tier` | string, one of `preview`, `realtime`, `high`, `offline` |  |  | The preview's quality tier (default realtime) |
+| `time` | number |  | >= 0.0 | The preview frame's time in seconds (default: the playhead) |
+| `width` | integer |  | >= 64.0, <= 1920.0 | The preview's width in pixels (default 640; the height follows the project) |
+
+Output schema: `{"additionalProperties":true,"properties":{"inputs":{"description":"The layer's inputs","items":{"description":"{name, type, parameter, default, min?, max?}"},"type":"array"},"job":{"description":"The check's job id: job.wait for it, then pass it to shader.add","type":"string"},"name":{"description":"The layer","type":"string"},"path":{"description":"Where the preview frame will be written","type":"string"},"replaces":{"description":"A layer of this name is in the project and the check is for its replacement","type":"boolean"},"stage":{"description":"Its stage","type":"string"},"workPerPixel":{"description":"Loop trips per pixel, as the static check counts them","type":"integer"}},"required":["job","name","stage","replaces","inputs","path"],"type":"object"}`
+
+### `shader.add`: Add a checked shader layer
+
+MCP name `shader_add`. Class `structural`. Permissions: `read`. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Add the shader layer a passed shader.check job checked to the project: `check` is that job's id. The source is written into the project's shaders/ folder (a new file for each version; nothing is overwritten) and the layer drawn at the stage the check named, after the layers already there (shader.set moves it). If a layer of that name is already in the project, this one takes its place and its inputs that keep their name and type keep their values. The check's `inputs` are set. Each input is then the parameter shader/<name>/<input>: set it with parameter.set, drive it from the music with modulation.create or key it on the timeline. A check that failed, or has not finished, is refused. One undo step; it saves with the project. `dryRun` reports and changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `check` | string | yes |  | The id of a shader.check job that passed |
+| `dryRun` | boolean |  |  | Check only; write nothing and change nothing |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"file":{"description":"Its source in the project, relative to the project folder","type":"string"},"inputs":{"description":"Its inputs","items":{"description":"{name, type, parameter, default, min?, max?}"},"type":"array"},"layers":{"description":"Every layer, in drawing order","items":{"description":"name","type":"string"},"type":"array"},"name":{"description":"The layer","type":"string"},"replaced":{"description":"It took the place of a layer of the same name","type":"boolean"},"stage":{"description":"Its stage","type":"string"}},"required":["name","stage","replaced","inputs","layers","dryRun","changed"],"type":"object"}`
+
+### `shader.set`: Change a shader layer
+
+MCP name `shader_set`. Class `structural`. Permissions: `read`. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background), or move it in the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set them with parameter.set on shader/<name>/<input>. To change its code, check the new source with shader.check under the same name and shader.add it. One undo step. `dryRun` changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `dryRun` | boolean |  |  | Check only; change nothing |
+| `enabled` | boolean |  |  | Draw it (true) or skip it (false) |
+| `name` | string | yes |  | The layer |
+| `position` | integer |  | >= 0.0, <= 64.0 | Its place in the drawing order, 0 first |
+| `stage` | string, one of `post`, `late`, `background` |  |  | post, late or background |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"enabled":{"description":"Whether it draws","type":"boolean"},"layers":{"description":"Every layer, in drawing order","items":{"description":"name","type":"string"},"type":"array"},"name":{"description":"The layer","type":"string"},"stage":{"description":"Its stage","type":"string"}},"required":["name","enabled","stage","layers","dryRun","changed"],"type":"object"}`
+
+### `shader.remove`: Remove a shader layer
+
+MCP name `shader_remove`. Class `structural`. Permissions: `read`. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Take a shader layer out of the project. Its parameters, and any route or key on them, go with it. Its file stays in the project's shaders/ folder, so undo brings the layer back as it was. One undo step. `dryRun` changes nothing.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `dryRun` | boolean |  |  | Check only; change nothing |
+| `name` | string | yes |  | The layer |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"The project was changed","type":"boolean"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"layers":{"description":"The layers left, in drawing order","items":{"description":"name","type":"string"},"type":"array"},"name":{"description":"The layer","type":"string"}},"required":["name","layers","dryRun","changed"],"type":"object"}`
+
+### `shader.list`: List the shader layers
+
+MCP name `shader_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its description, its passes, and its inputs with the parameter path that drives each and its value now.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"layers":{"description":"The layers, in drawing order","items":{"description":"{name, stage, enabled, file, description, passes, inputs: [{name, type, parameter, value, default, min?, max?}], error?}"},"type":"array"}},"required":["layers"],"type":"object"}`
 
 ## signal
 

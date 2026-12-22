@@ -302,7 +302,8 @@ TEST_CASE("App choice: every combination of installed apps offers the art agent 
         CHECK((std::find(art.skills.begin(), art.skills.end(), "avgen-studio:art-apps") != art.skills.end()) == any);
         CHECK((art.prompt.find("AVGEN_OUT") != std::string::npos) == any);
         // The base skills and the engine agent never change with the art apps.
-        CHECK(engine.skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
+        CHECK(engine.skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
+                                                         "avgen-studio:shader-layers"});
         // The agent is told to choose only when there is a choice to make.
         int count = 0;
         for (std::size_t i = 0; i < n; ++i) {
@@ -390,7 +391,7 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
     const std::regex tool("\\b(blender|houdini|designer|painter|sampler)\\.([a-z_]+)\\b");
     std::string all;
     for (const std::string& folder : {"art-apps", "art-handoff", "designer-authoring", "houdini-authoring", "painter-authoring",
-                                      "rigged-models", "sampler-authoring", "scene-authoring"}) {
+                                      "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers"}) {
         const std::string text = skillText(folder);
         all += text + "\n";
         for (auto it = std::sregex_iterator(text.begin(), text.end(), tool); it != std::sregex_iterator(); ++it) {

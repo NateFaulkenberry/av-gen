@@ -171,6 +171,9 @@ struct RenderRequest {
     Renderer renderer = Renderer::Raster;
     RenderTrace trace; // renderer: hybrid only
     bool preRoll = true;                  // ADR-2235: false skips the seek path's pre-roll (quick previews; recorded)
+    // ADR-3187 (shader.check): the shader layer of this name in the snapshot is compiled and probed alone, off-screen,
+    // before the capture; a layer that fails is reported in the outcome's `shaderCheck` and nothing is rendered.
+    std::string shaderProbe;
 };
 
 // ADR-2206: {source, name?, pose?, move?} -- how a render request named its camera (api/render_tools.cpp).
@@ -208,6 +211,8 @@ struct GpuJobOutcome {
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;        // the request said preRoll: false
+    // ADR-3187: a shader.check job's probe (rendering::ShaderProbeResult::toJson); null for any other job.
+    nlohmann::json shaderCheck = nullptr;
 };
 
 // What a pipeline compile is doing, reported about every 30 ms while a job's start waits for one.

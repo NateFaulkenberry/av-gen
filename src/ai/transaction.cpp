@@ -71,6 +71,9 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
             blocks[std::string(key)] = mutableEngine.projectBlock(key);
         }
     }
+    for (const std::string_view key : app::Engine::snapshotOnlyProjectBlocks()) { // ADR-3186: the shader layers
+        blocks[std::string(key)] = mutableEngine.projectBlock(key);
+    }
     doc["projectBlocks"] = std::move(blocks);
     return doc;
 }

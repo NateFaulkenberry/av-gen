@@ -172,9 +172,14 @@ inline constexpr ToolId project_validate_start{.name = "project.validate_start",
 inline constexpr ToolId material_set_textures{.name = "material.set_textures", .domain = "material", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to load the new maps, which stalls the live frame"};
 inline constexpr ToolId scene_create_water{.name = "scene.create_water", .domain = "scene", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to draw the new surface, which stalls the live frame"};
 inline constexpr ToolId scene_set_water{.name = "scene.set_water", .domain = "scene", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the scene to redraw the water, which stalls the live frame"};
+inline constexpr ToolId shader_check{.name = "shader.check", .domain = "shader", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId shader_add{.name = "shader.add", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "compiles a new pipeline for the layer and rebuilds the post chain, which stalls the live frame"};
+inline constexpr ToolId shader_set{.name = "shader.set", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
+inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
+inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 160> kAll{
+inline constexpr std::array<ToolId, 165> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -334,6 +339,11 @@ inline constexpr std::array<ToolId, 160> kAll{
     project_validate_start,
     material_set_textures,
     scene_create_water,
-    scene_set_water};
+    scene_set_water,
+    shader_check,
+    shader_add,
+    shader_set,
+    shader_remove,
+    shader_list};
 
 } // namespace avgen::ui::session::tool

@@ -1237,6 +1237,9 @@ public:
     // Keys: live, feeds, assets.stems, assets.audio (`assets.audio` or `assets.audioClips`, an object holding either),
     // transport, render, pathtrace, sequence, cameraShotSpans, parkedDirector, autoDirector, effects, sources.
     [[nodiscard]] static std::span<const std::string_view> patchableProjectBlocks();
+    // ADR-3186: the blocks the snapshot and the edit history also restore, which document.patch does not write
+    // ("shaders"). `projectBlock`, `checkProjectBlock` and `applyProjectBlocks` take them like the patchable ones.
+    [[nodiscard]] static std::span<const std::string_view> snapshotOnlyProjectBlocks();
     // The directory a block's file references are relative to: the project's own, as `projectDocument` writes them.
     [[nodiscard]] std::filesystem::path projectBlockDir() const;
     // The block as a save writes it now.
@@ -2027,6 +2030,12 @@ private:
     [[nodiscard]] nlohmann::json stemsJson(const std::filesystem::path& dir) const;
     [[nodiscard]] nlohmann::json shotSpansJson() const;
     [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value);
+    // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
+    // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
+    // a layer that stays keeps its parameters (and the routes on them).
+    [[nodiscard]] nlohmann::json shadersBlockJson(const std::filesystem::path& dir) const;
+    [[nodiscard]] Result<void> checkShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir) const;
+    [[nodiscard]] Result<void> applyShadersBlock(const nlohmann::json& value, const std::filesystem::path& dir);
 
     LiveProjectSettings liveSettings_;                        // ADR-1100
     std::uint64_t liveSettingsRevision_ = 0;

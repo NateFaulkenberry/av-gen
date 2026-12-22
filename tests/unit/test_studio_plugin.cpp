@@ -115,9 +115,10 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     REQUIRE(withSkills.size() == 2);
     const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     const json base{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"};
-    for (const char* role : {"engine", "art"}) {
-        CHECK(file.at(role).at("skills") == base);
-    }
+    CHECK(file.at("art").at("skills") == base);
+    // ADR-3186: the engine agent also preloads the shader-layers skill.
+    CHECK(file.at("engine").at("skills") ==
+          json{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:shader-layers"});
     CHECK(file.size() == 2); // no orchestrator entry: it is the main thread, and preloads nothing
     // Without the plugin the definitions carry no `skills` key at all.
     const json bare = json::parse(ai::agentsFileText(ai::agentRoles(ai::ArtApps{}), "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
@@ -130,7 +131,8 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     CHECK(blender.back().skills ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
                                    "avgen-studio:rigged-models"});
-    CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"});
+    CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
+                                                             "avgen-studio:shader-layers"});
     // Switching a role off (Settings) leaves the other with its skills.
     ai::AgentPlan plan;
     plan.engine.enabled = false;

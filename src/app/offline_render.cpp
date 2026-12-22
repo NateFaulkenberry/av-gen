@@ -10,6 +10,7 @@
 #include "gpu/shader_library.hpp"
 #include "platform/window.hpp"
 #include "rendering/debug_visualizer.hpp"
+#include "rendering/shader_probe.hpp"
 
 #include <fmt/format.h>
 
@@ -55,8 +56,13 @@ public:
     void setHybrid(std::unique_ptr<HybridFrameTracer> tracer) { tracer_ = std::move(tracer); }
     // Before start.
     void setOnStarted(std::function<void(std::shared_ptr<RenderJob>)> hook) { onStarted_ = std::move(hook); }
+    // ADR-3187: probe this shader layer alone before the capture. Before start.
+    void setShaderProbe(std::string layer) { probeLayer_ = std::move(layer); }
 
     bool step(double budgetSeconds) override {
+        if (probeFailed_) {
+            return true; // nothing to render: the outcome reports the probe
+        }
         if (!job_) {
             return true;
         }
@@ -119,6 +125,12 @@ private:
     std::uint64_t compiled_ = 0;
     std::uint64_t errorsBefore_ = 0;
     bool yielding_ = false;
+    // ADR-3187: the shader.check probe, run once before the RenderJob is made.
+    std::string probeLayer_;
+    nlohmann::json probe_ = nullptr;
+    bool probeFailed_ = false;
+    // Runs the probe the first time; true when the job should go on to render.
+    bool runProbe();
     // The RenderJob over the engine, made once (start, or the first startSlice).
     void makeJob();
     // Runs `fn` with the host's compile-wait hook in front of the process's (and the process's put back after).
@@ -161,8 +173,32 @@ template <typename Fn> auto GpuJob::withCompileHook(const api::CompileWaitFn& on
     return r;
 }
 
+bool GpuJob::runProbe() {
+    if (probeLayer_.empty() || !probe_.is_null()) {
+        return !probeFailed_;
+    }
+    const shaders::ShaderLayer* found = nullptr;
+    for (const auto& layer : engine_->shaderLayers().layers()) {
+        if (layer->name == probeLayer_) {
+            found = layer.get();
+        }
+    }
+    if (found == nullptr) {
+        probe_ = nlohmann::json{{"passed", false}, {"summary", fmt::format("the layer '{}' did not load", probeLayer_)}};
+        probeFailed_ = true;
+        return false;
+    }
+    const rendering::ShaderProbeResult result = rendering::probeShaderLayer(backend_.context(), backend_.shaders(), *found);
+    probe_ = result.toJson();
+    probeFailed_ = !result.passed;
+    return result.passed;
+}
+
 Result<void> GpuJob::start(const api::CompileWaitFn& onCompileWait) {
     yielding_ = false; // a whole start is the blocking job's
+    if (!runProbe()) {
+        return {};
+    }
     makeJob();
     auto r = withCompileHook(onCompileWait, [&] { return job_->start(); });
     if (r && onStarted_) {
@@ -179,6 +215,9 @@ Result<bool> GpuJob::startSlice(const api::CompileWaitFn& onCompileWait, double 
         return true;
     }
     if (!job_) {
+        if (!runProbe()) {
+            return true;
+        }
         makeJob();
     }
     auto r = withCompileHook(onCompileWait, [&] { return job_->startSlice(budgetSeconds); });
@@ -190,6 +229,11 @@ Result<bool> GpuJob::startSlice(const api::CompileWaitFn& onCompileWait, double 
 
 api::GpuJobOutcome GpuJob::outcome() const {
     api::GpuJobOutcome o;
+    o.shaderCheck = probe_;
+    if (probeFailed_) {
+        o.error = probe_.value("summary", std::string("the shader layer failed its check"));
+        return o;
+    }
     if (!job_) {
         o.error = "the render never started";
         return o;
@@ -348,6 +392,9 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     }
     if (tracer) {
         job->setHybrid(std::move(tracer));
+    }
+    if (!q.shaderProbe.empty()) {
+        job->setShaderProbe(q.shaderProbe);
     }
     return std::unique_ptr<api::GpuRenderJob>(std::move(job));
 }

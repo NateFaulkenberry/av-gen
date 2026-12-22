@@ -91,6 +91,15 @@ const std::vector<DomainCapability> kDomains = {
      true,
      "Not exposed: routing a body's settings to a signal. Whatever water "
      "parameters a terrain's own water registers can be found and set through the parameter domain."},
+    // ADR-3186: shader layers an agent writes (shader.check, shader.add, shader.set, shader.remove, shader.list).
+    {"shader", "Custom shader layers",
+     "Full-frame WGSL shader layers written for a look the engine's settings cannot make: over the scene before tone "
+     "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
+     "phase, the audio spectrum, the scene image and feedback targets to read. A layer is checked on the GPU (compiled, "
+     "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them.",
+     true,
+     "Not exposed: shaders on a model's surfaces (materials), compute shaders, and reading the depth buffer. A loop must "
+     "have a fixed bound; a layer over the frame-time budget is refused."},
     {"navigation", "Navigation and character behaviour", {}, false,
      "Not exposed in this pass. The navigation and entity-behaviour surfaces are being reworked "
      "concurrently."},

@@ -104,6 +104,10 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"scene.delete_node", LiveShow::Never},
     {"scene.create_water", LiveShow::Never}, // writes a sheet into the project and rebuilds the scene to draw it
     {"scene.set_water", LiveShow::Never},
+    {"shader.check", LiveShow::Never},  // ADR-3186: a GPU job (compile, timed probe, preview)
+    {"shader.add", LiveShow::Never},    // compiles a new pipeline for the layer
+    {"shader.set", LiveShow::Never},
+    {"shader.remove", LiveShow::Never},
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},

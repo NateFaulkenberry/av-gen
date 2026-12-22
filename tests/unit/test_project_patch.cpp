@@ -419,7 +419,12 @@ TEST_CASE("U-14: every block of the table is measured by a record of the edit ca
     }
     for (const std::string_view key : app::capturedProjectBlocks()) {
         const auto all = app::Engine::patchableProjectBlocks();
-        CHECK(std::find(all.begin(), all.end(), key) != all.end());
+        const auto only = app::Engine::snapshotOnlyProjectBlocks(); // ADR-3186: the shader layers
+        CHECK((std::find(all.begin(), all.end(), key) != all.end() || std::find(only.begin(), only.end(), key) != only.end()));
+    }
+    for (const std::string_view key : app::Engine::snapshotOnlyProjectBlocks()) {
+        INFO("block " << key);
+        CHECK(app::recordMeasuring(key) == "blocks");
     }
 }
 

@@ -1,0 +1,772 @@
+// The shader-layer tools (ADR-3186): an agent writes its own shader for a look the engine's parameters cannot make.
+//
+//   shader.check   the source, checked: the static guard at once (header and limits, every loop bounded; refused with
+//                  the author's line numbers and nothing queued), then a GPU job that compiles it, draws it alone
+//                  off-screen at a tiny size first and times it, then captures a preview frame of the project with the
+//                  layer in place. Nothing in the project changes (ADR-3187, ADR-3188).
+//   shader.add     a passed check's source, written into the project (shaders/<name>.wgsl, a new file for each
+//                  version, never over another) and added -- or put in place of the layer of that name. One undo step.
+//   shader.set     enabled, stage and position of a layer.
+//   shader.remove  a layer out of the project (its file stays, so an undo brings it back).
+//   shader.list    the layers, their inputs and the parameter paths that drive them.
+//
+// A layer's inputs are parameters (shader/<name>/<input>): parameter.set, modulation.create and the timeline drive
+// them, so the controls need no tool of their own. Every edit goes through the "shaders" project block
+// (app/engine_shader_block.cpp), which the transaction snapshot and Studio's edit history restore.
+
+#include "ai/tool_api.hpp"
+#include "ai/tool_context.hpp"
+#include "api/jobs.hpp"
+#include "api/open_for_write.hpp"
+#include "api/path_policy.hpp"
+#include "api/schema_types.hpp"
+#include "api/session.hpp"
+#include "api/version.hpp"
+#include "app/engine.hpp"
+#include "core/hash.hpp"
+#include "shaders/shader_layers.hpp"
+#include "shaders/shader_safety.hpp"
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace avgen::api {
+
+using nlohmann::json;
+namespace schema = ai::schema;
+namespace fs = std::filesystem;
+using ai::ToolErrorCode;
+using ai::ToolResult;
+
+namespace {
+
+std::atomic<std::uint64_t> gCheckSerial{1};
+
+constexpr const char* kCheckTool = "shader.check";
+constexpr std::size_t kMaxNameLength = 48;
+
+json anything(std::string description) { return json{{"description", std::move(description)}}; }
+
+ToolResult refuse(ToolErrorCode code, std::string message, std::string recovery, json details = nullptr) {
+    return ToolResult::failure(code, std::move(message), std::move(recovery), std::move(details));
+}
+
+bool validName(const std::string& name) {
+    if (name.empty() || name.size() > kMaxNameLength) {
+        return false;
+    }
+    if (!(std::isalpha(static_cast<unsigned char>(name[0])) != 0)) {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; });
+}
+
+std::optional<ToolResult> checkName(const std::string& name) {
+    if (!validName(name)) {
+        return refuse(ToolErrorCode::InvalidArguments,
+                      fmt::format("'{}' is not a layer name: letters, digits and _, starting with a letter, at most {}", name,
+                                  kMaxNameLength),
+                      "e.g. \"watercolour\" or \"beat_glow\"; the name is the file's and the parameters' (shader/<name>/...)",
+                      json{{"field", "name"}});
+    }
+    return std::nullopt;
+}
+
+json diagnosticsJson(const std::vector<shaders::ShaderDiagnostic>& diagnostics) {
+    json out = json::array();
+    for (const auto& d : diagnostics) {
+        out.push_back(d.toJson());
+    }
+    return out;
+}
+
+const char* inputTypeLabel(shaders::InputType t) { return shaders::inputTypeName(t); }
+
+// The inputs of a parsed layer as an agent sets them: name, type, the parameter path, default and range.
+json inputsJson(const std::string& layer, const shaders::ShaderDescription& d) {
+    json out = json::array();
+    for (const auto& in : d.inputs) {
+        json j{{"name", in.name}, {"type", inputTypeLabel(in.type)}, {"parameter", "shader/" + layer + "/" + in.name}};
+        j["default"] = in.defaultValue.size() == 1 ? json(in.defaultValue[0]) : json(in.defaultValue);
+        if (!in.minValue.empty()) {
+            j["min"] = in.minValue.size() == 1 ? json(in.minValue[0]) : json(in.minValue);
+        }
+        if (!in.maxValue.empty()) {
+            j["max"] = in.maxValue.size() == 1 ? json(in.maxValue[0]) : json(in.maxValue);
+        }
+        if (!in.label.empty() && in.label != in.name) {
+            j["label"] = in.label;
+        }
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+// `inputs` {name: number | bool | [numbers]} checked against the layer's INPUTS. Returns the values as arrays.
+std::optional<ToolResult> readInputValues(const json& given, const shaders::ShaderDescription& d, json& out) {
+    out = json::object();
+    if (given.is_null()) {
+        return std::nullopt;
+    }
+    if (!given.is_object()) {
+        return refuse(ToolErrorCode::InvalidArguments, "inputs must be an object of input name to value",
+                      "e.g. {\"strength\": 0.6, \"tint\": [1, 0.4, 0.2, 1]}", json{{"field", "inputs"}});
+    }
+    for (const auto& [key, value] : given.items()) {
+        const auto it = std::find_if(d.inputs.begin(), d.inputs.end(), [&](const auto& in) { return in.name == key; });
+        if (it == d.inputs.end()) {
+            std::string names;
+            for (const auto& in : d.inputs) {
+                names += (names.empty() ? "" : ", ") + in.name;
+            }
+            return refuse(ToolErrorCode::InvalidArguments, fmt::format("the layer has no input '{}'", key),
+                          names.empty() ? std::string("this layer declares no INPUTS") : "its inputs: " + names,
+                          json{{"field", "inputs." + key}});
+        }
+        json v = value.is_array() ? value : json::array({value});
+        json numbers = json::array();
+        for (const json& c : v) {
+            if (c.is_boolean()) {
+                numbers.push_back(c.get<bool>() ? 1.0 : 0.0);
+            } else if (c.is_number()) {
+                numbers.push_back(c.get<double>());
+            } else {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("input '{}' takes numbers", key),
+                              "a number, true/false, or an array of numbers (a colour is [r, g, b, a])",
+                              json{{"field", "inputs." + key}});
+            }
+        }
+        if (numbers.size() != it->componentCount()) {
+            return refuse(ToolErrorCode::InvalidArguments,
+                          fmt::format("input '{}' is a {} and takes {} number(s), not {}", key, inputTypeLabel(it->type),
+                                      it->componentCount(), numbers.size()),
+                          "give one value per component", json{{"field", "inputs." + key}});
+        }
+        out[key] = std::move(numbers);
+    }
+    return std::nullopt;
+}
+
+std::string readFile(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The project's folder, canonical, or empty when none is open.
+fs::path projectFolder(ai::ToolContext& ctx) {
+    const fs::path folder = ctx.paths().projectFolder();
+    if (folder.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    const fs::path canonical = fs::weakly_canonical(folder, ec);
+    return ec ? folder : canonical;
+}
+
+bool inside(const fs::path& root, const fs::path& p) {
+    const fs::path rel = p.lexically_normal().lexically_relative(root.lexically_normal());
+    return !rel.empty() && *rel.begin() != ".." && !rel.is_absolute();
+}
+
+// The layers as the block lists them (an array, possibly empty).
+json currentBlock(app::Engine& engine) {
+    json block = engine.projectBlock("shaders");
+    return block.is_array() ? block : json::array();
+}
+
+std::ptrdiff_t indexOf(const json& block, const std::string& name) {
+    for (std::size_t i = 0; i < block.size(); ++i) {
+        if (block[i].value("name", std::string{}) == name) {
+            return static_cast<std::ptrdiff_t>(i);
+        }
+    }
+    return -1;
+}
+
+json layerNames(app::Engine& engine) {
+    json out = json::array();
+    for (const auto& l : engine.shaderLayers().layers()) {
+        out.push_back(l->name);
+    }
+    return out;
+}
+
+ToolResult applyBlock(ai::ToolContext& ctx, const json& block) {
+    if (auto r = ctx.engine().applyProjectBlocks({{"shaders", block.empty() ? json() : block}}); !r) {
+        return refuse(ToolErrorCode::InvalidArguments, r.error().message, "nothing was changed");
+    }
+    return ToolResult::ok(json::object());
+}
+
+ai::ToolAnnotations editAnnotations(const char* why) {
+    ai::ToolAnnotations a;
+    a.mutatesProject = true;
+    a.undoable = true;
+    a.requiresMainThread = true;
+    a.permissions = {"read"};
+    a.executionClass = ai::ExecutionClass::Structural;
+    return ai::withLive(a, ai::LiveShow::Never, why);
+}
+
+constexpr const char* kContract =
+    "A shader layer is WGSL: an optional JSON header in a block comment, /*{ \"INPUTS\": [...], \"PASSES\": [...] }*/, "
+    "then a body that defines fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> (uv 0..1 from the top "
+    "left; return linear HDR colour). The engine declares the rest: sys.time, sys.timeDelta, sys.frameIndex, "
+    "sys.passIndex, sys.renderSize, sys.passSize; sys.audio (rms, bass, mid, treble), sys.audio2 (lowMid, highMid, "
+    "onset, beatPhase), sys.beat (bpm, beatCount, barPhase, progress); inputs.<name> for each INPUT; linearSampler; "
+    "inputImage (a post or late layer: the scene before tone mapping; a background layer: black); audioSpectrum "
+    "(binCount x 1, r = log magnitude 0..1); and each named pass target as a texture by its TARGET name (a PERSISTENT "
+    "one holds the previous frame, for feedback). INPUT types: float, long, bool, color, point2D, event, each with "
+    "NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no "
+    "loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 "
+    "times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger "
+    "than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding.";
+
+} // namespace
+
+void registerShaderTools(ai::ToolRegistry& registry) {
+    // ---- shader.check ---------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = kCheckTool;
+        tool.definition.title = "Check a shader layer";
+        tool.definition.description =
+            std::string("Check a shader layer you wrote before it joins the project, and see it. Use a shader layer for a "
+                        "look the engine's own settings cannot make (look/*, post/*, grade/*, the environment): a painterly "
+                        "or watercolour treatment, a glow pattern of your own, an effect driven by the music. `source` is "
+                        "the whole WGSL file; `name` names the layer, its file and its parameters; `stage` is post (the "
+                        "default: over the scene before tone mapping), late (after the trails and temporal effects) or "
+                        "background (behind the scene, drawn where nothing else is). The static checks run at once: a "
+                        "header or limit problem is refused with the line in your source and nothing else happens. Then "
+                        "it returns a job: job.wait for it. The job compiles the layer on the GPU (a compile error comes "
+                        "back in result.shaderCheck.diagnostics with the line and column in YOUR source), draws it alone "
+                        "to time it (refused over about 25 ms a frame at 1920x1080), then renders a preview frame of the "
+                        "project with the layer in place, to `outputs[0].path`: read the image to judge it. If a layer "
+                        "of this name is already in the project, the preview shows this source in its place. `inputs` "
+                        "sets input values for the preview (and for shader.add). Nothing in the project changes; to add "
+                        "the layer, call shader.add with this job's id. ") +
+            kContract;
+        tool.definition.inputSchema = schema::object(
+            {{"name", schema::string("The layer's name: letters, digits and _, starting with a letter (at most 48)")},
+             {"source", schema::string("The whole WGSL file: the optional /*{...}*/ header, then the body with mainImage")},
+             {"stage", schema::string("post (default), late or background", {"post", "late", "background"})},
+             {"inputs", anything("Input values for the preview, by input name: a number, true/false or an array")},
+             {"time", schema::number("The preview frame's time in seconds (default: the playhead)", 0.0)},
+             {"width", schema::integer("The preview's width in pixels (default 640; the height follows the project)", 64, 1920)},
+             {"tier", schema::string("The preview's quality tier (default realtime)", {"preview", "realtime", "high", "offline"})}},
+            {"name", "source"});
+        tool.definition.outputSchema = schema::object(
+            {{"job", schema::string("The check's job id: job.wait for it, then pass it to shader.add")},
+             {"name", schema::string("The layer")},
+             {"stage", schema::string("Its stage")},
+             {"replaces", schema::boolean("A layer of this name is in the project and the check is for its replacement")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "The layer's inputs")},
+             {"workPerPixel", schema::integer("Loop trips per pixel, as the static check counts them")},
+             {"path", schema::string("Where the preview frame will be written")}},
+            {"job", "name", "stage", "replaces", "inputs", "path"}, true);
+        ai::ToolAnnotations a;
+        a.mutatesSession = true; // a job record and a preview file
+        a.expensive = true;
+        a.supportsCancellation = true;
+        a.supportsProgress = true;
+        a.executionClass = ai::ExecutionClass::Job;
+        a.permissions = {"gpu", "write"};
+        a.requirements = {"composition"};
+        tool.definition.annotations = ai::withLive(a, ai::LiveShow::Never, ai::kLiveWhyJob);
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            Session* session = ctx.session();
+            if (session == nullptr) {
+                return refuse(ToolErrorCode::FailedPrecondition, "shader.check runs inside a session, and this call has none",
+                              "call it through api::Session::call");
+            }
+            app::Engine& engine = ctx.engine();
+            const std::string name = args.value("name", std::string{});
+            if (auto bad = checkName(name)) {
+                return *bad;
+            }
+            const std::string stageName = args.value("stage", std::string("post"));
+            auto stage = shaders::layerStageFromName(stageName);
+            if (!stage) {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", stageName),
+                              "post, late or background", json{{"field", "stage"}});
+            }
+            const std::string source = args.value("source", std::string{});
+            const shaders::SafetyReport report = shaders::checkShaderSafety(source, name);
+            if (!report.ok) {
+                return refuse(ToolErrorCode::InvalidArguments,
+                              fmt::format("the shader is refused before the GPU sees it: {}", report.firstError()),
+                              "fix the lines error.details.diagnostics names (line numbers are your source's) and check again",
+                              json{{"field", "source"}, {"diagnostics", diagnosticsJson(report.diagnostics)}});
+            }
+            json values;
+            if (auto bad = readInputValues(args.value("inputs", json()), report.parsed->description, values)) {
+                return *bad;
+            }
+            const fs::path folder = projectFolder(ctx);
+            if (folder.empty()) {
+                return refuse(ToolErrorCode::FailedPrecondition, "a shader layer joins the open project, and none is open",
+                              "project.create or project.open first");
+            }
+            auto scratch = session->scratchDir();
+            if (!scratch) {
+                return refuse(ToolErrorCode::Internal, scratch.error().message, "report this");
+            }
+            const std::uint64_t serial = gCheckSerial.fetch_add(1, std::memory_order_relaxed);
+            const fs::path staged = *scratch / fmt::format("shader-check-{}", serial) / (name + ".wgsl");
+            std::error_code ec;
+            fs::create_directories(staged.parent_path(), ec);
+            {
+                std::ofstream out(staged, std::ios::binary);
+                out << source;
+                if (!out) {
+                    return refuse(ToolErrorCode::Internal, "cannot stage the shader for its check", "report this");
+                }
+            }
+            auto preview = ctx.paths().forWrite((folder / "renders" / "shader-checks" / fmt::format("{}-{}.png", name, serial)).string());
+            if (!preview) {
+                return ToolResult::failure(preview.error());
+            }
+            const bool replaces = engine.shaderLayers().findByName(name) != nullptr;
+
+            RenderRequest request;
+            request.capture = true;
+            request.file = *preview;
+            request.format = RenderFormat::Png;
+            request.history = RenderHistory::Seek;
+            request.shaderProbe = name;
+            const double fps = engine.renderSettings().fps > 0.0 ? engine.renderSettings().fps : 30.0;
+            const double t = args.contains("time") ? args.at("time").get<double>() : std::max(0.0, engine.positionSeconds());
+            request.startSeconds = t;
+            request.endSeconds = t + 1.0 / fps;
+            json renderArgs{{"width", args.value("width", 640)}, {"tier", args.value("tier", std::string("realtime"))}};
+            // The project copy the job renders gets the candidate in place of the layer of that name, or at the end.
+            const auto amend = [&](const fs::path& snapshot) -> Result<void> {
+                std::ifstream in(snapshot);
+                json doc = json::parse(in, nullptr, false);
+                if (doc.is_discarded() || !doc.is_object()) {
+                    return fail("the project copy is not JSON");
+                }
+                json entry{{"path", staged.string()}, {"stage", shaders::layerStageName(*stage)}, {"enabled", true}, {"name", name}};
+                json shadersArr = doc.contains("shaders") && doc["shaders"].is_array() ? doc["shaders"] : json::array();
+                bool placed = false;
+                for (auto& e : shadersArr) {
+                    const std::string en = e.contains("name") && e["name"].is_string()
+                                               ? e["name"].get<std::string>()
+                                               : shaders::ShaderLayerSet::defaultName(fs::path(e.value("path", std::string{})));
+                    if (en == name) {
+                        e = entry;
+                        placed = true;
+                    }
+                }
+                if (!placed) {
+                    shadersArr.push_back(entry);
+                }
+                doc["shaders"] = shadersArr;
+                for (const auto& [input, v] : values.items()) {
+                    doc["parameters"]["shader/" + name + "/" + input] = v.size() == 1 ? v[0] : v;
+                }
+                std::ofstream out(snapshot, std::ios::binary | std::ios::trunc);
+                out << doc.dump(2);
+                return out ? Result<void>{} : fail("cannot write the project copy");
+            };
+            ToolResult submitted = submitRenderJob(renderArgs, ctx, kCheckTool, std::move(request), *preview, amend);
+            if (!submitted.success) {
+                return submitted;
+            }
+            const std::string id = submitted.value.value("job", std::string{});
+            const auto sha = sha256File(staged);
+            session->jobs().update(id, [&](JobRecord& r) {
+                r.request["shader"] = json{{"name", name},
+                                           {"stage", shaders::layerStageName(*stage)},
+                                           {"source", staged.string()},
+                                           {"sha256", sha ? json(*sha) : json(nullptr)},
+                                           {"inputs", values}};
+            });
+            json out{{"job", id},
+                     {"name", name},
+                     {"stage", shaders::layerStageName(*stage)},
+                     {"replaces", replaces},
+                     {"inputs", inputsJson(name, report.parsed->description)},
+                     {"workPerPixel", report.workPerPixel},
+                     {"path", preview->string()}};
+            return ToolResult::ok(std::move(out), fmt::format("{}: checking '{}' on the GPU; job.wait for the verdict and the preview", id, name));
+        };
+        registry.add(std::move(tool));
+    }
+
+    // ---- shader.add -----------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = "shader.add";
+        tool.definition.title = "Add a checked shader layer";
+        tool.definition.description =
+            "Add the shader layer a passed shader.check job checked to the project: `check` is that job's id. The source "
+            "is written into the project's shaders/ folder (a new file for each version; nothing is overwritten) and the "
+            "layer drawn at the stage the check named, after the layers already there (shader.set moves it). If a layer "
+            "of that name is already in the project, this one takes its place and its inputs that keep their name and "
+            "type keep their values. The check's `inputs` are set. Each input is then the parameter "
+            "shader/<name>/<input>: set it with parameter.set, drive it from the music with modulation.create or key it "
+            "on the timeline. A check that failed, or has not finished, is refused. One undo step; it saves with the "
+            "project. `dryRun` reports and changes nothing.";
+        tool.definition.inputSchema = schema::object(
+            {{"check", schema::string("The id of a shader.check job that passed")},
+             {"dryRun", schema::boolean("Check only; write nothing and change nothing")}},
+            {"check"});
+        tool.definition.outputSchema = schema::object(
+            {{"name", schema::string("The layer")},
+             {"stage", schema::string("Its stage")},
+             {"file", schema::string("Its source in the project, relative to the project folder")},
+             {"replaced", schema::boolean("It took the place of a layer of the same name")},
+             {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "Its inputs")},
+             {"layers", schema::array(schema::string("name"), "Every layer, in drawing order")},
+             {"dryRun", schema::boolean("Nothing was changed")},
+             {"changed", schema::boolean("The project was changed")}},
+            {"name", "stage", "replaced", "inputs", "layers", "dryRun", "changed"}, true);
+        tool.definition.annotations =
+            editAnnotations("compiles a new pipeline for the layer and rebuilds the post chain, which stalls the live frame");
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            Session* session = ctx.session();
+            if (session == nullptr) {
+                return refuse(ToolErrorCode::FailedPrecondition, "shader.add runs inside a session, and this call has none",
+                              "call it through api::Session::call");
+            }
+            app::Engine& engine = ctx.engine();
+            const bool dryRun = args.value("dryRun", false);
+            const std::string id = args.value("check", std::string{});
+            const auto record = session->jobs().get(id);
+            if (!record || record->tool != kCheckTool || !record->request.contains("shader")) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("no shader.check job '{}' in this session", id),
+                              "check the layer with shader.check, then pass its job id", json{{"field", "check"}});
+            }
+            if (record->state == JobState::Queued || record->state == JobState::Preparing || record->state == JobState::Running) {
+                return refuse(ToolErrorCode::FailedPrecondition, fmt::format("the check {} has not finished", id),
+                              "job.wait for it first", json{{"field", "check"}});
+            }
+            const json verdict = record->result.is_object() ? record->result.value("shaderCheck", json()) : json();
+            if (record->state != JobState::Succeeded || !verdict.is_object() || !verdict.value("passed", false)) {
+                const std::string why = record->error ? record->error->message
+                                                      : (verdict.is_object() ? verdict.value("summary", std::string("it did not pass"))
+                                                                             : std::string("it did not pass"));
+                return refuse(ToolErrorCode::FailedPrecondition, fmt::format("the check {} did not pass: {}", id, why),
+                              "fix the source (job.status shows result.shaderCheck.diagnostics) and check it again",
+                              json{{"field", "check"}, {"diagnostics", verdict.is_object() ? verdict.value("diagnostics", json::array()) : json::array()}});
+            }
+            const json& shader = record->request.at("shader");
+            const std::string name = shader.value("name", std::string{});
+            const std::string stage = shader.value("stage", std::string("post"));
+            const fs::path staged = shader.value("source", std::string{});
+            const std::string source = readFile(staged);
+            const auto sha = sha256File(staged);
+            if (source.empty() || !sha || *sha != shader.value("sha256", std::string{})) {
+                return refuse(ToolErrorCode::FailedPrecondition, "the checked source is gone or has changed since its check",
+                              "check the layer again", json{{"field", "check"}});
+            }
+            const shaders::SafetyReport report = shaders::checkShaderSafety(source, name);
+            if (!report.ok) { // the limits are the code's, and the code may be newer than the check
+                return refuse(ToolErrorCode::InvalidArguments, report.firstError(), "check the layer again",
+                              json{{"diagnostics", diagnosticsJson(report.diagnostics)}});
+            }
+            const fs::path folder = projectFolder(ctx);
+            if (folder.empty()) {
+                return refuse(ToolErrorCode::FailedPrecondition, "a shader layer joins the open project, and none is open",
+                              "project.create or project.open first");
+            }
+            // The file: <project>/shaders/<name>.wgsl, or <name>-N.wgsl when that holds other bytes. Confined to the
+            // project folder on its canonical form; a shaders folder or file that is a link is refused.
+            const fs::path dir = folder / "shaders";
+            std::error_code ec;
+            if (fs::is_symlink(dir, ec)) {
+                return refuse(ToolErrorCode::PermissionDenied, "the project's shaders folder is a link; a layer is written only inside the project",
+                              "replace the link with a real folder");
+            }
+            fs::path target;
+            bool reuse = false;
+            for (int n = 1; n < 1000; ++n) {
+                const fs::path candidate = dir / (n == 1 ? name + ".wgsl" : fmt::format("{}-{}.wgsl", name, n));
+                if (fs::is_symlink(candidate, ec)) {
+                    continue;
+                }
+                if (!fs::exists(candidate, ec)) {
+                    target = candidate;
+                    break;
+                }
+                if (const auto there = sha256File(candidate); there && *there == *sha) {
+                    target = candidate;
+                    reuse = true;
+                    break;
+                }
+            }
+            if (target.empty() || !inside(folder, target)) {
+                return refuse(ToolErrorCode::Unavailable, "no free file name for the layer in the project's shaders folder",
+                              "remove old versions of the layer's files");
+            }
+            auto writable = ctx.paths().forWrite(target.string());
+            if (!writable) {
+                return ToolResult::failure(writable.error());
+            }
+
+            json block = currentBlock(engine);
+            const std::ptrdiff_t at = indexOf(block, name);
+            const bool replaced = at >= 0;
+            const fs::path rel = target.lexically_relative(engine.projectBlockDir());
+            json entry{{"name", name}, {"path", rel.empty() ? target.generic_string() : rel.generic_string()}, {"stage", stage}, {"enabled", true}};
+            json values = shader.value("inputs", json::object());
+            if (replaced) {
+                entry["enabled"] = block[static_cast<std::size_t>(at)].value("enabled", true);
+                // Inputs that keep their name and type keep their value (ShaderLayerSet::repath); the check's are set over them.
+                block[static_cast<std::size_t>(at)] = entry;
+            }
+            if (!values.empty()) {
+                entry["values"] = values;
+                if (replaced) {
+                    block[static_cast<std::size_t>(at)]["values"] = values;
+                }
+            }
+            if (!replaced) {
+                block.push_back(entry);
+            }
+            json out{{"name", name},
+                     {"stage", stage},
+                     {"file", fs::path(entry.at("path").get<std::string>()).generic_string()},
+                     {"replaced", replaced},
+                     {"inputs", inputsJson(name, report.parsed->description)},
+                     {"dryRun", dryRun},
+                     {"changed", false}};
+            if (dryRun) {
+                json names = layerNames(engine);
+                if (!replaced) {
+                    names.push_back(name);
+                }
+                out["layers"] = names;
+                return ToolResult::ok(std::move(out), fmt::format("dry run: '{}' would be {}", name, replaced ? "replaced" : "added"));
+            }
+            if (!reuse) {
+                fs::create_directories(dir, ec);
+                std::error_code canon;
+                if (!inside(folder, fs::weakly_canonical(dir, canon))) {
+                    return refuse(ToolErrorCode::PermissionDenied, "the shaders folder resolves outside the project",
+                                  "replace the link with a real folder");
+                }
+                if (auto copied = copyFileAtomic(staged, target); !copied) {
+                    return refuse(ToolErrorCode::Unavailable, copied.error().message, "check the project folder is writable");
+                }
+                ctx.noteCreatedFile(target);
+            }
+            ToolResult applied = applyBlock(ctx, block);
+            if (!applied.success) {
+                if (!reuse) {
+                    fs::remove(target, ec);
+                }
+                return applied;
+            }
+            out["layers"] = layerNames(engine);
+            out["changed"] = true;
+            ctx.changes().note("shaders/" + name, replaced ? "replaced" : "added");
+            return ToolResult::ok(std::move(out),
+                                  fmt::format("{} shader layer '{}' ({}), {} input(s)", replaced ? "replaced" : "added", name, stage,
+                                              report.parsed->description.inputs.size()));
+        };
+        registry.add(std::move(tool));
+    }
+
+    // ---- shader.set -----------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = "shader.set";
+        tool.definition.title = "Change a shader layer";
+        tool.definition.description =
+            "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background), or move it in "
+            "the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set "
+            "them with parameter.set on shader/<name>/<input>. To change its code, check the new source with "
+            "shader.check under the same name and shader.add it. One undo step. `dryRun` changes nothing.";
+        tool.definition.inputSchema = schema::object(
+            {{"name", schema::string("The layer")},
+             {"enabled", schema::boolean("Draw it (true) or skip it (false)")},
+             {"stage", schema::string("post, late or background", {"post", "late", "background"})},
+             {"position", schema::integer("Its place in the drawing order, 0 first", 0, 64)},
+             {"dryRun", schema::boolean("Check only; change nothing")}},
+            {"name"});
+        tool.definition.outputSchema = schema::object(
+            {{"name", schema::string("The layer")},
+             {"enabled", schema::boolean("Whether it draws")},
+             {"stage", schema::string("Its stage")},
+             {"layers", schema::array(schema::string("name"), "Every layer, in drawing order")},
+             {"dryRun", schema::boolean("Nothing was changed")},
+             {"changed", schema::boolean("The project was changed")}},
+            {"name", "enabled", "stage", "layers", "dryRun", "changed"}, true);
+        tool.definition.annotations = editAnnotations("rebuilds the post chain, which stalls the live frame");
+        tool.definition.annotations.idempotent = true;
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            const std::string name = args.value("name", std::string{});
+            const bool dryRun = args.value("dryRun", false);
+            json block = currentBlock(engine);
+            const std::ptrdiff_t at = indexOf(block, name);
+            if (at < 0) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("no shader layer named '{}'", name),
+                              "shader.list names the layers", json{{"field", "name"}, {"layers", layerNames(engine)}});
+            }
+            if (!args.contains("enabled") && !args.contains("stage") && !args.contains("position")) {
+                return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no enabled, stage or position given",
+                              "pass enabled, stage or position");
+            }
+            json entry = block[static_cast<std::size_t>(at)];
+            if (args.contains("enabled")) {
+                entry["enabled"] = args.at("enabled").get<bool>();
+            }
+            if (args.contains("stage")) {
+                const std::string s = args.at("stage").get<std::string>();
+                if (!shaders::layerStageFromName(s)) {
+                    return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", s), "post, late or background",
+                                  json{{"field", "stage"}});
+                }
+                entry["stage"] = s;
+            }
+            block.erase(block.begin() + at);
+            const std::size_t position =
+                args.contains("position") ? std::min<std::size_t>(args.at("position").get<std::size_t>(), block.size())
+                                          : static_cast<std::size_t>(at);
+            block.insert(block.begin() + static_cast<std::ptrdiff_t>(position), entry);
+            json names = json::array();
+            for (const auto& e : block) {
+                names.push_back(e.value("name", std::string{}));
+            }
+            json out{{"name", name},
+                     {"enabled", entry.value("enabled", true)},
+                     {"stage", entry.value("stage", std::string("post"))},
+                     {"layers", names},
+                     {"dryRun", dryRun},
+                     {"changed", false}};
+            if (dryRun) {
+                return ToolResult::ok(std::move(out), fmt::format("dry run: '{}' would change", name));
+            }
+            if (block == currentBlock(engine)) {
+                return ToolResult::ok(std::move(out), fmt::format("'{}' is already so", name));
+            }
+            ToolResult applied = applyBlock(ctx, block);
+            if (!applied.success) {
+                return applied;
+            }
+            out["changed"] = true;
+            ctx.changes().note("shaders/" + name, "changed");
+            return ToolResult::ok(std::move(out), fmt::format("shader layer '{}' changed", name));
+        };
+        registry.add(std::move(tool));
+    }
+
+    // ---- shader.remove --------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = "shader.remove";
+        tool.definition.title = "Remove a shader layer";
+        tool.definition.description =
+            "Take a shader layer out of the project. Its parameters, and any route or key on them, go with it. Its file "
+            "stays in the project's shaders/ folder, so undo brings the layer back as it was. One undo step. `dryRun` "
+            "changes nothing.";
+        tool.definition.inputSchema =
+            schema::object({{"name", schema::string("The layer")}, {"dryRun", schema::boolean("Check only; change nothing")}}, {"name"});
+        tool.definition.outputSchema = schema::object(
+            {{"name", schema::string("The layer")},
+             {"layers", schema::array(schema::string("name"), "The layers left, in drawing order")},
+             {"dryRun", schema::boolean("Nothing was changed")},
+             {"changed", schema::boolean("The project was changed")}},
+            {"name", "layers", "dryRun", "changed"}, true);
+        tool.definition.annotations = editAnnotations("rebuilds the post chain, which stalls the live frame");
+        tool.definition.annotations.destructive = true;
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            const std::string name = args.value("name", std::string{});
+            const bool dryRun = args.value("dryRun", false);
+            json block = currentBlock(engine);
+            const std::ptrdiff_t at = indexOf(block, name);
+            if (at < 0) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("no shader layer named '{}'", name),
+                              "shader.list names the layers", json{{"field", "name"}, {"layers", layerNames(engine)}});
+            }
+            block.erase(block.begin() + at);
+            json names = json::array();
+            for (const auto& e : block) {
+                names.push_back(e.value("name", std::string{}));
+            }
+            json out{{"name", name}, {"layers", names}, {"dryRun", dryRun}, {"changed", false}};
+            if (dryRun) {
+                return ToolResult::ok(std::move(out), fmt::format("dry run: '{}' would be removed", name));
+            }
+            ToolResult applied = applyBlock(ctx, block);
+            if (!applied.success) {
+                return applied;
+            }
+            out["changed"] = true;
+            ctx.changes().note("shaders/" + name, "removed");
+            return ToolResult::ok(std::move(out), fmt::format("removed shader layer '{}'", name));
+        };
+        registry.add(std::move(tool));
+    }
+
+    // ---- shader.list ----------------------------------------------------------------------------------------------
+    {
+        ai::Tool tool;
+        tool.definition.name = "shader.list";
+        tool.definition.title = "List the shader layers";
+        tool.definition.description =
+            "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its "
+            "description, its passes, and its inputs with the parameter path that drives each and its value now.";
+        tool.definition.inputSchema = schema::object(json::object());
+        tool.definition.outputSchema = schema::object(
+            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, inputs: [{name, type, "
+                                               "parameter, value, default, min?, max?}], error?}"),
+                                      "The layers, in drawing order")}},
+            {"layers"}, true);
+        ai::ToolAnnotations a;
+        a.readOnly = true;
+        a.idempotent = true;
+        a.permissions = {"read"};
+        tool.definition.annotations = ai::withLive(a, ai::LiveShow::Safe);
+        tool.definition.since = kApiLevel;
+        tool.execute = [](const json&, ai::ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            const fs::path dir = engine.projectBlockDir();
+            json layers = json::array();
+            for (const auto& l : engine.shaderLayers().layers()) {
+                json inputs = inputsJson(l->name, l->parsed.description);
+                for (std::size_t i = 0; i < inputs.size() && i < l->inputParams.size(); ++i) {
+                    if (const params::IParameter* p = l->inputParams[i]) {
+                        json v = json::array();
+                        for (std::size_t c = 0; c < p->componentCount(); ++c) {
+                            v.push_back(p->baseComponent(c));
+                        }
+                        inputs[i]["value"] = v.size() == 1 ? v[0] : v;
+                    }
+                }
+                const fs::path rel = l->path.lexically_relative(dir);
+                json one{{"name", l->name},
+                         {"stage", shaders::layerStageName(l->stage)},
+                         {"enabled", l->enabled},
+                         {"file", (!rel.empty() && *rel.begin() != "..") ? rel.generic_string() : l->path.generic_string()},
+                         {"description", l->parsed.description.description},
+                         {"passes", l->parsed.description.passes.size()},
+                         {"inputs", std::move(inputs)}};
+                if (!l->parseError.empty()) {
+                    one["error"] = l->parseError;
+                }
+                layers.push_back(std::move(one));
+            }
+            const std::size_t n = layers.size();
+            return ToolResult::ok(json{{"layers", std::move(layers)}}, fmt::format("{} shader layer(s)", n));
+        };
+        registry.add(std::move(tool));
+    }
+}
+
+} // namespace avgen::api

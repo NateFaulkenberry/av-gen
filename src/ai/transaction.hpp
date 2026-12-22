@@ -30,7 +30,10 @@
 // the audio arrangement, the transport's tempo, the render and path-trace settings, the shot spans and the source rack
 // (`Engine::projectBlock`, restored through `Engine::applyProjectBlocks`).
 //
-// It deliberately does **not** cover: the environment-map path, shader layers, files on disk or the project path.
+// ADR-3186 adds the shader layers (`projectBlocks.shaders`: each layer's file, stage, enabled flag and input values),
+// which document.patch does not write but the shader tools do.
+//
+// It deliberately does **not** cover: the environment-map path, files on disk or the project path.
 // A tool that touches one of those is outside the snapshot, and `ToolAnnotations::undoable == false` is where it says so: `project.*`,
 // `asset.import`, `asset.import_audio`, the playhead and the live-quality and optimizer tools. A
 // rollback does not reach them; `api::Session` refuses them inside an explicit transaction unless the

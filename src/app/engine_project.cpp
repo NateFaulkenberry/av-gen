@@ -3514,6 +3514,9 @@ namespace {
 constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets.stems", "assets.audio", "transport",
                                                  "render",    "pathtrace", "cameraShotSpans", "parkedDirector", "autoDirector",
                                                  "effects",   "sources",   "sequence",  "timelineGroups"};
+// ADR-3186: blocks a transaction's snapshot and the edit history restore that document.patch does not write: the
+// shader layers (shader.add and its siblings own them, behind the shader check).
+constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3607,6 +3610,7 @@ Result<std::vector<audio::StemSource>> readStemsBlock(const nlohmann::json& valu
 } // namespace
 
 std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
+std::span<const std::string_view> Engine::snapshotOnlyProjectBlocks() { return kSnapshotOnlyBlocks; }
 
 std::filesystem::path Engine::projectBlockDir() const {
     // An unsaved project has no folder: references are written, and read, against the process's.
@@ -3656,6 +3660,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     }
     if (key == "sources") {
         return sources_.toJson();
+    }
+    if (key == "shaders") {
+        return shadersBlockJson(dir); // ADR-3186
     }
     if (key == "sequence") {
         return hasSequence() ? sequence_.toJson() : nlohmann::json();
@@ -3784,6 +3791,9 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         signals::SourceRack scratch;
         return scratch.fromJson(value.is_null() ? nlohmann::json::array() : value);
     }
+    if (key == "shaders") {
+        return checkShadersBlock(value, dir); // ADR-3186
+    }
     if (key == "sequence") {
         if (value.is_null()) {
             return {};
@@ -3903,6 +3913,9 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
         }
         return {};
     }
+    if (key == "shaders") {
+        return applyShadersBlock(value, dir); // ADR-3186
+    }
     if (key == "timelineGroups") {
         // ADR-2900. Presentation only: installing it re-bakes nothing.
         if (value.is_null()) {
@@ -3944,6 +3957,15 @@ Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::js
     // Installed in the order the load installs them: the sequence last, after every parameter a bake can name.
     std::vector<std::string> order;
     for (const std::string_view key : kPatchableBlocks) {
+        if (key == "sources") {
+            // ADR-3186: the shader layers before the source rack, as the load installs them: a route the rack's
+            // restore rebinds may target a layer's input.
+            for (const std::string_view only : kSnapshotOnlyBlocks) {
+                if (blocks.contains(std::string(only))) {
+                    order.emplace_back(only);
+                }
+            }
+        }
         if (blocks.contains(std::string(key))) {
             order.emplace_back(key);
         }
