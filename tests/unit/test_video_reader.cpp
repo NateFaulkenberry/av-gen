@@ -1,6 +1,7 @@
 // The video reader (ADR-2730): frame count, frame rate and the frame at an index. The clip player is in
 // tests/rendering/test_clip_player.cpp (it lives in the platform library).
 
+#include "assets/image.hpp"
 #include "assets/video_reader.hpp"
 #include "support/clip_fixture.hpp"
 
@@ -10,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <fmt/format.h>
 #include <unistd.h>
 
 using namespace avgen;
@@ -96,4 +99,47 @@ TEST_CASE("Video reader: a file that is not a video fails with a message", "[vid
     CHECK_FALSE(reader.has_value());
     CHECK_FALSE(assets::openVideoReader(scratch("missing").replace_extension(".mp4")).has_value());
     std::filesystem::remove(file);
+}
+
+TEST_CASE("Image sequence reader: a frame's name opens its folder; every frame is a keyframe, none is skipped", "[video][clip-player]") {
+    const auto dir = scratch("sequence");
+    std::filesystem::create_directories(dir);
+    for (int i = 0; i < 5; ++i) {
+        std::vector<std::uint8_t> px(8 * 4 * 4, 0);
+        for (std::size_t k = 0; k < px.size(); k += 4) {
+            px[k] = static_cast<std::uint8_t>(40 * i); // frame i is red 40*i
+            px[k + 3] = 255;
+        }
+        REQUIRE(assets::writePng(dir / fmt::format("frame_{:06d}.png", i), 8, 4, px));
+    }
+    std::ofstream(dir / "avgen-render.json") << R"({"request":{"fps":12.0}})";
+    std::ofstream(dir / "other_000001.png") << "not a frame of this sequence";
+    CHECK(assets::isSequenceFrame(dir / "frame_000002.png"));
+    CHECK_FALSE(assets::isSequenceFrame(dir / "clip.png"));
+
+    auto reader = assets::openClipReader(dir / "frame_000003.png"); // any frame names the sequence
+    REQUIRE(reader.has_value());
+    const assets::VideoStreamInfo& info = (*reader)->info();
+    CHECK(info.frames == 5);
+    CHECK(info.width == 8);
+    CHECK(info.height == 4);
+    CHECK(std::abs(info.fps - 12.0) < 1e-6);
+    REQUIRE(info.keyframes.size() == 5);
+    CHECK(info.keyframes[4] == 4);
+
+    assets::VideoFrame frame;
+    for (const std::uint64_t i : {0, 4, 2, 2, 1}) { // forward, backward, repeated
+        REQUIRE((*reader)->seek(i).has_value());
+        auto read = (*reader)->readNext(frame, true); // dropDisposable changes nothing: no frame is disposable
+        REQUIRE(read.has_value());
+        REQUIRE(*read);
+        CHECK(frame.index == i);
+        CHECK(frame.rgba[0] == 40 * i);
+    }
+    REQUIRE((*reader)->seek(4).has_value());
+    REQUIRE(*(*reader)->readNext(frame, false));
+    auto end = (*reader)->readNext(frame, false);
+    REQUIRE(end.has_value());
+    CHECK_FALSE(*end); // past the last frame
+    std::filesystem::remove_all(dir);
 }

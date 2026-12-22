@@ -44,7 +44,8 @@ struct ResultCard {
     ResultKind kind = ResultKind::Still;
     std::string image;     // a PNG to show (the capture, or a sequence's first frame); "" for a video
     std::string imageHash; // its sha256 from the manifest ("" when not recorded)
-    std::string video;     // a video file, for a clip rendered as one
+    std::string video;     // a video file, for a clip rendered as one; for an image sequence, its first frame (`sequence`)
+    bool sequence = false; // a clip rendered as numbered images: the viewer plays them like a video
     std::string manifest;
     bool current = false;  // made from the scene as it is now
     bool present = true;   // its file is still on disk
