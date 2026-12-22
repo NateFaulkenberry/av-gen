@@ -536,13 +536,23 @@ fn cotangentFrame(n: vec3<f32>, worldPos: vec3<f32>, uv: vec2<f32>) -> mat3x3<f3
     let t = dp2perp * duv1.x + dp1perp * duv2.x;
     let b = dp2perp * duv1.y + dp1perp * duv2.y;
     let scale = max(dot(t, t), dot(b, b));
-    if (scale < 1e-12) {
+    // Whether the UVs have a gradient here, judged against the gradients themselves and never against a fixed number.
+    // `scale` is (metres per pixel x UV per pixel)^2, so it falls with the square of the pixel's footprint: a 2K stone
+    // seen from two metres at 1080p is near 1e-12, and the old `scale < 1e-12` sent every pixel closer than that to the
+    // fallback frame below, whose tangent has nothing to do with the map's. The normal map's light then turned at a
+    // line of constant distance that swept the surface as the camera moved: the texture seemed to slide, and jumped
+    // where the line crossed. Degenerate now means a UV gradient under the UVs' own float precision (a constant UV),
+    // or a frame that is vanishing next to the gradients it was built from (UVs collapsed to a line).
+    let uvSpan = dot(duv1, duv1) + dot(duv2, duv2);
+    let uvFloor = 1e-6 * max(max(abs(uv.x), abs(uv.y)), 1.0);
+    if (uvSpan <= uvFloor * uvFloor || scale <= 1e-8 * uvSpan * (dot(dp1, dp1) + dot(dp2, dp2))) {
         // No usable UV gradient (procedural geometry often carries a constant UV): fall back to a
         // frame built from the position gradient, so a program's normal channel still perturbs.
         let tf = matSafeNormalize(dp1 - n * dot(n, dp1), vec3<f32>(1.0, 0.0, 0.0));
         return mat3x3<f32>(tf, cross(n, tf), n);
     }
-    let invMax = inverseSqrt(scale + 1e-12);
+    // No epsilon added: next to a `scale` of 1e-12 it would shorten the frame, and the bumps with it, by distance.
+    let invMax = inverseSqrt(scale);
     return mat3x3<f32>(t * invMax, b * invMax, n);
 }
 
