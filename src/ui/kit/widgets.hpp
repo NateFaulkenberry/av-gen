@@ -13,8 +13,22 @@
 
 namespace avgen::ui::kit {
 
-// A small rounded label: a status chip, a badge. `fill` 0 draws an outlined chip. Returns true when clicked.
-bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tooltip = nullptr);
+// A small rounded label: a status chip, a badge. `fill` 0 draws an outlined chip. Returns true when clicked. `busy` puts the
+// turning busy glyph before the text. The text sits inside comfortable padding.
+bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tooltip = nullptr, bool busy = false);
+
+// How the chip with this id was last drawn, in screen coordinates: what the E2E suite reads to check its padding and that
+// its busy glyph turns. `content` is the glyph and text together.
+struct ChipDrawn {
+    ImVec2 boxMin;
+    ImVec2 boxMax;
+    ImVec2 contentMin;
+    ImVec2 contentMax;
+    bool busy = false;
+    float glyphAngle = 0.0f; // radians; only when busy
+    std::size_t draws = 0;
+};
+[[nodiscard]] ChipDrawn chipDrawn(const char* id);
 
 // The busy glyph (a loader ring) that turns, one turn a second, for something running. `busyGlyph` is an item of the glyph's
 // size at the cursor in the current text colour; `busyGlyphAt` draws it on a list at a point. `busyAngle` is the angle (radians)

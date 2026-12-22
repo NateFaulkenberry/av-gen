@@ -168,6 +168,7 @@ public:
         changesFilter_ = role;
     }
     void closeDetails() { detailsOpen_ = false; }
+    void openDetails() { detailsOpen_ = true; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
     // How many delegation cards in the thread are unfolded now (the Studio E2E reads it).
     [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }

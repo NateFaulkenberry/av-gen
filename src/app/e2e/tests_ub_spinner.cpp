@@ -72,6 +72,86 @@ void addUiBatchSpinnerTests(std::vector<TestDef>& out) {
             .cleanup("delete", [](Driver& d) { return d.key("Backspace"); })
             .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
             .take());
+
+    out.push_back(
+        T("regress.details-chip-turns", "regress", "the Working chip in Details turns its glyph and keeps its text off the border")
+            .screen("Create > Details")
+            .component("details status chip, busy glyph")
+            .expect("while an iteration runs, the Details panel's status chip draws the busy glyph at a different angle on "
+                    "later frames, and the glyph and text sit inside the chip's border with room to spare")
+            .tag("real-input")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the message", byId("###create.thread", "##message"), "SPIN-ITER look at the timeline")
+            .click("Send", exactly("###create.thread", "Send"))
+            .waitFor("a running iteration", [](Driver& d) { return d.create() != nullptr && d.create()->model().composerFacts(false).taskRunning; },
+                     "the turn to run", 20.0)
+            .step("open Details", [](Driver& d) {
+                d.create()->openDetails();
+                return StepResult::done();
+            })
+            .waitFor("the chip shows the busy glyph",
+                     [](Driver& d) {
+                         const auto c = ui::kit::chipDrawn("details-state");
+                         return c.busy && c.draws > 0;
+                     },
+                     "the Working chip drawn with the busy glyph", 10.0)
+            .step("sample the angle",
+                  [](Driver& d) {
+                      d.setNum("_c0", ui::kit::chipDrawn("details-state").glyphAngle);
+                      d.setNum("_changes", 0.0);
+                      return StepResult::done();
+                  })
+            .frames("some frames", 7)
+            .step("sample again",
+                  [](Driver& d) {
+                      const auto c = ui::kit::chipDrawn("details-state");
+                      d.setNum("_changes", d.num("_changes") + (std::abs(c.glyphAngle - d.num("_c0")) > 1e-3 ? 1.0 : 0.0));
+                      d.setNum("_c1", c.glyphAngle);
+                      return StepResult::done();
+                  })
+            .frames("some frames", 11)
+            .step("and again",
+                  [](Driver& d) {
+                      const auto c = ui::kit::chipDrawn("details-state");
+                      d.setNum("_changes", d.num("_changes") + (std::abs(c.glyphAngle - d.num("_c1")) > 1e-3 ? 1.0 : 0.0));
+                      return StepResult::done();
+                  })
+            .check("the chip's glyph turned between frames",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.num("_changes") < 2.0) {
+                           return fmt::format("the Details chip's glyph angle changed {} of 2 times", d.num("_changes"));
+                       }
+                       return std::nullopt;
+                   })
+            .check("the chip has room around its glyph and text",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto c = ui::kit::chipDrawn("details-state");
+                       const float left = c.contentMin.x - c.boxMin.x;
+                       const float right = c.boxMax.x - c.contentMax.x;
+                       const float top = c.contentMin.y - c.boxMin.y;
+                       const float bottom = c.boxMax.y - c.contentMax.y;
+                       if (left < 8.0f || right < 8.0f || top < 3.0f || bottom < 3.0f) {
+                           return fmt::format("the chip's padding is left {:.1f}, right {:.1f}, top {:.1f}, bottom {:.1f} px (want 8, 8, 3, 3 at least)",
+                                              left, right, top, bottom);
+                       }
+                       return std::nullopt;
+                   })
+            .waitFor("the turn ends", [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning; },
+                     "the iteration to finish", 30.0)
+            .cleanup("close Details", [](Driver& d) {
+                if (d.create() != nullptr) {
+                    d.create()->closeDetails();
+                }
+                return StepResult::done();
+            })
+            .cleanup("click the message box", [](Driver& d) { return d.click(byId("###create.thread", "##message")); })
+            .cleanup("select all", [](Driver& d) { return d.key("Cmd+A"); })
+            .cleanup("delete", [](Driver& d) { return d.key("Backspace"); })
+            .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
 }
 
 } // namespace avgen::app::e2e

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 
 namespace avgen::ui::kit {
@@ -50,14 +51,23 @@ void busyGlyphAt(ImDrawList* dl, ImVec2 at, ImU32 colour) { drawTurned(dl, at, I
 float busyAngle() { return gBusyAngle; }
 std::size_t busyDrawCount() { return gBusyDraws; }
 
-bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tip) {
-    const ImVec2 pad(6.0f, 2.0f);
+namespace {
+std::map<std::string, ChipDrawn> gChips;
+} // namespace
+
+bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tip, bool busy) {
+    const ImVec2 pad(10.0f, 4.0f);
+    const float gap = 5.0f;
     const ImVec2 size = ImGui::CalcTextSize(text.data(), text.data() + text.size());
-    const ImVec2 box(size.x + pad.x * 2.0f, ImGui::GetFrameHeight() - 4.0f);
+    const ImVec2 glyph = busy ? ImGui::CalcTextSize(icon::kBusy) : ImVec2(0.0f, 0.0f);
+    const float lead = busy ? glyph.x + (size.x > 0.0f ? gap : 0.0f) : 0.0f;
+    const float inner = std::max(size.y, glyph.y);
+    const ImVec2 box(lead + size.x + pad.x * 2.0f, inner + pad.y * 2.0f);
+    const float itemH = std::max(ImGui::GetFrameHeight(), box.y);
     ImGui::PushID(id);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float y = at.y + (ImGui::GetFrameHeight() - box.y) * 0.5f;
-    const bool clicked = ImGui::InvisibleButton("chip", ImVec2(box.x, ImGui::GetFrameHeight()));
+    const float y = at.y + (itemH - box.y) * 0.5f;
+    const bool clicked = ImGui::InvisibleButton("chip", ImVec2(box.x, itemH));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float r = metrics().radiusPopup;
     if (fill != 0) {
@@ -65,12 +75,28 @@ bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, c
     } else {
         dl->AddRect(ImVec2(at.x, y), ImVec2(at.x + box.x, y + box.y), textColour, r);
     }
-    dl->AddText(ImVec2(at.x + pad.x, y + (box.y - size.y) * 0.5f), textColour, text.data(), text.data() + text.size());
+    ChipDrawn& rec = gChips[id];
+    rec.boxMin = ImVec2(at.x, y);
+    rec.boxMax = ImVec2(at.x + box.x, y + box.y);
+    rec.contentMin = ImVec2(at.x + pad.x, y + pad.y);
+    rec.contentMax = ImVec2(at.x + box.x - pad.x, y + box.y - pad.y);
+    rec.busy = busy;
+    ++rec.draws;
+    if (busy) {
+        drawTurned(dl, ImVec2(at.x + pad.x, y + (box.y - glyph.y) * 0.5f), glyph, textColour);
+        rec.glyphAngle = gBusyAngle;
+    }
+    dl->AddText(ImVec2(at.x + pad.x + lead, y + (box.y - size.y) * 0.5f), textColour, text.data(), text.data() + text.size());
     if (tip != nullptr && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", tip);
     }
     ImGui::PopID();
     return clicked;
+}
+
+ChipDrawn chipDrawn(const char* id) {
+    const auto it = gChips.find(id);
+    return it == gChips.end() ? ChipDrawn{} : it->second;
 }
 
 void gateTooltip(const session::Gate& gate) {
