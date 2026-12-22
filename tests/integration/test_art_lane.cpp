@@ -475,6 +475,15 @@ TEST_CASE("The art role names Blender only when the lane is on; the prelude keep
     CHECK(prelude.find("_scene.render.engine, _scene.render.resolution_x") != std::string::npos);
 }
 
+TEST_CASE("The prelude has avgen_help(), and blender.run's description tells the agent about it",
+          "[ai][art][avgen-help]") {
+    const std::string prelude = ai::artPrelude("/p/art");
+    CHECK(prelude.find("def avgen_help():") != std::string::npos);
+    const ai::ArtToolSpec* run = ai::findArtTool("blender.run");
+    REQUIRE(run != nullptr);
+    CHECK(run->description.find("avgen_help()") != std::string::npos);
+}
+
 TEST_CASE("blender.run: a script that uses bpy without importing it runs, the prelude having imported it",
           "[ai][art][adr3091]") {
     const fs::path root = freshDir("bpyprelude");
@@ -1773,6 +1782,41 @@ result = {"verts": len(bm.verts), "v": list(Vector((1, 2, 3)) + Vector((1, 0, 0)
     REQUIRE(r.success);
     CHECK(r.result.at("output").at("verts") == 8);
     CHECK(r.result.at("output").at("v") == json::array({2.0, 2.0, 3.0}));
+}
+
+TEST_CASE("Real headless Blender: the prelude's helpers can be inspected, and avgen_help lists them",
+          "[.blender][ai][art][avgen-help]") {
+    const char* blenderEnv = std::getenv("AVGEN_TEST_BLENDER");
+    const char* mcpEnv = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    if (blenderEnv == nullptr || mcpEnv == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER and AVGEN_TEST_BLENDER_MCP to the Blender executable and the blender-mcp launcher");
+    }
+    const fs::path root = freshDir("real-help");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    ai::ArtLaneConfig c;
+    c.blender = ai::locateBlender(blenderEnv, "");
+    c.blenderMcp = ai::locateBlenderMcp(mcpEnv, "", realHome());
+    c.home = realHome();
+    c.tempParent = root;
+    lane.configure(c);
+    lane.setProject(project);
+    REQUIRE(lane.status().available);
+    const std::string code = R"PY(
+import inspect
+result = {"source": inspect.getsource(avgen_glb_summary), "help": avgen_help()}
+)PY";
+    const api::CallResult r = lane.call("blender.run", json{{"code", code}}, [] { return false; });
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.at("output").at("source").get<std::string>().find("def avgen_glb_summary(path):") == 0);
+    bool listed = false;
+    for (const json& row : r.result.at("output").at("help")) {
+        const std::string text = row.get<std::string>();
+        listed = listed || (text.rfind("avgen_glb_summary(path) - What a GLB", 0) == 0);
+    }
+    CHECK(listed);
 }
 
 TEST_CASE("Real headless Blender: an error names the script's line and its type; a bad `result` names the entry",
