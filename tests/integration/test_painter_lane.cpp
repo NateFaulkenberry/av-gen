@@ -12,6 +12,7 @@
 //   - hidden `[.substance-painter]`: the real Painter (windowed, under the gpu-lock) textures a generated sphere.
 
 #include "ai/art_lane.hpp"
+#include "ai/designer_lane.hpp"
 #include "ai/agent_roles.hpp"
 #include "ai/painter_lane.hpp"
 #include "ai/studio_plugin.hpp"
@@ -62,6 +63,32 @@ void writeFile(const fs::path& p, const std::string& text) {
 std::string readFile(const fs::path& p) {
     std::ifstream in(p);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The smallest material graph (one colour setting into one baseColor output), cooked by Designer's own sbscooker.
+std::string tintGraph() {
+    return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package>\n<identifier v=\"tint\"/>\n"
+                       "<formatVersion v=\"1.1.0.202601\"/><updaterVersion v=\"1.1.0.202601\"/>\n"
+                       "<fileUID v=\"{00000000-0000-0000-0000-000000000001}\"/><versionUID v=\"0\"/>\n<dependencies>") +
+           "</dependencies>\n<content>\n"
+           "<graph><identifier v=\"tint\"/><uid v=\"1000\"/><graphtype v=\"material\"/>\n"
+           "<paraminputs><paraminput><identifier v=\"color\"/><uid v=\"1001\"/><type v=\"2048\"/>"
+           "<defaultValue><constantValueFloat4 v=\"0.6 0.3 0.2 1\"/></defaultValue>"
+           "<defaultWidget><name v=\"color\"/><options/></defaultWidget></paraminput></paraminputs>\n"
+           "<graphOutputs><graphoutput><identifier v=\"basecolor\"/><uid v=\"1100\"/><usages><usage>"
+           "<components v=\"RGBA\"/><name v=\"baseColor\"/></usage></usages></graphoutput></graphOutputs>\n"
+           "<compNodes>\n<compNode><uid v=\"1200\"/><GUILayout><gpos v=\"-80 0 0\"/></GUILayout><compOutputs><compOutput>"
+           "<uid v=\"1201\"/><comptype v=\"1\"/></compOutput></compOutputs><compImplementation><compFilter>"
+           "<filter v=\"uniform\"/><parameters><parameter><name v=\"outputcolor\"/><paramValue><dynamicValue>"
+           "<rootnode v=\"1210\"/><paramNodes><paramNode><uid v=\"1210\"/><GUILayout><gpos v=\"0 0 0\"/></GUILayout>"
+           "<function v=\"get_float4\"/><type v=\"2048\"/><funcDatas><funcData><name v=\"get_float4\"/><constantValue>"
+           "<constantValueString v=\"color\"/></constantValue></funcData></funcDatas></paramNode></paramNodes>"
+           "</dynamicValue></paramValue></parameter></parameters></compFilter></compImplementation></compNode>\n"
+           "<compNode><uid v=\"1300\"/><connections><connection><identifier v=\"inputNodeOutput\"/>"
+           "<connRef v=\"1200\"/><connRefOutput v=\"1201\"/></connection></connections><GUILayout><gpos v=\"176 0 0\"/>"
+           "</GUILayout><compImplementation><compOutputBridge><output v=\"1100\"/></compOutputBridge></compImplementation>"
+           "</compNode>\n</compNodes>\n<baseParameters/>\n<root><rootOutputs><rootOutput><output v=\"1100\"/>"
+           "<format v=\"0\"/><usertag v=\"\"/></rootOutput></rootOutputs></root>\n</graph>\n</content>\n</package>\n";
 }
 
 int freePort() {
@@ -599,6 +626,123 @@ TEST_CASE("Real Substance 3D Painter: a generated sphere textured with a bundled
     std::this_thread::sleep_for(std::chrono::seconds(3));
     CHECK(std::system("pgrep -x 'Adobe Substance 3D Painter' >/dev/null") != 0);
     CHECK(std::system("pgrep -x aiserver >/dev/null") != 0);
+    lane.stop();
+    fs::remove_all(root); // nothing made from Adobe's materials is kept
+}
+
+namespace {
+// Mean and spread of the first colour channel of a map.
+std::pair<double, int> channelStats(const scene::TextureData& img) {
+    double sum = 0;
+    int lo = 255;
+    int hi = 0;
+    const std::size_t px = static_cast<std::size_t>(img.width) * img.height;
+    for (std::size_t i = 0; i < px; ++i) {
+        const int v = img.data[i * 4];
+        sum += v;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    return {sum / static_cast<double>(px), hi - lo};
+}
+} // namespace
+
+TEST_CASE("Real Substance 3D Painter: a generated sphere textured with a plain material bundled with Painter, and with a "
+          "library-style .sbsar cooked here, windowed, and closed",
+          "[.substance-painter][ai][art][painter][plain]") {
+    const char* named = std::getenv("AVGEN_TEST_SUBSTANCE_PAINTER");
+    const char* designerNamed = std::getenv("AVGEN_TEST_SUBSTANCE_DESIGNER");
+    if (named == nullptr || designerNamed == nullptr) {
+        SKIP("AVGEN_TEST_SUBSTANCE_PAINTER and AVGEN_TEST_SUBSTANCE_DESIGNER are not set (the .app, or 1 for the default install)");
+    }
+    const fs::path app = ai::locatePainter(std::string(named) == "1" ? std::string{} : std::string(named));
+    const fs::path designerApp = ai::locateDesigner(std::string(designerNamed) == "1" ? std::string{} : std::string(designerNamed));
+    REQUIRE_FALSE(app.empty());
+    REQUIRE_FALSE(designerApp.empty());
+    const fs::path root = freshDir("real_plain");
+    const fs::path project = root / "proj";
+    writeFile(project / "art/work/ball/ball.obj", sphereObj({"ball_mat"}));
+    const fs::path library = root / "Library";
+    fs::create_directories(library / "Fixtures");
+    {
+        const char* h = std::getenv("HOME");
+        REQUIRE(h != nullptr);
+        ai::DesignerConfig dc;
+        dc.app = designerApp;
+        dc.home = fs::weakly_canonical(h);
+        dc.tempParent = root;
+        ai::DesignerLane maker;
+        maker.configure(dc);
+        REQUIRE(maker.status().available);
+        const api::CallResult cooked =
+            maker.call("designer.cook", json{{"name", "tint"}, {"xml", tintGraph()}}, project, [] { return false; });
+        INFO(cooked.toWire().dump());
+        REQUIRE(cooked.success);
+        fs::copy_file(project / "art/materials/tint/tint.sbsar", library / "Fixtures" / "tint.sbsar");
+        maker.stop();
+        fs::remove_all(project / "art/materials");
+    }
+    ai::PainterLane lane;
+    ai::PainterConfig c;
+    c.app = app;
+    c.tempParent = root;
+    c.materialLibrary = library;
+    lane.configure(c);
+    REQUIRE(lane.status().available);
+    CHECK(lane.status().materials > 10);
+
+    // A plain material Painter ships with.
+    const api::CallResult listed =
+        lane.call("painter.list_materials", json{{"kind", "material"}, {"limit", 300}}, project, [] { return false; });
+    REQUIRE(listed.success);
+    std::string bundled;
+    for (const json& m : listed.result.at("materials")) {
+        if (m.at("source") == "bundled" && bundled.empty()) {
+            bundled = m.at("name").get<std::string>();
+        }
+    }
+    REQUIRE_FALSE(bundled.empty());
+    INFO("bundled material " << bundled);
+    const api::CallResult res = lane.call(
+        "painter.texture", json{{"mesh", "art/work/ball/ball.obj"}, {"asset", "ball"}, {"material", bundled}, {"size", 256}}, project,
+        [] { return false; });
+    INFO(res.toWire().dump());
+    REQUIRE(res.success);
+    for (const char* map : {"baseColor", "orm", "normal"}) {
+        INFO(map);
+        auto img = assets::loadImage(project / fmt::format("art/work/ball/maps/ball_{}.png", map), false);
+        REQUIRE(img);
+        CHECK(img->width == 256);
+    }
+    {
+        auto base = assets::loadImage(project / "art/work/ball/maps/ball_baseColor.png", false);
+        REQUIRE(base);
+        CHECK(channelStats(*base).second > 8); // a real material, not a flat fill
+    }
+
+    // The library-style file (the person's own folder): the tint graph's default colour 0.6 0.3 0.2 shows as red over green.
+    const api::CallResult lib = lane.call(
+        "painter.texture", json{{"mesh", "art/work/ball/ball.obj"}, {"asset", "tball"}, {"material", "Fixtures/tint"}, {"size", 256}},
+        project, [] { return false; });
+    INFO(lib.toWire().dump());
+    REQUIRE(lib.success);
+    {
+        auto base = assets::loadImage(project / "art/work/tball/maps/tball_baseColor.png", false);
+        if (!base) {
+            base = assets::loadImage(project / "art/work/ball/maps/tball_baseColor.png", false);
+        }
+        REQUIRE(base);
+        double r = 0;
+        double g = 0;
+        const std::size_t px = static_cast<std::size_t>(base->width) * base->height;
+        for (std::size_t i = 0; i < px; ++i) {
+            r += base->data[i * 4];
+            g += base->data[i * 4 + 1];
+        }
+        CHECK(r > g * 1.3); // 0.6 vs 0.3 before the colour curve: red clearly above green
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    CHECK(std::system("pgrep -x 'Adobe Substance 3D Painter' >/dev/null") != 0);
     lane.stop();
     fs::remove_all(root); // nothing made from Adobe's materials is kept
 }

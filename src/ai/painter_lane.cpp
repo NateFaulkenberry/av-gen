@@ -388,7 +388,24 @@ constexpr const char* kMaterial = R"(try:
     # The file from Painter's own bundled library (checked by Studio before Painter started), imported into the
     # project: no dependence on the shelf having finished crawling.
     usage = rs.Usage.SMART_MATERIAL if ARGS['kind'] == 'smart' else rs.Usage.BASE_MATERIAL
-    rid = rs.import_project_resource(ARGS['file'], usage).identifier()
+    res = rs.import_project_resource(ARGS['file'], usage)
+    graph = ''
+    if ARGS['kind'] == 'smart':
+        rid = res.identifier()
+    else:
+        # A .sbsar imports as a package; set_material_source wants a material graph inside it (the package's own id
+        # raises ValueError 'Expected a substance material'). Take the first graph that is a material.
+        kids = res.children()
+        pick = None
+        for k in kids:
+            if pick is None and rs.Usage.BASE_MATERIAL in k.usages():
+                pick = k
+        if pick is None and len(kids) > 0:
+            pick = kids[0]
+        if pick is None:
+            raise RuntimeError('the file holds no material graph')
+        rid = pick.identifier()
+        graph = pick.gui_name()
     for t in ts.all_texture_sets():
         pos = ls.InsertPosition.from_textureset_stack(t.get_stack())
         if ARGS['kind'] == 'smart':
@@ -397,6 +414,7 @@ constexpr const char* kMaterial = R"(try:
             fill = ls.insert_fill(pos)
             fill.set_material_source(rid)
     _avgen_put('material', ARGS['name'])
+    _avgen_put('graph', graph)
 except Exception as e:
     _avgen_put('error', 'material: ' + repr(e))
 )";
