@@ -598,6 +598,60 @@ TEST_CASE("The Houdini preview is medium by default: 1024 pixels, at most 1280",
     CHECK(src.find("min(int(size), 512)") == std::string::npos);
 }
 
+TEST_CASE("A failed Houdini cook tells the agent which node failed, its errors and warnings, and the erroring input upstream",
+          "[ai][art][houdini][errors]") {
+    const std::string& src = ai::houdiniRunnerSource();
+    const std::size_t from = src.find("def _avgen_node_errors");
+    const std::size_t to = src.find("def _avgen_serve");
+    REQUIRE(from != std::string::npos);
+    REQUIRE(to != std::string::npos);
+    const fs::path dir = freshDir("errors");
+    // The runner's helpers, against a stand-in `hou` (the real module only exists inside hython).
+    const std::string script = R"(
+class Error(Exception): pass
+class OperationFailed(Error): pass
+class Node:
+    def __init__(self, path, errors=(), warnings=(), inputs=()):
+        self._p, self._e, self._w, self._i = path, list(errors), list(warnings), list(inputs)
+    def path(self): return self._p
+    def errors(self): return self._e
+    def warnings(self): return self._w
+    def inputAncestors(self): return self._i
+class _Hou:
+    pass
+hou = _Hou()
+hou.Node, hou.Error, hou.OperationFailed = Node, Error, OperationFailed
+src_node = Node("/obj/geo1/grid1", ["Invalid parameter size"])
+bad = Node("/obj/geo1/copy1", ["Missing second input"], ["Using default seed"], [src_node])
+hou.node = lambda p: type("R", (), {"allSubChildren": lambda self: [src_node, bad]})()
+)" + src.substr(from, to - from) + R"(
+def run():
+    cooking = bad
+    raise OperationFailed("The attempted operation failed.")
+try:
+    run()
+except BaseException as e:
+    print(_avgen_describe_failure(e))
+try:
+    raise ValueError("plain")
+except BaseException as e:
+    print("plain:[" + _avgen_describe_failure(e) + "]")
+)";
+    const fs::path py = dir / "check.py";
+    {
+        std::ofstream out(py);
+        out << script;
+    }
+    const fs::path outFile = dir / "out.txt";
+    REQUIRE(std::system(("/usr/bin/python3 -I '" + py.string() + "' > '" + outFile.string() + "' 2>&1").c_str()) == 0);
+    const std::string out = slurp(outFile);
+    INFO(out);
+    CHECK(out.find("Node /obj/geo1/copy1 errors: Missing second input") != std::string::npos);
+    CHECK(out.find("Node /obj/geo1/copy1 warnings: Using default seed") != std::string::npos);
+    CHECK(out.find("Upstream /obj/geo1/grid1 errors: Invalid parameter size") != std::string::npos);
+    CHECK(out.find("plain:[]") != std::string::npos);
+}
+
 TEST_CASE("The Houdini lane's code reads no credential and no environment", "[ai][art][houdini][adr3092][security]") {
     for (const char* file : {"src/ai/houdini_lane.cpp", "src/ai/houdini_lane.hpp", "src/ai/art_apps.cpp", "src/ai/art_apps.hpp"}) {
         std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / file);

@@ -997,6 +997,52 @@ else:
     _avgen_hip_ext = ".hip"
 
 
+def _avgen_node_errors(node):
+    try:
+        return [str(e) for e in node.errors()], [str(w) for w in node.warnings()]
+    except BaseException:
+        return [], []
+
+
+def _avgen_failing_nodes(tb):
+    # The nodes a failed cook points at: the ones the script held in the frames of its traceback, else any node that
+    # now reports an error. Houdini's OperationFailed names no node itself.
+    found = []
+    while tb is not None:
+        for value in list(tb.tb_frame.f_locals.values()) + list(tb.tb_frame.f_globals.values()):
+            if isinstance(value, hou.Node) and value not in found:
+                found.append(value)
+        tb = tb.tb_next
+    bad = [n for n in found if _avgen_node_errors(n)[0]]
+    if not bad:
+        try:
+            bad = [n for n in hou.node("/").allSubChildren() if _avgen_node_errors(n)[0]]
+        except BaseException:
+            bad = []
+    return bad[:4]
+
+
+def _avgen_describe_failure(exc):
+    # What a Houdini failure adds to its traceback: each failing node's path, errors and warnings, and the first
+    # input upstream that errors too (often the real cause).
+    if not isinstance(exc, (hou.OperationFailed, hou.Error)):
+        return ""
+    lines = []
+    for node in _avgen_failing_nodes(exc.__traceback__):
+        errors, warnings = _avgen_node_errors(node)
+        lines.append("Node " + node.path() + " errors: " + "; ".join(errors or ["(none)"]))
+        if warnings:
+            lines.append("Node " + node.path() + " warnings: " + "; ".join(warnings))
+        try:
+            ups = [n for n in node.inputAncestors() if _avgen_node_errors(n)[0]]
+        except BaseException:
+            ups = []
+        if ups:
+            up_errors, _ = _avgen_node_errors(ups[0])
+            lines.append("Upstream " + ups[0].path() + " errors: " + "; ".join(up_errors))
+    return "\n".join(lines)
+
+
 def _avgen_serve():
     _avgen_folders(_avgen_req["art"])
     _avgen_globals.update({"AVGEN_ART": AVGEN_ART, "AVGEN_OUT": AVGEN_OUT, "AVGEN_PREVIEW": AVGEN_PREVIEW,
@@ -1007,7 +1053,13 @@ def _avgen_serve():
         code = open(_avgen_req["code"]).read()
         exec(compile(code, "<houdini.run>", "exec"), _avgen_globals)
     except BaseException:
-        _avgen_write({"ok": False, "stage": "script", "error": _avgen_tb.format_exc(limit=-8),
+        _avgen_exc = _avgen_sys.exc_info()[1]
+        try:
+            _avgen_detail = _avgen_describe_failure(_avgen_exc)
+        except BaseException:
+            _avgen_detail = ""
+        _avgen_write({"ok": False, "stage": "script",
+                      "error": _avgen_tb.format_exc(limit=-8) + ("\n" + _avgen_detail if _avgen_detail else ""),
                       "capabilities": AVGEN_CAPABILITIES, "version": _avgen_version})
         return
     done = {"ok": True, "result": _avgen_globals.get("result"), "capabilities": AVGEN_CAPABILITIES,
