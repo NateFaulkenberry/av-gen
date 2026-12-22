@@ -102,6 +102,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"crowd.unschedule", LiveShow::Never},
     {"crowd.get_state_at", LiveShow::Paused}, // simulates a copy of the crowd forward
     {"scene.delete_node", LiveShow::Never},
+    {"scene.create_water", LiveShow::Never}, // writes a sheet into the project and rebuilds the scene to draw it
+    {"scene.set_water", LiveShow::Never},
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},
