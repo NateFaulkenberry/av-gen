@@ -144,6 +144,12 @@ private:
         std::string job, file, sha, title;
         bool current = false;
         std::optional<double> time;
+    // The clip shown as A last frame: a time note made then is on it (its frame and project moment).
+    struct ClipNow {
+        ResultView view;
+        int stamp = 0;
+    };
+    std::optional<ClipNow> clipNow_;
         std::optional<std::int64_t> frame; // a clip's frame (ADR-2730)
         std::optional<double> clipTime;
         double aspect = 0.0; // the picture's width over height when known (a viewer pane knows it); 0: look it up

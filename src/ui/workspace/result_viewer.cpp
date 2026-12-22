@@ -331,6 +331,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         if (kit::ClipPlayer* pl = playerFor(*c)) {
             pl->pump(ImGui::GetTime());
             if (const auto it = pendingSeek_.find(c->job); it != pendingSeek_.end() && pl->opened()) {
+                pl->pause(); // a go-to leaves the clip paused on the note's frame
                 pl->seek(it->second);
                 pendingSeek_.erase(it);
             }

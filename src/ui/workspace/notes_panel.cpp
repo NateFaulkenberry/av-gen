@@ -596,7 +596,18 @@ void NotesController::drawRow(const Note& n, float width) {
 
     // Actions.
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
-    if (n.outputFrame) {
+    if (n.kind == "time" && n.time) {
+        // A time note made on a clip goes to that clip, on its frame; one made on the timeline moves the transport.
+        if (ImGui::SmallButton("Go to time")) {
+            if (n.outputFrame && !n.outputJob.empty() && host.seekClip) {
+                host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            } else if (host.seekTo) {
+                host.seekTo(*n.time);
+            }
+            selected_ = n.id;
+        }
+        ImGui::SameLine();
+    } else if (n.outputFrame) {
         if (ImGui::Button("Go to frame") && host.seekClip) {
             host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
             selected_ = n.id;
@@ -684,6 +695,20 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::PopID();
     (void)lineH;
 }
+    // With a clip shown, the note is on that clip, at the frame under its playhead.
+    if (clipNow_ && clipNow_->stamp + 2 >= ImGui::GetFrameCount()) {
+        const ResultView& c = clipNow_->view;
+        d.source = "result";
+        d.outputJob = c.job;
+        d.outputFile = c.file;
+        d.outputSha = c.sha;
+        d.outputCurrent = c.current;
+        d.outputFrame = c.frame;
+        d.outputClipTime = c.clipTime;
+        if (c.time) {
+            d.time = c.time;
+        }
+    }
 
 void NotesController::beginTimeNote() {
     NoteDraft d;
@@ -846,6 +871,9 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // ADR-2670: the stage's own hover, never `IsWindowHovered()`: on the press frame the stage button is the active item
     // and the window reads as not hovered, so a click on the picture was never seen.
     const bool overPicture = pane.hovered && pointerOnPicture(pane.pane, pane.image, m.x, m.y);
+        if (pane.clip && pane.role == 'A') {
+            clipNow_ = ClipNow{target, ImGui::GetFrameCount()}; // what a time note made now would be on
+        }
     // The notes first, so a press on one selects it rather than starting a mark.
     // A clip's notes show while the playhead is on the frame they were made on (ADR-2730).
     std::vector<const Note*> mine;

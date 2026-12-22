@@ -98,5 +98,6 @@ void addUiBatchTests(std::vector<TestDef>& out);
 void addUiBatchThreadTests(std::vector<TestDef>& out);
 void addUiBatchTransportTests(std::vector<TestDef>& out);
 void addUiBatchSpinnerTests(std::vector<TestDef>& out);
+void addUiBatchGotoTests(std::vector<TestDef>& out);
 
 } // namespace avgen::app::e2e
