@@ -176,6 +176,11 @@ public:
     // The thread's scroll and the composer box's height, as last drawn (the Studio E2E reads them).
     [[nodiscard]] float threadScrollY() const { return threadScrollY_; }
     [[nodiscard]] float threadScrollMax() const { return threadScrollMax_; }
+    // The Results rail's cards whose thumbnails were on screen last frame, each with whether its picture was drawn (the
+    // Studio E2E reads it), and the rail's scroll; resetResultsScroll puts the rail back at the top.
+    [[nodiscard]] const std::map<std::string, bool>& thumbsDrawn() const { return thumbsDrawn_; }
+    [[nodiscard]] float resultsScrollY() const { return resultsScrollY_; }
+    void resetResultsScroll() { resultsScrollReset_ = true; }
     // Every notice line the thread carries (an account switch, a model or effort change), for a test.
     [[nodiscard]] std::vector<std::string> noticeLines() const {
         std::vector<std::string> out;
@@ -301,6 +306,10 @@ private:
     bool followThread_ = false;     // the person just sent: the thread goes to the bottom whatever it was doing
     float threadScrollY_ = 0.0f;    // as last drawn (a test reads these)
     float threadScrollMax_ = 0.0f;
+    std::map<std::string, bool> thumbsDrawn_;
+    std::map<std::string, bool> thumbsNow_;
+    float resultsScrollY_ = 0.0f;
+    bool resultsScrollReset_ = false;
     // The composer box: its height as last drawn, and the wrapped height of the draft it was measured for.
     float composerBoxH_ = 0.0f;
     float draftTextH_ = 0.0f;

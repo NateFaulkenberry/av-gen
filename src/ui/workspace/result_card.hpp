@@ -7,6 +7,7 @@
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -22,6 +23,8 @@ struct ResultCardEnv {
     kit::ImageCache* images = nullptr; // thumbnails (null: the kind's icon)
     ViewerState* viewer = nullptr;     // the pair the click picks
     NotesController* notes = nullptr;  // the small numbered marks on a thumbnail (null: none)
+    // The Studio E2E's read: each card whose thumbnail is on screen this frame, and whether its picture was drawn.
+    std::map<std::string, bool>* thumbsDrawn = nullptr;
 };
 
 // Draws `card` at the cursor, `width` wide, as one button (its id is "##card").

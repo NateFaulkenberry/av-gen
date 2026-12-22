@@ -156,6 +156,74 @@ TEST_CASE("A full pool reuses the least recently drawn slot", "[ui][kit][images]
     CHECK(cache.get(a).pending); // a gave up its slot and decodes again
 }
 
+TEST_CASE("More images asked for every frame than there are slots do not push each other out", "[ui][kit][images]") {
+    ImageCache::Options o;
+    o.atlas = 256;
+    o.slotWidth = 64;
+    o.slotHeight = 64; // sixteen slots
+    ImageCache cache(o, std::make_unique<Recorder>());
+    const std::size_t capacity = cache.stats().capacity;
+    REQUIRE(capacity == 16);
+    std::vector<std::filesystem::path> files;
+    for (std::size_t i = 0; i < capacity + 8; ++i) {
+        files.push_back(png("over" + std::to_string(i) + ".png", 16, 16, static_cast<std::uint8_t>(i * 7)));
+    }
+    const auto frame = [&] {
+        std::vector<bool> ready;
+        for (const auto& f : files) {
+            ready.push_back(cache.get(f).ready());
+        }
+        cache.pump();
+        return ready;
+    };
+    // Let everything decode and the pool fill.
+    for (int i = 0; i < 60; ++i) {
+        (void)frame();
+        cache.waitIdle(std::chrono::milliseconds(20));
+    }
+    const std::vector<bool> settled = frame();
+    CHECK(static_cast<std::size_t>(std::count(settled.begin(), settled.end(), true)) == capacity);
+    // From here every image keeps its state frame after frame: nothing is evicted, nothing decodes again, nothing flips.
+    const auto before = cache.stats();
+    for (int i = 0; i < 120; ++i) {
+        CHECK(frame() == settled);
+    }
+    const auto after = cache.stats();
+    CHECK(after.evictions == before.evictions);
+    CHECK(after.uploads == before.uploads);
+    CHECK(after.decodes == before.decodes);
+}
+
+TEST_CASE("An image no longer asked for gives its slot to one that is waiting", "[ui][kit][images]") {
+    ImageCache::Options o;
+    o.atlas = 128;
+    o.slotWidth = 64;
+    o.slotHeight = 128; // two slots
+    ImageCache cache(o, std::make_unique<Recorder>());
+    const auto a = png("w-a.png", 16, 16, 10);
+    const auto b = png("w-b.png", 16, 16, 20);
+    const auto c = png("w-c.png", 16, 16, 30);
+    for (int i = 0; i < 40; ++i) {
+        (void)cache.get(a);
+        (void)cache.get(b);
+        (void)cache.get(c);
+        cache.pump();
+        cache.waitIdle(std::chrono::milliseconds(20));
+    }
+    CHECK(cache.get(a).ready());
+    CHECK(cache.get(b).ready());
+    CHECK_FALSE(cache.get(c).ready()); // waits: a and b were drawn last frame
+    // Scrolled away from a: c takes its slot, b is untouched.
+    for (int i = 0; i < 40; ++i) {
+        (void)cache.get(b);
+        (void)cache.get(c);
+        cache.pump();
+        cache.waitIdle(std::chrono::milliseconds(20));
+    }
+    CHECK(cache.get(b).ready());
+    CHECK(cache.get(c).ready());
+}
+
 TEST_CASE("With no texture the cache says so instead of drawing", "[ui][kit][images]") {
     auto sink = std::make_unique<Recorder>();
     sink->id = 0;

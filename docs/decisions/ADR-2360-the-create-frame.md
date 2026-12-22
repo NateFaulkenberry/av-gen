@@ -48,7 +48,9 @@ composer) was approved at gate 3; the owner approved restyling it.
    otherwise) and its relative time. Filter: Everything, Stills, Clips, This iteration.
 6. **The kit's one image cache** (O4: A4 owns it). One RGBA8 atlas texture, created once and written in place (the
    ADR-320 rule), slots of 320 x 180; decoding with `assets::loadImage` on the cache's own worker thread, a box
-   filter down to the slot, uploads in `pump` (at most four a frame), the least recently drawn slot reused when full.
+   filter down to the slot, uploads in `pump` (at most four a frame), the least recently drawn slot reused when full
+   but never one drawn in the last frame (more images asked for each frame than there are slots would otherwise swap
+   the same ones in and out; the extras wait). A result card asks only when its thumbnail is on screen.
    Nothing is written to disk (readiness section 9). The GPU half is a `TextureSink`, so the CPU suite tests the
    cache with a recording sink.
 7. **One seam onto Claude Code's control plane** (`create_claude.hpp`): a task's pause (limit or sign-in), whether

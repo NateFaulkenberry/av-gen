@@ -24,6 +24,7 @@
 #include <functional>
 #include <sstream>
 #include <filesystem>
+#include <map>
 #include <memory>
 
 namespace avgen::app::e2e {
@@ -1117,6 +1118,136 @@ void addRegressTests(std::vector<TestDef>& out) {
                          return StepResult::done();
                      })
             .take());
+
+    // With more result cards than the thumbnail cache has slots, every card asked for its picture every frame, scrolled out
+    // of sight or not, so the cache evicted what was on screen and the thumbnails flickered between the picture and the icon.
+    {
+        struct Watch {
+            std::map<std::string, bool> seenReady;
+            std::vector<std::string> flips;
+            int frame = 0;
+        };
+        const auto watch = std::make_shared<Watch>();
+        const auto reset = [watch](Driver&) {
+            *watch = Watch{};
+            return StepResult::done();
+        };
+        const auto monitor = [watch](Driver& d) {
+            if (d.create() == nullptr) {
+                return StepResult::fail("no Create workspace");
+            }
+            for (const auto& [job, ready] : d.create()->thumbsDrawn()) {
+                if (ready) {
+                    watch->seenReady[job] = true;
+                } else if (watch->seenReady.count(job) != 0 && watch->seenReady[job]) {
+                    watch->flips.push_back(job + " (frame " + std::to_string(watch->frame) + ")");
+                    watch->seenReady[job] = false;
+                }
+            }
+            return ++watch->frame < 60 ? StepResult::running("watching the thumbnails") : StepResult::done();
+        };
+        const auto verdict = [watch](Driver& d) -> std::optional<std::string> {
+            const auto& now = d.create()->thumbsDrawn();
+            if (now.size() < 2) {
+                return "only " + std::to_string(now.size()) + " cards are on screen; the rail is not showing the grid";
+            }
+            if (!watch->flips.empty()) {
+                std::string s = std::to_string(watch->flips.size()) + " thumbnails went from the picture back to the icon, first " +
+                                watch->flips.front();
+                return s;
+            }
+            std::size_t ready = 0;
+            for (const auto& [job, ok] : now) {
+                ready += ok ? 1 : 0;
+            }
+            if (ready != now.size()) {
+                return std::to_string(now.size() - ready) + " of " + std::to_string(now.size()) +
+                       " visible cards still show the icon after the thumbnails had time to load";
+            }
+            return std::nullopt;
+        };
+        out.push_back(
+            T("regress.results-thumbnails-steady", "regress",
+              "with more result cards than the thumbnail cache has slots, a visible thumbnail stays a picture")
+                .screen("Create > Results")
+                .component("result card, image cache")
+                .expect("120 pictures in the project's references/web: once a visible card shows its picture it keeps it, "
+                        "and so do the cards that scroll into view")
+                .tag("real-input")
+                .tag("regress")
+                .step("project", needProject, 20.0)
+                .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+                .step("120 small pictures in references/web",
+                      [](Driver& d) {
+                          const std::filesystem::path web = d.projectFile().parent_path() / "references" / "web";
+                          std::error_code ec;
+                          std::filesystem::create_directories(web, ec);
+                          for (int n = 0; n < 120; ++n) {
+                              std::vector<std::uint8_t> px(64 * 36 * 4, 255);
+                              for (std::size_t i = 0; i < px.size(); i += 4) {
+                                  px[i] = static_cast<std::uint8_t>((n * 37) % 256);
+                                  px[i + 1] = static_cast<std::uint8_t>((i / 4) % 64 * 4);
+                                  px[i + 2] = static_cast<std::uint8_t>((n * 91) % 256);
+                              }
+                              if (!assets::writePng(web / fmt::format("e2e-thumb-{:03d}.png", n), 64, 36, px)) {
+                                  return StepResult::fail("could not write the pictures");
+                              }
+                          }
+                          return StepResult::done();
+                      })
+                .waitFor("all 120 are cards in the rail",
+                         [](Driver& d) {
+                             if (d.create() == nullptr) {
+                                 return false;
+                             }
+                             int found = 0;
+                             for (const auto& g : d.create()->results()) {
+                                 for (const auto& c : g.cards) {
+                                     found += c.reference && c.job.rfind("ref:references/web/e2e-thumb-", 0) == 0;
+                                 }
+                             }
+                             return found == 120;
+                         },
+                         "120 Reference cards", 20.0)
+                .step("the rail at its top", [](Driver& d) {
+                    d.create()->resetResultsScroll();
+                    return StepResult::done();
+                })
+                .frames("the thumbnails load", 150)
+                .step("start watching", reset)
+                .step("watch 60 frames", monitor, 20.0)
+                .check("the thumbnails on screen stayed pictures", verdict)
+                .step("scroll the rail with the wheel, as a person does",
+                      [](Driver& d) {
+                          const auto cards = d.items().findAll(Query{"###create.results", "##card", true, true, 0, true});
+                          if (cards.empty()) {
+                              return StepResult::fail("no card is in sight to scroll the rail from");
+                          }
+                          const ImVec2 c = cards.front()->centre();
+                          return d.scroll(c.x, c.y, -12.0f, 6);
+                      })
+                .check("the rail moved", [](Driver& d) -> std::optional<std::string> {
+                    return d.create()->resultsScrollY() > 100.0f ? std::nullopt
+                                                                 : std::optional<std::string>("the wheel did not scroll the rail");
+                })
+                .frames("the new cards load", 150)
+                .step("start watching again", reset)
+                .step("watch 60 frames again", monitor, 20.0)
+                .check("the thumbnails scrolled into view stayed pictures", verdict)
+                .cleanup("the pictures removed, the rail back at its top",
+                         [](Driver& d) {
+                             std::error_code ec;
+                             const std::filesystem::path web = d.projectFile().parent_path() / "references" / "web";
+                             for (int n = 0; n < 120; ++n) {
+                                 std::filesystem::remove(web / fmt::format("e2e-thumb-{:03d}.png", n), ec);
+                             }
+                             if (d.create() != nullptr) {
+                                 d.create()->resetResultsScroll();
+                             }
+                             return StepResult::done();
+                         })
+                .take());
+    }
 
     // 4. Render's form rows clipped when the panels were narrow (the window small, or the dock splitters pulled in).
     out.push_back(
