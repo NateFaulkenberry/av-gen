@@ -122,12 +122,14 @@ int ImageCache::freeSlot() {
             return static_cast<int>(i);
         }
     }
-    // Full: the least recently drawn image gives up its slot, unless it was drawn this very frame.
+    // Full: the least recently drawn image gives up its slot, unless it was drawn this frame or the one before (`pump` runs
+    // before a frame draws, so "last frame" is the whole visible set). When more images are asked for every frame than
+    // there are slots, the extras wait; evicting what was just drawn would swap the same images in and out forever.
     int victim = -1;
     std::uint64_t oldest = std::numeric_limits<std::uint64_t>::max();
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         const auto e = entries_.find(slots_[i]);
-        if (e != entries_.end() && e->second.lastUsed < oldest && e->second.lastUsed < frame_) {
+        if (e != entries_.end() && e->second.lastUsed < oldest && e->second.lastUsed + 1 < frame_) {
             oldest = e->second.lastUsed;
             victim = static_cast<int>(i);
         }

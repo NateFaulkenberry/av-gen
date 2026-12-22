@@ -2100,7 +2100,13 @@ void CreateWorkspace::drawResults() {
         return;
     }
     kit::gap(kit::Gap::Group);
+    thumbsNow_.clear();
     if (ImGui::BeginChild("cards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+        if (resultsScrollReset_) {
+            resultsScrollReset_ = false;
+            ImGui::SetScrollY(0.0f);
+        }
+        resultsScrollY_ = ImGui::GetScrollY();
         const float avail = ImGui::GetContentRegionAvail().x;
         const float gap = 10.0f;
         const float minW = 170.0f;
@@ -2130,6 +2136,7 @@ void CreateWorkspace::drawResults() {
         }
     }
     ImGui::EndChild();
+    thumbsDrawn_ = thumbsNow_;
     ImGui::End();
 }
 
@@ -2161,7 +2168,7 @@ std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) cons
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {
-    drawResultCard(card, width, ResultCardEnv{images, &viewer_.state(), &notes_});
+    drawResultCard(card, width, ResultCardEnv{images, &viewer_.state(), &notes_, &thumbsNow_});
 }
 
 // ---- Details -----------------------------------------------------------------------------------------------------

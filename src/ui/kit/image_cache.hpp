@@ -6,7 +6,8 @@
 // written in place (the render preview's rule, ADR-320: a texture per image would make ImGui cache a bind group per
 // image). Each image is decoded on the cache's own worker thread with the engine's image loader (`assets::loadImage`),
 // box-filtered down to fit one slot, and uploaded on the UI thread by `pump`. Nothing is written to disk: this is a
-// display of an existing file, not a preview store. When the pool is full the least recently drawn slot is reused.
+// display of an existing file, not a preview store. When the pool is full the least recently drawn slot is reused, never one drawn in the last frame (a request that finds
+// none waits).
 //
 //   ┌ atlas (2048 x 2048, RGBA8) ───────────────┐
 //   │ slot 0 │ slot 1 │ ...  320 x 180 each     │   an image is letterboxed into its slot's top-left corner;

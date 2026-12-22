@@ -86,7 +86,10 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
     // A clip's thumbnail is a frame of the video itself (the cache decodes one a third of the way in); a sequence of frames
     // shows its first.
     const std::string& thumbFile = card.image.empty() ? card.video : card.image;
-    if (env.images != nullptr && !thumbFile.empty() && card.present) {
+    // Only a thumbnail that is on screen asks the cache for its picture: a card scrolled out of the rail would otherwise
+    // hold a slot every frame and push the visible ones out (a project with more cards than slots flickered).
+    const bool onScreen = ImGui::IsRectVisible(t0, t1);
+    if (env.images != nullptr && !thumbFile.empty() && card.present && onScreen) {
         const kit::ImageCache::Image img =
             env.images->get(thumbFile, card.image.empty() ? card.at : card.imageHash);
         if (img.ready()) {
@@ -107,6 +110,9 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         } else {
             why = img.error;
         }
+    }
+    if (env.thumbsDrawn != nullptr && onScreen) {
+        (*env.thumbsDrawn)[card.job] = drawn;
     }
     if (!drawn) {
         const char* icon = kit::icon::kRender;
