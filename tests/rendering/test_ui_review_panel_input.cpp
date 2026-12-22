@@ -136,6 +136,22 @@ public:
         press();
         release();
     }
+    // Notes are made with Space held (a plain left press or drag on the picture pans it).
+    void spaceDown() {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, true);
+        frame();
+    }
+    void spaceUp() {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, false);
+        frame();
+    }
+    void noteClick(ImVec2 p) {
+        move(p);
+        spaceDown();
+        press();
+        release();
+        spaceUp();
+    }
     // Where the item `label` of window `window` is: the pointer is moved over [lo, hi] until ImGui says that item is
     // hovered (and left there). {-1, -1} when it is not found.
     ImVec2 find(const char* window, const char* label, ImVec2 lo, ImVec2 hi) {
@@ -229,7 +245,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     const auto liveCount = [&] { return model.notes().live().size(); };
 
     SECTION("press, release: a pin, its field, typed words, Enter") {
-        h.click(at(picture, 0.30f, 0.60f));
+        h.noteClick(at(picture, 0.30f, 0.60f));
         REQUIRE(notes.composing()); // the field opened at the click (main: nothing happened)
         h.frames(2);                // the field takes focus
         h.type("sky too dark");
@@ -264,12 +280,14 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
 
     SECTION("press, drag, release: a box") {
         h.move(at(picture, 0.20f, 0.20f));
+        h.spaceDown();
         h.press();
         for (int i = 1; i <= 6; ++i) {
             const float k = static_cast<float>(i) / 6.0f;
             h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
         }
         h.release();
+        h.spaceUp();
         REQUIRE(notes.composing());
         h.frames(2);
         h.type("move the tree left");
@@ -282,7 +300,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
         CHECK(std::abs(n->x2 - 0.60) < 0.02);
     }
 
-    SECTION("right-drag pans and never marks") {
+    SECTION("a right-drag never marks") {
         h.move(at(picture, 0.5f, 0.5f));
         ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
         h.frame();
@@ -295,7 +313,7 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
 
     SECTION("the Time note button opens its field; typing and Enter add a time note") {
         // The notes' header shows once there is a note (ADR-2671): make one the way a person does.
-        h.click(at(picture, 0.5f, 0.5f));
+        h.noteClick(at(picture, 0.5f, 0.5f));
         REQUIRE(notes.composing());
         h.frames(2);
         h.type("first");
@@ -425,12 +443,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     const ImVec2 corner1 = at(picture, 0.60f, 0.60f);
 
     h.move(corner0);
+    h.spaceDown();
     h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
     }
     h.release();
+    h.spaceUp();
     REQUIRE(notes.composing());
     // The box is on the picture on every frame the field is open, not only while the pointer is down.
     for (int i = 0; i < 5; ++i) {
@@ -446,12 +466,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
 
     // A second box, cancelled with Escape: gone.
     h.move(at(picture, 0.70f, 0.70f));
+    h.spaceDown();
     h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         h.move(at(picture, 0.70f + 0.20f * k, 0.70f + 0.20f * k));
     }
     h.release();
+    h.spaceUp();
     REQUIRE(notes.composing());
     h.frame();
     CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
@@ -689,7 +711,7 @@ TEST_CASE("Clip viewer: a note belongs to its frame, lists with its time, seeks 
     const ViewRect picture = r.viewer.panes().front().image;
     const ImVec2 pin = at(picture, 0.30f, 0.60f);
     (void)where;
-    r.h.click(pin);
+    r.h.noteClick(pin);
     REQUIRE(r.notes.composing());
     r.h.frames(2);
     r.h.type("tree flickers here");
@@ -766,12 +788,14 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     const ImVec2 c0 = at(picture, 0.20f, 0.20f);
     const ImVec2 c1 = at(picture, 0.60f, 0.60f);
     r.h.move(c0);
+    r.h.spaceDown();
     r.h.press();
     for (int i = 1; i <= 6; ++i) {
         const float k = static_cast<float>(i) / 6.0f;
         r.h.move(at(picture, 0.20f + 0.40f * k, 0.20f + 0.40f * k));
     }
     r.h.release();
+    r.h.spaceUp();
     REQUIRE(r.notes.composing());
     for (int i = 0; i < 5; ++i) {
         r.h.frame();
