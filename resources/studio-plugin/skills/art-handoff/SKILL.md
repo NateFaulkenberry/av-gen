@@ -83,6 +83,21 @@ sun leaves them in shadow. It reads as depth, but the model's outline stays the 
   the mesh that shape in Blender (subdivide, then a Displace modifier with the height map, applied before export) and
   keep the triangle count sensible; hand the engine the height map for the detail finer than the mesh.
 
+## Blender scripting pitfalls
+
+Errors a `blender.run` script often hits. Call `avgen_help()` to list the prelude's helpers; `inspect.getsource(helper)`
+shows how one works.
+
+- **bmesh:** call `bm.verts.ensure_lookup_table()` (and `edges`, `faces`) before indexing them, and again after adding or
+  removing elements.
+- **`result` must be JSON-serialisable:** turn a Vector, Color, Matrix or Euler into a list (`list(v)`, `[list(r) for r in m]`).
+- **"StructRNA of type X has been removed":** do not keep a Python reference to an object, mesh or bone across an
+  operator that deletes, joins, replaces or re-enters edit mode. Look it up again by name afterwards.
+- **Operators need the right context:** the right mode (`bpy.ops.object.mode_set`), the object active and selected
+  (select only what the operator should act on), and a mesh where one is expected. Prefer the data API when it can do the job.
+- **Call `bpy.context.view_layer.update()`** before reading `matrix_world` or other computed values after changing a
+  transform, a parent or a modifier.
+
 ## Previews
 
 Every PNG you write into `AVGEN_PREVIEW` (`art/preview/`) becomes a card in Create's Results that the person can open
