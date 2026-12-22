@@ -6,9 +6,49 @@
 #include "ui/theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace avgen::ui::kit {
+
+namespace {
+float gBusyAngle = 0.0f;
+std::size_t gBusyDraws = 0;
+
+// One turn a second, from the clock the frames are drawn by (so it turns while Studio draws, and only then).
+float busyAngleNow() {
+    const double turns = ImGui::GetTime();
+    return static_cast<float>((turns - std::floor(turns)) * 6.28318530718);
+}
+
+// The glyph's vertices turned about the middle of its box.
+void drawTurned(ImDrawList* dl, ImVec2 at, ImVec2 size, ImU32 colour) {
+    const int first = dl->VtxBuffer.Size;
+    dl->AddText(at, colour, icon::kBusy);
+    gBusyAngle = busyAngleNow();
+    ++gBusyDraws;
+    const float c = std::cos(gBusyAngle);
+    const float s = std::sin(gBusyAngle);
+    const ImVec2 mid(at.x + size.x * 0.5f, at.y + size.y * 0.5f);
+    for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+        ImDrawVert& v = dl->VtxBuffer[i];
+        const float dx = v.pos.x - mid.x;
+        const float dy = v.pos.y - mid.y;
+        v.pos = ImVec2(mid.x + dx * c - dy * s, mid.y + dx * s + dy * c);
+    }
+}
+} // namespace
+
+void busyGlyph() {
+    const ImVec2 size = ImGui::CalcTextSize(icon::kBusy);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(size);
+    drawTurned(ImGui::GetWindowDrawList(), at, size, ImGui::GetColorU32(ImGuiCol_Text));
+}
+
+void busyGlyphAt(ImDrawList* dl, ImVec2 at, ImU32 colour) { drawTurned(dl, at, ImGui::CalcTextSize(icon::kBusy), colour); }
+float busyAngle() { return gBusyAngle; }
+std::size_t busyDrawCount() { return gBusyDraws; }
 
 bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, const char* tip) {
     const ImVec2 pad(6.0f, 2.0f);

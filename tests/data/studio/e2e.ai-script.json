@@ -396,6 +396,36 @@
       ]
     },
     {
+      "contains": "SPIN-ITER",
+      "turns": [
+        {
+          "text": "Asking the engine agent to look.",
+          "delegations": [
+            {
+              "id": "e2e_spin",
+              "agent": "engine",
+              "description": "Look at the timeline",
+              "prompt": "Look for a track.",
+              "text": "There is no such track.",
+              "delayMs": 4000,
+              "toolCalls": [
+                {
+                  "id": "sp1",
+                  "name": "timeline.find_tracks",
+                  "arguments": {
+                    "text": "zzz-no-such-track"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "The engine agent found nothing."
+        }
+      ]
+    },
+    {
       "contains": "MODEL-B",
       "turns": [
         {
