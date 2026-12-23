@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -198,6 +199,134 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
         backHome(t);
         out.push_back(t.take());
+
+    {
+        T t("project.new-with-stems", "project", "New project: several audio files, one main track, the rest stems");
+        t.home()
+            .screen("Home, New Project, Overview")
+            .component("New Project sheet: audio list")
+            .expect("picking several files lists them with Remove; the one named like a full mix is the main track and the "
+                    "person can change it; Create makes a project whose track is the main file and whose stems are the "
+                    "others, the same stems Import stem would add")
+            .step("Home", atHome, 20.0)
+            .step("four short tones in the scratch Desktop",
+                  [](Driver& d) {
+                      const fs::path dir = projectsFolder().parent_path() / "E2E Stems";
+                      std::error_code ec;
+                      fs::create_directories(dir, ec);
+                      std::string joined;
+                      for (const char* name : {"kick.wav", "tide mix.wav", "bass.wav", "snare.wav"}) {
+                          std::vector<float> samples(24000);
+                          for (std::size_t i = 0; i < samples.size(); ++i) {
+                              samples[i] = 0.3f * std::sin(0.05f * static_cast<float>(i));
+                          }
+                          if (!audio::AudioFile::fromInterleaved(samples, 1, 24000).writeWav(dir / name).has_value()) {
+                              return StepResult::fail(std::string("could not write ") + name);
+                          }
+                          joined += (joined.empty() ? "" : "\n") + (dir / name).string();
+                      }
+                      d.vars["picked"] = joined;
+                      return StepResult::done();
+                  });
+        fillNewProject(t, "E2E Stems Show");
+        t.step("the audio files (the OS dialog's answer)",
+               [](Driver& d) {
+                   d.answerNextDialog(d.vars["picked"]);
+                   return StepResult::done();
+               })
+            .click("Add...", byId(kNewProject, "Add...##music"))
+            .frames("the answer arrives", 4)
+            .check("all four are listed",
+                   [](Driver& d) -> std::optional<std::string> {
+                       for (const char* name : {"kick.wav", "tide mix.wav", "bass.wav", "snare.wav"}) {
+                           if (d.find(exactly(kNewProject, name)) == nullptr) {
+                               return std::string(name) + " is not listed on the sheet; there: " + d.items().near(kNewProject);
+                           }
+                       }
+                       // The "Main track" caption is plain text and ImGui's RadioButton reports no checked state to the
+                       // item registry, so which file is the main track is proved after Create: the stems that land
+                       // exclude the file chosen.
+                       return std::nullopt;
+                   })
+            .click("make bass.wav the main track", exactly(kNewProject, "bass.wav"))
+            .click("Remove snare.wav", withIndex(exactly(kNewProject, "Remove"), 3))
+            .frames("it goes", 3)
+            .check("snare is gone, the others stay",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.find(exactly(kNewProject, "snare.wav")) != nullptr) {
+                           return std::string("snare.wav is still listed after Remove");
+                       }
+                       for (const char* name : {"kick.wav", "tide mix.wav", "bass.wav"}) {
+                           if (d.find(exactly(kNewProject, name)) == nullptr) {
+                               return std::string(name) + " went with it";
+                           }
+                       }
+                       return std::nullopt;
+                   })
+            .click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (d.windowOpen(kProblem)) {
+                          return StepResult::fail("a Problem sheet came up instead of the new project");
+                      }
+                      return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .step("the stems are in",
+                  [](Driver& d) {
+                      std::string err;
+                      const auto v = d.callTool("audio.list_stems", nlohmann::json::object(), &err);
+                      if (!err.empty()) {
+                          return StepResult::fail("audio.list_stems refused: " + err);
+                      }
+                      const auto stems = v.contains("stems") ? v.at("stems") : nlohmann::json::array();
+                      if (stems.size() < 2) {
+                          return StepResult::running("waiting for the stems");
+                      }
+                      if (stems.size() != 2) {
+                          return StepResult::fail("expected two stems, got " + stems.dump());
+                      }
+                      std::string keys;
+                      for (const auto& st : stems) {
+                          keys += st.value("key", std::string{}) + "/" + st.value("role", std::string{}) + " ";
+                      }
+                      if (keys != "kick/other tide_mix/other ") {
+                          return StepResult::fail("the stems are " + keys + ", not kick and tide_mix with the default role");
+                      }
+                      return StepResult::done(keys);
+                  },
+                  20.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
+            .check("the saved project has bass.wav as the track and the two stems",
+                   [](Driver& d) -> std::optional<std::string> {
+                       std::ifstream in(d.projectFile());
+                       const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+                       if (!doc.is_object() || !doc.contains("assets")) {
+                           return std::string("the project file has no assets");
+                       }
+                       const auto& assets = doc.at("assets");
+                       // assets.audio is a file reference ({path, sha256, size}), not a bare string.
+                       std::string track;
+                       if (assets.contains("audio")) {
+                           const auto& a = assets.at("audio");
+                           track = a.is_string() ? a.get<std::string>() : a.value("path", std::string{});
+                       }
+                       if (track.find("bass") == std::string::npos) {
+                           return "the project's track is '" + track + "', not bass.wav";
+                       }
+                       const std::size_t n = assets.contains("stems") ? assets.at("stems").size() : 0;
+                       if (n != 2) {
+                           return fmt::format("{} stems saved, expected 2", n);
+                       }
+                       return std::nullopt;
+                   })
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
     }
 
     {

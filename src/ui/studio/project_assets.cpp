@@ -63,6 +63,34 @@ std::string stemKeyFor(const fs::path& file) {
     return key.empty() ? std::string("stem") : key;
 }
 
+std::vector<std::string> stemKeysFor(const std::vector<fs::path>& files) {
+    std::vector<std::string> out;
+    std::set<std::string> keys;
+    for (const fs::path& file : files) {
+        const std::string base = stemKeyFor(file);
+        std::string key = base;
+        for (int i = 2; keys.contains(key); ++i) {
+            key = base + "_" + std::to_string(i);
+        }
+        keys.insert(key);
+        out.push_back(std::move(key));
+    }
+    return out;
+}
+
+int defaultMainTrack(const std::vector<fs::path>& files) {
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        std::string name = files[i].stem().string();
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        for (const char* hint : {"mix", "master", "full", "song"}) {
+            if (name.find(hint) != std::string::npos) {
+                return static_cast<int>(i);
+            }
+        }
+    }
+    return files.empty() ? -1 : 0;
+}
+
 namespace {
 
 enum class Target : std::uint8_t { Asset, Music, Stem };
@@ -170,7 +198,8 @@ private:
     // The first audio file is the music (when that was the answer); every other one is a stem.
     void assignAudio(Target first) {
         bool firstSeen = false;
-        std::set<std::string> keys;
+        std::vector<Planned*> stems;
+        std::vector<fs::path> stemFiles;
         for (Planned& p : plan_) {
             if (p.kind != ImportKind::Audio) {
                 continue;
@@ -178,13 +207,13 @@ private:
             p.target = (!firstSeen && first == Target::Music) ? Target::Music : Target::Stem;
             firstSeen = true;
             if (p.target == Target::Stem) {
-                std::string key = stemKeyFor(p.file);
-                for (int i = 2; keys.contains(key); ++i) {
-                    key = stemKeyFor(p.file) + "_" + std::to_string(i);
-                }
-                keys.insert(key);
-                p.stemKey = std::move(key);
+                stems.push_back(&p);
+                stemFiles.push_back(p.file);
             }
+        }
+        const std::vector<std::string> keys = stemKeysFor(stemFiles);
+        for (std::size_t i = 0; i < stems.size(); ++i) {
+            stems[i]->stemKey = keys[i];
         }
     }
 
