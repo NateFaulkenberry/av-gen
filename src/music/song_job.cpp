@@ -19,7 +19,9 @@ constexpr const char* kCacheKind = "music-sections";
 
 // Bump when the stored record's meaning changes in a way the key's fields cannot show (a field reinterpreted), or when
 // `detectStructure`'s result changes for the same audio and config.
-constexpr std::uint32_t kSectionsCacheVersion = 1;
+// 2: package G -- a track with no steady beat gets sections on a time grid, and the record says whether the beat was
+//    steady (`foundWithoutBeat`, `steadyBeat`).
+constexpr std::uint32_t kSectionsCacheVersion = 2;
 
 // Limits on what a stored record may claim. A real song has dozens of sections and a few thousand beats; these are far
 // above that and far below anything that would allocate a problem.
@@ -29,9 +31,9 @@ constexpr std::uint64_t kMaxLabelBytes = 4096;
 constexpr std::uint64_t kMaxReasonBytes = 4096;
 
 // Every field of the config is written below, one by one. If a field is added the size changes and this stops
-// compiling until the key (and `keyConfig`) knows it: vector, three floats, a double, a float and an int, with the
-// alignment padding the compiler puts before the double.
-static_assert(sizeof(analysis::StructureConfig) == sizeof(std::vector<int>) + 3 * 4 + 4 + 8 + 4 + 4,
+// compiling until the key (and `keyConfig`) knows it: vector, three floats, a double, a float and an int, a bool and a
+// double, with the alignment padding the compiler puts before each double.
+static_assert(sizeof(analysis::StructureConfig) == sizeof(std::vector<int>) + 3 * 4 + 4 + 8 + 4 + 4 + 8 /*bool + padding*/ + 8,
               "StructureConfig changed: key the new field in keyConfig and serialise nothing else");
 static_assert(std::is_same_v<decltype(analysis::StructureConfig::kernelBeats), std::vector<int>>);
 
@@ -56,6 +58,8 @@ Hash128 sectionsKey(const Hash128& trackKey, const analysis::StructureConfig& c)
     key.pod(c.minSectionSeconds);
     key.pod(c.peakThresholdMad);
     key.pod(c.maxSections);
+    key.pod(static_cast<std::uint8_t>(c.allowBeatless ? 1 : 0));
+    key.pod(c.beatlessGridSeconds);
     return key.hash();
 }
 
@@ -110,6 +114,13 @@ std::string serialise(const SectionsResult& result) {
         w.pod(s.tempoConfidence);
         w.vec(s.beatTimes);
         w.vec(s.novelty);
+        w.pod(static_cast<std::uint8_t>(s.foundWithoutBeat ? 1 : 0));
+        w.pod(static_cast<std::uint8_t>(s.steadyBeat.steady ? 1 : 0));
+        w.pod(s.steadyBeat.confidence);
+        w.pod(s.steadyBeat.periodicity);
+        w.pod(s.steadyBeat.consistency);
+        w.pod(static_cast<std::uint64_t>(s.steadyBeat.windows));
+        w.str(s.steadyBeat.basis);
     }
     return w.take();
 }
@@ -137,10 +148,19 @@ std::optional<SectionsResult> deserialise(std::string_view bytes) {
                 return std::nullopt;
             }
         }
+        std::uint8_t without = 0;
+        std::uint8_t steadyFlag = 0;
+        std::uint64_t windows = 0;
         if (!r.pod(s.durationSeconds) || !r.pod(s.tempoBpm) || !r.pod(s.tempoConfidence) || !r.vec(s.beatTimes) ||
-            s.beatTimes.size() > kMaxBeats || !r.vec(s.novelty) || s.novelty.size() > kMaxBeats) {
+            s.beatTimes.size() > kMaxBeats || !r.vec(s.novelty) || s.novelty.size() > kMaxBeats || !r.pod(without) ||
+            without > 1 || !r.pod(steadyFlag) || steadyFlag > 1 || !r.pod(s.steadyBeat.confidence) ||
+            !r.pod(s.steadyBeat.periodicity) || !r.pod(s.steadyBeat.consistency) || !r.pod(windows) ||
+            windows > kMaxBeats || !r.str(s.steadyBeat.basis) || s.steadyBeat.basis.size() > kMaxReasonBytes) {
             return std::nullopt;
         }
+        s.foundWithoutBeat = without == 1;
+        s.steadyBeat.steady = steadyFlag == 1;
+        s.steadyBeat.windows = static_cast<std::size_t>(windows);
         out.structure = std::move(s);
     }
     if (!r.done()) {
