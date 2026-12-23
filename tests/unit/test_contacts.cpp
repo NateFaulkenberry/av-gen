@@ -158,6 +158,7 @@ TEST_CASE("a render, which first seeks to its start, records what a play records
     Stage render(clearing());
     play.playThrough(300);
     render.comp->seekWithDirector(0.0, render.params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+    CHECK(render.log().records().empty()); // no clip has been asked for: the first frame records itself
     render.playThrough(300);
     INFO(firstDifference(play.log(), render.log()));
     CHECK(play.log() == render.log());
@@ -169,10 +170,13 @@ TEST_CASE("who is there to be touched is a matter of the second, not of the last
     Stage shown(clearing());
     fresh.seekTo(600);
     shown.seekTo(900);
-    params::IParameter* const visible = shown.params.find("nodes/ash/visible");
-    REQUIRE(visible != nullptr);
-    visible->setFinalComponent(0, 0.0f);
+    for (const char* path : {"nodes/ash/visible", "nodes/bush/visible"}) {
+        params::IParameter* const visible = shown.params.find(path);
+        REQUIRE(visible != nullptr);
+        visible->setFinalComponent(0, 0.0f);
+    }
     shown.seekTo(600);
+    CHECK(shown.comp->contacts()->plants().size() == fresh.comp->contacts()->plants().size());
     INFO(firstDifference(fresh.log(), shown.log()));
     CHECK(fresh.log() == shown.log());
 
