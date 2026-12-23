@@ -471,7 +471,10 @@ std::string pairSummary(const music::StemPair& p) {
     if (p.relation == "unrelated") {
         return fmt::format("{} and {} do not line up more than chance{}.", p.a, p.b, share);
     }
-    return fmt::format("There is too little of {} or {} playing together here to say anything.", p.a, p.b);
+    if (p.overlapSeconds <= 0.0) {
+        return fmt::format("{} and {} never play at the same time here.", p.a, p.b);
+    }
+    return fmt::format("{} or {} has too few separate attacks here to judge whether they land together.", p.a, p.b);
 }
 
 ToolResult compareStems(const json& args, ToolContext& ctx) {
