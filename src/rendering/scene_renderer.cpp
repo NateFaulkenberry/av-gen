@@ -2177,6 +2177,8 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         {"nowaterssr", [](QualitySettings& q) { q.waterSsrScale = 0.0f; }, "waterSsrScale=0 (ADR-1603: no water SSR)"},
         {"nowaterblend", [](QualitySettings& q) { q.waterBlendedReflection = false; },
          "waterBlendedReflection=false (ADR-2022: no blended meshes drawn into the water's frame copy)"},
+        {"nowhitewater", [](QualitySettings& q) { q.waterWhitewater = false; },
+         "waterWhitewater=false (ADR-3183: no whitewater on the water)"},
         {"auroraplanes75", [](QualitySettings& q) { q.auroraStepScale = 0.75f; }, "auroraStepScale=0.75 (ADR-1651: 3/4 of the aurora ribbons' planes)"},
         {"auroraplaneshalf", [](QualitySettings& q) { q.auroraStepScale = 0.5f; }, "auroraStepScale=0.5 (ADR-1651: half the aurora ribbons' planes)"},
         {"cloudres", [](QualitySettings& q) { q.cloudResolutionScale = 0.6f; }, "cloudResolutionScale=0.6 (ADR-2134: the cloud march at 0.6 of its authored resolution)"},
@@ -5340,6 +5342,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 waterUniformsFrom(surface.settings, flowTime, surface.fastestFlow, needsDepthPrepass));
             // ADR-1603: the ladder's lever on the cinematic water's SSR -- fewer steps and rays, none at 0.
             applyWaterSsrScale(waterUniforms_.back(), qualitySettings_.waterSsrScale);
+            if (!qualitySettings_.waterWhitewater) {
+                waterUniforms_.back().emissive.w = 0.0f; // ADR-3183: the whitewater's amount
+            }
         }
         water_->upload(queue, waterUniforms_, writesIds);
     }

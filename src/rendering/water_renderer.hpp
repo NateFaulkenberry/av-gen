@@ -54,12 +54,12 @@ struct WaterUniforms {
     glm::vec4 glowColor{0.0f};    // rgb, w = glow amount
     glm::vec4 sparkleColor{0.0f}; // rgb, w = sparkle amount
     glm::vec4 reflectTint{0.0f};  // rgb, w = reflection multiplier
-    glm::vec4 emissive{0.0f};     // rgb * intensity
+    glm::vec4 emissive{0.0f};     // rgb * intensity, whitewater amount (ADR-3183)
     glm::vec4 surface{0.0f};      // fresnel, specular, roughness, maxOpacity
     glm::vec4 ripples{0.0f};      // amplitude, scale, speed, chop
     glm::vec4 shore{0.0f};        // foamWidth, edgeFade, refraction, cascade (ADR-985)
     glm::vec4 life{0.0f};         // glowScale, glowCoverage, glowDepth, swell
-    glm::vec4 params{0.0f};       // flow time, fastest body speed, linear depth valid, 0
+    glm::vec4 params{0.0f};       // flow time, fastest body speed, linear depth valid, wake length (ADR-3183)
     // ADR-916, appended so no offset above moved.
     glm::vec4 tears{0.0f};        // amount, shear (m), coverage, lattice cell (m)
     glm::vec4 tearShape{0.0f};    // spacing (m), stretch, drift (m/s), wind coupling

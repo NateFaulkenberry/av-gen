@@ -77,7 +77,9 @@ WaterUniforms waterUniformsFrom(const scene::WaterSettings& s, float flowTime, f
                              // ADR-1650
                              s.skyMirror,
                              // ADR-2021
-                             s.ssrBlur, s.ssrEdgeFade};
+                             s.ssrBlur, s.ssrEdgeFade,
+                             // ADR-3183
+                             s.whitewater, s.wakeLength};
     bool ok = finite3(s.shallowColor) && finite3(s.deepColor) && finite3(s.foamColor) &&
               finite3(s.glowColor) && finite3(s.sparkleColor) && finite3(s.reflectionTint) &&
               finite3(s.emissiveColor) && finite3(s.absorption) && finite3(s.reflectionTint2) &&
@@ -137,6 +139,11 @@ WaterUniforms waterUniformsFrom(const scene::WaterSettings& s, float flowTime, f
     u.streakColor3 = glm::vec4(s.streakColor3, 0.0f);
     // ADR-1650. Read only by the sky-mirror pipeline, which draws a surface only when `skyMirror` > 0.
     u.mirror = glm::vec4(std::clamp(s.skyMirror, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+    // ADR-3183: the whitewater rides the two lanes every variant of the record has free (the emissive's w and the
+    // params' w), because a field appended to the record would sit at a different offset in each variant (they strip
+    // the blocks before it). Its code runs only above 0, so a surface without it draws the bytes it did.
+    u.emissive.w = std::max(s.whitewater, 0.0f);
+    u.params.w = std::clamp(s.wakeLength, 0.5f, 20.0f);
     return u;
 }
 

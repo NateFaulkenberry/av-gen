@@ -8451,10 +8451,12 @@ void Composition::rebuild() {
                 surface.program = prefixed(sanitise(prefix_), gltfWaterProgramName(node.name, wm.material));
                 surface.settings = wm.settings;
                 // The vertex's normal is the water's flow lane (water.wgsl: xz the direction, y the speed as a
-                // fraction of this). An imported sheet's normal is its surface normal, so a flat lake reads as
-                // direction zero (the shader's +X fallback) at a fraction of 1: this is then the lake's whole drift,
-                // and the terrain's still-water floor is the honest number for a body with no current.
-                surface.fastestFlow = 0.05f;
+                // multiple of this). An imported sheet's normal is its surface normal, so a flat lake reads as
+                // direction zero (the shader's +X fallback) at a multiple of 1: this is then the lake's whole drift,
+                // and the terrain's still-water floor is the honest number for a body with no current. ADR-3182: a
+                // sheet with a `flow` runs at it -- a sheet made from a path carries lanes in multiples of it, so
+                // its steps and narrows run faster and its banks slower.
+                surface.fastestFlow = wm.settings.flow > 0.0f ? wm.settings.flow : 0.05f;
                 surface.writesIds = true; // ADR-2021: the lake is an object of the asset; its pixels are its own
                 scene_.waters.push_back(std::move(surface));
                 if (!node.waterMaterialsLogged) {
@@ -14239,6 +14241,14 @@ nlohmann::json Composition::toJson() const {
                 if (w.reflectBlended) { // ADR-2022: written only when on
                     n["terrain"]["water"]["reflectBlended"] = true;
                 }
+                // ADR-3183: the whitewater, written only when authored. (`flow` is a glTF sheet's; a terrain's
+                // speed is its courses'.)
+                if (w.whitewater != d.whitewater) {
+                    n["terrain"]["water"]["whitewater"] = w.whitewater;
+                }
+                if (w.wakeLength != d.wakeLength) {
+                    n["terrain"]["water"]["wakeLength"] = w.wakeLength;
+                }
             }
         }
         // ADR-2151: an orb draws its authored `material` too (the reader says which kinds use it), and the block was
@@ -14483,6 +14493,9 @@ Result<void> readWaterSettings(const json& wj, const std::string& where, WaterSe
           WaterFloat{"glowDepth", &w.glowDepth},
           WaterFloat{"sparkle", &w.sparkle}, WaterFloat{"swell", &w.swell},
           WaterFloat{"cascade", &w.cascade},
+          // ADR-3182, ADR-3183: a sheet's current and the foam it makes
+          WaterFloat{"flow", &w.flow}, WaterFloat{"whitewater", &w.whitewater},
+          WaterFloat{"wakeLength", &w.wakeLength},
           WaterFloat{"tears", &w.tears}, WaterFloat{"tearShear", &w.tearShear},
           WaterFloat{"tearCoverage", &w.tearCoverage},
           WaterFloat{"tearCell", &w.tearCell},

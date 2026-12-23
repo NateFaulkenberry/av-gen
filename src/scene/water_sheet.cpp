@@ -1,8 +1,10 @@
 #include "scene/water_sheet.hpp"
 
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -32,11 +34,30 @@ bool segmentsCross(const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3
     return ((d1 > 0.0f && d2 < 0.0f) || (d1 < 0.0f && d2 > 0.0f)) && ((d3 > 0.0f && d4 < 0.0f) || (d3 < 0.0f && d4 > 0.0f));
 }
 
-glm::vec3 catmullRom(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3, float t) {
-    const float t2 = t * t;
-    const float t3 = t2 * t;
-    return 0.5f * ((2.0f * p1) + (-p0 + p2) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
-                   (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
+// A centripetal Catmull-Rom (Barry-Goldman, alpha 0.5) in the xz plane: unlike the uniform curve it never loops or
+// overshoots where neighbouring points are unevenly spaced, which a falls (two points half a metre apart between two
+// ten metres apart) always is. The ends are mirrored past the first and last point.
+glm::vec3 centripetal(glm::vec3 p0, const glm::vec3& p1, const glm::vec3& p2, glm::vec3 p3, float u) {
+    if (sameXz(p0, p1)) {
+        p0 = 2.0f * p1 - p2;
+    }
+    if (sameXz(p3, p2)) {
+        p3 = 2.0f * p2 - p1;
+    }
+    const auto knot = [](const glm::vec3& a, const glm::vec3& b) {
+        return std::max(std::sqrt(glm::length(glm::vec2(b.x - a.x, b.z - a.z))), 1e-4f);
+    };
+    const float t0 = 0.0f;
+    const float t1 = t0 + knot(p0, p1);
+    const float t2 = t1 + knot(p1, p2);
+    const float t3 = t2 + knot(p2, p3);
+    const float t = t1 + u * (t2 - t1);
+    const glm::vec3 a1 = (t1 - t) / (t1 - t0) * p0 + (t - t0) / (t1 - t0) * p1;
+    const glm::vec3 a2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2;
+    const glm::vec3 a3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3;
+    const glm::vec3 b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2;
+    const glm::vec3 b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3;
+    return (t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2;
 }
 
 } // namespace
@@ -71,62 +92,215 @@ Result<std::vector<glm::vec3>> waterEllipseRing(glm::vec2 center, glm::vec2 size
 }
 
 Result<std::vector<glm::vec3>> waterChannelRing(std::span<const glm::vec3> line, float width) {
-    if (line.size() < 2) {
-        return fail("a channel needs at least two centreline points");
-    }
     if (!(width > 0.0f) || !std::isfinite(width)) {
         return fail("a channel needs a width above 0 (metres)");
     }
-    for (std::size_t i = 1; i < line.size(); ++i) {
-        if (sameXz(line[i], line[i - 1])) {
+    std::vector<WaterChannelPoint> points;
+    points.reserve(line.size());
+    for (const glm::vec3& p : line) {
+        points.push_back(WaterChannelPoint{p, width});
+    }
+    auto mesh = buildWaterChannel(points);
+    if (!mesh) {
+        return std::unexpected(mesh.error());
+    }
+    return std::move(mesh->ring);
+}
+
+float waterChannelShear(float r) {
+    // A parabola, as the terrain's river has (WaterBody::shearProfile with its default bank shear): a linear ramp puts
+    // the whole of midstream at one speed and reads as a belt.
+    return 1.0f - 0.7f * std::clamp(r * r, 0.0f, 1.0f);
+}
+
+namespace {
+
+// Fritsch-Carlson: the tangent at a point between two secants, zero where they disagree in sign (a peak or a trough
+// stays at the point) and their harmonic mean otherwise, which keeps every segment monotone.
+float monotoneTangent(float before, float after) {
+    if (before * after <= 0.0f) {
+        return 0.0f;
+    }
+    return 2.0f * before * after / (before + after);
+}
+
+float hermite(float y0, float y1, float m0, float m1, float t) {
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return (2.0f * t3 - 3.0f * t2 + 1.0f) * y0 + (t3 - 2.0f * t2 + t) * m0 + (-2.0f * t3 + 3.0f * t2) * y1 +
+           (t3 - t2) * m1;
+}
+
+float median(std::vector<float> v) {
+    if (v.empty()) {
+        return 0.0f;
+    }
+    const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+    std::nth_element(v.begin(), mid, v.end());
+    return *mid;
+}
+
+constexpr float kSlopeFloor = 0.003f;  // a flat channel still has the drop that makes it run
+constexpr float kSlowest = 0.3f;       // a pool keeps some current
+constexpr float kChurnCarry = 2.5f;    // the most of a falls' speed the water below it carries on
+constexpr float kChurnWidths = 3.0f;   // ...decaying over this many channel widths
+
+} // namespace
+
+Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> line) {
+    if (line.size() < 2) {
+        return fail("a channel needs at least two centreline points");
+    }
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        const float w = line[i].width;
+        if (!(w > 0.0f) || !std::isfinite(w)) {
+            return fail("a channel needs a width above 0 (metres); point {} has {}", i, w);
+        }
+        if (i > 0 && sameXz(line[i].position, line[i - 1].position)) {
             return fail("centreline points {} and {} are at the same place", i - 1, i);
         }
     }
-    // Smooth through the points: a few waypoints become a bending line. Fewer steps per segment when the line is long,
+    // Smooth through the points (centripetal Catmull-Rom): a few waypoints become a bending line. Fewer steps per segment when the line is long,
     // so the ring stays inside kMaxWaterRingPoints (two sides).
     const std::size_t segments = line.size() - 1;
     const std::size_t perSide = kMaxWaterRingPoints / 2;
     const std::size_t steps = std::clamp<std::size_t>((perSide - 1) / segments, 1, 8);
-    std::vector<glm::vec3> samples;
+    // Heights by a monotone curve, not the Catmull-Rom the plan view uses: that one overshoots at a step, and water
+    // that rises just before it falls is the one thing a stream never does.
+    std::vector<float> tangent(line.size(), 0.0f);
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        const float before = i > 0 ? line[i].position.y - line[i - 1].position.y : 0.0f;
+        const float after = i + 1 < line.size() ? line[i + 1].position.y - line[i].position.y : 0.0f;
+        tangent[i] = i == 0 ? after : (i + 1 == line.size() ? before : monotoneTangent(before, after));
+    }
+    WaterChannelMesh mesh;
+    std::vector<WaterChannelSample>& samples = mesh.samples;
     for (std::size_t i = 0; i < segments; ++i) {
-        const glm::vec3& p0 = line[i == 0 ? 0 : i - 1];
-        const glm::vec3& p1 = line[i];
-        const glm::vec3& p2 = line[i + 1];
-        const glm::vec3& p3 = line[i + 2 < line.size() ? i + 2 : i + 1];
+        const glm::vec3& p0 = line[i == 0 ? 0 : i - 1].position;
+        const glm::vec3& p1 = line[i].position;
+        const glm::vec3& p2 = line[i + 1].position;
+        const glm::vec3& p3 = line[i + 2 < line.size() ? i + 2 : i + 1].position;
+        // The plan-view curve's parameter does not run at an even pace along it (it slows toward a point with a short
+        // neighbour), so heights and widths go by the share of the segment's length a sample has covered: an even
+        // descent stays an even slope however the points are spaced.
+        std::array<glm::vec3, 9> plan{};
+        std::array<float, 9> covered{};
+        for (std::size_t s = 0; s <= steps; ++s) {
+            plan[s] = centripetal(p0, p1, p2, p3, static_cast<float>(s) / static_cast<float>(steps));
+            covered[s] = s == 0 ? 0.0f : covered[s - 1] + glm::length(glm::vec2(plan[s].x - plan[s - 1].x, plan[s].z - plan[s - 1].z));
+        }
         for (std::size_t s = 0; s < steps; ++s) {
-            glm::vec3 p = catmullRom(p0, p1, p2, p3, static_cast<float>(s) / static_cast<float>(steps));
-            samples.push_back(p);
+            const float u = covered[steps] > 0.0f ? covered[s] / covered[steps] : static_cast<float>(s) / static_cast<float>(steps);
+            WaterChannelSample sample;
+            sample.position = plan[s];
+            sample.position.y = hermite(p1.y, p2.y, tangent[i], tangent[i + 1], u);
+            sample.width = glm::mix(line[i].width, line[i + 1].width, u);
+            samples.push_back(sample);
         }
     }
-    samples.push_back(line.back());
+    samples.push_back(WaterChannelSample{line.back().position, {1.0f, 0.0f}, line.back().width});
     if (samples.size() > perSide) {
         return fail("the centreline has too many points ({}); a channel takes at most {}", line.size(), perSide / 2);
     }
-    std::vector<glm::vec3> left;
-    std::vector<glm::vec3> right;
-    const float half = 0.5f * width;
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        const glm::vec3& before = samples[i == 0 ? 0 : i - 1];
-        const glm::vec3& after = samples[i + 1 < samples.size() ? i + 1 : i];
+    const std::size_t n = samples.size();
+    for (std::size_t k = 0; k < n; ++k) {
+        const glm::vec3& before = samples[k == 0 ? 0 : k - 1].position;
+        const glm::vec3& after = samples[k + 1 < n ? k + 1 : k].position;
         glm::vec2 dir(after.x - before.x, after.z - before.z);
         const float len = glm::length(dir);
         if (len < 1e-6f) {
-            return fail("the centreline doubles back on itself at point {}", i);
+            return fail("the centreline doubles back on itself at point {}", k);
         }
-        dir /= len;
-        // The left bank, facing downstream, is the side the counter-clockwise ring will traverse first when it runs
-        // down the left; `waterRingArea2` fixes the order afterwards.
-        const glm::vec3 n(-dir.y, 0.0f, dir.x);
-        left.push_back(samples[i] + n * half);
-        right.push_back(samples[i] - n * half);
+        samples[k].direction = dir / len;
+        if (k > 0) {
+            const glm::vec3& prev = samples[k - 1].position;
+            samples[k].along = samples[k - 1].along + glm::length(glm::vec2(samples[k].position.x - prev.x, samples[k].position.z - prev.z));
+        }
     }
-    std::vector<glm::vec3> ring = left;
-    ring.insert(ring.end(), right.rbegin(), right.rend());
-    if (auto ok = checkWaterRing(ring, "the channel"); !ok) {
+    for (std::size_t k = 0; k < n; ++k) {
+        const WaterChannelSample& a = samples[k == 0 ? 0 : k - 1];
+        const WaterChannelSample& b = samples[k + 1 < n ? k + 1 : k];
+        const float run = std::max(b.along - a.along, 1e-4f);
+        samples[k].slope = std::max(0.0f, (a.position.y - b.position.y) / run);
+    }
+    mesh.runsUphill = line.back().position.y > line.front().position.y + 1e-4f;
+
+    // Speed: the root of the slope (Manning, at a fixed depth and roughness) and the inverse of the width (the same
+    // water through a narrower gap), each against the channel's own typical value, so an even stream runs at 1
+    // everywhere and only its steps, riffles and narrows depart from it.
+    std::vector<float> slopes, widths;
+    for (const WaterChannelSample& s : samples) {
+        slopes.push_back(s.slope);
+        widths.push_back(s.width);
+    }
+    const float typicalSlope = median(slopes);
+    const float typicalWidth = median(widths);
+    std::vector<float> raw(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        const float bySlope = std::sqrt((samples[k].slope + kSlopeFloor) / (typicalSlope + kSlopeFloor));
+        const float byWidth = typicalWidth / samples[k].width;
+        raw[k] = std::clamp(bySlope * byWidth, kSlowest, kWaterLaneHeadroom);
+    }
+    // Below a steep step the water stays fast and churned for a few widths before the pool calms it.
+    for (std::size_t k = 1; k < n; ++k) {
+        const float run = samples[k].along - samples[k - 1].along;
+        const float carried = std::min(raw[k - 1], kChurnCarry) * std::exp(-run / (kChurnWidths * samples[k].width));
+        raw[k] = std::max(raw[k], carried);
+    }
+    // One light pass along the run, so neighbouring lanes never jump.
+    mesh.fastest = 0.0f;
+    for (std::size_t k = 0; k < n; ++k) {
+        const float prev = raw[k == 0 ? 0 : k - 1];
+        const float next = raw[k + 1 < n ? k + 1 : k];
+        samples[k].speed = std::clamp(0.25f * prev + 0.5f * raw[k] + 0.25f * next, kSlowest, kWaterLaneHeadroom);
+        mesh.fastest = std::max(mesh.fastest, samples[k].speed);
+    }
+
+    // The strip: kWaterChannelLanes vertices across each sample.
+    std::vector<glm::vec3> left, right;
+    for (std::size_t k = 0; k < n; ++k) {
+        const WaterChannelSample& s = samples[k];
+        const glm::vec2 side(-s.direction.y, s.direction.x);
+        for (std::size_t j = 0; j < kWaterChannelLanes; ++j) {
+            const float r = -1.0f + 2.0f * static_cast<float>(j) / static_cast<float>(kWaterChannelLanes - 1);
+            const float offset = 0.5f * s.width * r;
+            const glm::vec3 p(s.position.x + side.x * offset, s.position.y, s.position.z + side.y * offset);
+            mesh.positions.push_back(p);
+            mesh.normals.emplace_back(s.direction.x, s.speed * waterChannelShear(r), s.direction.y);
+            // uv.x is the bed depth the shader uses only where it has no depth of the scene; uv.y is the across
+            // coordinate the river's glow and streaks read (1 at the centreline, 0 at the bank).
+            mesh.uvs.emplace_back(0.4f * (1.0f - r * r), 1.0f - std::abs(r));
+            if (j == kWaterChannelLanes - 1) {
+                left.push_back(p);
+            } else if (j == 0) {
+                right.push_back(p);
+            }
+        }
+    }
+    mesh.ring = left;
+    mesh.ring.insert(mesh.ring.end(), right.rbegin(), right.rend());
+    if (auto ok = checkWaterRing(mesh.ring, "the channel"); !ok) {
         return fail("{}; the line bends tighter than the channel is wide, so spread its points out or make it narrower",
                     ok.error().message);
     }
-    return ring;
+    const auto at = [](std::size_t k, std::size_t j) { return static_cast<std::uint32_t>(k * kWaterChannelLanes + j); };
+    for (std::size_t k = 0; k + 1 < n; ++k) {
+        for (std::size_t j = 0; j + 1 < kWaterChannelLanes; ++j) {
+            mesh.indices.insert(mesh.indices.end(), {at(k, j), at(k + 1, j), at(k + 1, j + 1)});
+            mesh.indices.insert(mesh.indices.end(), {at(k, j), at(k + 1, j + 1), at(k, j + 1)});
+        }
+    }
+    // Wound to face +Y: the strip is one consistent layout, so one triangle's turn says it for all.
+    double turn = 0.0;
+    for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
+        turn += cross2(mesh.positions[mesh.indices[t]], mesh.positions[mesh.indices[t + 1]], mesh.positions[mesh.indices[t + 2]]);
+    }
+    if (turn < 0.0) {
+        for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
+            std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
+        }
+    }
+    return mesh;
 }
 
 Result<void> checkWaterRing(std::span<const glm::vec3> ring, const std::string& what) {
@@ -242,13 +416,35 @@ Result<std::vector<std::uint8_t>> buildWaterSheetGlb(std::span<const glm::vec3> 
     if (!tris) {
         return std::unexpected(tris.error());
     }
+    // A still sheet: every normal +Y (no direction, so the shader's still-water drift) and no uv.
+    const std::vector<glm::vec3> normals(ring.size(), glm::vec3(0.0f, 1.0f, 0.0f));
+    const std::vector<glm::vec2> uvs;
+    return buildWaterMeshGlb(ring, normals, uvs, *tris, origin);
+}
+
+Result<std::vector<std::uint8_t>> buildWaterMeshGlb(std::span<const glm::vec3> points, std::span<const glm::vec3> lanes,
+                                                    std::span<const glm::vec2> uvList, std::span<const std::uint32_t> tris,
+                                                    glm::vec3 origin) {
+    if (points.empty() || lanes.size() != points.size() || (!uvList.empty() && uvList.size() != points.size()) ||
+        tris.empty() || tris.size() % 3 != 0) {
+        return fail("a water mesh needs as many normals (and uvs, if any) as points, and whole triangles");
+    }
+    for (const std::uint32_t i : tris) {
+        if (i >= points.size()) {
+            return fail("a water mesh's triangle names a point it does not have");
+        }
+    }
     std::vector<float> positions;
     std::vector<float> normals;
+    std::vector<float> uvs;
     glm::vec3 lo(1e30f), hi(-1e30f);
-    for (const glm::vec3& p : ring) {
-        const glm::vec3 q = p - origin;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const glm::vec3 q = points[i] - origin;
         positions.insert(positions.end(), {q.x, q.y, q.z});
-        normals.insert(normals.end(), {0.0f, 1.0f, 0.0f});
+        normals.insert(normals.end(), {lanes[i].x, lanes[i].y, lanes[i].z});
+        if (!uvList.empty()) {
+            uvs.insert(uvs.end(), {uvList[i].x, uvList[i].y});
+        }
         lo = glm::min(lo, q);
         hi = glm::max(hi, q);
     }
@@ -262,17 +458,36 @@ Result<std::vector<std::uint8_t>> buildWaterSheetGlb(std::span<const glm::vec3> 
     };
     append(positions.data(), positions.size() * sizeof(float));
     append(normals.data(), normals.size() * sizeof(float));
-    append(tris->data(), tris->size() * sizeof(std::uint32_t));
+    append(uvs.data(), uvs.size() * sizeof(float));
+    append(tris.data(), tris.size() * sizeof(std::uint32_t));
     using nlohmann::json;
     const std::size_t pBytes = positions.size() * sizeof(float);
-    const std::size_t iBytes = tris->size() * sizeof(std::uint32_t);
+    const std::size_t uBytes = uvs.size() * sizeof(float);
+    const std::size_t iBytes = tris.size() * sizeof(std::uint32_t);
+    const std::size_t count = points.size();
+    json attributes{{"POSITION", 0}, {"NORMAL", 1}};
+    json views = json::array({json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", pBytes}},
+                              json{{"buffer", 0}, {"byteOffset", pBytes}, {"byteLength", pBytes}}});
+    json accessors =
+        json::array({json{{"bufferView", 0}, {"componentType", 5126}, {"count", count}, {"type", "VEC3"},
+                          {"min", {lo.x, lo.y, lo.z}}, {"max", {hi.x, hi.y, hi.z}}},
+                     json{{"bufferView", 1}, {"componentType", 5126}, {"count", count}, {"type", "VEC3"}}});
+    if (uBytes > 0) {
+        attributes["TEXCOORD_0"] = 2;
+        views.push_back(json{{"buffer", 0}, {"byteOffset", 2 * pBytes}, {"byteLength", uBytes}});
+        accessors.push_back(json{{"bufferView", 2}, {"componentType", 5126}, {"count", count}, {"type", "VEC2"}});
+    }
+    const std::size_t indexView = views.size();
+    views.push_back(json{{"buffer", 0}, {"byteOffset", 2 * pBytes + uBytes}, {"byteLength", iBytes}});
+    accessors.push_back(json{{"bufferView", indexView}, {"componentType", 5125}, {"count", tris.size()}, {"type", "SCALAR"}});
+    const std::size_t indexAccessor = accessors.size() - 1;
     json doc{{"asset", {{"version", "2.0"}}},
              {"scene", 0},
              {"scenes", json::array({json{{"nodes", json::array({0})}}})},
              {"nodes", json::array({json{{"name", "water"}, {"mesh", 0}}})},
              {"meshes", json::array({json{{"primitives",
-                                           json::array({json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}},
-                                                             {"indices", 2},
+                                           json::array({json{{"attributes", attributes},
+                                                             {"indices", indexAccessor},
                                                              {"material", 0}}})}}})},
              {"materials", json::array({json{{"name", kWaterSheetMaterial},
                                              {"pbrMetallicRoughness",
@@ -281,14 +496,8 @@ Result<std::vector<std::uint8_t>> buildWaterSheetGlb(std::span<const glm::vec3> 
                                                {"roughnessFactor", 0.1}}},
                                              {"doubleSided", true}}})},
              {"buffers", json::array({json{{"byteLength", bin.size()}}})},
-             {"bufferViews", json::array({json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", pBytes}},
-                                          json{{"buffer", 0}, {"byteOffset", pBytes}, {"byteLength", pBytes}},
-                                          json{{"buffer", 0}, {"byteOffset", 2 * pBytes}, {"byteLength", iBytes}}})},
-             {"accessors",
-              json::array({json{{"bufferView", 0}, {"componentType", 5126}, {"count", ring.size()}, {"type", "VEC3"},
-                                {"min", {lo.x, lo.y, lo.z}}, {"max", {hi.x, hi.y, hi.z}}},
-                           json{{"bufferView", 1}, {"componentType", 5126}, {"count", ring.size()}, {"type", "VEC3"}},
-                           json{{"bufferView", 2}, {"componentType", 5125}, {"count", tris->size()}, {"type", "SCALAR"}}})}};
+             {"bufferViews", views},
+             {"accessors", accessors}};
     std::string text = doc.dump();
     while (text.size() % 4 != 0) {
         text.push_back(' ');

@@ -84,11 +84,12 @@ const std::vector<DomainCapability> kDomains = {
      "are reachable through the parameter domain today."},
     // ADR-3171: water bodies are placed with scene.create_water and changed with scene.set_water (scene domain).
     {"water", "Water",
-     "Still water bodies (ponds, lakes, a stream bed's worth of water) made with scene.create_water from an outline, an "
-     "ellipse or a centreline and a level, and changed with scene.set_water: ripples, a soft shoreline, depth colour and "
-     "reflections of the scene around it.",
+     "Water bodies made with scene.create_water and changed with scene.set_water: still ponds and lakes from an outline "
+     "or an ellipse and a level, and streams and rivers from a centreline, which flow downstream at a speed you give, "
+     "faster on steeper and narrower reaches: ripples, a soft shoreline, depth colour and reflections of the scene "
+     "around it.",
      true,
-     "Not exposed: water that flows along a stream, waterfalls, and routing a body's settings to a signal. Whatever water "
+     "Not exposed: routing a body's settings to a signal. Whatever water "
      "parameters a terrain's own water registers can be found and set through the parameter domain."},
     {"navigation", "Navigation and character behaviour", {}, false,
      "Not exposed in this pass. The navigation and entity-behaviour surfaces are being reworked "

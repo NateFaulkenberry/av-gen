@@ -62,8 +62,20 @@ drawing a stand-in because "the engine has no water", stop: it has, and this is 
 
 - **Shape.** An `outline` (the bank as [x, z] points in order round the water: an irregular loop of 8 to 20 points
   looks natural, a ring of equal spacing looks like a drawing), an `ellipse` for a round pool, or a `path` with a
-  `width` for the bed of a stream (it is smoothed into a bending channel). A stream's water is still for now: it
-  ripples but does not flow downstream.
+  `width` for a stream or river (it is smoothed into a bending channel). Ponds and lakes are still; a path flows.
+- **Flow.** Give a path's points from upstream to downstream: the water runs from the first point to the last.
+  `flow` is the current's ordinary speed in metres per second (0.2 a lazy brook, 0.5 the default, 1 to 1.5 a lively
+  stream, 2 and up a torrent). The engine makes the rest follow the bed: the water runs faster where the path drops
+  more steeply or the channel narrows, slower at the banks and in wide pools. To make that happen, give each point
+  its own height ([x, y, z]) following the bed, and its own width where the channel changes ([x, y, z, width]).
+  `scene.set_water {flow}` speeds the whole stream up or slows it down.
+- **Foam and falls.** Moving water makes its own foam: it piles against anything standing in the current (rocks,
+  posts, a bridge pier, a bank that juts out) and trails downstream behind it, and it froths where the water runs
+  fast. `whitewater` sets how much (the stream look starts at 1), `wakeLength` how far the trails run. For foam round
+  rocks, put real rocks in the water (scatter them along the bed so they break the surface); the water finds them.
+  For a small falls, give the path two points close together (half a metre to a metre apart) with the second lower
+  by the drop, and make sure the ground steps down there too: the face pours white (`cascade`) and the pool below
+  churns. Ground that does not step leaves the lower water floating or the upper water buried.
 - **Level against the ground.** The water is a flat sheet at `level` (world y). It shows only where the ground is
   lower than that, and it ends softly where the ground rises through it. So the ground must already have a hollow:
   read the ground's height at the bed and at the banks first (a render frame, `camera.check_route`'s ground clearance,
