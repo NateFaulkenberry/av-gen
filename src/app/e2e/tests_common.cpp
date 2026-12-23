@@ -255,6 +255,7 @@ std::vector<TestDef> allTests() {
     addUiBatchSpinnerTests(out);
     addUiBatchGotoTests(out);
     addUiBatchSentTests(out);
+    addUiBatchPencilTests(out);
     addUiBatchStopTests(out);
     // Tests tagged "last" change what the process shows (a project opened at Home): they run after the rest.
     std::stable_partition(out.begin(), out.end(), [](const TestDef& t) {

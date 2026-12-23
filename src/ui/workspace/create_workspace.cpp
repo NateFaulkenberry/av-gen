@@ -3,6 +3,7 @@
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
+#include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
 #include "ui/workspace/result_card.hpp"
 
@@ -213,6 +214,20 @@ CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runTok
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
     viewer_.timeNote = [this] { notes_.beginTimeNote(); };
+    // ADR-3271: the pencil. A drawing is a note; its undo steps are the app's own.
+    viewer_.hasDrawings = [this](const std::string& job) { return notes_.hasDrawings(job); };
+    viewer_.eraseDrawings = [this](const std::string& job) { notes_.eraseDrawings(job); };
+    notes_.host.recordEdit = [this](const std::string& label, std::vector<std::string> owners,
+                                    std::function<void(bool)> apply) {
+        if (edits == nullptr) {
+            return;
+        }
+        ui::EditCommand command(label);
+        command.external = std::make_unique<ui::ExternalChange>();
+        command.external->apply = std::move(apply);
+        command.external->owners = std::move(owners);
+        edits->history().push(std::move(command));
+    };
     viewer_.reveal = [this](const std::filesystem::path& file) {
         if (reveal) {
             reveal(file);
@@ -365,10 +380,12 @@ void CreateWorkspace::send() {
     // The open notes go with the message, as the next iteration's briefing: one send, the same payload a revision always had.
     BriefingFacts briefing;
     briefing.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+    prepareDrawings(briefing);
     const bool sent = model_.notes().openCount() > 0
                           ? model_.requestRevision(std::move(text), briefing, std::chrono::system_clock::now())
                           : model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now());
     if (sent) {
+        pruneDrawingUndo(nullptr); // a sent drawing is no longer undoable
         followThread_ = true;
         draft_.clear();
         attached_.clear();
@@ -377,6 +394,73 @@ void CreateWorkspace::send() {
     } else {
         status_ = "The orchestrator could not start: an iteration is already running";
     }
+}
+
+void CreateWorkspace::prepareDrawings(BriefingFacts& facts) {
+    namespace fs = std::filesystem;
+    const std::vector<const Note*> open = model_.notes().openDrawings();
+    if (open.empty() || store == nullptr || store->session.project.folder.empty()) {
+        return;
+    }
+    const fs::path folder = store->session.project.folder;
+    const auto relative = [&folder](const fs::path& file) {
+        std::error_code ec;
+        const fs::path rel = fs::relative(file, folder, ec);
+        return (ec || rel.empty() || rel.native().starts_with("..") ? file : rel).generic_string();
+    };
+    // One marked picture for each picture drawn on: the result, and for a clip the frame.
+    std::map<std::string, std::vector<const Note*>> groups;
+    for (const Note* n : open) {
+        groups[n->outputJob + "#" + (n->outputFrame ? std::to_string(*n->outputFrame) : std::string("-"))].push_back(n);
+    }
+    for (const auto& [key, notes] : groups) {
+        std::vector<StrokeData> strokes;
+        for (const Note* n : notes) {
+            StrokeData d;
+            d.shape = n->shape;
+            d.points = n->points;
+            strokes.push_back(std::move(d));
+        }
+        const Note& first = *notes.front();
+        const auto made = writeMarkedPicture(first.outputFile, first.outputFrame, strokes, folder / "references",
+                                             drawingStem(first.id));
+        if (!made) {
+            log::warn("drawing: could not make the marked picture of {}: {}", first.outputFile, made.error().message);
+            continue;
+        }
+        for (const Note* n : notes) {
+            facts.drawingFiles[n->id] = DrawingFiles{relative(made->marked), relative(made->original)};
+        }
+        const std::string marked = relative(made->marked);
+        const std::vector<std::string> ids = [&] {
+            std::vector<std::string> v;
+            for (const Note* n : notes) {
+                v.push_back(n->id);
+            }
+            return v;
+        }();
+        for (const std::string& id : ids) {
+            model_.record(model_.notes().setMarked(id, marked));
+        }
+    }
+}
+
+void CreateWorkspace::pruneDrawingUndo(const std::set<std::string>* presentJobs) {
+    if (edits == nullptr) {
+        return;
+    }
+    edits->history().dropExternal([&](const ui::ExternalChange& e) {
+        for (const std::string& id : e.owners) {
+            const Note* n = model_.notes().find(id);
+            if (n == nullptr || n->status == "sent" || n->status == "resolved") {
+                return true;
+            }
+            if (presentJobs != nullptr && n->source == "result" && !n->outputJob.empty() && !presentJobs->contains(n->outputJob)) {
+                return true;
+            }
+        }
+        return false;
+    });
 }
 
 std::string CreateWorkspace::sendBody() const {
@@ -1438,6 +1522,26 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
                                p.textMuted);
             }
         }
+        // ADR-3271: the drawings sent with it, as the pictures they were drawn on, with the marks.
+        if (row.kind == ThreadRowKind::Person && row.drawings > 0) {
+            muted(fmt::format("{} drawing{} sent with it", row.drawings, row.drawings == 1 ? "" : "s"));
+            const std::filesystem::path folder = store != nullptr ? std::filesystem::path(store->session.project.folder) : std::filesystem::path();
+            for (const std::string& rel : row.feedbackImages) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kAvatar + 10.0f);
+                const float maxW = std::min(280.0f, std::max(80.0f, width - kAvatar - 60.0f));
+                kit::ImageCache::Image img;
+                if (images != nullptr && !folder.empty()) {
+                    img = images->get(folder / rel, rel);
+                }
+                if (img.ready() && img.sourceWidth > 0) {
+                    const float w = std::min(maxW, static_cast<float>(img.sourceWidth));
+                    const float h = w * static_cast<float>(img.sourceHeight) / static_cast<float>(img.sourceWidth);
+                    ImGui::Image(static_cast<ImTextureID>(img.texture), ImVec2(w, h), ImVec2(img.u0, img.v0), ImVec2(img.u1, img.v1));
+                } else {
+                    ImGui::Dummy(ImVec2(maxW, maxW * 0.5625f));
+                }
+            }
+        }
         ImGui::EndGroup();
         const float bottomY = ImGui::GetItemRectMax().y + 6.0f;
         split.SetCurrentChannel(dl, 0);
@@ -2050,6 +2154,13 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
+    {
+        // ADR-3271: the drawings on the picture shown (as the viewer's menu has it).
+        const std::string& job = viewer_.shownJob();
+        if (ImGui::MenuItem("Erase drawings", nullptr, false, !job.empty() && notes_.hasDrawings(job))) {
+            notes_.eraseDrawings(job);
+        }
+    }
     ImGui::Separator();
     kit::caption("The list shows");
     for (ResultFilter f : {ResultFilter::Everything, ResultFilter::Stills, ResultFilter::Clips, ResultFilter::ThisIteration}) {
@@ -2073,6 +2184,18 @@ void CreateWorkspace::drawResults() {
         everything = resultGroups(ResultFilter::Everything);
     }
     const bool viewing = !pickable(everything).empty();
+    if (project && outputsKnown_ && !everything.empty()) {
+        // ADR-3271: undo steps for drawings on a result that is gone are no undo steps.
+        std::set<std::string> jobs;
+        for (const ResultGroup& g : everything) {
+            for (const ResultCard& c : g.cards) {
+                if (c.present) {
+                    jobs.insert(c.job);
+                }
+            }
+        }
+        pruneDrawingUndo(&jobs);
+    }
     std::string why;
     if (const Iteration* newest = project ? model_.log().newestWork() : nullptr) {
         why = model_.review().whyNoReview(newest->id, ReviewDriver::factsOf(*store), model_.log());

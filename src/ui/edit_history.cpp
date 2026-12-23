@@ -183,6 +183,14 @@ bool heroNamesNode(const world::HeroPoint& hero, const std::string& node) {
 
 EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     EditApply out;
+    // ADR-3271: a change outside the scene (a pencil drawing) is done first, and a command that holds only that is done: it
+    // opens no interaction record and reaches neither the engine nor the composition.
+    if (command.external != nullptr && command.external->apply) {
+        command.external->apply(forward);
+    }
+    if (command.externalOnly()) {
+        return out;
+    }
     // Every structural edit the editor makes goes through here -- a brush stroke, a delete, a
     // re-parent, an undo, a redo -- so this is the one hook that covers them all. Opened only when
     // nothing is open: `setNodesHero` opens a `HeroStar` record before calling this, and a star
@@ -603,6 +611,28 @@ void EditHistory::trim() {
             undoIds_.erase(undoIds_.begin());
         }
     }
+}
+
+std::size_t EditHistory::dropExternal(const std::function<bool(const ExternalChange&)>& gone) {
+    std::size_t dropped = 0;
+    const auto sweep = [&](std::vector<EditCommand>& stack, std::vector<std::uint64_t>& ids) {
+        const bool parallel = ids.size() == stack.size();
+        for (std::size_t i = stack.size(); i-- > 0;) {
+            if (stack[i].externalOnly() && gone(*stack[i].external)) {
+                stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(i));
+                if (parallel) {
+                    ids.erase(ids.begin() + static_cast<std::ptrdiff_t>(i));
+                }
+                ++dropped;
+            }
+        }
+    };
+    sweep(undo_, undoIds_);
+    sweep(redo_, redoIds_);
+    if (dropped > 0) {
+        ++revision_;
+    }
+    return dropped;
 }
 
 const std::string& EditHistory::undoLabel() const {
