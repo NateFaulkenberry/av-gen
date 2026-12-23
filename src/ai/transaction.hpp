@@ -98,7 +98,9 @@ public:
     // Restores one by id. Rebinds afterwards, so routes and timeline tracks point at live
     // parameters again. Fails only when the id is unknown or the document does not load, and
     // mutates nothing on failure (`params::loadProject` has the same guarantee).
-    [[nodiscard]] Result<void> restore(app::Engine& engine, std::string_view id);
+    // ADR-3203: `keptDirection`, when given, receives the creative-direction fields that are the person's and stayed as
+    // they are, because a restore never removes the person's text.
+    [[nodiscard]] Result<void> restore(app::Engine& engine, std::string_view id, std::vector<std::string>* keptDirection = nullptr);
 
     [[nodiscard]] const ProjectSnapshot* find(std::string_view id) const;
     [[nodiscard]] const std::vector<ProjectSnapshot>& all() const { return snapshots_; }
@@ -107,7 +109,8 @@ public:
 
     // The document a snapshot holds, for tests and for the diff summary.
     [[nodiscard]] static nlohmann::json captureDocument(const app::Engine& engine);
-    [[nodiscard]] static Result<void> applyDocument(app::Engine& engine, const nlohmann::json& doc);
+    [[nodiscard]] static Result<void> applyDocument(app::Engine& engine, const nlohmann::json& doc,
+                                                    std::vector<std::string>* keptDirection = nullptr);
 
     // Parameter paths whose base value differs between two captured documents, sorted. This is how
     // a transaction reports "73 underlying modifications" as something a person can read.

@@ -7110,6 +7110,171 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Draft text for the project's creative direction: world, mood (the mood and story), look, movement and avoid, each a few sentences at most (1000 characters). It fills a field that is empty or replaces your own earlier draft, and what you write is shown to the person as a draft they can keep, edit or ignore. A field holding the person's own text is never changed: it is refused, by field, with the reason, and the other fields you named are still drafted (the answer lists both). The creative direction is read from project.get_state.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "avoid": {
+            "description": "A short draft for \"Avoid\" (at most 1000 characters). An empty text clears your own draft.",
+            "type": "string"
+          },
+          "look": {
+            "description": "A short draft for \"Look\" (at most 1000 characters). An empty text clears your own draft.",
+            "type": "string"
+          },
+          "mood": {
+            "description": "A short draft for \"Mood and story\" (at most 1000 characters). An empty text clears your own draft.",
+            "type": "string"
+          },
+          "movement": {
+            "description": "A short draft for \"Movement\" (at most 1000 characters). An empty text clears your own draft.",
+            "type": "string"
+          },
+          "world": {
+            "description": "A short draft for \"World\" (at most 1000 characters). An empty text clears your own draft.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "project_set_creative_direction",
+      "name": "project.set_creative_direction",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "applied": {
+            "description": "The fields written as drafts",
+            "items": {
+              "description": "field",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "changed": {
+            "description": "false when every applied draft was already what the field held",
+            "type": "boolean"
+          },
+          "direction": {
+            "description": "Every field: {status: yours|draft|empty, text}",
+            "type": "object"
+          },
+          "refused": {
+            "description": "{field, reason} for each field not changed",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "applied",
+          "refused",
+          "changed",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Draft the creative direction"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "instant",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "The person's own writing of the creative direction: text they typed into a field, or Keep on a draft. Only Studio's own session may call it; an assistant drafts with project.set_creative_direction.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "description": "Which field",
+            "enum": [
+              "world",
+              "mood",
+              "look",
+              "movement",
+              "avoid"
+            ],
+            "type": "string"
+          },
+          "keep": {
+            "description": "true keeps the field's draft as the person's own text",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "What the person typed (at most 1000 characters); empty clears the field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "mcpName": "project_write_creative_direction",
+      "name": "project.write_creative_direction",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "description": "whether anything changed",
+            "type": "boolean"
+          },
+          "direction": {
+            "description": "Every field: {status, text}",
+            "type": "object"
+          }
+        },
+        "required": [
+          "changed",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Change the creative direction"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,

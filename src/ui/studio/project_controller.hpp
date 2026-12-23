@@ -108,6 +108,12 @@ public:
     bool importOutside(std::vector<std::string> files);
     // A Fix button: project.apply_fix for one id from project.list_fixes. One undoable change, left unsaved.
     bool applyFix(const std::string& id);
+    // ADR-3203: the person's own writing of the creative direction. `setDirection` is what was typed into a box, committed
+    // when the person leaves it (empty clears it); `keepDirection` is Keep on a draft. Each is one undoable change, left
+    // unsaved. False when no project is open.
+    bool setDirection(const std::string& field, std::string text);
+    bool keepDirection(const std::string& field);
+    [[nodiscard]] int directionCallsInFlight() const { return directionInFlight_; }
     [[nodiscard]] bool repairing() const { return repairInFlight_; }
     [[nodiscard]] bool refreshingAssets() const { return refreshInFlight_; }
     // Recent's Locate and Remove (Studio preferences; no Session call).
@@ -193,6 +199,8 @@ private:
     std::uint64_t assetKey_ = 0;
     bool refreshInFlight_ = false;
     bool repairInFlight_ = false;
+    int directionInFlight_ = 0;
+    bool writeDirection(nlohmann::json args);
     bool repair(const session::ToolId& tool, nlohmann::json args, const char* failedTitle);
     [[nodiscard]] std::uint64_t revisionKey() const;
     nlohmann::json projectState_ = nullptr;

@@ -1349,6 +1349,10 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     } else if (!timelineGroupsUnread_.is_null()) {
         doc["timelineGroups"] = timelineGroupsUnread_;
     }
+    // ADR-3203: the creative direction, only when some field has text, so a project without one saves the file it did.
+    if (nlohmann::json direction = creativeDirection_.toJson(); !direction.is_null()) {
+        doc["creativeDirection"] = std::move(direction);
+    }
     // ADR-366. Written unconditionally, beside "render" and for the same reason: a block
     // that is only emitted when it differs from the default is a writer gated on its own
     // subject, which is the half of ADR-350's defect that survived the first fix of it.
@@ -1486,7 +1490,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups",
+    "timelineGroups", "creativeDirection",
 };
 
 } // namespace
@@ -2922,6 +2926,16 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             timelineGroupsUnread_ = *t;
         }
     }
+    // ADR-3203: a project with no block, or a new one, starts with an empty direction; a field the file holds that cannot
+    // be read is one warning and is left empty, never a failed load.
+    {
+        std::vector<std::string> problems;
+        creativeDirection_ = params::CreativeDirection::fromJsonLenient(
+            doc.contains("creativeDirection") ? doc["creativeDirection"] : nlohmann::json(), problems);
+        for (const std::string& problem : problems) {
+            warn(problem);
+        }
+    }
     timelineCollapsed_.clear();
     ++timelineCollapsedRevision_;
     timelineView_ = {};
@@ -3151,6 +3165,7 @@ void Engine::newProject() {
     focus_ = scene::FocusSettings{};
     render_ = RenderSettings{};
     editorDraft_ = {}; // ADR-2203
+    creativeDirection_ = {}; // ADR-3203: a new project starts with no direction
     controlHub_.setMap(control::ControlMap{});
     outputs_ = nlohmann::json::array();
     setTempoSource(TempoSource::Analysis);
@@ -3519,8 +3534,10 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
                                                  "render",    "pathtrace", "cameraShotSpans", "parkedDirector", "autoDirector",
                                                  "effects",   "sources",   "sequence",  "timelineGroups"};
 // ADR-3186: blocks a transaction's snapshot and the edit history restore that document.patch does not write: the
-// shader layers (shader.add and its siblings own them, behind the shader check).
-constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders"};
+// shader layers (shader.add and its siblings own them, behind the shader check), and (ADR-3203) the creative direction
+// (`project.set_creative_direction` and the person's own route own it, behind the rule that an agent never changes the
+// person's text).
+constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders", "creativeDirection"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3668,6 +3685,9 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "shaders") {
         return shadersBlockJson(dir); // ADR-3186
     }
+    if (key == "creativeDirection") {
+        return creativeDirection_.toJson(); // ADR-3203: null when no field has text
+    }
     if (key == "sequence") {
         return hasSequence() ? sequence_.toJson() : nlohmann::json();
     }
@@ -3798,6 +3818,10 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     if (key == "shaders") {
         return checkShadersBlock(value, dir); // ADR-3186
     }
+    if (key == "creativeDirection") {
+        auto r = params::CreativeDirection::fromJson(value); // ADR-3203
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
     if (key == "sequence") {
         if (value.is_null()) {
             return {};
@@ -3919,6 +3943,14 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return applyShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "creativeDirection") {
+        auto parsed = params::CreativeDirection::fromJson(value); // ADR-3203
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        creativeDirection_ = std::move(*parsed);
+        return {};
     }
     if (key == "timelineGroups") {
         // ADR-2900. Presentation only: installing it re-bakes nothing.
