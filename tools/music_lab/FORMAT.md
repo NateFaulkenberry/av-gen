@@ -90,3 +90,27 @@ The same fields, plus:
 `input` is `mix`, `stems`, or `stem:<key>`. A method that heard the stems is never compared with one that heard only the
 mix without saying so. `confidence` may sit on any item, and is absent when the method gives none. A field the method
 cannot produce is missing and named in `unavailable`; a field it produced and found empty is `[]`.
+
+### Fields the engine writes beyond the truth's
+
+```json
+{
+  "steadyBeat": { "steady": true, "confidence": 0.8, "periodicity": 0.31, "consistency": 0.92, "windows": 12, "basis": "..." },
+  "stemsHeard": true,
+  "keys": [ { "start": 0, "end": 92.9, "tonic": "A", "mode": "minor", "confidence": 0.7, "alternatives": [ { "name": "C major", "relation": "relative" } ] } ],
+  "sectionKeys": [ { "section": "s1", "start": 0, "end": 15.5, "tonic": "A", "mode": "minor", "confidence": 0.6 } ],
+  "events": [ { "type": "build", "start": 61.9, "end": 77.4, "stems": ["riser"], "confidence": 0.75, "basis": ["..."] } ],
+  "activity": { "kick": [ [0, 46.5], [62.0, 92.9] ] },
+  "loudness": { "integratedLufs": -9.1, "shortTermMaxLufs": -6.8, "rangeLu": 5.2, "truePeakDbtp": -0.4 }
+}
+```
+
+- `steadyBeat`: the engine's judgement of whether the music has a steady beat. When `steady` is false the engine claims no
+  tempo, beats, bar lines or meter: they are written as empty lists, which the scorer reads as "none".
+- `stemsHeard` is true when the method heard the stems as well as the mix (`input` is then `mix+stems`). Only then are
+  entrances and exits (events of those types, one stem each) scored, stem by stem, against the edges of the truth's
+  `activity` spans (`edgePrecision`, `edgeRecall`, `edgeF1`, within one second). Builds, drops, breaks and silences are
+  scored apart as `structEventPrecision` and `structEventRecall`, within one bar.
+- `keys` holds the whole song's key, or is empty when the engine says "no clear key". `sectionKeys` are per detected
+  section and are scored as `sectionKeyWeighted` against the truth key in force at each section's middle.
+- `loudness` has no truth in the lab; it is checked against synthesised reference signals in the unit tests.
