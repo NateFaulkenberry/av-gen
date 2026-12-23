@@ -1131,6 +1131,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.append(std::move(a));
         ledger_->stopAll();
         syncDelegations(task, d);
+        // Nothing it may still do reaches the project after the request has ended; the next message resumes the conversation.
+        claude->interrupt();
+        claude->stop();
     }
     closeDoor();
 

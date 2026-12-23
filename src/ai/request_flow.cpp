@@ -174,7 +174,9 @@ RequestFlow::Status RequestFlow::status(Clock::time_point now) const {
         return Status::Turn;
     }
     const auto quiet = now - lastLine_;
-    if (std::any_of(runs_.begin(), runs_.end(), [](const Run& r) { return r.background; }) ||
+    // "Idle" is not said while an agent works. One still here after it has ended, and its end was not told.
+    const bool lost = idle_ && quiet >= kIdleWait;
+    if ((!lost && std::any_of(runs_.begin(), runs_.end(), [](const Run& r) { return r.background; })) ||
         (!runs_.empty() && quiet < kBlockingWait)) {
         return Status::Agents;
     }

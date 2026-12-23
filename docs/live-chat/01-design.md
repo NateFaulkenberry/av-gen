@@ -78,7 +78,9 @@ Rules:
 - An agent that never reports is not timed out: agents may work for half an hour. The person sees it working and can stop
   it. (The old 10 s wait after a `result` is gone.) It does end when the child is dead or when `background_tasks_changed` no
   longer lists it (its state is then Stopped, unless a notice says more). A closed relay needs no rule of its own: the list
-  and the child's exit cover it.
+  and the child's exit cover it. An agent whose end was never told (no notice, never in the list) does not hold the request
+  either: `idle` is not said while an agent works (in none of the 43 idle lines of stage A was one alive), so after 10 s of
+  idle and silence the request finishes, says that an agent did not report back, and ends the child.
 - **As built, at the backstop** the child's input is closed and it is read to its exit. A clean exit means everything queued
   was answered **[ran, closequeued, closeagents]**, so nothing goes back; a message still unread after that is returned.
   A Claude Code that names no messages (no replay line, no `user_message_uuids`) gets there after 10 s instead of 3 minutes,
