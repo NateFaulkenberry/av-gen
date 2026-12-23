@@ -59,7 +59,7 @@ struct EventsConfig {
     double minBuildBars = 3.0;
     double minBuildRiseDb = 3.0;       // the level at the end of a build is this far over the level at its start
     double maxBuildStepShare = 0.6;    // no one second may hold more than this share of the rise: a ramp, not a step
-    double maxBuildBars = 32.0;        // longer than this it is the way the song is arranged, not a build
+    double maxBuildBars = 16.0;        // a longer rise is looked into for the build inside it; a build is rarely longer
     double mergeGapSeconds = 1.5;      // rises closer than this are one build
 
     double breakBassDb = 9.0;          // the low band this far under its usual (the 75th percentile) ...
