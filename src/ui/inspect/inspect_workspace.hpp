@@ -180,6 +180,7 @@ private:
     std::optional<Bottom> bottomWanted_;
     std::string status_;
     bool tipShown_ = true; // the movement-keys line over the viewport
+    float toolbarRest_ = 0.0f; // the toolbar's width after the viewpoint button, as last drawn
     ContextClickTracker contextClick_; // a right-click on the picture opens the menu; a right-drag does not
     ImVec2 menuAt_{};                   // where that right-click landed
     std::map<std::string, double, std::less<>> meters_; // what each stem bar shows now (smoothed)

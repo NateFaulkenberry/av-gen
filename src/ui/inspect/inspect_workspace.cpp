@@ -14,6 +14,7 @@
 #include <imgui_internal.h>
 
 #include <cstdio>
+#include <string_view>
 
 #include <algorithm>
 
@@ -116,6 +117,28 @@ const char* viewLabel(const scene::ViewportView& v, const std::vector<scene::Cam
         }
     }
     return label.c_str();
+}
+
+// The label in the room there is: whole, else its short form ("Editor", "Film", the camera's own name), else that cut
+// with an ellipsis. The button gives way so the controls after it are never pushed past the viewport's edge.
+std::string fitViewLabel(const std::string& full, float room) {
+    const auto fits = [room](const std::string& s) { return ImGui::CalcTextSize(s.c_str()).x <= room; };
+    if (fits(full)) {
+        return full;
+    }
+    constexpr std::string_view kThrough = "Through: ";
+    std::string text = full.starts_with(kThrough) ? full.substr(kThrough.size()) : full.substr(0, full.find(' '));
+    if (fits(text)) {
+        return text;
+    }
+    while (text.size() > 1 && !fits(text + "\xe2\x80\xa6")) {
+        // One whole UTF-8 character at a time.
+        while (text.size() > 1 && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80) {
+            text.pop_back();
+        }
+        text.pop_back();
+    }
+    return text + "\xe2\x80\xa6";
 }
 
 } // namespace
@@ -352,9 +375,13 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     const scene::ViewportView v = host.view ? host.view() : scene::ViewportView{};
     const bool forced = host.viewForced && host.viewForced();
     ImGui::PushStyleColor(ImGuiCol_Button, palette().raised);
-    if (ImGui::Button(fmt::format("{} {}", viewLabel(v, rigs, forced), kit::icon::kChevronDown).c_str())) {
+    const std::string chevron = fmt::format(" {}", kit::icon::kChevronDown);
+    const float viewRoom = image.width - 16.0f - toolbarRest_ - ImGui::GetStyle().FramePadding.x * 2.0f -
+                           ImGui::CalcTextSize(chevron.c_str()).x;
+    if (ImGui::Button((fitViewLabel(viewLabel(v, rigs, forced), viewRoom) + chevron + "###inspect-view").c_str())) {
         ImGui::OpenPopup("inspect-viewpoint");
     }
+    const float viewRight = ImGui::GetItemRectMax().x;
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("What the viewport shows. Looking around never moves the film's camera: in the "
                           "film's own view, a drag or F switches to the editor viewpoint first.");
@@ -416,18 +443,21 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     if (ImGui::Button("Keys")) {
         tipShown_ = !tipShown_;
     }
+    toolbarRest_ = ImGui::GetItemRectMax().x - viewRight;
     ImGui::PopStyleColor();
-    // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
+    // The movement keys along the bottom edge, wrapped to the viewport's width; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
         const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Space+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
-        const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
+        const float wrap = std::max(80.0f, image.width - 16.0f - pad * 2.0f - 22.0f);
+        const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
         const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);
         const ImVec2 b(a.x + size.x + pad * 2.0f + 22.0f, a.y + size.y + pad * 2.0f);
         ImDrawList* list = ImGui::GetWindowDrawList();
         list->AddRectFilled(a, b, palette().panel, 4.0f);
-        list->AddText(ImVec2(a.x + pad, a.y + pad), palette().textMuted, text);
+        list->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + pad, a.y + pad), palette().textMuted, text,
+                      nullptr, wrap);
         ImGui::SetCursorScreenPos(ImVec2(b.x - 22.0f, a.y + 2.0f));
         if (ImGui::Button("x##keys-tip", ImVec2(20.0f, 0.0f))) {
             tipShown_ = false;
