@@ -6,11 +6,14 @@
 //
 //   AVGEN_FAKE_PAINTER_MODE   ok (default) | never-ready (never listens) | quit-on-bake | hang-on-export |
 //                             bad-material (the material step reports an error) | python-error (every reply is an error)
+//   AVGEN_FAKE_PAINTER_DETACH   a file: also start a helper of its own that leaves the process group, its pid in the file
 //   AVGEN_FAKE_PAINTER_LOG    a JSON file it appends to: {"argv": [...], "pids": [...], "steps": [{step, args}],
 //                             "signals": [...]}
 //
 // It starts a child that outlives it (as Painter's aiserver does) so the tests can prove the lane kills the group. A
 // model holding the text NOUV is a model without UVs: the create step reports an error.
+
+#include "detach.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -269,6 +272,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
     logJson("argv", args);
     logJson("pids", static_cast<int>(::getpid()));
+    if (const std::string file = env("AVGEN_FAKE_PAINTER_DETACH"); !file.empty()) {
+        detach("double", file);
+    }
     std::signal(SIGTERM, onTerm);
     if (std::find(args.begin(), args.end(), "--enable-remote-scripting") == args.end()) {
         return 2;

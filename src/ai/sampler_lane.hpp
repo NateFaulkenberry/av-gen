@@ -18,6 +18,7 @@
 //   - One at a time; never during a show (a show or Stop kills it and removes what it wrote).
 
 #include "ai/art_apps.hpp"
+#include "ai/run_processes.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
 #include "core/error.hpp"
@@ -43,7 +44,7 @@ inline constexpr const char* kSamplerDefaultApp = "/Applications/Adobe Substance
 [[nodiscard]] std::filesystem::path samplerExecutable(const std::filesystem::path& app);
 
 // The sandbox profile Sampler runs under: everything allowed but outbound network.
-[[nodiscard]] std::string samplerNetworkProfile();
+[[nodiscard]] std::string samplerNetworkProfile(const std::string& runMark = {});
 // Studio's fixed script (the same text for every job; the job is a JSON file named by AVGEN_SAMPLER_JOB).
 [[nodiscard]] const std::string& samplerScript();
 // The shared map name for one of Sampler's exported files ("brick_BaseColor.png" -> "baseColor"), or empty.
@@ -101,6 +102,7 @@ private:
     int runs_ = 0;
     mutable std::mutex handleMutex_;
     pid_t running_ = -1;
+    RunProcesses runningRun_; // what else is that run's
 };
 
 } // namespace avgen::ai

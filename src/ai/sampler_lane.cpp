@@ -3,7 +3,10 @@
 #include "ai/art_lane.hpp"
 #include "ai/art_sandbox.hpp"
 #include "ai/designer_lane.hpp"
+#include "ai/run_files.hpp"
+#include "ai/run_processes.hpp"
 #include "assets/image.hpp"
+#include "core/log.hpp"
 
 #include <fmt/format.h>
 
@@ -35,6 +38,7 @@ namespace {
 
 constexpr std::string_view kLiveWhy = "Sampler takes the GPU and the CPU for its image to material, which a show cannot spare";
 constexpr const char* kExecutableName = "Adobe Substance 3D Sampler";
+constexpr std::size_t kResultCap = 4u << 20; // a job's result file, read at most this far
 constexpr int kMinSize = 256;
 constexpr int kMaxSize = 4096;
 constexpr int kDefaultSize = 2048;
@@ -67,15 +71,17 @@ api::CallResult refused(ToolErrorCode code, std::string message, std::string rec
 }
 
 json readJson(const fs::path& p) {
-    std::ifstream in(p);
-    if (!in) {
-        return json::object();
-    }
-    json j = json::parse(in, nullptr, false);
+    bool over = false;
+    const auto text = readRunFile(p, kResultCap, over);
+    const json j = text && !over ? json::parse(*text, nullptr, false) : json();
     return j.is_object() ? j : json::object();
 }
 
-Result<void> savePng(const fs::path& p, const scene::TextureData& t) {
+// Into the project's art folder: never through a link left there.
+Result<void> savePng(const fs::path& project, const fs::path& p, const scene::TextureData& t) {
+    if (auto ok = clearArtTarget(project, p); !ok) {
+        return ok;
+    }
     return assets::writePng(p, t.width, t.height, std::span<const std::uint8_t>(t.data.data(), t.data.size()));
 }
 
@@ -169,11 +175,20 @@ Result<pid_t> spawnGroup(const std::vector<std::string>& argv, const std::vector
     return pid;
 }
 
-void killGroup(pid_t pid) {
+// The group, then any of Sampler's own programs that left it.
+void killGroup(pid_t pid, const RunProcesses& run) {
     if (pid <= 0) {
         return;
     }
     (void)::killpg(pid, SIGKILL);
+    const struct Rest {
+        const RunProcesses& run;
+        ~Rest() {
+            if (!stopRunProcesses(run)) {
+                log::warn("ai: Sampler: a process it started could not be stopped");
+            }
+        }
+    } rest{run};
     int status = 0;
     for (int i = 0; i < 50; ++i) {
         const pid_t r = ::waitpid(pid, &status, WNOHANG);
@@ -194,11 +209,12 @@ fs::path locateSampler(std::string_view configured) {
     return executable(samplerExecutable(app)) ? app : fs::path{};
 }
 
-std::string samplerNetworkProfile() {
-    return "(version 1)\n"
+std::string samplerNetworkProfile(const std::string& runMark) {
+    return std::string("(version 1)\n") +
            ";; AV Gen: Substance 3D Sampler as a normal launch, with no outbound network (nothing of an image leaves).\n"
            "(allow default)\n"
-           "(deny network-outbound (remote ip))\n";
+           "(deny network-outbound (remote ip))\n" +
+           runMarkRule(runMark);
 }
 
 const std::string& samplerScript() {
@@ -346,15 +362,17 @@ Result<void> SamplerLane::ensureScratchLocked() {
 }
 
 bool SamplerLane::cancelRunning() {
-    pid_t group = -1;
+    RunProcesses run;
     {
         const std::lock_guard lock(handleMutex_);
-        group = running_;
+        if (running_ <= 0) {
+            return false;
+        }
+        (void)::killpg(running_, SIGKILL);
+        run = runningRun_;
     }
-    if (group <= 0) {
-        return false;
-    }
-    (void)::killpg(group, SIGKILL);
+    // What left the group. A short look, as this may be the main thread: the job's own thread takes the time it needs.
+    (void)stopRunProcesses(run, std::chrono::milliseconds{100});
     return true;
 }
 
@@ -445,6 +463,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
         ~Release() {
             const std::lock_guard lock(lane.handleMutex_);
             lane.running_ = -1;
+            lane.runningRun_ = {};
         }
     } release{*this};
     const SamplerConfig c = config();
@@ -461,6 +480,8 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     fs::create_directories(runDir / "export", ec);
     fs::create_directories(runDir / "project", ec);
     const fs::path result = runDir / "result.json";
+    // Only Sampler's own programs are stopped by the mark: what it asks of Creative Cloud's services is the person's.
+    const RunProcesses mine{.mark = newRunMark(), .within = c.app};
     const json job{{"image", image.string()},
                    {"name", name},
                    {"method", method},
@@ -472,7 +493,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     {
         std::ofstream(runDir / "job.json") << job.dump(2);
         std::ofstream(runDir / "job.py") << samplerScript();
-        std::ofstream(runDir / "network.sb") << samplerNetworkProfile();
+        std::ofstream(runDir / "network.sb") << samplerNetworkProfile(mine.mark);
     }
     const fs::path outRel = fs::path("art") / "materials" / name;
     const fs::path recipeRel = fs::path("art") / "src" / "sampler" / (name + ".recipe.json");
@@ -496,9 +517,10 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     {
         const std::lock_guard lock(handleMutex_);
         running_ = *pid;
+        runningRun_ = mine;
     }
     const auto abandon = [&](ToolErrorCode code, const std::string& message, const std::string& recovery) {
-        killGroup(*pid);
+        killGroup(*pid, mine);
         std::vector<std::string> removed;
         for (const ProducedFile& f : producedFiles(project, before, scanArtFolder(project), &removed)) {
             std::error_code rm;
@@ -533,7 +555,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
-    killGroup(*pid); // whatever is left of the group (Sampler, if it did not exit; its helpers)
+    killGroup(*pid, mine); // whatever is left of the group (Sampler, if it did not exit; its helpers)
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     const json done = readJson(result);
     if (!done.contains("exported")) {
@@ -552,12 +574,14 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     if (!byMap.contains("baseColor")) {
         return abandon(ToolErrorCode::Internal, "Sampler exported no base colour", "try the other method");
     }
-    fs::create_directories(project / outRel, ec);
     json maps = json::object();
     std::string normalNote;
     const auto load = [&](const char* m) -> std::optional<scene::TextureData> {
         if (!byMap.contains(m)) {
             return std::nullopt;
+        }
+        if (!checkRunFile(byMap.at(m))) {
+            return std::nullopt; // a link or a pipe, not a map Sampler wrote
         }
         auto t = assets::loadImage(byMap.at(m), false);
         if (!t || t->format == scene::TextureFormat::Rgba32Float) {
@@ -567,7 +591,7 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     };
     const auto write = [&](const std::string& map, const scene::TextureData& t) -> bool {
         const std::string file = fmt::format("{}_{}.png", name, map);
-        if (!savePng(project / outRel / file, t)) {
+        if (!savePng(project, project / outRel / file, t)) {
             return false;
         }
         maps[map] = (outRel / file).generic_string();
@@ -613,15 +637,14 @@ api::CallResult SamplerLane::call(const std::string& tool, const json& arguments
     const fs::path root = resolvedPath(project);
     const std::string imageRel = fs::relative(image, root).generic_string();
     json replay{{"image", imageRel}, {"name", name}, {"method", method}, {"size", size}};
-    {
-        std::ofstream(project / outRel / "handoff.json")
-            << json{{"step", "sampler.image_to_material"}, {"image", imageRel}, {"method", method}, {"size", size},
-                    {"maps", maps}, {"normal", "opengl"}, {"units", "tileable 0..1 UV"}}
-                   .dump(2)
-            << "\n";
-        fs::create_directories((project / recipeRel).parent_path(), ec);
-        std::ofstream(project / recipeRel) << json{{"tool", "sampler.image_to_material"}, {"arguments", replay}, {"maps", maps}}.dump(2)
-                                           << "\n";
+    for (const auto& [file, text] :
+         {std::pair{project / outRel / "handoff.json",
+                    json{{"step", "sampler.image_to_material"}, {"image", imageRel}, {"method", method}, {"size", size},
+                         {"maps", maps}, {"normal", "opengl"}, {"units", "tileable 0..1 UV"}}},
+          std::pair{project / recipeRel, json{{"tool", "sampler.image_to_material"}, {"arguments", replay}, {"maps", maps}}}}) {
+        if (clearArtTarget(project, file)) {
+            std::ofstream(file, std::ios::trunc) << text.dump(2) << "\n";
+        }
     }
     std::vector<std::string> removed;
     const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);

@@ -319,6 +319,43 @@ TEST_CASE("A Sampler that lingers after its job is killed; an error or a cancel 
     }
 }
 
+TEST_CASE("A helper of Sampler's that left its process group ends with the job; the same program the person started does not",
+          "[ai][art][sampler][adr3193]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    Rig r("escape");
+    const fs::path mine = r.root / "escaped.pid";
+    const fs::path program = r.config.app / "Contents" / "MacOS" / "Adobe Substance 3D Sampler";
+    ::setenv("AVGEN_FAKE_SAMPLER_DETACH", mine.c_str(), 1);
+    // The person's own: the same program, outside the job, and one of another job's (its mark is another).
+    const fs::path theirs = r.root / "theirs.pid";
+    REQUIRE(std::system(fmt::format("AVGEN_RUN=avgen.run.other AVGEN_FAKE_SAMPLER_LOG= AVGEN_FAKE_SAMPLER_DETACH='{}' '{}' >/dev/null 2>&1",
+                                    theirs.string(), program.string())
+                            .c_str()) != -1);
+    ai::SamplerLane lane;
+    lane.configure(r.config);
+    const api::CallResult res =
+        lane.call("sampler.image_to_material", json{{"image", "references/web/bricks.png"}, {"name", "bricks"}}, r.project, kNever);
+    ::unsetenv("AVGEN_FAKE_SAMPLER_DETACH");
+    INFO(res.toWire().dump());
+    CHECK(res.success);
+    pid_t escaped = -1;
+    pid_t person = -1;
+    std::ifstream(mine) >> escaped;
+    std::ifstream(theirs) >> person;
+    REQUIRE(escaped > 0);
+    REQUIRE(person > 0);
+    for (int i = 0; i < 100 && ::kill(escaped, 0) == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(::kill(escaped, 0) != 0);
+    CHECK(::kill(person, 0) == 0);
+    ::kill(escaped, SIGKILL);
+    ::kill(person, SIGKILL);
+    CHECK(r.nothingLeft());
+}
+
 TEST_CASE("sampler.image_to_material refuses before Sampler starts: an image outside references/ and art/, a code key, "
           "a bad method, name or size",
           "[ai][art][sampler][security]") {

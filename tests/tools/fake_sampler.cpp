@@ -8,7 +8,10 @@
 //                             hang (never finishes the job)
 //   AVGEN_FAKE_SAMPLER_PROBE  a localhost port it tries to connect to first; the outcome goes into the result file as
 //                             "network": "connected" | "refused: <errno>" (the lane's profile must refuse it)
+//   AVGEN_FAKE_SAMPLER_DETACH   a file: also start a helper of its own that leaves the process group, its pid in the file
 //   AVGEN_FAKE_SAMPLER_LOG    a JSON file it writes: {"argv": [...], "pids": [...], "job": {...}}
+
+#include "detach.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -135,6 +138,9 @@ int main(int argc, char** argv) {
         }
     };
     save();
+    if (const std::string file = env("AVGEN_FAKE_SAMPLER_DETACH"); !file.empty()) {
+        detach("double", file);
+    }
     if (std::find(args.begin(), args.end(), "--run-script-silent") == args.end()) {
         return 2;
     }
