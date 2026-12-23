@@ -454,9 +454,24 @@ TEST_CASE("lab: g1's break, build and drop; g8's riser with no drop; g2's two si
         CHECK_THAT(build[0]->span.end, WithinAbs(77.42, bar));
         CHECK_THAT(drop[0]->span.start, WithinAbs(77.42, bar));
     }
+    SECTION("g3-seven-eight: a break whose music comes back as it was is not a drop") {
+        const auto r = findEvents(labSong(fs::path(root) / "g3-seven-eight", true));
+        CHECK(ofType(r, EventType::Drop).empty());
+        const auto brk = ofType(r, EventType::Break);
+        REQUIRE(brk.size() == 1);
+        CHECK_THAT(brk[0]->span.start, WithinAbs(40.0, 2.3));
+        CHECK_THAT(brk[0]->span.end, WithinAbs(56.0, 2.3));
+    }
     SECTION("g8-traps: the riser is a build and nothing is dropped after it") {
         const auto r = findEvents(labSong(fs::path(root) / "g8-traps", true));
         CHECK(ofType(r, EventType::Drop).empty());
+        // The riser hides in a loud mix whose level does not move; it is found from the swelling part, inside a rise
+        // that is too long to be one build.
+        const auto builds = ofType(r, EventType::Build);
+        const bool found = std::any_of(builds.begin(), builds.end(), [](const MusicEvent* b) {
+            return std::abs(b->span.start - 66.7) <= 3.4 && std::abs(b->span.end - 80.0) <= 3.4;
+        });
+        CHECK(found);
     }
     SECTION("g2-ambient: two silences, no beat to count bars by") {
         const auto r = findEvents(labSong(fs::path(root) / "g2-ambient", true));

@@ -335,9 +335,13 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
         // A riser-like stem: it plays, its level and its brightness both climb, and it has few onsets (a swell, not a
         // pattern). Which stems, so the build can name them.
         std::vector<std::vector<bool>> stemRising(song.stems.size(), std::vector<bool>(n, false));
+        std::vector<StemWindows> stemSeries;
+        std::vector<std::vector<bool>> stemUsable(song.stems.size());
         for (std::size_t k = 0; k < song.stems.size(); ++k) {
-            const StemWindows w = stemWindows(song.stems[k], spans[k], W, n);
-            std::vector<bool> usable(n);
+            stemSeries.push_back(stemWindows(song.stems[k], spans[k], W, n));
+            const StemWindows& w = stemSeries.back();
+            std::vector<bool>& usable = stemUsable[k];
+            usable.assign(n, false);
             for (std::size_t i = 0; i < n; ++i) {
                 usable[i] = w.active[i] && w.ok[i] && valid[i];
             }
@@ -377,38 +381,57 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
         std::vector<BuildFound> builds;
         // How far the level climbs over windows a..b, when it does so as a ramp: the level over the last two seconds
         // against the first two, and no one second holding most of the rise (a part coming in is an entrance, not a build).
-        const auto rampRise = [&](std::size_t a, std::size_t b) -> std::optional<double> {
+        const auto rampOf = [&](const std::vector<double>& series, const std::vector<bool>& ok, std::size_t a, std::size_t b) -> std::optional<double> {
             const std::size_t two = windowsOf(2.0);
-            const double first = medianOver(levelS0, valid, a, std::min(b + 1, a + two));
-            const double last = medianOver(levelS0, valid, b + 1 >= two ? b + 1 - two : 0, b + 1);
+            const double first = medianOver(series, ok, a, std::min(b + 1, a + two));
+            const double last = medianOver(series, ok, b + 1 >= two ? b + 1 - two : 0, b + 1);
             const double rise = last - first;
             if (rise < cfg.minBuildRiseDb) {
                 return std::nullopt;
             }
             double jump = 0.0;
             for (std::size_t i = a; i + 2 <= b; ++i) {
-                jump = std::max(jump, mix.levelDb[i + 2] - mix.levelDb[i]);
+                if (ok[i] && ok[i + 2]) {
+                    jump = std::max(jump, series[i + 2] - series[i]);
+                }
             }
             return jump > cfg.maxBuildStepShare * rise ? std::nullopt : std::optional<double>(rise);
+        };
+        // How far something climbs over windows a..b as a ramp: the mix's level, or the level of a part that swells
+        // through most of it (a riser can hide in a loud mix whose level does not move).
+        const auto rampRise = [&](std::size_t a, std::size_t b) -> std::optional<double> {
+            std::optional<double> best = rampOf(levelS0, valid, a, b);
+            for (std::size_t k = 0; k < song.stems.size(); ++k) {
+                std::size_t present = 0;
+                for (std::size_t i = a; i <= b; ++i) {
+                    present += stemRising[k][i] ? 1u : 0u;
+                }
+                if (static_cast<double>(present) < 0.4 * static_cast<double>(b - a + 1)) {
+                    continue;
+                }
+                const auto r = rampOf(stemSeries[k].levelDb, stemUsable[k], a, b);
+                if (r && (!best || *r > *best)) {
+                    best = r;
+                }
+            }
+            return best;
         };
         for (const Run& whole : runsOf(rising, windowsOf(cfg.mergeGapSeconds))) {
             Run run = whole;
             const std::size_t minWin = windowsOf(cfg.minBuildBars * bar);
             const std::size_t maxWin = windowsOf(cfg.maxBuildBars * bar);
             if (run.b - run.a + 1 > maxWin) {
-                // Too long to be one build: the rise that is one is somewhere inside. Take the stretch of allowed length
-                // along which the level climbs most steeply as a ramp.
-                double bestSlope = 0.0;
+                // Too long to be one build (several rises merged, or an arrangement change next to one): the rise that is
+                // a build is somewhere inside. Take the stretch of allowed length over which something climbs furthest as
+                // a ramp, the shorter one when two climb within a decibel of each other.
+                double bestRise = 0.0;
                 bool found = false;
                 for (std::size_t a = whole.a; a + minWin <= whole.b + 1; ++a) {
                     for (std::size_t b = a + minWin - 1; b <= whole.b && b - a + 1 <= maxWin; ++b) {
                         const auto rise = rampRise(a, b);
-                        if (!rise) {
-                            continue;
-                        }
-                        const double slope = *rise / (static_cast<double>(b - a + 1) * W);
-                        if (slope > bestSlope) {
-                            bestSlope = slope;
+                        const bool shorter = found && b - a < run.b - run.a;
+                        if (rise && (*rise > bestRise + 1.0 || (shorter && *rise > bestRise - 1.0))) {
+                            bestRise = std::max(bestRise, *rise);
                             run = {a, b};
                             found = true;
                         }
@@ -624,6 +647,18 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
             const double baseline = medianOver(bassS, valid, bestAt - before, bestAt);
             if (held.empty() || detail::percentileOf(held, 0.25) < baseline + 0.5 * cfg.dropBassStepDb) {
                 continue;
+            }
+            // After a break (with no build between), the music coming back is the end of the break, not a drop, unless it
+            // comes back bigger than it was before the break.
+            if (!c.afterBuild) {
+                const double breakStart = out.events[c.before].span.start;
+                const auto sw = static_cast<std::size_t>(std::max(0.0, breakStart / W));
+                const std::size_t lookBack = windowsOf(4.0);
+                const double was = medianOver(levelS, valid, sw >= lookBack ? sw - lookBack : 0, sw);
+                const double now = medianOver(levelS, valid, bestAt, endAfter);
+                if (now < was + cfg.dropLevelStepDb) {
+                    continue;
+                }
             }
             const double at = mix.start(bestAt);
             if (std::any_of(dropTimes.begin(), dropTimes.end(), [&](double t) { return std::abs(t - at) < 2.0 * bar; })) {
