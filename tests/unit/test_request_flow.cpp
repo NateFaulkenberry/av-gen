@@ -298,10 +298,8 @@ TEST_CASE("Send delivers into a request that reads now, and holds the words for 
     CHECK_FALSE(sendGate(f).enabled());
     f.openNotes = 1; // notes alone can go to one that reads now
     CHECK(sendGate(f).enabled());
-    CHECK(revisionGate(f, 1).enabled());
     f.takesMessages = false;
     CHECK_FALSE(sendGate(f).enabled());
-    CHECK_FALSE(revisionGate(f, 1).enabled());
 }
 
 TEST_CASE("The thread shows a message where it was sent and what became of it", "[ui][create][livechat][adr3272]") {

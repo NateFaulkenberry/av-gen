@@ -246,6 +246,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
+    typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -313,10 +314,16 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     return onField;
 }
 
+bool NotesController::typing() const {
+    // Create updates before it draws, so the last frame is the newest answer.
+    return (field_ || !editing_.empty()) && typingAt_ >= ImGui::GetFrameCount() - 1;
+}
+
 void NotesController::drawListField() {
     if (!field_ || field_->surface != Surface::List || field_->script) {
         return;
     }
+    typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus;
     NoteDraft& d = composer_.draft();
@@ -509,6 +516,7 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
     ImGui::PushTextWrapPos(top.x + width - 8.0f);
     if (editing) {
+        typingAt_ = ImGui::GetFrameCount();
         // In place (ADR-2650): Enter or a click away saves, Esc cancels.
         if (editFocus_) {
             ImGui::SetKeyboardFocusHere();

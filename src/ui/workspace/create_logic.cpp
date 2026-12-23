@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cctype>
 #include <iterator>
+#include <utility>
 
 namespace avgen::ui::workspace {
 
@@ -826,25 +827,6 @@ Gate sendGate(const ComposerFacts& f) {
     return Gate::ok();
 }
 
-Gate revisionGate(const ComposerFacts& f, std::size_t openNotes) {
-    if (!f.hasPlane) {
-        return {GateState::Hidden, "This build has no assistant", {}};
-    }
-    if (!f.configured) {
-        return {GateState::Disabled, "Sign in to a Claude account first", "Settings > Claude"};
-    }
-    if (!f.projectOpen) {
-        return {GateState::Disabled, "Open a project first", {}};
-    }
-    if (openNotes == 0) {
-        return {GateState::Disabled, "Add a note first", {}};
-    }
-    if (f.taskRunning && !f.takesMessages) {
-        return {GateState::Disabled, "An iteration is running: request the revision when it ends", {}};
-    }
-    return Gate::ok();
-}
-
 SendAction sendAction(const ComposerFacts& f) {
     return !f.taskRunning ? SendAction::Start : f.takesMessages ? SendAction::Deliver : SendAction::Queue;
 }
@@ -1197,9 +1179,8 @@ std::string CreateModel::addNote(const NoteDraft& draft, std::chrono::system_clo
     return (*r)["id"].get<std::string>();
 }
 
-BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const {
-    BriefingFacts f;
-    f.nodeExists = nodeExists;
+BriefingFacts CreateModel::briefingFacts() const {
+    BriefingFacts f = host.facts ? host.facts() : BriefingFacts{};
     for (const Iteration& it : log_.iterations()) {
         f.iterationNumbers[it.id] = it.n;
     }
@@ -1215,38 +1196,28 @@ BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::str
     return f;
 }
 
-bool CreateModel::requestRevision(std::string words, const BriefingFacts& hostFacts,
-                                  std::chrono::system_clock::time_point now) {
-    const ComposerFacts facts = composerFacts(true);
-    if (plane == nullptr || !revisionGate(facts, notes_.openCount()).enabled()) {
-        return false;
+CreateModel::NotesToSend CreateModel::notesToSend() const {
+    NotesToSend out;
+    if (notes_.openCount() == 0) {
+        return out;
     }
-    if (facts.taskRunning) {
-        return deliver(std::move(words), hostFacts);
-    }
-    std::vector<std::string> ids;
+    const BriefingFacts facts = briefingFacts();
     const std::vector<const Note*> open = notes_.open();
     for (const Note* n : open) {
-        ids.push_back(n->id);
+        out.ids.push_back(n->id);
     }
-    const std::string briefing = revisionBriefing(open, briefingFacts(hostFacts.nodeExists));
-    // The messages kept for the next turn go first, then the typed words; with none of either, the default request.
-    std::vector<std::string> messages = waiting_;
-    if (!words.empty()) {
-        messages.push_back(std::move(words));
+    out.briefing = revisionBriefing(open, facts);
+    return out;
+}
+
+void CreateModel::notesWent(const NotesToSend& notes, const std::string& iteration, const std::string& message) {
+    if (notes.ids.empty()) {
+        return;
     }
-    if (messages.empty()) {
-        messages.push_back(kRevisionDefaultRequest);
+    record(notes_.markSent(notes.ids, iteration, message));
+    if (host.notesSent) {
+        host.notesSent();
     }
-    if (!submitWith(std::move(messages), briefing, now)) {
-        return false;
-    }
-    waiting_.clear();
-    // The new iteration is the newest now (submit adopted it); the notes go with it.
-    if (const Iteration* it = log_.newest()) {
-        record(notes_.markSent(ids, it->id));
-    }
-    return true;
 }
 
 const Iteration* CreateModel::runningHere() const {
@@ -1254,46 +1225,43 @@ const Iteration* CreateModel::runningHere() const {
     return task != nullptr && !task->finished() ? log_.find(runToken_ + "/" + task->id()) : nullptr;
 }
 
-bool CreateModel::deliverWaiting() {
+bool CreateModel::deliverOne(std::string words) {
     const Iteration* it = runningHere();
     if (it == nullptr) {
-        return waiting_.empty();
+        return false;
     }
+    NotesToSend notes = notesToSend();
+    const std::string id = plane->deliver(std::move(words), std::move(notes.briefing));
+    if (id.empty()) {
+        return false;
+    }
+    const std::string iteration = it->id;
+    notesWent(notes, iteration, log_.messageId(iteration, id));
+    return true;
+}
+
+bool CreateModel::deliverWaiting() {
     while (!waiting_.empty()) {
-        const std::string id = plane->deliver(waiting_.front());
-        if (id.empty()) {
+        if (!deliverOne(waiting_.front())) {
             return false;
         }
-        (void)log_.messageId(it->id, id);
         waiting_.erase(waiting_.begin());
     }
     return true;
 }
 
-bool CreateModel::deliver(std::string words, const BriefingFacts& hostFacts) {
-    const Iteration* it = runningHere();
-    if (it == nullptr || !deliverWaiting()) {
+bool CreateModel::deliver(std::string words) {
+    const bool held = !waiting_.empty();
+    if (runningHere() == nullptr || !deliverWaiting()) {
         return false;
     }
-    std::vector<std::string> ids;
-    const std::vector<const Note*> open = notes_.open();
-    for (const Note* n : open) {
-        ids.push_back(n->id);
-    }
     if (words.empty()) {
-        if (ids.empty()) {
-            return false;
+        if (notes_.openCount() == 0) {
+            return held;
         }
         words = kRevisionDefaultRequest;
     }
-    const std::string id =
-        plane->deliver(std::move(words), ids.empty() ? std::string{} : revisionBriefing(open, briefingFacts(hostFacts.nodeExists)));
-    if (id.empty()) {
-        return false;
-    }
-    const std::string iteration = it->id;
-    record(notes_.markSent(ids, iteration, log_.messageId(iteration, id)));
-    return true;
+    return deliverOne(std::move(words));
 }
 
 std::vector<CreateModel::Addressed> CreateModel::addressed() const {
@@ -1392,15 +1360,13 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
         // What is held goes as soon as it can: into the running request, or as the next one.
         const Iteration* newest = log_.newest();
         const ComposerFacts facts = composerFacts(false);
-        if (facts.takesMessages && !facts.showActive) {
+        // A note whose words are being typed belongs to it too: it waits for them.
+        const bool typing = !waiting_.empty() && host.typingNote && host.typingNote();
+        if (facts.takesMessages && !facts.showActive && !typing) {
             (void)deliverWaiting();
         }
-        if (flushWaiting(facts, newest ? std::optional(statusOf(*newest)) : std::nullopt)) {
-            std::vector<std::string> next = std::move(waiting_);
-            waiting_.clear();
-            if (!submit(next, now)) {
-                waiting_ = std::move(next);
-            }
+        if (!typing && flushWaiting(facts, newest ? std::optional(statusOf(*newest)) : std::nullopt)) {
+            (void)sendWithWaiting({}, now);
         }
     }
     for (auto p = pending_.begin(); p != pending_.end();) {
@@ -1485,14 +1451,23 @@ bool CreateModel::submitWith(std::vector<std::string> messages, std::string brie
 }
 
 bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now) {
-    std::vector<std::string> messages = waiting_;
+    NotesToSend notes = notesToSend();
+    // `submitWith` updates the model: nothing may be held then, or it would go a second time.
+    std::vector<std::string> held = std::exchange(waiting_, {});
+    std::vector<std::string> messages = held;
     if (!draft.empty()) {
         messages.push_back(std::move(draft));
     }
-    if (!submit(std::move(messages), now)) {
+    if (messages.empty() && !notes.ids.empty()) {
+        messages.push_back(kRevisionDefaultRequest);
+    }
+    if (!submitWith(std::move(messages), std::move(notes.briefing), now)) {
+        waiting_ = std::move(held);
         return false;
     }
-    waiting_.clear();
+    if (const Iteration* it = log_.newest()) { // the new one: the submit adopted it
+        notesWent(notes, it->id);
+    }
     return true;
 }
 

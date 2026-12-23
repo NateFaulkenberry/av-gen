@@ -288,9 +288,6 @@ struct ComposerFacts {
 // now; otherwise it starts one with the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
 [[nodiscard]] session::Gate stopGate(const ComposerFacts& f);
-// C1: sending with open notes starts the next iteration with them in its briefing, or delivers them into the running one. It
-// needs notes, and it never queues: when the running iteration takes no message, the notes wait.
-[[nodiscard]] session::Gate revisionGate(const ComposerFacts& f, std::size_t openNotes);
 // What Send does now.
 enum class SendAction : std::uint8_t { Start, Deliver, Queue };
 [[nodiscard]] SendAction sendAction(const ComposerFacts& f);
@@ -392,16 +389,27 @@ public:
         return submit(std::vector<std::string>{std::move(request)}, now);
     }
 
-    // ADR-3272: a message into the running iteration, with the open notes; messages held go first. With no words the notes'
+    // What only the workspace knows, asked at the moment something is sent, also when `update` sends what was held.
+    struct Host {
+        std::function<BriefingFacts()> facts; // for the open notes' briefing; asked only when notes go
+        std::function<bool()> typingNote;     // a note's words are being typed: what is held waits for them
+        std::function<void()> notesSent;      // notes went with a message
+    };
+    Host host;
+
+    // Whatever sends, the notes open at that moment go with it: with the first message when several go one by one. Notes
+    // stay open when it is refused.
+    // ADR-3272: a message into the running iteration; messages held go first. With no words and notes still open the notes'
     // default request is sent. False when the iteration takes none now: nothing is lost, and the words are the caller's.
-    bool deliver(std::string words, const BriefingFacts& hostFacts);
+    bool deliver(std::string words);
     // Messages typed while an iteration runs that takes none (it is paused, a plan waits): kept, listed as "N waiting",
     // and delivered when it goes on, or sent as the next request when it ends (`flushWaiting`). A message delivered and not
     // read is here again. Cleared on a project switch.
     void queue(std::string text) { waiting_.push_back(std::move(text)); }
     [[nodiscard]] const std::vector<std::string>& waiting() const { return waiting_; }
     void clearWaiting() { waiting_.clear(); }
-    // Starts the next iteration with the waiting messages, then `draft` when it is not empty. False when refused.
+    // Starts the next iteration with the waiting messages, then `draft` when it is not empty, and the open notes (alone:
+    // their default request). False when refused: the messages are still held.
     bool sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now);
 
     // C1: the notes. The commands change the model and return the journal record; `record` appends it (to memory only
@@ -412,12 +420,8 @@ public:
     void record(const std::vector<nlohmann::json>& noteRecords);
     // A new note from a gesture, on the newest iteration (empty when none yet). Returns its id ("" when refused).
     std::string addNote(const NoteDraft& draft, std::chrono::system_clock::time_point now);
-    // The next iteration, carrying the open notes in its briefing (`revisionBriefing`): the prompt is `words`, or
-    // `kRevisionDefaultRequest` when the person typed none. The notes are marked sent with the new iteration. False when
-    // refused (no notes, a task running, no plane).
-    bool requestRevision(std::string words, const BriefingFacts& hostFacts, std::chrono::system_clock::time_point now);
-    // What `requestRevision` would send, for the card ("2 notes attached") and the gate.
-    [[nodiscard]] BriefingFacts briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const;
+    // What the open notes' briefing is made with: the host's facts, and the iterations' numbers.
+    [[nodiscard]] BriefingFacts briefingFacts() const;
     // Iterations whose notes the iteration addressed and the person has not settled: (iteration id, its number, notes).
     struct Addressed {
         std::string iteration;
@@ -441,6 +445,13 @@ public:
 private:
     void adoptProject(std::set<std::string> foreign);
     [[nodiscard]] const Iteration* runningHere() const; // the plane's running task, when it is this project's
+    struct NotesToSend {
+        std::vector<std::string> ids;
+        std::string briefing; // empty without notes
+    };
+    [[nodiscard]] NotesToSend notesToSend() const;
+    void notesWent(const NotesToSend& notes, const std::string& iteration, const std::string& message = {});
+    bool deliverOne(std::string words); // with the open notes
     bool deliverWaiting();
     // C1: notes sent with an iteration that did not finish are open again; ones whose iteration is Done wait for the
     // person (`addressed`).

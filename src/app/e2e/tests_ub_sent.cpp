@@ -45,8 +45,23 @@ ImGuiWindow* notesWindow() {
     return nullptr;
 }
 
-T& clipWithTwoNotes(T& t, const std::string& clip) {
-    t.step("project", needProject, 20.0)
+// The request Claude Code read that holds `words`, as it was given it, and how many there are.
+std::pair<std::string, int> requestWith(Driver& d, const std::string& words) {
+    std::ifstream in(d.outDir() / "fake-claude.jsonl");
+    std::pair<std::string, int> out{{}, 0};
+    for (std::string line; std::getline(in, line);) {
+        const auto r = nlohmann::json::parse(line, nullptr, false);
+        if (r.is_object() && r.value("event", "") == "user") {
+            if (std::string text = r.value("text", ""); text.find(words) != std::string::npos) {
+                out = {std::move(text), out.second + 1};
+            }
+        }
+    }
+    return out;
+}
+
+T& clipShown(T& t, const std::string& clip) {
+    return t.step("project", needProject, 20.0)
         .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
         .step("render a clip", [clip](Driver& d) { return renderClip(d, "renders/" + clip); }, 60.0)
         .waitFor("its card is listed", [clip](Driver& d) { return d.create() != nullptr && cardOf(d, clip) >= 0; }, "the clip's card", 90.0)
@@ -54,7 +69,11 @@ T& clipWithTwoNotes(T& t, const std::string& clip) {
         .waitFor("the clip is shown",
                  [clip](Driver& d) { auto* c = d.create()->viewer().clip(); return d.create()->viewer().state().a == jobOf(d, clip) && c != nullptr && c->frames() == 12 && c->settled(); },
                  "the clip loaded", 30.0)
-        .step("show the clip alone", aloneStep)
+        .step("show the clip alone", aloneStep);
+}
+
+T& twoNotes(T& t, const std::string& clip) {
+    showClip(t, clip)
         .step("seek to frame 2", [](Driver& d) { d.create()->viewer().clip()->seek(2); return StepResult::done(); })
         .waitFor("frame 2", [](Driver& d) { auto* c = d.create()->viewer().clip(); return c != nullptr && c->settled() && c->frame() == 2; }, "frame 2", 10.0)
         .step("first pin", [](Driver& d) { return pinAt(d, 0.3f, 0.4f); })
@@ -72,6 +91,34 @@ T& clipWithTwoNotes(T& t, const std::string& clip) {
         .key("Enter", "Enter")
         .frames("settle", 6);
     return t;
+}
+
+T& clipWithTwoNotes(T& t, const std::string& clip) {
+    clipShown(t, clip);
+    return twoNotes(t, clip);
+}
+
+bool nothingHeldOrRunning(Driver& d) {
+    return !d.create()->model().composerFacts(false).taskRunning && d.create()->model().waiting().empty();
+}
+
+std::optional<std::string> bothNotesSent(Driver& d, const std::string& clip) {
+    std::size_t sent = 0;
+    for (const auto& n : d.create()->model().notes().all()) {
+        sent += n.status == "sent" && n.outputJob == jobOf(d, clip) ? 1 : 0;
+    }
+    if (sent != 2) {
+        return fmt::format("{} sent notes, expected 2", sent);
+    }
+    return d.find(exactly(kThread, "Delete")) != nullptr ? std::optional<std::string>("a note is still in the list") : std::nullopt;
+}
+
+T& tidy(T& t, const std::string& clip) {
+    return t.cleanup("what is held", [](Driver& d) { d.create()->model().clearWaiting(); return StepResult::done(); })
+        .cleanup("put the viewer's mode back", restoreModeStep)
+        .cleanup("remove its notes", [clip](Driver& d) { removeNotesOn(d, {clip}); return StepResult::done(); })
+        .cleanup("remove the clip", [clip](Driver& d) { removeRenders(d, {clip}); return StepResult::done(); })
+        .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); });
 }
 
 } // namespace
@@ -170,6 +217,101 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
             .cleanup("select all", [](Driver& d) { return d.key("Cmd+A"); })
             .cleanup("delete", [](Driver& d) { return d.key("Backspace"); })
             .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); });
+        out.push_back(t.take());
+    }
+    {
+        T t("regress.held-message-keeps-notes", "regress", "a message held by a pause goes with the notes made for it");
+        t.screen("Create > Conversation, Notes")
+            .component("composer, notes list, pause banner")
+            .expect("with the request paused, two notes are made on a clip and a message is sent: it is held and the notes stay in the "
+                    "list; Resume sends the message once, with both notes, and the list is empty");
+        t.tag("real-input").tag("regress");
+        clipShown(t, "e2e-h1.mov")
+            .type("a request that stops part-way", byId(kThread, "##message"), "ERROR-PART make the marker")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("paused",
+                     [](Driver& d) {
+                         const auto* it = d.create()->model().log().newest();
+                         return it != nullptr && ui::workspace::statusOf(*it) == ui::workspace::IterationStatus::Paused;
+                     },
+                     "the pause after the error", 30.0);
+        twoNotes(t, "e2e-h1.mov")
+            .type("the message", byId(kThread, "##message"), "REVISE-NOTES some of the background")
+            .click("Send it", exactly(kThread, "Send"))
+            .frames("settle", 10)
+            .check("the message is held and both notes are in the list",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.create()->model().waiting() != std::vector<std::string>{"REVISE-NOTES some of the background"}) {
+                           return std::string("the message is not held");
+                       }
+                       return d.find(exactly(kThread, "Delete", 1)) == nullptr ? std::optional<std::string>("the notes left the list")
+                                                                              : std::nullopt;
+                   })
+            .capture("held-with-its-notes")
+            .click("Resume", exactly(kThread, "Resume"))
+            .waitFor("the message went and the work ends", nothingHeldOrRunning, "nothing held and nothing running", 40.0)
+            .frames("settle", 15)
+            .check("it was given once, with both notes",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto [text, times] = requestWith(d, "REVISE-NOTES some of the background");
+                       if (times != 1) {
+                           return fmt::format("the message was given {} times", times);
+                       }
+                       for (const char* note : {"first note", "second note"}) {
+                           if (text.find(note) == std::string::npos) {
+                               return fmt::format("the message went without \"{}\"", note);
+                           }
+                       }
+                       return std::nullopt;
+                   })
+            .check("the notes are sent and off the list", [](Driver& d) { return bothNotesSent(d, "e2e-h1.mov"); })
+            .capture("sent-with-its-notes");
+        tidy(t, "e2e-h1.mov").cleanup("undo the marker", [](Driver& d) { return d.key("Cmd+Z"); });
+        out.push_back(t.take());
+    }
+    {
+        T t("regress.held-message-waits-for-typing", "regress", "a held message waits while a note's words are being typed");
+        t.screen("Create > Conversation, Notes")
+            .component("notes list")
+            .expect("while a note's words are being changed a held message does not go, and the note keeps its field; Enter saves the "
+                    "words, and the message goes with them");
+        t.tag("real-input").tag("regress");
+        clipShown(t, "e2e-h2.mov")
+            .type("a request", byId(kThread, "##message"), "MODEL-A hello")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("it is answered",
+                     [](Driver& d) {
+                         const auto* it = d.create()->model().log().newest();
+                         return nothingHeldOrRunning(d) && it != nullptr && ui::workspace::statusOf(*it) == ui::workspace::IterationStatus::Done;
+                     },
+                     "the reply", 40.0);
+        twoNotes(t, "e2e-h2.mov")
+            .click("Edit the first note", exactly(kThread, "Edit"))
+            .frames("let the field open", 6)
+            .step("select all", [](Driver& d) { return d.key("Cmd+A"); })
+            .step("type", [](Driver& d) { return d.typeText("wider hills"); })
+            .step("a message is held", [](Driver& d) { d.create()->model().queue("REVISE-NOTES while typing"); return StepResult::done(); })
+            .frames("time for it to go", 60)
+            .check("it waits, and the note is still being typed",
+                   [](Driver& d) -> std::optional<std::string> {
+                       if (d.create()->model().waiting().size() != 1 || requestWith(d, "REVISE-NOTES while typing").second != 0) {
+                           return std::string("the message went while the note was being typed");
+                       }
+                       return d.create()->notes().typing() ? std::nullopt : std::optional<std::string>("the note's field closed");
+                   })
+            .key("Enter", "Enter")
+            .waitFor("the message went", nothingHeldOrRunning, "nothing held and nothing running", 40.0)
+            .frames("settle", 15)
+            .check("it went once, with the words typed",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto [text, times] = requestWith(d, "REVISE-NOTES while typing");
+                       if (times != 1 || text.find("wider hills") == std::string::npos || text.find("second note") == std::string::npos) {
+                           return fmt::format("given {} times, or without the notes' words", times);
+                       }
+                       return std::nullopt;
+                   })
+            .check("the notes are sent and off the list", [](Driver& d) { return bothNotesSent(d, "e2e-h2.mov"); });
+        tidy(t, "e2e-h2.mov");
         out.push_back(t.take());
     }
     {

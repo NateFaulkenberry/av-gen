@@ -209,6 +209,12 @@ constexpr std::string_view kExamples[] = {
 CreateWorkspace::CreateWorkspace(std::string runToken) : model_(std::move(runToken)) {
     // The notes read Studio through this workspace's own hooks, at the time they are used (the host sets them later).
     notes_.model = &model_;
+    model_.host.facts = [this] {
+        BriefingFacts facts;
+        facts.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+        return facts;
+    };
+    model_.host.typingNote = [this] { return notes_.typing(); };
     // The result viewer draws the notes over its panes (ADR-2360 amendment).
     viewer_.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes_.drawViewerPane(dl, pane); };
     viewer_.addNote = [this](const std::string& job, float x, float y) { notes_.requestPin(job, x, y); };
@@ -350,12 +356,10 @@ void CreateWorkspace::send() {
         draft_.clear();
         return;
     }
-    BriefingFacts briefing;
-    briefing.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
     if (const SendAction action = sendAction(facts); action != SendAction::Start) {
         // An iteration runs: the message goes into it, with the open notes. One that takes no message now (paused, a plan
         // waits, or it is just ending) leaves the words held; notes alone stay open.
-        if (action == SendAction::Queue || !model_.deliver(text, briefing)) {
+        if (action == SendAction::Queue || !model_.deliver(text)) {
             if (text.empty()) {
                 return;
             }
@@ -371,10 +375,7 @@ void CreateWorkspace::send() {
         return;
     }
     // The open notes go with the message, as the next iteration's briefing: one send, the same payload a revision always had.
-    const bool sent = model_.notes().openCount() > 0
-                          ? model_.requestRevision(std::move(text), briefing, std::chrono::system_clock::now())
-                          : model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now());
-    if (sent) {
+    if (model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now())) {
         followThread_ = true;
         draft_.clear();
         attached_.clear();
