@@ -22,6 +22,7 @@
 #include "ui/session/session_client.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/drawing_logic.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
 #include "ui/workspace/notes_overlay.hpp"
 #include "ui/workspace/result_viewer.hpp"
@@ -70,6 +71,9 @@ struct NotesHost {
     // Ask the viewport's id target which node is under (u, v), 0..1 of the picture. The answer comes back through
     // `NotesController::viewportPicked` (the next frame, when the pick has read back).
     std::function<void(double u, double v)> pickViewport;
+    // ADR-3271: a drawing change joins the app's one undo history: its words ("Draw", "Erase Drawings", shown after Undo),
+    // the drawings it concerns (note ids) and what does it (`true` forward, `false` takes it back). Null: not undoable.
+    std::function<void(const std::string& label, std::vector<std::string> owners, std::function<void(bool)> apply)> recordEdit;
 };
 
 class NotesController {
@@ -119,6 +123,16 @@ public:
     // A node answer is still out for the field or for a note already added.
     [[nodiscard]] bool snapPending() const;
 
+    // ---- the pencil (ADR-3271) ---------------------------------------------------------------------------------------
+    // The viewer's "Erase drawings" and More's: whether the picture of result `job` as shown now has open drawings, and taking
+    // them off it (one undo step).
+    [[nodiscard]] bool hasDrawings(const std::string& job) const;
+    void eraseDrawings(const std::string& job);
+    // The open drawings, as note ids, on the picture of `job` as last shown.
+    [[nodiscard]] std::vector<std::string> drawingsOn(const std::string& job) const;
+    // A stroke is being drawn.
+    [[nodiscard]] bool drawingNow() const { return stroke_.has_value(); }
+
     // ---- scripts and captures ----------------------------------------------------------------------------------------
     void select(const std::string& id) { selected_ = id; }
     [[nodiscard]] const std::string& selected() const { return selected_; }
@@ -148,6 +162,21 @@ private:
         int stamp = 0;
     };
     std::optional<ClipNow> clipNow_;
+    // The result a pane shows, as a note on it would record it (a clip: its frame and moment).
+    [[nodiscard]] ResultView paneTarget(const ViewerPane& pane) const;
+    // A stroke in progress (ADR-3271): where it began, its points in image coordinates, and whether it is an arrow.
+    struct LiveStroke {
+        char owner = 'A';
+        ResultView target;
+        bool arrow = false;
+        std::vector<DrawPt> points;
+    };
+    std::optional<LiveStroke> stroke_;
+    void finishStroke(const ViewRect& image);
+    void drawDrawings(ImDrawList& dl, const ViewerPane& pane);
+    void drawDrawingRow(const Note& note, float width);
+    // The frame each clip result was last shown on (a still: none); drawings are on the picture at that frame.
+    std::map<std::string, std::optional<std::int64_t>> shownFrame_;
     enum class Surface : std::uint8_t { Viewport, Pane, List };
     // What the open field needs besides its words and draft (`composer_`): where it is, and the node question.
     struct Field {

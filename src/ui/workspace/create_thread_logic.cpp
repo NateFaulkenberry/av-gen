@@ -705,9 +705,21 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
 
         // The notes sent with this iteration: listed under its first message, in the order made.
         std::vector<std::string> sentNotes;
+        std::size_t sentDrawings = 0;
+        std::vector<std::string> sentImages;
         if (in.notes != nullptr) {
             for (const app::JournalNote& n : *in.notes) {
                 if (n.sentIn == it.id && n.status != "deleted") {
+                    if (n.kind == "drawing") {
+                        ++sentDrawings;
+                        if (!n.marked.empty() && std::find(sentImages.begin(), sentImages.end(), n.marked) == sentImages.end()) {
+                            sentImages.push_back(n.marked);
+                        }
+                        if (!n.text.empty()) {
+                            sentNotes.push_back(n.text);
+                        }
+                        continue;
+                    }
                     sentNotes.push_back(n.text);
                 }
             }
@@ -717,6 +729,12 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
                 r.feedback = sentNotes.size();
                 r.feedbackLines = std::move(sentNotes);
                 sentNotes.clear();
+            }
+            if (sentDrawings > 0) {
+                r.drawings = sentDrawings;
+                r.feedbackImages = std::move(sentImages);
+                sentDrawings = 0;
+                sentImages.clear();
             }
             return r;
         };

@@ -100,6 +100,7 @@ void addUiBatchTransportTests(std::vector<TestDef>& out);
 void addUiBatchSpinnerTests(std::vector<TestDef>& out);
 void addUiBatchGotoTests(std::vector<TestDef>& out);
 void addUiBatchSentTests(std::vector<TestDef>& out);
+void addUiBatchPencilTests(std::vector<TestDef>& out); // ADR-3271
 void addUiBatchStopTests(std::vector<TestDef>& out);
 
 } // namespace avgen::app::e2e

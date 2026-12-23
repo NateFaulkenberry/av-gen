@@ -156,7 +156,7 @@ struct JournalReview {
 struct JournalNote {
     std::string id;
     std::string author = "person"; // "person" or an agent role
-    std::string kind;              // "pin", "region" or "time"
+    std::string kind;              // "pin", "region", "time" or "drawing"
     std::string text;
     std::string source;            // "viewport" or "result"
     std::string outputJob;         // result notes: the output's job id
@@ -171,6 +171,11 @@ struct JournalNote {
     // `x`, `y` are where it was on the screen when made. It shows while the point is in view.
     std::optional<std::array<double, 3>> world;
     double x = 0.0, y = 0.0, x2 = 0.0, y2 = 0.0;
+    // ADR-3271: a "drawing" is one pencil stroke on a result: its shape ("line" or "arrow") and its points (x0, y0, x1,
+    // y1, ... in the picture's 0..1 coordinates); `marked` is the picture with the drawing on it, written when it is sent.
+    std::string shape;
+    std::vector<float> points;
+    std::string marked;
     std::optional<double> time;
     std::optional<double> timeEnd;
     std::string node;      // the node it snapped to; empty: none (unsnapped, or nothing was under it)

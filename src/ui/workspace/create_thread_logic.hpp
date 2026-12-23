@@ -92,6 +92,10 @@ struct ThreadRow {
     std::string at;        // ISO-8601, shown relative
     std::size_t feedback = 0; // Person: notes on results sent with it (C1); 0 draws nothing
     std::vector<std::string> feedbackLines; // Person: those notes' words, in the order they were made
+    // Person (ADR-3271): the drawings sent with it, and the pictures with the marks on them (project-relative, one per
+    // picture drawn on).
+    std::size_t drawings = 0;
+    std::vector<std::string> feedbackImages;
     // Activity: where the call stands. `running` until its result; `failed` when the tool refused or errored; `undone`
     // when it changed the project and the iteration was rolled back (Stop, a failure).
     bool running = false;
