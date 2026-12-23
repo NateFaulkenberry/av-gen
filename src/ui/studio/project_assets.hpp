@@ -60,6 +60,11 @@ struct ImportCapabilities {
 
 // A stem key from a file name: lower-case letters, digits and _ ("Kick Drum.wav" -> "kick_drum").
 [[nodiscard]] std::string stemKeyFor(const std::filesystem::path& file);
+// One stem key per file, in order, each unique among the list ("kick.wav" twice -> kick, kick_2).
+[[nodiscard]] std::vector<std::string> stemKeysFor(const std::vector<std::filesystem::path>& files);
+// Which of several audio files is the project's own track: the first one named like a full mix (mix, master, full,
+// song), else the first. -1 for no files.
+[[nodiscard]] int defaultMainTrack(const std::vector<std::filesystem::path>& files);
 
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeImportFlow(ImportRequest request, SessionFacts session,
                                                          ImportCapabilities capabilities = {});

@@ -174,7 +174,8 @@ struct NewProjectRequest {
     StartingPoint start = StartingPoint::Empty;
     std::filesystem::path example;    // FromExample: the example's project file
     std::string description;          // Describe: what the person typed
-    std::filesystem::path music;      // optional: imported after the project exists
+    std::filesystem::path music;      // optional: imported after the project exists, as the project's track
+    std::vector<std::filesystem::path> stems; // optional: imported after the music, each as an analysis stem
 };
 
 // A project name's problem, or "" when it is usable as a folder and file name.

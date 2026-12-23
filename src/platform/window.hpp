@@ -123,7 +123,8 @@ public:
     // pollEvents() with the selected path (empty string on cancel).
     void openFileDialog(DialogKind kind, std::function<void(std::string)> onChosen);
     // The same for any number of files of any kind; `onChosen` gets every path chosen (empty on cancel).
-    void openFilesDialog(std::function<void(std::vector<std::string>)> onChosen);
+    // `kind` picks the file types the dialog offers first (All files stays available).
+    void openFilesDialog(std::function<void(std::vector<std::string>)> onChosen, DialogKind kind = DialogKind::Any);
 
     // What a save dialog is saving, which decides the extension the platform offers and appends.
     //

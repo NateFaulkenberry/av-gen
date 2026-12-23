@@ -71,13 +71,96 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
     CHECK(s.call.tool.name == "asset.import_audio");
     CHECK(s.call.arguments == json{{"file", "/home/someone/Music/tide.wav"}});
 
+    // Importing marks the project edited; the flow saves it so a project just created is not "unsaved".
     s = flow->onCall(CallOutcome::success(json{{"durationSeconds", 161.0}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.save");
+    s = flow->onCall(CallOutcome::success(json{}));
     REQUIRE(s.kind == StepKind::Done);
     CHECK(s.done.file == kTideFile);
     CHECK(s.done.folder == kTideFile.parent_path());
     CHECK(s.done.created);
     CHECK(s.done.notices.empty());
     CHECK_FALSE(s.done.initialPrompt.has_value());
+}
+
+TEST_CASE("New project: several audio files make the same project as adding the stems afterwards", "[studio][flows][stems]") {
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    r.location = kLocation;
+    r.music = "/home/someone/Music/tide mix.wav";
+    r.stems = {"/home/someone/Music/Kick Drum.wav", "/home/someone/Music/bass.wav", "/home/someone/Other/Kick Drum.wav"};
+    auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
+
+    FlowStep s = flow->start();
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.create");
+    s = flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "asset.import_audio");
+    CHECK(s.call.arguments == json{{"file", "/home/someone/Music/tide mix.wav"}});
+
+    // Each stem is the call Studio's Import stem makes: the file and a key from its name, the role left at its default.
+    const std::vector<std::pair<std::string, std::string>> expected = {
+        {"/home/someone/Music/Kick Drum.wav", "kick_drum"},
+        {"/home/someone/Music/bass.wav", "bass"},
+        {"/home/someone/Other/Kick Drum.wav", "kick_drum_2"}};
+    for (const auto& [file, key] : expected) {
+        s = flow->onCall(CallOutcome::success(json{}));
+        REQUIRE(s.kind == StepKind::Call);
+        CHECK(s.call.tool.name == "audio.import_stem");
+        CHECK(s.call.arguments == json{{"file", file}, {"key", key}});
+    }
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.save");
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Done);
+    CHECK(s.done.created);
+    CHECK(s.done.notices.empty());
+}
+
+TEST_CASE("New project: a stem that does not import is a notice, the rest still go in", "[studio][flows][stems]") {
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    r.location = kLocation;
+    r.music = "/x/mix.wav";
+    r.stems = {"/x/bad.wav", "/x/good.wav"};
+    auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
+    (void)flow->start();
+    (void)flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
+    FlowStep s = flow->onCall(CallOutcome::success(json{})); // the music
+    REQUIRE(s.kind == StepKind::Call);
+    s = flow->onCall(CallOutcome::failure("INVALID_ARGUMENTS", "decoded no frames"));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.arguments.at("key") == "good");
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "project.save");
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Done);
+    REQUIRE(s.done.notices.size() == 1);
+    CHECK_THAT(s.done.notices[0], ContainsSubstring("bad"));
+}
+
+TEST_CASE("New project: stems without a music file still go in after the project", "[studio][flows][stems]") {
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    r.location = kLocation;
+    r.stems = {"/x/drums.wav"};
+    auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
+    (void)flow->start();
+    FlowStep s = flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.import_stem");
+}
+
+TEST_CASE("Which of several audio files is the project's track", "[studio][flows][stems]") {
+    CHECK(defaultMainTrack({}) == -1);
+    CHECK(defaultMainTrack({"/a/tide.wav"}) == 0);
+    CHECK(defaultMainTrack({"/a/drums.wav", "/a/bass.wav"}) == 0);
+    CHECK(defaultMainTrack({"/a/drums.wav", "/a/Tide Full Mix.wav", "/a/bass.wav"}) == 1);
+    CHECK(stemKeysFor({"/a/Kick.wav", "/b/kick.flac", "/a/!!.wav"}) == std::vector<std::string>{"kick", "kick_2", "stem"});
 }
 
 TEST_CASE("New project: music that does not import leaves the project made, with a notice", "[studio][flows]") {

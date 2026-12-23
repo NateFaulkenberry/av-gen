@@ -5,6 +5,7 @@
 #include "ui/kit/layout.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/studio/project_assets.hpp"
 #include "ui/studio/overview_model.hpp"
 #include "ui/theme.hpp"
 
@@ -345,6 +346,96 @@ void seedLocation(ProjectController& c, SurfaceState& ui) {
     }
 }
 
+// The audio list of New Project: one or more files, one of them the project's own track, the others stems.
+void drawAudioList(SurfaceState& ui, const SurfaceHost& host, float column) {
+    const float addWidth = ImGui::CalcTextSize("Add...").x + 2.0f * kit::metrics().dialogButtonPadX;
+    const auto add = [&](const char* id) {
+        if (ImGui::Button(id, ImVec2(addWidth, 0.0f)) && host.pickAudioFiles) {
+            host.pickAudioFiles([&ui](std::vector<std::string> paths) {
+                for (std::string& path : paths) {
+                    if (!path.empty() && std::ranges::find(ui.audio, path) == ui.audio.end()) {
+                        ui.audio.push_back(std::move(path));
+                    }
+                }
+                if (!ui.mainChosen) {
+                    std::vector<fs::path> files(ui.audio.begin(), ui.audio.end());
+                    ui.mainAudio = std::max(0, defaultMainTrack(files));
+                }
+            });
+        }
+    };
+    if (ui.audio.empty()) {
+        kit::formLabel("Music", column,
+                       ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f - addWidth);
+        std::string none;
+        ImGui::BeginDisabled(true);
+        ImGui::InputTextWithHint("##music", "None (optional)", none.data(), none.size() + 1,
+                                 ImGuiInputTextFlags_ReadOnly);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        add("Add...##music");
+        return;
+    }
+    const bool several = ui.audio.size() > 1;
+    const float removeWidth = ImGui::CalcTextSize("Remove").x + 2.0f * kit::metrics().dialogButtonPadX;
+    const float roleWidth = several ? ImGui::CalcTextSize("Main track").x + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+    kit::formLabel("Music", column);
+    std::size_t remove = ui.audio.size();
+    for (std::size_t i = 0; i < ui.audio.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        if (i > 0) {
+            kit::formIndent(column);
+        }
+        const std::string name = fs::path(ui.audio[i]).filename().string();
+        if (several) {
+            if (ImGui::RadioButton(name.c_str(), ui.mainAudio == static_cast<int>(i))) {
+                ui.mainAudio = static_cast<int>(i);
+                ui.mainChosen = true;
+            }
+            ImGui::SameLine(ImGui::GetContentRegionMax().x - removeWidth - roleWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f);
+            kit::caption(ui.mainAudio == static_cast<int>(i) ? "Main track" : "Stem");
+        } else {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name.c_str());
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui.audio[i].c_str());
+        }
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - removeWidth);
+        if (ImGui::Button("Remove", ImVec2(removeWidth, 0.0f))) {
+            remove = i;
+        }
+        ImGui::PopID();
+    }
+    kit::formIndent(column);
+    add("Add...##music");
+    if (remove < ui.audio.size()) {
+        const bool wasMain = ui.mainAudio == static_cast<int>(remove);
+        ui.audio.erase(ui.audio.begin() + static_cast<std::ptrdiff_t>(remove));
+        if (ui.audio.empty()) {
+            ui.mainChosen = false;
+            ui.mainAudio = 0;
+        } else if (wasMain) {
+            ui.mainChosen = false;
+            std::vector<fs::path> files(ui.audio.begin(), ui.audio.end());
+            ui.mainAudio = std::max(0, defaultMainTrack(files));
+        } else if (static_cast<int>(remove) < ui.mainAudio) {
+            --ui.mainAudio;
+        }
+    }
+}
+
+// The chosen files as the request: the main one is the music, the rest are stems in the order they were added.
+void applyAudioChoice(const SurfaceState& ui, NewProjectRequest& r) {
+    for (std::size_t i = 0; i < ui.audio.size(); ++i) {
+        if (static_cast<int>(i) == ui.mainAudio) {
+            r.music = ui.audio[i];
+        } else {
+            r.stems.emplace_back(ui.audio[i]);
+        }
+    }
+}
+
 void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
     const bool wanted = ui.newSheet;
     if (!beginSheet(host, "New Project##studio", wanted, kSheetWidth)) {
@@ -399,38 +490,7 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
     }
 
     kit::gap(kit::Gap::Group);
-    {
-        const char* clearLabel = "Clear##music";
-        const float chooseWidth = ImGui::CalcTextSize("Choose...").x + 2.0f * kit::metrics().dialogButtonPadX;
-        const float clearWidth = ui.music.empty() ? 0.0f
-                                                  : ImGui::CalcTextSize("Clear").x + 2.0f * kit::metrics().dialogButtonPadX +
-                                                        ImGui::GetStyle().ItemSpacing.x;
-        kit::formLabel("Music", column,
-                       ImGui::GetContentRegionAvail().x - column - ImGui::GetStyle().ItemSpacing.x * 2.0f -
-                           chooseWidth - clearWidth);
-        std::string shown = ui.music.empty() ? std::string() : fs::path(ui.music).filename().string();
-        ImGui::BeginDisabled(true);
-        ImGui::InputTextWithHint("##music", "None (optional)", shown.data(), shown.size() + 1,
-                                 ImGuiInputTextFlags_ReadOnly);
-        ImGui::EndDisabled();
-        if (!ui.music.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", ui.music.c_str());
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Choose...##music", ImVec2(chooseWidth, 0.0f)) && host.pickAudioFile) {
-            host.pickAudioFile([&ui](std::string path) {
-                if (!path.empty()) {
-                    ui.music = std::move(path);
-                }
-            });
-        }
-        if (!ui.music.empty()) {
-            ImGui::SameLine();
-            if (ImGui::Button(clearLabel, ImVec2(clearWidth - ImGui::GetStyle().ItemSpacing.x, 0.0f))) {
-                ui.music.clear();
-            }
-        }
-    }
+    drawAudioList(ui, host, column);
 
     if (!ui.sheetError.empty()) {
         kit::gap(kit::Gap::Group);
@@ -457,7 +517,7 @@ void drawNewProjectSheet(ProjectController& c, SurfaceState& ui, const SurfaceHo
             r.example = c.examples()[ui.example].file;
         }
         r.description = ui.description.data();
-        r.music = ui.music;
+        applyAudioChoice(ui, r);
         if (c.newProject(std::move(r))) {
             ui.sheetError.clear();
             close = true;
@@ -873,6 +933,9 @@ void openNewProjectSheet(SurfaceState& ui, std::optional<std::size_t> example) {
     ui.sheetError.clear();
     ui.locationSeeded = false; // the suggestion is read again: Recent may have moved on
     ui.focusName = true;
+    ui.audio.clear(); // a new project starts with no music: the last one's files are not carried over
+    ui.mainAudio = 0;
+    ui.mainChosen = false;
     ui.start = static_cast<int>(example ? StartingPoint::FromExample : StartingPoint::Empty);
     if (example) {
         ui.example = *example;

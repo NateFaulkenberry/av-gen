@@ -434,15 +434,20 @@ void Window::openFileDialog(DialogKind kind, std::function<void(std::string)> on
     SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, filters, 2, nullptr, false);
 }
 
-void Window::openFilesDialog(std::function<void(std::vector<std::string>)> onChosen) {
+void Window::openFilesDialog(std::function<void(std::vector<std::string>)> onChosen, DialogKind kind) {
     if (pendingDialog_ || pendingFilesDialog_) {
         log::warn("a file dialog is already open");
         return;
     }
     pendingFilesDialog_ = std::move(onChosen);
     static const SDL_DialogFileFilter allFilters[] = {{"All files", "*"}};
+    static const SDL_DialogFileFilter audioFilters[] = {{"Audio files", "wav;flac;mp3;aif;aiff"}, {"All files", "*"}};
     if (scriptedDialog) {
         answerScripted("open");
+        return;
+    }
+    if (kind == DialogKind::Audio) {
+        SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, audioFilters, 2, nullptr, true);
         return;
     }
     SDL_ShowOpenFileDialog(dialogCallback, &dialogState(), window_, allFilters, 1, nullptr, true);

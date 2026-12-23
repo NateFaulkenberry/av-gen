@@ -1,6 +1,7 @@
 #include "ui/studio/project_flows.hpp"
 
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/studio/project_assets.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -593,6 +594,21 @@ public:
         case Stage::ImportingMusic:
             if (!o.ok()) {
                 notices_.push_back("The music was not imported: " + errorOf(o).message);
+            } else {
+                imported_ = true;
+            }
+            return nextStem();
+        case Stage::ImportingStems:
+            if (!o.ok()) {
+                notices_.push_back("Could not add " + displayName(request_.stems[stemAt_ - 1]) + ": " +
+                                   errorOf(o).message);
+            } else {
+                imported_ = true;
+            }
+            return nextStem();
+        case Stage::SavingImports:
+            if (!o.ok()) {
+                notices_.push_back("The music was added but the project was not saved: " + errorOf(o).message);
             }
             return finish();
         default:
@@ -601,7 +617,7 @@ public:
     }
 
 private:
-    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, OpeningExample, SavingCopy, ImportingMusic };
+    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, OpeningExample, SavingCopy, ImportingMusic, ImportingStems, SavingImports };
 
     FlowStep gateThenCreate() {
         stage_ = Stage::Gate;
@@ -636,10 +652,29 @@ private:
 
     FlowStep music() {
         if (request_.music.empty()) {
-            return finish();
+            return nextStem();
         }
         stage_ = Stage::ImportingMusic;
         return callStep(tool::asset_import_audio, json{{"file", request_.music.string()}});
+    }
+
+    // The stems go in one by one the way "Import stem" adds them to an open project: the same call, the same key
+    // rule, the default role.
+    FlowStep nextStem() {
+        if (stemKeys_.empty() && !request_.stems.empty()) {
+            stemKeys_ = stemKeysFor(request_.stems);
+        }
+        if (stemAt_ >= request_.stems.size()) {
+            // Importing marks the project edited; a project just created from the sheet is saved, not "unsaved".
+            if (stage_ != Stage::SavingImports && imported_) {
+                stage_ = Stage::SavingImports;
+                return callStep(tool::project_save, json::object());
+            }
+            return finish();
+        }
+        stage_ = Stage::ImportingStems;
+        const std::size_t i = stemAt_++;
+        return callStep(tool::audio_import_stem, json{{"file", request_.stems[i].string()}, {"key", stemKeys_[i]}});
     }
 
     FlowStep finish() {
@@ -662,6 +697,9 @@ private:
     fs::path file_;
     fs::path folder_;
     std::vector<std::string> notices_;
+    std::vector<std::string> stemKeys_;
+    std::size_t stemAt_ = 0;
+    bool imported_ = false; // something went in, so the project is edited and is saved before the flow ends
     std::unique_ptr<OpenFlow> open_;
 };
 

@@ -3742,8 +3742,8 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
     host.pickProjectFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
     };
-    host.pickAudioFile = [this](std::function<void(std::string)> done) {
-        window_->openFileDialog(platform::Window::DialogKind::Audio, std::move(done));
+    host.pickAudioFiles = [this](std::function<void(std::vector<std::string>)> done) {
+        window_->openFilesDialog(std::move(done), platform::Window::DialogKind::Audio);
     };
     host.pickImportFile = [this](std::function<void(std::string)> done) {
         window_->openFileDialog(platform::Window::DialogKind::Any, std::move(done));
