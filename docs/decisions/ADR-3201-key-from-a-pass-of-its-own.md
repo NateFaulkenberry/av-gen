@@ -35,6 +35,12 @@ Weighted score (mir_eval), mean over songs, whole-song key: tune songs `aam` 0.6
 ambient song changes key five times and its longest span is read wrongly); score-only sets, never tuned on: GiantSteps
 `gs-*` 0.70, jazz 0.63. "High" confidence is right 75 % of the time on gs, 80 % on aam, 38 % on jazz.
 
+**The target (0.60) is not met on music that had no part in the work.** The prototype this was ported from was chosen
+with `gs-*` in view, so a second set was drawn afterwards: 300 tracks of the Beatport EDM Key Dataset, none of them in
+`gs-*`. It scores 0.54 there, with the exact key right 44 % of the time. Apple's MusicUnderstanding scores 0.68 and 61 %
+on the same tracks. A key from this method is a guess to check by ear, and it is the fallback, not the first choice,
+where Apple's answer is available.
+
 ## Alternatives considered
 
 - Krumhansl-Kessler and Temperley profiles, peak-picked chroma, and a flatness gate: tried first, 0.30 on aam and a
@@ -46,7 +52,8 @@ ambient song changes key five times and its longest span is read wrongly); score
 ## Consequences
 
 The pass costs a fraction of the analysis (one FFT of 16384 per 0.17 s of audio) and must be scheduled with the other
-background jobs. A key is advice with a stated confidence: electronic and jazz songs are right 60 to 70 % of the time.
+background jobs. A key is advice with a stated confidence: on
+unseen electronic music the exact key is right less than half the time.
 
 ## Revisit when
 
