@@ -19,7 +19,7 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
-    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm)
+    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm)
     list(APPEND AVGEN_CORE_SOURCES ${AVGEN_CORE_OBJCXX_SOURCES})
     list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_writer_native_stub.cpp"
                                         "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_reader_native_stub.cpp")
@@ -73,7 +73,9 @@ if(APPLE)
         "-framework CoreFoundation"
         # The Core Audio capture backend (ADR-1522: audio/capture_coreaudio.cpp). miniaudio loads these at run time;
         # the AUHAL backend calls them directly.
-        "-framework CoreAudio" "-framework AudioToolbox")
+        "-framework CoreAudio" "-framework AudioToolbox"
+        # ADR-3200 package K: the optional Beat This! provider runs its model on Core ML.
+        "-framework CoreML")
     # ADR-3088: attached archives are unpacked with the system's libarchive (/usr/lib/libarchive.2.dylib, its .tbd in
     # the SDK; no header ships, so assets/archive_extract.cpp declares the calls it makes). Nothing is downloaded.
     target_link_libraries(avgen_core PRIVATE archive)
@@ -199,3 +201,6 @@ if(APPLE AND AVGEN_CODESIGN_IDENTITY)
         COMMAND ${_avgen_sign_cmd} "$<TARGET_FILE:avgen>"
         COMMENT "Signing avgen as ${AVGEN_BUNDLE_ID}" VERBATIM)
 endif()
+
+# ADR-3200 package K: the optional Beat This! model and the Apple music helper (needs `avgen` above).
+add_subdirectory(music/providers)
