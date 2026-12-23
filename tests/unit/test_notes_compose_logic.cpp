@@ -219,8 +219,4 @@ TEST_CASE("the viewer's and the viewport's keys", "[notes][compose][viewer]") {
     CHECK(viewerKey(NoteKey::Escape, false, false) == KeyAction::None);
     CHECK(viewerKey(NoteKey::Delete, true, true) == KeyAction::None); // typing: the field's
     CHECK(viewerKey(NoteKey::F, true, false) == KeyAction::None);
-    CHECK(viewerKey(NoteKey::N, false, false) == KeyAction::None);
-    CHECK(viewportKey(NoteKey::N, false) == KeyAction::ToggleTool);
-    CHECK(viewportKey(NoteKey::N, true) == KeyAction::None);
-    CHECK(viewportKey(NoteKey::F, false) == KeyAction::None);
 }

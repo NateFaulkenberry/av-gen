@@ -127,6 +127,9 @@ public:
     // ADR-2898: set by the workspace whose canvas is being drawn. In Inspect a left-drag with Cmd held turns the camera, so
     // the world editor must not take it as a box.
     bool cmdDragLooks = false;
+    // Set by the application while a left press in Inspect is not the editor's: it turns the camera (a plain drag looks) or it
+    // is a note's (Space held). The world editor must not also draw a selection box from it.
+    bool leftOffEditor = false;
     std::function<void()> onOpenAudio;
     std::function<void()> onOpenScene;
     std::function<void()> onOpenEnvironment;

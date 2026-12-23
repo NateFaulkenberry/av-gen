@@ -359,43 +359,17 @@ void NotesController::drawListField() {
 
 // ---- the viewport ------------------------------------------------------------------------------------------------------
 
-void NotesController::drawToolbar() {
-    if (model == nullptr) {
-        return;
-    }
-    ImGui::SameLine();
-    const Palette& p = palette();
-    const bool on = viewportTool_.active;
-    if (on) {
-        ImGui::PushStyleColor(ImGuiCol_Button, p.accent);
-        ImGui::PushStyleColor(ImGuiCol_Text, p.ground);
-    }
-    if (ImGui::Button("Note  N")) {
-        viewportTool_.active = !on;
-    }
-    if (on) {
-        ImGui::PopStyleColor(2);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("The Note tool (N): click the picture to pin a note, drag to box one, then type and press "
-                          "Enter. A note snaps to the node under it.");
-    }
-    if (on) {
-        ImGui::SameLine();
-        muted("Click to pin, drag for a box, then type");
-    }
-}
-
 bool NotesController::drawViewport(const CanvasRect& image) {
     if (model == nullptr || !image.valid()) {
         return false;
     }
     viewportImage_ = viewRectOf(image);
     const ImGuiIO& io = ImGui::GetIO();
-    if (image.hovered && ImGui::IsKeyPressed(ImGuiKey_N, false) && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt &&
-        viewportKey(NoteKey::N, io.WantTextInput) == KeyAction::ToggleTool) {
-        viewportTool_.active = !viewportTool_.active;
-    }
+    // A note is made with Space held over the picture, nobody typing and no Cmd, Ctrl or Alt; a gesture that began with
+    // Space stays the notes' to its end, even if Space is let go first.
+    viewportTool_.active = viewportTool_.dragging() ||
+                           (image.hovered && ImGui::IsKeyDown(ImGuiKey_Space) && !io.WantTextInput && !io.KeyCtrl &&
+                            !io.KeySuper && !io.KeyAlt);
     const double t = now();
     NotesOverlayOptions o;
     o.time = t;
@@ -455,21 +429,7 @@ bool NotesController::drawViewport(const CanvasRect& image) {
     // ADR-2871: the clean view hides the marks already made, never the tool: a note can be taken with it on.
     const bool tooling = !ImGui::IsAnyItemHovered() && image.hovered && r.hovered.empty();
     if (auto draft = viewportTool_.update(image, tooling, scene ? "scene" : "viewport", t)) {
-        if (scene) {
-            // Inspect: the note marks a place in the scene, not a spot on this picture. A box marks its centre.
-            const double u = draft->kind == "region" ? (draft->x + draft->x2) * 0.5 : draft->x;
-            const double v = draft->kind == "region" ? (draft->y + draft->y2) * 0.5 : draft->y;
-            if (const auto hit = host.sceneAt(u, v)) {
-                draft->kind = "pin";
-                draft->x = u;
-                draft->y = v;
-                draft->world = hit->world;
-                draft->node = hit->node;
-                draft->time.reset(); // a place stays; it is not a moment of the film
-            } else {
-                draft->source = "viewport";
-            }
-        }
+        finishViewportDraft(*draft, scene);
         beginField(std::move(*draft), Surface::Viewport);
     }
     bool onField = false;
@@ -477,6 +437,38 @@ bool NotesController::drawViewport(const CanvasRect& image) {
         onField = drawField(Surface::Viewport, viewportImage_, markCorner(viewportImage_, composer_.draft()));
     }
     return onField || !r.hovered.empty() || viewportTool_.dragging();
+}
+
+void NotesController::finishViewportDraft(NoteDraft& draft, bool scene) {
+    if (!scene) {
+        return;
+    }
+    // Inspect: the note marks a place in the scene, not a spot on this picture. A box marks its centre.
+    const double u = draft.kind == "region" ? (draft.x + draft.x2) * 0.5 : draft.x;
+    const double v = draft.kind == "region" ? (draft.y + draft.y2) * 0.5 : draft.y;
+    if (const auto hit = host.sceneAt(u, v)) {
+        draft.kind = "pin";
+        draft.x = u;
+        draft.y = v;
+        draft.world = hit->world;
+        draft.node = hit->node;
+        draft.time.reset(); // a place stays; it is not a moment of the film
+    } else {
+        draft.source = "viewport";
+    }
+}
+
+void NotesController::pinViewportAt(const CanvasRect& image, float x, float y) {
+    if (model == nullptr || !image.valid()) {
+        return;
+    }
+    const double u = static_cast<double>((x - image.x) / image.width);
+    const double v = static_cast<double>((y - image.y) / image.height);
+    const bool scene = host.sceneMode && host.sceneMode() && host.sceneAt;
+    NoteDraft draft = draftFromGesture(u, v, u, v, 1.0, scene ? "scene" : "viewport", now());
+    viewportImage_ = viewRectOf(image);
+    finishViewportDraft(draft, scene);
+    beginField(std::move(draft), Surface::Viewport);
 }
 
 // ---- the list ----------------------------------------------------------------------------------------------------------

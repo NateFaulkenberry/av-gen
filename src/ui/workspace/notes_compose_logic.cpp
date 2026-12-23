@@ -160,13 +160,8 @@ KeyAction viewerKey(NoteKey key, bool typing, bool hasSelection) {
     case NoteKey::Delete:
     case NoteKey::Backspace: return hasSelection ? KeyAction::RemoveSelected : KeyAction::None;
     case NoteKey::Escape: return hasSelection ? KeyAction::ClearSelection : KeyAction::None;
-    case NoteKey::N: return KeyAction::None;
     }
     return KeyAction::None;
-}
-
-KeyAction viewportKey(NoteKey key, bool typing) {
-    return !typing && key == NoteKey::N ? KeyAction::ToggleTool : KeyAction::None;
 }
 
 } // namespace avgen::ui::workspace

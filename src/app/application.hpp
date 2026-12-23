@@ -1067,6 +1067,13 @@ private:
     float sceneRadius() const;
     glm::vec2 viewportLastMouse_{0.0f};
     glm::vec2 viewportDragTotal_{0.0f};   // how far this drag has travelled, to tell a click from a drag
+    // Inspect's pointer (ADR-3169). The left button looks around once it has travelled `kViewportDragThreshold`; with Space
+    // held it is the notes' instead (no look, no pick); the right and middle buttons do nothing to the camera.
+    bool viewportLookStarted_ = false;    // the left-drag has passed the threshold and is turning the camera
+    bool viewportNoteGesture_ = false;    // a left press made with Space held: the notes' gesture, never a pick
+    bool spaceHeldOnViewport_ = false;    // Space went down over Inspect's viewport (not typing) and is still down
+    bool spacePressedOnViewport_ = false; // a left press came while it was held: a note, not a tap
+    bool inspectSpaceKey(const SDL_Event& event); // true when the event was Space and is Inspect's
     // A click asks a question about the frame that was on screen when it happened, so it is
     // answered after the next frame is drawn rather than inside the event handler, where the
     // identifier target still holds the previous frame and the camera may already have moved.
