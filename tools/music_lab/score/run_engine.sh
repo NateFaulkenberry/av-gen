@@ -2,7 +2,7 @@
 # Exports the engine's answers for songs and scores them, one process at a time, niced, resumable.
 #
 #   run_engine.sh --exe PATH_TO_avgen_music_export --py LAB_VENV_PYTHON --estimates DIR --reports DIR \
-#                 --songs DIR... [--include GLOB]... [--exclude GLOB]... [--input mix] [--version TEXT] [--name NAME]
+#                 --songs DIR... [--include GLOB]... [--exclude GLOB]... [--input mix] [--stems] [--version TEXT] [--name NAME]
 #
 # Songs are the folders under each --songs DIR (or a folder holding truth.json) whose id matches an --include glob
 # (all, if none) and no --exclude glob. An estimate that already exists is kept, so a stopped run resumes where it
@@ -11,7 +11,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EXE="" PY="" EST="" REP="" INPUT="mix" VERSION="unversioned" NAME="engine"
-SONGS=() INC=() EXC=()
+SONGS=() INC=() EXC=() STEMS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exe) EXE="$2"; shift 2;;
@@ -22,6 +22,7 @@ while [ $# -gt 0 ]; do
     --include) INC+=("$2"); shift 2;;
     --exclude) EXC+=("$2"); shift 2;;
     --input) INPUT="$2"; shift 2;;
+    --stems) STEMS=(--stems); shift;;
     --version) VERSION="$2"; shift 2;;
     --name) NAME="$2"; shift 2;;
     *) echo "unknown argument: $1" >&2; exit 2;;
@@ -53,7 +54,7 @@ for root in "${SONGS[@]}"; do
     if [ "$use" = "holdout" ]; then echo "skip $id (holdout)"; continue; fi
     out="$EST/engine/$id.json"
     if [ -s "$out" ]; then skipped=$((skipped+1)); continue; fi
-    if nice -n 10 "$EXE" "$d" --out "$out.part" --input "$INPUT" --method-version "$VERSION"; then
+    if nice -n 10 "$EXE" "$d" --out "$out.part" --input "$INPUT" --method-version "$VERSION" ${STEMS[@]+"${STEMS[@]}"}; then
       mv "$out.part" "$out"; done_n=$((done_n+1)); echo "ok   $id"
     else
       # keep the estimate the exporter wrote (it names the reason in `unavailable`); note the failure
