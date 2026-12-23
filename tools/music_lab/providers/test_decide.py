@@ -135,7 +135,9 @@ def test_missing_field_counts_zero_when_truth_has_it():
     v = verdict(rep, "tempo")
     assert v["sets"]["aam"]["meanA"] == 0 and v["sets"]["aam"]["meanB"] == 1 and v["clearly"]
     # key: the truth has a key, neither method gives one: gain 0
-    assert verdict(rep, "key")["n"] == 19       # gs absent; aam 10 and jazz 9
+    rep = run(T, est_of, lambda t: dict(est_of(t), keys=t.get("keys", [])))
+    v = verdict(rep, "key")
+    assert v["n"] == 19 and v["meanGain"] == 1.0         # gs absent; aam 10 and jazz 9; A gives no key, so 0
 
 
 def test_deciding_flag_excludes_generated_core_and_holdout():
@@ -165,9 +167,18 @@ def test_sections_need_both_scales():
     rep = run(T, est, lambda t: est(t, 1.0))
     v = verdict(rep, "sections")
     assert not v["clearly"] and "at 0.5 s" in v["failing"]
-    # A has no sections, B is exact: clear
+    # A has no sections, B is exact: clear (and the baseline's silence counts as zero, not as "not offered")
     rep = run(T, est_of, est)
     assert verdict(rep, "sections")["clearly"]
+
+
+def test_capability_the_candidate_never_answers_is_not_offered():
+    T = songs(10, ("aam", "jazz"))
+    rep = run(T, est_of, est_of)                       # neither gives sections or keys
+    e = rep["capabilities"]["sections"]
+    assert e["offeredByB"] is False and e["variants"] == {}
+    assert rep["capabilities"]["beats"]["offeredByB"] is True
+    assert "not offered" in decide.to_text(rep)
 
 
 def test_bootstrap_is_fixed():
