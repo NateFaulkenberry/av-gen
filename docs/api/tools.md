@@ -11,7 +11,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 ## Domains
 
 - [asset](#asset) (8)
-- [audio](#audio) (11)
+- [audio](#audio) (13)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
@@ -215,43 +215,73 @@ Take a stem out of the project's analysis list. Its file stays in the project's 
 
 Output schema: `{"additionalProperties":false,"properties":{"key":{"description":"The stem removed","type":"string"},"remaining":{"description":"Stems left in the project","type":"integer"},"routes":{"description":"Modulation routes whose source is one of its stem.<key>.* signals; each now reads 0","type":"integer"}},"required":["key","remaining","routes"],"type":"object"}`
 
-### `audio.analyze_song`: Find the song's sections
+### `audio.analyze_song`: Analyse the song: sections, key, loudness
 
 MCP name `audio_analyze_song`. Class `job`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
 
-Find the song's sections in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when they are already found. Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Found sections go in the analysis cache; audio.apply_sections writes them into the project.
+Find the song's sections, its key and its loudness in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when all of them are already found; otherwise it does only what is missing, and `parts` says for each one done, cached or unavailable (with the reason: one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache; audio.get_song_overview reads it, and audio.apply_sections writes the sections into the project.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when the sections were already found: no job was started","type":"boolean"},"found":{"description":"Cached: whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"sections":{"description":"Cached: how many","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when the sections were already found: no job was started","type":"boolean"},"found":{"description":"Whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"parts":{"description":"{sections, key, loudness}, each {state: cached, done, unavailable, reason}"},"sections":{"description":"How many sections","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
 
 ### `audio.get_song_overview`: The whole song at a glance
 
 MCP name `audio_get_song_overview`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
 
-The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
+The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, loudness and steadyBeat appear once audio.analyze_song has run. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"beatsPerBar":{"description":"{value, assumed, kind, source}"},"durationSec":{"description":"The song's length in seconds","type":"number"},"sections":{"description":"In time order","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sectionsFrom":{"description":"sectionTimeline, structure, analysis or none","type":"string"},"stems":{"description":"One per stem","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"tempo":{"description":"{bpm, kind, source, confidence, alternatives}, or null with no beat grid"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["durationSec","sectionsFrom","sections","stems","unavailable"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"beatsPerBar":{"description":"{value, assumed, kind, source}"},"durationSec":{"description":"The song's length in seconds","type":"number"},"key":{"description":"{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed"},"loudness":{"description":"{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed"},"sections":{"description":"In time order","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sectionsFrom":{"description":"sectionTimeline, structure, analysis or none","type":"string"},"silences":{"description":"{start, end, confidence, kind, basis}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"steadyBeat":{"description":"{looksSteady, confidence, kind, basis, advice}: advice only"},"stems":{"description":"One per stem","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"tempo":{"description":"{bpm, kind, source, confidence, alternatives}, or null with no beat grid"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["durationSec","sectionsFrom","sections","stems","unavailable"],"type":"object"}`
 
 ### `audio.get_timeline`: A feature over time
 
 MCP name `audio_get_timeline`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
 
-Named features over a range, for the mix and/or stems (sources "mix", "stem.<key>"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden. resolution: seconds (with step), beat, bar, or section (needs found sections). If more windows are asked for than maxPoints (default 400) they are joined and `joined` says how many at a time; ask for a shorter span for detail. Absent values are null.
+Named features over a range, for the mix and/or stems (sources "mix", "stem.<key>"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden; values "mean" gives the mean alone, half the size. resolution: seconds (with step), beat, bar, or section (needs found sections). maxPoints (default 400) is per series, with 4000 points over all series; if more windows are asked for they are joined and `joined` says how many at a time, so ask for a shorter span for detail. Absent values are null.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `end` | number |  | >= 0.0 | Seconds (default: the song's end) |
 | `features` | array of string | yes |  | At least one |
-| `maxPoints` | integer |  | >= 1.0, <= 2000.0 | Most points over all series (default 400) |
+| `maxPoints` | integer |  | >= 1.0, <= 2000.0 | Most points for each series (default 400); all series together keep to 4000 |
 | `resolution` | string, one of `seconds`, `beat`, `bar`, `section` |  |  | Window size (default seconds) |
 | `sources` | array of string | yes |  | At least one |
 | `start` | number |  | >= 0.0 | Seconds (default 0) |
 | `step` | number |  | >= 0.001 | Seconds per window for resolution seconds (default 1) |
+| `values` | string, one of `both`, `mean` |  |  | Both the mean and the maximum (default), or the mean alone |
 
 Output schema: `{"additionalProperties":true,"properties":{"ends":{"description":"One per window","items":{"description":"Window end, seconds","type":"number"},"type":"array"},"joined":{"description":"Windows joined into each point; 1 when none were","type":"integer"},"resolution":{"description":"What was used","type":"string"},"series":{"description":"{source, feature, unit, mean, max}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"starts":{"description":"One per window","items":{"description":"Window start, seconds","type":"number"},"type":"array"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["starts","ends","joined","series"],"type":"object"}`
+
+### `audio.find_events`: What happens in the song
+
+MCP name `audio_find_events`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. Refused in a live show: it takes tens of milliseconds on a long song.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds: events before here (default: the song's end) |
+| `limit` | integer |  | >= 1.0, <= 200.0 | Most events returned (default 40) |
+| `start` | number |  | >= 0.0 | Seconds: events from here (default 0) |
+| `stem` | string |  |  | Only events about this stem key |
+| `types` | array of string, one of `entrance`, `exit`, `silence`, `build`, `drop`, `break` |  |  | Only these types (default all) |
+
+Output schema: `{"additionalProperties":true,"properties":{"barSeconds":{"description":"What a bar was taken to be","type":"number"},"barsFromBeatGrid":{"description":"True when bars came from the beat grid, else two seconds","type":"boolean"},"events":{"description":"In time order: {type, start/end or at, stems, confidence, kind, source, basis}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"leftOut":{"description":"Events not returned","type":"integer"},"limit":{"description":"The limit used","type":"integer"},"shown":{"description":"Events returned","type":"integer"},"total":{"description":"Events that match","type":"integer"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["events","total","leftOut"],"type":"object"}`
+
+### `audio.compare_sections`: What differs between two sections
+
+MCP name `audio_compare_sections`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+What changed from section a to section b, and what did not (ids from audio.get_song_overview, such as s3 and s7). A change is listed only when it is larger than the ordinary variation inside the two sections, and every value has its unit. `unchanged` says what was measured and held, so "nothing changed in brightness" is an answer; `unavailable` says what could not be measured. Covers stems entering or leaving, level, brightness, onset rate, width, low, mid and high bands, and length. Starts nothing. Refused in a live show: it takes over ten milliseconds on a long song.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `a` | string | yes |  | The first section's id |
+| `b` | string | yes |  | The second section's id |
+
+Output schema: `{"additionalProperties":true,"properties":{"a":{"description":"{id, label, start, end}"},"b":{"description":"{id, label, start, end}"},"changed":{"description":"{what, subject, change, from, to, unit, ordinaryVariation, text}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"unchanged":{"description":"Measured and not changed: the same shape","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["a","b","changed","unchanged"],"type":"object"}`
 
 ### `audio.compare_stems`: How the stems line up
 

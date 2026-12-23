@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -350,8 +351,12 @@ TEST_CASE("music tools: job.cancel on a section job ends it cancelled or finishe
     REQUIRE(done.success);
     const std::string state = done.result.at("state");
     CHECK((state == "cancelled" || state == "succeeded"));
+    // Each part is kept as it finishes, so a cancel after the sections leaves them stored; a job that finished has them all.
     const bool stored = music::cachedSections(rig.engine.trackKey(), analysis::AnalysisCache::shared()).has_value();
-    CHECK(stored == (state == "succeeded"));
+    if (state == "succeeded") {
+        CHECK(stored);
+        CHECK(music::cachedLoudness(rig.engine.trackKey(), analysis::AnalysisCache::shared()).has_value());
+    }
 }
 
 // ---- audio.get_song_overview ----------------------------------------------------------------------------------------
@@ -715,6 +720,8 @@ TEST_CASE("music tools: in a show the section job, the comparison and the two ed
     CHECK(rig.ok("audio.get_song_overview").result.at("sections").size() >= 2);
     CHECK(rig.ok("audio.get_timeline", json{{"sources", {"mix"}}, {"features", {"rms"}}, {"step", 8.0}}).success);
     CHECK(rig.refused("audio.compare_stems", json::object()) == ai::ToolErrorCode::Busy); // its work grows with the stems
+    CHECK(rig.refused("audio.find_events", json::object()) == ai::ToolErrorCode::Busy); // tens of ms on a long song
+    CHECK(rig.refused("audio.compare_sections", json{{"a", "s1"}, {"b", "s2"}}) == ai::ToolErrorCode::Busy);
     CHECK(rig.jobCount() == jobs); // no path started a job
 
     const ai::Tool* analyse = rig.s->tools().find("audio.analyze_song");
@@ -782,6 +789,10 @@ TEST_CASE("music tools: the signals are exactly the same with every new read too
             case 27:
                 (void)rig.call("audio.analyze_song");
                 break;
+            case 31:
+                (void)rig.call("audio.find_events");
+                (void)rig.call("audio.compare_sections", json{{"a", "s1"}, {"b", "s2"}});
+                break;
             default:
                 break;
             }
@@ -841,4 +852,450 @@ TEST_CASE("music tools: the reads cost little on a small song, so they are safe 
     CHECK(overview < 1000.0);
     CHECK(timeline < 1000.0);
     CHECK(compare < 1000.0);
+}
+
+// ---- package N: the song job's parts, events, section comparison, key and loudness in the overview ----------------------
+
+namespace {
+
+// 10 s of music, 3 s of digital silence, 10 s of music: a mix only, to have a silence to find.
+fs::path writeGapProject(int variant) {
+    const fs::path dir = testsupport::processTempDir() / ("music-tools-gap-" + std::to_string(variant));
+    fs::create_directories(dir);
+    const Material a{{220.0f, 277.2f, 329.6f, 1760.0f}, 0.30f, 0.15f};
+    std::vector<float> mix;
+    appendMix(mix, a, 10.0, 120.0, static_cast<float>(variant) * 1.3f);
+    mix.resize(mix.size() + static_cast<std::size_t>(3.0 * kRate), 0.0f);
+    appendMix(mix, a, 10.0, 120.0, static_cast<float>(variant) * 1.3f);
+    const std::size_t frames = mix.size();
+    writeWav(dir / "mix.wav", std::move(mix), frames);
+    json p = {{"format", "avgen-project"},
+              {"version", 4},
+              {"assets", {{"scene", {{"kind", "orb"}}}, {"audio", (dir / "mix.wav").string()}}},
+              {"parameters", json::object()},
+              {"routes", json::array()}};
+    std::ofstream(dir / "project.json") << p.dump(1);
+    return dir / "project.json";
+}
+
+ai::SongJobInput jobInput(Rig& rig) {
+    ai::SongJobInput in;
+    in.track = rig.engine.trackShared();
+    in.trackKey = rig.engine.trackKey();
+    in.audio = rig.engine.audioFile();
+    in.harmony = music::HarmonyPlan{};
+    return in;
+}
+
+const json* eventOf(const json& events, const std::string& type, const std::string& stem = {}) {
+    for (const json& e : events) {
+        if (e.at("type") == type && (stem.empty() || std::find(e.at("stems").begin(), e.at("stems").end(), stem) != e.at("stems").end())) {
+            return &e;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("music tools: the song job keeps the key and the loudness beside the sections, each part on its own",
+          "[music][music-n][analyze][parts]") {
+    Rig rig(40);
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    const ai::SongJobInput in = jobInput(rig);
+    REQUIRE(in.audio != nullptr);
+    CHECK_FALSE(music::cachedLoudness(in.trackKey, cache).has_value());
+    CHECK_FALSE(music::cachedKeyChroma(in.harmony, in.trackKey, cache).has_value());
+
+    double last = -1.0;
+    std::string phases;
+    const auto done = ai::runSongJob(in, cache, [] { return false; }, [&](double f, const std::string& phase) {
+        CHECK(f >= last - 1e-9); // progress never goes back
+        last = f;
+        if (phases.find(phase) == std::string::npos) {
+            phases += phase + "; ";
+        }
+    });
+    CHECK_FALSE(done.cancelled);
+    CHECK(last == Catch::Approx(1.0));
+    CHECK(phases.find("key") != std::string::npos);
+    CHECK(phases.find("loudness") != std::string::npos);
+    const json& parts = done.value.at("parts");
+    CHECK(parts.at("sections").at("state") == "done");
+    CHECK(parts.at("key").at("state") == "done");
+    CHECK(parts.at("loudness").at("state") == "done");
+    CHECK(music::cachedLoudness(in.trackKey, cache).has_value());
+    const auto chroma = music::cachedKeyChroma(in.harmony, in.trackKey, cache);
+    REQUIRE(chroma.has_value());
+    CHECK(chroma->frames.size() >= 90); // 48 s at one frame per half second
+
+    // A second run does nothing: every part answers from the cache.
+    const auto again = ai::runSongJob(in, cache, [] { return false; }, [](double, const std::string&) {});
+    CHECK(again.value.at("parts").at("sections").at("state") == "cached");
+    CHECK(again.value.at("parts").at("key").at("state") == "cached");
+    CHECK(again.value.at("parts").at("loudness").at("state") == "cached");
+}
+
+TEST_CASE("music tools: a part that cannot be done says why, and the others are still kept",
+          "[music][music-n][analyze][parts]") {
+    Rig rig(41);
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    ai::SongJobInput in = jobInput(rig);
+    in.audio = nullptr; // the decoded audio is not there: the key and loudness cannot be read, the sections can
+    const auto done = ai::runSongJob(in, cache, [] { return false; }, [](double, const std::string&) {});
+    CHECK_FALSE(done.cancelled);
+    const json& parts = done.value.at("parts");
+    CHECK(done.value.at("found") == true);
+    CHECK(parts.at("sections").at("state") == "done");
+    CHECK(parts.at("key").at("state") == "unavailable");
+    CHECK(parts.at("loudness").at("state") == "unavailable");
+    CHECK(parts.at("key").at("reason").get<std::string>().find("audio.analyze_song") != std::string::npos);
+    CHECK(music::cachedSections(in.trackKey, cache).has_value());
+    CHECK_FALSE(music::cachedLoudness(in.trackKey, cache).has_value());
+}
+
+TEST_CASE("music tools: a cancelled song job reports cancelled and stores no half-made part",
+          "[music][music-n][analyze][cancel]") {
+    Rig rig(42);
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    const ai::SongJobInput in = jobInput(rig);
+    int calls = 0;
+    // Stop as soon as the key part starts listening.
+    const auto result = ai::runSongJob(in, cache, [&] { return calls >= 3; },
+                                       [&](double, const std::string&) { ++calls; });
+    CHECK(result.cancelled);
+    CHECK_FALSE(music::cachedLoudness(in.trackKey, cache).has_value());
+    CHECK_FALSE(music::cachedKeyChroma(in.harmony, in.trackKey, cache).has_value());
+}
+
+TEST_CASE("music tools: analyze_song is cached only when every part is, and does only what is missing",
+          "[music][music-n][analyze]") {
+    Rig rig(43);
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    // The sections alone are in the cache (as an older version left them).
+    (void)music::detectSections(rig.engine.trackShared(), rig.engine.trackKey(), cache);
+    REQUIRE(music::cachedSections(rig.engine.trackKey(), cache).has_value());
+
+    const auto first = rig.ok("audio.analyze_song");
+    CHECK(first.result.at("cached") == false);
+    REQUIRE(first.job.has_value());
+    const auto done = rig.s->call("job.wait", json{{"id", *first.job}, {"timeoutMs", 120000}});
+    REQUIRE(done.success);
+    REQUIRE(done.result.at("state") == "succeeded");
+    const json& parts = done.result.at("result").at("parts");
+    CHECK(parts.at("sections").at("state") == "cached"); // not done twice
+    CHECK(parts.at("key").at("state") == "done");
+    CHECK(parts.at("loudness").at("state") == "done");
+
+    const std::size_t jobs = rig.jobCount();
+    const auto again = rig.ok("audio.analyze_song");
+    CHECK(again.result.at("cached") == true);
+    CHECK_FALSE(again.job.has_value());
+    CHECK(rig.jobCount() == jobs);
+    CHECK(again.result.at("parts").at("key").at("state") == "cached");
+}
+
+TEST_CASE("music tools: the overview gives the key as a guess to check, the loudness, and the beat as a doubt",
+          "[music][music-n][overview][key]") {
+    Rig rig(44);
+    // Before: nothing worked out, and the answer says how to get it. Nothing starts.
+    const json before = rig.ok("audio.get_song_overview").result;
+    CHECK_FALSE(before.contains("key"));
+    CHECK(mentions(before.at("unavailable"), "key"));
+    CHECK(mentions(before.at("unavailable"), "loudness"));
+    CHECK(rig.jobCount() == 0);
+
+    rig.analyse();
+    const json o = rig.ok("audio.get_song_overview").result;
+    REQUIRE(o.contains("key"));
+    const json& key = o.at("key");
+    CHECK(key.at("kind") == "estimated");
+    CHECK(key.contains("source"));
+    CHECK(key.contains("confidence"));
+    CHECK(key.contains("alternatives"));
+    CHECK(key.contains("heardFrom"));
+    const std::string note = key.at("note");
+    CHECK(note.find("ear") != std::string::npos);
+    CHECK(note.find("guess") != std::string::npos);
+    // A section is listed only when its key is not the song's.
+    REQUIRE(key.at("sections").is_array());
+    const json whole = key.at("value");
+    for (const json& s : key.at("sections")) {
+        CHECK(s.at("id").get<std::string>().starts_with("s"));
+        CHECK(s.at("value") != whole);
+        CHECK(s.contains("confidence"));
+        CHECK(s.contains("kind"));
+    }
+
+    REQUIRE(o.contains("loudness"));
+    const json& loud = o.at("loudness");
+    CHECK(loud.at("kind") == "measured");
+    CHECK(loud.at("source").get<std::string>().find("ebur128") != std::string::npos);
+    REQUIRE(loud.contains("integratedLufs"));
+    CHECK(loud.at("integratedLufs").get<double>() < 0.0);
+    CHECK(loud.at("integratedLufs").get<double>() > -60.0);
+    CHECK(loud.contains("truePeakDbtp"));
+
+    REQUIRE(o.contains("steadyBeat"));
+    const json& beat = o.at("steadyBeat");
+    CHECK(beat.at("kind") == "estimated");
+    CHECK(beat.contains("confidence"));
+    CHECK(beat.at("advice").get<std::string>().find("not") != std::string::npos); // worded as a doubt, never an order
+    CHECK(rig.jobCount() == 1);
+}
+
+TEST_CASE("music tools: the overview names the silences findEvents found", "[music][music-n][overview][silence]") {
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    REQUIRE(engine.loadProject(writeGapProject(1)).has_value());
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+    o.policy = api::HostPolicy::Authoring;
+    auto made = api::Session::create(std::move(o), host);
+    REQUIRE(made.has_value());
+    auto& session = **made;
+    session.pump();
+    const auto r = session.call("audio.get_song_overview", json::object());
+    INFO((r.error ? r.error->message : std::string{}));
+    REQUIRE(r.success);
+    REQUIRE(r.result.contains("silences"));
+    const json& silences = r.result.at("silences");
+    REQUIRE(silences.size() == 1);
+    CHECK(silences[0].at("start").get<double>() == Catch::Approx(10.0).margin(0.6));
+    CHECK(silences[0].at("end").get<double>() == Catch::Approx(13.0).margin(0.6));
+    CHECK(silences[0].contains("basis"));
+    CHECK(session.jobs().list().empty());
+}
+
+TEST_CASE("music tools: find_events lists what happens, filtered, with a limit and a total", "[music][music-n][events]") {
+    Rig rig(45);
+    const json all = rig.ok("audio.find_events").result;
+    REQUIRE(all.at("events").is_array());
+    CHECK(all.at("total").get<int>() == static_cast<int>(all.at("events").size())); // nothing cut
+    CHECK_FALSE(all.contains("note"));
+    // The lead plays only in the middle: it enters at 16 s and leaves at 32 s.
+    const json* enters = eventOf(all.at("events"), "entrance", "lead");
+    REQUIRE(enters != nullptr);
+    CHECK(enters->at("at").get<double>() == Catch::Approx(16.0).margin(1.0));
+    CHECK_FALSE(enters->contains("end"));
+    CHECK(enters->at("kind") == "estimated");
+    CHECK(enters->contains("confidence"));
+    CHECK(enters->at("basis").is_array());
+    CHECK(enters->at("basis").size() >= 1);
+    const json* leaves = eventOf(all.at("events"), "exit", "lead");
+    REQUIRE(leaves != nullptr);
+    CHECK(leaves->at("at").get<double>() == Catch::Approx(32.0).margin(1.0));
+    CHECK(all.contains("barSeconds"));
+
+    // Filters.
+    const json onlyExits = rig.ok("audio.find_events", json{{"types", {"exit"}}}).result;
+    for (const json& e : onlyExits.at("events")) {
+        CHECK(e.at("type") == "exit");
+    }
+    CHECK(onlyExits.at("events").size() >= 1);
+    const json byStem = rig.ok("audio.find_events", json{{"stem", "lead"}}).result;
+    CHECK(byStem.at("events").size() >= 2);
+    for (const json& e : byStem.at("events")) {
+        CHECK(std::find(e.at("stems").begin(), e.at("stems").end(), "lead") != e.at("stems").end());
+    }
+    const json early = rig.ok("audio.find_events", json{{"start", 0.0}, {"end", 20.0}}).result;
+    for (const json& e : early.at("events")) {
+        CHECK((e.contains("at") ? e.at("at") : e.at("start")).get<double>() < 20.0);
+    }
+    CHECK(eventOf(early.at("events"), "exit", "lead") == nullptr);
+
+    // A limit cuts openly: the total and a note say so.
+    REQUIRE(all.at("total").get<int>() >= 2);
+    const json cut = rig.ok("audio.find_events", json{{"limit", 1}}).result;
+    CHECK(cut.at("events").size() == 1);
+    CHECK(cut.at("total") == all.at("total"));
+    CHECK(cut.at("leftOut").get<int>() == all.at("total").get<int>() - 1);
+    CHECK(cut.at("limit") == 1);
+    CHECK(cut.contains("note"));
+    CHECK(rig.jobCount() == 0);
+}
+
+TEST_CASE("music tools: find_events refuses what it cannot answer, and says what to do",
+          "[music][music-n][events]") {
+    Rig rig(46);
+    std::string m;
+    CHECK(rig.refused("audio.find_events", json{{"stem", "nobody"}}, &m) == ai::ToolErrorCode::InvalidArguments);
+    CHECK(m.find("drums") != std::string::npos);
+    CHECK(rig.refused("audio.find_events", json{{"types", {"explosion"}}}, &m) == ai::ToolErrorCode::InvalidArguments);
+    CHECK(rig.refused("audio.find_events", json{{"start", 30.0}, {"end", 10.0}}, &m) == ai::ToolErrorCode::InvalidArguments);
+    CHECK(rig.refused("audio.find_events", json{{"limit", 0}}) == ai::ToolErrorCode::OutOfRange);
+    Rig none(47, "noaudio", false, false);
+    CHECK(none.refused("audio.find_events", json::object(), &m) == ai::ToolErrorCode::FailedPrecondition);
+    CHECK(m.find("audio") != std::string::npos);
+}
+
+TEST_CASE("music tools: compare_sections says what changed, what did not, and what it could not measure",
+          "[music][music-n][sections]") {
+    Rig rig(48);
+    rig.analyse();
+    const json overview = rig.ok("audio.get_song_overview").result;
+    REQUIRE(overview.at("sections").size() >= 3);
+    const std::string a = overview.at("sections")[0].at("id");
+    const std::string b = overview.at("sections")[1].at("id");
+
+    const json c = rig.ok("audio.compare_sections", json{{"a", a}, {"b", b}}).result;
+    CHECK(c.at("a").at("id") == a);
+    CHECK(c.at("b").at("id") == b);
+    CHECK(c.at("a").contains("start"));
+    REQUIRE(c.at("changed").is_array());
+    REQUIRE(c.at("unchanged").is_array());
+    CHECK(c.at("changed").size() >= 1);
+    bool leadEnters = false;
+    for (const json& ch : c.at("changed")) {
+        CHECK(ch.at("text").get<std::string>().size() > 5);
+        if (ch.at("what") == "stem" && ch.at("subject") == "lead" && ch.at("change") == "enters") {
+            leadEnters = true;
+        }
+        if (ch.contains("from")) {
+            CHECK(ch.contains("unit"));
+            CHECK(ch.contains("ordinaryVariation"));
+        }
+    }
+    CHECK(leadEnters);
+    CHECK(c.contains("kind"));
+    CHECK(c.contains("source"));
+    CHECK(c.at("unavailable").is_array());
+
+    // The same song's first and last section play the same music: little should differ, and what did not is listed.
+    const std::string last = overview.at("sections").back().at("id");
+    const json same = rig.ok("audio.compare_sections", json{{"a", a}, {"b", last}}).result;
+    CHECK(same.at("unchanged").size() >= 1);
+    CHECK(same.at("changed").size() < c.at("changed").size() + 1);
+    CHECK(rig.jobCount() == 1); // the analysis; the comparison started nothing
+}
+
+TEST_CASE("music tools: compare_sections refuses bad ids and no sections, saying what to do", "[music][music-n][sections]") {
+    Rig rig(49);
+    std::string m;
+    CHECK(rig.refused("audio.compare_sections", json{{"a", "s1"}, {"b", "s2"}}, &m) == ai::ToolErrorCode::FailedPrecondition);
+    CHECK(m.find("audio.analyze_song") != std::string::npos);
+    rig.analyse();
+    CHECK(rig.refused("audio.compare_sections", json{{"a", "s1"}, {"b", "s99"}}, &m) == ai::ToolErrorCode::InvalidArguments);
+    CHECK(m.find("s1") != std::string::npos); // names the ones that exist
+    CHECK(rig.refused("audio.compare_sections", json{{"a", "s1"}, {"b", "s1"}}, &m) == ai::ToolErrorCode::InvalidArguments);
+    CHECK(rig.refused("audio.compare_sections", json{{"a", "s1"}}) == ai::ToolErrorCode::InvalidArguments);
+}
+
+TEST_CASE("music tools: the timeline can give the mean alone, and a four-minute song at a point a second fits",
+          "[music][music-n][timeline][limits]") {
+    Rig rig(50);
+    const json meanOnly = rig.ok("audio.get_timeline", json{{"sources", {"mix"}}, {"features", {"rms"}}, {"step", 4.0}, {"values", "mean"}}).result;
+    CHECK(meanOnly.at("series")[0].contains("mean"));
+    CHECK_FALSE(meanOnly.at("series")[0].contains("max"));
+    const json both = rig.ok("audio.get_timeline", json{{"sources", {"mix"}}, {"features", {"rms"}}, {"step", 4.0}}).result;
+    CHECK(both.at("series")[0].contains("max")); // the default is unchanged
+    CHECK(rig.refused("audio.get_timeline", json{{"sources", {"mix"}}, {"features", {"rms"}}, {"values", "median"}}) ==
+          ai::ToolErrorCode::InvalidArguments);
+
+    // maxPoints counts per series now: three series at a point every quarter second for 48 s is 192 each, all kept.
+    const json fits = rig.ok("audio.get_timeline", json{{"sources", {"mix", "stem.drums", "stem.bass"}}, {"features", {"rms"}}, {"step", 0.25}}).result;
+    CHECK(fits.at("joined").get<int>() == 1);
+    CHECK(fits.at("starts").size() == 192);
+    // As many points as a four-minute song at one a second: 240 windows for each of 8 series, 1920 in all, not joined.
+    const json nine = rig.ok("audio.get_timeline",
+                             json{{"sources", {"mix", "stem.drums", "stem.bass", "stem.lead"}},
+                                  {"features", {"rms", "onsetRate"}}, {"step", 0.2}, {"values", "mean"}})
+                          .result;
+    CHECK(nine.at("joined").get<int>() == 1); // 240 windows x 8 series = 1920 points
+    CHECK(nine.at("starts").size() == 240);
+    // The whole answer has an upper limit: asking for far more joins windows and says so.
+    const json many = rig.ok("audio.get_timeline", json{{"sources", {"mix", "stem.drums", "stem.bass", "stem.lead"}},
+                                                        {"features", {"rms", "onsetRate", "brightness", "level"}},
+                                                        {"step", 0.02}, {"maxPoints", 1000}, {"values", "mean"}}).result;
+    CHECK(many.at("joined").get<int>() > 1);
+    CHECK(many.contains("joinedNote"));
+    const std::size_t points = many.at("starts").size() * many.at("series").size();
+    CHECK(points <= 4000);
+}
+
+TEST_CASE("music tools: the new reads and the job's parts leave the live policy as the table says",
+          "[music][music-n][live]") {
+    Rig rig(51, "p", true, true, false, api::ClientKind::Mcp, true);
+    for (const char* name : {"audio.find_events", "audio.compare_sections"}) {
+        const ai::Tool* t = rig.s->tools().find(name);
+        REQUIRE(t != nullptr);
+        CHECK(t->definition.annotations.readOnly);
+        CHECK(t->definition.annotations.deterministic);
+        CHECK_FALSE(t->definition.annotations.mutatesProject);
+        // Measured at 30 to 45 ms and 13 ms on a five-minute song with 28 stems: over the 5 ms a frame can spare.
+        REQUIRE(t->definition.annotations.liveShow.has_value());
+        CHECK(*t->definition.annotations.liveShow == ai::LiveShow::Never);
+        CHECK_FALSE(t->definition.annotations.liveShowWhy.empty());
+    }
+}
+
+TEST_CASE("music tools: how big and how slow the new answers are on a long song with many stems (needs a song folder)",
+          "[.music-perf]") {
+    const char* dirEnv = std::getenv("AVGEN_MUSIC_PERF_SONG");
+    if (dirEnv == nullptr) {
+        SKIP("AVGEN_MUSIC_PERF_SONG is not set");
+    }
+    const fs::path dir = dirEnv;
+    json assets = {{"scene", {{"kind", "orb"}}}, {"audio", (dir / "mix.wav").string()}, {"stems", json::array()}};
+    int n = 0;
+    const char* limitEnv = std::getenv("AVGEN_MUSIC_PERF_STEMS"); // use only this many stems
+    const int maxStems = limitEnv != nullptr ? std::atoi(limitEnv) : 1000;
+    std::vector<fs::path> stemFiles;
+    for (const auto& f : fs::directory_iterator(dir / "stems")) {
+        stemFiles.push_back(f.path());
+    }
+    std::sort(stemFiles.begin(), stemFiles.end());
+    for (const fs::path& file : stemFiles) {
+        if (n >= maxStems) {
+            break;
+        }
+        if (file.extension() == ".wav") {
+            assets["stems"].push_back({{"key", "st" + std::to_string(n++)}, {"label", file.stem().string()},
+                                       {"file", file.string()}, {"role", n % 4 == 0 ? "drums" : "synth"}});
+        }
+    }
+    const fs::path pdir = testsupport::processTempDir() / "perf-project";
+    fs::create_directories(pdir);
+    json p = {{"format", "avgen-project"}, {"version", 4}, {"assets", assets}, {"parameters", json::object()}, {"routes", json::array()}};
+    std::ofstream(pdir / "project.json") << p.dump(1);
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    REQUIRE(engine.loadProject(pdir / "project.json").has_value());
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+    o.policy = api::HostPolicy::Authoring;
+    auto made = api::Session::create(std::move(o), host);
+    REQUIRE(made.has_value());
+    auto& s = **made;
+    s.pump();
+    using Clock = std::chrono::steady_clock;
+    const auto run = [&](const std::string& tool, const json& args, const char* label) {
+        const auto t0 = Clock::now();
+        const auto r = s.call(tool, args);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        REQUIRE(r.success);
+        WARN(label << ": " << ms << " ms, " << r.result.dump().size() << " bytes");
+        return r;
+    };
+    (void)run("audio.get_song_overview", json::object(), "overview before analysis");
+    const auto started = s.call("audio.analyze_song", json::object());
+    REQUIRE(started.success);
+    if (started.job) {
+        const auto t0 = Clock::now();
+        REQUIRE(s.call("job.wait", json{{"id", *started.job}, {"timeoutMs", 600000}}).success);
+        WARN("analyze_song job: " << std::chrono::duration<double>(Clock::now() - t0).count() << " s");
+    }
+    const auto ov = run("audio.get_song_overview", json::object(), "overview");
+    WARN("overview " << engine.stems().size() << " stems, " << ov.result.at("sections").size() << " sections");
+    for (int i = 0; i < 3; ++i) {
+        (void)run("audio.find_events", json::object(), "find_events (all)");
+    }
+    (void)run("audio.compare_sections", json{{"a", "s1"}, {"b", "s2"}}, "compare_sections");
+    (void)run("audio.compare_sections", json{{"a", "s1"}, {"b", "s2"}}, "compare_sections");
+    json srcs = json::array({"mix"});
+    for (const auto& st : engine.stems()) {
+        srcs.push_back("stem." + st.source.key);
+    }
+    (void)run("audio.get_timeline", json{{"sources", srcs}, {"features", {"rms"}}, {"step", 1.0}, {"values", "mean"}}, "timeline rms mean, 1 s");
+    (void)run("audio.get_timeline", json{{"sources", srcs}, {"features", {"rms"}}, {"step", 1.0}}, "timeline rms both, 1 s");
 }
