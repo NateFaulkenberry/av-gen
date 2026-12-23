@@ -43,9 +43,11 @@ struct ModelFolder {
 [[nodiscard]] std::vector<std::filesystem::path> defaultModelRoots(const std::filesystem::path& exeDir,
                                                                     const std::filesystem::path& sourceDir);
 
-// Loads a verified folder into Core ML. Float32 models run on every compute unit; a float16 model on the CPU and
-// Neural Engine only, because the GPU's half-precision overflows in this network (measured, see docs).
-enum class ComputeChoice { Default, CpuOnly };
+// Loads a verified folder into Core ML. `Default`: a float32 model runs on every compute unit, a float16 one on the CPU
+// and Neural Engine only, because the GPU's half-precision overflows in this network (measured, see docs).
+// `CpuAndNeuralEngine` keeps the GPU out whatever the precision, so a background analysis never competes with the
+// picture; it is what the app's own job asks for (ADR-3204).
+enum class ComputeChoice { Default, CpuOnly, CpuAndNeuralEngine };
 [[nodiscard]] Outcome<std::unique_ptr<FrameModel>> loadCoreMlModel(const ModelFolder& folder,
                                                                    ComputeChoice compute = ComputeChoice::Default);
 

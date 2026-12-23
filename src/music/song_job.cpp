@@ -36,7 +36,8 @@ constexpr std::uint64_t kMaxReasonBytes = 4096;
 // Every field of the config is written below, one by one. If a field is added the size changes and this stops
 // compiling until the key (and `keyConfig`) knows it: vector, three floats, a double, a float and an int, a bool and a
 // double, with the alignment padding the compiler puts before each double.
-static_assert(sizeof(analysis::StructureConfig) == sizeof(std::vector<int>) + 3 * 4 + 4 + 8 + 4 + 4 + 8 /*bool + padding*/ + 8,
+static_assert(sizeof(analysis::StructureConfig) ==
+                  sizeof(std::vector<int>) + 3 * 4 + 4 + 8 + 4 + 4 + 8 /*bool + padding*/ + 8 + sizeof(std::vector<double>),
               "StructureConfig changed: key the new field in keyConfig and serialise nothing else");
 static_assert(std::is_same_v<decltype(analysis::StructureConfig::kernelBeats), std::vector<int>>);
 
@@ -63,6 +64,12 @@ Hash128 sectionsKey(const Hash128& trackKey, const analysis::StructureConfig& c)
     key.pod(c.maxSections);
     key.pod(static_cast<std::uint8_t>(c.forceTimeGrid ? 1 : 0));
     key.pod(c.beatlessGridSeconds);
+    // ADR-3204: written only when given, so the key of every config with none is what it was and the sections already in
+    // a cache stay found.
+    if (!c.boundaries.empty()) {
+        key.str("boundaries");
+        key.vec(c.boundaries);
+    }
     return key.hash();
 }
 
@@ -264,7 +271,8 @@ void makeStated(SectionInput& s) {
 
 } // namespace
 
-SectionsForReader sectionsFor(const seq::Sequence& sequence, const std::optional<SectionsResult>& found) {
+SectionsForReader sectionsFor(const seq::Sequence& sequence, const std::optional<SectionsResult>& found,
+                              const std::optional<analysis::SongStructure>& stored) {
     std::vector<SectionInput> sections;
     if (!sequence.sectionTimeline.sections.empty()) {
         for (const song::Section& s : sequence.sectionTimeline.sections) {
@@ -304,6 +312,9 @@ SectionsForReader sectionsFor(const seq::Sequence& sequence, const std::optional
     };
     if (!sequence.structure.sections.empty()) {
         return finish(fromStructure(sequence.structure), "structure");
+    }
+    if (stored.has_value() && !stored->sections.empty()) {
+        return finish(fromStructure(*stored), "stored");
     }
     if (found.has_value() && found->structure.has_value() && !found->structure->sections.empty()) {
         return finish(fromStructure(*found->structure), "analysis");
@@ -472,6 +483,181 @@ PartOutcome measureLoudnessPart(const std::shared_ptr<const audio::AudioFile>& m
     }
     storeLoudness(trackKey, cache, *measured);
     return outcome(PartState::Done);
+}
+
+// ---- the providers' step ----------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::uint32_t kProviderCacheVersion = 1;
+constexpr const char* kBeatThisKind = "music-beat-this";
+constexpr const char* kAppleKind = "music-apple";
+
+template <typename T, typename Serialise, typename Deserialise>
+ProviderAnswer<T> askProvider(const ProviderSlot<T>& slot, const char* kind, const Hash128& songHash,
+                              const std::shared_ptr<const audio::AudioFile>& audio, analysis::AnalysisCache& cache,
+                              const providers::RunControl& control, bool allowRun, Serialise serialise,
+                              Deserialise deserialise) {
+    ProviderAnswer<T> out;
+    if (!slot.version) {
+        out.outcome = providers::unavailable("it is not available in this build");
+        out.unavailableHere = true;
+        return out;
+    }
+    auto version = slot.version();
+    if (!version) {
+        out.outcome = std::unexpected(version.error());
+        out.unavailableHere = true;
+        return out;
+    }
+    out.version = std::move(*version);
+    const bool useCache = songHash != Hash128{};
+    const Hash128 key = providerCacheKey(kind, songHash, out.version);
+    if (useCache) {
+        if (auto stored = cache.read(kind, key)) {
+            if (auto hit = deserialise(*stored)) {
+                out.outcome = std::move(*hit);
+                out.fromCache = true;
+                return out;
+            }
+        }
+    }
+    if (!allowRun) {
+        out.outcome = providers::unavailable(
+            "no answer from it is kept for this song: it has not been asked, or it failed or timed out last time; "
+            "run audio.analyze_song to ask it");
+        return out;
+    }
+    if (audio == nullptr || !slot.run) {
+        out.outcome = providers::unavailable("the song's audio is not loaded, so it could not be asked");
+        return out;
+    }
+    if (control.cancelled()) {
+        out.outcome = providers::cancelledOutcome();
+        return out;
+    }
+    out.outcome = slot.run(*audio, control);
+    // Only an answer is kept: a failure may be a busy machine, a timeout or a moved file, and the next run should try.
+    if (out.outcome && useCache) {
+        cache.write(kind, key, serialise(*out.outcome));
+    }
+    return out;
+}
+
+} // namespace
+
+Hash128 providerCacheKey(std::string_view kind, const Hash128& songHash, std::string_view version) {
+    analysis::ByteWriter key;
+    key.str(kind);
+    key.pod(kProviderCacheVersion);
+    key.pod(songHash.lo);
+    key.pod(songHash.hi);
+    key.str(version);
+    return key.hash();
+}
+
+ProviderAnswer<providers::beat_this::BeatThisResult>
+askBeatThis(const ProviderSlot<providers::beat_this::BeatThisResult>& slot, const Hash128& songHash,
+            const std::shared_ptr<const audio::AudioFile>& audio, analysis::AnalysisCache& cache,
+            const providers::RunControl& control, bool allowRun) {
+    return askProvider<providers::beat_this::BeatThisResult>(
+        slot, kBeatThisKind, songHash, audio, cache, control, allowRun,
+        [](const auto& r) { return serialiseBeatThis(r); }, [](std::string_view b) { return deserialiseBeatThis(b); });
+}
+
+ProviderAnswer<providers::apple::AppleAnalysis>
+askApple(const ProviderSlot<providers::apple::AppleAnalysis>& slot, const Hash128& songHash,
+         const std::shared_ptr<const audio::AudioFile>& audio, analysis::AnalysisCache& cache,
+         const providers::RunControl& control, bool allowRun) {
+    return askProvider<providers::apple::AppleAnalysis>(
+        slot, kAppleKind, songHash, audio, cache, control, allowRun,
+        [](const auto& r) { return serialiseApple(r); }, [](std::string_view b) { return deserialiseApple(b); });
+}
+
+std::optional<StoredKey> engineKeyAnswer(const KeyEstimate& whole, const std::string& engineVersion, double durationSeconds,
+                                         std::string& why) {
+    if (!whole.key) {
+        why = whole.verdict.empty() ? "the engine found no clear key" : "the engine found " + whole.verdict;
+        return std::nullopt;
+    }
+    StoredKey k;
+    std::string basis = "the pitches heard, correlated with a scale template";
+    for (const std::string& b : whole.provenance.basis) {
+        basis += "; " + b;
+    }
+    k.from = {kSourceEngine, engineVersion, round4(std::clamp<double>(whole.provenance.confidence.value_or(0.0f), 0.0, 1.0)),
+              basis.substr(0, kMaxStoredText)};
+    k.ranges.push_back({0.0, round4(durationSeconds), whole.key->tonic, whole.key->minor});
+    for (const KeyAlternative& a : whole.alternatives) {
+        if (k.alternatives.size() < kMaxStoredAlternatives) {
+            k.alternatives.push_back({a.key.tonic, a.key.minor, a.relation});
+        }
+    }
+    return k;
+}
+
+Gathered gatherFromCache(const SongAnalysisContext& context, const SongProviders& providers, analysis::AnalysisCache& cache) {
+    Gathered out;
+    ChooseInputs& in = out.inputs;
+    in.song = context.songHash.hex();
+    in.durationSeconds = context.durationSeconds;
+    in.engine.version = context.engineVersion;
+    if (context.track != nullptr) {
+        in.engine.beats = context.track->beats();
+    }
+    const bool cacheOn = context.trackKey != Hash128{};
+    SectionsResult found;
+    if (cacheOn) {
+        if (auto stored = cachedSections(context.trackKey, cache)) {
+            out.sectionsFound = true;
+            found = std::move(*stored);
+        }
+    }
+    in.engine.sections = found.structure && !found.structure->sections.empty() ? found.structure : std::nullopt;
+    in.engine.sectionsReason = found.structure ? std::string{} : found.reason;
+    if (out.sectionsFound && !in.engine.sections && in.engine.sectionsReason.empty()) {
+        in.engine.sectionsReason = "the engine found no sections in this song";
+    }
+
+    const providers::RunControl none;
+    const std::shared_ptr<const audio::AudioFile> noAudio;
+    auto beat = askBeatThis(providers.beatThis, context.songHash, noAudio, cache, none, false);
+    out.beatThisSettled = beat.fromCache || beat.unavailableHere;
+    in.beatThis = std::move(beat.outcome);
+    in.beatThisVersion = std::move(beat.version);
+    auto apple = askApple(providers.apple, context.songHash, noAudio, cache, none, false);
+    out.appleSettled = apple.fromCache || apple.unavailableHere;
+    in.apple = std::move(apple.outcome);
+    in.appleVersion = std::move(apple.version);
+
+    if (in.apple && *in.apple && cacheOn) {
+        const std::vector<double> starts = appleSectionStarts(**in.apple, context.durationSeconds);
+        if (!starts.empty()) {
+            analysis::StructureConfig config;
+            config.boundaries = starts;
+            out.sectionsOverAppleSettled = false;
+            if (auto over = cachedSections(context.trackKey, cache, config)) {
+                out.sectionsOverAppleSettled = true;
+                if (over->structure && !over->structure->sections.empty()) {
+                    in.sectionsOverApple = std::move(over->structure);
+                } else {
+                    in.sectionsOverAppleReason = over->reason;
+                }
+            }
+        }
+    }
+
+    if (cacheOn) {
+        if (auto chroma = cachedKeyChroma(context.harmony, context.trackKey, cache)) {
+            SongInput song;
+            song.durationSeconds = context.durationSeconds;
+            const SongKeys keys = findKeys(song, *chroma);
+            in.engine.key = engineKeyAnswer(keys.whole, context.engineVersion, context.durationSeconds, in.engine.keyReason);
+        } else {
+            in.engine.keyReason = "the key has not been worked out for this song";
+        }
+    }
+    return out;
 }
 
 } // namespace avgen::music

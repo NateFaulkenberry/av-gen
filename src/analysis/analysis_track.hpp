@@ -60,6 +60,9 @@ struct TrackedGrid {
     MeterEstimate meter;
     std::string sourceKey; // "" = the mix
     bool manual = false;   // ADR-1783: the project's manual beat clock (tempo override + one marked beat)
+    // ADR-3204: the grid is the beats the project stored (`songAnalysis`): who made them ("beat-this", "engine"), else "".
+    std::string stored;
+    int beatsPerBar = 0;   // ADR-3204: the stored beats per bar; 0 = not known (the engine's 4 is assumed)
     [[nodiscard]] double beatSeconds() const {
         return beats.tempoBpm > 0.0f ? 60.0 / static_cast<double>(beats.tempoBpm) : 0.0;
     }
