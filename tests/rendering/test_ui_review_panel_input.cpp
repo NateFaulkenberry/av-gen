@@ -932,7 +932,8 @@ bool penVertexNear(ImVec2 p, float tol = 4.0f) {
 void pencilStroke(Harness& h, ImVec2 a, ImVec2 b, bool shift = false, bool late = false) {
     h.move(a);
     if (shift) {
-        h.keyDown(ImGuiKey_LeftShift);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+        h.frame();
     }
     h.keyDown(ImGuiKey_D);
     h.press();
@@ -951,7 +952,8 @@ void pencilStroke(Harness& h, ImVec2 a, ImVec2 b, bool shift = false, bool late 
         h.keyUp(ImGuiKey_D);
     }
     if (shift) {
-        h.keyUp(ImGuiKey_LeftShift);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+        h.frame();
     }
 }
 
@@ -1084,11 +1086,11 @@ TEST_CASE("Pencil: undo and redo are the app's, in one order with a scene edit, 
     };
     const auto strokes = [&] { return r.model.notes().openDrawings().size(); };
 
-    sceneEdit(origin + 1.0f, origin);
+    sceneEdit(origin + 0.25f, origin);
     pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.5f, 0.3f));
     pencilStroke(r.h, at(picture, 0.2f, 0.7f), at(picture, 0.6f, 0.7f), true);
     REQUIRE(strokes() == 2);
-    sceneEdit(origin + 2.0f, origin + 1.0f);
+    sceneEdit(origin + 0.5f, origin + 0.25f);
 
     // The menu names the action; one order: the scene edit, the arrow, the line, the older scene edit.
     CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Move Alien");
@@ -1097,7 +1099,7 @@ TEST_CASE("Pencil: undo and redo are the app's, in one order with a scene edit, 
     CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Draw Arrow");
     REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
     CHECK(strokes() == 1);
-    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 1.0f); // a stroke undo leaves the scene
+    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 0.25f); // a stroke undo leaves the scene
     r.h.frames(2);
     CHECK_FALSE(penVertexNear(at(picture, 0.6f, 0.7f))); // gone from the picture
     CHECK(penVertexNear(at(picture, 0.2f, 0.3f)));
@@ -1112,7 +1114,7 @@ TEST_CASE("Pencil: undo and redo are the app's, in one order with a scene edit, 
     r.h.frames(2);
     CHECK(penVertexNear(at(picture, 0.6f, 0.7f)));
     REQUIRE(r.edits->execute(app::EditAction::Redo, *r.engine));
-    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 2.0f);
+    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 0.5f);
     CHECK(strokes() == 2);
 
     // A new stroke after an undo drops what could be redone.
@@ -1194,12 +1196,12 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
     // (Measured as the extent of dark-outline vertices across the stroke at its middle.)
     const auto thickness = [&](const ViewRect& img) {
         const ImDrawData* data = ImGui::GetDrawData();
-        const float cx = img.x + img.w * 0.45f;
+        const float cx = img.x + img.w * 0.3f; // the stroke's round start cap
         float lo = 1e9f, hi = -1e9f;
         const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
         for (int i = 0; i < data->CmdListsCount; ++i) {
             for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-                if (v.col == dark && std::abs(v.pos.x - cx) < 3.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 1.5f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
                     lo = std::min(lo, v.pos.y);
                     hi = std::max(hi, v.pos.y);
                 }

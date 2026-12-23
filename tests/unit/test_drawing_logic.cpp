@@ -230,28 +230,28 @@ TEST_CASE("A drawing's undo steps share the one history, in order, and touch not
         edits.history().push(std::move(c));
     };
 
-    sceneEdit("Move Alien", origin, origin + 1.0f);
+    sceneEdit("Move Alien", origin, origin + 0.25f);
     engine.markProjectSaved();
     draw("Draw");
     CHECK_FALSE(engine.revisions().dirty()); // a drawing is not an edit of the project
-    sceneEdit("Rotate Alien", origin + 1.0f, origin + 2.0f);
+    sceneEdit("Rotate Alien", origin + 0.25f, origin + 0.5f);
     CHECK(engine.revisions().dirty());
 
     // One order: the scene edit first, then the drawing, then the older scene edit.
     CHECK(edits.menuLabel(app::EditAction::Undo) == "Undo Rotate Alien");
     REQUIRE(edits.execute(app::EditAction::Undo, engine));
     CHECK(strokes == 1); // undoing a scene edit left the stroke alone
-    CHECK(engine.params().find(path)->baseComponent(0) == origin + 1.0f);
+    CHECK(engine.params().find(path)->baseComponent(0) == origin + 0.25f);
     CHECK(edits.menuLabel(app::EditAction::Undo) == "Undo Draw");
     REQUIRE(edits.execute(app::EditAction::Undo, engine));
     CHECK(strokes == 0);
-    CHECK(engine.params().find(path)->baseComponent(0) == origin + 1.0f); // undoing the stroke left the scene alone
+    CHECK(engine.params().find(path)->baseComponent(0) == origin + 0.25f); // undoing the stroke left the scene alone
     CHECK_FALSE(engine.revisions().dirty());
     CHECK(edits.menuLabel(app::EditAction::Redo) == "Redo Draw");
     REQUIRE(edits.execute(app::EditAction::Redo, engine));
     CHECK(strokes == 1);
     REQUIRE(edits.execute(app::EditAction::Redo, engine));
-    CHECK(engine.params().find(path)->baseComponent(0) == origin + 2.0f);
+    CHECK(engine.params().find(path)->baseComponent(0) == origin + 0.5f);
     CHECK(strokes == 1);
 }
 
