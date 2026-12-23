@@ -10,9 +10,11 @@
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
 #include "app/workspace_journal.hpp"
+#include "assets/image.hpp"
 #include "integration/fake_claude_rig.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/drawing_export.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -644,4 +646,246 @@ TEST_CASE("A message sent as the request ends is in that request or in the next,
         INFO(i);
         CHECK(s.reads("late words " + std::to_string(i) + ".") == 1);
     }
+}
+
+// ---- a held message and its notes -----------------------------------------------------------------------------------
+
+namespace {
+
+std::string pinNote(Studio& s, const std::string& words) {
+    NoteDraft d;
+    d.x = 0.4;
+    d.y = 0.6;
+    d.time = 12.0;
+    d.text = words;
+    const std::string id = s.model.addNote(d, std::chrono::system_clock::now());
+    REQUIRE_FALSE(id.empty());
+    return id;
+}
+// The request ends, and Create has not seen it yet: what is typed now is held.
+void endsUnseen(Studio& s, const std::shared_ptr<ai::AgentTask>& task) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!task->finished() && std::chrono::steady_clock::now() < deadline) {
+        s.plane.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE(task->finished());
+}
+bool idle(Studio& s) {
+    return s.until([&] { return !s.model.composerFacts(false).taskRunning && s.model.waiting().empty(); });
+}
+// The note went once, with what carried `words`, and Studio says so.
+void wentWith(Studio& s, const std::string& note, const std::string& noteWords, const std::string& words) {
+    REQUIRE(s.model.log().newest() != nullptr);
+    CHECK(statusOf(*s.model.log().newest()) == IterationStatus::Done); // one that failed gives its notes back
+    json given;
+    CHECK(s.reads(words, &given) == 1);
+    CHECK(given.value("text", "").find(noteWords) != std::string::npos);
+    CHECK(s.reads(noteWords) == 1);
+    CHECK(s.model.notes().find(note)->status == "sent");
+}
+
+} // namespace
+
+TEST_CASE("A message held as the request ends goes as the next one with the open notes", "[integration][ai][claude][livechat][notes]") {
+    const std::string when = GENERATE("note first", "note after the message", "held by a show");
+    INFO(when);
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({said("Done.")})},
+                          {"onMessage", json::array({json{{"contains", "adjust the background"}, {"turns", json::array({said("Adjusted.")})}}})}});
+    const auto task = s.start("a valley");
+    const std::string early = when == "note first" ? pinNote(s, "this hill is too bright") : std::string{};
+    s.store.show.active = when == "held by a show";
+    endsUnseen(s, task);
+    s.model.queue("adjust the background");
+    const std::string note = early.empty() ? pinNote(s, "this hill is too bright") : early;
+    if (s.store.show.active) {
+        s.frame();
+        CHECK(s.model.waiting().size() == 1);
+        CHECK(s.model.notes().find(note)->status == "open");
+        s.store.show.active = false;
+    }
+    REQUIRE(idle(s));
+    wentWith(s, note, "this hill is too bright", "adjust the background");
+    REQUIRE(s.model.log().iterations().size() == 2);
+    CHECK(s.model.notes().find(note)->sentIn == s.model.log().iterations().back().id);
+    // The journal says the same: a reopened project does not offer the note again.
+    const auto read = app::readJournal(app::journalPath(s.folder));
+    REQUIRE(read);
+    REQUIRE(read->notes.size() == 1);
+    CHECK(read->notes.front().status == "sent");
+}
+
+TEST_CASE("Messages held through a pause go with the open notes when the request goes on, the notes once and with the first",
+          "[integration][ai][claude][livechat][notes]") {
+    Studio s;
+    s.rig.scriptJson(failing(json::array({json{{"delayMs", 1500}, {"text", "Going on."}, {"toolCalls", json::array({makes("c2", "far")})}}, said("Both are there.")})));
+    const auto task = s.start("near and far");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    REQUIRE(paused(task));
+    const std::string note = pinNote(s, "this hill is too bright");
+    s.say("adjust the background");
+    s.say("and the sky");
+    CHECK(s.model.waiting().size() == 2);
+    CHECK(s.model.notes().find(note)->status == "open");
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(idle(s));
+    wentWith(s, note, "this hill is too bright", "adjust the background");
+    CHECK(s.reads("and the sky") == 1);
+}
+
+TEST_CASE("A message that comes back unread with its note goes again with it, into the request or as the next one",
+          "[integration][ai][claude][livechat][notes]") {
+    const std::string way = GENERATE("resume", "keep", "undo, then Send");
+    INFO(way);
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({json{{"text", "It works."},
+                                                      {"goOn", true},
+                                                      {"delegations", json::array({agent("toolu_E", "engine", json::array({makes("e1", "near"), makes("e2", "far")}), 1200)})}},
+                                                 json{{"delayMs", 20000}, {"text", "Never said."}}})},
+                          {"onMessage", json::array({json{{"contains", "stopped with an error"}, {"turns", json::array({said("Going on.")})}},
+                                                     json{{"contains", "make it blue"}, {"turns", json::array({said("Blue.")})}}})}});
+    const auto task = s.start("near and far");
+    REQUIRE(s.until([&] { return s.nodeExists("near"); }));
+    const std::string note = pinNote(s, "this hill is too bright");
+    REQUIRE(s.model.deliver("make it blue"));
+    CHECK(s.model.notes().find(note)->status == "sent");
+    REQUIRE(s.until([&] { return !task->messages().empty() && task->messages()[0].state == ai::TaskMessage::State::Delivered; }));
+    REQUIRE(::kill(s.plane.claudeSession()->pid(), SIGKILL) == 0);
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }, 20.0));
+    REQUIRE(paused(task));
+    CHECK(s.model.waiting() == std::vector<std::string>{"make it blue"});
+    CHECK(s.model.notes().find(note)->status == "open");
+    if (way == "resume") {
+        REQUIRE(s.plane.resumeCurrentTask());
+    } else {
+        REQUIRE(s.plane.stopCurrentTask(way == "keep"));
+        s.frame();
+        if (way != "keep") { // after an undo nothing goes by itself
+            CHECK(s.model.waiting().size() == 1);
+            REQUIRE(s.model.sendWithWaiting("please", std::chrono::system_clock::now()));
+        }
+    }
+    REQUIRE(idle(s));
+    wentWith(s, note, "this hill is too bright", "make it blue");
+}
+
+TEST_CASE("A held message that cannot be sent stays held with its note open, and both go when it can", "[integration][ai][claude][livechat][notes]") {
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({said("Done.")})},
+                          {"onMessage", json::array({json{{"contains", "adjust the background"}, {"turns", json::array({said("Adjusted.")})}}})}});
+    const auto task = s.start("a valley");
+    endsUnseen(s, task);
+    s.frame();
+    ai::ControlPlane refuses{s.engine, nullptr}; // configured, and starts nothing
+    s.rig.apply(refuses, "acc-chat");
+    s.model.plane = &refuses;
+    const std::string note = pinNote(s, "this hill is too bright");
+    s.model.queue("adjust the background");
+    for (int i = 0; i < 3; ++i) {
+        s.model.update(std::chrono::system_clock::now());
+    }
+    CHECK_FALSE(s.model.sendWithWaiting("now", std::chrono::system_clock::now()));
+    CHECK(s.model.waiting() == std::vector<std::string>{"adjust the background"});
+    CHECK(s.model.notes().find(note)->status == "open");
+    s.model.plane = &s.plane;
+    REQUIRE(idle(s));
+    wentWith(s, note, "this hill is too bright", "adjust the background");
+}
+
+TEST_CASE("What only the workspace knows of a note is asked when a held message goes, and it waits for a note being typed",
+          "[integration][ai][claude][livechat][notes]") {
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({said("Done.")})},
+                          {"onMessage", json::array({json{{"contains", "adjust the background"}, {"turns", json::array({said("Adjusted.")})}}})}});
+    bool typing = true;
+    int asked = 0;
+    int told = 0;
+    s.model.host.facts = [&] {
+        ++asked;
+        BriefingFacts f;
+        f.nodeExists = [](const std::string& node) { return node != "Old_Hill"; };
+        return f;
+    };
+    s.model.host.typingNote = [&] { return typing; };
+    s.model.host.notesSent = [&] {
+        ++told;
+        CHECK(s.model.notes().openCount() == 0); // already marked
+    };
+    const auto task = s.start("a valley");
+    endsUnseen(s, task);
+    NoteDraft d;
+    d.node = "Old_Hill";
+    d.text = "this hill is too bright";
+    const std::string note = s.model.addNote(d, std::chrono::system_clock::now());
+    s.model.queue("adjust the background");
+    s.frame();
+    s.frame();
+    CHECK(s.model.waiting().size() == 1);
+    CHECK(asked == 0);
+    s.model.record(s.model.notes().setText(note, "this hill is too bright and too wide"));
+    typing = false;
+    REQUIRE(idle(s));
+    wentWith(s, note, "too bright and too wide", "adjust the background");
+    json given;
+    CHECK(s.reads("adjust the background", &given) == 1);
+    CHECK(given.value("text", "").find("removed from the scene") != std::string::npos);
+    CHECK(asked == 1);
+    CHECK(told == 1);
+}
+
+TEST_CASE("A drawing goes with a held message, its marked picture made then", "[integration][ai][claude][livechat][notes][drawing][adr3271]") {
+    const std::string way = GENERATE("as the next request", "when the request goes on");
+    INFO(way);
+    const bool next = way == "as the next request";
+    Studio s;
+    json script = next ? json{{"turns", json::array({said("Done.")})}, {"onMessage", json::array()}}
+                       : failing(json::array({json{{"delayMs", 1500}, {"text", "Going on."}}, said("Done.")}));
+    script["onMessage"].push_back(json{{"contains", "adjust the background"}, {"turns", json::array({said("Adjusted.")})}});
+    s.rig.scriptJson(script);
+    const fs::path still = s.folder / "still.png";
+    REQUIRE(assets::writePng(still, 64, 64, std::vector<std::uint8_t>(64 * 64 * 4, 200)).has_value());
+    const auto task = s.start("near");
+    if (next) {
+        endsUnseen(s, task);
+    } else {
+        REQUIRE(s.until([&] { return paused(task) || task->finished(); }));
+        REQUIRE(paused(task));
+    }
+    NoteDraft d;
+    d.kind = "drawing";
+    d.shape = "arrow";
+    d.points = {0.1f, 0.2f, 0.8f, 0.9f};
+    d.source = "result";
+    d.outputJob = "job-1";
+    d.outputFile = still.string();
+    const std::string drawing = s.model.addNote(d, std::chrono::system_clock::now());
+    REQUIRE_FALSE(drawing.empty());
+    // As the workspace does: the marked picture is written when the briefing is asked for.
+    s.model.host.facts = [&] {
+        BriefingFacts f;
+        for (const Note* n : s.model.notes().openDrawings()) {
+            const auto made = writeMarkedPicture(n->outputFile, n->outputFrame, {StrokeData{n->shape, n->points}}, s.folder / "references",
+                                                 drawingStem(n->id));
+            REQUIRE(made.has_value());
+            f.drawingFiles[n->id] = DrawingFiles{fs::relative(made->marked, s.folder).generic_string(), "still.png"};
+        }
+        for (const auto& [id, files] : f.drawingFiles) {
+            s.model.record(s.model.notes().setMarked(id, files.marked));
+        }
+        return f;
+    };
+    s.model.queue("adjust the background");
+    if (!next) {
+        s.frame();
+        CHECK(s.model.notes().find(drawing)->status == "open");
+        CHECK_FALSE(fs::exists(s.folder / "references"));
+        REQUIRE(s.plane.resumeCurrentTask());
+    }
+    REQUIRE(idle(s));
+    wentWith(s, drawing, "[drawing]", "adjust the background");
+    const std::string marked = s.model.notes().find(drawing)->marked;
+    REQUIRE_FALSE(marked.empty());
+    CHECK(fs::exists(s.folder / marked));
+    CHECK(s.reads("marked picture " + marked) == 1);
 }

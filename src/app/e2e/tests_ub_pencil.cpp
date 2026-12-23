@@ -36,9 +36,81 @@ std::string fakeLogText(Driver& d) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+void addHeldDrawingTest(std::vector<TestDef>& out) {
+    T t("regress.held-message-keeps-drawing", "regress", "a message held by a pause goes with the drawing made for it");
+    t.screen("Create > Results, conversation")
+        .component("review viewer pencil, composer, pause banner, edit history")
+        .expect("with the request paused, a stroke is drawn on a clip and a message is sent: both are held; Resume sends the message once "
+                "with the marked picture, and the drawing leaves the list and has no undo step");
+    t.tag("real-input").tag("regress");
+    t.step("project", needProject, 20.0)
+        .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+        .step("render a clip", [](Driver& d) { return renderClip(d, "renders/e2e-p2.mov"); }, 60.0)
+        .waitFor("its card is listed", [](Driver& d) { return d.create() != nullptr && cardOf(d, "e2e-p2.mov") >= 0; }, "the clip's card", 90.0)
+        .type("a request that stops part-way", byId(kThread, "##message"), "ERROR-PART make the marker")
+        .click("Send", exactly(kThread, "Send"))
+        .waitFor("paused",
+                 [](Driver& d) {
+                     const auto* it = d.create()->model().log().newest();
+                     return it != nullptr && ui::workspace::statusOf(*it) == ui::workspace::IterationStatus::Paused;
+                 },
+                 "the pause after the error", 30.0);
+    showClip(t, "e2e-p2.mov")
+        .step("D and drag: a line", [](Driver& d) { return drawFrom(d, "D", 0.2f, 0.3f, 0.6f, 0.5f); })
+        .frames("settle", 6)
+        .type("the message", byId(kThread, "##message"), "REVISE-PENCIL held with a drawing")
+        .click("Send it", exactly(kThread, "Send"))
+        .frames("settle", 10)
+        .check("the message is held and the drawing is open",
+               [](Driver& d) -> std::optional<std::string> {
+                   return d.create()->model().waiting().size() == 1 && openDrawings(d) == 1
+                              ? std::nullopt
+                              : std::optional<std::string>("the message is not held, or the drawing is gone");
+               })
+        .click("Resume", exactly(kThread, "Resume"))
+        .waitFor("the message went and the work ends",
+                 [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning && d.create()->model().waiting().empty(); },
+                 "nothing held and nothing running", 40.0)
+        .frames("settle", 15)
+        .check("one request held the words and the marked picture",
+               [](Driver& d) -> std::optional<std::string> {
+                   std::ifstream in(d.outDir() / "fake-claude.jsonl");
+                   int times = 0;
+                   bool marked = false;
+                   for (std::string line; std::getline(in, line);) {
+                       if (line.find("REVISE-PENCIL held with a drawing") != std::string::npos && line.find("\"event\":\"user\"") != std::string::npos) {
+                           ++times;
+                           marked = line.find("[drawing]") != std::string::npos && line.find("-marked.png") != std::string::npos;
+                       }
+                   }
+                   return times == 1 && marked ? std::nullopt
+                                               : std::optional<std::string>(fmt::format("given {} times, {} the marked picture", times, marked ? "with" : "without"));
+               })
+        .check("the drawing left the list and has no undo step",
+               [](Driver& d) -> std::optional<std::string> {
+                   if (openDrawings(d) != 0) {
+                       return std::string("the drawing is still open");
+                   }
+                   for (const std::string& label : d.historyLabels()) {
+                       if (label.starts_with("Draw")) {
+                           return fmt::format("the history still holds \"{}\"", label);
+                       }
+                   }
+                   return std::nullopt;
+               })
+        .cleanup("what is held", [](Driver& d) { d.create()->model().clearWaiting(); return StepResult::done(); })
+        .cleanup("put the viewer's mode back", restoreModeStep)
+        .cleanup("remove its drawing", [](Driver& d) { removeNotesOn(d, {"e2e-p2.mov"}); return StepResult::done(); })
+        .cleanup("remove the clip", [](Driver& d) { removeRenders(d, {"e2e-p2.mov"}); return StepResult::done(); })
+        .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
+        .cleanup("undo the marker", [](Driver& d) { return d.key("Cmd+Z"); });
+    out.push_back(t.take());
+}
+
 } // namespace
 
 void addUiBatchPencilTests(std::vector<TestDef>& out) {
+    addHeldDrawingTest(out);
     T t("regress.pencil-draw-undo-send", "regress",
         "D and a drag draw on a clip frame; undo and redo are the app's; Send carries the marked picture and the clean one");
     t.screen("Create > Results, conversation")
