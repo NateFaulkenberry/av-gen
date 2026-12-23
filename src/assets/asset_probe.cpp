@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <set>
 
 namespace avgen::assets {
 
@@ -197,7 +198,27 @@ Result<json> readGltfDocument(const fs::path& path, std::string* container) {
         text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         if (container != nullptr) *container = "gltf";
     }
-    json doc = json::parse(text, nullptr, false);
+    // JSON readers disagree about a key written twice (this one keeps the last, the loader's the first), so a document
+    // could show one file here and load another. Refused where it would matter: what names a file.
+    std::vector<std::set<std::string>> open;
+    bool repeated = false;
+    const json::parser_callback_t watch = [&](int, json::parse_event_t event, json& parsed) {
+        if (event == json::parse_event_t::object_start) {
+            open.emplace_back();
+        } else if (event == json::parse_event_t::object_end && !open.empty()) {
+            open.pop_back();
+        } else if (event == json::parse_event_t::key && !open.empty()) {
+            const auto& key = parsed.get_ref<const std::string&>();
+            if ((key == "uri" || key == "buffers" || key == "images") && !open.back().insert(key).second) {
+                repeated = true;
+            }
+        }
+        return true;
+    };
+    json doc = json::parse(text, watch, false);
+    if (repeated) {
+        return fail("'{}' names its files twice", path.filename().string());
+    }
     if (doc.is_discarded() || !doc.is_object() || !doc.contains("asset")) {
         return fail("'{}' is not a glTF document", path.filename().string());
     }

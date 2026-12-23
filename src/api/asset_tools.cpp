@@ -8,6 +8,7 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/cpu_jobs.hpp"
+#include "api/gltf_sidecars.hpp"
 #include "api/jobs.hpp"
 #include "api/path_policy.hpp"
 #include "api/session.hpp"
@@ -70,7 +71,7 @@ struct Resolved {
 
 // The id or path of one file, as asset.get resolves it: PathPolicy, then the catalogue's classifier on that one file.
 std::expected<Resolved, ai::ToolError> resolveAsset(const std::string& given, ai::ToolContext& ctx) {
-    const auto resolved = ctx.paths().forRead(given);
+    const auto resolved = ctx.paths().forImport(given);
     if (!resolved) return std::unexpected(resolved.error());
     Resolved out;
     out.folder = ctx.paths().projectFolder();
@@ -93,6 +94,12 @@ std::expected<Resolved, ai::ToolError> resolveAsset(const std::string& given, ai
     }
     out.file = *resolved;
     out.record = std::move(*record);
+    // The worker loads the model, and with it every file the model names: each is judged here, where the policy is.
+    if (out.record.type == "model" && ctx.paths().hasReadableFolders()) {
+        if (auto sidecars = gltfSidecars(out.file, ctx.paths(), SidecarUse::Look); !sidecars) {
+            return std::unexpected(sidecars.error());
+        }
+    }
     if (manifest && out.record.id.starts_with("asset://project/")) {
         if (const auto* entry = manifest->findByPath("assets/" + out.record.id.substr(16))) out.entry = *entry;
     }
@@ -248,8 +255,10 @@ void registerAssetTools(ai::ToolRegistry& registry) {
         "summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an "
         "audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the "
         "project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). "
-        "asset.get is the cheap tier of the same facts.",
-        schema::object({{"id", schema::string("An asset://project/ id, or a file path")},
+        "asset.get is the cheap tier of the same facts. A file in one of the person's readable folders (session.info "
+        "lists them) can be inspected where it is; asset.import brings it into the project.",
+        schema::object({{"id", schema::string("An asset://project/ id, or the path of a file in the project or in a folder "
+                                              "this session may read")},
                         {"depth", schema::string("structure (default) or load", {"structure", "load"})},
                         {"limit", schema::integer("Most nodes, meshes, materials and images listed (default 500)", 1, 100000)}},
                        {"id"}),
@@ -264,7 +273,8 @@ void registerAssetTools(ai::ToolRegistry& registry) {
         "file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU "
         "software rasteriser over the engine's load of it (flat shading, base colours, one three-quarter view): no "
         "GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.",
-        schema::object({{"id", schema::string("An asset://project/ id, or a file path")},
+        schema::object({{"id", schema::string("An asset://project/ id, or the path of a file in the project or in a folder "
+                                              "this session may read")},
                         {"width", schema::integer("Box the thumbnail fits in, pixels (default 128)", 16, 1024)},
                         {"height", schema::integer("Box the thumbnail fits in, pixels (default 128)", 16, 1024)}},
                        {"id"}),

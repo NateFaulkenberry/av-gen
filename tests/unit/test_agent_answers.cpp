@@ -240,8 +240,11 @@ TEST_CASE("project.list in Studio: the projects in the readable folders, read-on
     CHECK(r.result.at("files").at(2) == (library / "Neon Dreams" / "Neon Dreams.json").string());
     CHECK(r.result.at("root").is_null());
     CHECK(r.result.at("readOnlyRoots") == json::array({(home / "Desktop").string(), library.string()}));
-    // Listing is all it is: the engine session still cannot read there (the agents use Claude Code's Read).
-    CHECK_FALSE(plane.session().call("asset.get", json{{"id", (library / "Neon Dreams" / "Neon Dreams.json").string()}}).success);
+    // Listing is no way in: another project may be looked at and copied from (ADR-3192), never opened from here.
+    const api::CallResult open = plane.session().call("project.open", json{{"path", (library / "Neon Dreams" / "Neon Dreams.json").string()}});
+    REQUIRE_FALSE(open.success);
+    REQUIRE(open.error);
+    CHECK(open.error->code == ai::ToolErrorCode::PermissionDenied);
 
     SECTION("no readable folders: an empty list, still not a refusal") {
         plane.setReadableFolders({}, env);
