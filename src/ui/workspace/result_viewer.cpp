@@ -45,8 +45,8 @@ void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU3
 // The pencil where the pointer is while D is held over the picture: its tip at the pointer, drawn over everything (a
 // slanted body in the pen's red with a dark outline); an arrow's pencil carries a small arrowhead at its foot.
 void drawPencilCursor(ImDrawList& dl, ImVec2 tip, bool arrow) {
-    const ImU32 dark = IM_COL32(14, 14, 14, 255);
-    const ImU32 red = IM_COL32(255, 36, 36, 255);
+    const ImU32 dark = palette().penOutline;
+    const ImU32 red = palette().pen;
     const ImVec2 a(tip.x + 2.0f, tip.y - 2.0f);
     const ImVec2 b(tip.x + 15.0f, tip.y - 15.0f);
     dl.AddLine(a, b, dark, 8.0f);

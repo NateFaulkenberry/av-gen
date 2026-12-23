@@ -76,6 +76,8 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.held = col(t.held);
     p.waiting = col(t.waiting);
     p.focus = col(t.focus);
+    p.pen = col(t.pen);
+    p.penOutline = col(t.penOutline);
     return p;
 }
 
