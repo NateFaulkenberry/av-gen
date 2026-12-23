@@ -1,0 +1,150 @@
+#pragma once
+
+// Runs the detectors, once for each simulation step, and owns what they remember between steps (ADR-3231).
+//
+// The host says what is in the world (`configure`) and where it all is at each step (`step`); this writes the log.
+// It holds no pointer to anyone who reads it.
+
+#include "contact/contact_log.hpp"
+#include "contact/feet.hpp"
+#include "contact/statics.hpp"
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace avgen::contact {
+
+// The surface under a point, whatever answers for it: the terrain or a model.
+struct Ground {
+    bool found = false;
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    std::string_view node;
+    std::string_view surface;
+    std::int32_t instance = -1;
+    bool water = false;
+};
+// The first surface straight down from `from`, no further than `reach`.
+using GroundFn = std::function<Ground(const glm::vec3& from, float reach)>;
+
+// Something that moves.
+struct Body {
+    std::string name;
+    // A character: its skeleton and the joints that are its feet.
+    const scene::Skeleton* skeleton = nullptr;
+    std::vector<std::string> feet;
+    // A thing: its box, in its own space.
+    glm::vec3 lo{0.0f}, hi{0.0f};
+};
+
+struct Playing {
+    const std::vector<scene::AnimationClip>* clips = nullptr;
+    const std::vector<scene::ContactTrack>* contacts = nullptr; // the clip's own, when the rig has them
+    std::size_t clip = 0;
+    float time = 0.0f; // clip seconds
+    float rate = 1.0f; // clip seconds in a second
+};
+
+struct BodyStep {
+    glm::mat4 world{1.0f};
+    bool active = true;
+    bool feetPlanted = false; // the feet are put on the ground after the clip has placed them
+    Playing playing;
+};
+
+class Recorder {
+public:
+    void clear();
+    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids);
+    // Back to nothing having happened.
+    void reset();
+    // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
+    // playhead draws the same second again and again.
+    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground);
+
+    // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
+    // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
+    void measure(std::size_t body, const BodyStep& in, std::span<const glm::vec3> joints, std::span<const std::uint8_t> straight,
+                 const GroundFn& ground, std::vector<DrawnFoot>& out);
+
+    [[nodiscard]] const ContactLog& log() const { return log_; }
+    [[nodiscard]] const std::vector<Body>& bodies() const { return bodies_; }
+    [[nodiscard]] const std::vector<std::string>& parts(std::size_t body) const { return parts_[body]; } // as its `feet`
+    [[nodiscard]] const PlantField& plants() const { return plants_; }
+    [[nodiscard]] const SolidMeshes& solids() const { return solids_; }
+    [[nodiscard]] FootLibrary& feet() { return feet_; }
+
+    struct FootMemory {
+        bool down = false;
+        bool recorded = false;
+        std::uint32_t record = 0;
+        [[nodiscard]] bool operator==(const FootMemory&) const = default;
+    };
+    struct Touching {
+        std::uint32_t what = 0; // a plant, or a body
+        std::uint32_t record = 0;
+        [[nodiscard]] bool operator==(const Touching&) const = default;
+    };
+    struct BodyMemory {
+        bool seen = false;
+        glm::mat4 world{1.0f};
+        std::vector<FootMemory> feet;
+        std::vector<Touching> plants; // ascending
+        std::vector<Touching> bodies; // ascending; those later in the list than this one
+        bool resting = false;
+        std::uint32_t restingRecord = 0;
+        float gap = 0.0f; // a thing's, last step
+        glm::vec3 lastSample{0.0f};
+        bool sampled = false;
+        [[nodiscard]] bool operator==(const BodyMemory&) const = default;
+    };
+    // Everything the next step reads, and the log so far.
+    struct Snapshot {
+        ContactLog log;
+        std::vector<BodyMemory> bodies;
+        double last = -1.0;
+        [[nodiscard]] std::size_t bytes() const;
+    };
+    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, last_}; }
+    void restore(const Snapshot& snapshot);
+
+private:
+    struct Shape { // this step's, in metres
+        glm::vec3 base{0.0f}; // under the middle of it, at its lowest
+        float radius = 0.0f;
+        float height = 0.0f;
+        glm::vec3 facing{0.0f, 0.0f, 1.0f};
+    };
+    [[nodiscard]] Shape shapeOf(std::size_t body, const glm::mat4& world) const;
+    void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
+    void stepBodies(double now, std::span<const BodyStep> bodies);
+    void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void samplePath(std::size_t body, double now, const Shape& shape);
+    void leave(std::size_t body, double now);
+
+    std::vector<Body> bodies_;
+    std::vector<BodySize> sizes_;
+    std::vector<std::vector<std::string>> parts_;
+    PlantField plants_;
+    SolidMeshes solids_;
+    FootLibrary feet_;
+    ContactLog log_;
+    std::vector<BodyMemory> memory_;
+    std::vector<Shape> shapes_, before_; // scratch
+    std::vector<std::uint8_t> jumped_;
+    std::vector<Touching> touching_;
+    double last_ = -1.0;
+};
+
+// 0..1: a footfall or a landing at `speed` metres a second by something `height` metres tall. A giant's foot comes
+// down faster than a mouse's for the same step.
+[[nodiscard]] float impactIntensity(float speed, float height);
+
+} // namespace avgen::contact

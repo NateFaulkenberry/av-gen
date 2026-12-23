@@ -2,6 +2,7 @@
 #include "api/open_for_write.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
+#include "app/contact_scan.hpp"
 #include "app/project_paths.hpp"
 
 #include "scene/authored_cut.hpp"
@@ -603,6 +604,7 @@ std::optional<TempoSource> tempoSourceFromName(std::string_view name) {
 Engine::Engine(EngineMode mode)
     : mode_(mode), shaderLayers_(params_),
       timePolicy_(mode == EngineMode::Offline ? TimePolicy::Offline : TimePolicy::StoppedAmbient) {
+    contactScans_ = std::make_shared<ContactScans>();
     // Generators that scenes can name (ADR-175). Registering here rather than from a static
     // initialiser keeps the order explicit and keeps `scene` free of any knowledge of what a
     // mushroom is; re-registering a name is defined to replace it, so calling this per Engine is

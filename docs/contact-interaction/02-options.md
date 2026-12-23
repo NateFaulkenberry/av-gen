@@ -82,7 +82,7 @@ Not touched: `src/scene/animation*`, `src/scene/pose_layers*`, `src/entity/*`, `
 | Fixed list of surface types in code | Magical surfaces become second-class |
 | Free names, resolved by a fixed order | **Recommended** |
 
-Order: a painted or authored region, then the node's name, then the material's name, then terrain rules (biome, slope, moisture), then a default by category (ground, water, plant, character). Names are free text; `snow` and `singing moss` are equals. The reply says which step decided. Unreal projects usually trace down from the foot and read a physical material [5]; naming on the material is the same idea.
+Order, as built in M1a: a known word in the material's name, a known word in the node's name, the material's name tidied, the node's name tidied, then a default by category (ground, water, plant, character). Terrain answers with the name of its strongest biome. The material comes first because an imported ground is often one node with several materials. A painted or authored region will go in front of all of these when it exists. Names are free text; `snow` and `singing moss` are equals. The reply says which step decided. Unreal projects usually trace down from the foot and read a physical material [5]; naming on the material is the same idea.
 
 ## 5. Surface memory
 

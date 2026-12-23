@@ -191,6 +191,23 @@ key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
 finished document with `document.validate`, or `project.validate` for the project.
 
+## Ask what touched what
+
+The scene knows what its characters and moving objects touch: feet on ground, bodies against plants and each other, things
+landing. Ask instead of judging from a picture; nothing has to be set up first.
+
+- Start with `contact.summary` for a shot (`{"shot": "meadow"}`) or for seconds (`{"start": 4, "end": 12}`). It names
+  everything that moves, the parts it has, how often it touched something and its near misses.
+- `contact.query` lists the contacts: `{"entity": "visitor", "shot": "meadow", "with": "plant"}` is the plants it brushed.
+  Times are exact, so use them to place a light, a sound or a cut on a footfall. A crowd is counted, not listed.
+- `contact.explain` says why: `{"entity": "visitor", "part": "left_foot", "at": 14.2}` is whether that foot was on the
+  ground and how far off it was drawn; `{"entity": "visitor", "target": "lantern", "shot": "meadow"}` is whether it got
+  there, and how near it came. Fix what the answer names (move the character, lower it, change its path), then ask again.
+- The first question after a change answers `{"state": "scanning", "job": ...}`. `job.wait` that job and ask the same
+  thing again.
+- Surfaces are named from materials. If an answer says "ground" where you expected moss, name the material "Moss". A
+  model is a plant when its name or its material says so, or when its node has the tag `plant`; the tag `solid` says not.
+
 ## Route audio to ideas, not to everything
 
 Drive a few macros and structural parameters, not every parameter. The backbone is `audio.rms` into an energy idea with a
