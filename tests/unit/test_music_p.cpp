@@ -524,7 +524,7 @@ TEST_CASE("a key Apple names that the engine does not is 0.6 and carries the eng
           "[music-p][choose]") {
     auto in = baseInputs();
     in.apple = fakeApple();
-    in.apple->keys = {{0.0, 48.0, "C", "major"}};
+    (*in.apple)->keys = {{0.0, 48.0, "C", "major"}};
     in.appleVersion = "ap";
     const Chosen c = chooseAnswers(in);
     REQUIRE(c.answers.key.value.has_value());
