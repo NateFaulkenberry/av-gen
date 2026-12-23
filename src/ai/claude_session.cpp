@@ -208,9 +208,9 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     for (const fs::path& folder : toolResults.folders) {
         allowed += "," + readRule(folder.string());
     }
-    // The one skill the orchestrator loads when a request depends on the music; only when the plugin itself is passed.
+    // The skills the orchestrator loads when a request depends on the music; only when the plugin itself is passed.
     if (agentsFile && !config.agents.empty()) {
-        if (const fs::path skill = orchestratorSkillFolder(config.pluginDir); !skill.empty()) {
+        for (const fs::path& skill : orchestratorSkillFolders(config.pluginDir)) {
             allowed += "," + readRule(skill.string());
         }
     }

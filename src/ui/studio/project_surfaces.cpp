@@ -848,9 +848,9 @@ void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, c
     for (std::size_t i = 0; i < rows.size() && i < ui.direction.size(); ++i) {
         const DirectionRow& row = rows[i];
         DirectionBox& box = ui.direction[i];
-        if (box.project != state.file.string()) { // another project: the buffer is read again
+        if (box.project != c.documentId()) { // another project: the buffer is read again
             box = DirectionBox{};
-            box.project = state.file.string();
+            box.project = c.documentId();
         }
         // What the engine holds reaches the box only while the person is not in it and has typed nothing uncommitted.
         if (!box.wasActive && !box.edited) {
@@ -909,7 +909,7 @@ void flushDirection(ProjectController& c, SurfaceState& ui, const AppState& stat
     static constexpr const char* kKeys[] = {"world", "mood", "look", "movement", "avoid"};
     for (std::size_t i = 0; i < ui.direction.size(); ++i) {
         DirectionBox& box = ui.direction[i];
-        if (box.edited && box.project == state.file.string() && box.drawnFrame < ImGui::GetFrameCount() - 2 &&
+        if (box.edited && box.project == c.documentId() && box.drawnFrame < ImGui::GetFrameCount() - 2 &&
             state.phase == AppPhase::Project) {
             box.wasActive = false;
             commitDirection(c, box, kKeys[i]);
