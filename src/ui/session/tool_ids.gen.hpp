@@ -189,7 +189,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 174> kAll{
+inline constexpr std::array<ToolId, 175> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
