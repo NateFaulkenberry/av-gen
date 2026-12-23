@@ -117,12 +117,14 @@ public:
     void setAgents(AgentPlan plan);
     // ADR-3085: the folders the person lets the assistant read (Settings > Claude; entries such as "~/Desktop") and the
     // environment the closed places are worked out from. Each launch checks every entry again (ai/file_access.hpp), so
-    // a folder made, removed or re-linked since is seen as it is now. Applies to the next message.
+    // a folder made, removed or re-linked since is seen as it is now. Claude Code's own file tools take it at the next
+    // message, the engine tools at the next call.
     void setReadableFolders(std::vector<std::string> entries, FileAccessEnv env);
     // The app's own content folders (its examples, its source tree's assets/): closed to every role's Read at each launch
     // (appContentDenials). Applies to the next message.
     void setAppContentFolders(std::vector<std::filesystem::path> folders);
-    // What the next launch would pass: the checked folders and the closed places (and the entries refused, with why).
+    // What the next launch would pass, and what the engine tools' paths are judged with at each call: the checked folders
+    // and the closed places (and the entries refused, with why).
     [[nodiscard]] ReadAccess readAccessNow() const;
     // The delegated roles as the next launch will define them (empty: no delegation), and each one's model by role name.
     [[nodiscard]] std::vector<AgentRole> agentRolesNow() const;
@@ -262,6 +264,7 @@ private:
     std::function<std::string()> primer_;
     bool agentMayChangeProject_ = false;
     AgentPlan agentPlan_;
+    [[nodiscard]] ReadAccess readAccessLocked() const; // configMutex_ held
     std::vector<std::string> readableEntries_;        // ADR-3085
     FileAccessEnv fileAccessEnv_ = currentFileAccessEnv({});
     std::vector<std::filesystem::path> appContent_;   // setAppContentFolders

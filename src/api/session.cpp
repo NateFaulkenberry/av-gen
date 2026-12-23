@@ -307,7 +307,7 @@ Result<std::unique_ptr<Session>> Session::create(SessionOptions options, Host& h
     if (options.client.kind == ClientKind::StudioAgent) {
         options.permissions.liveControl = false;
     }
-    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots}) {
+    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots, &options.permissions.settingsReadRoots}) {
         for (const fs::path& root : *roots) {
             if (root.empty() || root.is_relative()) {
                 return fail("session root '{}' is not an absolute path: a root must not depend on the working "
@@ -400,21 +400,22 @@ Result<void> Session::narrow(SessionPermissions narrower) {
     return {};
 }
 
-void Session::setReadableFoldersSource(std::function<std::vector<fs::path>()> source) {
+void Session::setReadAccessSource(ReadAccessSource source) {
     const std::lock_guard lock(readableMutex_);
-    readableSource_ = std::move(source);
+    readAccessSource_ = std::move(source);
+}
+
+ReadAccessSource Session::readAccessSource() const {
+    const std::lock_guard lock(readableMutex_);
+    return readAccessSource_;
 }
 
 std::optional<std::vector<fs::path>> Session::readableFolders() const {
-    std::function<std::vector<fs::path>()> source;
-    {
-        const std::lock_guard lock(readableMutex_);
-        source = readableSource_;
-    }
+    const ReadAccessSource source = readAccessSource();
     if (!source) {
         return std::nullopt;
     }
-    return source();
+    return source().folders;
 }
 
 Result<void> Session::grantWriteRoot(const fs::path& folder) {
@@ -448,7 +449,7 @@ Result<void> Session::setTransactionSink(ai::TransactionSink* sink) {
     return {};
 }
 
-PathPolicy Session::pathsNow() const { return PathPolicy(permissions(), &host_->engine()); }
+PathPolicy Session::pathsNow() const { return PathPolicy(permissions(), &host_->engine(), readAccessSource()); }
 
 std::string Session::transactionKey(const std::string& id) const { return fmt::format("s{}/{}", id_, id); }
 
@@ -1386,7 +1387,7 @@ ToolAvailability Session::availability(std::string_view name) {
 json Session::info(const json& toolNames) {
     app::Engine& engine = host_->engine();
     const PathPolicy paths = pathsNow();
-    json permissionsJson = paths.permissions().toJson();
+    json permissionsJson = paths.permissionsJson();
     const fs::path folder = paths.projectFolder();
     json project{{"state", engine.projectPath().empty() ? "none" : "open"},
                  {"file", engine.projectPath().empty() ? json(nullptr) : json(engine.projectPath().string())},

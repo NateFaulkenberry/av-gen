@@ -28,6 +28,14 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   `scene.create_node` with `asset` set to the returned `asset://project/...` id, plus `name`, `parent`, `position`,
   `rotationDegrees` and a uniform `scale`. It reports the node's world `bounds` in metres: check the size is what you
   meant. A node name must not already exist. `kind: group` makes an empty node to parent things to.
+- **Use something from another project.** The person lets you read some folders outside this project (`session.info`,
+  `permissions.readableFolders`; `project.list` names the projects in them). Find the file with `asset.list_importable`
+  and its `folder` set to that project's folder, check it where it is with `asset.inspect` or `asset.preview`, then
+  `asset.import` it by its full path: the model comes in with its buffers and textures as this project's own copy, and
+  you place the returned id. Sound comes in with `asset.import_audio` or `audio.import_stem`. The other project is only
+  read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
+  the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
+  round it.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
 - **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component). If a route or
   a timeline track overwrites it every frame, the result says so.

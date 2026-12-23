@@ -369,7 +369,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at (Read its files), not to open or save. Use this before opening one rather than guessing a name.",
+      "description": "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -1539,7 +1539,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder). The original is never modified. A .gltf goes into its own folder, assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the glTF's folder is refused). A texture or environment is decoded first and refused if it does not decode; `import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.",
+      "description": "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder), which in Studio includes the person's readable folders and so their other projects: this is how to use a model from one. The original is never modified, moved or linked to. A .gltf goes into its own folder, assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the glTF's folder is refused, and so is a file it names that this session may not read); a .glb that names files outside itself is laid out the same way. A texture or environment is decoded first and refused if it does not decode; `import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: \"version\"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -1678,11 +1678,15 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Audio, glTF scenes and HDR environments the session can reach, by path. Use this to find a file rather than guessing where it lives -- a path outside the folders this session was given is refused, and guessing produces that refusal rather than a file.",
+      "description": "Audio, glTF scenes and HDR environments the session can reach, by path. Use this to find a file rather than guessing where it lives -- a path outside the folders this session was given is refused, and guessing produces that refusal rather than a file. Without `folder` it looks in the open project and the session's own read roots (`searched`). The person's readable folders can be large, so they are named in `readableFolders` and looked through only when you pass one, or a folder inside one, as `folder`: another project's folder, for example. `truncated` says there was more: name a folder further down.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "folder": {
+            "description": "Only this folder and what is under it: one in the project, a read root or a readable folder",
+            "type": "string"
+          },
           "kind": {
             "description": "audio, scene or environment; omit for all",
             "type": "string"
@@ -8345,7 +8349,7 @@
             "description": "{kind, name, version}"
           },
           "permissions": {
-            "description": "The session's fixed permissions"
+            "description": "What the session may do: {readRoots[], writeRoots[], openProjectFolder, projectAccess, gpu, subprocess, liveControl, network}. Studio's assistant also has readableFolders[]: the folders the person lets it read, as they are now. The asset tools list, inspect, preview and import from them; no tool writes there or opens a project there"
           },
           "policy": {
             "description": "authoring or live",
@@ -11623,7 +11627,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth \"structure\" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth \"load\" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts.",
+      "description": "Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth \"structure\" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth \"load\" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts. A file in one of the person's readable folders (session.info lists them) can be inspected where it is; asset.import brings it into the project.",
       "domain": "asset",
       "inputSchema": {
         "additionalProperties": false,
@@ -11637,7 +11641,7 @@
             "type": "string"
           },
           "id": {
-            "description": "An asset://project/ id, or a file path",
+            "description": "An asset://project/ id, or the path of a file in the project or in a folder this session may read",
             "type": "string"
           },
           "limit": {
@@ -11721,7 +11725,7 @@
             "type": "integer"
           },
           "id": {
-            "description": "An asset://project/ id, or a file path",
+            "description": "An asset://project/ id, or the path of a file in the project or in a folder this session may read",
             "type": "string"
           },
           "width": {

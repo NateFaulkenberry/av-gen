@@ -31,9 +31,22 @@
 //      that takes a file therefore takes an id too, with no resolution of its own. Other `asset://` schemes
 //      are refused with `Unsupported` (`asset://engine/` is reserved).
 //
+// Studio's assistant has one thing more (ADR-3192): the folders the person lists in Settings > Claude > Readable folders,
+// and the places that stay closed whatever Settings says, from the same function that builds each Claude launch's rules
+// (ai::resolveReadAccess, through ControlPlane::readAccessNow). They are asked for at each call, so a changed setting
+// holds from the next one.
+//
+//   - `forImport(given)`: what `forRead` allows, and a file in a readable folder. Only for a tool that looks at one file
+//     or copies it into the project (asset.get, inspect, preview, import, the two audio imports, a named listing);
+//     nothing it returns may be stored in a document.
+//   - A closed place is refused in every read root and readable folder, and so is a hard link there (a second name for a
+//     file whose first name may be anywhere).
+//   - A session with no such source (the person's own, `avgen serve`, MCP) is as it was: `forImport` is `forRead`.
+//
 // The engine's own resources (shaders, built-in content, help) are not gated: permissions apply to paths a
 // client names and to files the session writes.
 
+#include "ai/file_access.hpp"
 #include "ai/tool_api.hpp"
 
 #include <nlohmann/json.hpp>
@@ -41,6 +54,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,6 +78,9 @@ enum class ProjectAccess : std::uint8_t {
 struct SessionPermissions {
     std::vector<std::filesystem::path> readRoots;
     std::vector<std::filesystem::path> writeRoots; // implicitly readable
+    // Read roots only while the person's Readable folders cover them (ADR-3192): Studio's assistant has the Desktop here,
+    // so taking the Desktop out of Settings closes it to the engine tools too. Never in force without that source.
+    std::vector<std::filesystem::path> settingsReadRoots;
     // The open project's folder is a read AND write root, whichever folder that is at the moment of the
     // call (owner decision 1, for Studio's assistant). A rule rather than a path, so it follows every way a
     // project is opened -- File > Open, a recent file, `project.open`, `--project` -- without each of them
@@ -80,6 +98,9 @@ struct SessionPermissions {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
+// Where the readable folders and the closed places come from (Studio's assistant); empty for every other session.
+using ReadAccessSource = std::function<ai::ReadAccess()>;
+
 using PathResult = std::expected<std::filesystem::path, ai::ToolError>;
 
 // The refusal a session with no roots at all gives a path tool. One sentence, so every tool says the same.
@@ -91,7 +112,8 @@ public:
     // must not have somewhere guessed for it).
     PathPolicy() = default;
     // `engine` supplies the open project's folder, read at each call (host thread). Null: no project.
-    PathPolicy(SessionPermissions permissions, const app::Engine* engine);
+    // `access`, when given, is asked once, at the first path this policy judges.
+    PathPolicy(SessionPermissions permissions, const app::Engine* engine, ReadAccessSource access = {});
 
     // A path the session may read. `PermissionDenied` outside every readable root (details.path is what
     // was given, details.resolved what it resolved to), `NotFound` when it is inside but does not exist,
@@ -99,6 +121,17 @@ public:
     // with no project open, `PermissionDenied` when it leaves the project's assets folder); another
     // `asset://` scheme is `Unsupported`.
     [[nodiscard]] PathResult forRead(std::string_view given) const;
+    // The same, and a file in one of the person's readable folders: for a tool that only looks at the file or copies it
+    // into the project. A tool that would keep the path, open it as a project or load what it names uses `forRead`.
+    [[nodiscard]] PathResult forImport(std::string_view given) const;
+    // The person's readable folders decide what this session reads (Studio's assistant).
+    [[nodiscard]] bool hasReadableFolders() const { return static_cast<bool>(source_); }
+    // Those folders, resolved, now; empty without the source.
+    [[nodiscard]] std::vector<std::filesystem::path> readableFolders() const;
+    // `file` is in a place that stays closed (false without the source). For a listing; a read asks forRead/forImport.
+    [[nodiscard]] bool closed(const std::filesystem::path& file) const;
+    // What session.info reports: the permissions with the read roots in force now, and `readableFolders`.
+    [[nodiscard]] nlohmann::json permissionsJson() const;
     // A path the session may write (it need not exist). `PermissionDenied` outside every writable root.
     [[nodiscard]] PathResult forWrite(std::string_view given) const;
     // A project is open, the session may write projects, and the project's folder is inside a writable
@@ -114,8 +147,8 @@ public:
     // The asset id of a file in the open project's assets folder (`asset://project/models/x.glb`), the form
     // `AssetRegistry::assetId` gives anchored to the project folder; empty for any other file or no project.
     [[nodiscard]] std::string assetIdFor(const std::filesystem::path& file) const;
-    // The explicit read roots, as given.
-    [[nodiscard]] const std::vector<std::filesystem::path>& readRoots() const { return permissions_.readRoots; }
+    // The explicit read roots, as given, and each settings read root in force now.
+    [[nodiscard]] std::vector<std::filesystem::path> readRoots() const;
     // The folders a listing walks (`asset.list_importable`, `world.list_recipes`): the read roots, then the
     // open project's folder when the session may read it. Write roots are readable but not walked: in
     // Studio the first one is every project the person has, and a listing of all of them is not "media
@@ -128,13 +161,25 @@ public:
     [[nodiscard]] const SessionPermissions& permissions() const { return permissions_; }
 
 private:
+    enum class Purpose : std::uint8_t { Use, Import };
+    enum class Admitted : std::uint8_t { No, Own, Read }; // Own: a write root or the open project
+    struct Access {
+        std::vector<std::filesystem::path> folders;
+        ai::ClosedPlaces closed;
+    };
+    [[nodiscard]] const Access* access() const; // null without a source
     [[nodiscard]] PathResult resolve(std::string_view given) const;
-    [[nodiscard]] bool inside(const std::filesystem::path& full, bool forWriting) const;
+    [[nodiscard]] PathResult read(std::string_view given, Purpose purpose) const;
+    [[nodiscard]] Admitted admitted(const std::filesystem::path& target, Purpose purpose) const;
+    // The write root or project folder that holds `full`, or empty.
+    [[nodiscard]] std::filesystem::path ownRoot(const std::filesystem::path& full, bool forWriting) const;
     // `asset://project/<p>` -> the project-anchored registry, held to `<project>/assets` (ADR-2156).
     [[nodiscard]] PathResult resolveAssetId(std::string_view id) const;
 
     SessionPermissions permissions_;
     const app::Engine* engine_ = nullptr;
+    ReadAccessSource source_;
+    mutable std::shared_ptr<const Access> access_; // asked for once per policy, which is once per call
 };
 
 // True when `full` is `root` or below it, after both are made canonical. Exposed for the compensation log
