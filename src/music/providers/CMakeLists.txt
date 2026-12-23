@@ -37,6 +37,8 @@ if(APPLE)
             COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music"
                     "$<TARGET_FILE_DIR:avgen>/avgen_apple_music"
             VERBATIM)
+        # The install below copies it, so a build of `avgen` alone (tools/package_poc.sh) must make it too.
+        add_dependencies(avgen avgen_apple_music_helper)
         install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music" DESTINATION bin)
     endif()
 endif()
@@ -48,11 +50,13 @@ add_executable(avgen_beat_this_cli EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tools/music_lab/providers/models/beat_this_cli.cpp")
 target_link_libraries(avgen_beat_this_cli PRIVATE avgen_core)
 
-# A quick way to build and run just the provider tests (the full avgen_tests takes far longer to build). The same files
-# are in avgen_tests; this target is not part of any default build.
-add_executable(avgen_music_provider_tests EXCLUDE_FROM_ALL
-    "${CMAKE_SOURCE_DIR}/tests/unit/test_beat_this.cpp"
-    "${CMAKE_SOURCE_DIR}/tests/unit/test_apple_music.cpp"
-    "${CMAKE_SOURCE_DIR}/tests/support/per_process_tmpdir.cpp")
-target_include_directories(avgen_music_provider_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests")
-target_link_libraries(avgen_music_provider_tests PRIVATE avgen_core Catch2::Catch2WithMain)
+if(AVGEN_BUILD_TESTS)
+    # A quick way to build and run just the provider tests (the full avgen_tests takes far longer to build). The same files
+    # are in avgen_tests; this target is not part of any default build.
+    add_executable(avgen_music_provider_tests EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_beat_this.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_apple_music.cpp"
+        "${CMAKE_SOURCE_DIR}/tests/support/per_process_tmpdir.cpp")
+    target_include_directories(avgen_music_provider_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests")
+    target_link_libraries(avgen_music_provider_tests PRIVATE avgen_core Catch2::Catch2WithMain)
+endif()
