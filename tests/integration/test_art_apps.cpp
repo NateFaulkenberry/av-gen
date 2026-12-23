@@ -161,7 +161,8 @@ TEST_CASE("The art role, its skills and its text follow the application set", "[
     }
     CHECK(ai::studioSkillsFor("engine", ai::ArtApps{{app("blender", true)}}) ==
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
-                                   "avgen-studio:shader-layers", "avgen-studio:audio-analysis"});
+                                   "avgen-studio:shader-layers", "avgen-studio:audio-analysis",
+                                   "avgen-studio:audio-visual-direction"});
 }
 
 TEST_CASE("The art sandbox opens a named licence port, denies the GPU and closes further folders only when asked",
