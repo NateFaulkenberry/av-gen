@@ -94,6 +94,17 @@ Outcome<ModelFolder> readModelFolder(const fs::path& dir) {
     }
 }
 
+Outcome<void> requireShippedModel(const ModelFolder& folder) {
+    if (folder.identity.variant != kShippedVariant || folder.identity.precision != kShippedPrecision) {
+        return unavailable("the installed Beat This! model is not the version this app uses");
+    }
+    const auto sum = sha256File(folder.compiled / "weights" / "weight.bin");
+    if (!sum || *sum != kShippedWeightsSha256) {
+        return unavailable("the installed Beat This! model is not the version this app uses");
+    }
+    return {};
+}
+
 Outcome<ModelFolder> locateModel(std::span<const fs::path> roots) {
     std::error_code ec;
     for (const fs::path& root : roots) {
@@ -107,7 +118,8 @@ Outcome<ModelFolder> locateModel(std::span<const fs::path> roots) {
 std::vector<fs::path> defaultModelRoots(const fs::path& exeDir, const fs::path& sourceDir) {
     std::vector<fs::path> roots;
     if (const char* env = std::getenv("AVGEN_BEAT_THIS_DIR"); env != nullptr && *env != '\0') {
-        roots.emplace_back(env);
+        // An explicit folder is the only one asked: a broken one is reported as broken, not quietly replaced by another.
+        return {fs::path(env)};
     }
     if (!exeDir.empty()) {
         roots.push_back(exeDir / "models" / "beat_this");

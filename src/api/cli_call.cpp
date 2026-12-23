@@ -120,7 +120,7 @@ const char* callUsage() {
            "  exit: 0 success, 1 a tool failed (the envelope is still printed), 2 usage, 7 host failure\n";
 }
 
-int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend) {
+int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend, music::SongProviders songProviders) {
     HostFlags flags;
     std::optional<std::string> tool;
     std::optional<json> arguments;
@@ -204,6 +204,7 @@ int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend) {
 
     EngineHostOptions hostOptions;
     hostOptions.renderBackend = std::move(renderBackend);
+    hostOptions.songProviders = std::move(songProviders);
     EngineHost host(std::move(hostOptions));
     host.bindHostThread();
     SessionOptions so;

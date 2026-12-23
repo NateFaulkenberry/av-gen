@@ -117,7 +117,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"project.localize_assets", LiveShow::Never}, // ADR-2791: copies files, rewrites what the project points at
     {"project.apply_fix", LiveShow::Never},       // ADR-2792
     {"audio.remove_stem", LiveShow::Never},
-    {"audio.analyze_song", LiveShow::Never},   // ADR-3200: a CPU job; a show starts no new work
+    {"audio.analyze_song", LiveShow::Never},
+    {"audio.use_analysis", LiveShow::Never}, // ADR-3204: changes the stored analysis; a show starts no new work
     {"audio.compare_stems", LiveShow::Never},  // ADR-3200: grows with the square of the stem count, on the host thread
     {"audio.find_events", LiveShow::Never},      // ADR-3200: 30-45 ms on a five-minute song with 28 stems
     {"audio.compare_sections", LiveShow::Never}, // ADR-3200: 13 ms on the same song

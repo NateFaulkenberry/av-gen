@@ -46,10 +46,21 @@ usually a half bar. Otherwise the engine's 4 stays and is reported as assumed.
 **Confidence.** Beat This!: the model's own probability at its beats, halved when the bars disagree. Key: Apple gives
 none, so it comes from agreement with the engine's own reading: on 558 GiantSteps+ songs Apple's key was exactly right
 89 % of the time where the two agreed and 70 % where they did not (stated as 0.85 and 0.6). Sections: each start's
-strength in the engine's own change curve, and for the whole answer the share of true boundaries found within three
-seconds on the test songs. These are our measurements of Apple's answers; nothing is trained or tuned on them.
+strength in the engine's own change curve, and for the whole answer the mean of the kept starts' strengths (the basis
+text says so; no measured share of boundaries found is stored). These are our measurements of Apple's answers; nothing is trained or tuned on them.
 
 **When it may run.** Only in that background job. Never on open, in playback, or in a live show.
+
+**One model.** The app runs only the official `final0` weights converted at half precision, pinned by checksum. The
+manifest's own checksum only shows that a folder is intact. Any other model counts as not available, and the engine's
+beats are used. The package carries the model in `share/avgen/models/beat_this`, with its licence beside it, or carries
+none of it (`cmake/BeatThisModel.cmake`).
+
+**The stored tempo** is the mean of the regular gaps between beats. The model places beats on 20 ms frames, so the
+middle gap alone read 125 for a song at 124.
+
+**Odd metres.** On the generated 7/8 song the model follows the eighth notes (beat score 0.91, the engine 0.66), but its
+bar lines are wrong (0.38, the engine 0.13). No bar length is stored, and the overview says that 4 is assumed and why.
 
 **Audio for Apple** is a temporary WAV of the decoded song, in the system's temporary folder, deleted when the helper
 ends. It hears the arrangement the project plays, not only one file of it, and the time origin is ours.

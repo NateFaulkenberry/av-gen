@@ -6,6 +6,8 @@
 #   share/avgen/schemas/*.json       the generated contracts (schemas/)
 #   share/avgen/docs/README.md       the package's entry point (docs/api/README.md)
 #   share/avgen/docs/api/*.md        the generated and hand-written API reference (docs/api/)
+#   share/avgen/models/beat_this/    the Beat This! model and its licence, when it has been fetched
+#                                    (cmake/BeatThisModel.cmake)
 #   VERSION.json                     `avgen --describe version`, run on the installed binary
 #   THIRD-PARTY.md                   CREDITS.md and the licences of everything linked into bin/avgen
 #
@@ -42,15 +44,12 @@ install(CODE [[
     endif()
 ]])
 
-# ADR-3200 package K: the Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party
-# data (MIT, with the training-data notes in docs/dependencies.md) and travels with its licence text below.
+# The Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party data (MIT, with the
+# training-data notes in docs/dependencies.md). The weights' checksum has one home, the header the app checks it with.
 set(AVGEN_BEAT_THIS_DIR "${CMAKE_SOURCE_DIR}/models/beat_this")
-if(EXISTS "${AVGEN_BEAT_THIS_DIR}/beat_this_model.json" AND EXISTS "${AVGEN_BEAT_THIS_DIR}/LICENSE-beat_this.txt")
-    set(AVGEN_HAVE_BEAT_THIS TRUE)
-    install(DIRECTORY "${AVGEN_BEAT_THIS_DIR}/" DESTINATION share/avgen/models/beat_this)
-else()
-    set(AVGEN_HAVE_BEAT_THIS FALSE)
-endif()
+file(STRINGS "${CMAKE_SOURCE_DIR}/src/music/providers/beat_this_model.hpp" _bt_pin REGEX "kShippedWeightsSha256")
+string(REGEX MATCH "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+" AVGEN_BEAT_THIS_WEIGHTS_SHA256 "${_bt_pin}")
+include(BeatThisModel)
 
 # ---- THIRD-PARTY.md ------------------------------------------------------------------------------
 # CREDITS.md says the libraries' licence texts must travel with a redistributed binary. Each statically
@@ -132,7 +131,7 @@ if(AVGEN_HAVE_OIDN)
                    doc/LICENSE.txt doc/third-party-programs-oneTBB.txt)
 endif()
 if(AVGEN_HAVE_BEAT_THIS)
-    _avgen_licence("Beat This! (model weights and the code they were converted with)" "MIT" "1.1.0 (final0/small0)"
+    _avgen_licence("Beat This! (model weights and the code they were converted with)" "MIT" "1.1.0 (final0)"
                    "${AVGEN_BEAT_THIS_DIR}" LICENSE-beat_this.txt)
 endif()
 if(APPLE)
