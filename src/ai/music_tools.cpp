@@ -15,7 +15,11 @@
 #include "audio/feeds.hpp"
 #include "audio/source_role.hpp"
 #include "music/compare.hpp"
+#include "music/events.hpp"
+#include "music/harmony.hpp"
+#include "music/loudness.hpp"
 #include "music/overview.hpp"
+#include "music/sections_compare.hpp"
 #include "music/song_job.hpp"
 #include "music/timeline.hpp"
 #include "seq/apply_structure.hpp"
@@ -24,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <set>
 
 namespace avgen::ai {
@@ -60,10 +65,15 @@ ToolAnnotations readAnnotations() {
     return withLive(std::move(a), LiveShow::Safe);
 }
 
-// Reads like the others, but its work grows with the square of the stem count, on the host thread: not in a show.
-ToolAnnotations compareAnnotations() {
+// Reads like the others, but the work is more than a few milliseconds on a long song with many stems, on the host
+// thread: not in a show (ADR-3200). Measured on a five-minute song with 28 stems: events 30 to 45 ms, a section
+// comparison 13 ms, a stem comparison far more.
+ToolAnnotations heavyReadAnnotations(const char* why) {
     ToolAnnotations a = readAnnotations();
-    return withLive(std::move(a), LiveShow::Never, "comparing many stems takes long enough to hold up the live frame");
+    return withLive(std::move(a), LiveShow::Never, why);
+}
+ToolAnnotations compareAnnotations() {
+    return heavyReadAnnotations("comparing many stems takes long enough to hold up the live frame");
 }
 
 // A CPU job that changes no document: it fills the analysis cache. Never in a show: a worker competes with the live
@@ -103,6 +113,8 @@ struct SongRead {
     std::optional<music::SectionsResult> found; // from the analysis cache, when it holds an answer
     music::SectionsForReader sections;
     bool cacheOff = false;
+    Hash128 trackKey;
+    music::HarmonyPlan harmony; // what the key is heard from; the cache keys the chroma on it
 };
 
 SongRead readSong(app::Engine& engine) {
@@ -123,12 +135,18 @@ SongRead readSong(app::Engine& engine) {
         in.stems.push_back(std::move(s));
     }
     const Hash128 key = engine.trackKey();
+    out.trackKey = key;
     out.cacheOff = key == Hash128{};
     if (!out.cacheOff) {
         out.found = music::cachedSections(key, analysis::AnalysisCache::shared());
     }
     out.sections = music::sectionsFor(engine.sequence(), out.found);
     in.sections = out.sections.sections;
+    std::vector<std::pair<std::string, std::filesystem::path>> stemFiles;
+    for (const auto& stem : engine.stems()) {
+        stemFiles.emplace_back(stem.source.key, stem.source.file);
+    }
+    out.harmony = music::planHarmony(in, stemFiles);
     return out;
 }
 
@@ -192,6 +210,31 @@ json sectionsAnswer(const music::SectionsResult& r) {
     return j;
 }
 
+json partJson(const music::PartOutcome& o) {
+    json j{{"state", music::partStateName(o.state)}};
+    if (!o.reason.empty()) {
+        j["reason"] = o.reason;
+    }
+    return j;
+}
+
+// What of the three parts the cache already holds. A part that cannot be worked out in this project (no decoded audio) is
+// not "missing": nothing the job could do would fill it.
+struct PartsStored {
+    bool sections = false;
+    bool key = false;
+    bool loudness = false;
+};
+
+PartsStored partsStored(const SongRead& read) {
+    PartsStored p;
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    p.sections = read.found.has_value();
+    p.key = music::cachedKeyChroma(read.harmony, read.trackKey, cache).has_value();
+    p.loudness = music::cachedLoudness(read.trackKey, cache).has_value();
+    return p;
+}
+
 ToolResult analyzeSong(const json&, ToolContext& ctx) {
     api::Session* session = ctx.session();
     if (session == nullptr) {
@@ -211,30 +254,43 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
                       "the analysis cache is off (AVGEN_ANALYSIS_CACHE), so found sections could not be kept for the other music tools",
                       "turn the cache on and load the project again");
     }
-    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
-    if (const auto stored = music::cachedSections(key, cache)) {
-        json out = sectionsAnswer(*stored);
+    const SongRead read = readSong(engine);
+    const PartsStored stored = partsStored(read);
+    auto audio = engine.audioFile();
+    // Without the decoded audio the key and loudness cannot be worked out here; the job says so rather than failing.
+    const bool canHear = audio != nullptr;
+    if (stored.sections && (stored.key || !canHear) && (stored.loudness || !canHear)) {
+        json out = sectionsAnswer(*read.found);
         out["cached"] = true;
         out["state"] = "done";
-        out["next"] = "audio.get_song_overview reads them; audio.apply_sections writes them into the project";
-        return ToolResult::ok(std::move(out), "sections already found; no job started");
+        json parts{{"sections", partJson({read.found->structure && !read.found->structure->sections.empty() ? music::PartState::Cached
+                                                                                                             : music::PartState::Unavailable,
+                                          read.found->reason})},
+                   {"key", stored.key ? partJson({music::PartState::Cached, {}})
+                                      : partJson({music::PartState::Unavailable, "the song's audio is not loaded, so its key cannot be read"})},
+                   {"loudness", stored.loudness ? partJson({music::PartState::Cached, {}})
+                                                : partJson({music::PartState::Unavailable, "the song's audio is not loaded, so its loudness cannot be measured"})}};
+        out["parts"] = std::move(parts);
+        out["next"] = "audio.get_song_overview reads them; audio.apply_sections writes the sections into the project";
+        return ToolResult::ok(std::move(out), "sections, key and loudness already found; no job started");
     }
     // The same song's job already running: hand back that one rather than start a second.
     for (const api::JobRecord& rec : session->jobs().list()) {
         if (rec.tool == "audio.analyze_song" && !api::jobFinished(rec.state) &&
             rec.request.value("trackKey", std::string{}) == key.hex()) {
-            return ToolResult::ok(json{{"job", rec.id}, {"state", api::jobStateName(rec.state)}, {"kind", "sections"},
+            return ToolResult::ok(json{{"job", rec.id}, {"state", api::jobStateName(rec.state)}, {"kind", "song"},
                                        {"tool", "audio.analyze_song"}, {"cached", false}, {"alreadyRunning", true}},
-                                  rec.id + " is already finding this song's sections");
+                                  rec.id + " is already analysing this song");
         }
     }
     json request{{"trackKey", key.hex()}};
+    SongJobInput input{std::move(track), key, std::move(audio), read.harmony};
     ToolResult started = api::startCpuJob(
-        *session, "audio.analyze_song", "sections", std::move(request),
-        [track = std::move(track), key](api::CpuJobContext& job) {
+        *session, "audio.analyze_song", "song", std::move(request),
+        [input = std::move(input)](api::CpuJobContext& job) {
             api::CpuJobOutcome out;
-            SectionsJobResult r = runSectionsJob(
-                track, key, analysis::AnalysisCache::shared(), [&job] { return job.cancelled(); },
+            SectionsJobResult r = runSongJob(
+                input, analysis::AnalysisCache::shared(), [&job] { return job.cancelled(); },
                 [&job](double fraction, const std::string& phase) { job.progress(fraction, phase); });
             if (r.cancelled) {
                 out.error = ToolError{ToolErrorCode::Cancelled, "the job was cancelled", "submit it again", nullptr};
@@ -250,6 +306,142 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
 }
 
 // ---- audio.get_song_overview ----------------------------------------------------------------------------------------
+
+// ---- what the overview adds: key, loudness, steady beat, silences ----------------------------------------------------
+
+// ADR-3201's honest limit, in words: on music that was not used to build the method the exact key was right under half
+// the time. The overview never states a key as a fact.
+constexpr const char* kKeyNote =
+    "A guess from the pitches heard, not a fact: on electronic music it was the exact key less than half the time in "
+    "testing, and the relative or parallel key is the usual mistake. Check it by ear before building on it.";
+
+constexpr const char* kNotWorkedOut = "Not worked out yet: run audio.analyze_song, then read this again.";
+
+json keyEstimateJson(const music::KeyEstimate& e) {
+    json j = provenanceJson(e.provenance);
+    j.erase("alternatives"); // the doubles of a tempo; a key's are named below
+    j["value"] = e.key ? json(e.key->name()) : json(nullptr);
+    j["verdict"] = e.verdict;
+    json alts = json::array();
+    for (const auto& a : e.alternatives) {
+        alts.push_back(json{{"key", a.key.name()}, {"relation", a.relation}});
+    }
+    j["alternatives"] = std::move(alts);
+    return j;
+}
+
+void addKeyAndLoudness(const SongRead& read, json& out, std::vector<music::Unavailable>& unavailable) {
+    if (read.input.mix == nullptr || read.input.mix->empty()) {
+        return; // the overview already says the mix has no analysis
+    }
+    analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
+    const std::string missing = read.cacheOff ? "The analysis cache is off, so this cannot be kept; turn it on and reload." : kNotWorkedOut;
+    const auto chroma = read.cacheOff ? std::nullopt : music::cachedKeyChroma(read.harmony, read.trackKey, cache);
+    if (chroma) {
+        const music::SongKeys keys = music::findKeys(read.input, *chroma);
+        json key = keyEstimateJson(keys.whole);
+        key["heardFrom"] = chroma->source;
+        key["note"] = kKeyNote;
+        json sections = json::array();
+        const json whole = key.at("value");
+        for (const auto& s : keys.sections) {
+            if (!s.key.key) {
+                continue;
+            }
+            const json value = s.key.key->name();
+            if (value == whole) {
+                continue; // only where it differs from the song's
+            }
+            json j{{"id", s.sectionId}, {"value", value}, {"kind", music::valueKindName(s.key.provenance.kind)}};
+            putIf(j, "confidence", s.key.provenance.confidence);
+            sections.push_back(std::move(j));
+        }
+        key["sections"] = std::move(sections);
+        for (const auto& u : keys.unavailable) {
+            unavailable.push_back({"key: " + u.what, u.reason});
+        }
+        out["key"] = std::move(key);
+    } else {
+        unavailable.push_back({"key", missing});
+    }
+    const auto loud = read.cacheOff ? std::nullopt : music::cachedLoudness(read.trackKey, cache);
+    if (loud) {
+        json j = provenanceJson(loud->provenance);
+        if (loud->integratedLufs) j["integratedLufs"] = round2(*loud->integratedLufs);
+        if (loud->shortTermMaxLufs) j["shortTermMaxLufs"] = round2(*loud->shortTermMaxLufs);
+        if (loud->rangeLu) j["rangeLu"] = round2(*loud->rangeLu);
+        if (loud->truePeakDbtp) j["truePeakDbtp"] = round2(*loud->truePeakDbtp);
+        j["unavailable"] = unavailableJson(loud->unavailable);
+        out["loudness"] = std::move(j);
+    } else {
+        unavailable.push_back({"loudness", missing});
+    }
+}
+
+// The judgement was made when the sections were found and lives with them. It advises; it never takes a beat away.
+void addSteadyBeat(const SongRead& read, json& out, std::vector<music::Unavailable>& unavailable) {
+    if (!read.found || !read.found->structure) {
+        if (read.found || read.cacheOff) {
+            return; // no sections to read it from: the sections' own reason already says why
+        }
+        unavailable.push_back({"steadyBeat", kNotWorkedOut});
+        return;
+    }
+    const analysis::SteadyBeat& b = read.found->structure->steadyBeat;
+    if (b.windows == 0) {
+        unavailable.push_back({"steadyBeat", "There was too little sound to judge whether the beat is steady."});
+        return;
+    }
+    json j{{"looksSteady", b.steady}, {"kind", "estimated"}, {"source", "engine"}, {"confidence", round3(b.confidence)},
+           {"basis", b.basis}};
+    j["advice"] = b.steady
+                      ? "The beat looked steady where it was measured, but that is a judgement, not a fact: check the tempo against "
+                        "a stem that carries the pulse before building on it, and do not take the bar counts as certain."
+                      : "The beat may not be steady, or there may be none: do not build on the tempo or the bar lines above without "
+                        "checking them against a stem. The tempo is reported either way.";
+    out["steadyBeat"] = std::move(j);
+}
+
+constexpr std::size_t kSilencesShown = 20;
+
+json eventJson(const music::MusicEvent& e) {
+    json j{{"type", music::eventTypeName(e.type)}};
+    if (e.span.end > e.span.start) {
+        j["start"] = round3(e.span.start);
+        j["end"] = round3(e.span.end);
+    } else {
+        j["at"] = round3(e.span.start);
+    }
+    j["stems"] = e.stems;
+    putIf(j, "confidence", e.provenance.confidence);
+    j["kind"] = music::valueKindName(e.provenance.kind);
+    j["source"] = e.provenance.source;
+    j["basis"] = e.provenance.basis;
+    return j;
+}
+
+void addSilences(const SongRead& read, json& out) {
+    if (read.input.mix == nullptr || read.input.mix->empty()) {
+        return;
+    }
+    // Only the silences: a scan of the mix's frames, so the overview stays as cheap as it was in a show.
+    json silences = json::array();
+    std::size_t total = 0;
+    for (const auto& e : music::findSilences(read.input)) {
+        ++total;
+        if (silences.size() < kSilencesShown) {
+            json j = eventJson(e);
+            j.erase("stems");
+            silences.push_back(std::move(j));
+        }
+    }
+    out["silences"] = std::move(silences);
+    if (total > kSilencesShown) {
+        out["silencesTotal"] = total;
+        out["silencesNote"] = fmt::format("{} of {} silences shown; audio.find_events lists them all by range.", kSilencesShown, total);
+    }
+}
+
 
 ToolResult getSongOverview(const json&, ToolContext& ctx) {
     app::Engine& engine = ctx.engine();
@@ -337,6 +529,9 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
         stems.push_back(std::move(j));
     }
     out["stems"] = std::move(stems);
+    addKeyAndLoudness(read, out, o.unavailable);
+    addSteadyBeat(read, out, o.unavailable);
+    addSilences(read, out);
     out["unavailable"] = unavailableJson(o.unavailable);
     return ToolResult::ok(std::move(out), fmt::format("{} s, {} section(s), {} stem(s)", round3(o.durationSeconds),
                                                       o.sections.size(), o.stems.size()));
@@ -355,6 +550,9 @@ std::string featureList() {
     }
     return out;
 }
+
+constexpr int kTimelineDefaultPoints = 400;           // per series: four minutes at a point a second fits with room over
+constexpr std::size_t kTimelineTotalPoints = 4000;    // over every series: the whole answer stays small
 
 ToolResult getTimeline(const json& args, ToolContext& ctx) {
     app::Engine& engine = ctx.engine();
@@ -387,7 +585,15 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
     req.start = args.value("start", 0.0);
     req.end = hasEnd ? args.at("end").get<double>() : read.input.durationSeconds;
     req.stepSeconds = args.value("step", 1.0);
-    req.maxPoints = static_cast<std::size_t>(args.value("maxPoints", 400));
+    const std::string values = args.value("values", std::string("both"));
+    if (values != "both" && values != "mean") {
+        return refuse(ToolErrorCode::InvalidArguments, "values is both or mean", "", json{{"field", "values"}});
+    }
+    // maxPoints counts per series, so a long song read at a point a second is not joined whatever the number of sources;
+    // the whole answer keeps an upper limit so it stays small.
+    const std::size_t perSeries = static_cast<std::size_t>(std::max(1, args.value("maxPoints", kTimelineDefaultPoints)));
+    const std::size_t seriesCount = std::max<std::size_t>(1, req.sources.size() * req.features.size());
+    req.maxPoints = std::min(perSeries * seriesCount, kTimelineTotalPoints);
     if (req.start == 0.0 && !hasEnd) {
         req.end = 0.0; // the whole song, as the function reads it
     }
@@ -420,18 +626,163 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
     out["joined"] = timeline->joined;
     if (timeline->joined > 1) {
         out["joinedNote"] = fmt::format(
-            "More windows were asked for than maxPoints allows, so each point joins {} of them: mean is over the joined "
-            "span and max is the highest value inside it. Ask for a shorter span for detail.",
-            timeline->joined);
+            "More windows were asked for than fit (maxPoints per series, and {} points in all), so each point joins {} of "
+            "them: mean is over the joined span and max is the highest value inside it. Ask for a shorter span, or fewer "
+            "series, for detail.",
+            kTimelineTotalPoints, timeline->joined);
     }
     json list = json::array();
     for (const auto& s : timeline->series) {
-        list.push_back(json{{"source", s.source}, {"feature", s.feature}, {"unit", s.unit}, {"mean", series(s.mean)},
-                            {"max", series(s.max)}});
+        json entry{{"source", s.source}, {"feature", s.feature}, {"unit", s.unit}, {"mean", series(s.mean)}};
+        if (values == "both") {
+            entry["max"] = series(s.max);
+        }
+        list.push_back(std::move(entry));
     }
     out["series"] = std::move(list);
     out["unavailable"] = unavailableJson(timeline->unavailable);
     return ToolResult::ok(std::move(out), fmt::format("{} point(s) for {} series", timeline->windows.size(), timeline->series.size()));
+}
+
+// ---- audio.find_events ----------------------------------------------------------------------------------------------
+
+constexpr const char* kEventTypes[] = {"entrance", "exit", "silence", "build", "drop", "break"};
+
+std::string eventTypeList() {
+    std::string out;
+    for (const char* t : kEventTypes) {
+        out += (out.empty() ? "" : ", ") + std::string(t);
+    }
+    return out;
+}
+
+ToolResult findEventsTool(const json& args, ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    const SongRead read = readSong(engine);
+    if (read.input.mix == nullptr || read.input.mix->empty()) {
+        return refuse(ToolErrorCode::FailedPrecondition,
+                      "the mix has no finished analysis to find events in (no audio is loaded, or its analysis is not done)",
+                      "load the project's audio and let its analysis finish, then call again");
+    }
+    std::set<std::string> types;
+    if (args.contains("types")) {
+        for (const json& t : args.at("types")) {
+            const std::string name = t.get<std::string>();
+            if (std::find_if(std::begin(kEventTypes), std::end(kEventTypes), [&](const char* k) { return name == k; }) ==
+                std::end(kEventTypes)) {
+                return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not an event type (the types are {})", name, eventTypeList()),
+                              "name some of those types, or leave types out for all of them", json{{"field", "types"}});
+            }
+            types.insert(name);
+        }
+    }
+    const std::string stem = args.value("stem", std::string{});
+    if (!stem.empty() && std::none_of(engine.stems().begin(), engine.stems().end(), [&](const auto& s) { return s.source.key == stem; })) {
+        return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stem in this project (the stems are: {})", stem, stemKeys(engine)),
+                      "name a stem key from audio.get_song_overview, or leave stem out", json{{"field", "stem"}});
+    }
+    const double from = args.value("start", 0.0);
+    const double to = args.contains("end") ? args.at("end").get<double>() : read.input.durationSeconds + 1.0;
+    if (!(to > from)) {
+        return refuse(ToolErrorCode::InvalidArguments, "end must be after start", "give a range in seconds, or leave both out for the whole song",
+                      json{{"field", "end"}});
+    }
+    const std::size_t limit = static_cast<std::size_t>(std::clamp(args.value("limit", 40), 1, 200));
+
+    const music::EventsResult found = music::findEvents(read.input);
+    json events = json::array();
+    std::size_t total = 0;
+    for (const music::MusicEvent& e : found.events) {
+        if (!types.empty() && !types.contains(music::eventTypeName(e.type))) {
+            continue;
+        }
+        if (!stem.empty() && std::find(e.stems.begin(), e.stems.end(), stem) == e.stems.end()) {
+            continue;
+        }
+        const bool inside = e.span.end > e.span.start ? (e.span.start < to && e.span.end > from) : (e.span.start >= from && e.span.start < to);
+        if (!inside) {
+            continue;
+        }
+        ++total;
+        if (events.size() < limit) {
+            events.push_back(eventJson(e));
+        }
+    }
+    json out;
+    out["events"] = std::move(events);
+    out["total"] = total;
+    out["shown"] = std::min(total, limit);
+    out["leftOut"] = total - std::min(total, limit);
+    out["limit"] = limit;
+    if (total > limit) {
+        out["note"] = fmt::format("{} of {} events shown, in time order. Narrow start and end, name a stem or some types, or raise limit "
+                                  "(up to 200) to see the rest.",
+                                  limit, total);
+    }
+    out["barSeconds"] = round3(found.barSeconds);
+    out["barsFromBeatGrid"] = found.barsFromBeatGrid;
+    out["unavailable"] = unavailableJson(found.unavailable);
+    return ToolResult::ok(std::move(out), fmt::format("{} event(s)", total));
+}
+
+// ---- audio.compare_sections -----------------------------------------------------------------------------------------
+
+json sectionChangeJson(const music::SectionChange& c) {
+    json j{{"what", c.what}, {"change", c.change}, {"text", c.text}};
+    if (!c.subject.empty()) {
+        j["subject"] = c.subject;
+    }
+    if (c.from) j["from"] = round3(*c.from);
+    if (c.to) j["to"] = round3(*c.to);
+    if (c.from || c.to) j["unit"] = c.unit;
+    if (c.ordinaryVariation) j["ordinaryVariation"] = round3(*c.ordinaryVariation);
+    return j;
+}
+
+json sectionRefJson(const music::SectionInput& s) {
+    return json{{"id", s.id}, {"label", s.label}, {"start", round3(s.start)}, {"end", round3(s.end)}};
+}
+
+std::string sectionIds(const SongRead& read) {
+    std::string out;
+    for (const auto& s : read.input.sections) {
+        out += (out.empty() ? "" : ", ") + s.id;
+    }
+    return out;
+}
+
+ToolResult compareSectionsTool(const json& args, ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    const SongRead read = readSong(engine);
+    if (read.input.mix == nullptr || read.input.mix->empty()) {
+        return refuse(ToolErrorCode::FailedPrecondition,
+                      "the mix has no finished analysis to compare sections in (no audio is loaded, or its analysis is not done)",
+                      "load the project's audio and let its analysis finish, then call again");
+    }
+    if (read.input.sections.empty()) {
+        return refuse(ToolErrorCode::FailedPrecondition, "this song has no sections to compare yet",
+                      "run audio.analyze_song and wait for it, then call again; audio.get_song_overview lists the section ids");
+    }
+    auto compared = music::compareSections(read.input, args.at("a").get<std::string>(), args.at("b").get<std::string>());
+    if (!compared) {
+        return refuse(ToolErrorCode::InvalidArguments, compared.error().message,
+                      fmt::format("the sections are: {}", sectionIds(read)));
+    }
+    json out = provenanceJson(compared->provenance);
+    out["a"] = sectionRefJson(compared->a);
+    out["b"] = sectionRefJson(compared->b);
+    json changed = json::array();
+    for (const auto& c : compared->changed) {
+        changed.push_back(sectionChangeJson(c));
+    }
+    json unchanged = json::array();
+    for (const auto& c : compared->unchanged) {
+        unchanged.push_back(sectionChangeJson(c));
+    }
+    out["changed"] = std::move(changed);
+    out["unchanged"] = std::move(unchanged);
+    out["unavailable"] = unavailableJson(compared->unavailable);
+    return ToolResult::ok(std::move(out), fmt::format("{} changed, {} unchanged", compared->changed.size(), compared->unchanged.size()));
 }
 
 // ---- audio.compare_stems --------------------------------------------------------------------------------------------
@@ -726,27 +1077,90 @@ SectionsJobResult runSectionsJob(std::shared_ptr<const analysis::AnalysisTrack> 
     return out;
 }
 
+SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache& cache, const std::function<bool()>& cancelled,
+                             const std::function<void(double, const std::string&)>& progress) {
+    // How much of the bar each part takes, by what it costs, counting only the parts still to do.
+    constexpr double kSectionsWeight = 3.0;
+    constexpr double kKeyWeight = 5.0;
+    constexpr double kLoudnessWeight = 2.0;
+    const bool haveSections = music::cachedSections(input.trackKey, cache).has_value();
+    const bool haveKey = music::cachedKeyChroma(input.harmony, input.trackKey, cache).has_value();
+    const bool haveLoudness = music::cachedLoudness(input.trackKey, cache).has_value();
+    const double total = (haveSections ? 0.0 : kSectionsWeight) + (haveKey ? 0.0 : kKeyWeight) +
+                         (haveLoudness ? 0.0 : kLoudnessWeight);
+    double base = 0.0;
+    const auto partProgress = [&](bool have, double weight) -> music::JobProgress {
+        const double from = base;
+        const double span = have || total <= 0.0 ? 0.0 : weight / total;
+        base += span;
+        return [=, &progress, &cancelled](double fraction, const std::string& phase) {
+            if (progress) {
+                progress(std::min(1.0, from + span * fraction), phase);
+            }
+            return !(cancelled && cancelled());
+        };
+    };
+
+    SectionsJobResult out;
+    music::SectionsResult sections = music::detectSections(input.track, input.trackKey, cache, partProgress(haveSections, kSectionsWeight));
+    if (sections.cancelled) {
+        out.cancelled = true;
+        return out;
+    }
+    music::PartOutcome sectionsPart;
+    const bool found = sections.structure.has_value() && !sections.structure->sections.empty();
+    sectionsPart.state = !found ? music::PartState::Unavailable : sections.fromCache ? music::PartState::Cached : music::PartState::Done;
+    if (!found) {
+        sectionsPart.reason = sections.reason.empty() ? "the song's analysis found no sections" : sections.reason;
+    }
+
+    const music::PartOutcome keyPart =
+        music::findKeyPart(input.harmony, input.audio, input.trackKey, cache, partProgress(haveKey, kKeyWeight));
+    if (keyPart.state == music::PartState::Cancelled) {
+        out.cancelled = true;
+        return out;
+    }
+    const music::PartOutcome loudPart =
+        music::measureLoudnessPart(input.audio, input.trackKey, cache, partProgress(haveLoudness, kLoudnessWeight));
+    if (loudPart.state == music::PartState::Cancelled) {
+        out.cancelled = true;
+        return out;
+    }
+    if (progress) {
+        progress(1.0, "done");
+    }
+    out.value = sectionsAnswer(sections);
+    out.value["parts"] = json{{"sections", partJson(sectionsPart)}, {"key", partJson(keyPart)}, {"loudness", partJson(loudPart)}};
+    return out;
+}
+
 // ---- registration ---------------------------------------------------------------------------------------------------
 
 void registerMusicTools(ToolRegistry& registry) {
-    add(registry, "audio.analyze_song", "Find the song's sections",
-        "Find the song's sections in the background (a job: job.wait for it, job.cancel stops it). Returns at once with "
-        "cached: true when they are already found. Needs the mix's analysis to be finished. Refused in a live show. "
-        "Section labels are guesses from energy and repetition. Found sections go in the analysis cache; "
-        "audio.apply_sections writes them into the project.",
+    add(registry, "audio.analyze_song", "Analyse the song: sections, key, loudness",
+        "Find the song's sections, its key and its loudness in the background (a job: job.wait for it, job.cancel stops it). "
+        "Returns at once with cached: true when all of them are already found; otherwise it does only what is missing, and "
+        "`parts` says for each one done, cached or unavailable (with the reason: one failing does not lose the others). Needs "
+        "the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. "
+        "Everything goes in the analysis cache; audio.get_song_overview reads it, and audio.apply_sections writes the "
+        "sections into the project.",
         schema::object(json::object()), jobAnnotations(),
         schema::object({{"cached", schema::boolean("True when the sections were already found: no job was started")},
                         {"job", schema::string("The job's id: job.wait, job.status, job.cancel")},
                         {"state", schema::string("queued, running or done")},
-                        {"found", schema::boolean("Cached: whether any sections were found")},
-                        {"sections", schema::integer("Cached: how many")}},
+                        {"found", schema::boolean("Whether any sections were found")},
+                        {"sections", schema::integer("How many sections")},
+                        {"parts", anything("{sections, key, loudness}, each {state: cached, done, unavailable, reason}")}},
                        {"cached"}, true),
         analyzeSong);
 
     add(registry, "audio.get_song_overview", "The whole song at a glance",
         "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, "
         "not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does "
-        "(active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. "
+        "(active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and "
+        "alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat "
+        "looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, "
+        "loudness and steadyBeat appear once audio.analyze_song has run. "
         "Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which "
         "(sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what "
         "could not be given and what to do.",
@@ -755,6 +1169,10 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"tempo", anything("{bpm, kind, source, confidence, alternatives}, or null with no beat grid")},
                         {"beatsPerBar", anything("{value, assumed, kind, source}")},
                         {"sectionsFrom", schema::string("sectionTimeline, structure, analysis or none")},
+                        {"key", anything("{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed")},
+                        {"loudness", anything("{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed")},
+                        {"steadyBeat", anything("{looksSteady, confidence, kind, basis, advice}: advice only")},
+                        {"silences", objects("{start, end, confidence, kind, basis}")},
                         {"sections", objects("In time order")},
                         {"stems", objects("One per stem")},
                         {"unavailable", objects("{what, reason}")}},
@@ -763,17 +1181,18 @@ void registerMusicTools(ToolRegistry& registry) {
 
     add(registry, "audio.get_timeline", "A feature over time",
         "Named features over a range, for the mix and/or stems (sources \"mix\", \"stem.<key>\"). Features: " + featureList() +
-            ". Every point has the mean and the maximum over its window, so a short peak is not hidden. resolution: "
-            "seconds (with step), beat, bar, or section (needs found sections). If more windows are asked for than "
-            "maxPoints (default 400) they are joined and `joined` says how many at a time; ask for a shorter span for "
-            "detail. Absent values are null.",
+            ". Every point has the mean and the maximum over its window, so a short peak is not hidden; values \"mean\" "
+            "gives the mean alone, half the size. resolution: seconds (with step), beat, bar, or section (needs found "
+            "sections). maxPoints (default 400) is per series, with 4000 points over all series; if more windows are asked for "
+            "they are joined and `joined` says how many at a time, so ask for a shorter span for detail. Absent values are null.",
         schema::object({{"sources", schema::array(schema::string("mix or stem.<key>"), "At least one", 1)},
                         {"features", schema::array(schema::string("A feature name"), "At least one", 1)},
                         {"start", schema::number("Seconds (default 0)", 0.0)},
                         {"end", schema::number("Seconds (default: the song's end)", 0.0)},
                         {"resolution", schema::string("Window size (default seconds)", {"seconds", "beat", "bar", "section"})},
                         {"step", schema::number("Seconds per window for resolution seconds (default 1)", 0.001)},
-                        {"maxPoints", schema::integer("Most points over all series (default 400)", 1, 2000)}},
+                        {"values", schema::string("Both the mean and the maximum (default), or the mean alone", {"both", "mean"})},
+                        {"maxPoints", schema::integer("Most points for each series (default 400); all series together keep to 4000", 1, 2000)}},
                        {"sources", "features"}),
         readAnnotations(),
         schema::object({{"resolution", schema::string("What was used")},
@@ -784,6 +1203,48 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"unavailable", objects("{what, reason}")}},
                        {"starts", "ends", "joined", "series"}, true),
         getTimeline);
+
+    add(registry, "audio.find_events", "What happens in the song",
+        "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, "
+        "nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems "
+        "it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least "
+        "certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. "
+        "Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. "
+        "Refused in a live show: it takes tens of milliseconds on a long song.",
+        schema::object({{"types", schema::array(schema::string("An event type", {"entrance", "exit", "silence", "build", "drop", "break"}),
+                                                "Only these types (default all)", 1)},
+                        {"start", schema::number("Seconds: events from here (default 0)", 0.0)},
+                        {"end", schema::number("Seconds: events before here (default: the song's end)", 0.0)},
+                        {"stem", schema::string("Only events about this stem key")},
+                        {"limit", schema::integer("Most events returned (default 40)", 1, 200)}}),
+        heavyReadAnnotations("finding events reads the whole mix and every stem, which takes tens of milliseconds on a long song and would hold up the live frame"),
+        schema::object({{"events", objects("In time order: {type, start/end or at, stems, confidence, kind, source, basis}")},
+                        {"total", schema::integer("Events that match")},
+                        {"shown", schema::integer("Events returned")},
+                        {"leftOut", schema::integer("Events not returned")},
+                        {"limit", schema::integer("The limit used")},
+                        {"barSeconds", schema::number("What a bar was taken to be")},
+                        {"barsFromBeatGrid", schema::boolean("True when bars came from the beat grid, else two seconds")},
+                        {"unavailable", objects("{what, reason}")}},
+                       {"events", "total", "leftOut"}, true),
+        findEventsTool);
+
+    add(registry, "audio.compare_sections", "What differs between two sections",
+        "What changed from section a to section b, and what did not (ids from audio.get_song_overview, such as s3 and s7). "
+        "A change is listed only when it is larger than the ordinary variation inside the two sections, and every "
+        "value has its unit. `unchanged` says what was measured and held, so \"nothing changed in brightness\" is an "
+        "answer; `unavailable` says what could not be measured. Covers stems entering or leaving, level, brightness, onset "
+        "rate, width, low, mid and high bands, and length. Starts nothing. Refused in a live show: it takes over ten "
+        "milliseconds on a long song.",
+        schema::object({{"a", schema::string("The first section's id")}, {"b", schema::string("The second section's id")}}, {"a", "b"}),
+        heavyReadAnnotations("comparing two sections reads the whole mix and every stem over them, which takes over ten milliseconds on a long song and would hold up the live frame"),
+        schema::object({{"a", anything("{id, label, start, end}")},
+                        {"b", anything("{id, label, start, end}")},
+                        {"changed", objects("{what, subject, change, from, to, unit, ordinaryVariation, text}")},
+                        {"unchanged", objects("Measured and not changed: the same shape")},
+                        {"unavailable", objects("{what, reason}")}},
+                       {"a", "b", "changed", "unchanged"}, true),
+        compareSectionsTool);
 
     add(registry, "audio.compare_stems", "How the stems line up",
         "How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land "

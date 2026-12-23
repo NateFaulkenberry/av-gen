@@ -8126,7 +8126,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Find the song's sections in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when they are already found. Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Found sections go in the analysis cache; audio.apply_sections writes them into the project.",
+      "description": "Find the song's sections, its key and its loudness in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when all of them are already found; otherwise it does only what is missing, and `parts` says for each one done, cached or unavailable (with the reason: one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache; audio.get_song_overview reads it, and audio.apply_sections writes the sections into the project.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8143,15 +8143,18 @@
             "type": "boolean"
           },
           "found": {
-            "description": "Cached: whether any sections were found",
+            "description": "Whether any sections were found",
             "type": "boolean"
           },
           "job": {
             "description": "The job's id: job.wait, job.status, job.cancel",
             "type": "string"
           },
+          "parts": {
+            "description": "{sections, key, loudness}, each {state: cached, done, unavailable, reason}"
+          },
           "sections": {
-            "description": "Cached: how many",
+            "description": "How many sections",
             "type": "integer"
           },
           "state": {
@@ -8165,7 +8168,7 @@
         "type": "object"
       },
       "since": 4,
-      "title": "Find the song's sections"
+      "title": "Analyse the song: sections, key, loudness"
     },
     {
       "annotations": {
@@ -8188,7 +8191,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
+      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, loudness and steadyBeat appear once audio.analyze_song has run. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8207,6 +8210,12 @@
             "description": "The song's length in seconds",
             "type": "number"
           },
+          "key": {
+            "description": "{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed"
+          },
+          "loudness": {
+            "description": "{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed"
+          },
           "sections": {
             "description": "In time order",
             "items": {
@@ -8219,6 +8228,18 @@
           "sectionsFrom": {
             "description": "sectionTimeline, structure, analysis or none",
             "type": "string"
+          },
+          "silences": {
+            "description": "{start, end, confidence, kind, basis}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "steadyBeat": {
+            "description": "{looksSteady, confidence, kind, basis, advice}: advice only"
           },
           "stems": {
             "description": "One per stem",
@@ -8275,7 +8296,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Named features over a range, for the mix and/or stems (sources \"mix\", \"stem.<key>\"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden. resolution: seconds (with step), beat, bar, or section (needs found sections). If more windows are asked for than maxPoints (default 400) they are joined and `joined` says how many at a time; ask for a shorter span for detail. Absent values are null.",
+      "description": "Named features over a range, for the mix and/or stems (sources \"mix\", \"stem.<key>\"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden; values \"mean\" gives the mean alone, half the size. resolution: seconds (with step), beat, bar, or section (needs found sections). maxPoints (default 400) is per series, with 4000 points over all series; if more windows are asked for they are joined and `joined` says how many at a time, so ask for a shorter span for detail. Absent values are null.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8295,7 +8316,7 @@
             "type": "array"
           },
           "maxPoints": {
-            "description": "Most points over all series (default 400)",
+            "description": "Most points for each series (default 400); all series together keep to 4000",
             "maximum": 2000.0,
             "minimum": 1.0,
             "type": "integer"
@@ -8328,6 +8349,14 @@
             "description": "Seconds per window for resolution seconds (default 1)",
             "minimum": 0.001,
             "type": "number"
+          },
+          "values": {
+            "description": "Both the mean and the maximum (default), or the mean alone",
+            "enum": [
+              "both",
+              "mean"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -8394,6 +8423,223 @@
       },
       "since": 4,
       "title": "A feature over time"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "finding events reads the whole mix and every stem, which takes tens of milliseconds on a long song and would hold up the live frame",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. Refused in a live show: it takes tens of milliseconds on a long song.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds: events before here (default: the song's end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "limit": {
+            "description": "Most events returned (default 40)",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "Seconds: events from here (default 0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "stem": {
+            "description": "Only events about this stem key",
+            "type": "string"
+          },
+          "types": {
+            "description": "Only these types (default all)",
+            "items": {
+              "description": "An event type",
+              "enum": [
+                "entrance",
+                "exit",
+                "silence",
+                "build",
+                "drop",
+                "break"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "audio_find_events",
+      "name": "audio.find_events",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "barSeconds": {
+            "description": "What a bar was taken to be",
+            "type": "number"
+          },
+          "barsFromBeatGrid": {
+            "description": "True when bars came from the beat grid, else two seconds",
+            "type": "boolean"
+          },
+          "events": {
+            "description": "In time order: {type, start/end or at, stems, confidence, kind, source, basis}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "leftOut": {
+            "description": "Events not returned",
+            "type": "integer"
+          },
+          "limit": {
+            "description": "The limit used",
+            "type": "integer"
+          },
+          "shown": {
+            "description": "Events returned",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Events that match",
+            "type": "integer"
+          },
+          "unavailable": {
+            "description": "{what, reason}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events",
+          "total",
+          "leftOut"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "What happens in the song"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "comparing two sections reads the whole mix and every stem over them, which takes over ten milliseconds on a long song and would hold up the live frame",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "What changed from section a to section b, and what did not (ids from audio.get_song_overview, such as s3 and s7). A change is listed only when it is larger than the ordinary variation inside the two sections, and every value has its unit. `unchanged` says what was measured and held, so \"nothing changed in brightness\" is an answer; `unavailable` says what could not be measured. Covers stems entering or leaving, level, brightness, onset rate, width, low, mid and high bands, and length. Starts nothing. Refused in a live show: it takes over ten milliseconds on a long song.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "description": "The first section's id",
+            "type": "string"
+          },
+          "b": {
+            "description": "The second section's id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
+      "mcpName": "audio_compare_sections",
+      "name": "audio.compare_sections",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "a": {
+            "description": "{id, label, start, end}"
+          },
+          "b": {
+            "description": "{id, label, start, end}"
+          },
+          "changed": {
+            "description": "{what, subject, change, from, to, unit, ordinaryVariation, text}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "description": "{what, reason}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unchanged": {
+            "description": "Measured and not changed: the same shape",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "changed",
+          "unchanged"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "What differs between two sections"
     },
     {
       "annotations": {

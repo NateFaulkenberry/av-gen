@@ -117,6 +117,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"audio.remove_stem", LiveShow::Never},
     {"audio.analyze_song", LiveShow::Never},   // ADR-3200: a CPU job; a show starts no new work
     {"audio.compare_stems", LiveShow::Never},  // ADR-3200: grows with the square of the stem count, on the host thread
+    {"audio.find_events", LiveShow::Never},      // ADR-3200: 30-45 ms on a five-minute song with 28 stems
+    {"audio.compare_sections", LiveShow::Never}, // ADR-3200: 13 ms on the same song
     {"audio.set_feeds", LiveShow::Never},      // ADR-3200: rebuilds the beat grid and the response feed
     {"audio.apply_sections", LiveShow::Never}, // ADR-3200: rewrites the section timeline the show plays
     {"sequencer.set_playhead", LiveShow::Never},

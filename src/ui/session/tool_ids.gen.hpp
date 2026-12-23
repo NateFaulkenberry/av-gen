@@ -111,6 +111,8 @@ inline constexpr ToolId director_propose_plan{.name = "director.propose_plan", .
 inline constexpr ToolId audio_analyze_song{.name = "audio.analyze_song", .domain = "audio", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId audio_get_song_overview{.name = "audio.get_song_overview", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId audio_get_timeline{.name = "audio.get_timeline", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId audio_find_events{.name = "audio.find_events", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "finding events reads the whole mix and every stem, which takes tens of milliseconds on a long song and would hold up the live frame"};
+inline constexpr ToolId audio_compare_sections{.name = "audio.compare_sections", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "comparing two sections reads the whole mix and every stem over them, which takes over ten milliseconds on a long song and would hold up the live frame"};
 inline constexpr ToolId audio_compare_stems{.name = "audio.compare_stems", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "comparing many stems takes long enough to hold up the live frame"};
 inline constexpr ToolId audio_set_feeds{.name = "audio.set_feeds", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changing a feed rebuilds the beat grid and the response feed, which stalls the live frame"};
 inline constexpr ToolId audio_apply_sections{.name = "audio.apply_sections", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it rewrites the section timeline the show is playing and installs the sequence"};
@@ -185,7 +187,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 171> kAll{
+inline constexpr std::array<ToolId, 173> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -285,6 +287,8 @@ inline constexpr std::array<ToolId, 171> kAll{
     audio_analyze_song,
     audio_get_song_overview,
     audio_get_timeline,
+    audio_find_events,
+    audio_compare_sections,
     audio_compare_stems,
     audio_set_feeds,
     audio_apply_sections,
