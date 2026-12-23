@@ -303,7 +303,7 @@ TEST_CASE("App choice: every combination of installed apps offers the art agent 
         CHECK((art.prompt.find("AVGEN_OUT") != std::string::npos) == any);
         // The base skills and the engine agent never change with the art apps.
         CHECK(engine.skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
-                                                         "avgen-studio:shader-layers"});
+                                                         "avgen-studio:shader-layers", "avgen-studio:audio-analysis"});
         // The agent is told to choose only when there is a choice to make.
         int count = 0;
         for (std::size_t i = 0; i < n; ++i) {

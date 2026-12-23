@@ -495,6 +495,20 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     const auto it = std::find(withoutPlugin.begin(), withoutPlugin.end(), "--plugin-dir");
     REQUIRE(it != withoutPlugin.end());
     withoutPlugin.erase(it, it + 2);
+    // With the plugin the orchestrator may also Read the music skill: one rule, and the sentences that point at it.
+    const std::string skillRule = "," + ai::readRule(ai::orchestratorSkillFolder(dir).string());
+    const std::string skillText = ai::orchestratorSkillText(dir);
+    REQUIRE_FALSE(skillText.empty());
+    for (const std::string& extra : {skillRule, skillText}) {
+        int found = 0;
+        for (std::string& arg : withoutPlugin) {
+            if (const std::size_t at = arg.find(extra); at != std::string::npos) {
+                arg.erase(at, extra.size());
+                ++found;
+            }
+        }
+        CHECK(found == 1);
+    }
     // Only the per-launch values (the run folder in --mcp-config and --agents, the session id) differ.
     REQUIRE(withoutPlugin.size() == a.argv.size());
     // (each run's project is a fresh scratch folder, so its number is masked too)
