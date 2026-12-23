@@ -46,8 +46,8 @@ usually a half bar. Otherwise the engine's 4 stays and is reported as assumed.
 **Confidence.** Beat This!: the model's own probability at its beats, halved when the bars disagree. Key: Apple gives
 none, so it comes from agreement with the engine's own reading: on 558 GiantSteps+ songs Apple's key was exactly right
 89 % of the time where the two agreed and 70 % where they did not (stated as 0.85 and 0.6). Sections: each start's
-strength in the engine's own change curve, and for the whole answer the share of true boundaries found within three
-seconds on the test songs. These are our measurements of Apple's answers; nothing is trained or tuned on them.
+strength in the engine's own change curve, and for the whole answer the mean of the kept starts' strengths (the basis
+text says so; no measured share of boundaries found is stored). These are our measurements of Apple's answers; nothing is trained or tuned on them.
 
 **When it may run.** Only in that background job. Never on open, in playback, or in a live show.
 
