@@ -4,6 +4,8 @@
 #include "ai/art_tree_wind.hpp"
 
 #include "ai/art_sandbox.hpp"
+#include "ai/run_files.hpp"
+#include "ai/run_processes.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
 
@@ -400,10 +402,11 @@ struct RunEnd {
 
 // One sandboxed process in a group of its own, waited for: blender.run's Blender (ADR-3155). Its stdout and stderr go to a
 // pipe Studio drains, keeping the last kLogCap bytes in memory (nothing on disk). `running` is set while it runs (under
-// `handle`), so a cancel from another thread reaches the group; when it ends, the group is killed again (anything left).
+// `handle`), so a cancel from another thread reaches the group; when it ends, the group is killed again (anything left), and
+// whatever left the group is found by the run's mark and killed too.
 RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
                 std::chrono::milliseconds timeout, const std::function<bool()>& cancelled, pid_t& running,
-                bool& cancelRequested, std::mutex& handle) {
+                const std::string& mark, std::string& runningMark, bool& cancelRequested, std::mutex& handle) {
     RunEnd end;
     int fds[2] = {-1, -1};
     if (::pipe(fds) != 0) {
@@ -456,6 +459,7 @@ RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::str
     {
         const std::lock_guard lock(handle);
         running = pid;
+        runningMark = mark;
         cancelRequested = false;
     }
     const auto drain = [&] {
@@ -502,8 +506,12 @@ RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::str
         const std::lock_guard lock(handle);
         (void)::killpg(pid, SIGKILL); // anything it left behind in its group
         running = -1;
+        runningMark.clear();
         external = cancelRequested;
         cancelRequested = false;
+    }
+    if (!stopRunProcesses(RunProcesses{.mark = mark})) {
+        log::warn("ai: art lane: a process the run started could not be stopped");
     }
     drain();
     ::close(fds[0]);
@@ -517,123 +525,6 @@ RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::str
     end.how = killedFor;
     end.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
     return end;
-}
-
-// A file a sandboxed run wrote, in a folder Studio holds open (`dir`), read by Studio: never through a symbolic link
-// (O_NOFOLLOW) or a hard link (one link only), never a FIFO or a device, at most `cap` bytes (`over` says it had more).
-// A run could leave a link to any file Studio can read, Claude Code's own included, for Studio to hand back to it.
-Result<std::string> readRunFile(int dir, const char* name, std::size_t cap, bool& over) {
-    const int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) {
-        return fail("'{}' is not there ({})", name, std::strerror(errno));
-    }
-    struct stat st{};
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        ::close(fd);
-        return fail("'{}' is not a plain file of the run's own", name);
-    }
-    std::string out;
-    over = false;
-    char buf[65536];
-    for (;;) {
-        const ssize_t n = ::read(fd, buf, sizeof buf);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            break;
-        }
-        out.append(buf, static_cast<std::size_t>(n));
-        if (out.size() > cap) {
-            out.resize(cap);
-            over = true;
-            break;
-        }
-    }
-    ::close(fd);
-    return out;
-}
-
-// A folder under `parent` (an open folder), made when missing; never a link. -1 when it cannot be had.
-int openOwnFolder(int parent, const char* name) {
-    if (::mkdirat(parent, name, 0755) != 0 && errno != EEXIST) {
-        return -1;
-    }
-    return ::openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-}
-
-// ADR-3091 (amended), ADR-3155: the scene a run saved (`source.blend` in the run's folder `runDir`) kept as
-// art/src/blender/<asset>.blend. Read through no link, as readRunFile; written through art/src and art/src/blender only
-// when each is a real folder (a link there is refused, never followed), into a new file then renamed over the old one, so
-// a link left at the destination is replaced, not written through.
-Result<void> keepSource(int runDir, const fs::path& art, const std::string& name) {
-    const int in = ::openat(runDir, "source.blend", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (in < 0) {
-        return fail("the run saved no scene");
-    }
-    struct stat st{};
-    if (::fstat(in, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        ::close(in);
-        return fail("the saved scene is not a plain file of the run's own");
-    }
-    const int artFd = ::open(art.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    const int srcFd = artFd >= 0 ? openOwnFolder(artFd, "src") : -1;
-    const int dirFd = srcFd >= 0 ? openOwnFolder(srcFd, "blender") : -1;
-    for (const int fd : {artFd, srcFd}) {
-        if (fd >= 0) {
-            ::close(fd);
-        }
-    }
-    if (dirFd < 0) {
-        ::close(in);
-        return fail("art/src/blender is not a folder of the project's");
-    }
-    const std::string temp = fmt::format(".{}.avgen-{}-{}", name, ::getpid(), gScratchCounter.fetch_add(1));
-    const int out = ::openat(dirFd, temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-    bool ok = out >= 0;
-    char buf[1 << 16];
-    while (ok) {
-        const ssize_t n = ::read(in, buf, sizeof buf);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n < 0) {
-            ok = false;
-            break;
-        }
-        if (n == 0) {
-            break;
-        }
-        for (ssize_t done = 0; ok && done < n;) {
-            const ssize_t w = ::write(out, buf + done, static_cast<std::size_t>(n - done));
-            if (w < 0 && errno == EINTR) {
-                continue;
-            }
-            ok = w > 0;
-            done += w > 0 ? w : 0;
-        }
-    }
-    ::close(in);
-    if (out >= 0) {
-        ok = ::close(out) == 0 && ok;
-    }
-    // The file it replaces is kept as <name>1 (Blender's own backup name), so a replaced source is never lost.
-    struct stat old{};
-    if (ok && ::fstatat(dirFd, name.c_str(), &old, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(old.st_mode)) {
-        const std::string backup = name + "1";
-        (void)::unlinkat(dirFd, backup.c_str(), 0);
-        ok = ::renameat(dirFd, name.c_str(), dirFd, backup.c_str()) == 0;
-    }
-    ok = ok && ::renameat(dirFd, temp.c_str(), dirFd, name.c_str()) == 0;
-    const int err = errno;
-    if (!ok) {
-        (void)::unlinkat(dirFd, temp.c_str(), 0);
-    }
-    ::close(dirFd);
-    if (!ok) {
-        return fail("cannot write art/src/blender/{}: {}", name, std::strerror(err));
-    }
-    return {};
 }
 
 // A new file Studio writes for a run in its control folder: never over an existing file or through a link.
@@ -2027,19 +1918,26 @@ fs::path ArtLane::controlFolder() const {
 }
 
 bool ArtLane::cancelRunning() {
+    const bool busy = busy_.load(); // now: the run can be over before the look below is
     (void)houdini_.cancelRunning();
     const bool designer = designer_.cancelRunning();
     const bool painter = painter_.cancelRunning();
     const bool sampler = sampler_.cancelRunning();
-    const std::lock_guard lock(handleMutex_);
-    if (runningPid_ > 0) {
-        cancelRequested_ = true;
-        (void)::killpg(runningPid_, SIGKILL);
+    std::string mark;
+    {
+        const std::lock_guard lock(handleMutex_);
+        if (runningPid_ > 0) {
+            cancelRequested_ = true;
+            (void)::killpg(runningPid_, SIGKILL);
+            mark = runningMark_;
+        }
+        if (runningClient_) {
+            runningClient_->kill();
+        }
     }
-    if (runningClient_) {
-        runningClient_->kill();
-    }
-    return busy_.load() || designer || painter || sampler;
+    // What left the group. A short look, as this may be the main thread: the run's own thread takes the time it needs.
+    (void)stopRunProcesses(RunProcesses{.mark = mark}, std::chrono::milliseconds{100});
+    return busy || designer || painter || sampler;
 }
 
 void ArtLane::stop() {
@@ -2078,8 +1976,7 @@ void ArtLane::stopLocked() {
 
 Result<void> ArtLane::ensureScratch() {
     if (!scratch_.empty() && !control_.empty()) {
-        std::error_code ec;
-        if (fs::is_directory(scratch_, ec) && fs::is_directory(control_, ec)) {
+        if (isRealFolder(scratch_) && isRealFolder(control_)) {
             return {};
         }
     }
@@ -2166,6 +2063,7 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     box.readRoots.push_back(blenderBundle(resolvedPath(config_.blender)));
     box.executables = install.executables;
     box.executables.push_back(blenderBundle(resolvedPath(config_.blender)));
+    box.runMark = newRunMark();
     auto profile = artSandboxProfile(box);
     if (!profile) {
         return std::unexpected(profile.error());
@@ -2178,6 +2076,7 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     launch.argv = sandboxedArgv(profile_, {install.launcher.string()});
     launch.env = laneEnvironment(scratch_, config_.blender);
     launch.cwd = project_ / "art";
+    launch.runMark = box.runMark;
     auto client = std::make_shared<McpStdioClient>();
     {
         const std::lock_guard handle(handleMutex_);
@@ -2470,6 +2369,7 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     box.scratch = scratch_;
     box.readRoots = {bundle, control_};
     box.executables = {bundle};
+    box.runMark = newRunMark();
     auto profileText = artSandboxProfile(box);
     if (!profileText) {
         return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + profileText.error().message, "");
@@ -2486,29 +2386,21 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     if (::mkdir(jobDir.c_str(), 0700) != 0) {
         return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
     }
-    std::string pattern = (scratch_ / "run-XXXXXX").string();
-    if (::mkdtemp(pattern.data()) == nullptr) {
+    auto folder = makeRunFolder(scratch_);
+    if (!folder) {
         fs::remove_all(jobDir, ec);
-        return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
+        return refused(ToolErrorCode::Unavailable, "Blender could not be started: " + folder.error().message, "");
     }
-    const fs::path work = pattern;
-    const int workFd = ::open(work.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const fs::path work = folder->path;
     struct Cleanup {
-        int fd;
         fs::path job;
         fs::path work;
         ~Cleanup() {
-            if (fd >= 0) {
-                ::close(fd);
-            }
             std::error_code e;
             fs::remove_all(job, e);
             fs::remove_all(work, e);
         }
-    } cleanup{workFd, jobDir, work};
-    if (workFd < 0) {
-        return refused(ToolErrorCode::Unavailable, fmt::format("Blender could not be started: {}", std::strerror(errno)), "");
-    }
+    } cleanup{jobDir, work};
     const std::string job = artPrelude(resolvedPath(project / "art")) +
                             scriptWithLineErrors(arguments.at("code").get<std::string>()) + "\n" + resultEpilogue() +
                             sourceEpilogue(work / "source.blend");
@@ -2532,7 +2424,8 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     const ArtFolderState before = scanArtFolder(project);
     const ArtScratchState scratchBefore = scanArtScratch(project);
     const auto began = std::chrono::steady_clock::now();
-    const RunEnd end = runGroup(argv, env, project / "art", timeout, cancelled, runningPid_, cancelRequested_, handleMutex_);
+    const RunEnd end = runGroup(argv, env, project / "art", timeout, cancelled, runningPid_, box.runMark, runningMark_,
+                                cancelRequested_, handleMutex_);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
 
     // What the run returned: its own file, read through no link.
@@ -2540,7 +2433,7 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     std::string unreadable;
     if (end.how == RunEnd::How::Exited) {
         bool over = false;
-        auto text = readRunFile(workFd, "result.json", kResultCap, over);
+        auto text = readRunFile(folder->handle, "result.json", kResultCap, over);
         if (!text) {
             unreadable = text.error().message;
         } else if (over) {
@@ -2584,7 +2477,11 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
                     }
                 }
             }
-            if (auto kept = keepSource(workFd, project / "art", name); kept) {
+            // ADR-3155: through no link on either side. The file it replaces is kept as <name>1, Blender's own backup name.
+            auto to = openArtFolder(project / "art", fs::path("src") / "blender");
+            const Result<void> kept = to ? keepRunFile(folder->handle, "source.blend", *to, name, name + "1")
+                                         : Result<void>(std::unexpected(to.error()));
+            if (kept) {
                 source = "art/src/blender/" + name;
                 removed.clear();
                 produced = producedFiles(project, before, scanArtFolder(project), &removed);
