@@ -369,6 +369,11 @@ nlohmann::json noteRecord(const JournalNote& n) {
     } else {
         j.erase("sentIn");
     }
+    if (!n.sentMessage.empty()) {
+        j["sentMessage"] = n.sentMessage;
+    } else {
+        j.erase("sentMessage");
+    }
     j["at"] = n.at;
     return j;
 }
@@ -439,6 +444,7 @@ std::optional<JournalNote> parseNote(const nlohmann::json& j) {
         n.status = "open";
     }
     n.sentIn = stringOr(j, "sentIn");
+    n.sentMessage = stringOr(j, "sentMessage");
     n.at = stringOr(j, "at");
     n.raw = j;
     return n;

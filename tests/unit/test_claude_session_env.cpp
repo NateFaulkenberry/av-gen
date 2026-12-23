@@ -292,7 +292,7 @@ TEST_CASE("Usage limits and sign-in failures are classified as pauses, retries a
 }
 
 TEST_CASE("A user message is one stream-json line; versions compare numerically", "[ai][claude][u20]") {
-    const std::string line = ai::userMessageLine("make it \"foggier\"\nplease");
+    const std::string line = ai::userMessageLine("make it \"foggier\"\nplease", "u-1");
     REQUIRE(line.back() == '\n');
     CHECK(line.find('\n') == line.size() - 1);
     const json j = json::parse(line);

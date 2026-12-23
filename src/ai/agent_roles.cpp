@@ -309,7 +309,8 @@ std::string agentsFileText(const std::vector<AgentRole>& roles, const std::files
                            {"tools", tools},
                            {"mcpServers", json::array({json{{r.server(), server}}})},
                            {"model", r.model},
-                           {"effort", r.effort}};
+                           {"effort", r.effort},
+                           {"background", true}}; // ADR-3272: the orchestrator is never held up by an agent
         if (!r.skills.empty()) {
             out[r.name]["skills"] = r.skills;
         }
@@ -336,8 +337,17 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
     return fmt::format(
         "\n\nDELEGATION. You may hand a self-contained piece of the request to a subagent with the Agent tool "
         "(subagent_type below). You can also make small edits yourself. Start at most {} agents at once: a call over "
-        "that is refused, and you must not retry it, wait for one to finish. Every agent works in the same transaction "
-        "as you, so the person still undoes the whole request in one step. An agent cannot start another.{}",
+        "that is refused, and you must not retry it until one has ended. Every agent works in the same transaction "
+        "as you, so the person still undoes the whole request in one step. An agent cannot start another.\n"
+        "Agents work in the background. The Agent call answers as soon as the agent has started, and its report reaches "
+        "you by itself when it ends: do not wait for an agent, and do not keep checking on it. Keep your own turns short "
+        "and hand long work to an agent, so that you can answer the person while it runs. When a report comes, tell the "
+        "person in a sentence or two what was done and what is still running. When the last one has come and the request "
+        "is done, close with one reply that covers all of it.\n"
+        "TaskStop stops one agent and leaves the others working. An agent that is running cannot be given new "
+        "instructions. To change what it does, stop it, and when the stop has answered start a new one in a separate "
+        "step: tell the new one what changed and which files are already finished, so it keeps them and does not make "
+        "them again. Tell the person that you restarted it.{}",
         std::max(1, maxConcurrent), list);
 }
 

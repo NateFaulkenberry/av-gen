@@ -189,7 +189,8 @@ std::optional<std::string> closedPlacesProblem(const Launch& l) {
     if (l.argv.empty()) {
         return std::string("the fake claude logged no launch");
     }
-    if (flag(l.argv, "--tools") != "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch") {
+    const std::string tools = "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch";
+    if (flag(l.argv, "--tools") != tools + (flag(l.argv, "--agents").empty() ? "" : ",TaskStop")) {
         return "--tools is " + flag(l.argv, "--tools");
     }
     const std::string denied = flag(l.argv, "--disallowedTools");
