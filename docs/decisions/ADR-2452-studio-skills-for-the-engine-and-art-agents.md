@@ -49,6 +49,16 @@ subagent reads no repository, and the app is not run from one.
    The hidden `[.claude-cli]` case, run on the real `claude` against the local stand-in API, shows the skills reach the
    agents: the stand-in records whether each agent's request carries each skill's marker line.
 
+## Amendment (2026-12-23): the orchestrator may read the audio-analysis skill
+
+Point 3 says the orchestrator preloads no skill. That stands: it still preloads none. ADR-3200 added a third skill,
+`audio-analysis` (how to investigate a song), which the engine agent preloads. The orchestrator makes creative choices
+that depend on the music, so it may Read that one skill's folder and no other: when the plugin is passed with delegation,
+the launch allows one Read rule on `skills/audio-analysis/` and the role text says to read it first when a request
+depends on how the song behaves (sections, stems, key moments, or a scene, cut or feed choice built on them). A request
+that only makes one thing follow one stem or signal does not need it. Claude Code's own Skill tool stays off, because it
+would also offer the person's own skills. With no plugin, or with agents off, nothing changes.
+
 ## Not here
 
 Installing the plugin folder into a packaged editor (the package list in `cmake/Install.cmake` covers the engine package

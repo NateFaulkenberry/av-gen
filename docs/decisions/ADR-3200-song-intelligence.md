@@ -28,6 +28,22 @@ plan (03-plan.md) adds a song overview, timelines, stem comparison and sections 
 - The Music Lab's truth and estimate files share one shape (`tools/music_lab/FORMAT.md`), so the engine and any other
   method are scored by the same code.
 
+## Addition (package N): the tools after the song's key, loudness and events
+
+- `audio.analyze_song` finds three things as one job, each kept in the analysis cache on its own: the sections, the key
+  (the small chroma track of ADR-3201) and the loudness (`music-loudness`, keyed on the song and the library's version).
+  A call is "already cached" only when every part that can be worked out is; otherwise the job does only the missing
+  ones, with progress in words, and a part that fails is reported unavailable with its reason while the others are kept.
+  The parts are separate functions in `music/song_job` over decoded audio, the cache and a progress callback.
+- `audio.get_song_overview` adds `key` (a guess to check by ear, with confidence, alternatives, and a section's key only
+  where it differs from the song's), `loudness` (measured), `steadyBeat` (advice, worded as a doubt) and `silences`. It
+  reads what the cache holds and starts nothing.
+- `audio.find_events` (entrances, exits, silences, builds, drops, breaks, filtered by type, range or stem, with a limit and
+  a `total`) and `audio.compare_sections` (what changed, what did not, what could not be measured) wrap the rules of
+  ADR-3202. Neither starts a job nor publishes a signal. Their place in a show is in `test_api_live_policy.cpp`.
+- `audio.get_timeline` can give the mean alone (`values`), and `maxPoints` counts per series, so a four-minute song at a
+  point a second is not joined whatever the number of sources; the whole answer still has an upper limit.
+
 ## Alternatives considered
 
 - Publishing the new values as signals: rejected. A signal is a playback contract, and none of this needs to run per
