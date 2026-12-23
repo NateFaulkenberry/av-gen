@@ -120,6 +120,8 @@ public:
     void drawViewerField(const ResultViewer& viewer);
     // The inline field is open (a new mark's, or an edit's).
     [[nodiscard]] bool composing() const { return field_.has_value(); }
+    // A note is being made on screen: its words are typed, a new mark's or an edit's, or its stroke is drawn.
+    [[nodiscard]] bool typing() const;
     // A node answer is still out for the field or for a note already added.
     [[nodiscard]] bool snapPending() const;
 
@@ -242,6 +244,7 @@ private:
     std::map<std::string, PaneRect> paneRects_; // by the result's job
     std::string selected_;
     std::string editing_;
+    int typingAt_ = -2; // the ImGui frame a note's field was last drawn in
     std::array<char, 1024> editText_{};
     bool editFocus_ = false;
 };
