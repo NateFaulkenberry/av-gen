@@ -136,6 +136,7 @@ private:
     void drawEnvironmentSection(kit::PropertyRowEnv& env);
     // The selected owner's effect stack (edit_effects.cpp; ADR-2462, E-14).
     void drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env);
+    void drawEffectTextRows(const world::EffectInstance& effect, kit::PropertyRowEnv& env, const session::Gate& gate);
     void applyEffectPatch(const edit::EffectPatch& patch);
     void drawLightActions(const edit::Owner& subject);
     void serviceLightOp();

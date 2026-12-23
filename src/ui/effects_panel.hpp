@@ -60,6 +60,8 @@ private:
     void drawCardBody(app::Engine& engine, const world::EffectInstance& effect);
     void drawEndpoint(app::Engine& engine, const world::EffectInstance& effect, bool target);
     void drawFlowPicker(app::Engine& engine, const world::EffectInstance& effect);
+    // ADR-3176: the name rows (a placed volume's grids), each a picker over the scene's grid fields.
+    void drawTextRows(app::Engine& engine, const world::EffectInstance& effect);
     void drawBeatResponse(app::Engine& engine, const world::EffectInstance& effect);
     // One schema row, bound to `fx/<id>/<leaf>`.
     void drawField(app::Engine& engine, const world::EffectInstance& effect, const world::EffectField& field);

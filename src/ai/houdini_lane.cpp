@@ -628,6 +628,16 @@ def avgen_export_volume(node, asset, field="density", max_resolution=128, frames
                  "field": {"name": asset + "Density", "kind": "field", "field": {"kind": "grid", "reference": asset}},
                  "environment": {"volumeDensityField": asset + "Density", "volumeDensity": 1.0,
                                  "fogHeightFalloff": 0.0}})
+    # The other way to place it: a box of its own, standing where the volume was made, drawn in its own colour beside the
+    # scene's fog (the `field` above is needed either way; `environment` is the fog route and is left out for this one).
+    desc["volume"] = {"id": asset, "type": "volume", "name": asset, "owner": {"kind": "world"},
+                      "timing": {"fadeIn": 0.0, "fadeOut": 0.0},
+                      "parameters": {"centerX": 0.5 * (bounds_min[0] + bounds_max[0]),
+                                     "centerY": 0.5 * (bounds_min[1] + bounds_max[1]),
+                                     "centerZ": 0.5 * (bounds_min[2] + bounds_max[2]),
+                                     "sizeX": bounds_max[0] - bounds_min[0], "sizeY": bounds_max[1] - bounds_min[1],
+                                     "sizeZ": bounds_max[2] - bounds_min[2], "density": 1.0,
+                                     "grid": asset + "Density", "temperatureGrid": ""}}
     meta = _avgen_os.path.join(AVGEN_OUT, asset + ".volume.json")
     with open(meta, "w") as fh:
         _avgen_json.dump(desc, fh, indent=1)

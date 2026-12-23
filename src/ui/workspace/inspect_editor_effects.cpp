@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cfloat>
 
 namespace avgen::ui::workspace {
 
@@ -43,6 +44,61 @@ void InspectEditor::applyEffectPatch(const edit::EffectPatch& patch) {
     const session::Gate gate = edit::wrappedGate(store_->availability, tool::document_patch);
     const edit::EditOutcome out = documentEditor_.patch(gate, patch.label, patch.ops, patch.id.empty() ? std::vector<std::string>{} : std::vector<std::string>{patch.id});
     effectNote_.set(out.ok ? patch.label + ". Cmd+Z takes it back." : out.say, out.ok, now_);
+}
+
+// ADR-3176: an effect's name rows (a placed volume's grids). A name is not a parameter, so it is not a property row: it is a
+// picker over what the scene has, and a pick is one `document.patch` of the effects block like any structural edit.
+void InspectEditor::drawEffectTextRows(const world::EffectInstance& effect, kit::PropertyRowEnv& env,
+                                       const session::Gate& gate) {
+    const std::vector<edit::EffectTextRow> rows = edit::effectTextRows(effect);
+    if (rows.empty()) {
+        return;
+    }
+    session::ReadCache& cache = inspect_->model().cache();
+    const session::ReadCache::Read scene = cache.read(tool::document_get, json{{"document", "scene"}}, session::Refetch::OnProject);
+    const session::ReadCache::Read project = cache.read(tool::document_get, json{{"document", "project"}}, session::Refetch::OnProject);
+    const auto content = [](const session::ReadCache::Read& r) -> const json* {
+        if (r.value == nullptr) {
+            return nullptr;
+        }
+        const auto c = r.value->find("content");
+        return c == r.value->end() ? nullptr : &*c;
+    };
+    const std::vector<std::string> names = edit::gridFieldNames(content(scene), content(project));
+    for (const edit::EffectTextRow& row : rows) {
+        ImGui::PushID(row.leaf.c_str());
+        const float rowStart = ImGui::GetCursorPosX();
+        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(row.label.c_str());
+        if (ImGui::IsItemHovered() && !row.tip.empty()) {
+            ImGui::SetTooltip("%s", row.tip.c_str());
+        }
+        // The label column the property rows use: `labelWidth`, or 38% of the width when it is 0.
+        ImGui::SameLine(rowStart + (env.labelWidth > 0.0f ? env.labelWidth : 0.38f * rowWidth));
+        const bool known = row.value.empty() || std::find(names.begin(), names.end(), row.value) != names.end();
+        const std::string shown = row.value.empty() ? std::string("(none)")
+                                  : known            ? row.value
+                                                     : row.value + "  (not a grid in this scene)";
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::BeginDisabled(!gate.enabled());
+        if (ImGui::BeginCombo("##grid", shown.c_str())) {
+            if (ImGui::Selectable("(none)", row.value.empty()) && !row.value.empty()) {
+                applyEffectPatch(edit::setEffectTextPatch(effects_, effect.id, row.leaf, std::string()));
+            }
+            for (const std::string& name : names) {
+                if (ImGui::Selectable(name.c_str(), name == row.value) && name != row.value) {
+                    applyEffectPatch(edit::setEffectTextPatch(effects_, effect.id, row.leaf, name));
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (!known) {
+            muted("That name is not a grid field of this scene, so the volume draws nothing for it.");
+        }
+        ImGui::PopID();
+    }
 }
 
 void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env) {
@@ -110,6 +166,8 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
                         }
                         const float saved = env.labelWidth;
                         env.labelWidth = widest + 2.0f * kit::metrics().itemSpacingX + ImGui::GetStyle().IndentSpacing;
+                        // What it draws comes first: a volume with no grid named draws nothing, so the name is the row to see.
+                        drawEffectTextRows(*effect, env, gate);
                         for (const edit::EffectRow& r : rows) {
                             edit::RowSpec spec;
                             spec.path = r.path;

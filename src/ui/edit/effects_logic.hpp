@@ -73,6 +73,23 @@ struct EffectPatch {
 // delta -1 is up (towards the top of the stack), +1 down.
 [[nodiscard]] EffectPatch moveEffectPatch(const EffectsParsed& parsed, const std::string& id, int delta);
 
+// ADR-3176: the name rows of an effect (a placed volume's grids), each with the name it holds now. A name is not a
+// parameter, so these are not rows of `effectRows`; the inspector draws a picker for each and sets it with
+// `setEffectTextPatch`, one `document.patch` like any structural edit.
+struct EffectTextRow {
+    std::string leaf;
+    std::string label;
+    std::string tip;
+    std::string value;
+};
+[[nodiscard]] std::vector<EffectTextRow> effectTextRows(const world::EffectInstance& effect);
+// The scene's fields that read a grid, by name: the scene document's `nodes` and the project's own added nodes
+// (`sceneNodes.added`), those of kind `field` whose field is a grid. Either may be null.
+[[nodiscard]] std::vector<std::string> gridFieldNames(const nlohmann::json* sceneContent,
+                                                      const nlohmann::json* projectContent);
+[[nodiscard]] EffectPatch setEffectTextPatch(const EffectsParsed& parsed, const std::string& id, const std::string& leaf,
+                                             const std::string& value);
+
 // What the owner is called in a history label and a heading: "the World", "light Key", "Rook".
 [[nodiscard]] std::string ownerPhrase(const world::EffectOwner& owner);
 

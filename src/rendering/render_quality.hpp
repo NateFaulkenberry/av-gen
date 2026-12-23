@@ -68,6 +68,17 @@ enum class MaterialTier : std::uint8_t {
 // real detail as well as the edges"), and within 0.2 of what GV3 and the Tree of Life author.
 inline constexpr float kLiveAntialiasFloor = 0.75f;
 
+// ADR-3191: steps of the shadow march through a placed volume that shades itself, by tier.
+[[nodiscard]] constexpr std::uint32_t volumeShadowStepsForTier(QualityTier tier) {
+    switch (tier) {
+    case QualityTier::Preview: return 0;
+    case QualityTier::Realtime: return 2;
+    case QualityTier::High: return 4;
+    case QualityTier::Offline: return 8;
+    }
+    return 8;
+}
+
 struct QualitySettings {
     std::uint32_t shadowResolution = 2048; // one cascade / spot map, square
     std::uint32_t cascadeCount = 3;
@@ -180,6 +191,12 @@ struct QualitySettings {
     //
     // Each floor is logged where it takes effect, from and to, so a render says what it raised.
     std::uint32_t volumeStepFloor = 0;   // the march takes at least this many steps (when it runs)
+    // ADR-3191: a placed volume that shades itself marches toward the light this many steps a sample (0 = none shaded,
+    // whatever its own selfShadow says), and `volumeShadowedMax` is how many placed volumes may be shaded at once (0 =
+    // every one). A tier's cost lever, never what the volume is: Preview 0, Realtime 2, High 4, Offline 8, and only the
+    // live tiers cap the count at one -- the nearest to the camera. An offline deliverable lifts the cap (the renderer).
+    std::uint32_t volumeShadowSteps = 8;
+    std::uint32_t volumeShadowedMax = 0;
     // ADR-2213: volumetric lighting's sampling -- resolutions and sample counts only, so a tier never changes
     // whether a light lights the air, whether the air is shadowed, or what the air is. The grid's xy is the
     // frame's size over `volumetricLightTile` (pixels per froxel), its z `volumetricLightSlices`;
@@ -580,6 +597,9 @@ struct QualitySettings {
             q.volumetricLightLocalLights = 32;
             break;
         }
+        // ADR-3191: the placed volume's own shadow march, by tier (see `volumeShadowSteps`).
+        q.volumeShadowSteps = volumeShadowStepsForTier(tier);
+        q.volumeShadowedMax = tier == QualityTier::Offline ? 0u : 1u;
         return q;
     }
 };

@@ -18,6 +18,7 @@
 #include "scene/procedural.hpp"
 #include "seq/sequence.hpp"
 #include "spatial/grid_frames.hpp"
+#include "world/effects/effect_registry.hpp"
 #include "ai/art_sandbox.hpp"
 #include "ai/control_plane.hpp"
 #include "ai/mcp_stdio_client.hpp"
@@ -33,6 +34,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -1327,6 +1329,68 @@ TEST_CASE("End to end: Houdini writes an animated volume, and the engine agent p
     CHECK((**first)[grids[0].index(2, 3, 3)] == 1.0f);
     CHECK((**last)[grids[0].index(4, 3, 3)] == 1.0f);
     CHECK((**last)[grids[0].index(1, 3, 3)] == 0.0f);
+}
+
+TEST_CASE("End to end: Houdini writes a volume, and the engine agent places it as a coloured volume of its own with "
+          "one patch",
+          "[integration][ai][claude][art][houdini][grid-file][adr3178]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    Rig r("volume");
+    ai::ArtLaneConfig c = fakeConfig(realHome(), r.dir);
+    c.houdini = fakeHoudini(r.dir, realHome());
+    r.plane.setArtLane(c);
+    const api::CallResult saved =
+        r.plane.session().call("project.save_as", json{{"path", (r.dir / "proj" / "plume.json").string()}});
+    REQUIRE(saved.success);
+    // The blocks the .volume.json carries (the fake writes the same ones the real helper does): the grid, the field that
+    // reads it, and `volume`, the effect that stands it in the world with its own colour.
+    const json grid{{"name", "plume"}, {"mode", "scalar"}, {"resolution", {8, 8, 8}}, {"boundsMin", {-4, -4, -4}},
+                    {"boundsMax", {4, 4, 4}}, {"initialFile", "art/out/plume.density.f32"}};
+    const json field{{"name", "plumeDensity"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", "plume"}}}};
+    const json volume{{"id", "plume"}, {"type", "volume"}, {"name", "plume"}, {"owner", {{"kind", "world"}}},
+                      {"timing", {{"fadeIn", 0.0}, {"fadeOut", 0.0}}},
+                      {"parameters", {{"centerX", 0.0}, {"centerY", 5.0}, {"centerZ", 0.0}, {"sizeX", 8.0}, {"sizeY", 8.0},
+                                      {"sizeZ", 8.0}, {"density", 1.0}, {"color", {0.1, 0.8, 0.2}},
+                                      {"grid", "plumeDensity"}, {"temperatureGrid", ""}}}};
+    r.rig.script({
+        delegate("The art agent makes the plume.",
+                 json::array({delegation("toolu_A", "art",
+                                         json::array({agentCall("toolu_h", "houdini.run",
+                                                                json{{"code", "volume plume\n"}, {"asset", "plume"}})}))})),
+        delegate("The engine agent stands it in the world.",
+                 json::array({delegation(
+                     "toolu_E", "engine",
+                     json::array({agentCall(
+                         "toolu_p", "document.patch",
+                         json{{"document", "scene"},
+                              {"patch", json::array({{{"op", "add"}, {"path", "/grids"}, {"value", json::array({grid})}},
+                                                     {{"op", "add"}, {"path", "/nodes/-"}, {"value", field}},
+                                                     {{"op", "add"}, {"path", "/effects"}, {"value", json::array({volume})}}})}})}))})),
+        fake::Turn{"The plume is in."},
+    });
+    auto task = r.plane.submit("a green plume of smoke beside the fog");
+    REQUIRE(r.runUntil(task, ai::TaskState::Completed, 60.0));
+    INFO(r.rig.resultOf("toolu_h").dump());
+    REQUIRE(r.rig.resultOf("toolu_h").value("success", false));
+    // what the fake wrote carries the effect block, and the effect block is one the engine reads
+    std::ifstream in(r.dir / "proj" / "art" / "out" / "plume.volume.json");
+    const json desc = json::parse(in);
+    REQUIRE(desc.contains("volume"));
+    const auto written = world::EffectInstance::fromJson(desc.at("volume"));
+    REQUIRE(written.has_value());
+    CHECK(written->kind == world::EffectKind::Volume);
+    const json placed = r.rig.resultOf("toolu_p");
+    INFO(placed.dump().substr(0, 3000));
+    REQUIRE(placed.value("success", false));
+    const auto& effects = r.engine.capturedEffects();
+    const auto it = std::find_if(effects.begin(), effects.end(),
+                                 [](const world::EffectInstance& e) { return e.kind == world::EffectKind::Volume; });
+    REQUIRE(it != effects.end());
+    CHECK(it->values.getText("volume/grid") == "plumeDensity");
+    CHECK(it->values.getFloat("volume/centerY", 0.0f) == 5.0f);
+    CHECK(it->values.getColor("volume/color", glm::vec3(0.0f)).g == 0.8f);
 }
 
 TEST_CASE("End to end: Houdini writes moving rigid pieces, Blender the skinned GLB, and the engine agent places it "

@@ -99,6 +99,49 @@ std::vector<EffectRow> effectRows(const world::EffectInstance& effect) {
     return out;
 }
 
+std::vector<EffectTextRow> effectTextRows(const world::EffectInstance& effect) {
+    std::vector<EffectTextRow> out;
+    const world::EffectSchema* schema = world::effectSchema(effect);
+    if (schema == nullptr) {
+        return out;
+    }
+    for (const world::EffectTextField& row : schema->texts) {
+        out.push_back({row.leaf, row.label, row.tip, effect.values.getText(std::string(schema->key) + "/" + row.leaf)});
+    }
+    return out;
+}
+
+namespace {
+void collectGridFields(const json* nodes, std::vector<std::string>& out) {
+    if (nodes == nullptr || !nodes->is_array()) {
+        return;
+    }
+    for (const json& n : *nodes) {
+        if (!n.is_object() || n.value("kind", std::string()) != "field" || !n.contains("field") ||
+            !n.at("field").is_object() || n.at("field").value("kind", std::string()) != "grid" ||
+            !n.contains("name") || !n.at("name").is_string()) {
+            continue;
+        }
+        const std::string name = n.at("name").get<std::string>();
+        if (std::find(out.begin(), out.end(), name) == out.end()) {
+            out.push_back(name);
+        }
+    }
+}
+} // namespace
+
+std::vector<std::string> gridFieldNames(const json* sceneContent, const json* projectContent) {
+    std::vector<std::string> out;
+    if (sceneContent != nullptr && sceneContent->is_object() && sceneContent->contains("nodes")) {
+        collectGridFields(&sceneContent->at("nodes"), out);
+    }
+    if (projectContent != nullptr && projectContent->is_object() && projectContent->contains("sceneNodes") &&
+        projectContent->at("sceneNodes").is_object() && projectContent->at("sceneNodes").contains("added")) {
+        collectGridFields(&projectContent->at("sceneNodes").at("added"), out);
+    }
+    return out;
+}
+
 std::string ownerPhrase(const world::EffectOwner& owner) {
     switch (owner.kind) {
     case world::EffectTarget::World: return "the World";
@@ -166,6 +209,33 @@ EffectPatch moveEffectPatch(const EffectsParsed& parsed, const std::string& id, 
         return refused("It is already at the " + std::string(delta < 0 ? "top" : "bottom") + " of the stack.");
     }
     return wholeBlock(parsed, next, fmt::format("Move the {} effect {}", name, delta < 0 ? "up" : "down"));
+}
+
+EffectPatch setEffectTextPatch(const EffectsParsed& parsed, const std::string& id, const std::string& leaf,
+                               const std::string& value) {
+    const std::size_t at = world::findEffect(parsed.list, id);
+    if (at >= parsed.list.size()) {
+        return refused("That effect is no longer in the project.");
+    }
+    const world::EffectSchema* schema = world::effectSchema(parsed.list[at]);
+    const world::EffectTextField* row = nullptr;
+    if (schema != nullptr) {
+        for (const world::EffectTextField& t : schema->texts) {
+            if (leaf == t.leaf) {
+                row = &t;
+            }
+        }
+    }
+    if (row == nullptr) {
+        return refused("That effect has no such name to set.");
+    }
+    std::vector<world::EffectInstance> next = parsed.list;
+    if (value.size() >= sizeof(world::MediumSource::grid)) {
+        return refused("That name is too long.");
+    }
+    next[at].values.setText(std::string(schema->key) + "/" + row->leaf, value);
+    const std::string name = parsed.list[at].name.empty() ? kindName(parsed.list[at]) : parsed.list[at].name;
+    return wholeBlock(parsed, next, fmt::format("Set the {} of the {} effect", row->label, name));
 }
 
 std::vector<std::string> effectsPointers() { return {"/effects"}; }

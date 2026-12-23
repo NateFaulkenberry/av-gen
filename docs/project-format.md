@@ -592,6 +592,50 @@ that answers the beat is an ordinary `beat.pulse -> worldfx/<name>/intensity` ro
 `routes` block; there is no audio hook inside the effect. What the *scene* stores is the authored
 value, which is the default those parameters register with.
 
+### `"effects"` of type `"volume"` — a placed volume with its own colour (ADR-3176)
+
+A box in the world that holds a grid of densities (a Houdini smoke or pyro, still or moving) and draws it as a medium of
+its own, beside the scene's fog: its own colour, density, glow and self shadow. It is one of the effects in `"effects"`
+(ADR-702), the fifth placed medium after the fog bank, the vortex and the tornado; the march seats four placed media of all
+kinds at once, and any past that are counted as dropped and shown on the card.
+
+```json
+{ "id": "plume", "type": "volume", "name": "plume", "owner": {"kind": "world"},
+  "timing": {"fadeIn": 0, "fadeOut": 0},
+  "parameters": {
+    "grid": "plumeDensity", "temperatureGrid": "",
+    "centerX": 0, "centerY": 12, "centerZ": 0, "sizeX": 8, "sizeY": 24, "sizeZ": 8, "yaw": 0,
+    "density": 1.5, "color": [0.1, 0.8, 0.2], "scatter": 1.0,
+    "emissionColor": [1.0, 0.45, 0.12], "emission": 0.0, "heat": 1.0,
+    "selfShadow": 0.0 } }
+```
+
+- Like every effect it fades in over `timing.fadeIn` (0.35 s unless the block says otherwise) and an effect that is fully
+  faded out is not drawn at all, so a volume without a `timing` block is not there at second 0. The Add button and the Houdini
+  hand-over both write `"timing": {"fadeIn": 0, "fadeOut": 0}`; write it too.
+- `grid` is the name of a **field** of the scene that reads a scalar grid (`{"kind": "grid", "reference": <grid>}`). The grid
+  holds the numbers: a still volume is a grid with `initialFile` (ADR-3145), a moving one a grid with `framesFile`
+  (ADR-3148), played on the scene clock so a seek shows what play showed. The box stretches the grid's data over itself, so
+  where the box stands and how big it is are the volume's, and the grid's own bounds only say what its data covers. A name
+  that is not an enabled field draws nothing and is logged once. `temperatureGrid` is an optional second field whose values
+  (0 cold, 1 hot, higher clamps) the glow follows; empty means an even glow. Both names are text, not parameters: a route
+  cannot drive them, and they are at most 39 characters.
+- `centerX/Y/Z`, `sizeX/Y/Z` (metres, the whole box) and `yaw` (degrees about the vertical) place it.
+- `density` is an optical depth: how much of what is behind it the volume hides, looking through its longest side where the
+  grid reads 1. It means the same at any box size; a grid whose values run higher than 1 is denser by that factor.
+- `color` is what the volume scatters the scene's light with (its albedo); `scatter` how much of the scene's light it takes
+  (0 is a volume that only glows). `emission` times `emissionColor` is the light it gives off with no light on it, per unit
+  of density; `heat` mixes that glow toward the temperature grid (0 even, 1 fully following).
+- `selfShadow` shades the volume from the scene's lights through its own density (its far side darkens); 0 is off, and it is
+  independent of the environment's `volumeShadowSteps`. It costs eight extra samples per light at every sample inside the
+  volume, so it is off unless asked for.
+- Routes can drive `color`, `density`, `emission`, `emissionColor`, `scatter`, `heat`, `selfShadow`, the box and `yaw`
+  (`fx/<id>/<leaf>`, ADR-702). Fog and a volume are one medium in the march, so they overlap correctly and share the march's
+  steps; a volume is marched at every quality tier, Offline included. The CPU path tracer does not represent any placed medium: a trace omits the volume and says so in its report, and a `--hybrid` render keeps it, drawn by the raster.
+- The Houdini helper `avgen_export_volume` writes this effect for you: its `.volume.json` has a `volume` block (the box where
+  the VDB was made, naming the field), next to `grid` and `field`. Use `environment` instead when the volume should BE the
+  scene's air; use `volume` when it should stand beside the scene's fog in its own colour.
+
 ### `"entityProfiles"` — a profile library (ADR-097)
 
 A scene-level path to one file holding many named profiles, so a crowd shares a bundle instead of

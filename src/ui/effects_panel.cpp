@@ -492,6 +492,8 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
         drawField(engine, effect, *field);
     }
 
+    drawTextRows(engine, effect);
+
     // ---- ground glow (ADR-230 §6): three words, structural; how much is a parameter ----
     if (schema->groundGlow) {
         int ground = static_cast<int>(effect.ground.mode);
@@ -739,6 +741,58 @@ void EffectsSection::drawBeatResponse(app::Engine& engine, const world::EffectIn
     if (ImGui::IsItemHovered()) {
         tooltip("Writes a beat.pulse -> %s route.\nEdit or delete it in the Modulation panel like any other.",
                 target.c_str());
+    }
+}
+
+// ---- the name rows (ADR-3176) ---------------------------------------------------------------------
+
+void EffectsSection::drawTextRows(app::Engine& engine, const world::EffectInstance& effect) {
+    const world::EffectSchema* schema = world::effectSchema(effect.kind);
+    if (schema == nullptr) {
+        return;
+    }
+    for (const world::EffectTextField& row : schema->texts) {
+        ImGui::PushID(row.leaf);
+        // A name is a name, so a picker over what exists rather than a text box: a typo and a grid nobody has made yet
+        // look the same in a text box (the deformer and field-subscription pickers make the same choice).
+        const std::vector<std::string> names = gridFieldNames(engine.scene().fields);
+        const std::string held = effectTextValue(effect, *schema, row);
+        std::vector<const char*> labels{"(none)"};
+        int current = 0;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            labels.push_back(names[i].c_str());
+            if (names[i] == held) {
+                current = static_cast<int>(i) + 1;
+            }
+        }
+        std::string dead;
+        if (!held.empty() && current == 0) {
+            dead = held + "  (not a grid in this scene)";
+            labels.push_back(dead.c_str());
+            current = static_cast<int>(labels.size()) - 1;
+        }
+        rowLabel(row.label);
+        if (ImGui::Combo("##text", &current, labels.data(), static_cast<int>(labels.size()))) {
+            std::string chosen;
+            if (current > 0 && current <= static_cast<int>(names.size())) {
+                chosen = names[static_cast<std::size_t>(current) - 1];
+            } else if (current > static_cast<int>(names.size())) {
+                chosen = held; // re-picking the dead entry changes nothing
+            }
+            if (chosen != held) {
+                const world::EffectTextField picked = row;
+                queueInstance(std::string(row.label) + " of " + effect.name, effect.id,
+                              [picked, chosen](world::EffectInstance& e) {
+                                  if (const world::EffectSchema* s = world::effectSchema(e.kind)) {
+                                      setEffectText(e, *s, picked, chosen);
+                                  }
+                              });
+            }
+        }
+        if (ImGui::IsItemHovered() && row.tip[0] != '\0') {
+            tooltip("%s", row.tip);
+        }
+        ImGui::PopID();
     }
 }
 

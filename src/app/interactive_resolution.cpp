@@ -322,6 +322,7 @@ rendering::QualitySettings applyLiveRung(const rendering::QualitySettings& curre
     q.renderScale = std::min(base.renderScale > 0.0f ? base.renderScale : 1.0f, effectiveRenderScale(rung, scaleFloor));
     q.volumeResolutionScale = std::min(base.volumeResolutionScale, rung.volumeResolutionScale);
     q.volumeStepScale = std::min(base.volumeStepScale, rung.volumeStepScale);
+    q.volumeShadowSteps = std::min(base.volumeShadowSteps, liveVolumeShadowStepsCeiling(rung.level)); // ADR-3191
     q.motionBlur = base.motionBlur && rung.motionBlur;
     q.depthOfField = base.depthOfField && rung.depthOfField;
     q.cascadeCount = std::min(base.cascadeCount, rung.cascadeCount);

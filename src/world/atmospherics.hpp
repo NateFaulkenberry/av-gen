@@ -434,7 +434,11 @@ struct EffectValueStore {
     std::vector<std::pair<std::string, float>> floats;
     std::vector<std::pair<std::string, glm::vec3>> colors;
     std::vector<std::pair<std::string, std::uint8_t>> flags;
+    // A short text a kind names a thing with (a placed volume's grid), which is not a number and not a parameter.
+    std::vector<std::pair<std::string, std::string>> texts;
 
+    [[nodiscard]] std::string getText(std::string_view key, const std::string& fallback = {}) const;
+    void setText(std::string_view key, std::string value);
     [[nodiscard]] float getFloat(std::string_view key, float fallback) const;
     void setFloat(std::string_view key, float value);
     [[nodiscard]] glm::vec3 getColor(std::string_view key, glm::vec3 fallback) const;
@@ -690,6 +694,13 @@ struct MediumSlot {
     std::uint32_t pad[3]{};
 };
 
+// The names a placed volume (ADR-3176) refers to its grids by, carried beside its slot. Fixed-size and zero-padded, so
+// the frame stays an aggregate with no allocation and a whole-array compare is total. All zero for every other kind.
+struct MediumSource {
+    char grid[40]{};        // the density grid's field name; empty is none
+    char temperature[40]{}; // the temperature grid's field name; empty is none
+};
+
 // ADR-563: the fog bank's field, evaluated on the CPU from the same packed lanes the march reads.
 // The transliteration of `shaders/fog.wgsl` -- see `world/fog_field.cpp` for why it takes a slot
 // rather than a struct of its own.
@@ -818,6 +829,8 @@ struct AtmosphericFrame {
     // needs one at pack time is this decision's revisit trigger.
     std::uint32_t mediumCount = 0;
     MediumSlot media[kMaxMedia]{};
+    // ADR-3176: what each slot's grids are called, for the kinds that name any (the placed volume).
+    MediumSource mediaSource[kMaxMedia]{};
     // ADR-560's headline defect, wired to somewhere a person can see it. The resolve has always
     // counted what it dropped; `AtmosphericCounts::dropped` had exactly one reader in the tree and
     // it was a CPU conformance finding, so in a running editor the number did not exist. Two

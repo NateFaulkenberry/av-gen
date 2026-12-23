@@ -2815,7 +2815,7 @@
       "x-avgen-untyped": true
     },
     "effects": {
-      "description": "Authored world effects (ADR-702).",
+      "description": "Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own colour, glow and shadow beside the scene's fog (ADR-3176): `parameters.grid` names a field that reads a grid (`parameters.temperatureGrid` an optional second), and the box, density, colour, glow and self shadow are its other parameters.",
       "x-avgen-untyped": true
     },
     "entities": {

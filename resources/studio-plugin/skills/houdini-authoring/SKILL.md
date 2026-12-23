@@ -55,7 +55,8 @@ script again.
   bounds, peak, and the scene blocks that place it). The active region plus an empty border is read densely and
   averaged down until every axis fits (at most 128). With `frames=(first, last)` it is an animated volume: every frame
   is cooked once, in order, the box holds the volume over the whole range, and all the frames go into the one file;
-  `fps` defaults to the scene's. Returns the files;
+  `fps` defaults to the scene's. Returns the files. The `.volume.json` also carries a `volume` block, the same volume as a
+  placed box with its own colour (see the art-handoff skill for choosing between that and the scene's fog);
 - `avgen_export_heightfield(node, asset, size=1024, layer="height")`: a Heightfield SOP's `height` layer (`size` pixels
   on the long side, at most 2048) as the engine's terrain height: `art/out/<asset>.height.png`, a 16-bit greyscale
   PNG, row 0 at -Z and column 0 at -X, black the lowest point and white the highest. Returns a dict: `image`,
@@ -122,7 +123,7 @@ result = {"obj": avgen_export_obj(tri, "rock"), "preview": avgen_preview(tri, "r
 - **A cloud, smoke or a fog bank as a volume:** build a fog VDB (`vdbfrompolygons` with `buildfog` on and
   `builddistance` off from a shape, or a Pyro or noise field turned into a VDB with `convertvdb`), shape it with
   `volumevop`/`vdbsmooth`, keep the voxel size modest (a 128-voxel span is the most the engine holds), then
-  `avgen_export_volume(vdb_node, "cloud")`. Report the `.volume.json`; the engine agent places it.
+  `avgen_export_volume(vdb_node, "cloud")`. Report the `.volume.json`; the engine agent places it. Say in the report whether it should be the scene's air (the fog route) or stand in the world in a colour of its own (the `volume` block): a plume that is a different colour from the fog, or glows, wants the second.
 - **Moving smoke or a pyro puff (an animated volume):** the source shape made fog twice with `vdbfrompolygons`
   (`buildfog` on, `builddistance` off, `fogname` `density` on one and `temperature` on the other), both into a `merge`,
   the `pyrosolver` SOP on it (it runs on the CPU and sources `density` and `temperature` by name; set `divsize`

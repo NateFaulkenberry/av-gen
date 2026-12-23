@@ -145,7 +145,11 @@ void rootEntries(std::vector<TypingEntry>& e) {
     add(e, "/composition", untyped("The 2D composition layer (CompositionData::fromJson)."));
     add(e, "/heroes", untyped("Hero points (world::HeroPoint)."), false,
         "an empty list is written as absent, which means the same");
-    add(e, "/effects", untyped("Authored world effects (ADR-702)."));
+    add(e, "/effects",
+        untyped("Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own colour, glow and "
+                "shadow beside the scene's fog (ADR-3176): `parameters.grid` names a field that reads a grid "
+                "(`parameters.temperatureGrid` an optional second), and the box, density, colour, glow and self shadow are "
+                "its other parameters."));
     add(e, "/entityProfiles", string("An entity profile file, relative to the scene file."));
     add(e, "/entities", untyped("Entities (entity::entitiesFromJson)."), false,
         "an empty list is written as absent, which means the same");

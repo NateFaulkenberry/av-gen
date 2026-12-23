@@ -22,8 +22,10 @@
 #include "ai/houdini_lane.hpp"
 #include "spatial/grid_field.hpp"
 #include "spatial/grid_frames.hpp"
+#include "world/effects/effect_registry.hpp"
 #include "integration/fake_claude_rig.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -897,6 +899,8 @@ result = {"files": files, "count": len(w.geometry().points()), "first": list(fir
     lane.stop();
 }
 
+using Catch::Approx;
+
 TEST_CASE("Real Houdini volume: avgen_export_volume writes a fog VDB the engine's grid loads, the right way round",
           "[.houdini][ai][art][houdini][grid-file][adr3145]") {
     const char* hython = std::getenv("AVGEN_TEST_HYTHON");
@@ -959,6 +963,16 @@ result = {"full": full, "small": small}
         CHECK(g.sampleScalar({3.0f, 1.0f, 1.6f}) < 0.05f);
         CHECK(g.sampleScalar({3.0f, 2.6f, 0.0f}) < 0.05f);
         CHECK(desc.at("peak").get<double>() > 0.5);
+        // ADR-3178: the same file hands over a placed volume -- a box standing where the VDB was made, naming the field
+        // -- which the engine reads as an effect as it is.
+        const auto placed = world::EffectInstance::fromJson(desc.at("volume"));
+        REQUIRE(placed.has_value());
+        CHECK(placed->kind == world::EffectKind::Volume);
+        CHECK(placed->values.getText("volume/grid") == std::string(name) + "Density");
+        CHECK(placed->values.getFloat("volume/centerX", -99.0f) == Approx(0.5f * (g.boundsMin.x + g.boundsMax.x)).margin(1e-3));
+        CHECK(placed->values.getFloat("volume/sizeX", 0.0f) == Approx(g.boundsMax.x - g.boundsMin.x).margin(1e-3));
+        CHECK(placed->values.getFloat("volume/sizeY", 0.0f) == Approx(g.boundsMax.y - g.boundsMin.y).margin(1e-3));
+        CHECK(placed->values.getFloat("volume/sizeZ", 0.0f) == Approx(g.boundsMax.z - g.boundsMin.z).margin(1e-3));
     }
     std::ifstream in(project / "art" / "out" / "dust_small.volume.json");
     const json small = json::parse(in);
