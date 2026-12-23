@@ -156,17 +156,17 @@ TEST_CASE("timeline: rms and peak are in dB, and a window's dB is the average po
           "[music][music-d][timeline][db]") {
     Mono m;
     tone(m, 0.0, 4.0, 440.0, 0.1f);  // 0 .. 4 s steady
-    tone(m, 4.0, 1.0, 440.0, 0.1f);  // 4 .. 5 s on, 5 .. 6 s silent
+    tone(m, 4.0, 1.0, 440.0, 0.1f);  // 4 .. 5 s on, 5 .. 8 s silent
     SongInput song;
-    song.durationSeconds = 6.0;
-    song.stems = {makeStem("a", m, 0.0, 6.0)};
+    song.durationSeconds = 8.0;
+    song.stems = {makeStem("a", m, 0.0, 8.0)};
 
-    const auto t = songTimeline(song, request({"stem.a"}, {"rms", "peak"}, 0.0, 6.0, 1.0));
+    const auto t = songTimeline(song, request({"stem.a"}, {"rms", "peak"}, 0.0, 8.0, 1.0));
     REQUIRE(t.has_value());
     const auto* rms = seriesOf(*t, "stem.a", "rms");
     const auto* peak = seriesOf(*t, "stem.a", "peak");
     REQUIRE((rms && peak));
-    REQUIRE(rms->mean.size() == 6);
+    REQUIRE(rms->mean.size() == 8);
     CHECK(rms->unit == "dB");
     REQUIRE(rms->mean[2].has_value());
     CHECK_THAT(*rms->mean[2], Catch::Matchers::WithinAbs(static_cast<double>(kTenthDb), 0.3));
@@ -174,8 +174,9 @@ TEST_CASE("timeline: rms and peak are in dB, and a window's dB is the average po
     CHECK(*peak->mean[2] > *rms->mean[2]); // a sine's peak is above its rms
     CHECK_THAT(*peak->mean[2], Catch::Matchers::WithinAbs(-20.0, 0.5));
     // Silence is absent, not a floor.
-    CHECK_FALSE(rms->mean[5].has_value());
-    CHECK_FALSE(rms->max[5].has_value());
+    CHECK_FALSE(rms->mean[7].has_value());
+    CHECK_FALSE(rms->max[7].has_value());
+    CHECK_FALSE(peak->mean[7].has_value());
 
     // One 2 s window over 1 s of tone and 1 s of silence: half the power is 3.01 dB down. A mean of dB would give
     // something else (the silent frames are absent or far lower), so only the power average can pass.
@@ -289,7 +290,7 @@ TEST_CASE("timeline: the mix's features, bands in long-term dB", "[music][music-
     const auto t = songTimeline(
         song, request({"mix"}, {"rms", "peak", "energy", "onsetRate", "brightness", "bass", "treble", "width"}, 0.0, 10.0, 5.0));
     REQUIRE(t.has_value());
-    for (const char* f : {"rms", "peak", "energy", "onsetRate", "brightness", "bass", "treble"}) {
+    for (const char* f : {"rms", "peak", "energy", "onsetRate", "brightness", "bass"}) {
         INFO(f);
         const auto* s = seriesOf(*t, "mix", f);
         REQUIRE(s != nullptr);
@@ -301,7 +302,9 @@ TEST_CASE("timeline: the mix's features, bands in long-term dB", "[music][music-
     const auto* treble = seriesOf(*t, "mix", "treble");
     CHECK(bass->unit == "dB");
     CHECK_THAT(*bass->mean[1], Catch::Matchers::WithinAbs(-20.0, 3.5)); // the long-term level, not auto-gained
-    CHECK(*bass->mean[1] > *treble->mean[1] + 10.0f);
+    // Nothing in 6-16 kHz: under the -60 dB floor of the long-term scale, so absent and not a number.
+    REQUIRE(treble != nullptr);
+    CHECK_FALSE(treble->mean[1].has_value());
     const auto* bright = seriesOf(*t, "mix", "brightness");
     CHECK(bright->unit == "Hz");
     CHECK(*bright->mean[1] > 50.0f);
