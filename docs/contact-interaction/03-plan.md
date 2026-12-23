@@ -36,7 +36,7 @@ The record, rule format, surfaces, tiers and costs are in 02-options, sections 3
 - A checkpoint holds the log length and open contacts. Its key includes contact settings, so an edit invalidates it.
 - Marks, bend, ripples and bursts are functions of the log and the current time. They hold no state and need no checkpoint.
 - Queries read the scan at the project's output frame rate, so the same question has the same answer after a play, a scrub and an offline render.
-- Equality is exact at the same frame rate. Two renders at different rates agree on which contacts occur in ordinary motion, but not bit for bit. Live playback is approximate; a paused or scrubbed frame is exact unless the seek budget is exceeded, and then the reply says so.
+- Equality is exact at the same frame rate. Two renders at different rates agree on which contacts occur in ordinary motion, but not bit for bit. Live playback is approximate, because a character's choices depend on the exact length of every frame (measured below); a paused or scrubbed frame is exact unless the seek budget is exceeded, and then the reply says so.
 
 ## 3. Queries
 
@@ -125,6 +125,19 @@ Each is one branch, merges alone and ends in something visible. Demos use the re
 2. Imported ground and imported plants, unprepared. Layered ground: the first surface below the foot wins, so a floor or a bridge hides what is under it and a ceiling is not ground.
 3. Scan, `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`; near misses with gaps; crowds counted; the timeline lane.
 
+Checked in M1a: a scan, a play at even frames and a seek with any stops on the way give the same contacts, record for record, on five pieces (Glowmere Valley 2 and 3, foot IK, motion matching, 100 matched characters).
+
+How far a live show drifts from the scan over 30 s, with frames up to 6% uneven and one in thirty dropped (simulated on the processor, not a real window):
+
+| Piece | Contacts, live and scan | Apart in time: middle, 95% | Apart in place: middle, 95% |
+|---|---|---|---|
+| Imported clearing | 1,445 and 1,445 | 9 ms, 36 ms | 1 mm, 7 mm |
+| Glowmere Valley 3 | 1,123 and 1,111 | 5 ms, 0.39 s | 2 mm, 0.62 m |
+| Glowmere Valley 2 | 1,019 and 1,001 | 6 ms, 0.50 s | 2 mm, 16 m |
+| 100 motion-matched characters | 4,313 and 5,634 | 76 ms, 0.97 s | 0.13 m, 4.4 m |
+
+Most characters stay within a frame. The far tail is characters who made another choice and walked somewhere else. Motion matching drifts most, and its live run has a quarter fewer footfalls: it picks its clip pieces by the clock. That is the character's movement, not the recording of it.
+
 **M1b. Plants that move.** Wide contact map with push only; every plant, imported or not, single or scattered, bends and springs back; camera wake moved over and the old disturbance set removed. Its first step reads the device's texture limit; its GPU cost is measured before anything is built on it.
 
 **Seen:** an alien walks through a meadow, a UFO lands, the grass parts and recovers, and the timeline shows every footfall.
@@ -182,7 +195,7 @@ Targets, not measurements, except where stated. Reference machine: M2 Max, 1080p
 | Plants reading the push map | 0.3 ms GPU in a 26,000-plant scene |
 | Map memory | near 32 MB, wide 16 MB, at 16-bit |
 | Log memory | under 15 MB per minute at 1,000 walkers (12.2 computed) |
-| Extra seek time | under 10% |
+| Extra seek time | under 10% (measured: 6% and less on two full pieces; 10% with 100 featured characters) |
 | Scene with no contact block and no plants | no measurable cost |
 
 If M1's GPU numbers miss by more than double, reduce map size before M2.

@@ -71,8 +71,9 @@ public:
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
     void measure(std::size_t body, const BodyStep& in, std::span<const glm::vec3> joints, std::span<const std::uint8_t> straight,
-                 const GroundFn& ground, std::vector<DrawnFoot>& out);
+                 std::vector<DrawnFoot>& out);
 
+    [[nodiscard]] bool begun() const { return last_ >= 0.0; } // a step has been recorded
     [[nodiscard]] const ContactLog& log() const { return log_; }
     [[nodiscard]] const std::vector<Body>& bodies() const { return bodies_; }
     [[nodiscard]] const std::vector<std::string>& parts(std::size_t body) const { return parts_[body]; } // as its `feet`
@@ -131,6 +132,7 @@ private:
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
+    std::vector<const scene::Skeleton*> shape_; // the first body's of its kind: copies of a model share what is known of its clips
     std::vector<std::vector<std::string>> parts_;
     PlantField plants_;
     SolidMeshes solids_;

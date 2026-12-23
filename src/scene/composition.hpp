@@ -2557,6 +2557,10 @@ private:
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     void refreshContacts();
+    // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
+    // With `within`, only the part below that node counts.
+    [[nodiscard]] bool shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
+                                        const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
     [[nodiscard]] contact::Ground contactGround(const glm::vec3& from, float reach) const;

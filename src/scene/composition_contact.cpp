@@ -157,6 +157,23 @@ bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing
 
 // What moves: every body the simulation drives, every rigged node, and every model a timeline track moves. A crowd's
 // people are not among them: they are counted where they are asked about (contact/crowd_tally.hpp).
+bool Composition::shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
+                                   const CompositionNode* within) const {
+    const CompositionNode* n = &node;
+    for (std::size_t guard = 0; n != nullptr && n != within && guard <= nodes_.size(); ++guard) {
+        float own = (n->visibleParam != nullptr ? n->visibleParam->value() : n->visible) ? 1.0f : 0.0f;
+        glm::vec3 delta(0.0f);
+        if (automation != nullptr && n->visibleParam != nullptr && automation->transformDelta(*n->visibleParam, now, delta)) {
+            own += delta.x;
+        }
+        if (own < 0.5f) {
+            return false;
+        }
+        n = n->parent.empty() ? nullptr : findNode(n->parent);
+    }
+    return true;
+}
+
 void Composition::refreshContacts() {
     if (contacts_ == nullptr) {
         return;
@@ -220,6 +237,12 @@ void Composition::refreshContacts() {
         return -1;
     };
 
+    // What moves may come and go, and is asked again at every step; the parts it is made of and what stays are as they start.
+    const auto shown = [&](std::size_t i) {
+        const int mover = movingRoot(i);
+        return shownForContacts(*nodes_[i], automation, 0.0, mover >= 0 ? nodes_[static_cast<std::size_t>(mover)].get() : nullptr);
+    };
+
     // ---- has anything changed since the last time ----
     std::uint64_t h = 0x636F6E74616374ull;
     const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
@@ -232,7 +255,7 @@ void Composition::refreshContacts() {
     mix(scene_.identity);
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
         const CompositionNode& node = *nodes_[i];
-        mix((static_cast<std::uint64_t>(moves[i]) << 1) | (nodeVisible(node) ? 1u : 0u));
+        mix((static_cast<std::uint64_t>(moves[i]) << 1) | (shown(i) ? 1u : 0u));
         for (const std::string& tag : node.tags) {
             mix(std::hash<std::string>{}(tag));
         }
@@ -279,7 +302,7 @@ void Composition::refreshContacts() {
 
     for (std::size_t i = 0; i < nodes_.size() && i < ranges_.size(); ++i) {
         CompositionNode& node = *nodes_[i];
-        if (crowd.contains(node.name) || !node.animation.crowd.empty() || !nodeVisible(node)) {
+        if (crowd.contains(node.name) || !node.animation.crowd.empty() || !shown(i)) {
             continue;
         }
         const RigId rig = node.rigs.empty() ? kInvalidRig : node.rigs.front();
@@ -306,8 +329,11 @@ void Composition::refreshContacts() {
         if (mover >= 0 && nodeGrowth != Growth::Plant) {
             // Part of a moving thing: its box, in the space of whatever moves.
             const auto m = static_cast<std::size_t>(mover);
-            const glm::mat4 local =
-                glm::inverse(nodeWorldTransform(*nodes_[m]).matrix()) * nodeWorldTransform(node).matrix();
+            // Worked out from what each node is to its parent, so that it is the same wherever the thing is just now.
+            glm::mat4 local(1.0f);
+            for (int at = static_cast<int>(i); at >= 0 && at != mover; at = parentOf[static_cast<std::size_t>(at)]) {
+                local = nodeTransform(*nodes_[static_cast<std::size_t>(at)]).matrix() * local;
+            }
             for (std::size_t e = 0; e < range.entityCount; ++e) {
                 const Entity& entity = scene_.entities[range.firstEntity + e];
                 if (entity.mesh < scene_.meshes.size() && entity.style != MeshStyle::Water) {
@@ -317,9 +343,18 @@ void Composition::refreshContacts() {
             }
             if (range.proceduralIndex >= 0) {
                 const ProceduralGeometry& pg = scene_.procedurals[static_cast<std::size_t>(range.proceduralIndex)];
-                const glm::mat4 back = glm::inverse(composed(root, nodeWorldTransform(*nodes_[m])).matrix());
-                if (!pg.instances.empty()) {
-                    boxes[m].grow(back, pg.tightMin, pg.tightMax);
+                constexpr std::size_t kMostParts = 20'000;
+                if (!pg.instances.empty() && pg.instances.size() <= kMostParts) {
+                    const GenerationContext ctx{&scene_.procedurals, &scene_.splines, 0};
+                    glm::vec3 c(0.0f);
+                    glm::vec3 half(0.0f);
+                    detail::sourceBox(pg, ctx, c, half);
+                    std::vector<Transform> places;
+                    static_cast<void>(pg.generateCloud(ctx, &places));
+                    const glm::mat4 own = local * node.procedural.distributionTransform.matrix();
+                    for (const Transform& at : places) {
+                        boxes[m].grow(own * at.matrix() * pg.sourceTransform.matrix(), c - half, c + half);
+                    }
                 }
             }
             continue;
@@ -502,26 +537,35 @@ void Composition::refreshContacts() {
 contact::Ground Composition::contactGround(const glm::vec3& from, float reach) const {
     contact::Ground out;
     float down = reach;
-    const GroundSample terrain = groundQuery().sampleAt(from);
-    if (terrain.valid && terrain.point.y <= from.y && from.y - terrain.point.y <= down) {
-        down = from.y - terrain.point.y;
+    const auto stand = [&](const glm::vec3& point, const glm::vec3& normal, bool water) {
+        down = from.y - point.y;
         out.found = true;
-        out.point = terrain.point;
-        out.normal = terrain.normal;
+        out.point = point;
+        out.normal = normal;
         out.node = contactTerrain_.empty() ? std::string_view("ground") : std::string_view(contactTerrain_);
-        out.water = terrain.category == GroundCategory::Water;
-        out.surface = out.water ? "water" : "ground";
-        if (!out.water && !contactTerrainSurfaces_.empty()) {
-            const world::TerrainQuery query = terrainQuery();
-            if (query.valid()) {
-                const glm::vec2 p(from.x, from.z);
-                const world::TerrainPoint at = query.at(p);
-                const world::BiomeWeights w = query.map->biomes.at(at.altitude, at.slope, at.moisture, p);
-                std::size_t best = 0;
-                for (std::size_t b = 1; b < contactTerrainSurfaces_.size(); ++b) {
-                    best = w.weights[b] > w.weights[best] ? b : best;
+        out.water = water;
+        out.surface = water ? "water" : "ground";
+    };
+    const auto within = [&](float height) { return height <= from.y && from.y - height <= down; };
+    if (groundQuery_ != nullptr || tileGround_.valid()) { // ground that is not the terrain's
+        if (const GroundSample at = groundQuery().sampleAt(from); at.valid && within(at.point.y)) {
+            stand(at.point, at.normal, at.category == GroundCategory::Water);
+        }
+    } else if (const world::TerrainQuery query = terrainQuery(); query.valid()) {
+        // The height alone first: a full sample is several heights, and most of what asks is above the ground.
+        const glm::vec2 p(from.x, from.z);
+        if (within(query.map->height(p))) {
+            const world::TerrainPoint at = query.at(p);
+            if (at.reject != world::TerrainReject::OutOfBounds) {
+                stand(glm::vec3(p.x, at.height, p.y), at.normal, at.water);
+                if (!at.water && !contactTerrainSurfaces_.empty()) {
+                    const world::BiomeWeights w = query.map->biomes.at(at.altitude, at.slope, at.moisture, p);
+                    std::size_t best = 0;
+                    for (std::size_t b = 1; b < contactTerrainSurfaces_.size(); ++b) {
+                        best = w.weights[b] > w.weights[best] ? b : best;
+                    }
+                    out.surface = contactTerrainSurfaces_[best];
                 }
-                out.surface = contactTerrainSurfaces_[best];
             }
         }
     }
@@ -543,7 +587,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
         body.world = composed(root, automation != nullptr ? automatedWorldTransform(*slot.node, *automation, now)
                                                          : nodeWorldTransform(*slot.node))
                          .matrix();
-        body.active = nodeVisible(*slot.node) &&
+        body.active = shownForContacts(*slot.node, automation, now) &&
                       (slot.sink == nullptr || (slot.sink->entity().active() && !slot.sink->entity().retired()));
         body.playing = {};
         body.feetPlanted = false;
@@ -603,7 +647,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             }
             straight.push_back(reached);
         }
-        contacts_->measure(i, contactBodies_[i], joints, straight, ground, drawnFeet_);
+        contacts_->measure(i, contactBodies_[i], joints, straight, drawnFeet_);
     }
 }
 

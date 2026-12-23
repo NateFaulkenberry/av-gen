@@ -20,6 +20,11 @@ could be asked about afterwards. Another reader would have meant another detecto
   costs a comparison of clip times and no pose. It is timed between frames, so 24 and 60 frames a second agree on when.
   What counts as still and low scales with the model, because models come in metres and in centimetres.
 - A step that should have landed and did not is recorded too, as a near miss with its gap and its reason.
+- What the recorder is set up with (who can touch, the plants, the solid ground, a craft's shape) is read from the scene
+  as authored, never as the last frame shown left it, and a craft is measured in its own space. Whether somebody is
+  there is asked at every step, from the scene and its timeline and not from the camera. A seek to 0 records nothing:
+  no clip has been asked for yet, and the first frame records itself.
+- Copies of one model share what is known of its clips.
 - Recording is off until something reads contacts, and then a scene costs nothing for them.
 
 ## Consequences
