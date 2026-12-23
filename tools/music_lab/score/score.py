@@ -294,6 +294,13 @@ def edge_measures(truth, est_events):
     tedges = _truth_edges(truth)
     eedges = [(e["type"], st, float(e["start"])) for e in est_events if e["type"] in ("entrance", "exit")
               for st in (e.get("stems") or [])]
+    # When every stem goes quiet together the engine reports one silence, with the stems that stopped and restarted
+    # in it: those are the stems' exit at its start and entrance at its end.
+    for e in est_events:
+        if e["type"] == "silence":
+            for st in (e.get("stems") or []):
+                eedges.append(("exit", st, float(e["start"])))
+                eedges.append(("entrance", st, float(e["end"])))
     used, hits = set(), 0
     for typ, stem, t in eedges:
         best, bd = None, None
