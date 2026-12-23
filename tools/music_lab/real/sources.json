@@ -372,6 +372,46 @@
     "name": "CC BY 3.0",
     "url": "https://creativecommons.org/licenses/by/3.0/"
    }
+  },
+  {
+   "id": "beatport-key",
+   "title": "Beatport EDM Key Dataset",
+   "maker": "Angel Faraldo",
+   "set": "Beatport EDM Key Dataset",
+   "page": "https://zenodo.org/records/1101082",
+   "commercial": "no",
+   "use": "score",
+   "files": [
+    {
+     "name": "audio.zip",
+     "url": "https://zenodo.org/records/1101082/files/audio.zip",
+     "bytes": 2127891180,
+     "sha256": "1d3269e6c8720c682c13fd18eaf7cebca0177ae7c70eace6201bcdb96f31ab5b"
+    },
+    {
+     "name": "keys.zip",
+     "url": "https://zenodo.org/records/1101082/files/keys.zip",
+     "bytes": 380107,
+     "sha256": "8163204c685eb63b877e07375aae4a6798dd3a14fa6cb8dcfece9f3f1e8f43a4"
+    },
+    {
+     "name": "Beatport-EDM-Key-Dataset.xlsx",
+     "url": "https://zenodo.org/records/1101082/files/Beatport-EDM-Key-Dataset.xlsx",
+     "bytes": 148165,
+     "sha256": "756ec8c9709a50c03c1c741cf051e2b0bb984df3dc914ec733933cd92cd584dc"
+    },
+    {
+     "name": "original_metadata.zip",
+     "url": "https://zenodo.org/records/1101082/files/original_metadata.zip",
+     "bytes": 921083,
+     "sha256": "cd3d7c144dec0031581531315ebc7e340e8ac89161254f37a4167bea77ad13c3"
+    }
+   ],
+   "note": "Two-minute shop previews; the set marks CC BY-SA 4.0 but the recordings are commercial releases, so local scoring only. beatport_keys.py picks 300 that share no track with GiantSteps+",
+   "licence": {
+    "name": "CC BY-SA 4.0 (as marked)",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   }
   }
  ]
 }
