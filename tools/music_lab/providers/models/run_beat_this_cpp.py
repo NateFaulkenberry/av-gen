@@ -36,7 +36,7 @@ for p in sorted(q for d in a.songs for q in Path(d).glob("*/truth.json")):
     if dest.exists():
         continue
     r = subprocess.run([a.cli, "--model", a.model, "--audio", str(p.parent / t["audio"]["mix"]), "--id", t["id"],
-                        "--method", a.method], capture_output=True, text=True)
+                        "--method", a.method, "--cpu"], capture_output=True, text=True)
     if r.returncode:
         failed += 1
         print("FAILED", name, r.stderr.strip()[-300:], flush=True)

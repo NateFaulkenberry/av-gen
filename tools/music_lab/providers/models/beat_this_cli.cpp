@@ -26,12 +26,23 @@ int main(int argc, char** argv) {
     std::string audio;
     std::string id = "song";
     std::string method = "beat_this_cpp";
+    bool cpuOnly = false;
+    for (int i = 1; i < argc; ++i) { // flags first, then the value pairs below
+        if (std::string(argv[i]) == "--cpu") {
+            cpuOnly = true;
+            for (int j = i; j + 1 < argc; ++j) {
+                argv[j] = argv[j + 1];
+            }
+            --argc;
+            --i;
+        }
+    }
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string k = argv[i];
         (k == "--model" ? model : k == "--audio" ? audio : k == "--id" ? id : method) = argv[i + 1];
     }
     if (model.empty() || audio.empty()) {
-        std::fprintf(stderr, "usage: avgen_beat_this_cli --model DIR --audio FILE [--id ID] [--method NAME]\n");
+        std::fprintf(stderr, "usage: avgen_beat_this_cli --model DIR --audio FILE [--id ID] [--method NAME] [--cpu]\n");
         return 2;
     }
     const auto t0 = std::chrono::steady_clock::now();
@@ -40,7 +51,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", folder.error().reason.c_str());
         return 1;
     }
-    auto net = loadCoreMlModel(*folder);
+    auto net = loadCoreMlModel(*folder, cpuOnly ? ComputeChoice::CpuOnly : ComputeChoice::Default);
     if (!net) {
         std::fprintf(stderr, "%s\n", net.error().reason.c_str());
         return 1;
