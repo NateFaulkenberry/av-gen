@@ -18,6 +18,10 @@ namespace {
 
 constexpr double kCentroidLowHz = 20.0; // the analyzer's, to read a stem's log-normalised centroid in Hz
 constexpr int kGridShifts = 32;         // whole sixteenths, each way
+constexpr int kPulseShifts = 16;        // whole pulses, each way, on the pair's own pulse
+constexpr double kPulseLow = 0.08;      // seconds: a sixteenth at 187 BPM ..
+constexpr double kPulseHigh = 0.22;     // .. down to one at 68 BPM. A whole beat stays outside it, so two parts that
+                                        // both play every beat are not explained away as sharing a pulse of one beat
 constexpr int kFixedShifts = 64;        // with no beat grid
 constexpr double kFixedShiftLow = 0.4;
 constexpr double kFixedShiftHigh = 8.0;
@@ -108,6 +112,7 @@ struct StemData {
     std::vector<TimeSpan> activity; // whole song
     std::vector<Seg> segs;          // inside the span
     std::vector<double> onsets;     // project seconds, inside the span, ascending
+    std::vector<std::array<double, 6>> powers; // a frame's power in each band, then all of it
 };
 
 // ---- lag --------------------------------------------------------------------------------------------------------------
@@ -231,11 +236,59 @@ private:
     double total_ = 0.0;
 };
 
+// The pulse the two stems share, read from their own onsets, because the tracked beat may be wrong or absent. Over the
+// differences (l - s - lag), the spacing whose whole multiples collect the most of them. Zero when there is nothing to
+// read. It always finds a best spacing; whether that spacing explains anything is for the chance level to show.
+double sharedPulse(const std::vector<double>& s, const std::vector<double>& l, double lag, double tolerance) {
+    constexpr double kBin = 0.001;
+    const double reach = kPulseHigh * kPulseShifts + tolerance + kBin;
+    const auto half = static_cast<std::ptrdiff_t>(std::ceil(reach / kBin));
+    std::vector<double> sums(static_cast<std::size_t>(2 * half + 2), 0.0); // sums[i + 1]: differences in bins 0..i
+    bool any = false;
+    for (const double t : s) {
+        const double at = t + lag;
+        for (auto it = std::lower_bound(l.begin(), l.end(), at - reach); it != l.end() && *it <= at + reach; ++it) {
+            const auto bin = static_cast<std::ptrdiff_t>(std::lround((*it - at) / kBin)) + half;
+            if (bin >= 0 && bin <= 2 * half) {
+                sums[static_cast<std::size_t>(bin) + 1] += 1.0;
+                any = true;
+            }
+        }
+    }
+    if (!any) {
+        return 0.0;
+    }
+    for (std::size_t i = 1; i < sums.size(); ++i) {
+        sums[i] += sums[i - 1];
+    }
+    const auto window = static_cast<std::ptrdiff_t>(std::lround(tolerance / kBin));
+    auto near = [&](double shift) {
+        const auto c = static_cast<std::ptrdiff_t>(std::lround(shift / kBin)) + half;
+        const auto a = std::clamp<std::ptrdiff_t>(c - window, 0, 2 * half + 1);
+        const auto b = std::clamp<std::ptrdiff_t>(c + window + 1, 0, 2 * half + 1);
+        return sums[static_cast<std::size_t>(b)] - sums[static_cast<std::size_t>(a)];
+    };
+    double best = 0.0;
+    double bestScore = -1.0;
+    for (double pulse = kPulseLow; pulse <= kPulseHigh + 1e-9; pulse += 0.0005) {
+        double score = 0.0;
+        for (int k = 1; k <= kPulseShifts; ++k) {
+            score += near(pulse * k) + near(-pulse * k);
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = pulse;
+        }
+    }
+    return best;
+}
+
 // ---- bands ------------------------------------------------------------------------------------------------------------
 
 // The five analyzer bands over the history's 64 log-spaced bins (32 Hz - 16 kHz). `StemFrame::spectrumRow` is the
 // display spectrum, (dB + 60) / 60 per bin, so a bin's power is 10^((v - 1) * 6).
-std::array<double, 5> bandShares(const StemInput& stem, const std::vector<TimeSpan>& both) {
+// Each frame's power in the five bands, and its whole power last. Worked out once a stem: every pair reads it.
+std::vector<std::array<double, 6>> framePowers(const StemInput& stem) {
     const auto bands = analysis::AnalyzerConfig::defaultBands();
     const double ratio = static_cast<double>(spatial::kAudioMaxHz) / static_cast<double>(spatial::kAudioMinHz);
     std::array<int, spatial::kAudioBins> bandOf{};
@@ -251,18 +304,33 @@ std::array<double, 5> bandShares(const StemInput& stem, const std::vector<TimeSp
             }
         }
     }
-    std::array<double, 5> power{};
-    double all = 0.0;
+    std::vector<std::array<double, 6>> out;
+    out.reserve(stem.track->frames().size());
     for (const auto& f : stem.track->frames()) {
-        if (!inSpans(both, f.timeSeconds + stem.offsetSeconds)) {
-            continue;
-        }
+        std::array<double, 6> power{};
         for (std::size_t b = 0; b < static_cast<std::size_t>(spatial::kAudioBins); ++b) {
             const double p = std::pow(10.0, (static_cast<double>(f.spectrumRow[b]) - 1.0) * 6.0);
-            all += p;
+            power[5] += p;
             if (bandOf[b] >= 0) {
                 power[static_cast<std::size_t>(bandOf[b])] += p;
             }
+        }
+        out.push_back(power);
+    }
+    return out;
+}
+
+std::array<double, 5> bandShares(const StemData& stem, const std::vector<TimeSpan>& both) {
+    std::array<double, 5> power{};
+    double all = 0.0;
+    const auto& frames = stem.input->track->frames();
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (!inSpans(both, frames[i].timeSeconds + stem.input->offsetSeconds)) {
+            continue;
+        }
+        all += stem.powers[i][5];
+        for (std::size_t k = 0; k < power.size(); ++k) {
+            power[k] += stem.powers[i][k];
         }
     }
     if (all > 0.0) {
@@ -319,6 +387,7 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
         d.input = in;
         d.activity = activitySpans(*in);
         d.segs = clipSpans(d.activity, span);
+        d.powers = framePowers(*in);
         for (const auto& f : in->track->frames()) {
             const double t = f.timeSeconds + in->offsetSeconds;
             if (f.onset && t >= span.start && t < span.end) {
@@ -416,6 +485,7 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
                 const Wrapper wrap(both);
                 std::optional<double> chance;
                 int shiftsUsed = 0;
+                double pulseSeconds = 0.0; // set when the stems' own pulse explains more than the tracked beat
                 if (wrap.total() >= kMinOverlapForChance) {
                     double sum = 0.0;
                     auto share = [&](auto shiftOf) {
@@ -451,6 +521,21 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
                         }
                     }
                     chance = sum / static_cast<double>(shiftsUsed);
+                    // The tracked beat can be wrong, and shifts along a wrong beat miss the grid the stems really share,
+                    // which makes chance look small. So the stems' own pulse is tried too, and the higher level counts.
+                    if (const double pulse = sharedPulse(S.onsets, L.onsets, lagLS, config.matchWindowSeconds); pulse > 0.0) {
+                        double pulseSum = 0.0;
+                        for (int k = -kPulseShifts; k <= kPulseShifts; ++k) {
+                            if (k != 0) {
+                                pulseSum += share([&](double) { return static_cast<double>(k) * pulse; });
+                            }
+                        }
+                        const double onPulse = pulseSum / (2.0 * kPulseShifts);
+                        if (onPulse > *chance) {
+                            chance = onPulse;
+                            pulseSeconds = pulse;
+                        }
+                    }
                 }
                 if (chance) {
                     p.expectedByChance = static_cast<float>(*chance);
@@ -481,8 +566,11 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
                                              fixed((aIsS ? lagLS : -lagLS) * 1000.0, 0) + " ms is removed (" +
                                              fixed(together, 2) + ")");
                 if (chance) {
-                    p.provenance.basis.push_back("moving " + sName + "'s onsets by " + std::to_string(shiftsUsed) +
-                                                 (haveGrid ? " whole sixteenths of the beat" : " fixed shifts of 0.4 to 8 seconds") +
+                    p.provenance.basis.push_back("moving " + sName + "'s onsets by " +
+                                                 (pulseSeconds > 0.0
+                                                      ? "whole steps of the " + fixed(pulseSeconds * 1000.0, 0) + " ms pulse the two share"
+                                                      : std::to_string(shiftsUsed) + (haveGrid ? " whole sixteenths of the beat"
+                                                                                               : " fixed shifts of 0.4 to 8 seconds")) +
                                                  " gives " + fixed(*chance, 2) + " on average");
                 }
             } else {
@@ -528,8 +616,8 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
 
             // -- shared bands --
             if (p.overlapSeconds > 0.0) {
-                const auto sa = bandShares(*A.input, both);
-                const auto sb = bandShares(*B.input, both);
+                const auto sa = bandShares(A, both);
+                const auto sb = bandShares(B, both);
                 const auto& names = analysis::defaultBandNames();
                 for (std::size_t k = 0; k < names.size(); ++k) {
                     if (sa[k] >= kBandShare && sb[k] >= kBandShare) {
