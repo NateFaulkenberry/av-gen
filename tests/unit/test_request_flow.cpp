@@ -166,6 +166,33 @@ TEST_CASE("An agent a limit ended has failed, also when the request pauses befor
     CHECK(ledger.find("B")->state == ai::Delegation::State::Stopped);
 }
 
+TEST_CASE("An agent whose end is lost does not hold a request once Claude Code says it is idle", "[ai][livechat][adr3272]") {
+    Told t;
+    t.flow.sent("u1", t.now);
+    // Never in the list of running agents, and its notice names another run.
+    for (const json& j : {state("running"), init(), replayed("u1"), agentCall("A"), started("A", "ta", "r1"), launched("A", "ta"),
+                          result(json::array({"u1"})), notice("A", "ta", "r9")}) {
+        t.say(j);
+    }
+    CHECK(t.after(5h) == Status::Agents); // not idle: it works, for as long as it takes
+    t.say(state("idle"));
+    CHECK(t.after(9s) == Status::Agents);
+    CHECK(t.after(10s) == Status::Finished);
+    t.now += 9s;
+    t.say({{"type", "assistant"}, {"parent_tool_use_id", "A"}, {"message", {{"id", "m2"}, {"content", json::array()}}}});
+    CHECK(t.after(9s) == Status::Agents); // something was heard
+    // A message still unread is waited for as ever.
+    t.flow.sent("u2", t.now);
+    CHECK(t.after(10s) == Status::Settling);
+    CHECK(t.after(3min) == Status::Quiet);
+    t.say(init());
+    CHECK(t.after(5h) == Status::Turn);
+    t.say(result(json::array({"u2"})));
+    CHECK(t.after(5h) == Status::Agents);
+    t.say(state("idle"));
+    CHECK(t.after(10s) == Status::Finished);
+}
+
 TEST_CASE("The queued line says Delivered and decides nothing else", "[ai][livechat][adr3272]") {
     Told t;
     t.flow.sent("u1", t.now);

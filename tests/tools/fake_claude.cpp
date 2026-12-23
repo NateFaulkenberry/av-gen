@@ -60,6 +60,8 @@
 //     call in progress. `"onReport": [ {"id": "toolu_A", "turns": [...]} ]` says what a report's turn does; else it is silent.
 //   - A message that arrives during a turn is read after the call in progress (an `onMessage` entry's first text answers it),
 //     and at once when no turn runs. An unmatched one that arrives while agents work is answered "noted".
+//   - An agent with `"noNotice": true` ends with only the list of running agents saying so; with `"unreported": true` nothing
+//     says so but the idle line.
 //   - A turn's `"stop": ["toolu_A"]` stops an agent with TaskStop.
 //   - Lines: command_lifecycle, replayed user lines (--replay-user-messages), `user_message_uuids`, `origin`, idle and running
 //     (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS). The script's top-level `"claude": {"lifecycle": false | "changed",
@@ -935,6 +937,9 @@ int main(int argc, char** argv) {
             }
             while (mail.empty() && !gInterrupted.load() && !(inputEnded && agentsRunning == 0)) {
                 mailChanged.wait_for(lock, std::chrono::milliseconds{20});
+                if (mail.empty() && agentsRunning == 0) {
+                    sayState(false); // the last agent ended and left no report
+                }
             }
             if (gInterrupted.load()) {
                 lock.unlock();
@@ -1328,10 +1333,14 @@ int main(int argc, char** argv) {
                     const std::string runId = "run-" + std::to_string(++runCounter);
                     auto own = std::make_shared<std::atomic<bool>>(false);
                     agentStops[gid] = own;
-                    liveTasks[gid] = json{{"task_id", "task_" + gid}, {"run_id", runId}, {"task_type", "local_agent"},
+                    const bool unreported = g.value("unreported", false); // ends, and no line ever says so but "idle"
+                    const json task{{"task_id", "task_" + gid}, {"run_id", runId}, {"task_type", "local_agent"},
                                           {"subagent_type", agentName}, {"description", g.value("description", std::string{})}};
                     record(json{{"type", "agent"}, {"id", gid}, {"running", true}});
-                    sayTasks();
+                    if (!unreported) {
+                        liveTasks[gid] = task;
+                        sayTasks();
+                    }
                     emit(json{{"type", "system"}, {"subtype", "task_started"}, {"task_id", "task_" + gid}, {"run_id", runId},
                               {"tool_use_id", gid}, {"description", g.value("description", std::string{})},
                               {"subagent_type", agentName}, {"is_backgrounded", true}, {"spawn_depth", 1},
@@ -1348,6 +1357,10 @@ int main(int argc, char** argv) {
                         }
                         record(json{{"type", "agent"}, {"id", gid}, {"running", false}});
                         const json notice = r.value("notice", json::object());
+                        if (g.value("unreported", false)) {
+                            mailChanged.notify_all();
+                            return;
+                        }
                         if (!g.value("noNotice", false)) { // a notice lost: only the list of running agents says it
                             emit(notice);
                         }

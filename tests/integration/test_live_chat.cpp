@@ -338,6 +338,29 @@ TEST_CASE("A usage limit in an agent pauses the request when no turn runs; the r
     CHECK(s.plane.history().size() == 1);
 }
 
+TEST_CASE("An agent ends and nothing says so: the request still finishes, keeps its work and says which did not report",
+          "[integration][ai][claude][livechat][adr3272]") {
+    Studio s;
+    json lost = agent("toolu_E", "engine", json::array({makes("e1", "near")}), 300);
+    lost["unreported"] = true;
+    s.rig.scriptJson(json{{"turns", json::array({json{{"text", "It works."}, {"delegations", json::array({lost})}}})},
+                          {"onMessage", json::array({json{{"contains", "and then"}, {"turns", json::array({said("Next.")})}}})}});
+    const auto task = s.start("near");
+    REQUIRE(s.until([&] { return task->finished(); }, 40.0));
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(s.nodeExists("near"));
+    CHECK(s.edits.history().undoSize() == 1);
+    REQUIRE(s.plane.delegations().size() == 1);
+    CHECK(s.plane.delegations()[0].state == ai::Delegation::State::Stopped);
+    const auto activities = task->activities();
+    CHECK(std::count_if(activities.begin(), activities.end(), [](const ai::Activity& a) { return a.title == "An agent did not report back"; }) == 1);
+    // Nothing of the old process is left to change the project; the conversation goes on.
+    const auto next = s.start("and then");
+    REQUIRE(s.until([&] { return next->finished(); }));
+    CHECK(next->state() == ai::TaskState::Completed);
+    CHECK(s.rig.records("start").size() == 2);
+}
+
 // Seen in use: the limit met the orchestrator and an agent together, and the person went on with another account.
 TEST_CASE("A limit meets the orchestrator and an agent together; on another account no message is lost or read twice",
           "[integration][ai][claude][livechat][adr3272]") {

@@ -38,7 +38,7 @@ public:
         Finished,
     };
 
-    // Nothing but the word "idle", or a report Claude Code says it is done with, is missing.
+    // Nothing but the word "idle", or a report or an agent's end that Claude Code, being idle, is done with, is missing.
     static constexpr std::chrono::seconds kIdleWait{10};
     // A message or a report is missing. An agent's notice is followed by its turn in well under a second.
     static constexpr std::chrono::minutes kReadWait{3};
