@@ -67,6 +67,8 @@ target_sources(avgen_tests PRIVATE
     # ADR-931: the evaluator hook's host side -- a scratch copy, child processes and the Critic's
     # answer -- checked here with stand-in programs; no GPU and no Critic needed.
     "${CMAKE_SOURCE_DIR}/src/app/directing_evaluate.cpp"
+    # ADR-3204: the real music providers (Beat This!, Apple's helper); a test can install them on an offline engine.
+    "${CMAKE_SOURCE_DIR}/src/app/song_providers.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/viewport_camera.cpp"
     # The editor shell's panel registry and layout file (ADR-076). Deliberately ImGui-free so it

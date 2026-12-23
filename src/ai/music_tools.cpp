@@ -14,12 +14,14 @@
 #include "app/engine.hpp"
 #include "audio/feeds.hpp"
 #include "audio/source_role.hpp"
+#include "core/log.hpp"
 #include "music/compare.hpp"
 #include "music/events.hpp"
 #include "music/harmony.hpp"
 #include "music/loudness.hpp"
 #include "music/overview.hpp"
 #include "music/sections_compare.hpp"
+#include "music/song_answers.hpp"
 #include "music/song_job.hpp"
 #include "music/timeline.hpp"
 #include "seq/apply_structure.hpp"
@@ -27,15 +29,20 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <set>
+#include <thread>
 
 namespace avgen::ai {
 
 namespace {
 
 using nlohmann::json;
+namespace providers = music::providers;
 namespace schema = ai::schema;
 
 // ---- registration helpers -------------------------------------------------------------------------------------------
@@ -115,6 +122,7 @@ struct SongRead {
     bool cacheOff = false;
     Hash128 trackKey;
     music::HarmonyPlan harmony; // what the key is heard from; the cache keys the chroma on it
+    const music::SongAnswers* stored = nullptr; // ADR-3204: the project's stored answers, when they are about this song
 };
 
 SongRead readSong(app::Engine& engine) {
@@ -140,7 +148,14 @@ SongRead readSong(app::Engine& engine) {
     if (!out.cacheOff) {
         out.found = music::cachedSections(key, analysis::AnalysisCache::shared());
     }
-    out.sections = music::sectionsFor(engine.sequence(), out.found);
+    // ADR-3204: the stored sections come after the project's own and before the cache's.
+    out.stored = engine.songAnalysisForLoadedSong();
+    std::optional<analysis::SongStructure> storedStructure;
+    if (out.stored != nullptr && out.stored->sections.value) {
+        storedStructure = music::structureFromStored(*out.stored->sections.value, out.stored->durationSeconds,
+                                                     out.stored->beats.value ? out.stored->beats.value->bpm : 0.0);
+    }
+    out.sections = music::sectionsFor(engine.sequence(), out.found, storedStructure);
     in.sections = out.sections.sections;
     std::vector<std::pair<std::string, std::filesystem::path>> stemFiles;
     for (const auto& stem : engine.stems()) {
@@ -218,6 +233,24 @@ json partJson(const music::PartOutcome& o) {
     return j;
 }
 
+// A part, with which source answered it and why each other one that could have did not (ADR-3204).
+json partWithSource(const music::PartOutcome& o, const music::Chosen& chosen, const char* part, const std::string& source) {
+    json j = partJson(o);
+    j["source"] = source.empty() ? json(nullptr) : json(source);
+    json passed = json::array();
+    for (const music::PassedOver& p : chosen.passedOver) {
+        if (p.part == part) {
+            passed.push_back(json{{"source", p.source}, {"reason", p.reason}});
+        }
+    }
+    j["passedOver"] = std::move(passed);
+    return j;
+}
+
+std::string sourceOf(const music::Answer<music::StoredBeats>& a) { return a.value ? a.value->from.source : std::string{}; }
+std::string sourceOf(const music::Answer<music::StoredSections>& a) { return a.value ? a.value->from.source : std::string{}; }
+std::string sourceOf(const music::Answer<music::StoredKey>& a) { return a.value ? a.value->from.source : std::string{}; }
+
 // What of the three parts the cache already holds. A part that cannot be worked out in this project (no decoded audio) is
 // not "missing": nothing the job could do would fill it.
 struct PartsStored {
@@ -233,6 +266,20 @@ PartsStored partsStored(const SongRead& read) {
     p.key = music::cachedKeyChroma(read.harmony, read.trackKey, cache).has_value();
     p.loudness = music::cachedLoudness(read.trackKey, cache).has_value();
     return p;
+}
+
+// Which engine made an answer, for the record: its analysers' fingerprint changes when their arithmetic does.
+std::string engineVersionText() { return "engine, analyzers " + analysis::analyzerFingerprint().hex().substr(0, 12); }
+
+music::SongAnalysisContext analysisContext(app::Engine& engine, const SongRead& read) {
+    music::SongAnalysisContext c;
+    c.track = engine.trackShared();
+    c.trackKey = read.trackKey;
+    c.songHash = engine.songHash();
+    c.durationSeconds = read.input.durationSeconds;
+    c.harmony = read.harmony;
+    c.engineVersion = engineVersionText();
+    return c;
 }
 
 ToolResult analyzeSong(const json&, ToolContext& ctx) {
@@ -259,20 +306,36 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
     auto audio = engine.audioFile();
     // Without the decoded audio the key and loudness cannot be worked out here; the job says so rather than failing.
     const bool canHear = audio != nullptr;
-    if (stored.sections && (stored.key || !canHear) && (stored.loudness || !canHear)) {
+    const music::Gathered gathered = music::gatherFromCache(analysisContext(engine, read), engine.songProviders(),
+                                                            analysis::AnalysisCache::shared());
+    // "cached" only when nothing is left to try: every part is kept, and every provider is kept or cannot answer here.
+    const bool providersSettled =
+        !canHear || (gathered.beatThisSettled && gathered.appleSettled && gathered.sectionsOverAppleSettled);
+    if (stored.sections && (stored.key || !canHear) && (stored.loudness || !canHear) && providersSettled) {
+        const music::Chosen chosen = music::chooseAnswers(gathered.inputs);
         json out = sectionsAnswer(*read.found);
         out["cached"] = true;
         out["state"] = "done";
-        json parts{{"sections", partJson({read.found->structure && !read.found->structure->sections.empty() ? music::PartState::Cached
-                                                                                                             : music::PartState::Unavailable,
-                                          read.found->reason})},
-                   {"key", stored.key ? partJson({music::PartState::Cached, {}})
-                                      : partJson({music::PartState::Unavailable, "the song's audio is not loaded, so its key cannot be read"})},
+        const bool sectionsFound = read.found->structure && !read.found->structure->sections.empty();
+        const music::PartOutcome beatsPart =
+            chosen.answers.beats.value ? music::PartOutcome{music::PartState::Cached, {}}
+                                       : music::PartOutcome{music::PartState::Unavailable, chosen.answers.beats.reason};
+        const music::PartOutcome sectionsPart =
+            chosen.answers.sections.value
+                ? music::PartOutcome{music::PartState::Cached, {}}
+                : music::PartOutcome{music::PartState::Unavailable,
+                                     sectionsFound ? chosen.answers.sections.reason : read.found->reason};
+        const music::PartOutcome keyPart =
+            stored.key ? music::PartOutcome{music::PartState::Cached, {}}
+                       : music::PartOutcome{music::PartState::Unavailable, "the song's audio is not loaded, so its key cannot be read"};
+        json parts{{"beats", partWithSource(beatsPart, chosen, "beats", sourceOf(chosen.answers.beats))},
+                   {"sections", partWithSource(sectionsPart, chosen, "sections", sourceOf(chosen.answers.sections))},
+                   {"key", partWithSource(keyPart, chosen, "key", sourceOf(chosen.answers.key))},
                    {"loudness", stored.loudness ? partJson({music::PartState::Cached, {}})
                                                 : partJson({music::PartState::Unavailable, "the song's audio is not loaded, so its loudness cannot be measured"})}};
         out["parts"] = std::move(parts);
-        out["next"] = "audio.get_song_overview reads them; audio.apply_sections writes the sections into the project";
-        return ToolResult::ok(std::move(out), "sections, key and loudness already found; no job started");
+        out["next"] = "audio.get_song_overview reads them; audio.use_analysis stores the chosen beats, sections and key in the project";
+        return ToolResult::ok(std::move(out), "beats, sections, key and loudness already found; no job started");
     }
     // The same song's job already running: hand back that one rather than start a second.
     for (const api::JobRecord& rec : session->jobs().list()) {
@@ -284,7 +347,8 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
         }
     }
     json request{{"trackKey", key.hex()}};
-    SongJobInput input{std::move(track), key, std::move(audio), read.harmony};
+    SongJobInput input{std::move(track), key, std::move(audio), read.harmony, engine.songHash(), engine.songProviders(),
+                       engineVersionText()};
     ToolResult started = api::startCpuJob(
         *session, "audio.analyze_song", "song", std::move(request),
         [input = std::move(input)](api::CpuJobContext& job) {
@@ -337,10 +401,41 @@ void addKeyAndLoudness(const SongRead& read, json& out, std::vector<music::Unava
     analysis::AnalysisCache& cache = analysis::AnalysisCache::shared();
     const std::string missing = read.cacheOff ? "The analysis cache is off, so this cannot be kept; turn it on and reload." : kNotWorkedOut;
     const auto chroma = read.cacheOff ? std::nullopt : music::cachedKeyChroma(read.harmony, read.trackKey, cache);
-    if (chroma) {
+    if (read.stored != nullptr && read.stored->key.value) {
+        // ADR-3204: the key the project stored, with the source that said it. Not worked out again.
+        const music::StoredKey& k = *read.stored->key.value;
+        std::map<std::pair<int, bool>, double> total;
+        for (const auto& r : k.ranges) {
+            total[{r.tonic, r.minor}] += r.end - r.start;
+        }
+        const auto whole = std::max_element(total.begin(), total.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        json key{{"value", music::keyName(whole.first, whole.second)},
+                 {"verdict", music::keyName(whole.first, whole.second)},
+                 {"kind", k.from.source == music::kSourceEngine ? "estimated" : "model"},
+                 {"source", k.from.source},
+                 {"version", k.from.version},
+                 {"confidence", round3(k.from.confidence)},
+                 {"basis", k.from.basis},
+                 {"storedInProject", true},
+                 {"note", kKeyNote}};
+        json alts = json::array();
+        for (const auto& a : k.alternatives) {
+            alts.push_back(json{{"key", music::keyName(a.tonic, a.minor)}, {"relation", a.relation}});
+        }
+        key["alternatives"] = std::move(alts);
+        json sections = json::array();
+        for (const auto& r : k.ranges) {
+            if (std::pair<int, bool>{r.tonic, r.minor} != whole) {
+                sections.push_back(json{{"start", round3(r.start)}, {"end", round3(r.end)}, {"value", music::keyName(r.tonic, r.minor)}});
+            }
+        }
+        key["changes"] = std::move(sections); // where the key is another one: spans, not sections
+        out["key"] = std::move(key);
+    } else if (chroma) {
         const music::SongKeys keys = music::findKeys(read.input, *chroma);
         json key = keyEstimateJson(keys.whole);
         key["heardFrom"] = chroma->source;
+        key["storedInProject"] = false;
         key["note"] = kKeyNote;
         json sections = json::array();
         const json whole = key.at("value");
@@ -443,6 +538,33 @@ void addSilences(const SongRead& read, json& out) {
 }
 
 
+// ADR-3204: what the project has stored about this song, so a reader sees which source each answer is from and whether
+// the project keeps it (and so will play it the same on every Mac) or it is only in this Mac's cache.
+json storedAnalysisJson(const app::Engine& engine, const SongRead& read) {
+    json j{{"inProject", engine.songAnalysis().has_value()}, {"forThisSong", read.stored != nullptr}};
+    const auto part = [&](const char* name, const auto& answer) {
+        json p{{"source", answer.value ? json(answer.value->from.source) : json(nullptr)}};
+        if (answer.value) {
+            p["confidence"] = round3(answer.value->from.confidence);
+        } else if (!answer.reason.empty()) {
+            p["reason"] = answer.reason;
+        }
+        j[name] = std::move(p);
+    };
+    if (read.stored != nullptr) {
+        part("beats", read.stored->beats);
+        part("sections", read.stored->sections);
+        part("key", read.stored->key);
+    } else if (engine.songAnalysis()) {
+        j["note"] = "The project holds stored answers for another song; they are ignored until this song's are stored "
+                    "(audio.use_analysis).";
+    } else {
+        j["note"] = "Nothing is stored in the project: beats, sections and key come from the analysis cache and may differ "
+                    "on another Mac. audio.analyze_song, then audio.use_analysis, stores them.";
+    }
+    return j;
+}
+
 ToolResult getSongOverview(const json&, ToolContext& ctx) {
     app::Engine& engine = ctx.engine();
     const SongRead read = readSong(engine);
@@ -484,6 +606,7 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     out["beatsPerBar"] = std::move(bpb);
 
     out["sectionsFrom"] = read.sections.from;
+    out["storedAnalysis"] = storedAnalysisJson(engine, read);
     json sections = json::array();
     for (const auto& s : o.sections) {
         json j{{"id", s.section.id},
@@ -618,7 +741,7 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
         starts.push_back(round3(w.start));
         ends.push_back(round3(w.end));
     }
-    if (req.resolution == music::Resolution::Bar && !read.input.beatsPerBarStated) {
+    if (req.resolution == music::Resolution::Bar && !read.input.beatsPerBarStated && read.input.grid.beatsPerBar == 0) {
         out["barNote"] = fmt::format("Bars assume {} beats; beats per bar is not detected.", read.input.meter.sanitized().beatsPerBar);
     }
     out["starts"] = std::move(starts);
@@ -1010,26 +1133,36 @@ ToolResult applySections(const json&, ToolContext& ctx) {
         return refuse(ToolErrorCode::FailedPrecondition, "the mix has no finished analysis, so there are no sections to write",
                       "load the project's audio, then run audio.analyze_song");
     }
-    if (key == Hash128{}) {
-        return refuse(ToolErrorCode::Unavailable, "the analysis cache is off, so found sections are not kept to write",
-                      "turn the cache on and load the project again");
-    }
-    const auto found = music::cachedSections(key, analysis::AnalysisCache::shared());
-    if (!found) {
-        return refuse(ToolErrorCode::FailedPrecondition, "no sections have been found for this song yet",
-                      "run audio.analyze_song and wait for it, then call again");
-    }
-    if (!found->structure || found->structure->sections.empty()) {
-        return refuse(ToolErrorCode::FailedPrecondition,
-                      "the analysis found no sections in this song" +
-                          (found->reason.empty() ? std::string{} : ": " + found->reason),
-                      "the song may be too short or have too few beats; sections can be added by hand");
+    // ADR-3204: the sections the project stored come first; else the analysis cache's.
+    std::optional<analysis::SongStructure> structure;
+    std::string from = "analysis";
+    if (const music::SongAnswers* stored = engine.songAnalysisForLoadedSong(); stored != nullptr && stored->sections.value) {
+        structure = music::structureFromStored(*stored->sections.value, stored->durationSeconds,
+                                               stored->beats.value ? stored->beats.value->bpm : 0.0);
+        from = "stored (" + stored->sections.value->from.source + ")";
+    } else {
+        if (key == Hash128{}) {
+            return refuse(ToolErrorCode::Unavailable, "the analysis cache is off, so found sections are not kept to write",
+                          "turn the cache on and load the project again");
+        }
+        const auto found = music::cachedSections(key, analysis::AnalysisCache::shared());
+        if (!found) {
+            return refuse(ToolErrorCode::FailedPrecondition, "no sections have been found for this song yet",
+                          "run audio.analyze_song and wait for it, then call again");
+        }
+        if (!found->structure || found->structure->sections.empty()) {
+            return refuse(ToolErrorCode::FailedPrecondition,
+                          "the analysis found no sections in this song" +
+                              (found->reason.empty() ? std::string{} : ": " + found->reason),
+                          "the song may be too short or have too few beats; sections can be added by hand");
+        }
+        structure = found->structure;
     }
     // The same fold the Studio panel's Analyze does, on a copy; the result goes in through the project-block path a
     // document patch uses, so undo, history and saving behave the same.
     seq::Sequence piece = engine.sequence();
     const seq::StructureApplied applied = seq::applyDetectedStructure(
-        piece, *found->structure, true, engine.beatGrid().beats.beatTimes, engine.track() != nullptr);
+        piece, *structure, true, engine.beatGrid().beats.beatTimes, engine.track() != nullptr);
     if (auto r = engine.applyProjectBlocks({{"sequence", piece.toJson()}}); !r) {
         return refuse(ToolErrorCode::InvalidArguments, r.error().message, "nothing was changed");
     }
@@ -1046,13 +1179,116 @@ ToolResult applySections(const json&, ToolContext& ctx) {
     }
     json out{{"applied", true},
              {"sections", piece.sectionTimeline.sections.size()},
-             {"from", "analysis"},
+             {"from", from},
              {"kept", kept},
              {"keptCount", kept.size()},
              {"summary", applied.summary},
              {"timeline", applied.timeline.summary()}};
     return ToolResult::ok(std::move(out), fmt::format("{} section(s) written; {} kept because a person set them",
                                                       piece.sectionTimeline.sections.size(), kept.size()));
+}
+
+// ---- audio.use_analysis ---------------------------------------------------------------------------------------------
+
+// What the project's beats, sections and key are now, and where each comes from: read before and after, so the answer
+// says what changed.
+json analysisSummary(app::Engine& engine) {
+    const SongRead read = readSong(engine);
+    const analysis::TrackedGrid& grid = engine.beatGrid();
+    json j;
+    j["tempoBpm"] = grid.empty() ? json(nullptr) : json(round3(static_cast<double>(grid.beats.tempoBpm)));
+    j["beatCount"] = grid.beats.beatTimes.size();
+    j["beatsFrom"] = grid.manual                  ? "the project's manual beat clock"
+                     : !grid.sourceKey.empty()    ? "stem." + grid.sourceKey
+                     : !grid.stored.empty()       ? "stored (" + grid.stored + ")"
+                                                  : "the analysis (not stored)";
+    j["beatsPerBar"] = json{{"value", engine.meter().beatsPerBar}, {"assumed", grid.beatsPerBar == 0}};
+    j["sections"] = json{{"count", read.sections.sections.size()}, {"from", read.sections.from}};
+    json key = nullptr;
+    if (read.stored != nullptr && read.stored->key.value) {
+        std::map<std::pair<int, bool>, double> total;
+        for (const auto& r : read.stored->key.value->ranges) {
+            total[{r.tonic, r.minor}] += r.end - r.start;
+        }
+        const auto whole = std::max_element(total.begin(), total.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        key = json{{"value", music::keyName(whole.first, whole.second)},
+                   {"source", read.stored->key.value->from.source},
+                   {"ranges", read.stored->key.value->ranges.size()}};
+    } else if (!read.cacheOff) {
+        if (const auto chroma = music::cachedKeyChroma(read.harmony, read.trackKey, analysis::AnalysisCache::shared())) {
+            const music::SongKeys keys = music::findKeys(read.input, *chroma);
+            if (keys.whole.key) {
+                key = json{{"value", keys.whole.key->name()}, {"source", "the analysis (not stored)"}};
+            }
+        }
+    }
+    j["key"] = std::move(key);
+    return j;
+}
+
+ToolResult useAnalysis(const json&, ToolContext& ctx) {
+    app::Engine& engine = ctx.engine();
+    auto track = engine.trackShared();
+    if (track == nullptr || track->empty() || engine.audioFile() == nullptr) {
+        return refuse(ToolErrorCode::FailedPrecondition,
+                      "no song is loaded (or its analysis is not finished), so there is nothing to store",
+                      "load the project's audio and let its analysis finish, then run audio.analyze_song");
+    }
+    if (engine.trackKey() == Hash128{}) {
+        return refuse(ToolErrorCode::Unavailable,
+                      "the analysis cache is off (AVGEN_ANALYSIS_CACHE), so the analysis is not kept to store",
+                      "turn the cache on and load the project again");
+    }
+    const SongRead read = readSong(engine);
+    const music::Gathered gathered = music::gatherFromCache(analysisContext(engine, read), engine.songProviders(),
+                                                            analysis::AnalysisCache::shared());
+    if (!gathered.sectionsFound) {
+        return refuse(ToolErrorCode::FailedPrecondition,
+                      "audio.analyze_song has not been run for this song, so there is nothing to store yet",
+                      "run audio.analyze_song, wait for the job to finish, then call audio.use_analysis again");
+    }
+    const music::Chosen chosen = music::chooseAnswers(gathered.inputs);
+    const music::SongAnswers& answers = chosen.answers;
+    if (!answers.beats.value && !answers.sections.value && !answers.key.value) {
+        return refuse(ToolErrorCode::FailedPrecondition,
+                      "the analysis found no beats, sections or key in this song, so there is nothing to store",
+                      "check the song with audio.get_song_overview");
+    }
+    // What is stored is exactly what a save and a reload gives back.
+    auto reread = music::SongAnswers::fromJson(answers.toJson());
+    if (!reread) {
+        return refuse(ToolErrorCode::Internal, "the chosen answers could not be stored: " + reread.error().message);
+    }
+    json passed = json::array();
+    for (const music::PassedOver& p : chosen.passedOver) {
+        passed.push_back(json{{"part", p.part}, {"source", p.source}, {"reason", p.reason}});
+    }
+    const json before = analysisSummary(engine);
+    const bool same = engine.songAnalysis().has_value() && *engine.songAnalysis() == *reread;
+    if (!same) {
+        if (auto r = engine.applyProjectBlocks({{"songAnalysis", answers.toJson()}}); !r) {
+            return refuse(ToolErrorCode::InvalidArguments, r.error().message, "nothing was changed");
+        }
+        engine.bumpProjectRevision();
+        ctx.changes().note("project/songAnalysis", "replace");
+    }
+    json out{{"applied", !same}, {"before", before}, {"now", analysisSummary(engine)}, {"passedOver", std::move(passed)}};
+    json sources = json::object();
+    sources["beats"] = answers.beats.value ? json(answers.beats.value->from.source) : json(nullptr);
+    sources["sections"] = answers.sections.value ? json(answers.sections.value->from.source) : json(nullptr);
+    sources["key"] = answers.key.value ? json(answers.key.value->from.source) : json(nullptr);
+    out["sources"] = std::move(sources);
+    json missing = json::object();
+    if (!answers.beats.value) missing["beats"] = answers.beats.reason;
+    if (!answers.sections.value) missing["sections"] = answers.sections.reason;
+    if (!answers.key.value) missing["key"] = answers.key.reason;
+    out["noAnswer"] = std::move(missing);
+    const std::string summary = same ? "the project already stores exactly these answers"
+                                     : fmt::format("stored: beats from {}, sections from {}, key from {}",
+                                                   answers.beats.value ? answers.beats.value->from.source : "none",
+                                                   answers.sections.value ? answers.sections.value->from.source : "none",
+                                                   answers.key.value ? answers.key.value->from.source : "none");
+    return ToolResult::ok(std::move(out), summary);
 }
 
 } // namespace
@@ -1077,22 +1313,77 @@ SectionsJobResult runSectionsJob(std::shared_ptr<const analysis::AnalysisTrack> 
     return out;
 }
 
+namespace {
+
+// A flag a child process can poll, kept in step with the job's own cancel check while a provider call is under way: the
+// helper runs for many seconds and the job's flag is a function, not an atomic.
+class CancelBridge {
+public:
+    explicit CancelBridge(const std::function<bool()>& cancelled) {
+        watcher_ = std::thread([this, &cancelled] {
+            while (!stop_.load(std::memory_order_relaxed)) {
+                if (cancelled && cancelled()) {
+                    flag_.store(true, std::memory_order_relaxed);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        });
+    }
+    ~CancelBridge() {
+        stop_.store(true, std::memory_order_relaxed);
+        watcher_.join();
+    }
+    CancelBridge(const CancelBridge&) = delete;
+    CancelBridge& operator=(const CancelBridge&) = delete;
+    [[nodiscard]] const std::atomic<bool>* flag() const { return &flag_; }
+
+private:
+    std::atomic<bool> flag_{false};
+    std::atomic<bool> stop_{false};
+    std::thread watcher_;
+};
+
+template <typename T>
+bool wasCancelled(const music::ProviderAnswer<T>& a) {
+    return !a.outcome && a.outcome.error().cancelled;
+}
+
+} // namespace
+
 SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache& cache, const std::function<bool()>& cancelled,
                              const std::function<void(double, const std::string&)>& progress) {
     // How much of the bar each part takes, by what it costs, counting only the parts still to do.
+    constexpr double kBeatsWeight = 3.0;
+    constexpr double kAppleWeight = 3.0;
     constexpr double kSectionsWeight = 3.0;
+    constexpr double kOverAppleWeight = 1.0;
     constexpr double kKeyWeight = 5.0;
     constexpr double kLoudnessWeight = 2.0;
+    const providers::RunControl none;
+    const std::shared_ptr<const audio::AudioFile> noAudio;
+    const double songSeconds = input.audio != nullptr ? input.audio->durationSeconds()
+                               : input.track != nullptr && !input.track->empty() ? input.track->frames().back().timeSeconds
+                                                                                 : 0.0;
+    const bool haveBeats = music::askBeatThis(input.providers.beatThis, input.songHash, noAudio, cache, none, false).outcome.has_value() ||
+                           !input.providers.beatThis.version || !input.providers.beatThis.version();
+    const bool haveApple = music::askApple(input.providers.apple, input.songHash, noAudio, cache, none, false).outcome.has_value() ||
+                           !input.providers.apple.version || !input.providers.apple.version();
     const bool haveSections = music::cachedSections(input.trackKey, cache).has_value();
     const bool haveKey = music::cachedKeyChroma(input.harmony, input.trackKey, cache).has_value();
     const bool haveLoudness = music::cachedLoudness(input.trackKey, cache).has_value();
-    const double total = (haveSections ? 0.0 : kSectionsWeight) + (haveKey ? 0.0 : kKeyWeight) +
+    const double total = (haveBeats ? 0.0 : kBeatsWeight) + (haveApple ? 0.0 : kAppleWeight) +
+                         (haveSections ? 0.0 : kSectionsWeight) + (haveKey ? 0.0 : kKeyWeight) +
                          (haveLoudness ? 0.0 : kLoudnessWeight);
     double base = 0.0;
-    const auto partProgress = [&](bool have, double weight) -> music::JobProgress {
+    // `span` is this part's share of the bar; the parts after the first read it as they are reached.
+    const auto partShare = [&](bool have, double weight) {
         const double from = base;
         const double span = have || total <= 0.0 ? 0.0 : weight / total;
         base += span;
+        return std::pair<double, double>{from, span};
+    };
+    const auto partProgress = [&](bool have, double weight) -> music::JobProgress {
+        const auto [from, span] = partShare(have, weight);
         return [=, &progress, &cancelled](double fraction, const std::string& phase) {
             if (progress) {
                 progress(std::min(1.0, from + span * fraction), phase);
@@ -1100,8 +1391,46 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
             return !(cancelled && cancelled());
         };
     };
+    const auto providerControl = [&](bool have, double weight, const CancelBridge& bridge) {
+        const auto [from, span] = partShare(have, weight);
+        providers::RunControl c;
+        c.cancel = bridge.flag();
+        c.progress = [=, &progress](double fraction, std::string_view phase) {
+            if (progress) {
+                progress(std::min(1.0, from + span * fraction), std::string(phase));
+            }
+        };
+        return c;
+    };
 
     SectionsJobResult out;
+
+    // ---- the providers (ADR-3204): each raw answer is kept by the song's hash and the provider's version ----
+    music::ProviderAnswer<providers::beat_this::BeatThisResult> beat;
+    music::ProviderAnswer<providers::apple::AppleAnalysis> apple;
+    {
+        CancelBridge bridge(cancelled);
+        beat = music::askBeatThis(input.providers.beatThis, input.songHash, input.audio, cache,
+                                  providerControl(haveBeats, kBeatsWeight, bridge));
+        if (wasCancelled(beat) || (cancelled && cancelled())) {
+            out.cancelled = true;
+            return out;
+        }
+        apple = music::askApple(input.providers.apple, input.songHash, input.audio, cache,
+                                providerControl(haveApple, kAppleWeight, bridge));
+        if (wasCancelled(apple) || (cancelled && cancelled())) {
+            out.cancelled = true;
+            return out;
+        }
+    }
+    if (!beat.outcome) {
+        log::info("song analysis: Beat This! passed over: {}", beat.outcome.error().reason);
+    }
+    if (!apple.outcome) {
+        log::info("song analysis: Apple's analysis passed over: {}", apple.outcome.error().reason);
+    }
+
+    // ---- the engine's own: sections, then the same detector over Apple's starts ----
     music::SectionsResult sections = music::detectSections(input.track, input.trackKey, cache, partProgress(haveSections, kSectionsWeight));
     if (sections.cancelled) {
         out.cancelled = true;
@@ -1112,6 +1441,21 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
     sectionsPart.state = !found ? music::PartState::Unavailable : sections.fromCache ? music::PartState::Cached : music::PartState::Done;
     if (!found) {
         sectionsPart.reason = sections.reason.empty() ? "the song's analysis found no sections" : sections.reason;
+    }
+    std::optional<music::SectionsResult> overApple;
+    bool overAppleFresh = false;
+    if (apple.outcome) {
+        const std::vector<double> starts = music::appleSectionStarts(*apple.outcome, songSeconds);
+        if (!starts.empty()) {
+            analysis::StructureConfig config;
+            config.boundaries = starts;
+            overApple = music::detectSections(input.track, input.trackKey, cache, partProgress(false, kOverAppleWeight), config);
+            if (overApple->cancelled) {
+                out.cancelled = true;
+                return out;
+            }
+            overAppleFresh = !overApple->fromCache;
+        }
     }
 
     const music::PartOutcome keyPart =
@@ -1126,11 +1470,59 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
         out.cancelled = true;
         return out;
     }
+
+    // ---- which source answered what: the ADR's order over what is now kept, with this run's failures' reasons ----
+    music::SongAnalysisContext context;
+    context.track = input.track;
+    context.trackKey = input.trackKey;
+    context.songHash = input.songHash;
+    context.durationSeconds = songSeconds;
+    context.harmony = input.harmony;
+    context.engineVersion = input.engineVersion;
+    music::Gathered gathered = music::gatherFromCache(context, input.providers, cache);
+    gathered.inputs.beatThis = beat.outcome;
+    gathered.inputs.beatThisVersion = beat.version;
+    gathered.inputs.apple = apple.outcome;
+    gathered.inputs.appleVersion = apple.version;
+    if (overApple) {
+        gathered.inputs.sectionsOverApple = overApple->structure && !overApple->structure->sections.empty()
+                                                ? overApple->structure : std::nullopt;
+        gathered.inputs.sectionsOverAppleReason = overApple->reason;
+    }
+    const music::Chosen chosen = music::chooseAnswers(gathered.inputs);
+    for (const music::PassedOver& p : chosen.passedOver) {
+        if (p.source != music::kSourceApple || p.part != "beats") {
+            log::info("song analysis: {} for {} passed over: {}", p.source, p.part, p.reason);
+        }
+    }
     if (progress) {
         progress(1.0, "done");
     }
+
+    const auto stateOf = [](bool fresh) { return fresh ? music::PartState::Done : music::PartState::Cached; };
+    music::PartOutcome beatsPart{music::PartState::Unavailable, chosen.answers.beats.reason};
+    if (chosen.answers.beats.value) {
+        const bool fromBeatThis = chosen.answers.beats.value->from.source == music::kSourceBeatThis;
+        beatsPart = {fromBeatThis ? stateOf(!beat.fromCache) : music::PartState::Cached, {}};
+    }
+    music::PartOutcome sectionsChosen = sectionsPart;
+    if (chosen.answers.sections.value && chosen.answers.sections.value->from.source == music::kSourceApple) {
+        sectionsChosen = {stateOf(!apple.fromCache || overAppleFresh), {}};
+    } else if (!chosen.answers.sections.value && !sectionsPart.reason.empty()) {
+        sectionsChosen = sectionsPart;
+    }
+    music::PartOutcome keyChosen = keyPart;
+    if (chosen.answers.key.value && chosen.answers.key.value->from.source == music::kSourceApple) {
+        keyChosen = {stateOf(!apple.fromCache), {}};
+    } else if (!chosen.answers.key.value && keyPart.state != music::PartState::Unavailable) {
+        keyChosen = {music::PartState::Unavailable, chosen.answers.key.reason};
+    }
     out.value = sectionsAnswer(sections);
-    out.value["parts"] = json{{"sections", partJson(sectionsPart)}, {"key", partJson(keyPart)}, {"loudness", partJson(loudPart)}};
+    out.value["parts"] = json{{"beats", partWithSource(beatsPart, chosen, "beats", sourceOf(chosen.answers.beats))},
+                              {"sections", partWithSource(sectionsChosen, chosen, "sections", sourceOf(chosen.answers.sections))},
+                              {"key", partWithSource(keyChosen, chosen, "key", sourceOf(chosen.answers.key))},
+                              {"loudness", partJson(loudPart)}};
+    out.value["next"] = "audio.use_analysis stores the chosen beats, sections and key in the project";
     return out;
 }
 
@@ -1138,19 +1530,22 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
 
 void registerMusicTools(ToolRegistry& registry) {
     add(registry, "audio.analyze_song", "Analyse the song: sections, key, loudness",
-        "Find the song's sections, its key and its loudness in the background (a job: job.wait for it, job.cancel stops it). "
-        "Returns at once with cached: true when all of them are already found; otherwise it does only what is missing, and "
-        "`parts` says for each one done, cached or unavailable (with the reason: one failing does not lose the others). Needs "
-        "the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. "
-        "Everything goes in the analysis cache; audio.get_song_overview reads it, and audio.apply_sections writes the "
-        "sections into the project.",
+        "Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). "
+        "It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's "
+        "analysis (section starts and key). Returns at once with cached: true only when every part is already found and no "
+        "installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, "
+        "sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other "
+        "source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in "
+        "a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache and the "
+        "project changes in no way: audio.get_song_overview reads it, audio.use_analysis stores the chosen answers in the "
+        "project, and audio.apply_sections writes the sections into the timeline.",
         schema::object(json::object()), jobAnnotations(),
-        schema::object({{"cached", schema::boolean("True when the sections were already found: no job was started")},
+        schema::object({{"cached", schema::boolean("True when everything was already found and no installed source is left to ask: no job was started")},
                         {"job", schema::string("The job's id: job.wait, job.status, job.cancel")},
                         {"state", schema::string("queued, running or done")},
                         {"found", schema::boolean("Whether any sections were found")},
                         {"sections", schema::integer("How many sections")},
-                        {"parts", anything("{sections, key, loudness}, each {state: cached, done, unavailable, reason}")}},
+                        {"parts", anything("{beats, sections, key, loudness}, each {state: cached, done, unavailable, reason, source, passedOver}")}},
                        {"cached"}, true),
         analyzeSong);
 
@@ -1299,6 +1694,25 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"summary", schema::string("In words")}},
                        {"applied", "sections", "kept"}, true),
         applySections);
+
+    add(registry, "audio.use_analysis", "Store the chosen beats, sections and key in the project",
+        "Choose the best answer for the song's beats and bar lines (Beat This!, else the engine), section starts (Apple, else "
+        "the engine) and key (Apple, else the engine) from what audio.analyze_song kept, and write them into the project as "
+        "one undoable step. With them stored, the project plays, seeks and renders the same beats on every Mac, whatever "
+        "analysis is installed there. Needs audio.analyze_song to have run: it refuses with a plain reason otherwise. "
+        "Says what changed (tempo, beat count, beats per bar, sections, key, and where each came from) and, for every "
+        "source that could have answered and did not, why. Replaces a previous stored analysis of this song, so call it "
+        "once for a new song and again only when asked to. Changes nothing but this one block. Refused in a live show.",
+        schema::object(json::object()),
+        editAnnotations("it replaces the beat clock's grid and the meter a show is playing"),
+        schema::object({{"applied", schema::boolean("False when the project already held exactly these answers")},
+                        {"before", anything("{tempoBpm, beatCount, beatsFrom, beatsPerBar, sections, key} before")},
+                        {"now", anything("The same, after")},
+                        {"sources", anything("{beats, sections, key}: the source of each stored answer, or null")},
+                        {"passedOver", objects("{part, source, reason}: a source that could have answered and did not")},
+                        {"noAnswer", anything("{beats, sections, key}: the reason, for a part nothing could answer")}},
+                       {"applied", "before", "now", "sources"}, true),
+        useAnalysis);
 }
 
 } // namespace avgen::ai

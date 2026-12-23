@@ -830,37 +830,70 @@ Result<SongStructure> detectStructure(const AnalysisTrack& track, const Structur
                                static_cast<double>(beatTimes.size() - 1);
     const int minSeparation = std::max(
         static_cast<int>(std::lround(config.minSectionSeconds / std::max(beatSeconds, 1e-3))), 2);
-    const auto peaks = pickBoundaries(novelty, config.peakThresholdMad, minSeparation,
-                                      std::max(config.maxSections - 1, 0));
+    // ADR-3204: given start times replace the novelty peaks. The beat index is only for the features and the novelty read
+    // at a start; the start itself stays the given time.
+    const bool givenStarts = !config.boundaries.empty();
+    const auto nearestBeat = [&](double t) {
+        const auto it = std::lower_bound(beatTimes.begin(), beatTimes.end(), t);
+        std::size_t i = static_cast<std::size_t>(it - beatTimes.begin());
+        if (i >= beatTimes.size() || (i > 0 && t - beatTimes[i - 1] < beatTimes[i] - t)) {
+            i = i > 0 ? i - 1 : 0;
+        }
+        return static_cast<int>(std::min<std::size_t>(i, static_cast<std::size_t>(beatCount) - 1));
+    };
+    std::vector<double> givenSeconds{0.0};
+    std::vector<int> edges{0};
+    if (givenStarts) {
+        std::vector<double> kept;
+        for (const double t : config.boundaries) {
+            if (std::isfinite(t) && t >= 1.0 && t < trackSeconds) {
+                kept.push_back(t);
+            }
+        }
+        std::sort(kept.begin(), kept.end());
+        kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+        for (const double t : kept) {
+            givenSeconds.push_back(t);
+            edges.push_back(nearestBeat(t));
+        }
+    } else {
+        const auto peaks = pickBoundaries(novelty, config.peakThresholdMad, minSeparation,
+                                          std::max(config.maxSections - 1, 0));
+        edges.insert(edges.end(), peaks.begin(), peaks.end());
+    }
+    edges.push_back(beatCount);
 
     // ---- segments -------------------------------------------------------------------------------
-
-    std::vector<int> edges{0};
-    edges.insert(edges.end(), peaks.begin(), peaks.end());
-    edges.push_back(beatCount);
 
     std::vector<Segment> segments;
     for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
         Segment seg;
         seg.firstBeat = edges[i];
         seg.lastBeat = edges[i + 1];
+        if (givenStarts && seg.lastBeat <= seg.firstBeat) {
+            seg.lastBeat = std::min(seg.firstBeat + 1, beatCount); // two starts near one beat: still one beat to hear
+        }
         // The *first* section starts at zero, not at the first beat the tracker found. A beat grid
         // begins at the first beat it is confident about -- 0.49 s into the fixture here -- and the
         // audio before that is music somebody wrote. Left at the beat time it orphaned half a second
         // of every track, which `validate()` could not catch because the structure was still
         // internally consistent: ordered, gapless, non-overlapping, and starting in the wrong place.
-        seg.startSeconds = i == 0 ? 0.0 : beatTimes[static_cast<std::size_t>(seg.firstBeat)];
+        seg.startSeconds = i == 0 ? 0.0
+                           : givenStarts ? givenSeconds[i]
+                                         : beatTimes[static_cast<std::size_t>(seg.firstBeat)];
         // The last segment runs to the end of the audio, not to the last beat: the beat tracker
         // stops at the last beat it is confident about and the music usually carries on past it.
-        seg.endSeconds = seg.lastBeat >= beatCount
-                             ? trackSeconds
-                             : beatTimes[static_cast<std::size_t>(seg.lastBeat)];
+        const bool lastSegment = i + 2 == edges.size();
+        seg.endSeconds = lastSegment            ? trackSeconds
+                         : givenStarts          ? givenSeconds[i + 1]
+                         : seg.lastBeat >= beatCount ? trackSeconds
+                                                     : beatTimes[static_cast<std::size_t>(seg.lastBeat)];
         // The boundary that opens this segment is the one the novelty curve found; the track's own
         // start and end are certain by construction and carry 1.
         seg.startConfidence = i == 0 ? 1.0f : novelty[static_cast<std::size_t>(seg.firstBeat)];
-        seg.endConfidence = seg.lastBeat >= beatCount
+        seg.endConfidence = lastSegment || (!givenStarts && seg.lastBeat >= beatCount)
                                 ? 1.0f
-                                : novelty[static_cast<std::size_t>(seg.lastBeat)];
+                                : novelty[static_cast<std::size_t>(givenStarts ? edges[i + 1] : seg.lastBeat)];
 
         const std::size_t dims = beatChroma.front().size() + beatTimbre.front().size();
         seg.signature.assign(dims, 0.0f);

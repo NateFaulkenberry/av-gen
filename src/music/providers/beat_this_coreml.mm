@@ -81,7 +81,10 @@ Outcome<std::unique_ptr<FrameModel>> loadCoreMlModel(const ModelFolder& folder, 
         NSError* error = nil;
         MLModelConfiguration* config = [[MLModelConfiguration alloc] init];
         // The GPU's half precision overflows in this network; a float16 file therefore never runs there.
-        config.computeUnits = compute == ComputeChoice::CpuOnly ? MLComputeUnitsCPUOnly : folder.identity.precision == "16" ? MLComputeUnitsCPUAndNeuralEngine : MLComputeUnitsAll;
+        config.computeUnits = compute == ComputeChoice::CpuOnly                 ? MLComputeUnitsCPUOnly
+                              : compute == ComputeChoice::CpuAndNeuralEngine    ? MLComputeUnitsCPUAndNeuralEngine
+                              : folder.identity.precision == "16"               ? MLComputeUnitsCPUAndNeuralEngine
+                                                                                : MLComputeUnitsAll;
         NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:folder.compiled.c_str()] isDirectory:YES];
         MLModel* model = [MLModel modelWithContentsOfURL:url configuration:config error:&error];
         if (model == nil) {
