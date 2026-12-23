@@ -383,16 +383,13 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     ImGui::SameLine();
     const bool any = !store_->workspace.project.selection.empty();
     ImGui::BeginDisabled(!any);
-    if (ImGui::Button("Frame  F") && host.frame) {
+    if (ImGui::Button("Frame") && host.frame) {
         host.frame(false);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Frame All  Shift+F") && host.frame) {
+    if (ImGui::Button("Frame All") && host.frame) {
         host.frame(true);
-    }
-    if (host.notesToolbar) {
-        host.notesToolbar();
     }
     // The gizmo's mode. Rotate has no key here (E is fly-up while the pointer is over the picture), so it is a button.
     if (ui::GizmoMode* mode = host.gizmoMode ? host.gizmoMode() : nullptr; mode != nullptr) {
@@ -423,7 +420,7 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // The movement keys, one line along the bottom edge; the x puts it away (the Keys button brings it back).
     bool onTip = false;
     if (tipShown_) {
-        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Cmd/right-drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  F frame  \xc2\xb7  H clean";
+        const char* text = "WASD fly  \xc2\xb7  Q/E down/up  \xc2\xb7  Arrows nudge  \xc2\xb7  1-4 tools  \xc2\xb7  Shift/Alt speed  \xc2\xb7  Drag look  \xc2\xb7  Scroll zoom  \xc2\xb7  Space+click note  \xc2\xb7  Right-click menu  \xc2\xb7  F frame  \xc2\xb7  H clean";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 6.0f;
         const ImVec2 a(image.x + 8.0f, image.y + image.height - size.y - pad * 2.0f - 8.0f);
@@ -440,8 +437,30 @@ bool InspectWorkspace::drawViewportOverlay(const CanvasRect& image) {
     // D2: the badge row, below the toolbar's line.
     const bool onBadges =
         draft != nullptr && draft->drawBadges(image, image.y + 8.0f + ImGui::GetFrameHeight() + 6.0f);
-    const bool onToolbar =
-        onTip || ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint") || onBadges || onStill;
+    const bool onToolbar = onTip || ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("inspect-viewpoint") ||
+                           ImGui::IsPopupOpen("inspect-viewport-menu") || onBadges || onStill;
+    // Right-click on the picture: a menu, unless the press travelled (a right-drag does nothing).
+    {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool over = image.hovered && !onToolbar && image.contains(mouse.x, mouse.y);
+        if (updateContextClick(contextClick_, over && ImGui::IsMouseClicked(ImGuiMouseButton_Right),
+                               ImGui::IsMouseReleased(ImGuiMouseButton_Right), mouse.x, mouse.y)) {
+            menuAt_ = mouse;
+            ImGui::OpenPopup("inspect-viewport-menu");
+        }
+        if (ImGui::BeginPopup("inspect-viewport-menu")) {
+            if (ImGui::MenuItem("Frame selection", "F", false, !store_->workspace.project.selection.empty()) && host.frame) {
+                host.frame(false);
+            }
+            if (ImGui::MenuItem("Add note here", "Space+Click", false, static_cast<bool>(host.noteHere))) {
+                host.noteHere(image, menuAt_.x, menuAt_.y);
+            }
+            if (ImGui::MenuItem("Reset view", "Shift+F") && host.frame) {
+                host.frame(true);
+            }
+            ImGui::EndPopup();
+        }
+    }
     // C1: the notes over the picture (after the toolbar, so its hover is known).
     const bool onNote = host.notesOverlay && host.notesOverlay(image);
     return onToolbar || onNote;

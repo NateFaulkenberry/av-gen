@@ -2037,8 +2037,8 @@ void Application::initInspectWorkspace() {
         }
     };
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
-    // C1: the Note tool's button and the pins over the viewport (the notes are Create's; the picture is Inspect's).
-    h.notesToolbar = [this] { create_->notes().drawToolbar(); };
+    // C1: the pins and the Space gesture over the viewport (the notes are Create's; the picture is Inspect's).
+    h.noteHere = [this](const ui::CanvasRect& image, float x, float y) { create_->notes().pinViewportAt(image, x, y); };
     h.notesOverlay = [this](const ui::CanvasRect& image) { return create_->notes().drawViewport(image); };
     h.canvasPixels = [this] { return std::pair<int, int>{static_cast<int>(renderWidth_), static_cast<int>(renderHeight_)}; };
 }
@@ -3207,11 +3207,10 @@ void Application::runNotesDemo(const std::string& which) {
         (void)n.scriptTimeNote(-1.0, "the build-up starts too early");
         break;
     case 3:
-        n.setToolActive(true);
         if (!notes.live().empty()) {
             n.select(notes.live().front()->id);
         }
-        log::info("notes-demo: {} notes, {} open; the Note tool is on", notes.live().size(), notes.openCount());
+        log::info("notes-demo: {} notes, {} open", notes.live().size(), notes.openCount());
         break;
     default:
         break;
@@ -5781,6 +5780,13 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     edits_.clearHistory();
     viewportPickPending_ = false;
     viewportGesture_ = ViewportGesture::None;
+    viewportLookStarted_ = false;
+    viewportNoteGesture_ = false;
+    spaceHeldOnViewport_ = false;
+    spacePressedOnViewport_ = false;
+    if (panel_ != nullptr) {
+        panel_->leftOffEditor = false;
+    }
     // Camera ids are per composition and small integers, so "look through camera 2" would look through a different
     // camera of the new project. The Editor/Film choice is the person's and is kept.
     // A project opens on the free viewpoint: a project that orbits its shot camera (camera/orbitSpeed) must not turn
@@ -6726,20 +6732,42 @@ void Application::handleViewportEvent(const SDL_Event& event) {
     // somebody asks this question in this order. The other buttons are always the camera's, so
     // looking around never stops being possible whatever mode the editor is in.
     const bool editorOwnsLeft = panel_ != nullptr && panel_->editor.wantsMouse();
-    // C1: while the Note tool is on in Inspect it owns the left button (a click pins, a drag boxes): neither the camera
-    // nor the pick sees it. The other buttons stay the camera's.
-    if (create_ != nullptr && create_->notes().toolActive() && store_ != nullptr &&
-        store_->workspace.current == ui::shell::WorkspaceId::Inspect &&
-        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-        event.button.button == SDL_BUTTON_LEFT) {
-        return;
-    }
+    const bool inInspect = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
 
     switch (event.type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         viewportLastMouse_ = glm::vec2(event.button.x, event.button.y);
         viewportDragTotal_ = glm::vec2(0.0f);
         const SDL_Keymod mods = SDL_GetModState();
+        viewportLookStarted_ = false;
+        if (inInspect) {
+            // ADR-3169. In Inspect only the left button moves the camera: a drag looks around (a right or middle press is
+            // nothing to the camera: the right button is the menu's). Space held makes the press a note's.
+            if (event.button.button != SDL_BUTTON_LEFT) {
+                break;
+            }
+            viewportNoteGesture_ = false;
+            if (spaceHeldOnViewport_) {
+                spacePressedOnViewport_ = true;
+                viewportNoteGesture_ = true;
+                if (panel_ != nullptr) {
+                    panel_->leftOffEditor = true; // the editor draws no selection box from a note's drag
+                }
+                break;
+            }
+            const bool lookable = !editorOwnsLeft && (mods & (SDL_KMOD_SHIFT | SDL_KMOD_ALT)) == 0;
+            if (lookable || ((mods & SDL_KMOD_GUI) != 0 && (mods & SDL_KMOD_ALT) == 0 && !editorOwnsLeft)) {
+                viewportGesture_ = ViewportGesture::Look;
+                if (panel_ != nullptr) {
+                    panel_->leftOffEditor = true;
+                }
+                if (!cameraDirection_.directed && engine_->timeline().isAutomated("camera/position") && panel_ != nullptr) {
+                    panel_->setStatus("the timeline is driving the camera -- Camera > Hand Camera Back "
+                                      "to the Viewport to move it by hand");
+                }
+                break;
+            }
+        }
         // One rule, shared with the editor, decided from the button and the modifiers rather than
         // from who asked first (`ui::viewportIntent`). The left button belongs to the editor unless
         // the camera modifier is held; the other buttons are always the camera's.
@@ -6798,6 +6826,13 @@ void Application::handleViewportEvent(const SDL_Event& event) {
         const glm::vec2 delta = now - viewportLastMouse_;
         viewportLastMouse_ = now;
         viewportDragTotal_ += glm::abs(delta);
+        if (inInspect && panel_ != nullptr && panel_->leftOffEditor && !viewportLookStarted_) {
+            // A left press is a click until it has travelled a few points (so a selecting click never turns the view).
+            if (viewportDragTotal_.x + viewportDragTotal_.y <= kViewportDragThreshold) {
+                break;
+            }
+            viewportLookStarted_ = true;
+        }
         // §22 / ADR-182. `Interaction::CameraOrbit` was declared, named and never begun, so flying
         // the camera in the canvas -- the interaction a person spends most of their time in, and
         // the one §22 asks to be profiled separately from the panels -- was invisible to the
@@ -6825,12 +6860,12 @@ void Application::handleViewportEvent(const SDL_Event& event) {
     }
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         const bool wasLeft = event.button.button == SDL_BUTTON_LEFT;
-        const bool moved = viewportDragTotal_.x + viewportDragTotal_.y > 4.0f;
+        const bool moved = viewportDragTotal_.x + viewportDragTotal_.y > kViewportDragThreshold;
         const SDL_Keymod mods = SDL_GetModState();
         // A left button that went down and up without travelling is a click, not a tiny orbit.
         // Shift no longer disqualifies it: shift-click is how a selection is added to, and it only
         // means "pan" while the button is being *dragged*.
-        if (wasLeft && !moved && !editorOwnsLeft && !(panel_ != nullptr && panel_->editor.cleanView && store_ != nullptr &&
+        if (wasLeft && !moved && !editorOwnsLeft && !viewportNoteGesture_ && !(panel_ != nullptr && panel_->editor.cleanView && store_ != nullptr &&
                                                   store_->workspace.current == ui::shell::WorkspaceId::Inspect)) {
             const ui::CanvasPixel pixel = ui::canvasPixelFor(canvas_, event.button.x, event.button.y,
                                                              scale(), renderWidth_, renderHeight_);
@@ -6840,6 +6875,13 @@ void Application::handleViewportEvent(const SDL_Event& event) {
             viewportPickInsideGroup_ = (mods & SDL_KMOD_ALT) != 0;
         }
         viewportGesture_ = ViewportGesture::None;
+        viewportLookStarted_ = false;
+        if (wasLeft) {
+            viewportNoteGesture_ = false;
+            if (panel_ != nullptr) {
+                panel_->leftOffEditor = false;
+            }
+        }
         break;
     }
     case SDL_EVENT_MOUSE_WHEEL: {
@@ -6920,6 +6962,39 @@ bool Application::flyKeyEvent(const SDL_Event& event) {
     }
     flyKeys_ = static_cast<std::uint8_t>(flyKeys_ | bit);
     viewportGlide_.cancel();
+    return true;
+}
+
+// Space over Inspect's viewport. Held, it makes a left press a note (the notes read Space from ImGui): while it is down
+// nothing else may act on it, so it must not play the transport or press a focused button. Tapped (released with no
+// press between), it plays and pauses as it does everywhere. Never while typing, with Cmd, Ctrl or Alt, or off the picture.
+bool Application::inspectSpaceKey(const SDL_Event& event) {
+    if (event.key.key != SDLK_SPACE) {
+        return false;
+    }
+    const auto reset = [this] {
+        spaceHeldOnViewport_ = false;
+        spacePressedOnViewport_ = false;
+    };
+    const bool inInspect = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Inspect;
+    const bool scope = inInspect && canvas_.valid() && canvas_.hovered && !imgui_->wantsTextInput() &&
+                       !imgui_->itemActive() && !imgui_->popupOpen();
+    if (event.type == SDL_EVENT_KEY_UP) {
+        const bool tap = spaceHeldOnViewport_ && !spacePressedOnViewport_;
+        const bool was = spaceHeldOnViewport_;
+        reset();
+        if (tap && scope && engine_ != nullptr) {
+            engine_->togglePlay();
+        }
+        return was;
+    }
+    if ((SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) != 0 || !scope) {
+        return false;
+    }
+    if (!event.key.repeat) {
+        spaceHeldOnViewport_ = true;
+        spacePressedOnViewport_ = false;
+    }
     return true;
 }
 
@@ -7280,7 +7355,8 @@ void Application::handleInputEvent(const SDL_Event& event) {
             // registry's live-safe chords (below) are the only shortcuts, and Escape is bound to nothing.
             const bool inPerform = store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Perform;
             if (!inPerform && ui::viewportOwnsPointer(canvas_.hovered, inside,
-                                                      viewportGesture_ != ViewportGesture::None)) {
+                                                      viewportGesture_ != ViewportGesture::None ||
+                                                          viewportNoteGesture_)) {
                 handleViewportEvent(event);
             }
             // Not `wantsKeyboard`. With `NavEnableKeyboard` set, Dear ImGui reports that it wants
@@ -7299,6 +7375,10 @@ void Application::handleInputEvent(const SDL_Event& event) {
             const auto saveChord = [](const std::optional<ui::shell::KeyChord>& c) {
                 return c && (c->label() == "Cmd+S" || c->label() == "Cmd+Shift+S");
             };
+            // ADR-3169: Space over Inspect's viewport is the notes' (Space + click, Space + drag); a tap keeps play and pause.
+            if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && inspectSpaceKey(event)) {
+                return;
+            }
             if (event.type == SDL_EVENT_KEY_DOWN && store_ != nullptr &&
                 (!typing || saveChord(ui::shell::chordFromSdl(event.key.key, event.key.mod)))) {
                 const auto chord = ui::shell::chordFromSdl(event.key.key, event.key.mod);

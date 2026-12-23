@@ -271,6 +271,8 @@ public:
     [[nodiscard]] Sphere nodeSphere(const std::string& name);
     // Where the node's centre is on screen (window points), if it is in front of the camera and inside the canvas.
     [[nodiscard]] std::optional<std::array<float, 2>> screenPointOf(const std::string& name);
+    // A point on a move-gizmo axis arm of the current selection (where a press grabs the gizmo), or nullopt when none shows.
+    [[nodiscard]] std::optional<std::array<float, 2>> gizmoHandlePoint();
     // A point in the picture where a click's pick lands on this node (nearest its centre), or nullopt.
     [[nodiscard]] std::optional<std::array<float, 2>> pickablePointOf(const std::string& name);
     // Sets a project parameter's base value the way a scripted edit would (a test arranging a project, not under test), and
@@ -309,7 +311,7 @@ public:
     [[nodiscard]] SceneNote newestSceneNote();
     [[nodiscard]] std::optional<std::array<float, 2>> screenPointOfWorld(const std::array<double, 3>& world);
     [[nodiscard]] int noteMarksDrawn();
-    // A clean slate for a notes case: the Note tool off, the clean view off, every live note deleted.
+    // A clean slate for a notes case: the clean view off, every live note deleted.
     void clearNotes();
     // Arranging a viewport state a test starts from: "editor" (the free viewpoint) or "film" (the project's own camera).
     void setViewportMode(const std::string& mode);

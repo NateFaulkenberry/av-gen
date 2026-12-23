@@ -25,6 +25,9 @@
 
 namespace avgen::app {
 
+// How far (points) a left press travels before it is a drag: a click that moves less than this is still a click.
+inline constexpr float kViewportDragThreshold = 4.0f;
+
 // Where the camera is and what it is looking at. The pair the parameters already hold.
 struct CameraPose {
     glm::vec3 eye{0.0f, 2.0f, 6.0f};

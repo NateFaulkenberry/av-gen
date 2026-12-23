@@ -37,6 +37,29 @@ std::string nodeOfRow(const std::string& rowLabel) {
     return n;
 }
 
+// The outline's object row with the largest bounds (below a world-sized one): a big object is one a click in the picture
+// reliably lands on. The row in vars["row"].
+StepResult pickLargeRow(Driver& d) {
+    std::string best;
+    float bestRadius = 0.0f;
+    std::map<std::string, int> seen;
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, kOutline) && it.reachable() && it.label.size() > 5 &&
+            it.label.compare(it.label.size() - 5, 5, "##row") == 0 && seen[it.label]++ == 0) {
+            const Driver::Sphere s = d.nodeSphere(nodeOfRow(it.label));
+            if (s.ok && s.radius < 500.0f && s.radius > bestRadius) {
+                bestRadius = s.radius;
+                best = it.label;
+            }
+        }
+    }
+    if (best.empty()) {
+        return StepResult::fail("the outline shows no object row with bounds");
+    }
+    d.vars["row"] = best;
+    return StepResult::done();
+}
+
 // An object row in the outline whose node has bounds worth framing, away from where the viewport looks now.
 StepResult pickFramableRow(Driver& d) {
     std::map<std::string, int> seen;
@@ -249,10 +272,10 @@ StepResult goInspect(Driver& d) { return goToWorkspace(d, "Inspect", "inspect");
 
 } // namespace
 
-// Steps that leave one scene note made with the Note tool on an object the camera was framed on: the object's row in
+// Steps that leave one scene note made with Space + click on an object the camera was framed on: the object's row in
 // vars["row"], the note's id in vars["noteId"].
 T& withSceneNote(T& t, bool cleanView = false) {
-    t.step("no notes from an earlier case, the Note tool off", [cleanView](Driver& d) {
+    t.step("no notes from an earlier case", [cleanView](Driver& d) {
             d.clearNotes();
             d.setCleanView(cleanView); // the owner keeps the clean view on: a note is taken with it on
             return StepResult::done();
@@ -264,14 +287,12 @@ T& withSceneNote(T& t, bool cleanView = false) {
             const auto c = d.canvasCentre();
             return d.moveTo(c[0], c[1]);
         })
-        .key("the Note tool (N)", "N")
-        .frames("tool on", 4)
-        .step("click the object with the Note tool", [](Driver& d) {
+        .step("Space + click the object", [](Driver& d) {
             const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
             if (!at) {
                 return StepResult::fail("the object is not in the picture to put a note on");
             }
-            return d.clickAt((*at)[0], (*at)[1]);
+            return d.dragHeld("Space", (*at)[0], (*at)[1], (*at)[0], (*at)[1], 0);
         })
         .frames("the field opens", 6)
         .step("type the note", [](Driver& d) { return d.typeText("move this left"); })
@@ -1035,7 +1056,7 @@ void addInspectTests(std::vector<TestDef>& out) {
         withSceneNote(T("inspect.scene-note-anchors", "inspect", "A note made on an object marks a place in the scene and stays on it as the camera moves")
             .screen("Inspect > Viewport")
             .component("notes, viewport")
-            .expect("a note made on an object with the Note tool is anchored to a world point on that object, it shows in "
+            .expect("a note made on an object with Space + click is anchored to a world point on that object, it shows in "
                     "the picture there, and when the camera moves its pin moves with the place")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -1202,7 +1223,7 @@ void addInspectTests(std::vector<TestDef>& out) {
 
     // ---- the owner's saved state (ADR-2870, ADR-2871) -------------------------------------------------------------
     // The cases above start from default preferences. The owner's settings keep the canvas's preview mode on Output
-    // Frame and the clean view on; with those, the fly keys, the viewpoint menu and the Note tool did nothing.
+    // Frame and the clean view on; with those, the fly keys, the viewpoint menu and the notes did nothing.
     const auto ownerState = [](Driver& d) {
         d.setPreviewMode("outputFrame");
         d.setCleanView(true);
@@ -1330,7 +1351,7 @@ void addInspectTests(std::vector<TestDef>& out) {
         withSceneNote(T("inspect.note-in-clean-view", "inspect", "A note is taken with the clean view on")
                           .screen("Inspect > Viewport")
                           .component("notes, clean view")
-                          .expect("with the clean view on, the Note tool still takes a note: N, a click on an object, "
+                          .expect("with the clean view on, a note is still taken: Space + click on an object, "
                                   "typing and Enter add a note anchored in the scene, and the clean view stays on")
                           .tag("real-input")
                           .step("project", needProject, 20.0)
@@ -1413,31 +1434,6 @@ void addInspectTests(std::vector<TestDef>& out) {
                 d.setCleanView(false);
                 d.setViewportMode("film");
                 return StepResult::done();
-            })
-            .take());
-
-    // ADR-2897. The Note button was a small button, shorter than the rest of the toolbar.
-    out.push_back(
-        T("inspect.note-button-height", "inspect", "The Note button is as tall as the other toolbar buttons")
-            .screen("Inspect > Viewport toolbar")
-            .component("toolbar")
-            .expect("Note, Frame and Clean are the same height")
-            .tag("layout")
-            .step("project", needProject, 20.0)
-            .step("go to Inspect", goInspect)
-            .frames("settle", 20)
-            .check("same height", [](Driver& d) -> std::optional<std::string> {
-                const Item* note = d.find(in(kCanvas, "Note"));
-                const Item* frame = d.find(in(kCanvas, "Frame All"));
-                if (note == nullptr || frame == nullptr) {
-                    return std::string("the toolbar has no Note or Frame All button");
-                }
-                const float a = note->rect.y1 - note->rect.y0;
-                const float b = frame->rect.y1 - frame->rect.y0;
-                if (std::abs(a - b) > 0.5f) {
-                    return fmt::format("Note is {:.1f} px tall; Frame All is {:.1f}", a, b);
-                }
-                return std::nullopt;
             })
             .take());
 
@@ -1575,25 +1571,32 @@ void addInspectTests(std::vector<TestDef>& out) {
             })
             .take());
 
-    // ADR-2898. Cmd + left-drag turns the free camera in place, as the right button does (a trackpad has no comfortable
-    // right-drag); a Cmd-click that never travels does nothing; the right button still turns it; a plain drag still box-selects.
+    // ADR-2898, ADR-3169. In Inspect a left-drag off the gizmo (and Cmd + left-drag) turns the free camera in place; a click
+    // that never travels does nothing to the camera; the right and middle buttons do not turn it.
     {
+        enum class How : std::uint8_t { Left, Cmd, Right, Middle };
         struct Case {
             const char* id;
             const char* title;
+            How how;
             bool clean;
-            bool right;
             bool click; // press and release without travel
+            bool turns; // the gesture turns the camera
         };
-        for (const Case c : {Case{"inspect.cmd-drag-looks", "Cmd + left-drag turns the free camera in place", false, false, false},
-                             Case{"inspect.cmd-drag-looks-clean", "Cmd + left-drag turns the free camera in the clean view", true, false, false},
-                             Case{"inspect.right-drag-still-looks", "A right-drag still turns the free camera", false, true, false},
-                             Case{"inspect.cmd-click-does-nothing", "A Cmd-click without travel leaves the camera alone", false, false, true}}) {
+        for (const Case c : {Case{"inspect.left-drag-looks", "A left-drag turns the free camera in place", How::Left, false, false, true},
+                             Case{"inspect.left-drag-looks-clean", "A left-drag turns the free camera in the clean view", How::Left, true, false, true},
+                             Case{"inspect.left-click-does-not-look", "A left-click without travel leaves the camera alone", How::Left, false, true, false},
+                             Case{"inspect.cmd-drag-looks", "Cmd + left-drag turns the free camera in place", How::Cmd, false, false, true},
+                             Case{"inspect.cmd-drag-looks-clean", "Cmd + left-drag turns the free camera in the clean view", How::Cmd, true, false, true},
+                             Case{"inspect.cmd-click-does-nothing", "A Cmd-click without travel leaves the camera alone", How::Cmd, false, true, false},
+                             Case{"inspect.right-drag-does-nothing", "A right-drag no longer turns the camera, and opens no menu", How::Right, false, false, false},
+                             Case{"inspect.middle-drag-does-nothing", "A middle-drag does nothing to the camera", How::Middle, false, false, false}}) {
             out.push_back(
                 T(c.id, "inspect", c.title)
                     .screen("Inspect > Viewport")
                     .component("viewport camera")
-                    .expect("the gesture turns the camera about its own position (or, for a click, leaves it alone) and stays on the free viewpoint")
+                    .expect(c.turns ? "the gesture turns the camera about its own position, stays on the free viewpoint and selects nothing"
+                                    : "the gesture leaves the camera exactly where it was, and no menu opens")
                     .tag("real-input")
                     .step("project", needProject, 20.0)
                     .step("go to Inspect", goInspect)
@@ -1615,17 +1618,22 @@ void addInspectTests(std::vector<TestDef>& out) {
                     .step("the gesture", [c](Driver& d) {
                         const auto ctr = d.canvasCentre();
                         const float y = ctr[1] + 80.0f;
-                        if (c.right) {
-                            return d.dragRight(ctr[0] - 60.0f, y, ctr[0] + 140.0f, y, 12);
+                        const float x1 = c.click ? ctr[0] - 60.0f : ctr[0] + 140.0f;
+                        const int steps = c.click ? 0 : 12;
+                        switch (c.how) {
+                        case How::Right: return d.dragRight(ctr[0] - 60.0f, y, x1, y, steps);
+                        case How::Middle: return d.dragButton(2, ctr[0] - 60.0f, y, x1, y, steps);
+                        case How::Cmd: return d.cmdDrag(ctr[0] - 60.0f, y, x1, y, steps);
+                        case How::Left: break;
                         }
-                        return d.cmdDrag(ctr[0] - 60.0f, y, c.click ? ctr[0] - 60.0f : ctr[0] + 140.0f, y, c.click ? 0 : 12);
+                        return d.drag(ctr[0] - 60.0f, y, x1, y, steps);
                     })
                     .frames("settle", 10)
                     .check("the camera did what the gesture asks", [c](Driver& d) -> std::optional<std::string> {
                         const auto p = d.viewportPose();
                         const double turned = std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0"));
-                        if (c.click) {
-                            return turned < 0.001 ? std::nullopt : std::optional<std::string>("a Cmd-click that never travelled turned the camera");
+                        if (!c.turns) {
+                            return turned < 0.001 ? std::nullopt : std::optional<std::string>("the gesture turned the camera");
                         }
                         if (turned < 0.05) {
                             return std::string("the drag did not turn the camera");
@@ -1635,6 +1643,17 @@ void addInspectTests(std::vector<TestDef>& out) {
                         }
                         if (d.viewportMode() != "editor") {
                             return fmt::format("the viewpoint is '{}', not the free camera", d.viewportMode());
+                        }
+                        if (!d.store().workspace.project.selection.empty()) {
+                            return std::string("the drag selected something");
+                        }
+                        return std::nullopt;
+                    })
+                    .check("no menu opened", [](Driver& d) -> std::optional<std::string> {
+                        for (const Item& it : d.items().items()) {
+                            if (it.label.find("Add note here") != std::string::npos && it.reachable()) {
+                                return std::string("a menu opened at the end of a drag");
+                            }
                         }
                         return std::nullopt;
                     })
@@ -1646,11 +1665,64 @@ void addInspectTests(std::vector<TestDef>& out) {
         }
     }
 
+    // A click selects, as it always did; a drag with Shift held draws a selection box (a plain drag now looks).
     out.push_back(
-        T("inspect.plain-drag-box-selects", "inspect", "A plain drag over an object in Inspect still box-selects it")
+        T("inspect.left-click-selects", "inspect", "A left-click on an object in Inspect selects it and leaves the camera alone")
             .screen("Inspect > Viewport")
             .component("viewport selection")
-            .expect("a left-drag (no modifier) round an object selects it and leaves the camera alone")
+            .expect("a left-click (no drag, no modifier) on an object selects it, and the camera does not turn")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, clean view off", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setCleanView(false);
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("the largest object row", pickLargeRow)
+            .step("click it (frames it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera arrives", 80)
+            .step("clear the selection", [](Driver& d) {
+                d.store().clearSelection();
+                const auto p = d.viewportPose();
+                d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                return StepResult::done();
+            })
+            .frames("settle", 6)
+            .step("point at the object", [](Driver& d) {
+                const auto at = d.pickablePointOf(nodeOfRow(d.vars["row"]));
+                if (!at) {
+                    return StepResult::fail("no point in the picture where a click picks the object");
+                }
+                return d.moveTo((*at)[0], (*at)[1]);
+            })
+            .frames("the pointer settles", 10)
+            .step("click the object", [](Driver& d) {
+                const auto at = d.pickablePointOf(nodeOfRow(d.vars["row"]));
+                if (!at) {
+                    return StepResult::fail("no point in the picture where a click picks the object");
+                }
+                return d.clickAt((*at)[0], (*at)[1]);
+            })
+            .frames("the pick", 90)
+            .check("it is selected and the camera did not turn", [](Driver& d) -> std::optional<std::string> {
+                if (d.store().workspace.project.selection.empty()) {
+                    return std::string("a click on the object selected nothing");
+                }
+                const auto p = d.viewportPose();
+                if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
+                    return std::string("a click turned the camera");
+                }
+                return std::nullopt;
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.shift-drag-box-selects", "inspect", "A Shift-drag over an object in Inspect box-selects it")
+            .screen("Inspect > Viewport")
+            .component("viewport selection")
+            .expect("a left-drag with Shift held round an object selects it and leaves the camera alone")
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Inspect", goInspect)
@@ -1670,23 +1742,310 @@ void addInspectTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .frames("settle", 6)
-            .step("drag a box round it", [](Driver& d) {
+            .step("Shift-drag a box round it", [](Driver& d) {
                 const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
                 if (!at) {
                     return StepResult::fail("the object is not in the picture");
                 }
-                return d.drag((*at)[0] - 60.0f, (*at)[1] - 60.0f, (*at)[0] + 60.0f, (*at)[1] + 60.0f, 10);
+                return d.dragHeld("Shift", (*at)[0] - 60.0f, (*at)[1] - 60.0f, (*at)[0] + 60.0f, (*at)[1] + 60.0f, 10);
             })
             .frames("the box lands", 20)
             .check("it is selected and the camera did not turn", [](Driver& d) -> std::optional<std::string> {
                 if (d.store().workspace.project.selection.empty()) {
-                    return std::string("a plain drag round the object selected nothing");
+                    return std::string("a Shift-drag round the object selected nothing");
                 }
                 const auto p = d.viewportPose();
                 if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
-                    return std::string("a plain drag turned the camera");
+                    return std::string("a Shift-drag turned the camera");
                 }
                 return std::nullopt;
+            })
+            .take());
+
+    // A drag that starts on the gizmo moves the object; it does not look.
+    out.push_back(
+        T("inspect.gizmo-drag-transforms-not-looks", "inspect", "A drag that starts on the gizmo moves the object and does not turn the camera")
+            .screen("Inspect > Viewport")
+            .component("viewport gizmo")
+            .expect("pressing on a move-gizmo arm and dragging moves the selected object and leaves the camera where it was")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, clean view off", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setCleanView(false);
+                d.setEditorTool("move");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("an object row", pickFramableRow, 30.0)
+            .step("click it (selects and frames it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera arrives, the gizmo shows", 90)
+            .step("note the object and the camera", [](Driver& d) {
+                const Driver::Sphere sp = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                if (!sp.ok) {
+                    return StepResult::fail("the object has no place to compare");
+                }
+                for (int i = 0; i < 3; ++i) {
+                    d.setNum("c" + std::to_string(i), sp.centre[static_cast<std::size_t>(i)]);
+                }
+                const auto p = d.viewportPose();
+                d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                return StepResult::done();
+            })
+            .step("point at a gizmo arm", [](Driver& d) {
+                const auto at = d.gizmoHandlePoint();
+                if (!at) {
+                    return StepResult::fail("no gizmo arm to grab: the selection shows no gizmo");
+                }
+                return d.moveTo((*at)[0], (*at)[1]);
+            })
+            .frames("the arm lights", 8)
+            .step("drag along a gizmo arm", [](Driver& d) {
+                const auto at = d.gizmoHandlePoint();
+                if (!at) {
+                    return StepResult::fail("no gizmo arm to grab: the selection shows no gizmo");
+                }
+                return d.drag((*at)[0], (*at)[1], (*at)[0] + 70.0f, (*at)[1] - 20.0f, 10);
+            })
+            .frames("settle", 12)
+            .check("the object moved and the camera did not turn", [](Driver& d) -> std::optional<std::string> {
+                const Driver::Sphere sp = d.nodeSphere(nodeOfRow(d.vars["row"]));
+                const float moved = std::abs(sp.centre[0] - static_cast<float>(d.num("c0"))) +
+                                    std::abs(sp.centre[1] - static_cast<float>(d.num("c1"))) +
+                                    std::abs(sp.centre[2] - static_cast<float>(d.num("c2")));
+                if (moved < 0.01f) {
+                    return std::string("a drag on the gizmo did not move the object");
+                }
+                const auto p = d.viewportPose();
+                if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
+                    return std::string("a drag on the gizmo turned the camera");
+                }
+                return std::nullopt;
+            })
+            .cleanup("undo the move", [](Driver& d) {
+                return d.key("Cmd+Z");
+            })
+            .take());
+
+    // ADR-3169. Space + click and Space + drag make a note; Space does not play the transport while it is held over the
+    // picture; a tap of Space still does.
+    out.push_back(
+        withSceneNote(T("inspect.space-click-notes-without-playing", "inspect", "Space + click on an object makes a note there; the camera stays and nothing plays")
+                          .screen("Inspect > Viewport")
+                          .component("notes, viewport")
+                          .expect("Space + click on an object opens a note field, Enter adds a note anchored on it; the camera did not turn, "
+                                  "and the transport did not start while Space was held")
+                          .tag("real-input")
+                          .step("project", needProject, 20.0)
+                          .step("go to Inspect", goInspect)
+                          .step("free viewpoint, stopped", [](Driver& d) {
+                              d.setViewportMode("editor");
+                              d.setPlaying(false);
+                              return StepResult::done();
+                          })
+                          .frames("settle", 20),
+                      false)
+            .check("the transport did not play", [](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::optional<std::string>("Space over the picture started the transport")
+                                               : std::nullopt;
+            })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.space-drag-notes-a-region", "inspect", "Space + drag makes a note and does not turn the camera or select")
+            .screen("Inspect > Viewport")
+            .component("notes, viewport")
+            .expect("Space + drag across the picture opens a note field; Enter adds a scene note; the camera did not turn and "
+                    "nothing was selected")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, no notes", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setCleanView(false);
+                d.clearNotes();
+                d.store().clearSelection();
+                d.setEditorTool("move");
+                return StepResult::done();
+            })
+            .key("Escape (nothing has the keyboard)", "Escape")
+            .frames("settle", 20)
+            .step("the heading before", [](Driver& d) {
+                const auto p = d.viewportPose();
+                d.setNum("yaw0", std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]));
+                return StepResult::done();
+            })
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0] - 80.0f, c[1] - 50.0f);
+            })
+            .frames("the picture is hovered", 8)
+            .step("Space + drag a box", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.dragHeld("Space", c[0] - 80.0f, c[1] - 50.0f, c[0] + 80.0f, c[1] + 50.0f, 10);
+            })
+            .frames("the field opens", 6)
+            .check("a note field is open", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->notes().composing() ? std::nullopt
+                                                       : std::optional<std::string>("Space + drag opened no note field");
+            })
+            .step("type the note", [](Driver& d) { return d.typeText("a region"); })
+            .key("Enter adds it", "Enter")
+            .frames("the note is added", 10)
+            .check("a note was made, the camera did not turn, nothing is selected", [](Driver& d) -> std::optional<std::string> {
+                if (d.create()->model().notes().live().size() != 1) {
+                    return fmt::format("{} notes, expected 1", d.create()->model().notes().live().size());
+                }
+                const auto p = d.viewportPose();
+                if (std::abs(std::atan2(p.target[0] - p.eye[0], p.target[2] - p.eye[2]) - d.num("yaw0")) > 0.001) {
+                    return std::string("Space + drag turned the camera");
+                }
+                if (!d.store().workspace.project.selection.empty()) {
+                    return std::string("Space + drag selected something");
+                }
+                return std::nullopt;
+            })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
+            })
+            .take());
+
+    out.push_back(
+        T("inspect.space-tap-plays-over-viewport", "inspect", "A tap of Space over the viewport still plays and pauses")
+            .screen("Inspect > Viewport")
+            .component("transport keys")
+            .expect("Space pressed and released with no click between plays the transport; again, it pauses")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("stopped, pointer on the picture", [](Driver& d) {
+                d.setPlaying(false);
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1] + 60.0f);
+            })
+            .key("Escape (nothing has the keyboard)", "Escape")
+            .frames("settle", 10)
+            .key("Space", "Space")
+            .frames("settle", 6)
+            .check("playing", [](Driver& d) -> std::optional<std::string> {
+                return d.engine()->isPlaying() ? std::nullopt : std::optional<std::string>("a tap of Space did not play");
+            })
+            .key("Space again", "Space")
+            .frames("settle", 6)
+            .check("paused", [](Driver& d) -> std::optional<std::string> {
+                return !d.engine()->isPlaying() ? std::nullopt : std::optional<std::string>("a second tap of Space did not pause");
+            })
+            .cleanup("stop the transport", [](Driver& d) {
+                d.setPlaying(false);
+                return StepResult::done();
+            })
+            .take());
+
+    // ADR-3169. A right-click on the picture opens a menu: Frame selection, Add note here, Reset view.
+    out.push_back(
+        T("inspect.right-click-menu", "inspect", "A right-click on the viewport opens a menu whose three items work")
+            .screen("Inspect > Viewport")
+            .component("viewport menu")
+            .expect("right-click offers Frame selection, Add note here and Reset view; Frame selection brings the selected object into "
+                    "view, Add note here opens a note field at the click, Reset view frames everything")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("free viewpoint, no notes", [](Driver& d) {
+                d.setViewportMode("editor");
+                d.setCleanView(false);
+                d.clearNotes();
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("an object row", pickFramableRow, 30.0)
+            .step("click it (selects and frames it)", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
+            .frames("the camera arrives", 80)
+            .step("fly aside", [](Driver& d) { return d.holdKey("D", 40); })
+            .frames("settle", 6)
+            .step("right-click the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.clickAt(c[0], c[1] + 120.0f, 1);
+            })
+            .frames("the menu opens", 6)
+            .check("the menu has its three items", [](Driver& d) -> std::optional<std::string> {
+                int found = 0;
+                for (const Item& it : d.items().items()) {
+                    if (it.reachable() && (it.label.find("Frame selection") == 0 || it.label.find("Add note here") == 0 ||
+                                           it.label.find("Reset view") == 0)) {
+                        ++found;
+                    }
+                }
+                return found == 3 ? std::nullopt : std::optional<std::string>(fmt::format("the menu shows {} of its 3 items", found));
+            })
+            .step("note how far the object is from the middle of the picture", [](Driver& d) {
+                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                const auto c = d.canvasCentre();
+                d.setNum("off0", at ? std::abs((*at)[0] - c[0]) + std::abs((*at)[1] - c[1]) : 1.0e6);
+                return StepResult::done();
+            })
+            .click("Frame selection", in("##Popup_", "Frame selection"))
+            .frames("the camera glides", 80)
+            .check("the selected object is back in the middle", [](Driver& d) -> std::optional<std::string> {
+                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                const auto c = d.canvasCentre();
+                const double off = at ? std::abs((*at)[0] - c[0]) + std::abs((*at)[1] - c[1]) : 1.0e6;
+                return off < std::max(d.num("off0") * 0.5, 40.0)
+                           ? std::nullopt
+                           : std::optional<std::string>("Frame selection did not bring the selected object into view");
+            })
+            .step("right-click the object", [](Driver& d) {
+                const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
+                if (!at) {
+                    return StepResult::fail("the object is not in the picture");
+                }
+                return d.clickAt((*at)[0], (*at)[1], 1);
+            })
+            .frames("the menu opens", 6)
+            .click("Add note here", in("##Popup_", "Add note here"))
+            .frames("the field opens", 6)
+            .check("a note field is open", [](Driver& d) -> std::optional<std::string> {
+                return d.create()->notes().composing() ? std::nullopt
+                                                       : std::optional<std::string>("Add note here opened no note field");
+            })
+            .step("type the note", [](Driver& d) { return d.typeText("from the menu"); })
+            .key("Enter adds it", "Enter")
+            .frames("the note is added", 10)
+            .check("a scene note was made", [](Driver& d) -> std::optional<std::string> {
+                const Driver::SceneNote n = d.newestSceneNote();
+                return n.ok ? std::nullopt : std::optional<std::string>("the menu's note has no place in the scene");
+            })
+            .step("fly aside again", [](Driver& d) { return d.holdKey("D", 14); })
+            .frames("settle", 6)
+            .step("note the pose", [](Driver& d) {
+                const auto p = d.viewportPose();
+                d.setNum("ex", p.eye[0]);
+                d.setNum("ey", p.eye[1]);
+                d.setNum("ez", p.eye[2]);
+                return StepResult::done();
+            })
+            .step("right-click the picture again", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.clickAt(c[0] + 200.0f, c[1] + 120.0f, 1);
+            })
+            .frames("the menu opens", 6)
+            .click("Reset view", in("##Popup_", "Reset view"))
+            .frames("the camera glides", 80)
+            .check("the view moved", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.viewportPose();
+                const float moved = std::abs(p.eye[0] - static_cast<float>(d.num("ex"))) + std::abs(p.eye[1] - static_cast<float>(d.num("ey"))) +
+                                    std::abs(p.eye[2] - static_cast<float>(d.num("ez")));
+                return moved > 0.05f ? std::nullopt : std::optional<std::string>("Reset view left the camera where it was");
+            })
+            .cleanup("notes cleared", [](Driver& d) {
+                d.clearNotes();
+                return StepResult::done();
             })
             .take());
 

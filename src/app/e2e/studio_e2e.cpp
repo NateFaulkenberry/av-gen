@@ -184,7 +184,7 @@ Chord parseChord(const std::string& spec) {
         }
         static const std::map<std::string, SDL_Keycode> named{
             {"Escape", SDLK_ESCAPE}, {"Enter", SDLK_RETURN},  {"Return", SDLK_RETURN}, {"Tab", SDLK_TAB},
-            {"Space", SDLK_SPACE},   {"Backspace", SDLK_BACKSPACE}, {"Delete", SDLK_DELETE},
+            {"Space", SDLK_SPACE},   {"Shift", SDLK_LSHIFT}, {"Backspace", SDLK_BACKSPACE}, {"Delete", SDLK_DELETE},
             {"Up", SDLK_UP},         {"Down", SDLK_DOWN},     {"Left", SDLK_LEFT},     {"Right", SDLK_RIGHT},
             {"Home", SDLK_HOME},     {"End", SDLK_END},       {"PageUp", SDLK_PAGEUP}, {"PageDown", SDLK_PAGEDOWN},
             {",", SDLK_COMMA},       {".", SDLK_PERIOD},      {"/", SDLK_SLASH},       {"F1", SDLK_F1}};
@@ -192,6 +192,9 @@ Chord parseChord(const std::string& spec) {
             c.key = it->second;
         } else if (p.size() == 1 && std::isalnum(static_cast<unsigned char>(p[0]))) {
             c.key = static_cast<SDL_Keycode>(std::tolower(static_cast<unsigned char>(p[0])));
+        }
+        if (c.key == SDLK_LSHIFT) {
+            c.mods = static_cast<SDL_Keymod>(c.mods | SDL_KMOD_LSHIFT); // Shift held on its own
         }
     }
     return c;
@@ -1002,6 +1005,29 @@ Driver::Sphere Driver::nodeSphere(const std::string& name) {
     return out;
 }
 
+std::optional<std::array<float, 2>> Driver::gizmoHandlePoint() {
+    // A point on one of the move gizmo's axis arms, found the way the editor finds it: by asking `pickHandle`.
+    if (app_.panel_ == nullptr || app_.engine_ == nullptr || !app_.canvas_.valid() ||
+        !app_.panel_->editor.visuals().showGizmo) {
+        return std::nullopt;
+    }
+    const ui::WorldEditor& ed = app_.panel_->editor;
+    const scene::Camera& camera = app_.engine_->scene().camera;
+    const ui::CanvasRect& cv = app_.canvas_;
+    const float aspect = cv.width / std::max(cv.height, 1.0f);
+    for (const ui::GizmoHandle want : {ui::GizmoHandle::AxisX, ui::GizmoHandle::AxisZ, ui::GizmoHandle::AxisY}) {
+        for (float y = cv.y; y < cv.y + cv.height; y += 3.0f) {
+            for (float x = cv.x; x < cv.x + cv.width; x += 3.0f) {
+                const glm::vec2 ndc((x - cv.x) / cv.width * 2.0f - 1.0f, 1.0f - (y - cv.y) / cv.height * 2.0f);
+                if (ui::pickHandle(camera, aspect, ed.visuals().gizmo, ed.gizmoMode, ndc, ui::kHandlePickRadius) == want) {
+                    return std::array<float, 2>{x, y};
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::array<float, 2>> Driver::pickablePointOf(const std::string& name) {
     // The nearest point to the object's centre where the viewport's own pick (the identifier target a click reads)
     // answers with this object: the centre of a distribution's bounds, or of a ring, is often empty air.
@@ -1210,7 +1236,6 @@ void Driver::clearNotes() {
     if (app_.create_ == nullptr) {
         return;
     }
-    app_.create_->notes().setToolActive(false);
     if (app_.panel_ != nullptr) {
         app_.panel_->editor.cleanView = false;
     }

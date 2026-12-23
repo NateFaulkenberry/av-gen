@@ -247,7 +247,11 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             // ADR-2751: Inspect's clean view draws and answers nothing of the editor (Edit's canvas is not Inspect's).
             const bool inspectCanvas = windowName != nullptr && std::string_view(windowName).find("inspect.canvas") != std::string_view::npos;
             if (!(editor.cleanView && inspectCanvas)) {
-                editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, editorInputFromImGui(image));
+                EditorInput input = editorInputFromImGui(image);
+                if (cmdDragLooks && ((ImGui::GetIO().KeySuper && input.leftDown) || leftOffEditor)) {
+                    input.cameraDrag = true;
+                }
+                editor.update(engine, worldBuilder.library(), engine.scene().camera, aspect, input);
                 drawViewportOverlay(editor, engine.scene().camera, image, aspect);
             }
             if (overlay) {

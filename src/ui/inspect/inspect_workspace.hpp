@@ -22,6 +22,7 @@
 #include "ui/editor_layout.hpp"
 #include "ui/workspace/transport_strip.hpp"
 #include "ui/inspect/inspect_model.hpp"
+#include "ui/ui_logic.hpp"
 #include "scene/camera_rig.hpp"
 
 #include <imgui.h>
@@ -57,10 +58,11 @@ struct InspectHost {
     std::function<void(const std::string& reference)> askArtAgent;
     std::function<void(const std::filesystem::path& file)> reveal;
     std::function<void(const std::string& text)> copy;
-    // C1 notes: the Note tool's button on the toolbar's line, and the pins, the tool and the compose window over the
-    // picture (true while the pointer is on one of them, so the scene does not take the click). Create owns the notes.
-    std::function<void()> notesToolbar;
+    // C1 notes: the pins, the Space gesture and the compose window over the picture (true while the pointer is on one
+    // of them, so the scene does not take the click). Create owns the notes.
     std::function<bool(const CanvasRect&)> notesOverlay;
+    // The viewport menu's "Add note here": a note at this screen point of the picture, its field open.
+    std::function<void(const CanvasRect&, float x, float y)> noteHere;
     // Whether the transport is playing (the stem meters show what is heard: nothing while it is stopped or paused).
     std::function<bool()> transportPlaying;
     // The clean view's switch (no helpers drawn, no selecting in the picture), kept in the user's preferences.
@@ -178,6 +180,8 @@ private:
     std::optional<Bottom> bottomWanted_;
     std::string status_;
     bool tipShown_ = true; // the movement-keys line over the viewport
+    ContextClickTracker contextClick_; // a right-click on the picture opens the menu; a right-drag does not
+    ImVec2 menuAt_{};                   // where that right-click landed
     std::map<std::string, double, std::less<>> meters_; // what each stem bar shows now (smoothed)
 };
 

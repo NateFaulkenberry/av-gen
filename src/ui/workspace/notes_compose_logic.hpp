@@ -107,18 +107,15 @@ enum class ViewerPress : std::uint8_t {
 [[nodiscard]] ViewerPress viewerPress(PointerButton button, bool wipe, float px, float dividerX, bool onNote,
                                       bool space = false, float grab = 8.0f);
 
-enum class NoteKey : std::uint8_t { F, One, N, Delete, Backspace, Escape };
+enum class NoteKey : std::uint8_t { F, One, Delete, Backspace, Escape };
 enum class KeyAction : std::uint8_t {
     None,
     Fit,            // F
     OneToOne,       // 1
     RemoveSelected, // Delete / Backspace with a note selected
     ClearSelection, // Esc with a note selected
-    ToggleTool,     // N (the viewport's Note tool)
 };
 // A key while the pointer is over the result viewer. Nothing while the person is typing.
 [[nodiscard]] KeyAction viewerKey(NoteKey key, bool typing, bool hasSelection);
-// A key while the pointer is over the viewport (Inspect): N toggles the Note tool. Nothing while typing.
-[[nodiscard]] KeyAction viewportKey(NoteKey key, bool typing);
 
 } // namespace avgen::ui::workspace

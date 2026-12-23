@@ -8,7 +8,7 @@
 // `ImGui::IsWindowHovered()`, which answers false while an item is active. So the press was never seen (ADR-2670).
 //
 // Covered: a click pins, a drag boxes, the field takes typing and Enter adds; a click on a pin selects it and a
-// double-click edits it; Time note (the list's button) opens its field and Enter adds; the viewport's Note mode.
+// double-click edits it; Time note (the list's button) opens its field and Enter adds; the viewport's Space gesture.
 //
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
@@ -334,13 +334,13 @@ TEST_CASE("Review panel: a real click pins, a real drag boxes, typing and Enter 
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("Viewport Note mode: a real click pins and a real drag boxes", "[ui][notes][review-panel][real-input]") {
+TEST_CASE("Viewport notes: Space + click pins and Space + drag boxes; a plain click or drag does not",
+          "[ui][notes][review-panel][real-input]") {
     Harness h;
     REQUIRE(h.fontsOk);
     CreateModel model("s-viewport-input");
     NotesController notes;
     notes.model = &model;
-    notes.setToolActive(true);
     CanvasRect image;
     h.body = [&] {
         // As the editor shell does: the canvas is a window, its picture an image, `hovered` asked of the window.
@@ -351,25 +351,83 @@ TEST_CASE("Viewport Note mode: a real click pins and a real drag boxes", "[ui][n
     };
     h.frames(2);
     const ViewRect r{image.x, image.y, image.width, image.height};
-    h.click(at(r, 0.5f, 0.5f));
-    REQUIRE(notes.composing());
-    h.frames(2);
-    h.type("brighter");
-    h.key(ImGuiKey_Enter);
-    REQUIRE(model.notes().live().size() == 1);
-    CHECK(model.notes().live().front()->kind == "pin");
 
-    h.move(at(r, 0.1f, 0.1f));
+    SECTION("a plain click or drag (no Space) makes no note") {
+        h.click(at(r, 0.5f, 0.5f));
+        h.move(at(r, 0.1f, 0.1f));
+        h.press();
+        h.move(at(r, 0.3f, 0.3f));
+        h.move(at(r, 0.4f, 0.4f));
+        h.release();
+        CHECK_FALSE(notes.composing());
+        CHECK(model.notes().live().empty());
+    }
+    SECTION("Space + click pins") {
+        h.noteClick(at(r, 0.5f, 0.5f));
+        REQUIRE(notes.composing());
+        h.frames(2);
+        h.type("brighter");
+        h.key(ImGuiKey_Enter);
+        REQUIRE(model.notes().live().size() == 1);
+        CHECK(model.notes().live().front()->kind == "pin");
+    }
+    SECTION("Space + drag boxes") {
+        h.move(at(r, 0.1f, 0.1f));
+        h.spaceDown();
+        h.press();
+        h.move(at(r, 0.3f, 0.3f));
+        h.move(at(r, 0.4f, 0.4f));
+        h.release();
+        h.spaceUp();
+        REQUIRE(notes.composing());
+        h.frames(2);
+        h.type("box");
+        h.key(ImGuiKey_Enter);
+        REQUIRE(model.notes().live().size() == 1);
+        CHECK(model.notes().live().front()->kind == "region");
+    }
+    SECTION("the menu's Add note here pins at the point") {
+        notes.pinViewportAt(image, at(r, 0.25f, 0.75f).x, at(r, 0.25f, 0.75f).y);
+        REQUIRE(notes.composing());
+        h.frames(2);
+        h.type("from the menu");
+        h.key(ImGuiKey_Enter);
+        REQUIRE(model.notes().live().size() == 1);
+        CHECK(model.notes().live().front()->kind == "pin");
+    }
+}
+
+TEST_CASE("Viewport notes: Space held while a text field has the keyboard makes no note",
+          "[ui][notes][review-panel][real-input]") {
+    Harness h;
+    REQUIRE(h.fontsOk);
+    CreateModel model("s-viewport-typing");
+    NotesController notes;
+    notes.model = &model;
+    CanvasRect image;
+    char text[64] = "";
+    bool focus = true;
+    h.body = [&] {
+        if (focus) {
+            ImGui::SetKeyboardFocusHere();
+            focus = false;
+        }
+        ImGui::InputText("##typing", text, sizeof(text));
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(800.0f, 450.0f));
+        image = CanvasRect{o.x, o.y, 800.0f, 450.0f, ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)};
+        (void)notes.drawViewport(image);
+    };
+    h.frames(3);
+    REQUIRE(ImGui::GetIO().WantTextInput);
+    const ViewRect r{image.x, image.y, image.width, image.height};
+    h.move(at(r, 0.5f, 0.5f));
+    h.spaceDown();
     h.press();
-    h.move(at(r, 0.3f, 0.3f));
-    h.move(at(r, 0.4f, 0.4f));
     h.release();
-    REQUIRE(notes.composing());
-    h.frames(2);
-    h.type("box");
-    h.key(ImGuiKey_Enter);
-    REQUIRE(model.notes().live().size() == 2);
-    CHECK(model.notes().live().back()->kind == "region");
+    h.spaceUp();
+    CHECK_FALSE(notes.composing());
+    CHECK(model.notes().live().empty());
 }
 
 namespace {
