@@ -310,6 +310,7 @@ void EnvironmentProcessor::recordFilter(SkyJob& job, const CubeTexture& sourceCu
 }
 
 Result<IblResources> EnvironmentProcessor::filterCube(const CubeTexture& sourceCube, const EnvironmentSettings& settings) {
+    const gpu::ErrorWindow errors(context_.errors());
     auto irradiance = createCube(settings.irradianceSize, 1, "env-irradiance");
     if (!irradiance) return std::unexpected(irradiance.error());
     auto prefiltered = createCube(settings.prefilteredSize, settings.prefilteredMips, "env-prefiltered");
@@ -318,7 +319,7 @@ Result<IblResources> EnvironmentProcessor::filterCube(const CubeTexture& sourceC
     recordFilter(job, sourceCube, *irradiance, *prefiltered, settings);
     runBlocking(job);
     IblResources out = job.result;
-    out.valid = context_.errorCount() == 0;
+    out.valid = errors.clean();
     // The textures stay alive through the views the caller holds (a wgpu::TextureView keeps a
     // reference to its texture), exactly as the pre-ADR-036 code relied on.
     return out;
@@ -396,6 +397,7 @@ Result<IblResources> EnvironmentProcessor::process(const scene::TextureData& equ
 
 Result<void> EnvironmentProcessor::recordSky(SkyJob& job, const scene::SkyRuntime& sky,
                                              const EnvironmentSettings& settings) {
+    job.errors = gpu::ErrorWindow(context_.errors());
     if (auto r = ensureBrdf(settings); !r) {
         return std::unexpected(r.error());
     }
@@ -451,7 +453,7 @@ Result<IblResources> EnvironmentProcessor::processSky(const scene::SkyRuntime& s
     }
     runBlocking(job);
     IblResources out = job.result;
-    out.valid = context_.errorCount() == 0;
+    out.valid = job.errors.clean();
     const std::uint32_t cubeMips = gpu::mipLevelCount(settings.cubeSize, settings.cubeSize);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     log::info("procedural sky built in {:.1f} ms: cube {} ({} mips), irradiance {}, prefiltered {} x {} mips; "
@@ -498,7 +500,7 @@ bool EnvironmentProcessor::advanceSky(SkyJob& job, double budget) {
     if (job.next < job.passes.size()) {
         return false;
     }
-    job.result.valid = context_.errorCount() == 0;
+    job.result.valid = job.errors.clean();
     return true;
 }
 

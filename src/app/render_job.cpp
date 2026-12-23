@@ -358,6 +358,7 @@ bool RenderJob::outputSettled() {
 }
 
 Result<void> RenderJob::startSetup() {
+    errors_ = gpu::ErrorWindow(context_.errors()); // ADR-3274: this render's, whatever the process saw before it
     if (engine_ == nullptr || engine_->mode() != EngineMode::Offline) {
         return avgen::fail("render job needs an offline engine");
     }
@@ -1756,7 +1757,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
                 // frames' (a frame the GPU only partly ran: 180-210 ms against about 480, Neon Dreams hybrid 2026-12-10),
                 // or the device reported an error since the frame before. Otherwise it is said and the render goes on.
                 const bool timeCollapsed = gpuWatch_.collapsed(frame.index);
-                const bool deviceError = context_.errorCount() > errorsSeen_;
+                const bool deviceError = errors_.raised() > errorsSeen_;
                 if (timeCollapsed || deviceError) {
                     log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); {}",
                                frame.index, static_cast<double>(lastMeanSample_),
@@ -1777,7 +1778,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
             gpuWatch_.noteLit(frame.index);
         }
         lastMeanSample_ = mean;
-        errorsSeen_ = context_.errorCount();
+        errorsSeen_ = errors_.raised();
     }
     frameHashes_.push_back(lastHash_);
     ++readBack_;
@@ -2071,7 +2072,7 @@ Result<void> RenderJob::finish() {
     if (error.empty()) {
         log::info("render complete: {} frames in {:.1f}s ({:.1f} fps), {} written, sequence hash {:016x}, GPU errors: {}",
                   p.framesReadBack, p.elapsedSeconds, p.renderFps, p.framesWritten, p.sequenceHash,
-                  context_.errorCount());
+                  errors_.raised());
         // The structural check on ADR-186's lift, reported whether or not it looks right. An
         // entity counted coarse or skipped in an offline render is a distant character that froze
         // or stuttered in the deliverable -- the artifact the lift exists to remove.
@@ -2096,8 +2097,8 @@ Result<void> RenderJob::finish() {
         log::info("render: the render thread waited {:.2f}s for the GPU (readback ring full) and {:.2f}s for the "
                   "encoders (queue full)",
                   ring_ ? ring_->blockedSeconds() : 0.0, encoderWaitSeconds_);
-        if (context_.errorCount() != 0) {
-            return avgen::fail("{} GPU validation error(s) during the render", context_.errorCount());
+        if (!errors_.clean()) {
+            return avgen::fail("{} GPU error(s) during the render: {}", errors_.raised(), context_.lastError());
         }
         return {};
     }
@@ -2271,8 +2272,8 @@ Result<void> RenderJob::run() {
     if (!error.empty()) {
         return avgen::fail("{}", error);
     }
-    if (context_.errorCount() != 0) {
-        return avgen::fail("{} GPU validation error(s) during the render", context_.errorCount());
+    if (!errors_.clean()) {
+        return avgen::fail("{} GPU error(s) during the render: {}", errors_.raised(), context_.lastError());
     }
     return {};
 }

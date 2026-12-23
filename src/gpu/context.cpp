@@ -335,7 +335,7 @@ Result<std::unique_ptr<Context>> Context::create(const ContextDesc& desc) {
 }
 
 void Context::onError(wgpu::ErrorType type, wgpu::StringView message) {
-    ++errorCount_;
+    ++errors_.total;
     lastError_ = toString(message);
     log::error("[wgpu {}] {}", errorTypeName(type), lastError_);
 }
@@ -396,13 +396,18 @@ std::uint64_t Context::encodeExecutionStamp(wgpu::CommandEncoder& encoder, const
 }
 
 void Context::reportNotExecuted(std::string_view what) {
-    ++errorCount_;
+    ++errors_.total;
     lastError_ = fmt::format(
         "{}: the GPU did not run the commands (a GPU hang or a watchdog abort: macOS discards the command buffer, and "
         "after a second one ignores the process's later submissions; Console shows kIOGPUCommandBufferCallbackErrorHang "
         "or ...Timeout)",
         what);
     log::error("[gpu] {}", lastError_);
+}
+
+void Context::reportWindowFrameNotExecuted(std::string_view what) {
+    ++errors_.windowAborts;
+    reportNotExecuted(what);
 }
 
 wgpu::CommandBuffer Context::finishStamped(wgpu::CommandEncoder& encoder, std::string_view label) {

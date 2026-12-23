@@ -117,7 +117,7 @@ LiveFrameCheck::Report LiveFrameCheck::poll() {
         if (report.missing.empty()) {
             report.missing = missing;
         }
-        context_.reportNotExecuted(fmt::format("live frame, buffer(s) [{}]", missing));
+        context_.reportWindowFrameNotExecuted(fmt::format("live frame, buffer(s) [{}]", missing));
     }
     return report;
 }

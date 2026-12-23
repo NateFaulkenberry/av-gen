@@ -17,6 +17,7 @@
 // emission and identifiers (ADR-035). The caller owns the command encoder so it can append passes
 // (UI) and submit; renderToImage() wraps that for tests and offline output.
 
+#include "gpu/error_tally.hpp"
 #include "core/error.hpp"
 #include "core/time.hpp"
 #include "core/wind.hpp"
@@ -1397,6 +1398,7 @@ private:
     // Returns true when the live schedule owns this frame's sky (the blocking path is skipped).
     bool serviceLiveSky(const scene::SkyRuntime& sky, std::uint64_t hash, const EnvironmentSettings& settings);
     bool initialised_ = false;
+    gpu::ErrorWindow initErrors_; // ADR-3274: the GPU errors since this renderer's init began
 
     gpu::RenderTarget hdr_;
     // ADR-1286, ADR-1603: the refraction copy -- the lit opaque frame as it stood before the refraction phase (the

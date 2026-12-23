@@ -269,6 +269,9 @@ Result<void> SceneRenderer::initPart(int part) {
 }
 
 Result<void> SceneRenderer::initPartImpl(int part) {
+    if (part == 0) {
+        initErrors_ = gpu::ErrorWindow(context_.errors()); // ADR-3274: this renderer's errors, not the process's
+    }
     switch (part) {
     case 0:
         return initPart0(); // layouts, default textures, lights, shadows, AO
@@ -698,8 +701,8 @@ Result<void> SceneRenderer::initPart3() {
 
 Result<void> SceneRenderer::initTail() {
     sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_); // Mesh-mode objects draw as entities
-    if (context_.errorCount() > 0) {
-        return fail("renderer initialisation raised {} GPU error(s): {}", context_.errorCount(),
+    if (!initErrors_.clean()) {
+        return fail("renderer initialisation raised {} GPU error(s): {}", initErrors_.raised(),
                     context_.lastError());
     }
     // Every subsystem's passes mark themselves on the one frame timeline, so the intervals

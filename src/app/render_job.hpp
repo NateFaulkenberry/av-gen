@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/error_tally.hpp"
 #include "app/gpu_time_watch.hpp"
 
 // An offline render (milestone 1.0, ADR-020): a dedicated Offline engine (fixed-step clock,
@@ -437,7 +438,8 @@ private:
     GpuTimeWatch gpuWatch_;           // ADR-2445: each frame's GPU time, to tell a GPU failure from a cut to black
     std::uint64_t timingsSeen_ = 0;   // the timeline's completed-frame count at the last reading
     std::uint64_t timingsPaired_ = 0; // readings given to frames so far, in submission order
-    std::uint64_t errorsSeen_ = 0;    // the device's error count after the last frame
+    gpu::ErrorWindow errors_;         // ADR-3274: the GPU errors since this job began
+    std::uint64_t errorsSeen_ = 0;    // ... of which had been seen after the last frame
     void sampleGpuTimes();
     std::uint64_t blackFrames_ = 0; // ADR-2445: frames read back entirely black (a failure when all of them are, or after a lit one)
     std::vector<std::uint8_t> noiseCeilings_; // ADR-2471: per submitted frame, the most its grain and dither alone can write
