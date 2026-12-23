@@ -2809,6 +2809,12 @@ void Composition::AnimationSink::setLocomotion(const entity::LocomotionState& st
     // about the *state machine* having nothing to play rather than about the body having nothing to
     // do.
     driveLayers(state);
+    if (CompositionNode* node = owner_.findNode(node_)) {
+        requestClip(*node, state);
+    }
+}
+
+void Composition::AnimationSink::requestClip(CompositionNode& node, const entity::LocomotionState& state) {
     // An action's activity first, the gait's second (ADR-096). Both are *activity names* that the
     // entity's own `clips` map turns into whatever the asset shipped -- neither the action nor the
     // gait ever names a clip, which is what lets one routine drive an alien, a deer and a robot.
@@ -2828,7 +2834,9 @@ void Composition::AnimationSink::setLocomotion(const entity::LocomotionState& st
     // ends in its crouch instead of starting the fit again; `Landing` ends standing. Every clip whose
     // end joins its start loops exactly as before. Unmeasured (no rig table): the state's default.
     std::optional<bool> loop;
-    if (const ClipSemanticsTable* table = owner_.clipSemanticsFor(node_)) {
+    const RigId first = node.rigs.empty() ? kInvalidRig : node.rigs.front();
+    if (const ClipSemanticsTable* table = first < owner_.scene_.rigs.size() ? owner_.scene_.rigs[first].semantics()
+                                                                            : nullptr) {
         if (const ClipSemantics* clip = table->find(want)) {
             loop = clip->loops;
         }
@@ -2839,8 +2847,8 @@ void Composition::AnimationSink::setLocomotion(const entity::LocomotionState& st
     // reproducible (ADR-086).
     // ADR-2000: on a behaviour's own clip clock the state is (re)started at its origin and rate -- idempotent, so it
     // lands once per change of the clock, not every frame.
-    owner_.setNodeAnimation(node_, want, state.time, state.blend, state.playbackRate, /*rebase=*/state.clipClock,
-                            loop);
+    owner_.setNodeAnimation(node, want, state.time, state.blend, state.playbackRate, /*rebase=*/state.clipClock,
+                            loop, std::nullopt);
 }
 
 // ADR-300. The other four fields.
@@ -3359,6 +3367,46 @@ const MotionContext* Composition::motionContext(std::string_view node) const {
 // would put it at 3.2 m/s.
 namespace { constexpr float kLookBlendSeconds = 0.25f; }
 
+namespace {
+// §14/§15. Which contact span a foot layer's foot is in at `time`, and how far through it, from the contact
+// tracks of the clip the player is on.
+void readFootContact(const SkinnedRig& rig, PoseLayer& layer, double time) {
+    layer.inContact = false;
+    const int stateIndex = rig.player.currentStateIndex();
+    if (stateIndex < 0 || static_cast<std::size_t>(stateIndex) >= rig.player.states().size()) {
+        return;
+    }
+    const std::uint32_t clipIndex = rig.player.states()[static_cast<std::size_t>(stateIndex)].clip;
+    if (clipIndex >= rig.clipContacts.size() || clipIndex >= rig.clips.size()) {
+        return;
+    }
+    // Matched by the tip joint's NAME, not by layer order: the contact tracks are indexed by the node's
+    // `contacts` list and the layers by the node's `layers` list, and nothing makes those parallel. An
+    // off-by-one between two lists that merely look parallel is exactly the bug ADR-551 records.
+    for (const ContactTrack& track : rig.clipContacts[clipIndex]) {
+        if (track.joint != layer.chainTip) {
+            continue;
+        }
+        const float local = rig.player.stateTime(rig.clips, time);
+        for (const ContactSpan& span : track.spans) {
+            const bool inside = span.wraps() ? (local >= span.start || local <= span.end)
+                                             : (local >= span.start && local <= span.end);
+            if (!inside) {
+                continue;
+            }
+            layer.inContact = true;
+            layer.contactElapsed = span.wraps() && local <= span.end ? (span.clipLength - span.start) + local
+                                                                     : local - span.start;
+            layer.contactRemaining = std::max(span.duration() - layer.contactElapsed, 0.0f);
+            // ADR-987: which span, for a stance lock to know its stance from the next one.
+            layer.contactSpan = static_cast<int>(&span - track.spans.data());
+            return;
+        }
+        return;
+    }
+}
+} // namespace
+
 void Composition::AnimationSink::driveLayers(const entity::LocomotionState& state) {
     CompositionNode* node = owner_.findNode(node_);
     if (node == nullptr || node->rigs.empty()) {
@@ -3652,55 +3700,9 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
                 // detector run again here, because two answers to "is this foot down" is how
                 // ADR-260 started.
                 if (layer.kind == PoseLayerKind::Foot && layer.footLock > 0.0f) {
-                    layer.inContact = false;
+                    readFootContact(owner_.scene_.rigs[id], layer, state.time);
                     layer.bodyVelocity = motion_.velocity;
-                    const SkinnedRig& rig = owner_.scene_.rigs[id];
-                    const int stateIndex = rig.player.currentStateIndex();
-                    if (stateIndex >= 0 &&
-                        static_cast<std::size_t>(stateIndex) < rig.player.states().size()) {
-                        const std::uint32_t clipIndex =
-                            rig.player.states()[static_cast<std::size_t>(stateIndex)].clip;
-                        if (clipIndex < rig.clipContacts.size() && clipIndex < rig.clips.size()) {
-                            const std::vector<ContactTrack>& tracks = rig.clipContacts[clipIndex];
-                            // Matched by the tip joint's NAME, not by layer order: the contact
-                            // tracks are indexed by the node's `contacts` list and the layers by
-                            // the node's `layers` list, and nothing makes those parallel. An
-                            // off-by-one between two lists that merely look parallel is exactly
-                            // the bug ADR-551 records.
-                            for (const ContactTrack& track : tracks) {
-                                if (track.joint != layer.chainTip) {
-                                    continue;
-                                }
-                                const float local =
-                                    rig.player.stateTime(rig.clips, state.time);
-                                for (const ContactSpan& span : track.spans) {
-                                    const float length = span.clipLength;
-                                    const bool inside =
-                                        span.wraps() ? (local >= span.start || local <= span.end)
-                                                     : (local >= span.start && local <= span.end);
-                                    if (!inside) {
-                                        continue;
-                                    }
-                                    layer.inContact = true;
-                                    layer.contactElapsed =
-                                        span.wraps() && local <= span.end
-                                            ? (length - span.start) + local
-                                            : local - span.start;
-                                    const float duration = span.duration();
-                                    layer.contactRemaining =
-                                        std::max(duration - layer.contactElapsed, 0.0f);
-                                    // ADR-987: which span, for a stance lock to know its stance
-                                    // from the next one; and the rig's model space in the world,
-                                    // to hold a point in.
-                                    layer.contactSpan =
-                                        static_cast<int>(&span - track.spans.data());
-                                    layer.modelToWorld = world;
-                                    break;
-                                }
-                                break;
-                            }
-                        }
-                    }
+                    layer.modelToWorld = world; // ADR-987: to hold a point of the rig's model space in
                 }
                 // ADR-987: a stance lock holds its foot at the height the clip gives it and never
                 // asks the ground under it, so it is not sampled -- a whole-skeleton pose to model
@@ -4241,6 +4243,317 @@ bool Composition::ReplayPlacement::visualPlacement(std::string_view node,
     return false;
 }
 
+// ---- ADR-3230: a seek that replays what the clips were asked ------------------------------------
+//
+// A pose is a function of the clip player's clock, and the clock is history: a walk began when the body
+// began to walk, and its rate has followed the body's speed since. The replay rebuilt the bodies and left
+// every player as the frame before the seek had it, so the landing frame asked for a clip that started
+// there and then, and a scrub drew legs from somewhere else in the stride.
+//
+// So every replayed step asks what a frame asks: the bodies, then the sequence's cues, then the players.
+// That is a few comparisons a body. Posing is the dear part and is done only where a pose is itself
+// history:
+//   * a foot put on the ground samples the ground under where the foot was the frame before, and a rig
+//     posed at a rate keeps the pose of its last grid instant -- both a few frames deep, so the last
+//     `tail()` steps pose those rigs;
+//   * a foot held for a whole stance remembers where it landed. That is posed on the step the stance
+//     begins, and on no other until the next one.
+class Composition::PoseReplay {
+public:
+    struct Memory {
+        struct Rig {
+            AnimationPlayer::Clock clock;
+            std::vector<PoseLayer::StanceMemory> stances; // the locking layers', in order
+            double posedAt = -1.0;
+        };
+        struct Node {
+            NodeAnimationRequest request;
+            std::vector<Rig> rigs;
+        };
+        std::vector<Node> nodes;
+        [[nodiscard]] std::size_t bytes() const {
+            std::size_t n = sizeof(Memory) + nodes.size() * sizeof(Node);
+            for (const Node& node : nodes) {
+                for (const Rig& rig : node.rigs) {
+                    n += sizeof(Rig) + rig.stances.size() * sizeof(PoseLayer::StanceMemory);
+                }
+            }
+            return n;
+        }
+    };
+
+    PoseReplay(Composition& comp, double target, double step)
+        : comp_(comp), moving_(target > 0.0) {
+        for (const auto& sink : comp.animationSinks_) {
+            add(comp.findNode(sink->nodeName()), sink.get());
+        }
+        for (const std::string& name : comp.clipCues_.nodes) {
+            add(comp.findNode(name), nullptr);
+        }
+        for (const Slot& slot : slots_) {
+            for (const RigSlot& r : slot.rigs) {
+                if (r.lagging) {
+                    // The foot under the last pose is right to a millimetre after two; the rest is for a leg
+                    // at full reach, whose foot also moves with the ground it was given. That error shrinks by
+                    // a factor a step: eight steps left some micrometres of it, sixteen none.
+                    tail_ = std::max<std::uint64_t>(tail_, 32);
+                }
+                if (r.stance) {
+                    tail_ = std::max<std::uint64_t>(tail_, 1); // the landing pose itself, solved in its stance
+                }
+                if (comp.scene_.rigs[r.id].updateHz > 0.0f) {
+                    const double frames = 1.0 / (static_cast<double>(comp.scene_.rigs[r.id].updateHz) * step);
+                    tail_ = std::max(tail_, static_cast<std::uint64_t>(std::ceil(frames)) + 1);
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] bool empty() const { return slots_.empty(); }
+    [[nodiscard]] std::uint64_t tail() const { return tail_; }
+
+    // Back to where a play from zero begins: what the file asked for, and nothing asked since. A seek to
+    // zero stops here -- its landing frame is the play's first frame, which does the asking itself.
+    void reset() {
+        for (Slot& slot : slots_) {
+            CompositionNode& node = *slot.node;
+            if (node.animationAuthored) {
+                node.animation.state = node.animationAuthored->state;
+                node.animation.blend = node.animationAuthored->blend;
+                node.animation.speed = node.animationAuthored->speed;
+            }
+            node.animationApplied.clear();
+            node.animationAppliedAt = 0.0;
+            node.animationBlendFrom = std::numeric_limits<double>::quiet_NaN();
+            node.animationPushed = false;
+            node.animationRebase = false;
+            node.animationLoop.reset();
+            for (const RigSlot& r : slot.rigs) {
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                rig.player.resetClock();
+                if (!moving_) {
+                    continue;
+                }
+                rig.paletteTime = -1.0;
+                rig.posedByReplay = false;
+                for (PoseLayer& layer : rig.layers.layers()) {
+                    layer.stance = PoseLayer::StanceMemory{};
+                }
+            }
+        }
+    }
+
+    void step(double now, std::uint64_t stepsLeft, params::ParameterSet& params, bool offsetsApplied) {
+        if (!moving_) {
+            return;
+        }
+        // Decided before anything is asked: a frame drives its layers from the players as the last frame left them.
+        bool any = false;
+        for (Slot& slot : slots_) {
+            for (RigSlot& r : slot.rigs) {
+                r.pose = wantsPose(slot, r, now, stepsLeft);
+                any = any || r.pose;
+            }
+        }
+        const bool writeOffsets = any && !offsetsApplied;
+        if (writeOffsets) {
+            comp_.entityWorld_.applyAllOffsets(); // the drawn transforms the layers place feet with
+        }
+        for (Slot& slot : slots_) {
+            if (slot.sink == nullptr || !slot.sink->entity().active()) {
+                continue; // a cue's node, or a body a set piece has taken: a frame asks it for nothing
+            }
+            const entity::LocomotionState& state = slot.sink->entity().locomotion();
+            if (std::any_of(slot.rigs.begin(), slot.rigs.end(), [](const RigSlot& r) { return r.pose; })) {
+                slot.sink->driveLayers(state);
+            }
+            slot.sink->requestClip(*slot.node, state);
+        }
+        if (comp_.clipCues_.apply) {
+            comp_.clipCues_.apply(now);
+        }
+        for (Slot& slot : slots_) {
+            comp_.pushAnimation(*slot.node, now, /*warn=*/false);
+            for (RigSlot& r : slot.rigs) {
+                if (!r.pose) {
+                    continue;
+                }
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                rig.evaluate(now, rig.rateFor(0.0f));
+                rig.posedByReplay = true;
+            }
+        }
+        if (writeOffsets) {
+            params.resetFinals();
+        }
+    }
+
+    [[nodiscard]] Memory capture() const {
+        Memory out;
+        out.nodes.reserve(slots_.size());
+        for (const Slot& slot : slots_) {
+            Memory::Node& node = out.nodes.emplace_back();
+            const CompositionNode& from = *slot.node;
+            node.request = {from.animation.state,    from.animation.blend,  from.animation.speed,
+                            from.animationApplied,   from.animationAppliedAt, from.animationBlendFrom,
+                            from.animationPushed,    from.animationRebase,  from.animationLoop};
+            for (const RigSlot& r : slot.rigs) {
+                const SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                Memory::Rig& kept = node.rigs.emplace_back();
+                kept.clock = rig.player.clock();
+                kept.posedAt = r.posedAt;
+                for (const PoseLayer& layer : rig.layers.layers()) {
+                    if (layer.locksStance()) {
+                        kept.stances.push_back(layer.stance);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    void restore(const Memory& memory) {
+        for (std::size_t i = 0; i < slots_.size() && i < memory.nodes.size(); ++i) {
+            CompositionNode& to = *slots_[i].node;
+            const NodeAnimationRequest& q = memory.nodes[i].request;
+            to.animation.state = q.state;
+            to.animation.blend = q.blend;
+            to.animation.speed = q.speed;
+            to.animationApplied = q.applied;
+            to.animationAppliedAt = q.appliedAt;
+            to.animationBlendFrom = q.blendFrom;
+            to.animationPushed = q.pushed;
+            to.animationRebase = q.rebase;
+            to.animationLoop = q.loop;
+            for (std::size_t k = 0; k < slots_[i].rigs.size() && k < memory.nodes[i].rigs.size(); ++k) {
+                RigSlot& r = slots_[i].rigs[k];
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                const Memory::Rig& kept = memory.nodes[i].rigs[k];
+                rig.player.setClock(kept.clock);
+                r.posedAt = kept.posedAt;
+                std::size_t n = 0;
+                for (PoseLayer& layer : rig.layers.layers()) {
+                    if (layer.locksStance() && n < kept.stances.size()) {
+                        layer.stance = kept.stances[n++];
+                    }
+                }
+            }
+        }
+    }
+
+    // The host's part of the checkpoints' key: which nodes and rigs this carries, and the cues.
+    [[nodiscard]] std::uint64_t key(std::uint64_t base) const {
+        if (slots_.empty()) {
+            return base;
+        }
+        std::uint64_t h = comp_.clipCues_.key;
+        const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+        for (const Slot& slot : slots_) {
+            mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(slot.node)));
+            mix(slot.sink != nullptr ? slot.sink->chainKey() : 0);
+            for (const RigSlot& r : slot.rigs) {
+                mix(r.id);
+                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u));
+            }
+        }
+        return base ^ (h + 0x9e3779b97f4a7c15ull + (base << 6) + (base >> 2));
+    }
+
+private:
+    struct RigSlot {
+        RigId id = kInvalidRig;
+        bool stance = false;    // a foot layer holds its foot for a whole stance
+        bool lagging = false;   // a foot layer reads the ground under the last pose
+        bool pose = false;      // this step
+        double posedAt = -1.0;  // the grid instant this rig's feet were last looked at
+    };
+    struct Slot {
+        CompositionNode* node = nullptr;
+        AnimationSink* sink = nullptr;
+        std::vector<RigSlot> rigs;
+    };
+
+    void add(CompositionNode* node, AnimationSink* sink) {
+        if (node == nullptr || node->rigs.empty() ||
+            std::any_of(slots_.begin(), slots_.end(), [&](const Slot& s) { return s.node == node; })) {
+            return;
+        }
+        Slot slot;
+        slot.node = node;
+        slot.sink = sink;
+        for (const RigId id : node->rigs) {
+            if (id >= comp_.scene_.rigs.size()) {
+                continue;
+            }
+            RigSlot r;
+            r.id = id;
+            if (sink != nullptr) {
+                for (const PoseLayer& layer : comp_.scene_.rigs[id].layers.layers()) {
+                    if (layer.kind != PoseLayerKind::Foot || layer.drive != PoseLayerDrive::Ground) {
+                        continue;
+                    }
+                    r.stance = r.stance || layer.locksStance();
+                    r.lagging = r.lagging || !layer.locksStance();
+                }
+            }
+            slot.rigs.push_back(r);
+        }
+        slots_.push_back(std::move(slot));
+    }
+
+    bool wantsPose(const Slot& slot, RigSlot& r, double now, std::uint64_t stepsLeft) {
+        SkinnedRig& rig = comp_.scene_.rigs[r.id];
+        if (!rig.enabled || !rig.valid() || (slot.sink != nullptr && !slot.sink->entity().active())) {
+            return false;
+        }
+        if ((r.lagging || r.stance || rig.updateHz > 0.0f) && stepsLeft < tail_) {
+            r.posedAt = SkinnedRig::sampleTime(now, rig.rateFor(0.0f));
+            return true;
+        }
+        if (!r.stance) {
+            return false;
+        }
+        if (r.lagging) {
+            return true; // its body may be moved by the other feet, so a stance begins from every one of them
+        }
+        const double t = SkinnedRig::sampleTime(now, rig.rateFor(0.0f));
+        if (t == r.posedAt) {
+            return false; // a frame would not pose it either
+        }
+        r.posedAt = t;
+        const entity::LocomotionState& state = slot.sink->entity().locomotion();
+        if (!state.hasGroundPlane) {
+            return false; // the layers are off, and what they remember waits
+        }
+        bool begins = false;
+        for (PoseLayer& layer : rig.layers.layers()) {
+            if (layer.locksStance()) {
+                readFootContact(rig, layer, state.time);
+                begins = begins || (layer.inContact && !layer.continuesStance(t));
+            }
+        }
+        if (begins) {
+            return true;
+        }
+        for (PoseLayer& layer : rig.layers.layers()) {
+            if (!layer.locksStance()) {
+                continue;
+            }
+            if (layer.inContact) {
+                layer.rememberStance(t); // where it is held does not change until the stance does
+            } else {
+                layer.stance.holding = false;
+            }
+        }
+        return false;
+    }
+
+    Composition& comp_;
+    std::vector<Slot> slots_;
+    std::uint64_t tail_ = 0;
+    bool moving_ = false; // the target is past zero
+};
+
 namespace {
 
 // ADR-700: the composition's half of a checkpoint. Everything the replay hooks read across steps:
@@ -4253,6 +4566,7 @@ struct DirectorCheckpoint final : entity::HostCheckpoint {
     std::shared_ptr<const entity::HostCheckpoint> signals; // ADR-870: null when the replay has no bus
     std::vector<params::ProcessorChain::State> reactions;  // ADR-870: the reaction routes' envelopes
     std::vector<TileEvent> landings;                       // ADR-1954: the tiles ground's springs so far
+    Composition::PoseReplay::Memory poses;                 // ADR-3230: what the clips were asked
     std::size_t measured = 0;
     [[nodiscard]] std::size_t bytes() const override { return measured; }
 };
@@ -4265,9 +4579,11 @@ struct HistoryCheckpoint final : entity::HostCheckpoint {
     std::shared_ptr<const entity::HostCheckpoint> signals;
     std::vector<params::ProcessorChain::State> reactions;
     std::vector<TileEvent> landings; // ADR-1954: the tiles ground's springs so far
+    Composition::PoseReplay::Memory poses; // ADR-3230: what the clips were asked
     [[nodiscard]] std::size_t bytes() const override {
         return history.bytes() + sizeof(HistoryCheckpoint) + (signals != nullptr ? signals->bytes() : 0) +
-               reactions.size() * sizeof(params::ProcessorChain::State) + landings.size() * sizeof(TileEvent);
+               reactions.size() * sizeof(params::ProcessorChain::State) + landings.size() * sizeof(TileEvent) +
+               poses.bytes();
     }
 };
 
@@ -4408,6 +4724,11 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // tests/unit/test_crowd_world.cpp ("crowd lab 804") is what holds the two seeks equal until then.
     syncCrowdInputs();
     crowd_.advanceTo(seconds);
+    // ADR-3230: as a played frame does before its bodies step. A seek in a fresh process replayed every step with
+    // no providers, and landed on a body that had only just begun to move.
+    for (const auto& sink : animationSinks_) {
+        sink->prepareChain();
+    }
     staging_.reset(&entityWorld_, &params);
     seekPlacementLive_ = false;
     // ADR-870: the replay's bus. Reset to a play's frame-zero state here -- a replay from zero starts
@@ -4432,9 +4753,18 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     if (history != nullptr) {
         history->clear();
     }
+    // ADR-3230: the clips are replayed with the bodies that ask for them.
+    PoseReplay poses(*this, seconds, step);
+    poses.reset();
     if (stagingDesc_.empty()) {
         entity::EntityWorld::SeekHooks hooks;
-        hooks.inputKey = withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions);
+        hooks.inputKey = poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions));
+        if (!poses.empty()) {
+            hooks.poseTail = poses.tail();
+            hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+                poses.step(now, stepsLeft, params, /*offsetsApplied=*/false);
+            };
+        }
         if (!performers_.empty() || !directives_.empty() || signals != nullptr) {
             // ADR-758/824: the director-less replay still has the direction a sequence brings.
             // ADR-870: and the frame's bus, built first, as `Engine::update` builds it first, and
@@ -4463,10 +4793,11 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                 params.resetFinals();
             };
         }
-        if (history != nullptr || signals != nullptr || tileGround_.valid()) {
+        if (history != nullptr || signals != nullptr || tileGround_.valid() || !poses.empty()) {
             hooks.capture = [&]() -> std::shared_ptr<const entity::HostCheckpoint> {
                 auto c = std::make_shared<HistoryCheckpoint>();
                 c->landings = tileGround_.landings();
+                c->poses = poses.capture();
                 if (history != nullptr) {
                     c->history = history->snapshot();
                 }
@@ -4480,6 +4811,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
             };
             hooks.restore = [&](const entity::HostCheckpoint& host) {
                 const auto& c = static_cast<const HistoryCheckpoint&>(host);
+                poses.restore(c.poses);
                 tileGround_.restoreLandings(c.landings);
                 if (history != nullptr) {
                     history->restore(c.history);
@@ -4540,6 +4872,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         c->placed = placement.placed();
         c->valid = placement.valid();
         c->landings = tileGround_.landings();
+        c->poses = poses.capture();
         if (history != nullptr) {
             c->history = history->snapshot();
         }
@@ -4554,6 +4887,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     };
     hooks.restore = [&](const entity::HostCheckpoint& host) {
         const auto& c = static_cast<const DirectorCheckpoint&>(host);
+        poses.restore(c.poses);
         staging_.restore(c.staging, params);
         tileGround_.restoreLandings(c.landings);
         placement.set(c.placed, c.valid);
@@ -4567,7 +4901,14 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
             restoreReactionStates(*reactions, c.reactions);
         }
     };
-    hooks.inputKey = withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions);
+    hooks.inputKey = poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions));
+    if (!poses.empty()) {
+        hooks.poseTail = poses.tail();
+        // After `after`, which wrote the bodies' offsets.
+        hooks.pose = [&](double now, std::uint64_t stepsLeft) {
+            poses.step(now, stepsLeft, params, /*offsetsApplied=*/true);
+        };
+    }
     tileGround_.forgetAfter(seconds); // ADR-1954: the landings that had not happened yet
     refreshTileGround(seconds);
     entityWorld_.seek(seconds, &params, bus, step, budget, &hooks);
@@ -10006,76 +10347,79 @@ void Composition::applyMorphOverrides() {
     }
 }
 
+void Composition::pushAnimation(CompositionNode& node, double now, bool warn) {
+    if (node.rigs.empty() || node.animation.state.empty()) {
+        return;
+    }
+    if (node.animation.state != node.animationApplied) {
+        // A new request: it is made now, and it keeps that second for the rest of its life.
+        //
+        // Except the first one. The state a scene *file* authors has been in effect since the
+        // piece began; anchoring it to `now` anchors it to whenever the engine
+        // happened to run its first update, which is not a property of the piece at all. The
+        // symptom is that a character's idle sits at a different point in its loop depending on
+        // where you seeked from: an engine seeked straight to 16.7 s and one that played from
+        // 3.3 s to 16.7 s disagreed on 98 joint matrices at the same second (renderer forensics
+        // Phase 9.2). A state requested *during* playback -- by a behaviour, a cue, the
+        // sequencer -- still starts when it was requested, which is what those mean.
+        const bool authoredFromTheStart = node.animationApplied.empty();
+        node.animationApplied = node.animation.state;
+        // ADR-2116: the opening state's phase is where its clip already was at second 0.
+        node.animationAppliedAt =
+            authoredFromTheStart
+                ? -static_cast<double>(node.animation.phase) /
+                      static_cast<double>(node.animation.speed > 0.0f ? node.animation.speed : 1.0f)
+                : now;
+        node.animationPushed = false;
+    }
+    if (node.animationPushed) {
+        return; // already in the rigs, and a behaviour may have moved them on since
+    }
+    bool applied = false;
+    for (const RigId id : node.rigs) {
+        if (id >= scene_.rigs.size()) {
+            continue;
+        }
+        SkinnedRig& rig = scene_.rigs[id];
+        const int index = rig.player.stateIndex(node.animation.state);
+        if (index < 0) {
+            continue;
+        }
+        const float blend = node.animation.blend >= 0.0f
+                                ? node.animation.blend
+                                : rig.player.blendTimeFor(rig.player.currentState(), node.animation.state);
+        // ADR-547: phase-matched when the target state asks for it and this rig has been
+        // analysed. The overload falls back to frame zero on its own when either is missing,
+        // so this is the only call site and there is no second code path to keep in step.
+        // ADR-2129: the fade starts at the cue's own second, not at its phase origin
+        const double fadeFrom =
+            std::isnan(node.animationBlendFrom) ? node.animationAppliedAt : node.animationBlendFrom;
+        if (rig.player.play(node.animation.state, fadeFrom, blend, rig.phaseMatch())) {
+            if (node.animationRebase) {
+                // play() returns true without restarting a state it is already in, which is
+                // exactly right for a behaviour and exactly wrong for a timeline cue (ADR-089).
+                rig.player.restart(node.animationAppliedAt);
+            }
+            // setSpeed rebases to keep local clip time continuous; called at the phase origin
+            // the elapsed time is zero, so the origin survives.
+            rig.player.setSpeed(node.animation.speed, node.animationAppliedAt);
+            rig.player.setLooping(node.animationLoop); // ADR-821: a cue's once, or the state's own
+            applied = true;
+        }
+    }
+    if (!applied && warn) {
+        log::warn("node '{}': no animation state named '{}'", node.name, node.animation.state);
+    }
+    node.animationPushed = true; // whether or not it landed: do not warn again every frame
+}
+
 void Composition::updateCharacters(const FrameTime& time) {
     if (scene_.rigs.empty()) {
         rigStats_ = RigStats{};
         return;
     }
     for (const auto& nodePtr : nodes_) {
-        CompositionNode& node = *nodePtr;
-        if (node.rigs.empty() || node.animation.state.empty()) {
-            continue;
-        }
-        if (node.animation.state != node.animationApplied) {
-            // A new request: it is made now, and it keeps that second for the rest of its life.
-            //
-            // Except the first one. The state a scene *file* authors has been in effect since the
-            // piece began; anchoring it to `time.renderTime` anchors it to whenever the engine
-            // happened to run its first update, which is not a property of the piece at all. The
-            // symptom is that a character's idle sits at a different point in its loop depending on
-            // where you seeked from: an engine seeked straight to 16.7 s and one that played from
-            // 3.3 s to 16.7 s disagreed on 98 joint matrices at the same second (renderer forensics
-            // Phase 9.2). A state requested *during* playback -- by a behaviour, a cue, the
-            // sequencer -- still starts when it was requested, which is what those mean.
-            const bool authoredFromTheStart = node.animationApplied.empty();
-            node.animationApplied = node.animation.state;
-            // ADR-2116: the opening state's phase is where its clip already was at second 0.
-            node.animationAppliedAt =
-                authoredFromTheStart
-                    ? -static_cast<double>(node.animation.phase) /
-                          static_cast<double>(node.animation.speed > 0.0f ? node.animation.speed : 1.0f)
-                    : time.renderTime;
-            node.animationPushed = false;
-        }
-        if (node.animationPushed) {
-            continue; // already in the rigs, and a behaviour may have moved them on since
-        }
-        bool applied = false;
-        for (const RigId id : node.rigs) {
-            if (id >= scene_.rigs.size()) {
-                continue;
-            }
-            SkinnedRig& rig = scene_.rigs[id];
-            const int index = rig.player.stateIndex(node.animation.state);
-            if (index < 0) {
-                continue;
-            }
-            const float blend = node.animation.blend >= 0.0f
-                                    ? node.animation.blend
-                                    : rig.player.blendTimeFor(rig.player.currentState(), node.animation.state);
-            // ADR-547: phase-matched when the target state asks for it and this rig has been
-            // analysed. The overload falls back to frame zero on its own when either is missing,
-            // so this is the only call site and there is no second code path to keep in step.
-            // ADR-2129: the fade starts at the cue's own second, not at its phase origin
-            const double fadeFrom =
-                std::isnan(node.animationBlendFrom) ? node.animationAppliedAt : node.animationBlendFrom;
-            if (rig.player.play(node.animation.state, fadeFrom, blend, rig.phaseMatch())) {
-                if (node.animationRebase) {
-                    // play() returns true without restarting a state it is already in, which is
-                    // exactly right for a behaviour and exactly wrong for a timeline cue (ADR-089).
-                    rig.player.restart(node.animationAppliedAt);
-                }
-                // setSpeed rebases to keep local clip time continuous; called at the phase origin
-                // the elapsed time is zero, so the origin survives.
-                rig.player.setSpeed(node.animation.speed, node.animationAppliedAt);
-                rig.player.setLooping(node.animationLoop); // ADR-821: a cue's once, or the state's own
-                applied = true;
-            }
-        }
-        if (!applied) {
-            log::warn("node '{}': no animation state named '{}'", node.name, node.animation.state);
-        }
-        node.animationPushed = true; // whether or not it landed: do not warn again every frame
+        pushAnimation(*nodePtr, time.renderTime, /*warn=*/true);
     }
     applyMorphOverrides();
     driveCrowds(); // ADR-2117
@@ -10652,9 +10996,13 @@ bool Composition::setNodeAnimation(const std::string& nodeName, const std::strin
                                    float blend, float speed, bool rebase, std::optional<bool> loop,
                                    std::optional<double> blendFrom) {
     CompositionNode* node = findNode(nodeName);
-    if (node == nullptr) {
-        return false;
-    }
+    return node != nullptr && setNodeAnimation(*node, state, now, blend, speed, rebase, loop, blendFrom);
+}
+
+bool Composition::setNodeAnimation(CompositionNode& target, const std::string& state, double now, float blend,
+                                   float speed, bool rebase, std::optional<bool> loop,
+                                   std::optional<double> blendFrom) {
+    CompositionNode* const node = &target;
     // Idempotent, so a sequencer may call this every frame: the same state at the same phase origin
     // with the same rate is already in force and re-pushing it would restart the cross-fade.
     if (node->animationPushed && node->animation.state == state && node->animationApplied == state &&
@@ -10662,6 +11010,10 @@ bool Composition::setNodeAnimation(const std::string& nodeName, const std::strin
         node->animation.speed == speed && node->animationRebase == rebase && node->animationLoop == loop &&
         (blendFrom ? node->animationBlendFrom == *blendFrom : std::isnan(node->animationBlendFrom))) {
         return true;
+    }
+    if (!node->animationAuthored) {
+        node->animationAuthored =
+            CompositionNode::AuthoredClip{node->animation.state, node->animation.blend, node->animation.speed};
     }
     node->animationBlendFrom = blendFrom ? *blendFrom : std::numeric_limits<double>::quiet_NaN(); // ADR-2129
     node->animationLoop = loop;
