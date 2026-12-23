@@ -42,8 +42,8 @@ constexpr std::array<FeatureInfo, kCount> kFeatures{{
      "stem's level signal.",
      false, true},
     {"energy", "0..1",
-     "The mix's energy composite from brightness, high-band share, spectral flux, onset rate and width, which does not "
-     "move with the master's level.",
+     "How busy and bright the mix is, from brightness, high-band share, spectral flux, onset rate and width. It ignores "
+     "loudness and trails a change by a few seconds.",
      true, false},
     {"onsetRate", "per second",
      "Attacks per second: the mix's broadband onsets, or a stem's own onsets, over windows of at least one hop.", true,

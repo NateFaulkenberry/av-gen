@@ -111,7 +111,13 @@ StemSummary summariseStem(const StemInput& stem, const ActivityConfig& config, d
     }
     out.activeShare = duration > 0.0 ? static_cast<float>(std::min(1.0, total / duration)) : 0.0f;
     if (out.active.empty()) {
-        out.note = "This stem is silent: no part of it is above the activity floor.";
+        std::size_t hits = 0;
+        for (const auto& f : stem.track->frames()) {
+            hits += f.onset ? 1u : 0u;
+        }
+        out.note = hits > 0 ? "This stem plays only short, separate hits (" + std::to_string(hits) +
+                                  "), each too brief to count as a stretch of playing."
+                            : "This stem is silent: no part of it is above the activity floor.";
         unavailable.push_back({"stems." + stem.key, out.note});
         return out;
     }

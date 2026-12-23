@@ -237,6 +237,21 @@ TEST_CASE("overview: onset rate and levels are over the active spans only", "[mu
     CHECK_THAT(*st->lastExit, Catch::Matchers::WithinAbs(4.0, 0.1));
 }
 
+TEST_CASE("overview: a stem of short, separate hits is not called silent", "[music][music-d][overview][stems]") {
+    Mono hits;
+    for (double t = 1.0; t < 15.0; t += 2.0) {
+        click(hits, t, 1000.0, 0.5f);
+    }
+    SongInput song;
+    song.durationSeconds = 16.0;
+    song.stems = {makeStem("snare", hits, 0.0, 16.0)};
+    const auto o = songOverview(song);
+    REQUIRE(o.stems.size() == 1);
+    INFO(o.stems[0].note);
+    CHECK(o.stems[0].note.find("short, separate hits (7)") != std::string::npos);
+    CHECK(o.stems[0].note.find("silent") == std::string::npos);
+}
+
 TEST_CASE("overview: a stem with nothing to measure says why and carries no numbers", "[music][music-d][overview][stems]") {
     SongInput song;
     song.durationSeconds = 5.0;

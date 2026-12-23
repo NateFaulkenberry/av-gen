@@ -736,6 +736,18 @@ TEST_CASE("music tools: in a show the section job, the comparison and the two ed
     }
 }
 
+TEST_CASE("music tools: a new project has none of the last one's stems or feeds", "[music][music-f][project]") {
+    Rig rig(31);
+    REQUIRE(rig.engine.stems().size() == 3);
+    (void)rig.ok("audio.set_feeds", json{{"beat", "drums"}});
+    REQUIRE_FALSE(rig.engine.feeds().beat.empty());
+    rig.engine.newProject();
+    CHECK(rig.engine.stems().empty());
+    CHECK(rig.engine.feeds().beat.empty());
+    const auto o = rig.ok("audio.get_song_overview").result;
+    CHECK(o.at("stems").empty());
+}
+
 // ---- safety: playback cannot change ---------------------------------------------------------------------------------
 
 TEST_CASE("music tools: the signals are exactly the same with every new read tool and analyze_song called in between",
