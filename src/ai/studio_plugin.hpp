@@ -30,11 +30,11 @@ inline constexpr const char* kStudioPluginName = "avgen-studio";
 // (rigged-models is Blender's: editing a supplied rig as a copy, authoring and retargeting clips).
 [[nodiscard]] std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& apps);
 
-// The one skill folder the orchestrator may Read, and the sentences of its role text that say when. A Read rule on that
-// folder rather than Claude Code's Skill tool: that tool would also offer the person's own skills to a session that has
+// The skill folders the orchestrator may Read (audio-analysis, audio-visual-direction), and the sentences of its role text that say when. A Read rule on those
+// folders rather than Claude Code's Skill tool: that tool would also offer the person's own skills to a session that has
 // none today. Empty with no plugin, or when the path cannot be written as a rule: the text never names a file that the
 // rules would refuse.
-[[nodiscard]] std::filesystem::path orchestratorSkillFolder(const std::filesystem::path& pluginDir);
+[[nodiscard]] std::vector<std::filesystem::path> orchestratorSkillFolders(const std::filesystem::path& pluginDir);
 [[nodiscard]] std::string orchestratorSkillText(const std::filesystem::path& pluginDir);
 
 // The places the plugin folder can be, in order, for an app whose executable is `executable`: beside it

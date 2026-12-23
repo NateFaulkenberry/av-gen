@@ -114,6 +114,9 @@ public:
     bool setDirection(const std::string& field, std::string text);
     bool keepDirection(const std::string& field);
     [[nodiscard]] int directionCallsInFlight() const { return directionInFlight_; }
+    // Which project typed-but-uncommitted text belongs to. It stays the same when Save As gives the open project another
+    // file, and changes when another project is opened or made, so text is neither lost nor written into the wrong one.
+    [[nodiscard]] std::uint64_t documentId();
     [[nodiscard]] bool repairing() const { return repairInFlight_; }
     [[nodiscard]] bool refreshingAssets() const { return refreshInFlight_; }
     // Recent's Locate and Remove (Studio preferences; no Session call).
@@ -200,6 +203,9 @@ private:
     bool refreshInFlight_ = false;
     bool repairInFlight_ = false;
     int directionInFlight_ = 0;
+    std::uint64_t documentId_ = 1;
+    std::string documentFile_;
+    std::string savedTo_; // the file the last save wrote
     bool writeDirection(nlohmann::json args);
     bool repair(const session::ToolId& tool, nlohmann::json args, const char* failedTitle);
     [[nodiscard]] std::uint64_t revisionKey() const;

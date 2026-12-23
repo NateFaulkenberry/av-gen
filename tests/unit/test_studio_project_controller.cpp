@@ -162,6 +162,20 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         REQUIRE(rig.settle());
         CHECK(rig.controller->takeReopenSheet());
     }
+    SECTION("Save As keeps what is being typed with the project; another project does not get it") {
+        const std::uint64_t before = rig.controller->documentId();
+        REQUIRE(rig.controller->saveAs(rig.projects, "Tide Garden Two"));
+        REQUIRE(rig.settle());
+        REQUIRE_FALSE(rig.controller->failure().has_value());
+        const fs::path copy = rig.projects / "Tide Garden Two" / "Tide Garden Two.json";
+        REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file) == copy; }));
+        CHECK(rig.controller->documentId() == before);
+        r.name = "Another";
+        REQUIRE(rig.controller->newProject(r));
+        REQUIRE(rig.settle());
+        REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file).stem() == "Another"; }));
+        CHECK(rig.controller->documentId() != before);
+    }
     SECTION("Close goes Home, through project.close") {
         REQUIRE(rig.controller->close());
         REQUIRE(rig.settle());

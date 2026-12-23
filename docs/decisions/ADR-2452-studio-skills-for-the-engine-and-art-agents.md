@@ -53,11 +53,14 @@ subagent reads no repository, and the app is not run from one.
 
 Point 3 says the orchestrator preloads no skill. That stands: it still preloads none. ADR-3200 added a third skill,
 `audio-analysis` (how to investigate a song), which the engine agent preloads. The orchestrator makes creative choices
-that depend on the music, so it may Read that one skill's folder and no other: when the plugin is passed with delegation,
+that depend on the music, so it may Read that one skill's folder: when the plugin is passed with delegation,
 the launch allows one Read rule on `skills/audio-analysis/` and the role text says to read it first when a request
 depends on how the song behaves (sections, stems, key moments, or a scene, cut or feed choice built on them). A request
 that only makes one thing follow one stem or signal does not need it. Claude Code's own Skill tool stays off, because it
 would also offer the person's own skills. With no plugin, or with agents off, nothing changes.
+
+The same day a second folder joined it on the same terms: `audio-visual-direction` (what a scene should do about its
+music), which the engine agent also preloads and the orchestrator reads before planning a scene's response to its music.
 
 ## Not here
 
