@@ -4764,6 +4764,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
     if (contacts_ != nullptr) {
+        params.resetFinals(); // as authored, not as the last frame shown left it
         refreshContacts();
         contacts_->reset();
     }
@@ -4782,7 +4783,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
             hooks.poseTail = poses.tail();
             hooks.pose = [&](double now, std::uint64_t stepsLeft) {
                 poses.step(now, stepsLeft, params, /*offsetsApplied=*/false);
-                if (contacts_ != nullptr) {
+                if (contacts_ != nullptr && seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
                     params.resetFinals();
                     entityWorld_.applyAllOffsets(); // where the bodies are drawn
                     recordContacts(now, automation);
@@ -4940,7 +4941,9 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         // After `after`, which wrote the bodies' offsets.
         hooks.pose = [&](double now, std::uint64_t stepsLeft) {
             poses.step(now, stepsLeft, params, /*offsetsApplied=*/true);
-            recordContacts(now, automation);
+            if (seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
+                recordContacts(now, automation);
+            }
         };
     }
     tileGround_.forgetAfter(seconds); // ADR-1954: the landings that had not happened yet
@@ -10192,7 +10195,7 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     if (contacts_ != nullptr) { // ADR-3231: once every body and clip is where this frame has it
-        if (contactsStale_) {
+        if (contactsStale_ || !contacts_->begun()) { // the first frame finishes building the scene
             refreshContacts();
         }
         recordContacts(time.renderTime, nullptr);

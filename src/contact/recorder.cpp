@@ -42,6 +42,13 @@ float distanceToSegment(glm::vec2 a, glm::vec2 b, glm::vec2 c) {
 
 glm::vec2 xz(const glm::vec3& v) { return {v.x, v.z}; }
 
+bool sameBones(const scene::Skeleton& a, const scene::Skeleton& b) {
+    return std::equal(a.joints.begin(), a.joints.end(), b.joints.begin(), b.joints.end(), [](const scene::Joint& x, const scene::Joint& y) {
+        return x.parent == y.parent && x.rest.position == y.rest.position && x.rest.rotation == y.rest.rotation && x.rest.scale == y.rest.scale &&
+               x.name == y.name;
+    });
+}
+
 } // namespace
 
 float impactIntensity(float speed, float height) {
@@ -66,9 +73,20 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
     solids_ = std::move(solids);
     feet_.clear();
     sizes_.clear();
+    shape_.clear();
     parts_.clear();
     for (const Body& b : bodies_) {
-        sizes_.push_back(b.skeleton != nullptr ? bodySize(*b.skeleton) : BodySize{});
+        const auto alike = std::find_if(bodies_.begin(), bodies_.begin() + static_cast<std::ptrdiff_t>(shape_.size()), [&](const Body& o) {
+            return b.skeleton != nullptr && o.skeleton != nullptr && o.feet == b.feet && sameBones(*o.skeleton, *b.skeleton);
+        });
+        const auto at = static_cast<std::size_t>(alike - bodies_.begin());
+        if (at < shape_.size()) {
+            sizes_.push_back(sizes_[at]);
+            shape_.push_back(shape_[at]);
+        } else {
+            sizes_.push_back(b.skeleton != nullptr ? bodySize(*b.skeleton) : BodySize{});
+            shape_.push_back(b.skeleton);
+        }
         std::vector<std::string>& parts = parts_.emplace_back();
         for (const std::string& joint : b.feet) {
             std::string part = partName(joint);
@@ -190,7 +208,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         return;
     }
     const std::vector<FootTrack>& tracks =
-        feet_.tracks(*bodies_[i].skeleton, *play.clips, play.clip, bodies_[i].feet, play.contacts);
+        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts);
     const double dt = m.seen ? now - last_ : 0.0;
     const float rate = std::abs(play.rate) > 1e-4f ? std::abs(play.rate) : 0.0f;
     // The instant, inside this step, that was `clipSeconds` of the clip ago.
@@ -277,26 +295,27 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
 // ---- plants ----------------------------------------------------------------------------------
 
 void Recorder::measure(std::size_t i, const BodyStep& in, std::span<const glm::vec3> joints,
-                       std::span<const std::uint8_t> straight, const GroundFn& ground, std::vector<DrawnFoot>& out) {
+                       std::span<const std::uint8_t> straight, std::vector<DrawnFoot>& out) {
     const Playing& play = in.playing;
     if (play.clips == nullptr || play.clip >= play.clips->size()) {
         return;
     }
     const std::vector<FootTrack>& tracks =
-        feet_.tracks(*bodies_[i].skeleton, *play.clips, play.clip, bodies_[i].feet, play.contacts);
-    const Shape shape = shapeOf(i, in.world);
+        feet_.tracks(*shape_[i], *play.clips, play.clip, bodies_[i].feet, play.contacts);
     const float up = glm::length(glm::vec3(in.world[1]));
-    const float knee = 0.3f * shape.height;
     for (std::size_t k = 0; k < tracks.size() && k < joints.size(); ++k) {
         const FootMemory& foot = memory_[i].feet[k];
         if (!foot.recorded) {
             continue;
         }
-        const Ground g = ground(joints[k] + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height);
-        if (!g.found) {
+        // The ground it was put on, as a plane: a planted foot goes nowhere, and the ground is dear to ask.
+        const Record& r = log_.records()[foot.record];
+        if (r.reason == Reason::NoGround || r.normal.y < 0.1f) {
             continue;
         }
-        const float gap = joints[k].y - tracks[k].ankle * up - g.point.y;
+        const glm::vec3 from = joints[k] - r.point;
+        const float under = r.point.y - (from.x * r.normal.x + from.z * r.normal.z) / r.normal.y;
+        const float gap = joints[k].y - tracks[k].ankle * up - under;
         out.resize(std::max<std::size_t>(out.size(), log_.records().size()));
         DrawnFoot& drawn = out[foot.record];
         if (!drawn.measured || std::abs(gap) < std::abs(drawn.gap)) {
@@ -443,10 +462,14 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
     constexpr std::array<glm::vec2, 5> kAt{{{0.0f, 0.0f}, {0.7f, 0.0f}, {-0.7f, 0.0f}, {0.0f, 0.7f}, {0.0f, -0.7f}}};
     for (const glm::vec2& at : kAt) {
         const glm::vec3 from = shape.base + glm::vec3(at.x * shape.radius, up, at.y * shape.radius);
-        const Ground g = ground(from, up + size);
+        // The rim matters only as it comes to touch, and asking about ground that is out of reach is cheap.
+        const Ground g = ground(from, up + (at == kAt.front() ? size : 0.1f * size));
         if (g.found && shape.base.y - g.point.y < gap) {
             gap = shape.base.y - g.point.y;
             best = g;
+        }
+        if (!g.found && at == kAt.front()) {
+            break; // nothing under its middle within its own size: it is in the air, or hangs over an edge
         }
     }
     const double dt = m.seen && jumped_[i] == 0 ? now - last_ : 0.0;

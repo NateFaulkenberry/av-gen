@@ -161,8 +161,19 @@ Two-bone reach on an unsuitable clip can look stiff. Reach plus a look and a sma
 | Detects | Feet, body as a disc | Feet, body shapes, hands through interactions, near misses | What is written |
 | Records | Contacts; plants as a count and area | Contacts, each plant, near misses, attempts | Same as featured |
 | Responds with | Map marks, bend, shared glow; bursts and signals within budget | Everything | Exactly what is written |
-| Detection cost per contact | **3 to 6 µs** (derived from the microbenchmark, plant lookup included) | 30 to 60 µs, **est.**, including the measured gap | under 1 µs, **est.** |
-| Memory per contact | 88 bytes | 88 bytes, plus about 24 per response or plant, **est.** | same |
+| Detection cost per contact | **3 to 6 µs** (derived from the microbenchmark, plant lookup included) | **17 to 80 µs** measured; **1.6 to 3.8 ms** when the drawn foot is measured too, which only the scan does | **0.02 µs** measured, to write one |
+| Memory per contact | none: counted by the second | **96 bytes** a record; **100 to 260** with the body's path, measured | 96 bytes |
+
+**Measured in M1a** (30 s of each piece, 60 steps a second, best of three on a shared machine; `avgen_tests "[contact-measure]"`):
+
+| Piece | Bodies | Contacts | Extra seek time, recording | Whole scan |
+|---|---|---|---|---|
+| Imported clearing, almost nothing else to do | 24 | 1,445 | 25 ms on 14 | |
+| Glowmere Valley 3 | 21 | 1,111 | 48 ms on 792 (6%) | 6.2 s |
+| Glowmere Valley 2 | 22 | 1,001 | within the noise on 1,229 | 4.0 s |
+| 100 motion-matched characters, none of them counted as a crowd | 100 | 5,634 | 0.44 s on 4.5 (10%, on a busy machine) | 25 to 43 s |
+
+The estimate for a featured contact held for recording and was far too low for the drawn foot: a measured foot needs its skeleton posed at every step, IK included. So the gap is measured in the scan, in the background, and never while seeking or playing.
 
 - **Choosing.** The tier belongs to the entity in the document. Camera distance never changes it.
 - **Setting.** `contact.set_tier` for a group, a character or a time range; budgets sit beside it.

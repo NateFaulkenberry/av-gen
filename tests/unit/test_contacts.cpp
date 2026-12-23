@@ -153,6 +153,48 @@ TEST_CASE("what touched what is the same after a play, a scrub and a render from
     }
 }
 
+TEST_CASE("a render, which first seeks to its start, records what a play records", "[contact][seek][determinism][adr3231]") {
+    Stage play(clearing());
+    Stage render(clearing());
+    play.playThrough(300);
+    render.comp->seekWithDirector(0.0, render.params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+    render.playThrough(300);
+    INFO(firstDifference(play.log(), render.log()));
+    CHECK(play.log() == render.log());
+}
+
+TEST_CASE("who is there to be touched is a matter of the second, not of the last frame shown", "[contact][seek][determinism][adr3231]") {
+    // A director hides a body, or shows one, and the values it left are still there when the next seek begins.
+    Stage fresh(clearing());
+    Stage shown(clearing());
+    fresh.seekTo(600);
+    shown.seekTo(900);
+    params::IParameter* const visible = shown.params.find("nodes/ash/visible");
+    REQUIRE(visible != nullptr);
+    visible->setFinalComponent(0, 0.0f);
+    shown.seekTo(600);
+    INFO(firstDifference(fresh.log(), shown.log()));
+    CHECK(fresh.log() == shown.log());
+
+    // One that starts hidden touches nothing until it is shown, and then it does.
+    json doc = clearing();
+    for (json& n : doc["nodes"]) {
+        if (n["name"] == "ash") {
+            n["visible"] = false;
+        }
+    }
+    Stage late(doc);
+    const auto touches = [&] {
+        const ContactLog& log = late.log();
+        return count(log, [&](const Record& r) { return log.name(r.entity) == "ash" || log.name(r.other) == "ash"; });
+    };
+    late.playThrough(300);
+    CHECK(touches() == 0);
+    late.params.find("nodes/ash/visible")->setBaseComponent(0, 1.0f);
+    late.playThrough(700);
+    CHECK(touches() > 4);
+}
+
 TEST_CASE("a paused playhead touches nothing twice", "[contact][determinism][adr3231]") {
     Stage through(clearing());
     Stage paused(clearing());
