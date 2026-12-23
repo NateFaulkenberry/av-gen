@@ -429,7 +429,8 @@ TEST_CASE("a checkpointed scrub is the whole-history replay, state for state, ho
                     << " body-steps");
         // Subject: it really did resume from a checkpoint, and a recent one.
         REQUIRE(work.restoredFrom >= 0.0);
-        REQUIRE(t - work.restoredFrom <= 1.0 + 1e-9);
+        // ADR-3230: the newest one that leaves the last 32 steps to replay, for the poses that read the frames before.
+        REQUIRE(t - work.restoredFrom <= 1.0 + 32.0 / 60.0 + 1e-9);
         const std::string a = stateDigest(reference);
         const std::string b = stateDigest(perturbed);
         INFO("first difference:\n" << firstDifference(a, b));

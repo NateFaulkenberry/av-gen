@@ -1313,6 +1313,7 @@ void Entity::advanceMotion(double time, float dt) {
 }
 
 void EntityWorld::reset() {
+    landedAt_ = -1.0;
     actionEvents_.clear();
     pendingEvents_.clear();
     // Phase D §26. Events are simulation state: what happened in the run the playhead just left.
@@ -1717,7 +1718,10 @@ void EntityWorld::seekExact(double time, params::ParameterSet* params, const sig
         // them -- and the digest test caught exactly that.
         // (A target between grid instants always replays its short last step, so there the
         // checkpoint *at* the last grid instant is fair game.)
-        const std::uint64_t bound = partialDt > 0.0 ? last + 1 : last;
+        // ADR-3230: and before the last few steps the host has to see again (`poseTail`).
+        std::uint64_t bound = partialDt > 0.0 ? last + 1 : last;
+        const std::uint64_t tail = hooks != nullptr && hooks->pose ? hooks->poseTail : 0;
+        bound -= std::min(bound, tail);
         const auto after = std::lower_bound(checkpoints_.begin(), checkpoints_.end(), bound,
                                             [](const Checkpoint& c, std::uint64_t s) { return c.step < s; });
         if (after != checkpoints_.begin()) {
@@ -1767,7 +1771,7 @@ void EntityWorld::seekExact(double time, params::ParameterSet* params, const sig
         restoreCheckpoint(*from, hooks);
     }
     for (std::uint64_t k = first; k <= last; ++k) {
-        replayStep(instant(k), k == 0 ? 0.0 : dt, k, bus, hooks, true);
+        replayStep(instant(k), k == 0 ? 0.0 : dt, k, bus, hooks, true, last - k + (partialDt > 0.0 ? 1u : 0u));
         if (useStore && k > 0 && k % checkpointInterval_ == 0) {
             const auto at = std::lower_bound(
                 checkpoints_.begin(), checkpoints_.end(), k,
@@ -1780,7 +1784,7 @@ void EntityWorld::seekExact(double time, params::ParameterSet* params, const sig
         }
     }
     if (partialDt > 0.0) {
-        replayStep(target, partialDt, last + 1, bus, hooks, true);
+        replayStep(target, partialDt, last + 1, bus, hooks, true, 0);
     }
     publishSeek(target, dt, false);
 }
@@ -1936,7 +1940,7 @@ void EntityWorld::seekWindow(double time, params::ParameterSet* params, const si
         const std::uint64_t i = fromZero && k > 0 ? k - 1 : k;
         const double now = zeroStep ? 0.0 : target - static_cast<double>(steps - 1 - i) * dt;
         const double stepDt = zeroStep ? 0.0 : dt;
-        replayStep(now, stepDt, i, bus, hooks, deepBodies > 0);
+        replayStep(now, stepDt, i, bus, hooks, deepBodies > 0, replaySteps - 1 - k);
     }
     seekWork_.mode = SeekMode::Window;
     seekWork_.exact = !budgetBound && fromZero;
@@ -1944,7 +1948,7 @@ void EntityWorld::seekWindow(double time, params::ParameterSet* params, const si
 }
 
 void EntityWorld::replayStep(double now, double stepDt, std::uint64_t i, const signals::SignalBus* bus,
-                             const SeekHooks* hooks, bool buildCrowd) {
+                             const SeekHooks* hooks, bool buildCrowd, std::uint64_t stepsLeft) {
     // ADR-671: the tier above the entities, first, as `Composition::updateBehaviour` runs it.
     if (hooks != nullptr && hooks->before) {
         hooks->before(now, stepDt);
@@ -2095,6 +2099,8 @@ void EntityWorld::replayStep(double now, double stepDt, std::uint64_t i, const s
             perceiveOne(entityIndex, now);
         }
 
+        applyRootMotion(entity, now); // ADR-337, where `update` applies it
+
         BehaviorContext bc;
         bc.time = now;
         bc.dt = stepDt;
@@ -2146,15 +2152,19 @@ void EntityWorld::replayStep(double now, double stepDt, std::uint64_t i, const s
         // harmless while nothing inside the step read it, and a scrub/play divergence the day
         // the awareness layer did (habituation accrues only while a body is still).
         measureStepVelocity(entity, stepDt);
-        // ADR-623: **the provider memory, on every replayed step, at that step's own time**,
-        // after the measured velocity exactly as `update` orders them. `stepDt`, so the zero
-        // step advances with no elapsed time, as the play's first frame does.
-        entity.advanceMotion(now, static_cast<float>(stepDt));
-        entity.advanceGaze(static_cast<float>(stepDt)); // ADR-989, where `update` advances it
+        // ADR-3230: published on every replayed step, not once at the end. What the seam carries is
+        // partly history -- the locomotion plan's phase and when it began, since when the body has
+        // been looking at something, the provider memory (ADR-623) -- and a seek that published only
+        // its last step gave every one of them the answer of a body that had just come into being.
+        publishLocomotion(entity, now, stepDt);
     }
     // ADR-671: and whatever has to see this step's settled bodies before the next begins.
     if (hooks != nullptr && hooks->after) {
         hooks->after(now, stepDt);
+    }
+    // ADR-3230: and the clips those bodies asked for, which a play asks for on this same step.
+    if (hooks != nullptr && hooks->pose) {
+        hooks->pose(now, stepsLeft);
     }
 }
 
@@ -2166,67 +2176,128 @@ void EntityWorld::applyClipClock(Entity& entity) {
     }
 }
 
+void EntityWorld::publishLocomotion(Entity& entity, double time, double dt) {
+    // Both paths, one function (ADR-3230). Two copies of this list disagreed three times -- velocity
+    // and facing written by one, the action by the other, grounded by neither -- and each time a
+    // scrubbed frame was handed something a played one was not (ADR-545, ADR-554).
+    LocomotionState& out = entity.locomotion_;
+    // ADR-908: the turn rate too, so a body turning on the spot with no idle clip plays its cycle.
+    out.playbackRate =
+        Gait::playbackRate(entity.gaitLive_, out.activity, entity.state_.speed, entity.state_.turnRate);
+    if (performing(entity)) {
+        out.playbackRate *= entity.director_.timeScale; // ADR-823: slowed, not swapped
+    }
+    out.blend = entity.desc_.gait.blend;
+    out.time = time;
+    applyClipClock(entity);
+    out.position = entity.state_.position() + entity.motion_.position;
+    out.yaw = entity.state_.yaw;
+    out.speed = entity.state_.speed;
+    out.turnRate = entity.state_.turnRate;
+    // ADR-545. Both halves cross the seam: `speed`/`yaw` are what the mover intended, and these are
+    // what the body did. A layer that has to tell a strafe from a walk needs the pair.
+    out.velocity = entity.state_.velocity;
+    out.facing = entity.state_.facing();
+    out.acceleration = entity.state_.acceleration;
+    // Phase B §8-§11 (ADR-554). The plan reads the gait's answer and adds the transitional phase to
+    // it -- a body does not go from standing to walking, it goes from standing to STARTING to
+    // walking, and `Gait` has no notion of that.
+    {
+        LocomotionPlanState nextPlan;
+        const LocomotionPlan plan =
+            planLocomotion(entity.desc_.locomotion, entity.locomotionPlan_, out.activity,
+                           entity.state_.groundSpeed(), entity.state_.speed, entity.state_.turnRate,
+                           entity.state_.strafeAngle(), out.time, nextPlan);
+        entity.locomotionPlan_ = nextPlan;
+        out.phase = plan.phase;
+        out.phaseStride = plan.strideScale;
+        out.strafeAngle = plan.strafeAngle;
+    }
+    out.grounded = !entity.state_.airborne;
+    out.dt = static_cast<float>(dt);
+    // Phase B: the provider memory (ADR-623), and the gaze (ADR-989).
+    entity.advanceMotion(out.time, static_cast<float>(dt));
+    entity.advanceGaze(static_cast<float>(dt));
+    out.reaction = entity.state_.reaction;
+    out.lookTarget = entity.publishedLookTarget(); // ADR-989
+    entity.publishLookSchedule();
+    // ADR-359: the ground under this body, for a foot IK layer. Published here beside the look
+    // target, and by the same rule -- the entity owns the smoothing, the layer owns the solve.
+    out.groundPoint = entity.state_.groundPoint;
+    out.groundNormal = entity.state_.groundNormal;
+    out.hasGroundPlane = entity.state_.hasGroundPlane;
+}
+
+void EntityWorld::applyRootMotion(Entity& entity, double now) {
+    // ---- root motion, before the behaviours (ADR-337) ----
+    //
+    // **Which position (ADR-260).** It writes `state_.travel` -- the *simulation* position,
+    // `MotionAuthority::Simulation`. Everything else in the animation seam is `PoseOnly` and
+    // `scene::PoseLayerStack` is structurally unable to be anything else; this is the one
+    // place a clip is allowed to move the body, and it is the reason the opt-in exists. It
+    // reads the node's scale parameter and `state_.yaw`, and it reads nothing of the pose.
+    //
+    // **Before the behaviours, not after.** Root motion is displacement, and every behaviour
+    // that has an opinion about where a body may be -- grounding, crowd separation, the
+    // obstacle push -- gets to have it about this displacement too, on the same frame, exactly
+    // as it does about navigation's. Running afterwards would have made an animation clip
+    // outrank the terrain, which is the shape of four defects in this repository rather than
+    // a feature. The visible consequence is that a *grounded* body keeps no vertical root
+    // motion at all: `applyGrounding` assigns `state.travel.y = ground.height - anchor.y`, so
+    // the y component is overwritten within the same update that produced it. That is correct
+    // -- a body standing on terrain has its height decided by the terrain -- and it is why
+    // `RootMotionAxes` exists and why ADR-337 §5 recommends `xz` for `Landing` in a world with
+    // ground in it.
+    entity.rootMotionStep_ = glm::vec3(0.0f);
+    if (entity.rootMotion_ != nullptr) {
+        const RootMotionSample sample = entity.rootMotion_->rootMotion(now);
+        if (!sample.active) {
+            entity.rootMotionHeld_ = false;
+        } else {
+            if (!entity.rootMotionHeld_ || sample.generation != entity.rootMotionGeneration_) {
+                // A different clip, or the same clip restarted. The displacement is measured
+                // from the clip's first key, so there is no step across the boundary: the new
+                // run begins where the body already is.
+                entity.rootMotionLast_ = glm::vec3(0.0f);
+                entity.rootMotionGeneration_ = sample.generation;
+                entity.rootMotionHeld_ = true;
+            }
+            const glm::vec3 local = sample.displacement - entity.rootMotionLast_;
+            entity.rootMotionLast_ = sample.displacement;
+            // Asset units into world metres, then the body's facing. The scale is read from
+            // the node parameter rather than remembered, for the reason ADR-274 §5 paid to
+            // learn: Glowmere draws its aliens at 3.344x to 3.610x, a joint offset is in the
+            // asset's own units, and a scale-blind read would deliver 28% of the movement.
+            glm::vec3 scale(1.0f);
+            if (entity.scaleParam_ != nullptr) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    scale[static_cast<int>(c)] = entity.scaleParam_->finalComponent(c);
+                }
+            }
+            const glm::vec3 scaled = local * scale;
+            // Yaw about +Y, the same convention `socketTransform` composes with: the clip's
+            // forward is the rig's +Z and the body's facing is where that points now.
+            const float cy = std::cos(entity.state_.yaw);
+            const float sy = std::sin(entity.state_.yaw);
+            const glm::vec3 world(scaled.x * cy + scaled.z * sy, scaled.y,
+                                  -scaled.x * sy + scaled.z * cy);
+            entity.state_.travel += world;
+            entity.rootMotionStep_ = world;
+        }
+    }
+}
+
 void EntityWorld::publishSeek(double target, double dt, bool replayedNothing) {
-    // Publish the state the next frame will build on, without touching the parameter set.
+    landedAt_ = !replayedNothing && target > 0.0 ? target : -1.0;
     for (auto& entityPtr : entities_) {
         Entity& entity = *entityPtr;
+        // Every replayed step has published already (ADR-3230). Only a seek that replayed nothing has
+        // not: it publishes here, once, at the target, with no time passing.
         if (replayedNothing) {
             entity.locomotion_.activity = entity.state_.activity;
+            publishLocomotion(entity, target, 0.0);
         }
-        entity.locomotion_.playbackRate = Gait::playbackRate(
-            entity.gaitLive_, entity.locomotion_.activity, entity.state_.speed, entity.state_.turnRate);
-        if (performing(entity)) {
-            entity.locomotion_.playbackRate *= entity.director_.timeScale; // ADR-823, as `update` does
-        }
-        entity.locomotion_.blend = entity.desc_.gait.blend;
-        entity.locomotion_.time = target;
-        applyClipClock(entity);
-        entity.locomotion_.position = entity.state_.position() + entity.motion_.position;
-        entity.locomotion_.yaw = entity.state_.yaw;
-        entity.locomotion_.speed = entity.state_.speed;
-        entity.locomotion_.turnRate = entity.state_.turnRate;
-        // ADR-545. Both halves cross the seam: `speed`/`yaw` are what the mover intended, and these
-        // two are what the body did. An animation layer that has to tell a strafe from a walk needs
-        // the pair, and until now the seam could only carry one of them.
-        entity.locomotion_.velocity = entity.state_.velocity;
-        entity.locomotion_.facing = entity.state_.facing();
-        // Published on BOTH paths, deliberately. The sweep that added these asked, for every
-        // field of the seam, which of `seek` and `update` writes it -- and two of the answers
-        // were wrong: `velocity`/`facing` were written only by `seek`, and `action` only by
-        // `update`. `grounded` was written by neither -- it is written by both now, and still
-        // read by nobody, which is the half of the fix that did not happen (ADR-615).
-        entity.locomotion_.acceleration = entity.state_.acceleration;
-        // Phase B §8-§11, on both paths (ADR-554). The plan reads the gait's answer and adds
-        // the transitional phase to it -- a body does not go from standing to walking, it
-        // goes from standing to STARTING to walking, and `Gait` has no notion of that.
-        {
-            LocomotionPlanState nextPlan;
-            const LocomotionPlan plan = planLocomotion(
-                entity.desc_.locomotion, entity.locomotionPlan_, entity.locomotion_.activity,
-                entity.state_.groundSpeed(), entity.state_.speed, entity.state_.turnRate,
-                entity.state_.strafeAngle(), entity.locomotion_.time, nextPlan);
-            entity.locomotionPlan_ = nextPlan;
-            entity.locomotion_.phase = plan.phase;
-            entity.locomotion_.phaseStride = plan.strideScale;
-            entity.locomotion_.strafeAngle = plan.strafeAngle;
-        }
-        entity.locomotion_.grounded = !entity.state_.airborne;
         entity.locomotion_.dt = static_cast<float>(dt);
-        // Phase B: the provider memory. Advanced inside the replay above, once per step (ADR-623).
-        // Only a seek with nothing to replay advances it here, once, at the target, as the played
-        // frame at that instant did.
-        if (replayedNothing) {
-            entity.advanceMotion(entity.locomotion_.time, 0.0f);
-            entity.advanceGaze(0.0f);
-        }
-        entity.locomotion_.reaction = entity.state_.reaction;
-        entity.locomotion_.lookTarget = entity.publishedLookTarget(); // ADR-989
-        entity.publishLookSchedule();
-        // ADR-359: the ground under this body, for a foot IK layer. Published here beside the look
-        // target, and by the same rule -- the entity owns the smoothing, the layer owns the solve.
-        entity.locomotion_.groundPoint = entity.state_.groundPoint;
-        entity.locomotion_.groundNormal = entity.state_.groundNormal;
-        entity.locomotion_.hasGroundPlane = entity.state_.hasGroundPlane;
     }
     // What the replay's sense stage cost, in the same structural terms an update reports it in.
     // A seek at 60 Hz over 90 s runs 5,400 steps; at 4 Hz a body senses on 360 of them, and the
@@ -2572,6 +2643,11 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
     params_ = &params;
     counts_ = {};
     navPath_.setNavigator(&nav_);
+    // ADR-3230: the frame a seek lands on. The replay's last step was this instant, so the bodies are already
+    // where a play has them; stepping them again over no time would ask the behaviours for offsets at speeds
+    // nothing has limited.
+    const bool landing = ctx.dt <= 0.0 && landedAt_ >= 0.0 && std::abs(ctx.time - landedAt_) < 1e-9;
+    landedAt_ = -1.0;
     // Cleared, not freed: the capacity is kept, so a frame in which twelve actions complete costs
     // no allocation after the first one that did (§47). Anything raised since the last update --
     // a director's cancellation -- is folded in rather than lost.
@@ -2665,6 +2741,15 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
             applyNodeOffsets(entity);
             continue;
         }
+        if (landing) {
+            ++counts_.full;
+            applyNodeOffsets(entity);
+            if (entity.pose_ != nullptr) {
+                entity.pose_->setLocomotion(entity.locomotion_);
+            }
+            applyAttachments(entity, params);
+            continue;
+        }
         const glm::vec3 here = entity.state_.position();
         const float distance = glm::length(here - ctx.viewPosition);
         // The one update level of detail may never skip. Everything below reasons about an entity
@@ -2718,6 +2803,7 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
         // ADR-620: the speed this body had last step, so the authored accel/decel can be applied
         // to whatever the behaviours ask for this one.
         const float speedBefore = entity.state_.speed;
+        const float turnRateBefore = entity.state_.turnRate;
         // ADR-935: where it was drawn at the end of the last step, before this one clears the offsets.
         const glm::vec2 drawnBefore = drawnAcross(entity);
         entity.motion_ = MotionOffset{};
@@ -2797,62 +2883,7 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
             perceiveOne(entityIndex, ctx.time);
         }
 
-        // ---- root motion, before the behaviours (ADR-337) ----
-        //
-        // **Which position (ADR-260).** It writes `state_.travel` -- the *simulation* position,
-        // `MotionAuthority::Simulation`. Everything else in the animation seam is `PoseOnly` and
-        // `scene::PoseLayerStack` is structurally unable to be anything else; this is the one
-        // place a clip is allowed to move the body, and it is the reason the opt-in exists. It
-        // reads the node's scale parameter and `state_.yaw`, and it reads nothing of the pose.
-        //
-        // **Before the behaviours, not after.** Root motion is displacement, and every behaviour
-        // that has an opinion about where a body may be -- grounding, crowd separation, the
-        // obstacle push -- gets to have it about this displacement too, on the same frame, exactly
-        // as it does about navigation's. Running afterwards would have made an animation clip
-        // outrank the terrain, which is the shape of four defects in this repository rather than
-        // a feature. The visible consequence is that a *grounded* body keeps no vertical root
-        // motion at all: `applyGrounding` assigns `state.travel.y = ground.height - anchor.y`, so
-        // the y component is overwritten within the same update that produced it. That is correct
-        // -- a body standing on terrain has its height decided by the terrain -- and it is why
-        // `RootMotionAxes` exists and why ADR-337 §5 recommends `xz` for `Landing` in a world with
-        // ground in it.
-        entity.rootMotionStep_ = glm::vec3(0.0f);
-        if (entity.rootMotion_ != nullptr) {
-            const RootMotionSample sample = entity.rootMotion_->rootMotion(ctx.time);
-            if (!sample.active) {
-                entity.rootMotionHeld_ = false;
-            } else {
-                if (!entity.rootMotionHeld_ || sample.generation != entity.rootMotionGeneration_) {
-                    // A different clip, or the same clip restarted. The displacement is measured
-                    // from the clip's first key, so there is no step across the boundary: the new
-                    // run begins where the body already is.
-                    entity.rootMotionLast_ = glm::vec3(0.0f);
-                    entity.rootMotionGeneration_ = sample.generation;
-                    entity.rootMotionHeld_ = true;
-                }
-                const glm::vec3 local = sample.displacement - entity.rootMotionLast_;
-                entity.rootMotionLast_ = sample.displacement;
-                // Asset units into world metres, then the body's facing. The scale is read from
-                // the node parameter rather than remembered, for the reason ADR-274 §5 paid to
-                // learn: Glowmere draws its aliens at 3.344x to 3.610x, a joint offset is in the
-                // asset's own units, and a scale-blind read would deliver 28% of the movement.
-                glm::vec3 scale(1.0f);
-                if (entity.scaleParam_ != nullptr) {
-                    for (std::size_t c = 0; c < 3; ++c) {
-                        scale[static_cast<int>(c)] = entity.scaleParam_->finalComponent(c);
-                    }
-                }
-                const glm::vec3 scaled = local * scale;
-                // Yaw about +Y, the same convention `socketTransform` composes with: the clip's
-                // forward is the rig's +Z and the body's facing is where that points now.
-                const float cy = std::cos(entity.state_.yaw);
-                const float sy = std::sin(entity.state_.yaw);
-                const glm::vec3 world(scaled.x * cy + scaled.z * sy, scaled.y,
-                                      -scaled.x * sy + scaled.z * cy);
-                entity.state_.travel += world;
-                entity.rootMotionStep_ = world;
-            }
-        }
+        applyRootMotion(entity, ctx.time); // ADR-337: before the behaviours
 
         BehaviorContext bc;
         bc.time = ctx.time;
@@ -2888,6 +2919,13 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
         // ADR-935: and a body nothing moved is not walking, whatever was last written or ramped.
         // Before the intent is rescaled, so the vector form says so too.
         restIfStill(entity, drawnBefore, dt);
+        // ADR-3230: and over no time at all neither rate changes. A paused frame steps the behaviours with
+        // nothing to limit or measure a rate over, so what they ask for would go out raw -- to the clip's
+        // rate on this frame, and as the speed the next one ramps from.
+        if (ctx.dt <= 0.0 && !first) {
+            entity.state_.speed = speedBefore;
+            entity.state_.turnRate = turnRateBefore;
+        }
         rescaleIntent(entity.state_);
         // The body's facing, not the total it has turned. Canonicalised here, once, after everything
         // that steers has had its turn and before anything reads it -- the node's rotation, the
@@ -2949,12 +2987,6 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
             entity.gait_.select(entity.desc_.gait, entity.state_.activity, entity.state_.speed,
                                 entity.state_.turnRate, dt);
         entity.locomotion_.activity = gait;
-        // ADR-908: the turn rate too, so a body turning on the spot with no idle clip plays its cycle.
-        entity.locomotion_.playbackRate =
-            Gait::playbackRate(entity.gaitLive_, gait, entity.state_.speed, entity.state_.turnRate);
-        if (performing(entity)) {
-            entity.locomotion_.playbackRate *= entity.director_.timeScale; // ADR-823: slowed, not swapped
-        }
         // The feet against the ground they are crossing. Two numbers authored by different people
         // in different files -- a behaviour's travel speed and a gait's stride speed -- with
         // nothing comparing them until now; the only symptom is an animation that looks wrong in a
@@ -2974,7 +3006,6 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
                                                       : "; rate matching is off");
             }
         }
-        entity.locomotion_.blend = entity.desc_.gait.blend;
         // What an action asked to be played, if it asked for anything. Assigned rather than
         // rebuilt so a steady state reuses the string's capacity. ADR-820: not under a
         // performance, which owns the clip (its cue, or the gait on its path) -- measured on
@@ -2985,57 +3016,7 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
         if (entity.locomotion_.action != intentActivity) {
             entity.locomotion_.action.assign(intentActivity);
         }
-        entity.locomotion_.time = ctx.time;
-        applyClipClock(entity);
-        entity.locomotion_.position = entity.state_.position() + entity.motion_.position;
-        entity.locomotion_.yaw = entity.state_.yaw;
-        entity.locomotion_.speed = entity.state_.speed;
-        entity.locomotion_.turnRate = entity.state_.turnRate;
-        // ADR-545's measurement, across the seam -- **and this line was missing**. `seek` published
-        // it and `update` did not, so a pose layer got the right velocity while scrubbing and a
-        // zero one while playing: an ADR-360 violation in a field the animation layer reads, and
-        // backwards from every other kind of staleness bug.
-        //
-        // It survived because every velocity test asserted on `Entity::state()`, which is the
-        // measurement, and none asserted on `Entity::locomotion()`, which is what anything
-        // downstream actually receives. Same shape as ADR-553.
-        entity.locomotion_.velocity = entity.state_.velocity;
-        entity.locomotion_.facing = entity.state_.facing();
-        // Published on BOTH paths, deliberately. The sweep that added these asked, for every
-        // field of the seam, which of `seek` and `update` writes it -- and two of the answers
-        // were wrong: `velocity`/`facing` were written only by `seek`, and `action` only by
-        // `update`. `grounded` was written by neither -- it is written by both now, and still
-        // read by nobody, which is the half of the fix that did not happen (ADR-615).
-        entity.locomotion_.acceleration = entity.state_.acceleration;
-        // Phase B §8-§11, on both paths (ADR-554). The plan reads the gait's answer and adds
-        // the transitional phase to it -- a body does not go from standing to walking, it
-        // goes from standing to STARTING to walking, and `Gait` has no notion of that.
-        {
-            LocomotionPlanState nextPlan;
-            const LocomotionPlan plan = planLocomotion(
-                entity.desc_.locomotion, entity.locomotionPlan_, entity.locomotion_.activity,
-                entity.state_.groundSpeed(), entity.state_.speed, entity.state_.turnRate,
-                entity.state_.strafeAngle(), entity.locomotion_.time, nextPlan);
-            entity.locomotionPlan_ = nextPlan;
-            entity.locomotion_.phase = plan.phase;
-            entity.locomotion_.phaseStride = plan.strideScale;
-            entity.locomotion_.strafeAngle = plan.strafeAngle;
-        }
-        entity.locomotion_.grounded = !entity.state_.airborne;
-        entity.locomotion_.dt = static_cast<float>(ctx.dt);
-        // Phase B: the provider memory, advanced on this path as on the other one. Both, for
-        // ADR-554's reason -- and this is the field that rule was discovered by, so getting it
-        // wrong here would be the same bug in the same struct twice.
-        entity.advanceMotion(entity.locomotion_.time, static_cast<float>(ctx.dt));
-        entity.advanceGaze(static_cast<float>(ctx.dt)); // ADR-989: on both paths
-        entity.locomotion_.reaction = entity.state_.reaction;
-        entity.locomotion_.lookTarget = entity.publishedLookTarget(); // ADR-989
-        entity.publishLookSchedule();
-        // ADR-359: the ground under this body, for a foot IK layer. Published here beside the look
-        // target, and by the same rule -- the entity owns the smoothing, the layer owns the solve.
-        entity.locomotion_.groundPoint = entity.state_.groundPoint;
-        entity.locomotion_.groundNormal = entity.state_.groundNormal;
-        entity.locomotion_.hasGroundPlane = entity.state_.hasGroundPlane;
+        publishLocomotion(entity, ctx.time, ctx.dt);
         if (entity.pose_ != nullptr) {
             entity.pose_->setLocomotion(entity.locomotion_);
         }
