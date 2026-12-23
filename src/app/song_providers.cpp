@@ -104,6 +104,10 @@ Outcome<std::string> beatThisVersion() {
     if (!sum || sum->empty()) {
         return unavailable("the Beat This! model manifest is not readable");
     }
+    // Another precision or size is refused before the cache is asked, so an answer it once gave is not served either.
+    if (text("variant") != bt::kShippedVariant || text("precision") != bt::kShippedPrecision) {
+        return unavailable("the installed Beat This! model is not the version this app uses");
+    }
     // The model's own checksum is the version: a different file is a different answer.
     return text("modelVersion").value_or("beat_this") + ", " + *sum + (cpuOnly() ? ", cpu" : ", cpu+neural engine");
 }
@@ -117,6 +121,9 @@ Outcome<bt::BeatThisResult> runBeatThis(const audio::AudioFile& song, const RunC
     auto folder = bt::readModelFolder(*root);
     if (!folder) {
         return std::unexpected(folder.error());
+    }
+    if (auto shipped = bt::requireShippedModel(*folder); !shipped) {
+        return std::unexpected(shipped.error());
     }
     auto model = bt::loadCoreMlModel(*folder, cpuOnly() ? bt::ComputeChoice::CpuOnly : bt::ComputeChoice::CpuAndNeuralEngine);
     if (!model && !cpuOnly()) {

@@ -307,6 +307,8 @@ endif()
 target_compile_definitions(avgen_tests PRIVATE AVGEN_CMAKE_COMMAND="${CMAKE_COMMAND}")
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
+# ADR-3204: whether this build's package carries the Beat This! model (cmake/BeatThisModel.cmake).
+target_compile_definitions(avgen_tests PRIVATE AVGEN_PACKAGE_HAS_BEAT_THIS=$<BOOL:${AVGEN_HAVE_BEAT_THIS}>)
 # ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.
 if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.

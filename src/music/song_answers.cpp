@@ -722,7 +722,20 @@ double bpmOf(const std::vector<double>& times) {
     }
     std::nth_element(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(d.size() / 2), d.end());
     const double median = d[d.size() / 2];
-    return median > 0.0 ? round4(60.0 / median) : 0.0;
+    if (!(median > 0.0)) {
+        return 0.0;
+    }
+    // The model places beats on 20 ms frames, so the middle gap alone reads 125 for a song at 124. The mean of the
+    // regular gaps (within a fifth of the middle one) does not; a missed or extra beat is left out of it.
+    double sum = 0.0;
+    int count = 0;
+    for (const double gap : d) {
+        if (std::fabs(gap - median) <= 0.2 * median) {
+            sum += gap;
+            ++count;
+        }
+    }
+    return round4(60.0 * count / sum);
 }
 
 constexpr std::size_t kLeastBeats = 8; // two bars: fewer is no grid to build on

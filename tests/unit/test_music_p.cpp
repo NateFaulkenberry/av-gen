@@ -589,6 +589,24 @@ TEST_CASE("a provider that is missing, failed, timed out, cancelled or found not
     CHECK(chosen.answers.key.value->from.source == "engine");
 }
 
+TEST_CASE("the stored tempo is not rounded to the model's 20 ms frames", "[music-p][choose]") {
+    for (const double bpm : {124.0, 210.0, 72.0}) {
+        auto in = baseInputs();
+        in.durationSeconds = 120.0;
+        prov::beat_this::BeatThisResult r;
+        for (int i = 0; i * 60.0 / bpm < 119.0; ++i) {
+            if (i % 31 != 30) { // a missed beat now and then
+                r.beats.push_back(std::round(i * 60.0 / bpm * 50.0) / 50.0);
+            }
+        }
+        r.confidence = 0.9;
+        in.beatThis = r;
+        const auto chosen = chooseAnswers(in);
+        REQUIRE(chosen.answers.beats.value.has_value());
+        CHECK(std::fabs(chosen.answers.beats.value->bpm - bpm) < 0.3);
+    }
+}
+
 TEST_CASE("a bar count of 2 is not used, and a count of 3 or more is", "[music-p][choose]") {
     auto in = baseInputs();
     in.beatThis = fakeBeats(48.0);
@@ -1010,6 +1028,25 @@ TEST_CASE("the readers use the stored answers first: sections, beats, key and ba
     CHECK(bars.contains("barNote") == false);
 }
 
+TEST_CASE("when the model's bars disagree the overview says the bar length is assumed, and why", "[music-p][tools]") {
+    Rig rig(74, "odd-metre");
+    auto providers = makeProviders(rig.counters, Mode::Answer, Mode::Answer);
+    providers.beatThis.run = [](const audio::AudioFile& f, const prov::RunControl&) -> prov::Outcome<prov::beat_this::BeatThisResult> {
+        auto r = fakeBeats(f.durationSeconds());
+        r.beatsPerBar.value = std::nullopt;
+        r.beatsPerBar.note = "the bars disagree: 33% hold 1 beats";
+        return r;
+    };
+    rig.engine.setSongProviders(providers);
+    (void)rig.analyse();
+    (void)rig.ok("audio.use_analysis");
+    const json bars = rig.ok("audio.get_song_overview").at("beatsPerBar");
+    CHECK(bars.at("assumed") == true);
+    CHECK(bars.at("value") == 4);
+    CHECK_THAT(bars.at("basis").dump(), Catch::Matchers::ContainsSubstring("the bars disagree"));
+    CHECK_THAT(bars.at("note").get<std::string>(), Catch::Matchers::ContainsSubstring("7/8"));
+}
+
 TEST_CASE("the music tools are never in a show, and nothing in the engine or the tools starts a provider by itself",
           "[music-p][security]") {
     Rig rig(73, "never");
@@ -1098,6 +1135,19 @@ json goodManifest(const std::string& checksum) {
 
 } // namespace
 
+TEST_CASE("Core ML refusing a model is a reason, never an exception", "[music-p][providers][real]") {
+    const fs::path dir = modelFolder("coreml-refuses");
+    fs::create_directories(dir / "BeatThis.mlmodelc");
+    writeText(dir / "BeatThis.mlmodelc" / "model.mil", "not a model");
+    bt::ModelFolder folder;
+    folder.dir = dir;
+    folder.compiled = dir / "BeatThis.mlmodelc";
+    folder.identity.precision = "16";
+    const auto model = bt::loadCoreMlModel(folder, bt::ComputeChoice::CpuOnly);
+    REQUIRE_FALSE(model.has_value());
+    CHECK_THAT(model.error().reason, Catch::Matchers::ContainsSubstring("Core ML could not load"));
+}
+
 TEST_CASE("every way the real Beat This! provider can fail leaves the engine's beats, with the reason", "[music-p][providers][real]") {
     struct Case {
         const char* name;
@@ -1122,7 +1172,16 @@ TEST_CASE("every way the real Beat This! provider can fail leaves the engine's b
              const auto sum = bt::treeSha256(d / "BeatThis.mlmodelc");
              REQUIRE(sum.has_value());
              writeText(d / bt::kModelManifestName, goodManifest(*sum).dump());
-         }, ""},
+         }, "not the version this app uses"}, // intact by its own manifest, but not the pinned weights
+        {"float32", [](const fs::path& d) {
+             fs::create_directories(d / "BeatThis.mlmodelc");
+             writeText(d / "BeatThis.mlmodelc" / "weights.bin", "the float32 model");
+             const auto sum = bt::treeSha256(d / "BeatThis.mlmodelc");
+             REQUIRE(sum.has_value());
+             json m = goodManifest(*sum);
+             m["precision"] = "32";
+             writeText(d / bt::kModelManifestName, m.dump());
+         }, "not the version this app uses"},
     };
     int index = 0;
     for (const Case& c : cases) {
