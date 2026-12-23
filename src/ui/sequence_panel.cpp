@@ -19,6 +19,7 @@
 #include "app/edit_system.hpp"
 #include "app/song_director.hpp"
 #include "scene/composition.hpp"
+#include "seq/apply_structure.hpp"
 #include "seq/layer_sink.hpp"
 #include "seq/lyrics.hpp"
 #include "seq/section_performance.hpp"
@@ -4753,29 +4754,12 @@ void SequencePanel::pollStructureAnalysis(app::Engine& engine) {
         return;
     }
     seq::Sequence& piece = engine.sequence();
-    // Two layers, updated from the same detection under two policies (ADR-247). `structure` is the
-    // analyzer's report and follows ADR-215's per-section rule; `sectionTimeline` is the film and
-    // follows ADR-247's per-field one, so a passage somebody retyped keeps its type *and* gets the
-    // better boundaries. Neither is derived from the other after this point.
-    //
-    // The status line reports the *analysis* layer only, because the section lane below it edits
-    // that layer and nothing in the UI can yet author the film. Once the lane moves onto the
-    // authored model, this is where `song::ReanalysisReport::summary()` belongs -- it is the one
-    // that will have something to say about kept work.
-    const song::ReanalysisPolicy policy =
-        work->merge ? song::ReanalysisPolicy::Merge : song::ReanalysisPolicy::Replace;
-    song::applyAnalysis(piece.sectionTimeline, work->result, piece.shotLanguage, policy);
-    if (work->merge) {
-        const seq::ReanalysisReport report = seq::reanalyze(piece.structure, work->result);
-        status_ = report.summary();
-    } else {
-        piece.structure = std::move(work->result);
-        status_ = fmt::format("{} section(s) found", piece.structure.sections.size());
-    }
-    piece.refreshSectionMarkers();
-    if (engine.track() != nullptr) {
-        piece.setBeatMarkers(engine.beatGrid().beats.beatTimes); // ADR-1581: the beat clock's grid
-    }
+    // The policy and the two layers live in `seq::applyDetectedStructure`, which audio.apply_sections calls too.
+    // The status line reports the *analysis* layer only, because the section lane edits that layer and nothing in
+    // the UI can yet author the film.
+    status_ = seq::applyDetectedStructure(piece, std::move(work->result), work->merge,
+                                          engine.beatGrid().beats.beatTimes, engine.track() != nullptr) // ADR-1581
+                  .summary;
     // ADR-216: the generated Director events, if this project has a table and the box was ticked.
     //
     // After the markers are refreshed, because a generated event's trigger is a section NAME and the

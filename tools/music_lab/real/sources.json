@@ -1,0 +1,377 @@
+{
+ "version": 1,
+ "items": [
+  {
+   "id": "eif-sodium",
+   "title": "Sodium",
+   "maker": "Software-Entwicklungskit",
+   "set": "Everything is Free",
+   "page": "https://github.com/ichbinsoftware/everythingisfree",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "3.Sodium_STEMS.zip",
+     "url": "https://sodium.ichbinsoftware.com/3.Sodium_STEMS.zip",
+     "bytes": 514238754,
+     "sha256": "5e974796489a38aa1bab7f07cfca839aecfe0102384e9f46a1082c717503e627"
+    }
+   ],
+   "note": "28 stems, 140 BPM, G minor",
+   "licence": {
+    "name": "CC0 1.0",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+   }
+  },
+  {
+   "id": "eif-potassium",
+   "title": "Potassium",
+   "maker": "Software-Entwicklungskit",
+   "set": "Everything is Free",
+   "page": "https://github.com/ichbinsoftware/everythingisfree",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "4.Potassium_STEMS.zip",
+     "url": "https://potassium.ichbinsoftware.com/4.Potassium_STEMS.zip",
+     "bytes": 328223653,
+     "sha256": "b3c237f9380254c69ae0f5ebe5550a9cfa0619c8625627be2435962649b194c2"
+    }
+   ],
+   "note": "19 stems, 90 BPM, C major",
+   "licence": {
+    "name": "CC0 1.0",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+   }
+  },
+  {
+   "id": "eif-lithium",
+   "title": "Lithium",
+   "maker": "Software-Entwicklungskit",
+   "set": "Everything is Free",
+   "page": "https://github.com/ichbinsoftware/everythingisfree",
+   "commercial": "yes",
+   "use": "holdout",
+   "files": [
+    {
+     "name": "2.Lithium_STEMS.zip",
+     "url": "https://lithium.ichbinsoftware.com/2.Lithium_STEMS.zip",
+     "bytes": 494065046,
+     "sha256": "830c6d2a91a9238139914cdabc015847b23b29024af28e58445a2a7f641fe516"
+    }
+   ],
+   "note": "38 stems, 124 BPM, G minor",
+   "licence": {
+    "name": "CC0 1.0",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+   }
+  },
+  {
+   "id": "jazzsamba",
+   "title": "JazzSAMBA",
+   "maker": "JazzSAMBA authors",
+   "page": "https://zenodo.org/records/24626406",
+   "commercial": "no",
+   "use": "score",
+   "files": [
+    {
+     "name": "JazzSAMBA-catalog.zip",
+     "url": "https://zenodo.org/api/records/24626406/files/JazzSAMBA-catalog.zip/content",
+     "md5": "md5:f07946a1a086e907e1cef51410fbf4cd",
+     "bytes": 14362,
+     "sha256": "db9e4f78964ce545f7981351c41dd7a51709236ac748afa7597134874832f954",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "JazzSAMBA-async.zip",
+     "url": "https://zenodo.org/api/records/24626406/files/JazzSAMBA-async.zip/content",
+     "md5": "md5:1f437b3f0fec27e106f5a7fa0c64d4fb",
+     "bytes": 10762324672,
+     "sha256": "ad7a01657090708ea1696484b2c544faeaf509eac87d663779cc57572f9392b0",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY-NC-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+   }
+  },
+  {
+   "id": "mshoxxdb",
+   "title": "mshoxxDB v1.2",
+   "maker": "Michael Taenzer",
+   "page": "https://zenodo.org/records/19599752",
+   "commercial": "no",
+   "use": "score",
+   "files": [
+    {
+     "name": "mshoxxDB_v1.2.zip",
+     "url": "https://zenodo.org/api/records/19599752/files/mshoxxDB_v1.2.zip/content",
+     "md5": "md5:0a4b1d1d640cef9d4ee6f027d2bd845a",
+     "bytes": 629747711,
+     "sha256": "1c1e1f9375a15570d18c1cbbd8202453559f706c138d7017f64440ef512ea261",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY-NC-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+   }
+  },
+  {
+   "id": "spheres",
+   "title": "The Spheres Dataset, stereo mix part",
+   "maker": "The Spheres Dataset authors",
+   "page": "https://zenodo.org/records/17347681",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "TheSpheresDataset-StereoMix.zip",
+     "url": "https://zenodo.org/api/records/17347681/files/TheSpheresDataset-StereoMix.zip/content",
+     "md5": "md5:43a5f317d33645ea1446bbefbc931482",
+     "bytes": 2796218501,
+     "sha256": "e5854d7d8466b37a60221f789ec82f2c0139c0d8b0871ee2220dafd0c8da084f",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   }
+  },
+  {
+   "id": "candombe",
+   "title": "Uruguayan candombe drumming",
+   "maker": "Nunes, Rocamora, Jure, Biscainho",
+   "page": "https://zenodo.org/records/6533068",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "candombe_audio.zip",
+     "url": "https://zenodo.org/api/records/6533068/files/candombe_audio.zip/content",
+     "md5": "md5:ccd7f437024807b1a52c0818aa0b7f06",
+     "bytes": 658498237,
+     "sha256": "3e329b2b736b091533fb28573fefea0590d3b8f46dd541bb3960761f1b274b33",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "candombe_annotations.zip",
+     "url": "https://zenodo.org/api/records/6533068/files/candombe_annotations.zip/content",
+     "md5": "md5:f78aff60aa413cb4960c0c77cc31c243",
+     "bytes": 272783,
+     "sha256": "2f074b9b8e574578050a07cc78b65e8e17e857e6b10444ee44e1a46fdd8a4c1e",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY 4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/"
+   }
+  },
+  {
+   "id": "tinyaam",
+   "title": "Tiny AAM",
+   "maker": "Artificial Audio Multitracks authors",
+   "page": "https://zenodo.org/records/6771120",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "tinyAAM.zip",
+     "url": "https://zenodo.org/api/records/6771120/files/tinyAAM.zip/content",
+     "md5": "md5:9121d5ae106747e67721bde0d55f9e00",
+     "bytes": 168412253,
+     "sha256": "c78b54d3e7642549c3ee9166e26bcd775f534c1a3f4a3e0c47ce083750391591",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY 4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/"
+   }
+  },
+  {
+   "id": "giantsteps",
+   "title": "GiantSteps+ EDM Key Dataset",
+   "maker": "GiantSteps+ authors",
+   "page": "https://zenodo.org/records/4153506",
+   "commercial": "unclear",
+   "use": "score",
+   "note": "Licence as marked on the record; the audio is store previews.",
+   "files": [
+    {
+     "name": "audio.zip",
+     "url": "https://zenodo.org/api/records/4153506/files/audio.zip/content",
+     "md5": "md5:8ec9ade888d5a88ce435d7fda031929b",
+     "bytes": 855761126,
+     "sha256": "34abdc154a44022348a5f14e30138a39efac395299bf09eab9458e68a844ee27",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "annotations.zip",
+     "url": "https://zenodo.org/api/records/4153506/files/annotations.zip/content",
+     "md5": "md5:603183d92916313c97dae51edac7655f",
+     "bytes": 408580,
+     "sha256": "5cd9b33338593337933e8b8a9b666269652d64fe9211ce38a957643cd4902b44",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "GiantSteps+.xlsx",
+     "url": "https://zenodo.org/api/records/4153506/files/GiantSteps%2B.xlsx/content",
+     "md5": "md5:79ac74fe9d192514da1ffd686226c77b",
+     "bytes": 130325,
+     "sha256": "84eac0de363605bdfdfee2c291a260da456f809762fe0d2d817b4bf093488fd1",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   }
+  },
+  {
+   "id": "living-room-floor",
+   "title": "Living Room Floor, full song multitrack",
+   "maker": "Mike Vasas",
+   "page": "https://archive.org/details/living-room-floor-mike-vasas-full-song-multitrack",
+   "commercial": "yes",
+   "use": "tune",
+   "files": [
+    {
+     "name": "vasas-lrf-Guitar1-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-Guitar1-full.wav",
+     "md5": "md5:e29ba413ef798ecad7fbd94eb85d13f0",
+     "bytes": 23387270,
+     "sha256": "cf1a6a473a1da722e9b1b256af01cce25e7d5be240c4ad3ff683e7c13b986f2a",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-Guitar2-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-Guitar2-full.wav",
+     "md5": "md5:c7c8a9ae31047d7bb1cb59acb221d357",
+     "bytes": 23387270,
+     "sha256": "405a0da496c243185223e32e335b1c3e524a33d2ca21856cc4f7393361522071",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-Guitar3-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-Guitar3-full.wav",
+     "md5": "md5:5fefc6d75f742e339fdce6c475012f39",
+     "bytes": 23387270,
+     "sha256": "f864d8e06c07baa4cc5e030473452aa83d78444b97724d7588810fcc32cc190b",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-NeoSoulSuitcase-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-NeoSoulSuitcase-full.wav",
+     "md5": "md5:a62189fb4d1761cd4c8a993639a64fbb",
+     "bytes": 46774496,
+     "sha256": "85aeb5f09b8d00d617e8e1ea79c7937d890d6219751667cd90a4de641e34fb2a",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-Phase84-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-Phase84-full.wav",
+     "md5": "md5:c56a79a4c3625d38c2fea0b8403ea844",
+     "bytes": 46774496,
+     "sha256": "bcd8c3e6a91352c157a745de6c6db6c41a72ac47c75f696aec4bdca8d9de4763",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-ThumbjamViolin-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-ThumbjamViolin-full.wav",
+     "md5": "md5:40677cc6a364cbb2f6a911c0c91310a1",
+     "bytes": 46774496,
+     "sha256": "f4bf043d5ced4cd179f528c961a25cfc95972b36498c904ceb4408c34fbf91de",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-dm1-processed-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-dm1-processed-full.wav",
+     "md5": "md5:9007f72ede6e975d2f020a3acb459a78",
+     "bytes": 46774496,
+     "sha256": "4b5587027c702ea13d0710ada64e4a9fe352b94e835d383e0e4325a2064b8fad",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-iFretlessHorns-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-iFretlessHorns-full.wav",
+     "md5": "md5:fcb101832b32c790a62901d468998599",
+     "bytes": 46774496,
+     "sha256": "a12a75c8defe3da917f09eb25e8a0ae7257bd01ffd9ee30b6433e864f7b07adf",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-iSEM-bass-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-iSEM-bass-full.wav",
+     "md5": "md5:6a58d926a72d62b42c3e6eb3b54b3d04",
+     "bytes": 46774496,
+     "sha256": "39202ab00c8f000176a9ab1f32f39ef569edaf066a9aff838c41324b5bb0f1d1",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-rhodes-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-rhodes-full.wav",
+     "md5": "md5:62c68600d3440f5dc7bbfafb22b1135b",
+     "bytes": 46774496,
+     "sha256": "a4c15f28eab454590a6cfed5b77403c9880b806c186be7a7d9bb3fc723e4aeb8",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-stereoguitar-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-stereoguitar-full.wav",
+     "md5": "md5:92329957fb7166b20fb20f0e3d40c982",
+     "bytes": 46774496,
+     "sha256": "94da2c1db7c742d0f762e58d67a886dc1773eee7dc9fe1e9edb8e138d8f7ff7c",
+     "sourceChecksumOk": true
+    },
+    {
+     "name": "vasas-lrf-vocals-all-full.wav",
+     "url": "https://archive.org/download/living-room-floor-mike-vasas-full-song-multitrack/vasas-lrf-vocals-all-full.wav",
+     "md5": "md5:58d3bb4e342e98bbcc0a11bb79e8c797",
+     "bytes": 46774496,
+     "sha256": "8169309bb0c7a2e2a4eed9f1af9c82fe6d9ef8c5f45dfa51b307076570d1251c",
+     "sourceChecksumOk": true
+    }
+   ],
+   "licence": {
+    "name": "CC BY 3.0",
+    "url": "https://creativecommons.org/licenses/by/3.0/"
+   }
+  },
+  {
+   "id": "ghostly-ambience",
+   "title": "Ghostly Ambience",
+   "maker": "doxent",
+   "page": "https://ccmixter.org/files/doxent/56604",
+   "commercial": "yes",
+   "use": "tune",
+   "note": "The two long layers only; the page also offers a mix MP3, dry samples and a sample.",
+   "files": [
+    {
+     "name": "doxent_-_Ghostly_Ambience.zip",
+     "url": "https://ccmixter.org/content/doxent/doxent_-_Ghostly_Ambience.zip",
+     "referer": "https://ccmixter.org/files/doxent/56604",
+     "sha1_base32": "Y3V4Z7J6V6WYGT4PTT5YUFUAC3HGMTBN",
+     "bytes": 20012519,
+     "sha256": "a5ed1b091b0e76732bacac6c1d0ee991cd9d16d6ef1e312f24f42585abfd4022"
+    },
+    {
+     "name": "doxent_-_Ghostly_Ambience_1.zip",
+     "url": "https://ccmixter.org/content/doxent/doxent_-_Ghostly_Ambience_1.zip",
+     "referer": "https://ccmixter.org/files/doxent/56604",
+     "sha1_base32": "BHXWP5WG5VXUBS4T7V5AP2PPKED6BSBU",
+     "bytes": 24705875,
+     "sha256": "e40ca1eab95b3e8c8183c6fe966a996e1ab616ccd693de6fd92962149a359cde"
+    }
+   ],
+   "licence": {
+    "name": "CC BY 3.0",
+    "url": "https://creativecommons.org/licenses/by/3.0/"
+   }
+  }
+ ]
+}

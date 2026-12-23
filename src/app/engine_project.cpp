@@ -3165,6 +3165,10 @@ void Engine::newProject() {
     audioClips_.clear();
     clipSources_.clear();
     audioMix_ = audio::MixReport{};
+    // The stems and the feeds belong to the piece too: without this the last project's stems were in the new one, and
+    // were saved with it.
+    setStems({});
+    setFeeds(audio::Feeds{});
     if (input_ == nullptr) {
         static_cast<void>(installAudio(nullptr));
     }
