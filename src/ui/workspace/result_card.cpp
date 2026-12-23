@@ -59,19 +59,24 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
     const bool isA = card.job == env.viewer->a;
     const bool isB = !env.viewer->b.empty() && card.job == env.viewer->b;
     const bool playable = card.kind == ResultKind::Clip && !card.video.empty() && card.present;
-    if ((card.kind == ResultKind::Still && !card.image.empty() && card.present) || playable) {
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            (ImGui::GetIO().KeyShift ? pickB : pickA)(*env.viewer, card.job);
+    const bool viewable = (card.kind == ResultKind::Still && !card.image.empty() && card.present) || playable;
+    if (viewable && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        (ImGui::GetIO().KeyShift ? pickB : pickA)(*env.viewer, card.job);
+    }
+    if (ImGui::BeginPopupContextItem("##cardmenu")) {
+        if (ImGui::MenuItem("Show as A", nullptr, false, viewable)) {
+            pickA(*env.viewer, card.job);
         }
-        if (ImGui::BeginPopupContextItem("##cardmenu")) {
-            if (ImGui::MenuItem("Show as A")) {
-                pickA(*env.viewer, card.job);
-            }
-            if (ImGui::MenuItem("Compare against this (B)")) {
-                pickB(*env.viewer, card.job);
-            }
-            ImGui::EndPopup();
+        if (ImGui::MenuItem("Compare against this (B)", nullptr, false, viewable)) {
+            pickB(*env.viewer, card.job);
         }
+        ImGui::Separator();
+        // This card's own file, not the one shown as A.
+        const std::filesystem::path file(card.image.empty() ? card.video : card.image);
+        if (ImGui::MenuItem("Reveal in Finder", nullptr, false, !file.empty() && card.present && static_cast<bool>(env.reveal))) {
+            env.reveal(file);
+        }
+        ImGui::EndPopup();
     }
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + cardH), p.raised, 4.0f);
     dl->AddRect(at, ImVec2(at.x + width, at.y + cardH),

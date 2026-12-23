@@ -2345,7 +2345,7 @@ std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) cons
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {
-    drawResultCard(card, width, ResultCardEnv{images, &viewer_.state(), &notes_, &thumbsNow_});
+    drawResultCard(card, width, ResultCardEnv{images, &viewer_.state(), &notes_, &thumbsNow_, viewer_.reveal});
 }
 
 // ---- Details -----------------------------------------------------------------------------------------------------
