@@ -250,6 +250,48 @@ def lag_gain(master, stem_sum, max_lag=None):
     return lag, gain
 
 
+def stem_lag(master, stems, rate, max_lag_s=2.0, block_s=8.0, min_corr=0.3, agree_ms=1.0):
+    """How far `master` is delayed against its stems (samples; positive = master later), agreed stem by stem.
+
+    One correlation of the master with the sum of every stem is not enough: the sum holds alternate takes the master
+    leaves out, and sustained sounds repeat, so its peak sat 13 and 18 ms from the truth on two songs. Here each
+    stem's loudest blocks are matched on their own, on the sample-to-sample difference, so attacks decide; polarity is
+    ignored (some stems are inverted in the master). Returns {"lag", "votes", "stems", "spreadMs"}, or None unless at
+    least two stems agree within `agree_ms` and they outnumber the rest.
+
+    `stems` yields (name, mono array)."""
+    a = np.asarray(master, dtype="float64")
+    n, pad = int(block_s * rate), int(max_lag_s * rate)
+    votes = []
+    for name, x in stems:
+        x = np.asarray(x, dtype="float64")
+        starts = range(0, max(1, min(len(x), len(a)) - n + 1), n)
+        energy = sorted(((float(np.dot(x[i:i + n], x[i:i + n])), i) for i in starts), reverse=True)
+        for e, i in energy[:3]:
+            if e <= 0.0:
+                continue
+            lo, hi = i - pad, i + n + pad
+            z = np.concatenate([np.zeros(max(0, -lo)), a[max(0, lo):hi], np.zeros(max(0, hi - len(a)))])
+            y, z = np.diff(x[i:i + n]), np.diff(z)
+            size = 1 << int(math.ceil(math.log2(len(z) + len(y))))
+            c = np.fft.irfft(np.fft.rfft(z, size) * np.conj(np.fft.rfft(y, size)), size)[:len(z) - len(y) + 1]
+            j = int(np.argmax(np.abs(c)))
+            w = z[j:j + len(y)]
+            r = abs(float(c[j])) / math.sqrt(max(float(np.dot(y, y)) * float(np.dot(w, w)), 1e-30))
+            if r >= min_corr:
+                votes.append((j - pad, r, name))
+    if not votes:
+        return None
+    tol = agree_ms * rate / 1000.0
+    near = max(([v for v in votes if abs(v[0] - c[0]) <= tol] for c in votes), key=lambda g: sum(v[1] for v in g))
+    names = {v[2] for v in near}
+    if len(names) < 2 or len(near) * 2 <= len(votes):
+        return None
+    lags = sorted(v[0] for v in near)
+    return {"lag": int(lags[len(lags) // 2]), "votes": len(near), "of": len(votes), "stems": len(names),
+            "spreadMs": round((lags[-1] - lags[0]) / rate * 1000, 3)}
+
+
 def aligned_correlation(master, stem_sum, lag):
     """Pearson correlation between master and stem sum once `lag` samples are removed."""
     a, b = np.asarray(master, dtype="float64"), np.asarray(stem_sum, dtype="float64")

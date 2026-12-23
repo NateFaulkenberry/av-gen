@@ -108,6 +108,31 @@ def test_lag_and_gain():
     assert lag == -37
 
 
+def test_stem_lag_survives_takes_the_master_leaves_out():
+    """The master holds two of the stems, one inverted; the sum also holds a loud repeating take it does not."""
+    rate, rng = 8000, np.random.default_rng(3)
+    n = 20 * rate
+
+    def hits(times, seed):
+        x, r = np.zeros(n), np.random.default_rng(seed)
+        for t in times:
+            i = int(t * rate)
+            x[i:i + 400] += r.standard_normal(400) * np.exp(-np.arange(400) / 80.0)
+        return x
+    kick = hits(np.sort(rng.uniform(0.5, 19, 40)), 1)
+    hat = hits(np.sort(rng.uniform(0.5, 19, 60)), 2)
+    unused = 4.0 * np.sin(2 * np.pi * 50 * np.arange(n) / rate)
+    hum = 2.0 * np.sin(2 * np.pi * 50 * np.arange(n) / rate + 1.0)   # held bass in both, at another phase
+    late = 271
+    master = np.concatenate([np.zeros(late), kick - hat])[:n] + hum
+    stems = [("kick", kick), ("hat", hat), ("unused", unused)]
+    got = labio.stem_lag(master, stems, rate)
+    assert got["lag"] == late and got["stems"] == 2
+    whole, _ = labio.lag_gain(master, kick + hat + unused)           # why the sum is not used
+    assert abs(whole - late) > 8
+    assert labio.stem_lag(master, [("noise", rng.standard_normal(n))], rate) is None
+
+
 # ---- truth validation -------------------------------------------------------
 def good_truth():
     return {"format": "avgen-music-lab-truth", "version": 1, "id": "x", "title": "t", "origin": "real",

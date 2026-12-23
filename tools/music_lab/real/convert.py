@@ -180,13 +180,18 @@ def convert_eif(lab, spec, groups_all, force=False):
     mix = os.path.join(songdir, "mix.wav")
     stem_paths = {k: os.path.join(songdir, "stems", k + ".wav") for k in raw}
     mi = labio.info(mix)
-    # lag and gain between the supplied master and the plain sum of every stem
+    # where the stems sit in the supplied master (agreed stem by stem), and the plain sum's gain there
     s, rate = labio.stem_sum_mono(list(stem_paths.values()))
     m, _ = labio.mono_of(mix)
-    lag, gain = labio.lag_gain(m, s, max_lag=rate * 20)
+    found = labio.stem_lag(m, ((k, labio.mono_of(p)[0]) for k, p in stem_paths.items()), rate)
+    if found is None:
+        raise ValueError("%s: the stems do not agree on where they sit in the master" % sid)
+    lag = found["lag"]
+    lag_s = offset = lag / rate
     corr = labio.aligned_correlation(m, s, lag)
-    lag_s = lag / rate
-    offset = lag_s if corr >= 0.2 else 0.0
+    aa, bb = (m[lag:], s) if lag >= 0 else (m, s[-lag:])
+    n = min(len(aa), len(bb))
+    gain = float((aa[:n] * bb[:n]).sum() / max(float((bb[:n] ** 2).sum()), 1e-30))
     # groups
     gstems = {}
     for g, spec_g in groups.items():
@@ -206,6 +211,8 @@ def convert_eif(lab, spec, groups_all, force=False):
                              for k, p in stem_paths.items()}
     t["masterAlignment"] = {"lagSamples": lag, "lagSeconds": round(lag_s, 6), "gain": round(gain, 4),
                             "correlation": round(corr, 4), "shiftApplied": offset != 0.0,
+                            "agreeingBlocks": found["votes"], "ofBlocks": found["of"], "agreeingStems": found["stems"],
+                            "spreadMs": found["spreadMs"],
                             "stemSumSeconds": round(len(s) / rate, 4), "masterSeconds": round(mi["seconds"], 4)}
     t["provenance"].update({"tempo": "published", "keys": "published", "activity": "rule"})
     t["notes"] += ["mix.wav is the artist's master, kept as supplied; it is not the stem sum (gain %.3f, lag %.1f ms, "
