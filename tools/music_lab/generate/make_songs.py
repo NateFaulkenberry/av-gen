@@ -562,7 +562,8 @@ def g6(out):
     for k in ph:
         s.add("shaker", 10.0 + k * step, mf.hat(rs, 0.3), gain=0.5 + 0.5 * rs.random(), pan=-0.4)
     for k in pt:
-        s.add("tick", 10.0 + k * step, mf.click(0.5, 0.003), gain=0.5 + 0.5 * rt.random(), pan=0.4)
+        s.add("tick", 10.0 + k * step, synth(6500.0, 0.03, attack=0.001, release=0.01, tau=0.008, amp=0.4),
+              gain=0.5 + 0.5 * rt.random(), pan=0.4)
     rb = s.sub_rng(3)
     t = 12.0
     while True:
