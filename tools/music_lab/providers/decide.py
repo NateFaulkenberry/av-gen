@@ -18,6 +18,8 @@ Choices the rule leaves open, fixed here:
 * Beat scores are given plain and shifted. Shifted: one shift per song per method, the median offset of each
   estimated beat to its nearest true beat, removed from beats and bar lines alike; used only when it is at most
   200 ms, else none. The shifted score decides beats and bar lines.
+* A capability the candidate never answers on any song (no section estimate in any file, say) is reported as "not
+  offered", with no verdict, rather than as a loss of everything. A baseline that never answers still scores 0.
 * Without --deciding every set present is included and the verdict is marked exploratory. With --deciding only
   the sets the table names count, and generated songs, the seven core real songs and holdout songs are out.
 """
@@ -142,6 +144,16 @@ def judge(rows, least, sets, extra=None):
     return out
 
 
+OFFER_FIELD = {"beatF": "beats", "downbeatF": "downbeats", "tempoRight": "tempo", "boundaryF3": "sections",
+               "groupingF": "sections", "keyWeighted": "keys"}
+
+
+def offers(ests, measure):
+    """True when any estimate of the method carries the field behind this measure."""
+    f = OFFER_FIELD[measure]
+    return any(e.get(f) is not None for e in ests.values())
+
+
 def decide(truths, est_a, est_b, deciding=False, a_name="A", b_name="B"):
     """truths: {id: truth}; est_a, est_b: {id: estimate}. A song counts when either method has an estimate."""
     ids = sorted(i for i in truths if (i in est_a or i in est_b) and truths[i].get("use") != "holdout")
@@ -160,7 +172,12 @@ def decide(truths, est_a, est_b, deciding=False, a_name="A", b_name="B"):
     for cap, (meas, least, dsets, extra) in CAPABILITIES.items():
         sets = dsets if deciding else tuple(allsets)
         variants = [("plain", False)] + ([("shifted", True)] if meas in SHIFTED else [])
-        entry = {"measure": meas, "leastGain": least, "sets": list(sets), "variants": {}}
+        entry = {"measure": meas, "leastGain": least, "sets": list(sets), "variants": {},
+                 "offeredByA": offers(est_a, meas), "offeredByB": offers(est_b, meas)}
+        if not entry["offeredByB"]:
+            entry["decidingVariant"] = "plain"
+            rep["capabilities"][cap] = entry
+            continue
         for vname, shift in variants:
             rows = []
             for i in ids:
@@ -184,13 +201,16 @@ def to_text(rep):
         L.append("== %s: %s, least gain %.2f, sets %s%s" % (
             cap, e["measure"], e["leastGain"], ", ".join(e["sets"]),
             " (the shifted score decides)" if e["decidingVariant"] == "shifted" else ""))
+        if not e["offeredByB"]:
+            L += ["  %s gives no answer for this on any song: not offered, no verdict." % rep["b"], ""]
+            continue
         for vname, v in e["variants"].items():
             L.append("  [%s]" % vname)
             for st, d in v["sets"].items():
                 L.append("    %-6s n=%-3d  A %.3f  B %.3f  gain %s%s" % (
                     st, d["n"], d["meanA"], d["meanB"], f(d["gain"]),
                     "  gain at 0.5 s %s" % f(d["extraGain"]) if "extraGain" in d else ""))
-            L.append("    pooled n=%d  mean gain %s  95%% interval [%s, %s]  largest set loss %s" % (
+            L.append("    pooled n=%d  mean gain %s  95%% interval [%s, %s]  weakest set (n>=10) %s" % (
                 v["n"], f(v["meanGain"]), f(v["lo"]), f(v["hi"]),
                 "-" if not v["worstSet"] else "%s %s" % (v["worstSet"]["set"], f(v["worstSet"]["gain"]))))
             L.append("    clearly better: %s%s" % ("yes" if v["clearly"] else "no",

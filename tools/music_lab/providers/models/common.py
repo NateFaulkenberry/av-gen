@@ -68,9 +68,10 @@ def drive(script, args, items, out_dir, name_of, extra=()):
             failed += 1
             print("FAILED", name_of(it), r.stderr.strip()[-300:], flush=True)
             continue
-        json.loads(r.stdout)
+        line = r.stdout.strip().splitlines()[-1]          # libraries may print before the JSON, which is the last line
+        json.loads(line)
         with open(dest, "w") as f:
-            f.write(r.stdout)
+            f.write(line + "\n")
         print("ok", name_of(it), flush=True)
     return failed
 

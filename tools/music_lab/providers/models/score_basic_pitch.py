@@ -93,9 +93,18 @@ def direction_agreement(ref, est, duration):
 
 
 def read_midi_notes(path):
-    import pretty_midi
-    pm = pretty_midi.PrettyMIDI(path)
-    return sorted([float(n.start), float(n.end), int(n.pitch)] for i in pm.instruments for n in i.notes)
+    """[start, end, pitch] of every note, in seconds through the file's tempo map (mido, which also reads the files
+    pretty_midi rejects as 'corrupt' for a very large last tick)."""
+    import mido
+    t, on, notes = 0.0, {}, []
+    for msg in mido.MidiFile(path):
+        t += msg.time
+        if msg.type == "note_on" and msg.velocity > 0:
+            on.setdefault((msg.channel, msg.note), []).append(t)
+        elif msg.type in ("note_off", "note_on") and on.get((msg.channel, msg.note)):
+            s0 = on[(msg.channel, msg.note)].pop(0)
+            notes.append([s0, max(t, s0 + 0.01), msg.note])
+    return sorted(notes)
 
 
 def role_of(stem):
@@ -110,6 +119,10 @@ def score_stem(ref, est_notes, duration):
         out[name] = None if r is None else r[0]
         if name == "noteF" and r:
             out["precision"], out["recall"] = r[1], r[2]
+    # diagnostic only: the best whole-octave shift of the estimate, picked using the truth, so an upper bound. A stem
+    # whose MIDI is written an octave off the sound the instrument makes would otherwise look like a failure of the model
+    best = max(((note_f(ref, [[s, e, p + k] for s, e, p in est]) or (0,))[0], k) for k in (-24, -12, 0, 12, 24)) if est and ref else (0.0, 0)
+    out["noteFBestOctave"], out["bestOctaveShift"] = best[0], best[1]
     rr, er = pitch_range(ref), pitch_range(est)
     if rr and er:
         out["lowErr"], out["highErr"] = er[0] - rr[0], er[1] - rr[1]
@@ -129,7 +142,9 @@ def med(xs):
 def summarise(stems):
     def agg(rows):
         d = {"stems": len(rows), "noteFMedian": med(r["noteF"] for r in rows),
-             "pitchClassFMedian": med(r["pitchClassF"] for r in rows), "onsetFMedian": med(r["onsetF"] for r in rows),
+             "pitchClassFMedian": med(r["pitchClassF"] for r in rows),
+             "noteFBestOctaveMedian": med(r["noteFBestOctave"] for r in rows),
+             "stemsWithOctaveShift": sum(1 for r in rows if r["bestOctaveShift"] != 0), "onsetFMedian": med(r["onsetF"] for r in rows),
              "noteFMean": float(np.mean([r["noteF"] for r in rows])) if rows else None,
              "stemsAtLeast060": sum(1 for r in rows if r["noteF"] >= 0.60),
              "rangeWithin2Share": float(np.mean([bool(r.get("rangeWithin2")) for r in rows])) if rows else None,
