@@ -361,6 +361,19 @@ bool ProjectController::setDirection(const std::string& field, std::string text)
     return writeDirection(json{{"field", field}, {"text", std::move(text)}});
 }
 
+std::uint64_t ProjectController::documentId() {
+    const std::string file = store_->session.project.file;
+    if (file != documentFile_) {
+        const bool saving = running_ == "save" || running_ == "saveAs";
+        const bool renamed = !file.empty() && (saving || fs::path(file).lexically_normal().string() == savedTo_);
+        if (!renamed) {
+            ++documentId_;
+        }
+        documentFile_ = file;
+    }
+    return documentId_;
+}
+
 bool ProjectController::keepDirection(const std::string& field) {
     return writeDirection(json{{"field", field}, {"keep", true}});
 }
@@ -537,6 +550,7 @@ void ProjectController::finished(const FlowStep& step) {
         } else if (what == "save" && hooks_.becameCurrent && !store_->session.project.file.empty()) {
             hooks_.becameCurrent(store_->session.project.file);
         }
+        savedTo_ = (what == "save" || what == "saveAs") ? d.file.lexically_normal().string() : std::string{};
         if (what == "save" || what == "saveAs") {
             store_->notify({.severity = Severity::Success, .title = "Saved", .source = "Project", .toast = true},
                            now);

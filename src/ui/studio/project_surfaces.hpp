@@ -45,7 +45,7 @@ struct SurfaceHost {
 // leaves the box.
 struct DirectionBox {
     std::array<char, 4001> buf{}; // 1000 characters of up to four bytes, and the end
-    std::string project;          // the project the buffer belongs to; another one reseeds it
+    std::uint64_t project = 0;    // the project the buffer belongs to (`documentId`); another one reseeds it
     bool seeded = false;
     bool edited = false;          // typed into since the last commit
     bool wasActive = false;

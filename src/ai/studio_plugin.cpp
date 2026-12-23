@@ -12,8 +12,8 @@ namespace {
 constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",        "art-apps",
                                          "houdini-authoring", "designer-authoring", "rigged-models",
                                          "painter-authoring", "sampler-authoring", "shader-layers",
-                                         "audio-analysis"};
-constexpr const char* kOrchestratorSkill = "audio-analysis";
+                                         "audio-analysis",    "audio-visual-direction"};
+constexpr const char* kOrchestratorSkills[] = {"audio-analysis", "audio-visual-direction"};
 }
 
 const std::vector<std::string>& studioSkillNames() {
@@ -33,6 +33,7 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     if (role == "engine") {
         out.push_back(name("shader-layers")); // ADR-3186: the engine agent writes shader layers; the art agent does not
         out.push_back(name("audio-analysis")); // ADR-3200: it sets feeds and applies sections; the art agent hears no music
+        out.push_back(name("audio-visual-direction"));
     }
     if (role == "art" && apps.any()) {
         out.push_back(name("art-apps"));
@@ -55,24 +56,27 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     return out;
 }
 
-fs::path orchestratorSkillFolder(const fs::path& pluginDir) {
-    if (pluginDir.empty()) {
-        return {};
+std::vector<fs::path> orchestratorSkillFolders(const fs::path& pluginDir) {
+    std::vector<fs::path> out;
+    if (pluginDir.empty() || !rulePathSafe(pluginDir.string())) {
+        return out;
     }
-    fs::path folder = pluginDir / "skills" / kOrchestratorSkill;
-    return rulePathSafe(folder.string()) ? folder : fs::path{};
+    for (const char* skill : kOrchestratorSkills) {
+        out.push_back(pluginDir / "skills" / skill);
+    }
+    return out;
 }
 
 std::string orchestratorSkillText(const fs::path& pluginDir) {
-    const fs::path folder = orchestratorSkillFolder(pluginDir);
-    if (folder.empty()) {
+    const std::vector<fs::path> folders = orchestratorSkillFolders(pluginDir);
+    if (folders.empty()) {
         return {};
     }
     return fmt::format(
         "\n\nMUSIC. When a request depends on how the song behaves (what its sections, stems or key moments are, or a scene, "
-        "cut or feed choice built on them), Read {} first and follow it. Making one thing follow one stem or signal does not "
-        "need it.",
-        (folder / "SKILL.md").string());
+        "cut or feed choice built on them), Read {} first and follow it. Before you plan how a scene answers its music, Read "
+        "{} too, and give the agents its short plan. Making one thing follow one stem or signal needs neither.",
+        (folders[0] / "SKILL.md").string(), (folders[1] / "SKILL.md").string());
 }
 
 std::vector<fs::path> studioPluginCandidates(const fs::path& executable) {
