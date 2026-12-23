@@ -16,10 +16,14 @@
 //   usebpy                 fail with "name 'bpy' is not defined" unless the prelude imported bpy (the CLI namespace is empty)
 //   signal <pid>           a null signal (kill 0) to a process outside the run
 //   selfsignal             fork a child and kill it: the run's own processes stay signalable
+//   detach <setsid|double|hop> <file>   start a process that leaves the run's process group (tests/tools/detach.hpp) and
+//                          write its pid to <file>
+//   launch <app>           ask Launch Services to open an application bundle, as a script could through ctypes
 //   fail <message>         answer as a failed tool call (isError)
 //   symlink <target> <path> make a symbolic link at <path>
-//   plant <result|source> <symlink|hardlink> <target>   as the run ends, replace the run's result file (a direct run) or
-//                          the source .blend Studio's epilogue saved with a link to <target>
+//   plant <result|source> <symlink|hardlink|fifo> <target>   as the run ends, replace the run's result file (a direct
+//                          run, or Houdini's) or the source scene Studio's epilogue saved with a link to <target> (or a
+//                          pipe nobody writes to)
 //   glb <path> <r g b> [<er eg eb>]   write a valid GLB: one tall box (an obelisk), that base colour and emission
 //   png <path> <r g b>     write a valid 96x160 PNG: a vertical gradient from that colour (0..255) to a darker one
 //
@@ -60,6 +64,8 @@
 //   points <path> <count>  write a placements file ({"points": [[px..sz] x count]}); a relative path is the art folder's
 //   pid                    report this process's pid                       die <code>     exit at once, mid-call
 
+#include "detach.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -79,6 +85,7 @@
 #include <vector>
 
 #if defined(__APPLE__)
+#include <CoreServices/CoreServices.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #endif
@@ -636,6 +643,21 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                 ::waitpid(child, &status, 0);
             }
             steps.push_back(step(op, "child", ok, err));
+        } else if (op == "detach") {
+            std::string file;
+            words >> file;
+            detach(arg, file);
+            steps.push_back(step(op, file, true, 0));
+        } else if (op == "launch") {
+#if defined(__APPLE__)
+            const CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+                nullptr, reinterpret_cast<const UInt8*>(arg.data()), static_cast<CFIndex>(arg.size()), true);
+            const OSStatus status = LSOpenCFURLRef(url, nullptr);
+            CFRelease(url);
+            steps.push_back(step(op, arg, status == noErr, static_cast<int>(status)));
+#else
+            steps.push_back(step(op, arg, false, ENOENT));
+#endif
         } else if (op == "sleep") {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(arg.c_str())));
             steps.push_back(step(op, arg, true, 0));
@@ -749,18 +771,23 @@ json executeCode(const std::string& code, const std::string& blendFile, bool& fa
     return out;
 }
 
+void plantAt(const std::string& file, const std::string& how, const std::string& target) {
+    ::unlink(file.c_str());
+    if (how == "hardlink") {
+        (void)::link(target.c_str(), file.c_str());
+    } else if (how == "fifo") {
+        (void)::mkfifo(file.c_str(), 0600);
+    } else {
+        (void)::symlink(target.c_str(), file.c_str());
+    }
+}
+
 // The links `plant` asked for, now that the run's files are written.
 void applyPlants() {
     for (const auto& [what, how, target] : gPlants) {
         const std::string& file = what == "result" ? gResultFile : gSourceFile;
-        if (file.empty()) {
-            continue;
-        }
-        ::unlink(file.c_str());
-        if (how == "hardlink") {
-            (void)::link(target.c_str(), file.c_str());
-        } else {
-            (void)::symlink(target.c_str(), file.c_str());
+        if (!file.empty()) {
+            plantAt(file, how, target);
         }
     }
     gPlants.clear();
@@ -888,9 +915,23 @@ void serveRequest(const json& req, const std::string& licence, int calls) {
         int err = 0;
         if (writeFile(hip, "HouNC fake scene\n", err)) {
             doc["hipSaved"] = hip;
+            gSourceFile = hip;
         }
     }
     const std::string result = req.value("result", std::string{});
+    // Studio reads the result as soon as it is there: a planted one takes its place, the scene's link is there before it.
+    gResultFile.clear();
+    std::array<std::string, 3> planted;
+    for (const auto& p : gPlants) {
+        if (p[0] == "result") {
+            planted = p;
+        }
+    }
+    applyPlants();
+    if (!planted[0].empty()) {
+        plantAt(result, planted[1], planted[2]);
+        return;
+    }
     {
         std::ofstream out(result + ".tmp");
         out << doc.dump();

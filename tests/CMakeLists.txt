@@ -328,13 +328,15 @@ if(UNIX)
     add_dependencies(avgen_tests avgen_fake_blender_mcp)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_BLENDER_MCP="$<TARGET_FILE:avgen_fake_blender_mcp>")
     if(APPLE)
-        target_link_libraries(avgen_fake_blender_mcp PRIVATE "-framework IOKit" "-framework CoreFoundation")
+        target_link_libraries(avgen_fake_blender_mcp PRIVATE "-framework IOKit" "-framework CoreFoundation"
+                                                             "-framework CoreServices")
     endif()
     # ADR-3092: the same stand-in as Houdini's hython, alone in a folder of its own (its "installation"), named hython.
     add_executable(avgen_fake_hython "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
     target_link_libraries(avgen_fake_hython PRIVATE nlohmann_json::nlohmann_json)
     if(APPLE)
-        target_link_libraries(avgen_fake_hython PRIVATE "-framework IOKit" "-framework CoreFoundation")
+        target_link_libraries(avgen_fake_hython PRIVATE "-framework IOKit" "-framework CoreFoundation"
+                                                             "-framework CoreServices")
     endif()
     set_target_properties(avgen_fake_hython PROPERTIES OUTPUT_NAME hython
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake-houdini/bin")

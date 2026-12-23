@@ -261,7 +261,8 @@ public:
     void stop();
     // Tests: the scratch folder of this configuration (empty before the first call); the sandbox profile it last wrote.
     [[nodiscard]] std::filesystem::path scratch() const;
-    [[nodiscard]] Result<std::string> profileFor(const std::filesystem::path& project);
+    [[nodiscard]] Result<std::string> profileFor(const std::filesystem::path& project,
+                                                 const std::string& runMark = {});
 
 private:
     struct Run {
@@ -325,6 +326,7 @@ private:
     // What a cancel reaches, under its own mutex so a cancel never waits behind a run.
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // the run's process group
+    std::string runningMark_; // and its mark (ai/run_processes)
 };
 
 } // namespace avgen::ai
