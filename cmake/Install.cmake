@@ -95,6 +95,7 @@ _avgen_licence("GLM" "MIT (or the Happy Bunny Licence)" "1.0.3" "${glm_SOURCE_DI
 _avgen_licence("nlohmann/json" "MIT" "v3.12.0" "${nlohmann_json_SOURCE_DIR}" LICENSE.MIT)
 _avgen_licence("miniaudio" "MIT-0 or public domain" "0.11.25" "${miniaudio_SOURCE_DIR}" LICENSE)
 _avgen_licence("KissFFT" "BSD-3-Clause" "131.2.0" "${kissfft_SOURCE_DIR}" COPYING LICENSES/BSD-3-Clause)
+_avgen_licence("libebur128" "MIT" "v1.2.6" "${libebur128_SOURCE_DIR}" COPYING)
 _avgen_licence("fastgltf" "MIT" "v0.9.0" "${fastgltf_SOURCE_DIR}" LICENSE.md)
 _avgen_licence("meshoptimizer" "MIT" "v1.2" "${meshoptimizer_SOURCE_DIR}" LICENSE.md)
 _avgen_licence("stb" "MIT or public domain" "2c980bb" "${stb_SOURCE_DIR}" LICENSE)

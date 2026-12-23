@@ -14,6 +14,7 @@ research conclusion; details and alternatives are in `docs/research/`.
 | Lucide | 0.460.0 (`lucide-font` release, `lucide.ttf`) | ISC | interface icons, merged into both faces | one consistent line-icon set with an icon font build (ADR-2291) |
 | miniaudio | 0.11.25 | MIT-0 / public domain | decoding (WAV/FLAC/MP3), output device, capture device (live input, 1.1), WAV encoding | one permissive header for I/O and decode on all platforms; ADR-003 |
 | KissFFT | 131.2.0 (compiled directly, float) | BSD-3 | real FFT | scalar and portable, bit-identical goldens; ADR-004 |
+| libebur128 | v1.2.6 (commit 67b33abe, compiled directly) | MIT | integrated, short-term and range loudness and true peak (`src/music/loudness`), background only | the reference implementation of ITU-R BS.1770 / EBU R128; one C file; music intelligence package G |
 | fmt | 12.2.0 | MIT | formatting | used by spdlog and `Error` |
 | spdlog | v1.17.0 (external fmt) | MIT | logging | mature, async-capable |
 | GLM | 1.0.3 | MIT | math | GLSL-like, `GLM_FORCE_DEPTH_ZERO_TO_ONE` for WebGPU depth |
