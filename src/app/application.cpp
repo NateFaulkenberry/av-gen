@@ -37,6 +37,9 @@
 #include "app/open_history.hpp"
 #include "assets/video_writer.hpp"
 
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
@@ -105,6 +108,24 @@ namespace avgen::app {
 constexpr std::uint32_t kRenderPreviewAtlas = 512;
 
 namespace {
+// Shows `file` in Finder with the file selected (macOS `open -R`); a file that is not there, or another platform, opens
+// the folder it would be in.
+void revealFile(const std::filesystem::path& file) {
+    std::error_code ec;
+#ifdef __APPLE__
+    if (std::filesystem::exists(file, ec)) {
+        const std::string path = file.string();
+        char* const argv[] = {const_cast<char*>("open"), const_cast<char*>("-R"), const_cast<char*>(path.c_str()), nullptr};
+        pid_t pid = 0;
+        if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) == 0) {
+            int status = 0;
+            (void)waitpid(pid, &status, 0);
+            return;
+        }
+    }
+#endif
+    (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+}
 // "a:b:c" -> {"a","b","c"}. Empty tokens are dropped so a trailing separator is not an arm.
 std::vector<std::string> splitList(std::string_view spec, char sep) {
     std::vector<std::string> out;
@@ -1897,7 +1918,7 @@ void Application::initStudioShell() {
         // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
         log::info("create: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     create_->openNote = [this](const std::string& node) {
