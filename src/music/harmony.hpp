@@ -87,10 +87,10 @@ enum class KeyProfile : std::uint8_t {
 [[nodiscard]] const char* keyProfileName(KeyProfile p);
 
 struct KeyConfig {
-    KeyProfile profile = KeyProfile::Krumhansl;
+    KeyProfile profile = KeyProfile::Diatonic; // chosen on the aam and generated tune sets only (see ADR)
     // Under this correlation with the best key, or this flat a pitch-class profile, the answer is "no clear key".
-    float minCorrelation = 0.5f;
-    float maxEntropy = 0.985f; // entropy of the profile over log(12): 1 is every pitch class equally present
+    float minCorrelation = 0.4f;
+    float maxEntropy = 0.99f; // entropy of the profile over log(12): 1 is every pitch class equally present
     double minSectionSeconds = 4.0; // a shorter section is not given a key of its own
 };
 

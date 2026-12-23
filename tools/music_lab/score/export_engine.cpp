@@ -1,7 +1,7 @@
 // avgen_music_export: what AV Gen's own analysis says about a song, written in the music lab's estimate format
 // (tools/music_lab/FORMAT.md, method "engine") so the lab's scorer can set it beside a song's truth.
 //
-//   avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] [--method-version TEXT] [--stems]
+//   avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] [--method-version TEXT] [--stems] [--key-profile krumhansl|temperley|diatonic]
 //
 // It runs exactly what the engine runs with default settings and nothing more: `AnalysisTrack::analyze` on the
 // mix, `detectStructure` on that track, `music::findEvents`, `music::findKeys` over a chroma pass and
@@ -142,12 +142,13 @@ json keyJson(const music::KeyEstimate& e) {
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] "
-                             "[--method-version TEXT] [--stems]\n");
+                             "[--method-version TEXT] [--stems] [--key-profile krumhansl|temperley|diatonic]\n");
         return 2;
     }
     const std::filesystem::path dir = argv[1];
     std::string outPath, input = "mix", version = "unversioned";
     bool withStems = false;
+    music::KeyConfig keyConfig;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--stems") {
@@ -156,6 +157,22 @@ int main(int argc, char** argv) {
             outPath = argv[++i];
         } else if (a == "--input" && i + 1 < argc) {
             input = argv[++i];
+        } else if (a == "--key-profile" && i + 1 < argc) {
+            const std::string p = argv[++i];
+            if (p == "krumhansl") {
+                keyConfig.profile = music::KeyProfile::Krumhansl;
+            } else if (p == "temperley") {
+                keyConfig.profile = music::KeyProfile::Temperley;
+            } else if (p == "diatonic") {
+                keyConfig.profile = music::KeyProfile::Diatonic;
+            } else {
+                std::fprintf(stderr, "unknown key profile '%s'\n", p.c_str());
+                return 2;
+            }
+        } else if (a == "--key-min-correlation" && i + 1 < argc) {
+            keyConfig.minCorrelation = std::stof(argv[++i]);
+        } else if (a == "--key-max-entropy" && i + 1 < argc) {
+            keyConfig.maxEntropy = std::stof(argv[++i]);
         } else if (a == "--method-version" && i + 1 < argc) {
             version = argv[++i];
         } else {
@@ -374,7 +391,7 @@ int main(int argc, char** argv) {
             if (chroma.frames.empty()) {
                 chroma = music::computeChroma(*file);
             }
-            const music::SongKeys keys = music::findKeys(song, chroma);
+            const music::SongKeys keys = music::findKeys(song, chroma, keyConfig);
             est["keys"] = json::array();
             if (keys.whole.key) {
                 est["keys"].push_back(keyJson(keys.whole));
