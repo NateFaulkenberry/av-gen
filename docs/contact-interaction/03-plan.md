@@ -1,0 +1,213 @@
+# Contact and interaction: plan
+
+## 1. Architecture
+
+```
+clips, body paths, crowd state, moving nodes, interactions, authored contacts
+        |
+   detectors              src/contact/detect_*      run at the end of each simulation step
+        |
+   contact log            src/contact/contact_log   one stream; checkpointed as a length
+        |
+   rules -> responses     src/contact/rules         records what fired and what did not
+        |
+   bend, mark, glow, ripple, burst, sound, signal, effect, pulse
+   timeline lane, contact.* tools, reach IK
+```
+
+| Piece | Where |
+|---|---|
+| Record, log, checkpoint | `src/contact/contact_log.*` (new) |
+| Detectors: feet, bodies, landings, water | `src/contact/detect_*.cpp` (new) |
+| Surface names | `src/contact/surface.*` (new), over `ground_query` and biome weights |
+| Rules, budgets, overrides | `src/contact/rules.*`, `src/contact/responses/*` (new) |
+| Contact map | `src/rendering/contact_map.*`, `shaders/contact_map.wgsl` (new) |
+| Scan job and cache | `src/contact/contact_scan.*` (new) |
+| Walk clock | `src/scene/animation.*`, `src/entity/entity.cpp`, `src/scene/composition.cpp` |
+| Hooks in the step and seek | `src/scene/composition.cpp`, beside the history and director checkpoints |
+| Tools | `src/api/contact_tools.cpp` (new), schema, generated catalogues |
+| Studio | A contact lane in the timeline |
+
+The record, rule format, surfaces, tiers and costs are in 02-options, sections 3, 4, 6 and 9.
+
+## 2. Determinism
+
+- Contacts are written only by the fixed step, on play and on seek replay alike.
+- A checkpoint holds the log length and open contacts. Its key includes contact settings, so an edit invalidates it.
+- Marks, bend, ripples and bursts are functions of the log and the current time. They hold no state and need no checkpoint.
+- Queries read the scan at the project's output frame rate, so the same question has the same answer after a play, a scrub and an offline render.
+- Equality is exact at the same frame rate. Two renders at different rates agree on which contacts occur in ordinary motion, but not bit for bit. Live playback is approximate; a paused or scrubbed frame is exact unless the seek budget is exceeded, and then the reply says so.
+
+## 3. Queries
+
+Four read tools: `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`. Four edit tools, each undoable: `contact.set_rule`, `contact.set_surface`, `contact.set_tier`, `contact.set_override`, with removal by name through the same calls. All take a shot name or a start and end. Long replies are paged and summarised first. **Names and numbers below are invented.**
+
+**1. What did this character touch during this shot?**
+```json
+contact.query {"entity": "visitor", "shot": "meadow"}
+{"range": [12.0, 20.0], "source": "scan", "fps": 60, "exact": true, "total": 19,
+ "summary": {"foot": 16, "body": 2, "hand": 1},
+ "contacts": [{"id": "visitor/left_foot/21", "kind": "foot", "with": "ground", "surface": "moss",
+               "begin": 12.31, "end": 12.92, "point": [4.1, 0.2, -7.7], "intensity": 0.6}],
+ "next": "19:1"}
+```
+
+**2. Did the foot actually contact the ground?**
+```json
+contact.explain {"entity": "visitor", "part": "left_foot", "at": 14.2}
+{"answer": "no", "state": "near_miss", "gap": 0.043, "tolerance": 0.02,
+ "detail": "The walk plants this foot from 14.05 to 14.61, but it is drawn 4.3 cm above the ground.",
+ "reason": "leg at full reach", "lastContact": {"id": "visitor/left_foot/22", "end": 13.58}}
+```
+
+**3. Which plants were affected?**
+```json
+contact.query {"entity": "visitor", "shot": "meadow", "with": "plants"}
+{"total": 7, "plants": [{"node": "ferns", "instance": 118, "begin": 15.02, "end": 15.40,
+                         "bend": 0.7, "settledAt": 17.1}],
+ "crowd": {"plants": 212, "area": 38.5, "detail": "Crowd contacts are counted, not listed."}}
+```
+
+**4. Did the water reaction trigger?**
+```json
+contact.responses {"shot": "shore", "surface": "water"}
+{"fired": 5, "suppressed": 1, "responses": [
+  {"contact": "visitor/right_foot/40", "rule": "shore ripples", "do": "ripple", "fired": true, "at": 31.07},
+  {"contact": "visitor/right_foot/40", "rule": "shore ripples", "do": "burst", "fired": false,
+   "reason": "budget", "detail": "64 bursts were already active."}]}
+```
+With no contact at all: `{"fired": 0, "contacts": 0, "nearest": {"part": "right_foot", "gap": 0.31, "at": 30.9}}`.
+
+**5. What audio events were generated?**
+```json
+contact.responses {"shot": "meadow", "do": ["sound", "signal"]}
+{"signals": [{"name": "contact.moss", "at": 12.31, "strength": 0.6, "contact": "visitor/left_foot/21"}],
+ "sounds": [], "detail": "No rule in this shot plays a sound."}
+```
+Until the sound step is built, the reply says sound playback is not available.
+
+**6. Why didn't the character's hand reach the object?**
+```json
+contact.explain {"entity": "visitor", "part": "right_hand", "target": "lantern", "shot": "meadow"}
+{"answer": "not reached", "attempts": [{"begin": 17.0, "closestAt": 17.8, "gap": 0.22, "reason": "too_far",
+   "needed": 0.81, "reach": 0.59, "detail": "The character stopped 22 cm short of arm's length."}],
+ "suggest": "Move the approach spot 25 cm closer."}
+```
+If nothing was attempted: `{"answer": "not attempted", "detail": "No interaction asked this hand to reach the lantern."}`
+
+| Reason | How it is known |
+|---|---|
+| too_far | Target distance exceeds the arm's reach |
+| joint_limit | Within reach, but the arm angle is past its limit |
+| blocked | An obstacle lies between shoulder and target, or the claim was held by someone else |
+| timing | The reach ended, or was interrupted, before the hand arrived |
+| target_moved | The target moved more than the tolerance after the reach began |
+
+The foot gap is worked out on a scratch copy of the rig when asked, so it costs nothing in a normal frame.
+
+## 4. Direction, timeline and audio
+
+- **Agents.** One new skill section: read contacts before judging a shot, name surfaces, add a rule, override for a shot, set tiers. Response kinds appear in the generated catalogues.
+- **Timeline.** A read-only contact lane for the selected character, filled from the scan. Clicking a contact seeks to it. The lane is always present and is empty or disabled when there is nothing to show.
+- **Signals.** A rule's `signal` publishes an event signal such as `contact.moss`, usable wherever signals are today and derivable after a seek.
+- **Music feeds.** The music work on its own branch plans feeds that accept known sources only. Contact signals register there as a named event source after that branch lands. No file of theirs is changed here.
+- **Musical sync.** The scan knows contacts in advance, so a tool can report how far footfalls sit from the beat. Moving characters to match the beat is not in this plan.
+
+## 5. Milestones
+
+Each is one branch, merges alone and ends in something visible. Demos use the repo's `assets/imported` alien and UFO, `assets/kenney` plants and generated terrain. Sizes are relative.
+
+### M1. Foundation, inspection, plants that move (large)
+1. Walk clock survives a seek, with the new test shown failing first.
+2. Contact log, detectors for feet, bodies against plants, object and UFO landings; surface defaults by category.
+3. Scan, `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`; near misses with gaps; timeline lane.
+4. Wide contact map with push only; every plant bends and springs back; camera wake moved over and the old disturbance set removed.
+
+**Seen:** an alien walks through a meadow, a UFO lands, the grass parts and recovers, and the timeline shows every footfall.
+**Later milestones add consumers and do not change the log.** Hands arrive as a new producer in M4.
+
+### M2. The world answers (medium)
+Rules, named surfaces, tiers, budgets and shot overrides; `glow`, `ripple`, `burst`, `signal`, `effect`, `pulse`; edit tools and the skill section; crowd contacts.
+**Seen:** moss lights underfoot, mushrooms release spores, water rings spread, and a 200-strong crowd crosses the same ground.
+
+### M3. The world remembers (medium)
+Near map; `mark` with footprints for snow, sand and mud; wetness, flattened grass, glowing trails; how long each lasts.
+**Seen:** a snowfield with a trail behind the alien, identical when scrubbed to any second.
+
+### S. Sound (small for renders, medium with live voices; needs the owner's decision)
+`sound` response, event list mixed for preview and render, kept out of music analysis.
+**Seen and heard:** the M2 scene with generated footsteps and splashes.
+
+### M4. Intentional touch (large)
+Touch points, approach, look, reach, hold, release; arm limits; attempts and failure reasons; pushing a branch aside; paired character touch.
+**Seen:** the alien stops, looks, touches a mushroom, and it lights at the moment of contact. A second lantern set too far away gives a clear "why not".
+
+### M5. Objects in hand (large)
+Pick up, carry, put down; sit and lean where a clip suits; dropped and thrown objects on computed arcs with a few bounces, each a contact.
+**Seen:** the alien picks up a lantern, throws it, and the grass and ground answer where it lands.
+
+## 6. Tests
+
+| Test | From |
+|---|---|
+| **Play = seek = offline = range**: contact log equal field for field at several seconds | M1 |
+| Same for joint positions of every rig, not only bodies | M1 |
+| Same for the contact map and the drawn frame (GPU suite) | M1, each new channel after |
+| Same query reply after a play, a scrub and an offline render | M1 |
+| Render-order test: map unchanged when marks are drawn in another order | M1 |
+| Full play from zero leaves existing scenes' poses unchanged | M1 |
+| Contact list for a featured character unchanged across every detail and budget setting | M2 |
+| Dummy response added without touching detection | M2 |
+| Every suppressed response has a reason; budget choice repeats exactly | M2 |
+| Marks still right after seeking backwards past their creation | M3 |
+| One test for each failure reason, plus "not attempted" | M4 |
+| Carried and thrown objects equal after a seek | M5 |
+| Timeline lane driven by real mouse input, shown failing first | M1 |
+
+Each milestone also runs the full CPU and GPU suites.
+
+## 7. Performance targets
+
+Targets, not measurements, except where stated. Reference machine: M2 Max, 1080p.
+
+| Item | Target |
+|---|---|
+| Detection, 20 featured characters | 0.1 ms per step |
+| Detection, 1,000 crowd agents | 0.4 ms per step (microbenchmark: 0.23) |
+| Both maps with 4,096 near and 16,384 wide marks | 0.8 ms GPU |
+| Plants reading the push map | 0.3 ms GPU in a 26,000-plant scene |
+| Map memory | near 32 MB, wide 16 MB, at 16-bit |
+| Log memory | under 15 MB per minute at 1,000 walkers (12.2 computed) |
+| Extra seek time | under 10% |
+| Scene with no contact block and no plants | no measurable cost |
+
+If M1's GPU numbers miss by more than double, reduce map size before M2.
+
+## 8. Risks
+
+| Risk | Answer |
+|---|---|
+| Fixing the walk clock changes scrubs and range renders of existing films. They will match the full render, but not range renders made before | Test that a full play is unchanged; tell the owner before merging |
+| Texture slots per shader stage may be near the limit in the main pass; not checked | Check first in M1; pack channels or share a slot if tight |
+| Map cost is unmeasured | Measure in M1 before more channels are added |
+| Moving nodes driven by live input cannot be scanned | Reply says "live log" |
+| Large casts exceed the live seek budget | Existing fallback, reported as inexact |
+| Existing `Stance` foot lock is not scrub exact | Near-miss gaps for those characters are marked approximate; fix with the clock if small |
+| Reach looks stiff | Judge on the M4 demo before widening |
+| Overlap with the music branch | Only the source registration touches it, after it lands |
+
+## 9. Left out
+
+Rigid-body physics, cloth and soft bodies, stacking and toppling; ragdolls; ground carved into geometry; fluid simulation from contacts; finger posing; automatic climbing over arbitrary shapes; feet moved to land on beats; contacts from GPU particles.
+
+## 10. Decisions for the owner
+
+1. **Sound.** Build footsteps and splashes as playable sound? Recommended: yes for renders and preview after M2, live voices later.
+2. **Existing films.** Accept that range renders and scrubs change to match the full render? Recommended: yes.
+3. **How long marks last by default.** Recommended: 60 seconds, with "whole piece" available per rule within the budget.
+
+## 11. Where the spec is costly
+
+- Hands, carrying, sitting and character-to-character contact (M4, M5) are the largest work for the fewest seconds on screen, and depend on suitable clips.
+- "Nothing is just scenery" is affordable for ground, plants and water. Per-object reactions on every prop need rules that agents write scene by scene.
+- Permanent marks for a large crowd exceed the budget in minutes; the oldest fade first.
