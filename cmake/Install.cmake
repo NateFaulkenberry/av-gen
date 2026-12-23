@@ -42,6 +42,16 @@ install(CODE [[
     endif()
 ]])
 
+# ADR-3200 package K: the Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party
+# data (MIT, with the training-data notes in docs/dependencies.md) and travels with its licence text below.
+set(AVGEN_BEAT_THIS_DIR "${CMAKE_SOURCE_DIR}/models/beat_this")
+if(EXISTS "${AVGEN_BEAT_THIS_DIR}/beat_this_model.json" AND EXISTS "${AVGEN_BEAT_THIS_DIR}/LICENSE-beat_this.txt")
+    set(AVGEN_HAVE_BEAT_THIS TRUE)
+    install(DIRECTORY "${AVGEN_BEAT_THIS_DIR}/" DESTINATION share/avgen/models/beat_this)
+else()
+    set(AVGEN_HAVE_BEAT_THIS FALSE)
+endif()
+
 # ---- THIRD-PARTY.md ------------------------------------------------------------------------------
 # CREDITS.md says the libraries' licence texts must travel with a redistributed binary. Each statically
 # linked library's own licence file, read from its fetched sources at configure time; the three that
@@ -63,13 +73,18 @@ if(AVGEN_HAVE_OIDN)
 else()
     set(_avgen_oidn_sentence "Open Image Denoise is not in this build.")
 endif()
+if(AVGEN_HAVE_BEAT_THIS)
+    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (share/avgen/models/beat_this, MIT licence below). ")
+else()
+    set(_avgen_models_sentence "No third-party models are in this package. ")
+endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
     "into `bin/avgen`, and the notices for the components whose fetched sources carry no licence file.\n\n"
     "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. "
-    "${_avgen_oidn_sentence} No third-party assets (models, textures, audio, motion data) are in this "
-    "package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
+    "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
+    "No third-party assets (textures, audio, motion data) are in this package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
     "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir
@@ -115,6 +130,10 @@ _avgen_licence("Lucide (interface icons)" "ISC" "0.460.0" "${CMAKE_SOURCE_DIR}/s
 if(AVGEN_HAVE_OIDN)
     _avgen_licence("Open Image Denoise (prebuilt, dynamically linked)" "Apache-2.0" "2.3.3" "${oidn_prebuilt_SOURCE_DIR}"
                    doc/LICENSE.txt doc/third-party-programs-oneTBB.txt)
+endif()
+if(AVGEN_HAVE_BEAT_THIS)
+    _avgen_licence("Beat This! (model weights and the code they were converted with)" "MIT" "1.1.0 (final0/small0)"
+                   "${AVGEN_BEAT_THIS_DIR}" LICENSE-beat_this.txt)
 endif()
 if(APPLE)
     _avgen_licence("Syphon-Framework" "BSD-2-Clause" "71351d4" "${syphon_SOURCE_DIR}" License.txt)

@@ -83,6 +83,9 @@ while IFS= read -r -d '' f; do
     case "$rel" in
         bin/avgen|VERSION.json|THIRD-PARTY.md|share/avgen/docs/README.md) ;;
         bin/shaders/*.wgsl) ;;
+        # ADR-3200 package K: the Apple music helper (a program) and, when fetched, the Beat This! model (its compiled
+        # folder holds .bin weights, which the asset check below must not flag).
+        bin/avgen_apple_music|share/avgen/models/beat_this/*) continue ;;
         share/avgen/schemas/*.json) [[ "$rel" == share/avgen/schemas/*/* ]] && { echo "  not in the layout: $rel"; bad=1; } ;;
         share/avgen/docs/api/*.md) [[ "$rel" == share/avgen/docs/api/*/* ]] && { echo "  not in the layout: $rel"; bad=1; } ;;
         *) echo "  not in the layout: $rel"; bad=1 ;;
