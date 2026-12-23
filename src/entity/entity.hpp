@@ -479,6 +479,9 @@ public:
     [[nodiscard]] const std::string& name() const { return desc_.name; }
     [[nodiscard]] const EntityState& state() const { return state_; }
     [[nodiscard]] const LocomotionState& locomotion() const { return locomotion_; }
+    // Whether the last step simulated this body: false once a set piece has taken it (ADR-934), or while
+    // level of detail leaves it standing.
+    [[nodiscard]] bool active() const { return active_; }
     // ADR-541: the provider's memory is a value the ENTITY owns, because `EntityWorld::seek`
     // reconstructs it by replay and a provider that owned it would be the one object in the
     // character pipeline a scrub could not rewind.
@@ -1314,6 +1317,11 @@ public:
         std::function<std::shared_ptr<const HostCheckpoint>()> capture;
         std::function<void(const HostCheckpoint&)> restore;
         std::uint64_t inputKey = 0;
+        // ADR-3230: after everything else on a step, the clips its bodies asked for -- the half of a play
+        // frame that poses the rigs. `stepsLeft` counts the steps after this one. The last `poseTail`
+        // steps are always replayed, so what a pose reads from the frames just before it is there.
+        std::function<void(double now, std::uint64_t stepsLeft)> pose;
+        std::uint64_t poseTail = 0;
     };
     void seek(double time, params::ParameterSet* params = nullptr,
               const signals::SignalBus* bus = nullptr, double step = 1.0 / 60.0,
@@ -1391,6 +1399,7 @@ private:
     void applyAttachments(const Entity& entity, params::ParameterSet& params) const;
 
     SeekWork seekWork_{};
+    double landedAt_ = -1.0; // the second the last seek replayed to, until the next update; < 0: none (ADR-3230)
     // Scratch reused across the steps of one seek, so a 5,400-step replay allocates once rather
     // than 5,400 times: what each body needs (in steps ending at the target) and the events the
     // action tier raises while it is being replayed. The events are *discarded* -- a seek must not
@@ -1436,11 +1445,16 @@ private:
     // `i` is compared against `seekFirstStep_` (the window's shallow bodies); `buildCrowd` is false
     // only when the window found no deep body.
     void replayStep(double now, double stepDt, std::uint64_t i, const signals::SignalBus* bus,
-                    const SeekHooks* hooks, bool buildCrowd);
+                    const SeekHooks* hooks, bool buildCrowd, std::uint64_t stepsLeft);
     // What every seek publishes on the way out, so the next frame builds on it.
     // ADR-2000: a behaviour's own clip clock (EntityState::clipRate) onto the published locomotion.
     static void applyClipClock(Entity& entity);
     void publishSeek(double target, double dt, bool replayedNothing);
+    // What a step tells the animation layer, from the state it settled: called once a step by `update`
+    // and by the replay (ADR-3230).
+    void publishLocomotion(Entity& entity, double time, double dt);
+    // ADR-337: the clip's own travel into the body's, before the behaviours, on both paths.
+    static void applyRootMotion(Entity& entity, double now);
     void seekWindow(double time, params::ParameterSet* params, const signals::SignalBus* bus,
                     double step, SeekBudget budget, const SeekHooks* hooks);
     void seekExact(double time, params::ParameterSet* params, const signals::SignalBus* bus,

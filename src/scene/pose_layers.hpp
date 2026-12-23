@@ -528,6 +528,23 @@ struct PoseLayer {
         glm::vec3 world{0.0f};
     };
     StanceMemory stance;
+    // Whether this layer holds a foot for a whole stance, and so remembers something between frames.
+    [[nodiscard]] bool locksStance() const {
+        return kind == PoseLayerKind::Foot && footLock > 0.0f && footLockMode == FootLockMode::Stance;
+    }
+    // Whether `contactSpan` at `contactElapsed`, on a frame at `now`, is the stance `stance` is holding: the same
+    // span, not begun again, and the next posed frame after it rather than one a seek, a step back or a cull
+    // arrived at. The solve asks it, and so does a seek's replay (ADR-3230), which must agree with the solve.
+    [[nodiscard]] bool continuesStance(double now) const {
+        return stance.holding && stance.span == contactSpan && contactElapsed + 1e-4f >= stance.elapsed &&
+               now > stance.time && now - stance.time <= kStanceGap;
+    }
+    void rememberStance(double now) {
+        stance.holding = true;
+        stance.span = contactSpan;
+        stance.elapsed = contactElapsed;
+        stance.time = now;
+    }
 };
 
 // What one layer did this frame, for the same reason `entity::SocketResolution` exists: "it did
