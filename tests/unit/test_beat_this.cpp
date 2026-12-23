@@ -614,7 +614,7 @@ TEST_CASE("Beat This: the Core ML model agrees with the reference on generated g
     if (!folder) {
         SKIP(why);
     }
-    auto model = loadCoreMlModel(*folder);
+    auto model = loadCoreMlModel(*folder, ComputeChoice::CpuOnly); // CPU only: the tests never touch the GPU
     REQUIRE(model.has_value());
     const std::string variant = folder->identity.variant;
     struct Case {
@@ -647,7 +647,7 @@ TEST_CASE("Beat This: a piece shorter than one chunk still finds the beats", "[b
     if (!folder) {
         SKIP(why);
     }
-    auto model = loadCoreMlModel(*folder);
+    auto model = loadCoreMlModel(*folder, ComputeChoice::CpuOnly); // CPU only: the tests never touch the GPU
     REQUIRE(model.has_value());
     const std::vector<float> audio = groove(10, 120, 4);
     auto r = analyseBeatThis(**model, audio, kModelRate);
@@ -668,7 +668,7 @@ TEST_CASE("Beat This: a loaded model refuses nothing it was not asked, and the c
     if (!folder) {
         SKIP(why);
     }
-    auto model = loadCoreMlModel(*folder);
+    auto model = loadCoreMlModel(*folder, ComputeChoice::CpuOnly); // CPU only: the tests never touch the GPU
     REQUIRE(model.has_value());
     const std::vector<float> audio = groove(60, 120, 4);
     std::atomic<bool> stop{false};

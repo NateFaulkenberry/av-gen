@@ -45,6 +45,8 @@ struct ModelFolder {
 
 // Loads a verified folder into Core ML. Float32 models run on every compute unit; a float16 model on the CPU and
 // Neural Engine only, because the GPU's half-precision overflows in this network (measured, see docs).
-[[nodiscard]] Outcome<std::unique_ptr<FrameModel>> loadCoreMlModel(const ModelFolder& folder);
+enum class ComputeChoice { Default, CpuOnly };
+[[nodiscard]] Outcome<std::unique_ptr<FrameModel>> loadCoreMlModel(const ModelFolder& folder,
+                                                                   ComputeChoice compute = ComputeChoice::Default);
 
 } // namespace avgen::music::providers::beat_this

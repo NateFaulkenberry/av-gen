@@ -12,6 +12,8 @@ if(APPLE)
     execute_process(COMMAND xcrun --sdk macosx --show-sdk-version
                     OUTPUT_VARIABLE _avgen_sdk_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
                     RESULT_VARIABLE _avgen_sdk_status)
+    execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
+                    OUTPUT_VARIABLE _avgen_sdk_path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     execute_process(COMMAND xcrun -f swiftc
                     OUTPUT_VARIABLE _avgen_swiftc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
                     RESULT_VARIABLE _avgen_swiftc_status)
@@ -23,7 +25,7 @@ if(APPLE)
         set(AVGEN_APPLE_MUSIC_HELPER "$<TARGET_FILE_DIR:avgen>/avgen_apple_music")
         add_custom_command(
             OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music"
-            COMMAND "${_avgen_swiftc}" -O -parse-as-library -target arm64-apple-macos27.0
+            COMMAND "${_avgen_swiftc}" -O -parse-as-library -sdk "${_avgen_sdk_path}" -target arm64-apple-macos27.0
                     "${CMAKE_CURRENT_SOURCE_DIR}/apple/apple_music.swift"
                     -o "${CMAKE_CURRENT_BINARY_DIR}/avgen_apple_music"
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/apple/apple_music.swift"
