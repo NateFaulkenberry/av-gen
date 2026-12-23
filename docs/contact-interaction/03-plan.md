@@ -115,7 +115,7 @@ The foot gap is worked out on a scratch copy of the rig when asked, so it costs 
 
 ## 5. Milestones
 
-Each is one branch, merges alone and ends in something visible. Demos use the repo's `assets/imported` alien and UFO, `assets/kenney` plants and generated terrain. Sizes are relative.
+Each is one branch, merges alone and ends in something visible. Demos use the repo's `assets/imported` alien (idle, walk and run clips) and UFO, both CC0, `assets/kenney` plants and generated terrain. Sizes are relative.
 
 ### M1. Foundation, inspection, plants that move (large)
 1. Walk clock survives a seek, with the new test shown failing first.
@@ -188,7 +188,7 @@ If M1's GPU numbers miss by more than double, reduce map size before M2.
 | Risk | Answer |
 |---|---|
 | Fixing the walk clock changes scrubs and range renders of existing films. They will match the full render, but not range renders made before | Test that a full play is unchanged; tell the owner before merging |
-| Texture slots per shader stage may be near the limit in the main pass; not checked | Check first in M1; pack channels or share a slot if tight |
+| Texture slots: by count the main surface pass already declares about 19 textures, above the WebGPU default of 16. The engine asks for all the adapter offers (`src/gpu/context.cpp`), and the real ceiling was not read | Read the limit first in M1; use one layered texture for the maps if tight |
 | Map cost is unmeasured | Measure in M1 before more channels are added |
 | Moving nodes driven by live input cannot be scanned | Reply says "live log" |
 | Large casts exceed the live seek budget | Existing fallback, reported as inexact |
