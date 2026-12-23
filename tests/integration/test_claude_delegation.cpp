@@ -495,8 +495,12 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     const auto it = std::find(withoutPlugin.begin(), withoutPlugin.end(), "--plugin-dir");
     REQUIRE(it != withoutPlugin.end());
     withoutPlugin.erase(it, it + 2);
-    // With the plugin the orchestrator may also Read the music skill: one rule, and the sentences that point at it.
-    const std::string skillRule = "," + ai::readRule(ai::orchestratorSkillFolder(dir).string());
+    // With the plugin the orchestrator may also Read the music skills: one rule each, side by side, and the sentences
+    // that point at them.
+    std::string skillRule;
+    for (const fs::path& folder : ai::orchestratorSkillFolders(dir)) {
+        skillRule += "," + ai::readRule(folder.string());
+    }
     const std::string skillText = ai::orchestratorSkillText(dir);
     REQUIRE_FALSE(skillText.empty());
     for (const std::string& extra : {skillRule, skillText}) {
