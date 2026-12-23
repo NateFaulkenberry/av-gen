@@ -11,7 +11,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 ## Domains
 
 - [asset](#asset) (8)
-- [audio](#audio) (5)
+- [audio](#audio) (11)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
@@ -214,6 +214,88 @@ Take a stem out of the project's analysis list. Its file stays in the project's 
 | `key` | string | yes |  | The stem's key, from audio.list_stems |
 
 Output schema: `{"additionalProperties":false,"properties":{"key":{"description":"The stem removed","type":"string"},"remaining":{"description":"Stems left in the project","type":"integer"},"routes":{"description":"Modulation routes whose source is one of its stem.<key>.* signals; each now reads 0","type":"integer"}},"required":["key","remaining","routes"],"type":"object"}`
+
+### `audio.analyze_song`: Find the song's sections
+
+MCP name `audio_analyze_song`. Class `job`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
+
+Find the song's sections in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when they are already found. Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Found sections go in the analysis cache; audio.apply_sections writes them into the project.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when the sections were already found: no job was started","type":"boolean"},"found":{"description":"Cached: whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"sections":{"description":"Cached: how many","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
+
+### `audio.get_song_overview`: The whole song at a glance
+
+MCP name `audio_get_song_overview`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed 4 unless a person set it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"beatsPerBar":{"description":"{value, assumed, kind, source}"},"durationSec":{"description":"The song's length in seconds","type":"number"},"sections":{"description":"In time order","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sectionsFrom":{"description":"sectionTimeline, structure, analysis or none","type":"string"},"stems":{"description":"One per stem","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"tempo":{"description":"{bpm, kind, source, confidence, alternatives}, or null with no beat grid"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["durationSec","sectionsFrom","sections","stems","unavailable"],"type":"object"}`
+
+### `audio.get_timeline`: A feature over time
+
+MCP name `audio_get_timeline`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+Named features over a range, for the mix and/or stems (sources "mix", "stem.<key>"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden. resolution: seconds (with step), beat, bar, or section (needs found sections). If more windows are asked for than maxPoints (default 400) they are joined and `joined` says how many at a time; ask for a shorter span for detail. Absent values are null.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds (default: the song's end) |
+| `features` | array of string | yes |  | At least one |
+| `maxPoints` | integer |  | >= 1.0, <= 2000.0 | Most points over all series (default 400) |
+| `resolution` | string, one of `seconds`, `beat`, `bar`, `section` |  |  | Window size (default seconds) |
+| `sources` | array of string | yes |  | At least one |
+| `start` | number |  | >= 0.0 | Seconds (default 0) |
+| `step` | number |  | >= 0.001 | Seconds per window for resolution seconds (default 1) |
+
+Output schema: `{"additionalProperties":true,"properties":{"ends":{"description":"One per window","items":{"description":"Window end, seconds","type":"number"},"type":"array"},"joined":{"description":"Windows joined into each point; 1 when none were","type":"integer"},"resolution":{"description":"What was used","type":"string"},"series":{"description":"{source, feature, unit, mean, max}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"starts":{"description":"One per window","items":{"description":"Window start, seconds","type":"number"},"type":"array"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["starts","ends","joined","series"],"type":"object"}`
+
+### `audio.compare_stems`: How the stems line up
+
+MCP name `audio_compare_stems`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds (default: the song's end) |
+| `limit` | integer |  | >= 1.0, <= 50.0 | Most pairs returned (default 10) |
+| `start` | number |  | >= 0.0 | Seconds (default 0) |
+| `stems` | array of string |  |  | Which stems (default all) |
+
+Output schema: `{"additionalProperties":true,"properties":{"contrasts":{"description":"{stem, what, at}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"pairs":{"description":"Most telling first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"pairsLeftOut":{"description":"Pairs not shown","type":"integer"},"pairsTotal":{"description":"All pairs compared","type":"integer"},"span":{"description":"{start, end}"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["pairs","pairsTotal","pairsLeftOut"],"type":"object"}`
+
+### `audio.set_feeds`: Choose the audio feeds
+
+MCP name `audio_set_feeds`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `beat` | string |  |  | Source for beat: audio or "" (the mix), a stem key, or role.<role> |
+| `history` | string |  |  | Source for history: audio or "" (the mix), a stem key, or role.<role> |
+| `historyOnsets` | string |  |  | Source for historyOnsets: audio or "" (the mix), a stem key, or role.<role> |
+| `historySpectrum` | string |  |  | Source for historySpectrum: audio or "" (the mix), a stem key, or role.<role> |
+| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, or role.<role> |
+| `levels` | string |  |  | Source for levels: audio or "" (the mix), a stem key, or role.<role> |
+| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, or role.<role> |
+| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, or role.<role> |
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The feeds block now"},"changed":{"description":"The feeds whose value changed","items":{"description":"A feed name","type":"string"},"type":"array"},"notes":{"description":"Worth knowing, e.g. a role no stem has","items":{"description":"A note","type":"string"},"type":"array"},"previous":{"description":"The feeds block before; {} means the mix feeds everything"}},"required":["previous","applied","changed"],"type":"object"}`
+
+### `audio.apply_sections`: Write the found sections into the project
+
+MCP name `audio_apply_sections`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Write the sections audio.analyze_song found into the project as one undoable step, the way Studio's Analyze does. Sections a person made or edited are kept (boundaries, label, type), and `kept` lists them. Afterwards the section.* signals and the overview use them without Studio. Needs audio.analyze_song to have run. Refused in a live show.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"True when the sections were written","type":"boolean"},"kept":{"description":"What was kept because a person set it","items":{"description":"A kept section","type":"string"},"type":"array"},"keptCount":{"description":"How many were kept","type":"integer"},"sections":{"description":"Sections in the project now","type":"integer"},"summary":{"description":"In words","type":"string"}},"required":["applied","sections","kept"],"type":"object"}`
 
 ## camera
 
@@ -495,7 +577,7 @@ Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
 
 MCP name `director_inspect_scene`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round ("chorus 2" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (kick, snare, hat), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.
+What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round ("chorus 2" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (every attack in the mix, not split by instrument), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -532,7 +614,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `director_propose_reactivity`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, "reactive"): routes at three levels -- hats and claps on small things, the kick and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its "routes" and "sources"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.
+The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, "reactive"): routes at three levels -- the mix's attacks on small things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its "routes" and "sources"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

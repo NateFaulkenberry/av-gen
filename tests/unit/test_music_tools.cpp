@@ -26,6 +26,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -665,9 +666,14 @@ TEST_CASE("music tools: a section a person edited survives apply_sections, and t
     auto& timeline = rig.engine.sequence().sectionTimeline;
     REQUIRE(timeline.sections.size() >= 2);
     REQUIRE(song::setSectionLabel(timeline, 1, "My bridge"));
+    // A stale section marker the fold rewrites, so the second apply changes something and is a step of its own.
+    rig.engine.sequence().markers.push_back(seq::Marker{5.0, "stale", seq::MarkerKind::Section});
     const json before = rig.engine.projectBlock("sequence");
+    const std::size_t entries = rig.edits.history().undoSize();
 
     const json r = rig.ok("audio.apply_sections").result;
+    REQUIRE(rig.edits.history().undoSize() == entries + 1);
+    CHECK(rig.engine.projectBlock("sequence") != before);
     REQUIRE(rig.engine.sequence().sectionTimeline.sections.size() >= 2);
     CHECK(rig.engine.sequence().sectionTimeline.sections[1].label == "My bridge");
     REQUIRE(r.at("kept").is_array());
@@ -680,6 +686,13 @@ TEST_CASE("music tools: a section a person edited survives apply_sections, and t
     // And that step undoes to exactly the edited state.
     REQUIRE(rig.undo());
     CHECK(rig.engine.projectBlock("sequence") == before);
+
+    // Applying the same sections again changes nothing, and records no history step.
+    REQUIRE(rig.redo());
+    const std::size_t afterRedo = rig.edits.history().undoSize();
+    const json again = rig.ok("audio.apply_sections").result;
+    CHECK(again.at("applied") == true);
+    CHECK(rig.edits.history().undoSize() == afterRedo);
 }
 
 // ---- a show -----------------------------------------------------------------------------------------------------------
@@ -768,6 +781,14 @@ TEST_CASE("music tools: the signals are exactly the same with every new read too
     }
     REQUIRE(plain.size() == called.size());
     REQUIRE_FALSE(plain.front().empty());
+    // The recording is not trivially equal: the song's own signals moved during it.
+    bool moved = false;
+    for (const BusFrame& f : plain) {
+        for (std::size_t i = 0; i < f.size(); ++i) {
+            moved = moved || f[i].first != plain.front()[i].first;
+        }
+    }
+    CHECK(moved);
     std::size_t differing = 0;
     for (std::size_t k = 0; k < plain.size(); ++k) {
         differing += plain[k] == called[k] ? 0 : 1;
@@ -786,4 +807,24 @@ TEST_CASE("music tools: playing a project never starts a music job on its own", 
     }
     CHECK(rig.jobCount() == 0);
     CHECK(rig.s->jobs().unfinished() == 0);
+}
+
+TEST_CASE("music tools: the reads cost little on a small song, so they are safe between frames in a show",
+          "[music][music-f][limits]") {
+    Rig rig(24);
+    rig.analyse();
+    using Clock = std::chrono::steady_clock;
+    const auto timed = [&](const std::string& tool, const json& args) {
+        const auto t0 = Clock::now();
+        rig.ok(tool, args);
+        return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    };
+    const double overview = timed("audio.get_song_overview", json::object());
+    const double timeline = timed("audio.get_timeline", json{{"sources", {"mix", "stem.drums", "stem.bass"}}, {"features", {"rms", "onsetRate"}}});
+    const double compare = timed("audio.compare_stems", json::object());
+    WARN("48 s song, 3 stems: overview " << overview << " ms, timeline " << timeline << " ms, compare " << compare << " ms");
+    // Generous: a read that took a second would stall a live frame, and this song is small.
+    CHECK(overview < 1000.0);
+    CHECK(timeline < 1000.0);
+    CHECK(compare < 1000.0);
 }
