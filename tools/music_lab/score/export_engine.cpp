@@ -1,7 +1,7 @@
 // avgen_music_export: what AV Gen's own analysis says about a song, written in the music lab's estimate format
 // (tools/music_lab/FORMAT.md, method "engine") so the lab's scorer can set it beside a song's truth.
 //
-//   avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] [--method-version TEXT] [--stems] [--key-profile krumhansl|temperley|diatonic]
+//   avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] [--method-version TEXT] [--stems]
 //
 // It runs exactly what the engine runs with default settings and nothing more: `AnalysisTrack::analyze` on the
 // mix, `detectStructure` on that track, `music::findEvents`, `music::findKeys` over a chroma pass and
@@ -9,8 +9,8 @@
 // analysed too: events then include each part's entrances and exits, `activity` is written, and the chroma is taken
 // from the stems that are not drums when their roles are known. Chords and stem relationships are not given and are
 // written under `unavailable` with the reason. The beats-per-bar is assumed 4 today (`Meter` default) and is written as
-// such. When the engine judges that the music has no steady beat (`steadyBeat`), it claims no tempo, beats or bar lines:
-// they are written empty, with the tracker's raw count in a note.
+// such. `steadyBeat` is the engine's judgement of whether the music has a steady beat; it advises and never removes the
+// beats, tempo or bar lines, which are always written.
 //
 // SONG_DIR/truth.json is read only to find the audio file names (`audio.mix`, `audio.stems`); no annotation is used.
 // Peak memory is this process's peak resident set, so run one song per process. Links only the core.
@@ -131,7 +131,7 @@ json keyJson(const music::KeyEstimate& e) {
     }
     json alts = json::array();
     for (const auto& a : e.alternatives) {
-        alts.push_back({{"name", a.key.name()}, {"relation", a.relation}});
+        alts.push_back({{"name", a.key.name()}, {"relation", a.relation}, {"correlation", a.key.correlation}});
     }
     j["alternatives"] = alts;
     return j;
@@ -142,37 +142,42 @@ json keyJson(const music::KeyEstimate& e) {
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: avgen_music_export SONG_DIR --out FILE [--input mix|stem:<key>] "
-                             "[--method-version TEXT] [--stems] [--key-profile krumhansl|temperley|diatonic]\n");
+                             "[--method-version TEXT] [--stems]\n");
         return 2;
     }
     const std::filesystem::path dir = argv[1];
     std::string outPath, input = "mix", version = "unversioned";
     bool withStems = false;
-    music::KeyConfig keyConfig;
+    music::EventsConfig eventsConfig;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--stems") {
+        if (a == "--events-scale" && i + 1 < argc) {
+            // NAME=FACTOR: the sensitivity sweep of the events thresholds (see docs: ADR-3202).
+            const std::string spec = argv[++i];
+            const auto eq = spec.find('=');
+            const std::string name = spec.substr(0, eq);
+            const double f = eq == std::string::npos ? 1.0 : std::stod(spec.substr(eq + 1));
+            auto& c = eventsConfig;
+            if (name == "levelRise") c.levelRiseDbPerS *= f;
+            else if (name == "brightnessRise") c.brightnessRisePerS *= f;
+            else if (name == "onsetRise") { c.onsetRiseRelative *= f; c.onsetRiseMinPerS *= f; }
+            else if (name == "bassFall") c.bassFallDbPerS *= f;
+            else if (name == "riserStem") c.riserStemDbPerS *= f;
+            else if (name == "minBuildBars") c.minBuildBars *= f;
+            else if (name == "minBuildRise") c.minBuildRiseDb *= f;
+            else if (name == "maxBuildStepShare") c.maxBuildStepShare *= f;
+            else if (name == "breakBass") c.breakBassDb *= f;
+            else if (name == "breakLevel") c.breakLevelDb *= f;
+            else if (name == "dropBassStep") c.dropBassStepDb *= f;
+            else if (name == "dropLevelStep") c.dropLevelStepDb *= f;
+            else if (name == "dropSustain") c.dropSustainBars *= f;
+            else { std::fprintf(stderr, "unknown events threshold '%s'\n", name.c_str()); return 2; }
+        } else if (a == "--stems") {
             withStems = true;
         } else if (a == "--out" && i + 1 < argc) {
             outPath = argv[++i];
         } else if (a == "--input" && i + 1 < argc) {
             input = argv[++i];
-        } else if (a == "--key-profile" && i + 1 < argc) {
-            const std::string p = argv[++i];
-            if (p == "krumhansl") {
-                keyConfig.profile = music::KeyProfile::Krumhansl;
-            } else if (p == "temperley") {
-                keyConfig.profile = music::KeyProfile::Temperley;
-            } else if (p == "diatonic") {
-                keyConfig.profile = music::KeyProfile::Diatonic;
-            } else {
-                std::fprintf(stderr, "unknown key profile '%s'\n", p.c_str());
-                return 2;
-            }
-        } else if (a == "--key-min-correlation" && i + 1 < argc) {
-            keyConfig.minCorrelation = std::stof(argv[++i]);
-        } else if (a == "--key-max-entropy" && i + 1 < argc) {
-            keyConfig.maxEntropy = std::stof(argv[++i]);
         } else if (a == "--method-version" && i + 1 < argc) {
             version = argv[++i];
         } else {
@@ -233,8 +238,7 @@ int main(int argc, char** argv) {
         const analysis::MeterEstimate& me = track->meterEstimate();
         est["durationSeconds"] = file->durationSeconds();
 
-        // Whether there is a steady beat at all (package G). The tracker always draws a grid; the engine's claim is
-        // about the music, so with no steady beat there is no tempo, no beat and no bar line to claim.
+        // Whether there is a steady beat at all (package G): reported, never used to withhold the tracker's beats.
         auto found = analysis::detectStructure(*track);
         const analysis::SteadyBeat steady = found ? found->steadyBeat : analysis::judgeSteadyBeat(*track);
         est["steadyBeat"] = {{"steady", steady.steady}, {"confidence", steady.confidence}, {"periodicity", steady.periodicity},
@@ -251,23 +255,19 @@ int main(int argc, char** argv) {
         if (me.phraseBars > 0) {
             meter.phraseBars = me.phraseBars;
         }
-        if (steady.steady) {
-            est["beats"] = beats;
-            est["tempo"] = tempoSegments(beats, track->beats().confidence);
-            // Bar lines the engine draws with nothing pinned: the estimated downbeat, then every beatsPerBar-th beat.
-            est["downbeats"] = meter.barTimes(beats);
-            est["downbeatsConfidence"] = me.downbeatConfidence;
-            est["meter"] = json::array({{{"start", 0}, {"beatsPerBar", meter.beatsPerBar}, {"beatUnit", 4}}});
-            if (beats.size() < 4) {
-                unavailable(est, "tempo", "fewer than four beats tracked");
-            }
-        } else {
-            est["beats"] = json::array();
-            est["tempo"] = json::array();
-            est["downbeats"] = json::array();
-            est["meter"] = json::array();
-            notes.push_back("no steady beat: the tracker drew " + std::to_string(beats.size()) + " beats (confidence " +
-                            std::to_string(track->beats().confidence) + "); the engine does not claim them");
+        // The beats are always written: the steady-beat judgement advises and never removes them.
+        est["beats"] = beats;
+        est["tempo"] = tempoSegments(beats, track->beats().confidence);
+        // Bar lines the engine draws with nothing pinned: the estimated downbeat, then every beatsPerBar-th beat.
+        est["downbeats"] = meter.barTimes(beats);
+        est["downbeatsConfidence"] = me.downbeatConfidence;
+        est["meter"] = json::array({{{"start", 0}, {"beatsPerBar", meter.beatsPerBar}, {"beatUnit", 4}}});
+        if (beats.size() < 4) {
+            unavailable(est, "tempo", "fewer than four beats tracked");
+        }
+        if (!steady.steady) {
+            notes.push_back("the engine judges there is no steady beat (the tracker drew " + std::to_string(beats.size()) +
+                            " beats at confidence " + std::to_string(track->beats().confidence) + "); the beats are still given");
         }
         est["notes"] = notes;
 
@@ -307,10 +307,8 @@ int main(int argc, char** argv) {
         music::SongInput song;
         song.mix = track;
         song.durationSeconds = file->durationSeconds();
-        if (steady.steady) {
-            song.grid.beats = track->beats();
-            song.grid.meter = me;
-        }
+        song.grid.beats = track->beats();
+        song.grid.meter = me;
         song.meter = meter;
         song.sections = sectionInputs;
         std::vector<std::pair<std::string, std::filesystem::path>> stemFiles;
@@ -340,7 +338,7 @@ int main(int argc, char** argv) {
         est["input"] = song.stems.empty() ? "mix" : "mix+stems";
 
         // Events (entrances and exits need the stems).
-        const music::EventsResult ev = music::findEvents(song);
+        const music::EventsResult ev = music::findEvents(song, eventsConfig);
         json events = json::array();
         for (const auto& e : ev.events) {
             json j = {{"type", music::eventTypeName(e.type)}, {"start", e.span.start}, {"end", e.span.end},
@@ -391,7 +389,7 @@ int main(int argc, char** argv) {
             if (chroma.frames.empty()) {
                 chroma = music::computeChroma(*file);
             }
-            const music::SongKeys keys = music::findKeys(song, chroma, keyConfig);
+            const music::SongKeys keys = music::findKeys(song, chroma);
             est["keys"] = json::array();
             if (keys.whole.key) {
                 est["keys"].push_back(keyJson(keys.whole));

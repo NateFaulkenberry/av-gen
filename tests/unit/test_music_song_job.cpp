@@ -222,7 +222,7 @@ TEST_CASE("every StructureConfig field is part of the key", "[music][music-e][se
     REQUIRE(cachedSections(keyOf(1), cache).has_value());
 
     const analysis::StructureConfig base;
-    std::vector<analysis::StructureConfig> variants(7, base);
+    std::vector<analysis::StructureConfig> variants(9, base);
     variants[0].kernelBeats = {16, 32};
     variants[1].chromaWeight += 0.01f;
     variants[2].timbreWeight += 0.01f;
@@ -230,6 +230,8 @@ TEST_CASE("every StructureConfig field is part of the key", "[music][music-e][se
     variants[4].minSectionSeconds += 1.0;
     variants[5].peakThresholdMad += 0.1f;
     variants[6].maxSections -= 1;
+    variants[7].forceTimeGrid = true;
+    variants[8].beatlessGridSeconds += 0.1;
     for (std::size_t i = 0; i < variants.size(); ++i) {
         INFO("variant " << i);
         CHECK_FALSE(cachedSections(keyOf(1), cache, variants[i]).has_value());

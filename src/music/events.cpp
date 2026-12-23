@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <limits>
 
@@ -374,28 +375,52 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
             Run run;
         };
         std::vector<BuildFound> builds;
-        for (const Run& run : runsOf(rising, windowsOf(cfg.mergeGapSeconds))) {
-            const double length = static_cast<double>(run.b - run.a + 1) * W;
-            if (length < cfg.minBuildBars * bar || length > cfg.maxBuildBars * bar) {
-                continue;
+        // How far the level climbs over windows a..b, when it does so as a ramp: the level over the last two seconds
+        // against the first two, and no one second holding most of the rise (a part coming in is an entrance, not a build).
+        const auto rampRise = [&](std::size_t a, std::size_t b) -> std::optional<double> {
+            const std::size_t two = windowsOf(2.0);
+            const double first = medianOver(levelS0, valid, a, std::min(b + 1, a + two));
+            const double last = medianOver(levelS0, valid, b + 1 >= two ? b + 1 - two : 0, b + 1);
+            const double rise = last - first;
+            if (rise < cfg.minBuildRiseDb) {
+                return std::nullopt;
             }
-            // Something must actually get louder across it: the level over its last two seconds against its first two.
-            {
-                const std::size_t two = windowsOf(2.0);
-                const double first = medianOver(levelS0, valid, run.a, std::min(run.b + 1, run.a + two));
-                const double last = medianOver(levelS0, valid, run.b + 1 >= two ? run.b + 1 - two : 0, run.b + 1);
-                if (last - first < cfg.minBuildRiseDb) {
+            double jump = 0.0;
+            for (std::size_t i = a; i + 2 <= b; ++i) {
+                jump = std::max(jump, mix.levelDb[i + 2] - mix.levelDb[i]);
+            }
+            return jump > cfg.maxBuildStepShare * rise ? std::nullopt : std::optional<double>(rise);
+        };
+        for (const Run& whole : runsOf(rising, windowsOf(cfg.mergeGapSeconds))) {
+            Run run = whole;
+            const std::size_t minWin = windowsOf(cfg.minBuildBars * bar);
+            const std::size_t maxWin = windowsOf(cfg.maxBuildBars * bar);
+            if (run.b - run.a + 1 > maxWin) {
+                // Too long to be one build: the rise that is one is somewhere inside. Take the stretch of allowed length
+                // along which the level climbs most steeply as a ramp.
+                double bestSlope = 0.0;
+                bool found = false;
+                for (std::size_t a = whole.a; a + minWin <= whole.b + 1; ++a) {
+                    for (std::size_t b = a + minWin - 1; b <= whole.b && b - a + 1 <= maxWin; ++b) {
+                        const auto rise = rampRise(a, b);
+                        if (!rise) {
+                            continue;
+                        }
+                        const double slope = *rise / (static_cast<double>(b - a + 1) * W);
+                        if (slope > bestSlope) {
+                            bestSlope = slope;
+                            run = {a, b};
+                            found = true;
+                        }
+                    }
+                }
+                if (!found) {
                     continue;
                 }
-                // And it must be a ramp: when most of the rise comes in one second, a part has come in, which is an
-                // entrance, not a build.
-                double jump = 0.0;
-                for (std::size_t i = run.a; i + 2 <= run.b; ++i) {
-                    jump = std::max(jump, mix.levelDb[i + 2] - mix.levelDb[i]);
-                }
-                if (jump > cfg.maxBuildStepShare * (last - first)) {
-                    continue;
-                }
+            }
+            const double length = static_cast<double>(run.b - run.a + 1) * W;
+            if (length < cfg.minBuildBars * bar || length > cfg.maxBuildBars * bar || !rampRise(run.a, run.b)) {
+                continue;
             }
             // A song that starts is not building; and one that fades in from silence is not building either.
             if (run.a == 0) {
@@ -567,7 +592,8 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
             double bestStep = -std::numeric_limits<double>::infinity();
             std::size_t bestAt = 0;
             double bestLevelStep = 0.0;
-            for (std::ptrdiff_t d = -reach; d <= reach; ++d) {
+            // The music arrives where the build or the break ends, or after it: a step a few seconds before that is not it.
+            for (std::ptrdiff_t d = -static_cast<std::ptrdiff_t>(windowsOf(1.0)); d <= reach; ++d) {
                 const std::ptrdiff_t j = centre + d;
                 if (j < static_cast<std::ptrdiff_t>(before) || static_cast<std::size_t>(j) + std::min<std::size_t>(sustain, 8) > n) {
                     continue;

@@ -14,27 +14,32 @@ namespace avgen::music {
 namespace {
 
 constexpr const char* kChromaCacheKind = "music-chroma";
-constexpr std::uint32_t kChromaCacheVersion = 1;
+constexpr std::uint32_t kChromaCacheVersion = 2;
 constexpr std::uint64_t kMaxChromaFrames = 1u << 20; // 145 hours at half a second
 
 constexpr std::array<const char*, 12> kNoteNames{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-std::size_t windowSamples(double seconds, std::uint32_t rate) {
-    std::size_t n = 1024;
-    while (static_cast<double>(n) < seconds * rate) {
-        n *= 2;
+// The spectrum is read on a log-frequency axis of five bins to a semitone from C2 (65.4 Hz) up five octaves.
+constexpr std::size_t kBinsPerSemitone = 5;
+constexpr std::size_t kSemitones = 60;
+constexpr std::size_t kLogBins = kSemitones * kBinsPerSemitone;
+constexpr double kC2Hz = 65.40639;
+
+std::size_t windowSamples(std::uint32_t rate) { return rate >= 32000 ? 16384 : 8192; }
+
+// The smallest index at which `bins * rate / n` reaches `hz`.
+std::size_t firstBinAtOrAbove(double hz, double binHz) { return static_cast<std::size_t>(std::max(0.0, std::ceil(hz / binHz - 1e-9))); }
+
+float median21(const std::array<float, kLogBins>& x, std::size_t at, std::size_t width) {
+    std::array<float, 64> v{};
+    const auto half = static_cast<std::ptrdiff_t>(width / 2);
+    for (std::size_t k = 0; k < width; ++k) {
+        const std::ptrdiff_t j = std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(at) - half + static_cast<std::ptrdiff_t>(k), 0,
+                                                            static_cast<std::ptrdiff_t>(kLogBins) - 1); // the edge repeats
+        v[k] = x[static_cast<std::size_t>(j)];
     }
-    return n;
-}
-
-struct Peak {
-    float pitchClass; // 0..12, fractional, before the tuning is removed
-    float weight;
-};
-
-float medianOf(std::array<float, 16>& v, std::size_t n) {
-    std::sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n));
-    return n % 2 == 1 ? v[n / 2] : 0.5f * (v[n / 2 - 1] + v[n / 2]);
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(width / 2), v.begin() + static_cast<std::ptrdiff_t>(width));
+    return v[width / 2];
 }
 
 } // namespace
@@ -45,116 +50,111 @@ ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate,
     ChromaTrack out;
     out.hopSeconds = config.hopSeconds;
     out.source = "mix";
-    const std::size_t n = windowSamples(config.windowSeconds, sampleRate);
-    if (sampleRate < 8000 || mono.size() < n / 2 || config.hopSeconds <= 0.0 || config.subHopSeconds <= 0.0) {
+    const std::size_t n = windowSamples(sampleRate);
+    if (sampleRate < 8000 || mono.size() < n || config.hopSeconds <= 0.0) {
         return out;
     }
-    const double duration = static_cast<double>(mono.size()) / sampleRate;
-    const auto frameCount = static_cast<std::size_t>(std::ceil(duration / config.hopSeconds));
-    const auto subCount = static_cast<std::size_t>(std::ceil(duration / config.subHopSeconds));
-    const std::size_t perFrame = std::max<std::size_t>(
-        1, static_cast<std::size_t>(std::lround(config.hopSeconds / config.subHopSeconds)));
+    const std::size_t hop = n / 2;
+    const std::size_t windows = (mono.size() - n) / hop + 1;
+    const std::size_t width = std::min<std::size_t>(config.whiteningBins | 1u, 63);
 
     analysis::RealFFT fft(n);
     std::vector<float> window(n);
     for (std::size_t i = 0; i < n; ++i) {
-        window[i] = 0.5f - 0.5f * static_cast<float>(std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / n));
+        window[i] = 0.5f - 0.5f * static_cast<float>(std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n)));
     }
-    std::vector<float> buffer(n), mag(fft.binCount());
     const double binHz = static_cast<double>(sampleRate) / static_cast<double>(n);
-    const auto loBin = static_cast<std::size_t>(std::max(2.0, std::floor(config.minHz / binHz)));
-    const auto hiBin = std::min(fft.binCount() - 2, static_cast<std::size_t>(std::ceil(config.maxHz / binHz)));
+    // Each log bin covers the FFT bins from a twentieth of a semitone under its centre to the same over.
+    std::vector<std::size_t> lo(kLogBins), hi(kLogBins);
+    for (std::size_t k = 0; k < kLogBins; ++k) {
+        const double c = kC2Hz * std::pow(2.0, static_cast<double>(k) / 60.0);
+        lo[k] = std::min(firstBinAtOrAbove(c * std::pow(2.0, -1.0 / 120.0), binHz), fft.binCount() - 1);
+        hi[k] = std::min(std::max(firstBinAtOrAbove(c * std::pow(2.0, 1.0 / 120.0), binHz), lo[k] + 1), fft.binCount());
+    }
 
-    // Pass 1: the spectral peaks of every window, as a position in pitch classes (C = 0, A4 = 9).
-    std::vector<std::vector<Peak>> peaks(subCount);
-    for (std::size_t j = 0; j < subCount; ++j) {
-        const double centre = (static_cast<double>(j) + 0.5) * config.subHopSeconds * sampleRate;
-        const auto first = static_cast<std::ptrdiff_t>(std::llround(centre)) - static_cast<std::ptrdiff_t>(n / 2);
-        bool any = false;
+    // Pass 1: each window's spectrum on the log axis, with what stands out of the local median kept: a drum hit or noise
+    // is wide and lifts its surroundings with it, a note is a narrow peak above them.
+    std::vector<std::array<float, kLogBins>> white(windows);
+    std::vector<float> buffer(n), mag(fft.binCount());
+    std::array<float, kLogBins> logSpec{};
+    std::array<double, kLogBins> total{};
+    for (std::size_t w = 0; w < windows; ++w) {
         for (std::size_t i = 0; i < n; ++i) {
-            const std::ptrdiff_t at = first + static_cast<std::ptrdiff_t>(i);
-            const float v = at >= 0 && static_cast<std::size_t>(at) < mono.size() ? mono[static_cast<std::size_t>(at)] : 0.0f;
-            buffer[i] = v * window[i];
-            any = any || v != 0.0f;
-        }
-        if (!any) {
-            continue;
+            buffer[i] = mono[w * hop + i] * window[i];
         }
         fft.magnitude(buffer, mag);
-        // `magnitude` reads a sine of amplitude A as A/2 under a Hann window (coherent gain 0.5): put it back.
-        float strongest = 0.0f;
-        for (std::size_t k = loBin; k <= hiBin; ++k) {
-            mag[k] *= 2.0f;
-            strongest = std::max(strongest, mag[k]);
+        for (std::size_t k = 0; k < kLogBins; ++k) {
+            float m = 0.0f;
+            for (std::size_t b = lo[k]; b < hi[k]; ++b) {
+                m = std::max(m, mag[b]);
+            }
+            // `magnitude` reads a sine of amplitude A as A/2 under a Hann window (coherent gain 0.5): put it back.
+            logSpec[k] = std::log1p(1000.0f * 2.0f * m);
         }
-        const double floor = std::max(config.peakFloor, static_cast<double>(strongest) * std::pow(10.0, -config.peakRangeDb / 20.0));
-        for (std::size_t k = loBin; k <= hiBin; ++k) {
-            if (!(mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) || mag[k] < floor) {
-                continue;
-            }
-            const double a = std::log(std::max(1e-12, static_cast<double>(mag[k - 1])));
-            const double b = std::log(static_cast<double>(mag[k]));
-            const double c = std::log(std::max(1e-12, static_cast<double>(mag[k + 1])));
-            const double denom = a - 2.0 * b + c;
-            const double delta = denom < 0.0 ? std::clamp(0.5 * (a - c) / denom, -0.5, 0.5) : 0.0;
-            const double hz = (static_cast<double>(k) + delta) * binHz;
-            const double semis = 12.0 * std::log2(hz / 440.0) + 9.0; // 0 at C
-            double pc = std::fmod(semis, 12.0);
-            if (pc < 0.0) {
-                pc += 12.0;
-            }
-            // log compression: a quiet note is not drowned by a loud one's harmonics.
-            peaks[j].push_back({static_cast<float>(pc), static_cast<float>(std::log1p(1000.0 * mag[k]))});
+        for (std::size_t k = 0; k < kLogBins; ++k) {
+            const float v = std::max(0.0f, logSpec[k] - median21(logSpec, k, width));
+            white[w][k] = v;
+            total[k] += v;
         }
     }
 
-    // The tuning: the weighted circular mean of how far each peak sits from the nearest semitone.
-    double sx = 0.0, sy = 0.0, total = 0.0;
-    for (const auto& frame : peaks) {
-        for (const Peak& p : frame) {
-            const double dev = p.pitchClass - std::round(p.pitchClass); // -0.5..0.5 semitone
-            sx += p.weight * std::cos(2.0 * std::numbers::pi * dev);
-            sy += p.weight * std::sin(2.0 * std::numbers::pi * dev);
-            total += p.weight;
-        }
+    // The tuning: of the five offsets inside a semitone, the one the music's energy sits on.
+    std::array<double, kBinsPerSemitone> perOffset{};
+    for (std::size_t k = 0; k < kLogBins; ++k) {
+        perOffset[k % kBinsPerSemitone] += total[k];
     }
-    double tuning = 0.0; // in semitones
-    if (total > 0.0 && std::hypot(sx, sy) / total > 0.2) {
-        tuning = std::atan2(sy, sx) / (2.0 * std::numbers::pi);
-    }
-    out.tuningCents = std::clamp(tuning * 100.0, -50.0, 50.0);
+    const auto offset = static_cast<std::size_t>(std::max_element(perOffset.begin(), perOffset.end()) - perOffset.begin());
+    out.tuningCents = 20.0 * (offset > 2 ? static_cast<double>(offset) - 5.0 : static_cast<double>(offset));
 
-    // Pass 2: each peak's weight goes to the two nearest pitch classes by a cos^2 window one semitone wide, and the
-    // output frame is the per-class median over its windows.
-    std::vector<std::array<float, 12>> sub(subCount);
-    for (std::size_t j = 0; j < subCount; ++j) {
-        std::array<float, 12>& c = sub[j];
+    // Pass 2: pitch classes. Each semitone takes its centre bin at the found offset and half of each neighbour; an
+    // offset past the middle of the semitone belongs to the next one up. The first `octaves` octaves (C2 to C6) are
+    // folded into one.
+    std::vector<std::array<float, 12>> perWindow(windows);
+    std::vector<float> peak(windows, 0.0f);
+    std::vector<float> energy(windows, 0.0f);
+    for (std::size_t w = 0; w < windows; ++w) {
+        std::array<float, kSemitones> y{};
+        for (std::size_t j = 0; j < kSemitones; ++j) {
+            for (int d = -1; d <= 1; ++d) {
+                const auto idx = static_cast<std::ptrdiff_t>(j * kBinsPerSemitone + offset) + d;
+                if (idx >= 0 && idx < static_cast<std::ptrdiff_t>(kLogBins)) {
+                    y[j] += white[w][static_cast<std::size_t>(idx)] * (d == 0 ? 1.0f : 0.5f);
+                }
+            }
+        }
+        if (offset > 2) {
+            for (std::size_t j = kSemitones - 1; j > 0; --j) {
+                y[j] = y[j - 1];
+            }
+            y[0] = 0.0f;
+        }
+        auto& c = perWindow[w];
         c.fill(0.0f);
-        for (const Peak& p : peaks[j]) {
-            double pc = static_cast<double>(p.pitchClass) - tuning;
-            pc = std::fmod(pc + 12.0, 12.0);
-            const int lower = static_cast<int>(std::floor(pc));
-            const double frac = pc - lower;
-            const double w1 = std::cos(0.5 * std::numbers::pi * frac);
-            const double w2 = std::cos(0.5 * std::numbers::pi * (1.0 - frac));
-            c[static_cast<std::size_t>(lower % 12)] += static_cast<float>(p.weight * w1 * w1);
-            c[static_cast<std::size_t>((lower + 1) % 12)] += static_cast<float>(p.weight * w2 * w2);
+        for (std::size_t j = 0; j < static_cast<std::size_t>(config.octaves) * 12 && j < kSemitones; ++j) {
+            c[j % 12] += y[j];
         }
+        for (const float v : c) {
+            energy[w] += v;
+        }
+        peak[w] = *std::max_element(white[w].begin(), white[w].end());
     }
+    const float loudest = *std::max_element(energy.begin(), energy.end());
+
+    // Output frames of `hopSeconds`: the sum of the windows' profiles, each counting the same whatever its level (a
+    // loud window does not decide the key of a quiet one), and only windows with at least `validShare` of the loudest.
+    const double duration = static_cast<double>(mono.size()) / sampleRate;
+    const auto frameCount = static_cast<std::size_t>(std::ceil(duration / config.hopSeconds));
     out.frames.assign(frameCount, {});
-    for (std::size_t i = 0; i < frameCount; ++i) {
-        const std::size_t from = i * perFrame;
-        const std::size_t to = std::min(subCount, from + perFrame);
-        if (from >= to) {
+    out.pitched.assign(frameCount, 0.0f);
+    for (std::size_t w = 0; w < windows; ++w) {
+        const double mid = (static_cast<double>(w * hop) + 0.5 * static_cast<double>(n)) / sampleRate;
+        const auto f = std::min(frameCount - 1, static_cast<std::size_t>(mid / config.hopSeconds));
+        out.pitched[f] = std::max(out.pitched[f], peak[w]);
+        if (!(energy[w] > config.validShare * loudest) || !(energy[w] > 0.0f)) {
             continue;
         }
         for (std::size_t pc = 0; pc < 12; ++pc) {
-            std::array<float, 16> v{};
-            const std::size_t count = std::min<std::size_t>(to - from, v.size());
-            for (std::size_t k = 0; k < count; ++k) {
-                v[k] = sub[from + k][pc];
-            }
-            out.frames[i][pc] = medianOf(v, count);
+            out.frames[f][pc] += perWindow[w][pc] / energy[w];
         }
     }
     return out;
@@ -180,7 +180,13 @@ ChromaTrack mergeChroma(const std::vector<ChromaTrack>& tracks, std::string sour
             out.frames.resize(t.frames.size(), {});
         }
         double sum = 0.0;
+        if (out.pitched.size() < out.frames.size()) {
+            out.pitched.resize(out.frames.size(), 0.0f);
+        }
         for (std::size_t i = 0; i < t.frames.size(); ++i) {
+            if (i < t.pitched.size()) {
+                out.pitched[i] = std::max(out.pitched[i], t.pitched[i]);
+            }
             for (std::size_t pc = 0; pc < 12; ++pc) {
                 out.frames[i][pc] += t.frames[i][pc];
                 sum += t.frames[i][pc];
@@ -219,10 +225,11 @@ std::string serialiseChroma(const ChromaTrack& track) {
     w.pod(track.tuningCents);
     w.str(track.source);
     w.pod(static_cast<std::uint64_t>(track.frames.size()));
-    for (const auto& f : track.frames) {
-        for (const float v : f) {
+    for (std::size_t i = 0; i < track.frames.size(); ++i) {
+        for (const float v : track.frames[i]) {
             w.pod(v);
         }
+        w.pod(i < track.pitched.size() ? track.pitched[i] : 0.0f);
     }
     return w.take();
 }
@@ -234,15 +241,19 @@ std::optional<ChromaTrack> deserialiseChroma(std::string_view bytes) {
     ChromaTrack out;
     if (!r.pod(version) || version != kChromaCacheVersion || !r.pod(out.hopSeconds) || !r.pod(out.tuningCents) ||
         !r.str(out.source) || out.source.size() > 4096 || !r.pod(count) || count > kMaxChromaFrames ||
-        count * 12 * sizeof(float) > bytes.size() || !(out.hopSeconds > 0.0)) {
+        count * 13 * sizeof(float) > bytes.size() || !(out.hopSeconds > 0.0)) {
         return std::nullopt;
     }
     out.frames.resize(static_cast<std::size_t>(count));
-    for (auto& f : out.frames) {
-        for (float& v : f) {
+    out.pitched.resize(static_cast<std::size_t>(count));
+    for (std::size_t i = 0; i < out.frames.size(); ++i) {
+        for (float& v : out.frames[i]) {
             if (!r.pod(v) || !std::isfinite(v)) {
                 return std::nullopt;
             }
+        }
+        if (!r.pod(out.pitched[i]) || !std::isfinite(out.pitched[i])) {
+            return std::nullopt;
         }
     }
     if (!r.done()) {
@@ -260,12 +271,9 @@ Hash128 chromaCacheKey(const Hash128& trackKey, std::string_view sourceKey, cons
     key.str(sourceKey);
     // Every field of ChromaConfig.
     key.pod(c.hopSeconds);
-    key.pod(c.windowSeconds);
-    key.pod(c.subHopSeconds);
-    key.pod(c.minHz);
-    key.pod(c.maxHz);
-    key.pod(c.peakFloor);
-    key.pod(c.peakRangeDb);
+    key.pod(c.whiteningBins);
+    key.pod(c.octaves);
+    key.pod(c.validShare);
     return key.hash();
 }
 
@@ -292,24 +300,9 @@ namespace {
 
 using Profile = std::array<double, 12>;
 
-// Krumhansl and Kessler (1982), tonic first.
-constexpr Profile kKkMajor{6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88};
-constexpr Profile kKkMinor{6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17};
-// Temperley (2001), the Kostka-Payne based profiles.
-constexpr Profile kTmMajor{5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0};
-constexpr Profile kTmMinor{5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0};
-// The scale's seven notes at 1, the tonic at 2 and the dominant at 1.5; the rest 0.
-constexpr Profile kDiMajor{2.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.5, 0.0, 1.0, 0.0, 1.0};
-constexpr Profile kDiMinor{2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.5, 1.0, 0.0, 1.0, 0.0}; // natural minor
-
-const Profile& profileOf(KeyProfile p, bool minor) {
-    switch (p) {
-    case KeyProfile::Temperley: return minor ? kTmMinor : kTmMajor;
-    case KeyProfile::Diatonic: return minor ? kDiMinor : kDiMajor;
-    case KeyProfile::Krumhansl: break;
-    }
-    return minor ? kKkMinor : kKkMajor;
-}
+// The scale's seven notes at 1, the tonic at 2 and the dominant at 1.5; the rest 0. No corpus behind it (ADR-3201).
+constexpr Profile kMajor{2.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.5, 0.0, 1.0, 0.0, 1.0};
+constexpr Profile kMinor{2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.5, 1.0, 0.0, 1.0, 0.0}; // natural minor
 
 double pearson(const std::array<double, 12>& x, const Profile& profile, int tonic) {
     double mx = 0.0, my = 0.0;
@@ -332,15 +325,6 @@ double pearson(const std::array<double, 12>& x, const Profile& profile, int toni
 
 } // namespace
 
-const char* keyProfileName(KeyProfile p) {
-    switch (p) {
-    case KeyProfile::Krumhansl: return "Krumhansl-Kessler";
-    case KeyProfile::Temperley: return "Temperley";
-    case KeyProfile::Diatonic: return "diatonic template";
-    }
-    return "Krumhansl-Kessler";
-}
-
 std::string KeyReading::name() const {
     return std::string(kNoteNames[static_cast<std::size_t>(tonic) % 12]) + (minor ? " minor" : " major");
 }
@@ -350,16 +334,18 @@ KeyEstimate estimateKey(const ChromaTrack& chroma, TimeSpan span, const KeyConfi
     out.span = span;
     out.verdict = "no clear key";
     out.provenance.kind = ValueKind::Estimated;
-    out.provenance.source = std::string("engine: chroma, ") + keyProfileName(config.profile);
+    out.provenance.source = "engine: chroma, diatonic template";
 
-    // The profile: each frame counts as the same amount of music whatever its level, so a loud section does not decide
-    // the key of a quiet one; a frame with no pitched sound counts for nothing.
     std::array<double, 12> profile{};
-    std::size_t used = 0;
+    std::size_t used = 0, frames = 0, pitchedFrames = 0;
     const double hop = chroma.hopSeconds;
     const auto first = static_cast<std::size_t>(std::max(0.0, std::floor(span.start / hop)));
     const auto last = std::min(chroma.frames.size(), static_cast<std::size_t>(std::max(0.0, std::ceil(span.end / hop))));
     for (std::size_t i = first; i < last; ++i) {
+        ++frames;
+        if (i < chroma.pitched.size() && chroma.pitched[i] >= config.minPitchedPeak) {
+            ++pitchedFrames;
+        }
         double sum = 0.0;
         for (const float v : chroma.frames[i]) {
             sum += v;
@@ -368,24 +354,17 @@ KeyEstimate estimateKey(const ChromaTrack& chroma, TimeSpan span, const KeyConfi
             continue;
         }
         for (std::size_t pc = 0; pc < 12; ++pc) {
-            profile[pc] += chroma.frames[i][pc] / sum;
+            profile[pc] += chroma.frames[i][pc];
         }
         ++used;
     }
-    if (used < 2) {
-        out.provenance.basis = {"there is no pitched sound in this span"};
+    // "No clear key" is for music with no pitched sound at all: drums alone, noise, silence. Anything with notes in it
+    // gets its best key, whatever its confidence.
+    if (used < 2 || frames == 0 || static_cast<double>(pitchedFrames) < config.minPitchedShare * static_cast<double>(frames)) {
+        out.provenance.confidence = 0.0f;
+        out.provenance.basis = {"no pitched sound stands out in this span"};
         return out;
     }
-    double total = 0.0;
-    for (const double v : profile) {
-        total += v;
-    }
-    double entropy = 0.0;
-    for (const double v : profile) {
-        const double p = v / total;
-        entropy -= p > 0.0 ? p * std::log(p) : 0.0;
-    }
-    entropy /= std::log(12.0);
 
     struct Scored {
         KeyReading key;
@@ -397,7 +376,7 @@ KeyEstimate estimateKey(const ChromaTrack& chroma, TimeSpan span, const KeyConfi
             KeyReading k;
             k.tonic = tonic;
             k.minor = minor;
-            const double r = pearson(profile, profileOf(config.profile, minor), tonic);
+            const double r = pearson(profile, minor ? kMinor : kMajor, tonic);
             k.correlation = static_cast<float>(r);
             all.push_back({k, r});
         }
@@ -407,11 +386,10 @@ KeyEstimate estimateKey(const ChromaTrack& chroma, TimeSpan span, const KeyConfi
     const auto find = [&](int tonic, bool minor) -> const Scored& {
         return *std::find_if(all.begin(), all.end(), [&](const Scored& s) { return s.key.tonic == tonic && s.key.minor == minor; });
     };
-    // The answer a second reading would give: the best key that is not the relative or the parallel of the first.
     const int relativeTonic = best.key.minor ? (best.key.tonic + 3) % 12 : (best.key.tonic + 9) % 12;
     const Scored& relative = find(relativeTonic, !best.key.minor);
     const Scored& parallel = find(best.key.tonic, !best.key.minor);
-    const Scored* next = nullptr;
+    const Scored* next = nullptr; // the best key that is neither the relative nor the parallel
     for (const Scored& s : all) {
         if (&s != &best && &s != &relative && &s != &parallel) {
             next = &s;
@@ -419,23 +397,16 @@ KeyEstimate estimateKey(const ChromaTrack& chroma, TimeSpan span, const KeyConfi
         }
     }
 
-    const bool flat = entropy > static_cast<double>(config.maxEntropy);
-    if (best.r < static_cast<double>(config.minCorrelation) || flat) {
-        out.provenance.confidence = 0.0f;
-        out.provenance.basis = {flat ? "every pitch class is about equally present, so no key stands out"
-                                     : "no key fits the notes better than a weak match"};
-        return out;
-    }
-
     out.key = best.key;
     out.verdict = best.key.name();
-    // The margin: how far the best key stands above the best key that is not its relative or parallel (those are named,
-    // not counted against it), and how well it fits at all.
-    const double clear = next ? std::clamp((best.r - next->r) / 0.15, 0.0, 1.0) : 1.0;
-    const double fit = std::clamp((best.r - static_cast<double>(config.minCorrelation)) / 0.35, 0.0, 1.0);
-    out.provenance.confidence = static_cast<float>(0.5 * clear + 0.5 * fit);
-    out.provenance.basis = {fmt::format("the notes played over {:.0f} s fit {} (correlation {:.2f})",
-                                        static_cast<double>(used) * hop, best.key.name(), best.r)};
+    // Confidence from how well the key fits and how far it stands over the runner-up that is not its relative or
+    // parallel (those are named, not counted against it). The weights were fitted on the tune songs (ADR-3201).
+    const double margin = next ? best.r - next->r : best.r;
+    const double fit = std::clamp((best.r - config.fitFloor) / config.fitSpan, 0.0, 1.0);
+    const double clear = std::clamp(margin / config.marginSpan, 0.0, 1.0);
+    out.provenance.confidence = static_cast<float>(config.fitWeight * fit + (1.0 - config.fitWeight) * clear);
+    out.provenance.basis = {fmt::format("the notes played over {:.0f} s fit {} (correlation {:.2f}, {:.2f} over the next key)",
+                                        static_cast<double>(used) * hop, best.key.name(), best.r, margin)};
     out.alternatives.push_back({relative.key, "relative"});
     out.alternatives.push_back({parallel.key, "parallel"});
     if (next) {

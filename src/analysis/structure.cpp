@@ -739,13 +739,13 @@ Result<SongStructure> detectStructure(const AnalysisTrack& track, const Structur
     if (frames.empty()) {
         return fail("song structure: the track has no analysis frames");
     }
-    // ADR-3200 package G: the beat grid is used when the music has a steady beat and the tracker found one. Otherwise,
-    // when the track is long and loud enough to hold sections, they are found on a fixed time grid; else it is refused as
-    // before. Where the beat is steady nothing below this block differs from what it was.
+    // Package G: the tracker's grid is used whenever it has eight beats, exactly as before the steady-beat judgement
+    // existed; the judgement is reported and never removes beats. With fewer beats (or when forced) and a track long and
+    // loud enough to hold sections, they are found on a fixed time grid; else it is refused as before.
     const std::vector<double>& trackedBeats = track.beats().beatTimes;
     const double trackSeconds = frames.back().timeSeconds;
     SteadyBeat steady = judgeSteadyBeat(track);
-    const bool useBeats = trackedBeats.size() >= 8 && (steady.steady || !config.allowBeatless);
+    const bool useBeats = trackedBeats.size() >= 8 && !config.forceTimeGrid;
     std::vector<double> timeGrid;
     if (!useBeats) {
         std::size_t audible = 0;
@@ -754,7 +754,7 @@ Result<SongStructure> detectStructure(const AnalysisTrack& track, const Structur
         }
         const bool longEnough = trackSeconds >= 3.0 * config.minSectionSeconds;
         const bool loudEnough = static_cast<double>(audible) >= 0.5 * static_cast<double>(frames.size());
-        if (!config.allowBeatless || !(config.beatlessGridSeconds > 0.0) || !longEnough || !loudEnough) {
+        if (!(config.beatlessGridSeconds > 0.0) || !longEnough || !loudEnough) {
             // Refused rather than quietly analyzed at hop resolution. Everything below is synchronous to a grid;
             // running it on hop resolution would be a different algorithm wearing this one's name, and its output
             // would be indistinguishable from this one's.
