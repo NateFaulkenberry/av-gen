@@ -55,7 +55,7 @@ target_include_directories(avgen_core PRIVATE "${AVGEN_BUILD_INFO_DIR}")
 target_include_directories(avgen_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(avgen_core
     PUBLIC fmt::fmt spdlog::spdlog glm::glm nlohmann_json::nlohmann_json Threads::Threads
-    PRIVATE miniaudio::miniaudio kissfft::kissfft fastgltf::fastgltf stb::stb tinyexr::tinyexr meshoptimizer embree Recast Detour
+    PRIVATE miniaudio::miniaudio kissfft::kissfft ebur128::ebur128 fastgltf::fastgltf stb::stb tinyexr::tinyexr meshoptimizer embree Recast Detour
             astcenc::astcenc)
 if(NOT MSVC)
     # The tinyexr implementation is third-party code compiled inside avgen_core: no warnings for it.

@@ -63,6 +63,21 @@ target_compile_definitions(kissfft PUBLIC kiss_fft_scalar=float KISS_FFT_SHARED=
 set_target_properties(kissfft PROPERTIES C_STANDARD 99)
 add_library(kissfft::kissfft ALIAS kissfft)
 
+# ---- libebur128 (ITU-R BS.1770 / EBU R128 loudness), compiled directly -------------------------
+# Music intelligence package G (src/music/loudness.cpp): integrated, short-term and range loudness and true peak, in
+# the background only. Pinned to the commit v1.2.6 points at. MIT.
+CPMAddPackage(
+    NAME libebur128
+    GITHUB_REPOSITORY jiixyj/libebur128
+    GIT_TAG 67b33abe1558160ed76ada1322329b0e9e058b02
+    DOWNLOAD_ONLY YES)
+add_library(ebur128 STATIC EXCLUDE_FROM_ALL "${libebur128_SOURCE_DIR}/ebur128/ebur128.c")
+target_include_directories(ebur128 SYSTEM PUBLIC "${libebur128_SOURCE_DIR}/ebur128")
+# ebur128.c includes its bundled <sys/queue.h> from this folder when the system has none.
+target_include_directories(ebur128 SYSTEM PRIVATE "${libebur128_SOURCE_DIR}/ebur128/queue")
+set_target_properties(ebur128 PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+add_library(ebur128::ebur128 ALIAS ebur128)
+
 # ---- fastgltf (glTF 2.0 loader) -----------------------------------------------------------------
 CPMAddPackage(
     NAME fastgltf
