@@ -203,6 +203,12 @@ struct StructureConfig {
     // beats, or when this is set. Off by default.
     bool forceTimeGrid = false;
     double beatlessGridSeconds = 0.5;
+    // ADR-3204: where the sections start, in seconds, from a source that is better at it than the novelty peaks (Apple's
+    // analysis). Empty: find them as before. Given, they replace the peaks: features, labels, groups and energy are
+    // worked out as usual over these spans, and the times are kept exactly, not snapped to a beat. A start under a
+    // second from 0, outside the track, or the same as another is dropped; `startConfidence` is the novelty at the
+    // nearest beat. Section 1 always starts at 0.
+    std::vector<double> boundaries;
 };
 
 // Whether the track has a steady beat (see `SteadyBeat`). Pure; reads the analysed frames only.

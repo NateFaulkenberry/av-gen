@@ -4,8 +4,12 @@
 // public: no rule may install anything from assets/ or examples/, and every rule must land inside the
 // documented layout (cmake/Install.cmake). tools/package_poc.sh checks the staged files themselves as well.
 
+#include "core/hash.hpp"
+#include "support/temp_dir.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -110,16 +114,32 @@ TEST_CASE("the install rules stay inside the package layout and install no asset
         }
     }
     CHECK(executable);
-    const std::set<std::string> allowedDirectories = {
+    std::set<std::string> allowedDirectories = {
         (source / "shaders" / "").string(), (source / "schemas" / "").string(), (source / "docs" / "api" / "").string()};
+    // ADR-3204: the Beat This! model, when it has been fetched. The case below runs the rule both ways.
+    const fs::path model = source / "models" / "beat_this";
+    if (AVGEN_PACKAGE_HAS_BEAT_THIS) {
+        allowedDirectories.insert((model / "BeatThis.mlmodelc" / "").string());
+    }
     CHECK(directories == allowedDirectories);
 
-    const std::set<std::string> allowedDestinations = {"",
+    std::set<std::string> allowedDestinations = {"",
                                                        "bin",
                                                        "bin/shaders",
                                                        "share/avgen/schemas",
                                                        "share/avgen/docs",
                                                        "share/avgen/docs/api"};
+    if (AVGEN_PACKAGE_HAS_BEAT_THIS) {
+        allowedDestinations.insert({"share/avgen/models/beat_this", "share/avgen/models/beat_this/BeatThis.mlmodelc"});
+        bool licence = false;
+        for (const InstallRule& rule : rules) {
+            for (const std::string& s : rule.sources) {
+                licence = licence || (rule.destination == "share/avgen/models/beat_this" &&
+                                      fs::path(s).lexically_normal() == model / "LICENSE-beat_this.txt");
+            }
+        }
+        CHECK(licence);
+    }
     for (const InstallRule& rule : rules) {
         INFO(rule.script << ": file(INSTALL DESTINATION \"" << rule.destination << "\" TYPE " << rule.type << ")");
         CHECK(allowedDestinations.contains(rule.destination));
@@ -157,4 +177,58 @@ TEST_CASE("the folders the package installs from hold no asset files", "[api][pa
             CHECK(extensions.contains(entry.path().extension().string()));
         }
     }
+}
+
+TEST_CASE("the package carries the Beat This! model with its licence, or nothing of it", "[api][package][models]") {
+    // The real rule (cmake/BeatThisModel.cmake) in a project of its own, over a stand-in folder, installed for real:
+    // both ways are checked whether or not this checkout has fetched the model.
+    const fs::path root = avgen::testsupport::processTempDir() / "beat-this-install";
+    fs::remove_all(root);
+    const fs::path model = root / "model";
+    const auto write = [](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
+    };
+    const fs::path weights = fs::path("BeatThis.mlmodelc") / "weights" / "weight.bin";
+    write(model / "beat_this_model.json", "{}");
+    write(model / "LICENSE-beat_this.txt", "MIT");
+    write(model / weights, "stand-in weights");
+    write(model / "notes.txt", "not part of the model");
+    const auto pinned = avgen::sha256File(model / weights);
+    REQUIRE(pinned.has_value());
+
+    bool expected = false;
+    std::string pin = *pinned;
+    SECTION("complete, with the pinned weights") { expected = true; }
+    SECTION("no model folder") { fs::remove_all(model); }
+    SECTION("no licence file") { fs::remove(model / "LICENSE-beat_this.txt"); }
+    SECTION("other weights") { pin = std::string(64, 'a'); }
+    SECTION("no weights") { fs::remove(model / weights); }
+
+    write(root / "src" / "CMakeLists.txt",
+          "cmake_minimum_required(VERSION 3.25)\nproject(rule NONE)\nset(AVGEN_BEAT_THIS_DIR \"" + model.string() +
+              "\")\nset(AVGEN_BEAT_THIS_WEIGHTS_SHA256 " + pin + ")\ninclude(\"" +
+              (fs::path(AVGEN_SOURCE_DIR) / "cmake" / "BeatThisModel.cmake").string() + "\")\n");
+    const auto run = [&](const std::string& args) {
+        const std::string cmd = std::string("'") + AVGEN_CMAKE_COMMAND + "' " + args + " > '" + (root / "log.txt").string() + "' 2>&1";
+        const int status = std::system(cmd.c_str()); // NOLINT
+        INFO(readFile(root / "log.txt"));
+        REQUIRE(status == 0);
+    };
+    run("-S '" + (root / "src").string() + "' -B '" + (root / "build").string() + "'");
+    run("--install '" + (root / "build").string() + "' --prefix '" + (root / "out").string() + "'");
+
+    std::set<std::string> installed;
+    if (fs::exists(root / "out")) {
+        for (const auto& entry : fs::recursive_directory_iterator(root / "out")) {
+            if (entry.is_regular_file()) {
+                installed.insert(fs::relative(entry.path(), root / "out").generic_string());
+            }
+        }
+    }
+    const std::string at = "share/avgen/models/beat_this/";
+    const std::set<std::string> whole = {at + "beat_this_model.json", at + "LICENSE-beat_this.txt",
+                                         at + "BeatThis.mlmodelc/weights/weight.bin"};
+    CHECK(installed == (expected ? whole : std::set<std::string>{}));
+    fs::remove_all(root);
 }

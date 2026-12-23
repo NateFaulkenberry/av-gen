@@ -7,6 +7,7 @@
 #include "api/version.hpp"
 #include "app/application.hpp"
 #include "app/offline_render.hpp"
+#include "app/song_providers.hpp"
 #include "app/pathtrace_cli.hpp"
 #include "app/hybrid_cli.hpp"
 #include "app/render_supervisor.hpp"
@@ -93,10 +94,12 @@ int main(int argc, char** argv) {
         auto gpu = avgen::app::gpuRenderBackendFactory(std::move(gpuOptions));
         const std::string sub = argv[1];
         if (sub == "mcp") {
-            return avgen::api::runServeCommand(argc, argv, std::move(gpu), avgen::api::ServeProtocol::Mcp);
+            return avgen::api::runServeCommand(argc, argv, std::move(gpu), avgen::api::ServeProtocol::Mcp,
+                                                  avgen::app::makeSongProviders());
         }
-        return sub == "serve" ? avgen::api::runServeCommand(argc, argv, std::move(gpu))
-                              : avgen::api::runCallCommand(argc, argv, std::move(gpu));
+        return sub == "serve" ? avgen::api::runServeCommand(argc, argv, std::move(gpu), avgen::api::ServeProtocol::JsonRpc,
+                                                          avgen::app::makeSongProviders())
+                              : avgen::api::runCallCommand(argc, argv, std::move(gpu), avgen::app::makeSongProviders());
     }
     // ADR-1051: the spatial validator has its own arguments and needs no window, GPU or engine.
     if (argc > 1 && std::string(argv[1]) == "--validate-space") {

@@ -22,9 +22,9 @@ Start from the request, not from the tools.
 1. `audio.get_song_overview`: length, tempo, sections, what each stem does, the key, the loudness, whether the beat looks
    steady, and the silences. Read `unavailable` and every `note` first: they say what is missing and how to get it.
 2. If it has no sections, key or loudness and the question needs them, run `audio.analyze_song`, `job.wait {id}` with
-   the `job` it returns, and read the overview again. With `cached` true there is no job: it was already done. `parts`
-   says which of the three could not be worked out and why; the others still stand. A song too short or too even has no
-   sections: work from step 5.
+   the `job` it returns, then `audio.use_analysis` once for a new song. With `cached` true there is no job. `parts`
+   names each source and why another did not answer. Never replace a project's stored analysis unless asked. A song too
+   short or too even has no sections: work from step 5.
 3. **Sections.** Read down the list for what changes from one to the next: `entering`, `leaving`, energy, onsets per
    second, brightness. `activeStems` lists only stems that play for half the section or more, so a short part is missing
    from it. For a whole-song question, also read what happens apart from the sections: `audio.find_events` lists
@@ -62,8 +62,8 @@ If your interpretation disagrees with a measurement, the measurement stands, or 
   in odd metre.
 - **A beat is reported even when the music has none.** Low confidence and `steadyBeat` in the overview are the warnings,
   and both are advice, not proof. Do not build on a beat you have not checked.
-- **Beats per bar is assumed, never detected.** In 5/4 or 7/8 every bar line and bar count is wrong. Give times in
-  seconds unless you have a reason to believe the bars.
+- **Beats per bar is assumed unless the overview says a model found it.** If assumed, in 5/4 or 7/8 every bar line is
+  wrong: give times in seconds unless you have a reason to believe the bars.
 - **Section edges** are often off by a second or more. Before anything has to land on one, find the change itself with a
   fine timeline, or as an event from `audio.find_events`. Builds and drops are its least certain events: read the
   basis it gives, and check one that would change your plan.
