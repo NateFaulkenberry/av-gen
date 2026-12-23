@@ -176,10 +176,12 @@ TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents
 // A skill that names a tool or an argument that does not exist sends an agent into refusals. In this skill every tool is
 // written in backticks as `namespace.name`, with any arguments beside it in braces: names alone (`{stems, start}`) or an
 // example call with bare keys (`{resolution: "section"}`), which must also hold values the schema takes.
-TEST_CASE("Every tool and argument the audio-analysis skill names exists", "[ai][skills][music]") {
+TEST_CASE("Every tool and argument the music skills name exists", "[ai][skills][music]") {
+    const std::string skill = GENERATE("audio-analysis", "audio-visual-direction");
+    CAPTURE(skill);
     ai::ToolRegistry registry;
     api::registerAllTools(registry);
-    const std::string text = slurp(sourcePlugin() / "skills" / "audio-analysis" / "SKILL.md");
+    const std::string text = slurp(sourcePlugin() / "skills" / skill / "SKILL.md");
     std::set<std::string> features;
     for (const auto& f : music::timelineFeatures()) {
         features.insert(std::string(f.name));
@@ -229,10 +231,10 @@ TEST_CASE("Every tool and argument the audio-analysis skill names exists", "[ai]
         }
     }
     CHECK(tools >= 10); // the pattern still finds them
-    CHECK(calls >= 3);
+    CHECK(calls >= (skill == "audio-analysis" ? 3 : 1));
 }
 
-TEST_CASE("The orchestrator may read the audio-analysis skill, only with the plugin and only that folder",
+TEST_CASE("The orchestrator may read the two music skills, only with the plugin and only those folders",
           "[ai][skills][music][security]") {
     const std::string session = "11111111-1111-4111-8111-111111111111";
     const auto allowed = [&](const ai::ClaudeSessionConfig& c, const std::optional<fs::path>& agentsFile) {
@@ -246,11 +248,19 @@ TEST_CASE("The orchestrator may read the audio-analysis skill, only with the plu
     c.agents = ai::agentRoles(ai::ArtApps{}, {}, true);
     const std::string on = allowed(c, fs::path("/run/agents.json"));
     CHECK(on.find(rule) != std::string::npos);
-    CHECK(on.find("studio-plugin") == on.rfind("studio-plugin")); // the one folder, once
+    CHECK(on.find("Read(//app/studio-plugin/skills/audio-visual-direction/**)") != std::string::npos);
+    std::size_t rules = 0;
+    for (std::size_t at = on.find("studio-plugin"); at != std::string::npos; at = on.find("studio-plugin", at + 1)) {
+        ++rules;
+    }
+    CHECK(rules == 2); // those two folders, once each
     // The sentence names the file the rule opens, and it is a real one in the tracked plugin.
     const std::string text = ai::orchestratorSkillText(c.pluginDir);
     CHECK(text.find("/app/studio-plugin/skills/audio-analysis/SKILL.md") != std::string::npos);
-    CHECK(fs::is_regular_file(ai::orchestratorSkillFolder(sourcePlugin()) / "SKILL.md"));
+    CHECK(text.find("/app/studio-plugin/skills/audio-visual-direction/SKILL.md") != std::string::npos);
+    for (const fs::path& folder : ai::orchestratorSkillFolders(sourcePlugin())) {
+        CHECK(fs::is_regular_file(folder / "SKILL.md"));
+    }
     // No plugin, or a path a rule cannot carry: neither the rule nor the sentence.
     for (const char* dir : {"", "/app (copy)/studio-plugin"}) {
         c.pluginDir = dir;
