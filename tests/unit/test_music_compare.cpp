@@ -486,12 +486,10 @@ TEST_CASE("lab g6: the four designed relations", "[music][music-d][compare][lab]
     const auto ca = pairOf(lab, "call", "answer");
     CHECK(ca.relation == "alternating");
 
-    // The tick stem is above the stem onset detector's 16 kHz ceiling: it finds 0 onsets in it (the main analyzer's
-    // beat onsets find all 199). The pair is therefore "too little to say", which is "not together" but not the truth's
-    // "same grid" either; the case keeps what the brief asked for and says which of the two it got.
+    // The decoy: two busy patterns drawn independently on one sixteenth grid. They coincide often, and no more often
+    // than the grid explains.
     const auto st = pairOf(lab, "shaker", "tick");
-    CHECK(st.relation != "together");
-    WARN("shaker/tick relation was \"" << st.relation << "\"; the truth is \"same grid\"");
+    CHECK(st.relation == "same grid");
 
     const auto bs = pairOf(lab, "blips", "shaker");
     CHECK(bs.relation == "unrelated");
@@ -502,9 +500,8 @@ TEST_CASE("lab g1: each stem's activity edges are within 0.6 s of the truth", "[
         SKIP("AVGEN_MUSIC_LAB_SONGS is not set to a folder holding g1-house");
     }
     const auto& lab = *labSong("g1-house");
-    // The default rule (40 dB under the stem's own peak) starts the riser's slow swell 0.97 s after the truth's -60 dB
-    // line; 50 dB is within 0.21 s for every stem on this song (measured at 40, 45, 50, 55, 60). So this case sets
-    // `belowPeakDb` to 50 and keeps the 0.6 s limit as it was given.
+    // The truth's edges are a -60 dB line, so this case listens 50 dB down. The product's default stays at 40: on real
+    // multitracks 50 counts reverb tails as playing (a pluck stem goes from 67% of the song to 93%).
     ActivityConfig config;
     config.belowPeakDb = 50.0f;
     for (const auto& stem : lab.song.stems) {
