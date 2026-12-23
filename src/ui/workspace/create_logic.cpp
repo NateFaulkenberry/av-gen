@@ -1132,6 +1132,7 @@ bool CreateModel::requestRevision(std::string words, const BriefingFacts& hostFa
         ids.push_back(n->id);
     }
     BriefingFacts facts = briefingFacts(hostFacts.nodeExists);
+    facts.drawingFiles = hostFacts.drawingFiles; // ADR-3271: where the marked pictures were written
     const std::string briefing = revisionBriefing(open, facts);
     // The messages kept for the next turn go first, then the typed words; with none of either, the default request.
     std::vector<std::string> messages = waiting_;
