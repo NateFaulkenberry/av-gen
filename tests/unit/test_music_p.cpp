@@ -15,17 +15,21 @@
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "app/song_providers.hpp"
+#include "music/providers/beat_this_model.hpp"
 #include "audio/audio_file.hpp"
 #include "music/song_answers.hpp"
 #include "music/song_job.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -43,6 +47,7 @@ using namespace avgen::music;
 using nlohmann::json;
 namespace fs = std::filesystem;
 namespace prov = avgen::music::providers;
+namespace bt = avgen::music::providers::beat_this;
 
 namespace {
 
@@ -206,7 +211,7 @@ SongAnswers sampleAnswers() {
     a.beats.value = b;
     StoredSections s;
     s.from = {"apple", "v", 0.5, "basis"};
-    s.list = {{"Intro", "", 0.0, 16.3, 0.5, 1.0, -1, 0, 0.3, 0.2}, {"Chorus", "Big", 16.3, 48.0, 0.4, 0.8, 0, 0, 0.9, 0.7}};
+    s.list = {{"intro", "", 0.0, 16.3, 0.5, 1.0, -1, 0, 0.3, 0.2}, {"chorus", "Big", 16.3, 48.0, 0.4, 0.8, 0, 0, 0.9, 0.7}};
     a.sections.value = s;
     StoredKey k;
     k.from = {"apple", "v", 0.85, "basis"};
@@ -364,6 +369,7 @@ TEST_CASE("the stored block reads back exactly what it writes, text and numbers"
     const SongAnswers a = sampleAnswers();
     const json j = a.toJson();
     auto strict = SongAnswers::fromJson(j);
+    INFO((strict ? std::string() : strict.error().message));
     REQUIRE(strict.has_value());
     CHECK(*strict == a);
     // Through text, as a save and a reload do.
@@ -422,8 +428,10 @@ TEST_CASE("hostile blocks are refused strictly, and never crash or throw in the 
     bad.push_back(mutate([](json& j) { j["key"]["ranges"][0]["mode"] = "dorian"; }));
     bad.push_back(mutate([](json& j) { j["key"]["ranges"][1]["end"] = 1e9; }));
     bad.push_back(mutate([](json& j) { j["key"] = json::array(); }));
-    bad.push_back(mutate([](json& j) { j["extra"] = 1; }));
-    bad.push_back(mutate([](json& j) { j.erase("beats"); }));
+    // The lenient load ignores a key it does not know, and a part that is simply absent; strict refuses both.
+    std::vector<json> strictOnly;
+    strictOnly.push_back(mutate([](json& j) { j["extra"] = 1; }));
+    strictOnly.push_back(mutate([](json& j) { j.erase("beats"); }));
     // Far more beats than a block may hold.
     bad.push_back(mutate([](json& j) {
         json many = json::array();
@@ -445,12 +453,18 @@ TEST_CASE("hostile blocks are refused strictly, and never crash or throw in the 
         }
         CHECK_FALSE(problems.empty());
     }
+    for (const json& j : strictOnly) {
+        CHECK_FALSE(SongAnswers::fromJson(j).has_value());
+        std::vector<std::string> problems;
+        REQUIRE_NOTHROW((void)SongAnswers::fromJsonLenient(j, problems));
+    }
     // A bad part leaves the other two standing.
     std::vector<std::string> problems;
     const auto got = SongAnswers::fromJsonLenient(mutate([](json& j) { j["beats"]["times"][3] = 1.0; }), problems);
     REQUIRE(got.has_value());
     CHECK_FALSE(got->beats.value.has_value());
     CHECK_FALSE(got->beats.reason.empty());
+    INFO((problems.empty() ? std::string("no problems") : problems.front()));
     CHECK(got->sections.value.has_value());
     CHECK(got->key.value.has_value());
 }
@@ -894,7 +908,9 @@ TEST_CASE("a project opened with the block where neither provider exists reads t
     o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
     auto made = api::Session::create(std::move(o), host);
     REQUIRE(made.has_value());
+    (*made)->pump();
     const auto overview = (*made)->call("audio.get_song_overview");
+    INFO((overview.error ? overview.error->message : std::string()));
     REQUIRE(overview.success);
     CHECK(overview.result.at("sections") == sectionsBefore);
     CHECK(overview.result.at("key").at("value") == keyBefore.at("value"));
@@ -1036,5 +1052,103 @@ TEST_CASE("the music tools are never in a show, and nothing in the engine or the
         CHECK(text.find("askBeatThis") == std::string::npos);
         CHECK(text.find("askApple") == std::string::npos);
         CHECK(text.find("songProviders_") == std::string::npos);
+    }
+}
+
+// ---- the real Beat This! provider, every way it can fail ---------------------------------------------------------------
+
+namespace {
+
+// AVGEN_BEAT_THIS_DIR for one test, put back after it.
+struct ModelDirEnv {
+    std::string before;
+    bool had = false;
+    explicit ModelDirEnv(const fs::path& dir) {
+        if (const char* v = std::getenv("AVGEN_BEAT_THIS_DIR")) {
+            had = true;
+            before = v;
+        }
+        ::setenv("AVGEN_BEAT_THIS_DIR", dir.string().c_str(), 1);
+    }
+    ~ModelDirEnv() {
+        if (had) {
+            ::setenv("AVGEN_BEAT_THIS_DIR", before.c_str(), 1);
+        } else {
+            ::unsetenv("AVGEN_BEAT_THIS_DIR");
+        }
+    }
+};
+
+fs::path modelFolder(const std::string& name) {
+    const fs::path dir = testsupport::processTempDir() / ("music-p-model-" + name);
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    return dir;
+}
+
+void writeText(const fs::path& file, const std::string& text) {
+    std::ofstream(file) << text;
+}
+
+json goodManifest(const std::string& checksum) {
+    return json{{"format", "avgen-beat-this-model"}, {"variant", "final0"}, {"precision", "16"},
+                {"modelVersion", "beat_this test"}, {"modelTreeSha256", checksum}, {"compiledModel", "BeatThis.mlmodelc"},
+                {"chunkFrames", 1500}, {"borderFrames", 6}};
+}
+
+} // namespace
+
+TEST_CASE("every way the real Beat This! provider can fail leaves the engine's beats, with the reason", "[music-p][providers][real]") {
+    struct Case {
+        const char* name;
+        std::function<void(const fs::path&)> make;
+        const char* reason; // part of what the answer says
+    };
+    const std::vector<Case> cases = {
+        {"none", [](const fs::path&) {}, "not installed"},
+        {"notjson", [](const fs::path& d) { writeText(d / bt::kModelManifestName, "{ not json"); }, "not readable"},
+        {"wrongtype", [](const fs::path& d) { writeText(d / bt::kModelManifestName, R"({"format":"avgen-beat-this-model","modelTreeSha256":5,"variant":7})"); },
+         "not readable"},
+        {"missingmodel", [](const fs::path& d) { writeText(d / bt::kModelManifestName, goodManifest(std::string(64, 'a')).dump()); },
+         "no BeatThis.mlmodelc"},
+        {"changedmodel", [](const fs::path& d) {
+             fs::create_directories(d / "BeatThis.mlmodelc");
+             writeText(d / "BeatThis.mlmodelc" / "weights.bin", "changed");
+             writeText(d / bt::kModelManifestName, goodManifest(std::string(64, 'a')).dump());
+         }, "checksum"},
+        {"refused", [](const fs::path& d) {
+             fs::create_directories(d / "BeatThis.mlmodelc");
+             writeText(d / "BeatThis.mlmodelc" / "weights.bin", "not a model");
+             const auto sum = bt::treeSha256(d / "BeatThis.mlmodelc");
+             REQUIRE(sum.has_value());
+             writeText(d / bt::kModelManifestName, goodManifest(*sum).dump());
+         }, ""},
+    };
+    int index = 0;
+    for (const Case& c : cases) {
+        INFO(c.name);
+        const fs::path dir = modelFolder(c.name);
+        c.make(dir);
+        const ModelDirEnv env(dir);
+        Rig rig(80 + index++, std::string("real-") + c.name);
+        rig.engine.setSongProviders(app::makeSongProviders());
+        json r;
+        REQUIRE_NOTHROW(r = rig.analyse()); // the job itself succeeds
+        const json beats = r.at("parts").at("beats");
+        CHECK(beats.at("source") == "engine");
+        REQUIRE(beats.contains("passedOver"));
+        const std::string said = beats.at("passedOver").dump();
+        INFO(said);
+        CHECK_THAT(said, Catch::Matchers::ContainsSubstring("Beat This!"));
+        if (std::string(c.reason).size() > 0) {
+            CHECK_THAT(said, Catch::Matchers::ContainsSubstring(c.reason));
+        }
+        // It is the engine's answer that gets stored, and the overview agrees.
+        (void)rig.ok("audio.use_analysis");
+        REQUIRE(rig.engine.songAnalysis().has_value());
+        REQUIRE(rig.engine.songAnalysis()->beats.value.has_value());
+        CHECK(rig.engine.songAnalysis()->beats.value->from.source == "engine");
+        const json overview = rig.ok("audio.get_song_overview");
+        CHECK(overview.dump().find("engine") != std::string::npos);
     }
 }

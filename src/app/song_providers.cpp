@@ -4,6 +4,7 @@
 
 #include "app/directing_evaluate.hpp"
 #include "core/hash.hpp"
+#include "core/log.hpp"
 #include "music/providers/beat_this_model.hpp"
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 
 namespace avgen::app {
 
@@ -76,28 +78,40 @@ std::optional<fs::path> modelRoot() {
     return std::nullopt;
 }
 
+// Artists and agents read "not installed"; the script that installs it goes to the log.
+std::unexpected<music::providers::Unavailable> notInstalled() {
+    log::info("Beat This! model not found; tools/models/fetch_beat_this.py installs it");
+    return unavailable("the Beat This! model is not installed");
+}
+
 Outcome<std::string> beatThisVersion() {
     if (turnedOff()) {
         return unavailable("analysis providers are turned off (AVGEN_MUSIC_PROVIDERS=off)");
     }
     const auto root = modelRoot();
     if (!root) {
-        return unavailable("the Beat This! model is not installed (run tools/models/fetch_beat_this.py)");
+        return notInstalled();
     }
     std::ifstream in(*root / bt::kModelManifestName);
     const nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
-    if (!j.is_object() || !j.value("modelTreeSha256", std::string{}).size()) {
+    // A manifest of the wrong shape is "not readable", never an exception out of the job.
+    const auto text = [&](const char* key) -> std::optional<std::string> {
+        const auto it = j.is_object() ? j.find(key) : j.end();
+        return j.is_object() && it != j.end() && it->is_string() ? std::optional<std::string>(it->get<std::string>())
+                                                                 : std::nullopt;
+    };
+    const auto sum = text("modelTreeSha256");
+    if (!sum || sum->empty()) {
         return unavailable("the Beat This! model manifest is not readable");
     }
     // The model's own checksum is the version: a different file is a different answer.
-    return j.value("modelVersion", std::string("beat_this")) + ", " + j.value("modelTreeSha256", std::string{}) +
-           (cpuOnly() ? ", cpu" : ", cpu+neural engine");
+    return text("modelVersion").value_or("beat_this") + ", " + *sum + (cpuOnly() ? ", cpu" : ", cpu+neural engine");
 }
 
 Outcome<bt::BeatThisResult> runBeatThis(const audio::AudioFile& song, const RunControl& control) {
     const auto root = modelRoot();
     if (!root) {
-        return unavailable("the Beat This! model is not installed (run tools/models/fetch_beat_this.py)");
+        return notInstalled();
     }
     // Loaded here and freed when this call ends: nothing holds the model between analyses.
     auto folder = bt::readModelFolder(*root);
@@ -105,6 +119,11 @@ Outcome<bt::BeatThisResult> runBeatThis(const audio::AudioFile& song, const RunC
         return std::unexpected(folder.error());
     }
     auto model = bt::loadCoreMlModel(*folder, cpuOnly() ? bt::ComputeChoice::CpuOnly : bt::ComputeChoice::CpuAndNeuralEngine);
+    if (!model && !cpuOnly()) {
+        // The Neural Engine would not take it: the CPU alone once, then the engine's own beats.
+        log::warn("Beat This!: loading on the Neural Engine failed ({}); trying the CPU alone", model.error().reason);
+        model = bt::loadCoreMlModel(*folder, bt::ComputeChoice::CpuOnly);
+    }
     if (!model) {
         return std::unexpected(model.error());
     }
@@ -177,12 +196,27 @@ Outcome<ap::AppleAnalysis> runApple(const audio::AudioFile& song, const RunContr
 
 } // namespace
 
+// A provider that throws is a provider that is not available: nothing escapes into the job.
+template <typename R, typename... A>
+std::function<R(A...)> guarded(R (*fn)(A...), const char* who) {
+    return [fn, who](A... args) -> R {
+        try {
+            return fn(args...);
+        } catch (const std::exception& e) {
+            log::warn("{} failed unexpectedly: {}", who, e.what());
+        } catch (...) {
+            log::warn("{} failed unexpectedly", who);
+        }
+        return unavailable(std::string(who) + " failed unexpectedly");
+    };
+}
+
 music::SongProviders makeSongProviders() {
     music::SongProviders p;
-    p.beatThis.version = beatThisVersion;
-    p.beatThis.run = runBeatThis;
-    p.apple.version = appleVersion;
-    p.apple.run = runApple;
+    p.beatThis.version = guarded(beatThisVersion, "Beat This!");
+    p.beatThis.run = guarded(runBeatThis, "Beat This!");
+    p.apple.version = guarded(appleVersion, "Apple's music analysis");
+    p.apple.run = guarded(runApple, "Apple's music analysis");
     return p;
 }
 
