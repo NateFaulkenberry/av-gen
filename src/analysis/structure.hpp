@@ -137,6 +137,23 @@ struct SongSection {
     [[nodiscard]] double durationSeconds() const { return endSeconds - startSeconds; }
 };
 
+// ADR-3200 package G: whether the music has a steady beat at all. Not the beat tracker's confidence (which is weakly
+// calibrated: on a piece with no beat it still draws a grid, and said 0.17 of 267 beats it invented) but a separate
+// reading of the same onset evidence: how well the onsets repeat at one period, window after window, against the same
+// onsets shuffled in time. A piece whose beat is steady everywhere, or in most of it, is steady; ambient music, free
+// time and a single drone are not, and neither is a song whose beat appears only for a moment.
+struct SteadyBeat {
+    bool steady = false;
+    // 0..1: how far the evidence is from the line between the two answers, either side. Low means "could be either".
+    float confidence = 0.0f;
+    // The median, over the windows with sound, of the onsets' repeat strength above what shuffling them gives (0..1).
+    float periodicity = 0.0f;
+    // The share of those windows whose repeat strength is clearly above the shuffled one's.
+    float consistency = 0.0f;
+    std::size_t windows = 0; // windows with sound that were measured; 0: nothing could be said (then `steady` is false)
+    std::string basis;       // what was seen, in plain words
+};
+
 // Everything the detector found, plus enough of its working to explain itself.
 struct SongStructure {
     std::vector<SongSection> sections; // ordered, gapless, non-overlapping, covering the track
@@ -150,6 +167,10 @@ struct SongStructure {
     // it is. Not required by anything; cheap to carry and the first thing anybody asks for when a
     // boundary looks wrong.
     std::vector<float> novelty;
+    // ADR-3200 package G: true when the sections were found on a fixed time grid because the music has no steady beat.
+    // `beatTimes` is then empty and `tempoBpm` 0: the grid is not beats and is not offered as if it were.
+    bool foundWithoutBeat = false;
+    SteadyBeat steadyBeat;
 
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] const SongSection* sectionAt(double seconds) const;
@@ -177,13 +198,24 @@ struct StructureConfig {
     float peakThresholdMad = 2.2f;
     // The most sections to return. A cap rather than a target: a piece with six sections returns six.
     int maxSections = 32;
+    // ADR-3200 package G: with no steady beat, find sections on a time grid of this many seconds instead of refusing.
+    // Off: the old behaviour (a track whose beat grid is missing is refused).
+    bool allowBeatless = true;
+    double beatlessGridSeconds = 0.5;
 };
+
+// Whether the track has a steady beat (see `SteadyBeat`). Pure; reads the analysed frames only.
+[[nodiscard]] SteadyBeat judgeSteadyBeat(const AnalysisTrack& track);
 
 // The whole pipeline, offline, on a fully analyzed track.
 //
 // Needs `track.beats().beatTimes` to be populated -- everything here is beat-synchronous, and a
 // track with no beat grid is refused rather than silently analyzed at hop resolution, which would be
 // a different algorithm wearing this one's name.
+//
+// ADR-3200 package G: where the music has no steady beat (`judgeSteadyBeat`) the same pipeline runs on a fixed time
+// grid, and the result says so (`foundWithoutBeat`). Where it has one the pipeline is exactly what it was. A track too
+// short (under three minimum sections) or too quiet to find sections in is still refused.
 [[nodiscard]] Result<SongStructure> detectStructure(const AnalysisTrack& track,
                                                     const StructureConfig& config = {});
 
