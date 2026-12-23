@@ -465,7 +465,7 @@ void groupByRepetition(std::vector<Segment>& segments, float threshold) {
 // shuffled onsets'; the music is steady when this share of its windows with sound are. Set on the generated songs and
 // the sets marked `tune`; sensitivity to each is in the package's report.
 constexpr double kWindowClear = 0.15;
-constexpr double kSteadyShare = 0.5;
+constexpr double kSteadyShare = 0.3;
 // The second kind of evidence: the onsets sit on a regular time lattice (a pattern of sixteenths in which each is played
 // or not, as chance has it, repeats at no lag but every onset is on the grid). `latticeStrength` is the length of the mean
 // of the onsets' phases at the best period between kLatticeMinPeriod and kLatticeMaxPeriod; it counts when it is at least

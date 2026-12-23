@@ -368,6 +368,7 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
             }
             rising[i] = valid[i] && count >= cfg.minReadings;
         }
+        const std::vector<double>& levelS0 = mix.levelDb;
         struct BuildFound {
             std::size_t event;
             Run run;
@@ -375,10 +376,31 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
         std::vector<BuildFound> builds;
         for (const Run& run : runsOf(rising, windowsOf(cfg.mergeGapSeconds))) {
             const double length = static_cast<double>(run.b - run.a + 1) * W;
-            if (length < cfg.minBuildBars * bar) {
+            if (length < cfg.minBuildBars * bar || length > cfg.maxBuildBars * bar) {
                 continue;
             }
-            // A song that fades in from silence is not building.
+            // Something must actually get louder across it: the level over its last two seconds against its first two.
+            {
+                const std::size_t two = windowsOf(2.0);
+                const double first = medianOver(levelS0, valid, run.a, std::min(run.b + 1, run.a + two));
+                const double last = medianOver(levelS0, valid, run.b + 1 >= two ? run.b + 1 - two : 0, run.b + 1);
+                if (last - first < cfg.minBuildRiseDb) {
+                    continue;
+                }
+                // And it must be a ramp: when most of the rise comes in one second, a part has come in, which is an
+                // entrance, not a build.
+                double jump = 0.0;
+                for (std::size_t i = run.a; i + 2 <= run.b; ++i) {
+                    jump = std::max(jump, mix.levelDb[i + 2] - mix.levelDb[i]);
+                }
+                if (jump > cfg.maxBuildStepShare * (last - first)) {
+                    continue;
+                }
+            }
+            // A song that starts is not building; and one that fades in from silence is not building either.
+            if (run.a == 0) {
+                continue;
+            }
             if (run.a * W <= 1.0 && mix.levelDb[run.a] < -40.0) {
                 continue;
             }
