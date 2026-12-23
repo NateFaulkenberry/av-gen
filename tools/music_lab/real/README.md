@@ -47,7 +47,7 @@ stems.
 
 - Activity is computed here from the stems: 20 ms RMS above -60 dBFS and within 45 dB of the stem's loudest window;
   gaps under 1 s are joined and bursts under 0.25 s dropped. Provenance `rule`.
-- For the CC0 songs the supplied master stays as `mix.wav`; its lag and gain against the stem sum are measured and stored
-  in `masterAlignment`, and activity times are moved into master time.
+- For the CC0 songs the supplied master stays as `mix.wav`; where the stems sit in it is
+  agreed stem by stem on their attacks, stored in `masterAlignment`, and activity times are moved into master time.
 - Sections and events are left out wherever the dataset does not publish them.
 - Non-commercial material has `use: score`. `r3-lithium` is `holdout`.
