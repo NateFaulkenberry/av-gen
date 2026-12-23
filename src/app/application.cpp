@@ -4443,6 +4443,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // engine still loads whatever an open scene references; the person's own session keeps them.
             std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
             std::vector<std::filesystem::path> roots;
+            std::filesystem::path desktop;
             // Where a person keeps the file they are about to point at. Deliberate, and the narrowest
             // set that makes "import the track on my desktop" work at all: Desktop and Downloads, read
             // only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
@@ -4456,12 +4457,17 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                         roots.push_back(candidate);
                     }
                 }
+                desktop = (homeDir / "Desktop").lexically_normal();
             }
             for (std::filesystem::path& root : roots) {
                 std::error_code absEc;
                 root = std::filesystem::absolute(root, absEc).lexically_normal();
             }
-            session.permissions.readRoots = roots;
+            // The Desktop is the assistant's only while Settings > Claude > Readable folders covers it (ADR-3192). The
+            // other folders listed there reach only the tools that look at a file or copy it into the project.
+            for (const std::filesystem::path& root : roots) {
+                (root == desktop ? session.permissions.settingsReadRoots : session.permissions.readRoots).push_back(root);
+            }
             log::info("ai: {} content root(s) readable", roots.size());
             // ADR-2660: no projects folder for the assistant either. It works in the open project (the
             // openProjectFolder rule); a project is made by the person, in the folder they choose. A bare-name

@@ -142,6 +142,11 @@ bool SessionPermissions::within(const SessionPermissions& wider) const {
             return false;
         }
     }
+    for (const fs::path& r : settingsReadRoots) {
+        if (!underAny(r, wider.settingsReadRoots) && !underAny(r, wider.readRoots) && !underAny(r, wider.writeRoots)) {
+            return false;
+        }
+    }
     if ((openProjectFolder && !wider.openProjectFolder) || (gpu && !wider.gpu) ||
         (subprocess && !wider.subprocess) || (liveControl && !wider.liveControl) || (network && !wider.network)) {
         return false;
@@ -170,8 +175,60 @@ nlohmann::json SessionPermissions::toJson() const {
 
 // ---- the policy ------------------------------------------------------------------------------------
 
-PathPolicy::PathPolicy(SessionPermissions permissions, const app::Engine* engine)
-    : permissions_(std::move(permissions)), engine_(engine) {}
+PathPolicy::PathPolicy(SessionPermissions permissions, const app::Engine* engine, ReadAccessSource access)
+    : permissions_(std::move(permissions)), engine_(engine), source_(std::move(access)) {}
+
+const PathPolicy::Access* PathPolicy::access() const {
+    if (!source_) {
+        return nullptr;
+    }
+    if (!access_) {
+        ai::ReadAccess now = source_();
+        access_ = std::make_shared<const Access>(Access{std::move(now.folders), ai::ClosedPlaces(std::move(now.denied))});
+    }
+    return access_.get();
+}
+
+std::vector<fs::path> PathPolicy::readableFolders() const {
+    const Access* a = access();
+    return a != nullptr ? a->folders : std::vector<fs::path>{};
+}
+
+bool PathPolicy::closed(const fs::path& file) const {
+    const Access* a = access();
+    return a != nullptr && a->closed.holds(canonicalOrEmpty(file));
+}
+
+std::vector<fs::path> PathPolicy::readRoots() const {
+    std::vector<fs::path> out = permissions_.readRoots;
+    if (permissions_.settingsReadRoots.empty()) {
+        return out;
+    }
+    if (const Access* a = access(); a != nullptr) {
+        for (const fs::path& root : permissions_.settingsReadRoots) {
+            if (std::any_of(a->folders.begin(), a->folders.end(), [&](const fs::path& f) { return pathInside(root, f); })) {
+                out.push_back(root);
+            }
+        }
+    }
+    return out;
+}
+
+nlohmann::json PathPolicy::permissionsJson() const {
+    nlohmann::json out = permissions_.toJson();
+    if (const Access* a = access(); a != nullptr) {
+        const auto list = [](const std::vector<fs::path>& paths) {
+            nlohmann::json j = nlohmann::json::array();
+            for (const fs::path& p : paths) {
+                j.push_back(p.string());
+            }
+            return j;
+        };
+        out["readRoots"] = list(readRoots());
+        out["readableFolders"] = list(a->folders);
+    }
+    return out;
+}
 
 fs::path PathPolicy::projectFolder() const {
     if (engine_ == nullptr || engine_->projectPath().empty()) {
@@ -190,13 +247,13 @@ fs::path PathPolicy::firstWriteRoot() const {
 }
 
 bool PathPolicy::hasAnyRoot() const {
-    return !permissions_.readRoots.empty() || !permissions_.writeRoots.empty() ||
+    return !readRoots().empty() || !permissions_.writeRoots.empty() ||
            (permissions_.openProjectFolder && permissions_.projectAccess != ProjectAccess::None &&
             !projectFolder().empty());
 }
 
 std::vector<fs::path> PathPolicy::searchRoots() const {
-    std::vector<fs::path> out = permissions_.readRoots;
+    std::vector<fs::path> out = readRoots();
     if (permissions_.openProjectFolder && permissions_.projectAccess != ProjectAccess::None) {
         if (const fs::path folder = projectFolder(); !folder.empty()) {
             const fs::path canonicalFolder = canonicalOrEmpty(folder);
@@ -215,31 +272,52 @@ bool PathPolicy::namedInside(const fs::path& full) const {
     for (const fs::path& root : permissions_.writeRoots) {
         if (pathInsideAsNamed(full, root)) return true;
     }
-    for (const fs::path& root : permissions_.readRoots) {
+    for (const fs::path& root : readRoots()) {
         if (pathInsideAsNamed(full, root)) return true;
     }
     return permissions_.openProjectFolder && pathInsideAsNamed(full, projectFolder());
 }
 
-bool PathPolicy::inside(const fs::path& full, bool forWriting) const {
+fs::path PathPolicy::ownRoot(const fs::path& full, bool forWriting) const {
     // Canonical only, for reads and writes alike (ADR-2208: a link is judged by where it leads).
-    const auto within = [&](const fs::path& root) { return pathInside(full, root); };
     for (const fs::path& root : permissions_.writeRoots) {
-        if (within(root)) {
-            return true;
-        }
-    }
-    if (!forWriting) {
-        for (const fs::path& root : permissions_.readRoots) {
-            if (within(root)) {
-                return true;
-            }
+        if (pathInside(full, root)) {
+            return root;
         }
     }
     const bool projectAllowed = permissions_.openProjectFolder &&
                                 (forWriting ? permissions_.projectAccess == ProjectAccess::ReadWrite
                                             : permissions_.projectAccess != ProjectAccess::None);
-    return projectAllowed && within(projectFolder());
+    if (const fs::path folder = projectAllowed ? projectFolder() : fs::path{}; pathInside(full, folder)) {
+        return folder;
+    }
+    return {};
+}
+
+PathPolicy::Admitted PathPolicy::admitted(const fs::path& target, Purpose purpose) const {
+    const Access* a = access();
+    const bool isClosed = a != nullptr && a->closed.holds(target);
+    if (const fs::path own = ownRoot(target, false); !own.empty()) {
+        // A project kept inside a closed place (an old one in Studio's own data folder) is still the open project; one
+        // whose folder merely holds a closed place (a project file in the home folder) does not open it.
+        return isClosed && !a->closed.holds(canonicalOrEmpty(own)) ? Admitted::No : Admitted::Own;
+    }
+    if (isClosed) {
+        return Admitted::No;
+    }
+    for (const fs::path& root : readRoots()) {
+        if (pathInside(target, root)) {
+            return Admitted::Read;
+        }
+    }
+    if (purpose == Purpose::Import && a != nullptr) {
+        for (const fs::path& folder : a->folders) {
+            if (pathInside(target, folder)) {
+                return Admitted::Read;
+            }
+        }
+    }
+    return Admitted::No;
 }
 
 PathResult PathPolicy::resolveAssetId(std::string_view id) const {
@@ -331,7 +409,8 @@ PathResult PathPolicy::resolve(std::string_view given) const {
                 fmt::format("'{}' is relative, and this session has no project folder or write root to resolve it "
                             "against",
                             given),
-                "pass an absolute path, open a project, or " + std::string(kRootsRecovery),
+                hasReadableFolders() ? std::string("pass an absolute path, or have the person open a project")
+                                     : "pass an absolute path, open a project, or " + std::string(kRootsRecovery),
                 nlohmann::json{{"path", std::string(given)}}));
         }
         p = base / p;
@@ -348,8 +427,13 @@ PathResult PathPolicy::resolve(std::string_view given) const {
     return lexical;
 }
 
-PathResult PathPolicy::forRead(std::string_view given) const {
-    if (!hasAnyRoot()) {
+PathResult PathPolicy::forRead(std::string_view given) const { return read(given, Purpose::Use); }
+
+PathResult PathPolicy::forImport(std::string_view given) const { return read(given, Purpose::Import); }
+
+PathResult PathPolicy::read(std::string_view given, Purpose purpose) const {
+    const bool studio = hasReadableFolders();
+    if (!studio && !hasAnyRoot()) {
         return std::unexpected(noRootsRefusal("read"));
     }
     auto resolved = resolve(given);
@@ -357,11 +441,43 @@ PathResult PathPolicy::forRead(std::string_view given) const {
         return resolved;
     }
     const fs::path target = leadsTo(*resolved);
-    if (!inside(target, false)) {
+    const Admitted how = admitted(target, purpose);
+    if (how == Admitted::No) {
+        // In a readable folder, for a tool that works on the project's own files: the way in is an import.
+        if (purpose == Purpose::Use && admitted(target, Purpose::Import) != Admitted::No) {
+            return std::unexpected(refusal(
+                ai::ToolErrorCode::PermissionDenied,
+                fmt::format("'{}' is in a folder the person lets you read, not in the open project, and this tool takes "
+                            "the project's own files",
+                            given),
+                "copy it into the project first, then use the id you get back: asset.import for a model, texture or "
+                "environment, asset.import_audio or audio.import_stem for sound. Another project is only looked at: it "
+                "is never opened or changed from here",
+                nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"readOnly", true}}));
+        }
         // ADR-2208: a link inside a root that leads out of every root is refused like any outside file, but says so:
         // the target, and that a read root (a grant) for the target's folder is how to read it. A dangling link and
         // an existing one get the same answer (no existence oracle outside the roots).
-        if (namedInside(*resolved)) {
+        std::vector<fs::path> roots = searchRoots();
+        roots.insert(roots.end(), permissions_.writeRoots.begin(), permissions_.writeRoots.end());
+        if (purpose == Purpose::Import) {
+            const std::vector<fs::path> folders = readableFolders();
+            roots.insert(roots.end(), folders.begin(), folders.end());
+        }
+        // Not a link when the target is itself in one of them: then it is a closed place there, which gets the plain
+        // refusal below, as a link kept in a closed place does.
+        const bool leadsOut = std::none_of(roots.begin(), roots.end(), [&](const fs::path& r) { return pathInside(target, r); });
+        const bool named = std::any_of(roots.begin(), roots.end(), [&](const fs::path& r) { return pathInsideAsNamed(*resolved, r); });
+        if (named && leadsOut && studio && !closed(resolved->parent_path())) {
+            // The target is not named here: past the first link it is what the disk outside the folders looks like.
+            return std::unexpected(refusal(
+                ai::ToolErrorCode::PermissionDenied,
+                fmt::format("'{}' goes through a link that leads outside every folder this session may read", given),
+                "use a real file: have the person copy it into the project or into a folder listed in Settings > Claude > "
+                "Readable folders; a link never widens what may be read",
+                nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"link", true}}));
+        }
+        if (named && leadsOut && !studio) {
             return std::unexpected(refusal(
                 ai::ToolErrorCode::PermissionDenied,
                 fmt::format("'{}' is a link to '{}', which is outside every folder this session may read", given,
@@ -375,14 +491,28 @@ PathResult PathPolicy::forRead(std::string_view given) const {
         return std::unexpected(
             refusal(ai::ToolErrorCode::PermissionDenied,
                     fmt::format("'{}' is not inside a folder this session may read", given),
-                    "asset.list_importable reports what is reachable; session.info lists the read roots",
+                    studio ? "session.info lists the folders this session may read (permissions.readRoots and "
+                             "permissions.readableFolders); the person can add one in Settings > Claude > Readable "
+                             "folders, and some places stay closed whatever is listed there"
+                           : "asset.list_importable reports what is reachable; session.info lists the read roots",
                     nlohmann::json{{"path", std::string(given)}, {"resolved", resolved->string()}}));
     }
     std::error_code ec;
     if (!fs::exists(target, ec)) {
         return std::unexpected(refusal(ai::ToolErrorCode::NotFound, fmt::format("'{}' does not exist", given),
-                                       "asset.list_importable reports the files that are there",
+                                       studio ? "asset.list_importable reports the files that are there; pass `folder` to "
+                                                "list one of the person's readable folders"
+                                              : "asset.list_importable reports the files that are there",
                                        nlohmann::json{{"path", std::string(given)}, {"resolved", resolved->string()}}));
+    }
+    // ADR-3192: a hard link is a second name for a file whose first name may be in a closed place, and nothing about it
+    // says where; so outside the project a file with more than one name is not read.
+    if (studio && how == Admitted::Read && fs::is_regular_file(target, ec) && fs::hard_link_count(target, ec) > 1) {
+        return std::unexpected(refusal(
+            ai::ToolErrorCode::PermissionDenied,
+            fmt::format("'{}' is a hard link: the same file has another name somewhere else on this disk", given),
+            "have the person make a separate copy of the file (Duplicate in Finder), then use the copy",
+            nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"link", true}}));
     }
     // 113 (6): the caller opens the file the policy judged, not a spelling a link could swap underneath it.
     return target;
@@ -421,7 +551,7 @@ PathResult PathPolicy::forWrite(std::string_view given) const {
                                {"resolved", leadsTo(*resolved).string()}}));
         }
     }
-    if (!inside(*resolved, true)) {
+    if (ownRoot(*resolved, true).empty()) {
         return std::unexpected(
             refusal(ai::ToolErrorCode::PermissionDenied,
                     fmt::format("'{}' is not inside a folder this session may write", given),
@@ -441,7 +571,7 @@ std::optional<ai::ToolError> PathPolicy::projectWriteRefusal() const {
         return refusal(ai::ToolErrorCode::PermissionDenied, "this session may read the project but not write it",
                        "start a session with projectAccess read-write");
     }
-    if (!inside(folder, true)) {
+    if (ownRoot(folder, true).empty()) {
         return refusal(ai::ToolErrorCode::PermissionDenied,
                        fmt::format("the open project's folder '{}' is not inside a folder this session may write",
                                    folder.string()),

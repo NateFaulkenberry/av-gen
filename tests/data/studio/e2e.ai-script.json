@@ -41,6 +41,75 @@
   ],
   "onMessage": [
     {
+      "contains": "Bring the lantern in from my other project",
+      "turns": [
+        {
+          "text": "Looking in the other project.",
+          "toolCalls": [
+            {
+              "id": "e2e_iro_list",
+              "name": "asset.list_importable",
+              "arguments": {
+                "folder": "../project/home/Documents/AV Gen/E2E Other",
+                "kind": "scene"
+              }
+            },
+            {
+              "id": "e2e_iro_inspect",
+              "name": "asset.inspect",
+              "arguments": {
+                "id": "../project/home/Documents/AV Gen/E2E Other/assets/models/lantern/lantern.gltf"
+              }
+            },
+            {
+              "id": "e2e_iro_private",
+              "name": "asset.import",
+              "arguments": {
+                "file": "../project/home/Documents/Private/private.gltf"
+              }
+            }
+          ]
+        },
+        {
+          "text": "The art agent brings it in.",
+          "delegations": [
+            {
+              "id": "e2e_iro_art",
+              "agent": "art",
+              "description": "Import the lantern",
+              "prompt": "Import the lantern from the other project.",
+              "text": "Imported the lantern.",
+              "toolCalls": [
+                {
+                  "id": "e2e_iro_import",
+                  "name": "asset.import",
+                  "arguments": {
+                    "file": "../project/home/Documents/AV Gen/E2E Other/assets/models/lantern/lantern.gltf"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Placing it.",
+          "toolCalls": [
+            {
+              "id": "e2e_iro_place",
+              "name": "scene.create_node",
+              "arguments": {
+                "name": "e2e_lantern",
+                "asset": "asset://project/models/lantern/lantern.gltf"
+              }
+            }
+          ]
+        },
+        {
+          "text": "The lantern is in the project."
+        }
+      ]
+    },
+    {
       "contains": "Group the dancers on the timeline",
       "turns": [
         {

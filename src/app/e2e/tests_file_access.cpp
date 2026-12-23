@@ -237,6 +237,41 @@ std::optional<std::string> closedPlacesProblem(const Launch& l) {
     return std::nullopt;
 }
 
+// The fake claude's record of one tool result, by its call id, or null.
+json toolResult(Driver& d, const std::string& id) {
+    std::istringstream lines(fakeLog(d));
+    std::string line;
+    json found;
+    while (std::getline(lines, line)) {
+        const json rec = json::parse(line, nullptr, false);
+        if (rec.is_object() && rec.value("event", "") == "tool_result" && rec.value("id", "") == id) {
+            found = rec;
+        }
+    }
+    return found;
+}
+
+std::string readBytes(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// Another project's model, in a folder the assistant may read by default: one triangle, its buffer beside it.
+fs::path otherModel() {
+    return home() / "Documents" / "AV Gen" / "E2E Other" / "assets" / "models" / "lantern" / "lantern.gltf";
+}
+
+const std::string kLantern =
+    R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+    R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+    R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],)"
+    R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"uri":"parts/lantern.bin","byteLength":36}]})";
+
+std::string lanternBin() {
+    const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    return {reinterpret_cast<const char*>(tri), sizeof tri};
+}
+
 // Closes Settings with its title bar's close button (a real click): Escape does not reach it once focus has moved to
 // a nested child, which left it over the next test's workspace.
 StepResult closeSettings(Driver& d) {
@@ -432,6 +467,70 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                    })
             .take());
 
+    // ADR-3192: a model from another project in a readable folder: listed and inspected there by the orchestrator, imported
+    // by the art agent, placed; a model outside every readable folder is refused in the same request.
+    out.push_back(
+        T("regress.import-from-another-project", "regress", "The assistant brings a model in from another project")
+            .screen("Create > composer")
+            .component("asset.list_importable, asset.inspect, asset.import")
+            .expect("typing the request and pressing Send lists and inspects the model where it is, copies it and its buffer "
+                    "into assets/models/lantern/, places it, refuses the one outside the readable folders, and leaves the "
+                    "other project exactly as it was")
+            .tag("regress")
+            .tag("file-access")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("another project, and a folder nobody listed",
+                  [](Driver&) {
+                      writeBytes(otherModel(), kLantern);
+                      writeBytes(otherModel().parent_path() / "parts" / "lantern.bin", lanternBin());
+                      writeBytes(home() / "Documents" / "Private" / "private.gltf", kLantern);
+                      writeBytes(home() / "Documents" / "Private" / "parts" / "lantern.bin", lanternBin());
+                      return StepResult::done();
+                  })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("a message", byId(kThread, "##message"), "Bring the lantern in from my other project")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("the model is placed", [](Driver& d) { return !toolResult(d, "e2e_iro_place").is_null(); },
+                     "asset.import by the art agent and scene.create_node to finish", 120.0)
+            .check("the calls answered as they should",
+                   [](Driver& d) -> std::optional<std::string> {
+                       for (const char* id : {"e2e_iro_list", "e2e_iro_inspect", "e2e_iro_import", "e2e_iro_place"}) {
+                           const json r = toolResult(d, id);
+                           if (r.value("isError", true)) {
+                               return fmt::format("{} failed: {}", id, r.dump().substr(0, 600));
+                           }
+                       }
+                       const json refused = toolResult(d, "e2e_iro_private");
+                       if (!refused.value("isError", false) || refused.dump().find("PERMISSION_DENIED") == std::string::npos) {
+                           return "the model outside the readable folders was not refused: " + refused.dump().substr(0, 600);
+                       }
+                       return std::nullopt;
+                   })
+            .check("the copy is the project's own, and the other project is untouched",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const fs::path models = d.projectFile().parent_path() / "assets" / "models";
+                       for (const char* rel : {"lantern.gltf", "parts/lantern.bin"}) {
+                           const fs::path copy = models / "lantern" / rel;
+                           if (!fs::is_regular_file(fs::symlink_status(copy))) {
+                               return "not copied: " + copy.string();
+                           }
+                       }
+                       if (fs::exists(models / "private")) {
+                           return std::string("the refused model left files behind");
+                       }
+                       std::size_t files = 0;
+                       for (const auto& e : fs::recursive_directory_iterator(home() / "Documents" / "AV Gen")) {
+                           files += e.is_regular_file() ? 1 : 0;
+                       }
+                       if (files != 2 || readBytes(otherModel()) != kLantern ||
+                           readBytes(otherModel().parent_path() / "parts" / "lantern.bin") != lanternBin()) {
+                           return std::string("the other project changed");
+                       }
+                       return std::nullopt;
+                   })
+            .take());
+
     // ADR-3085: Settings > Claude > Readable folders with the pointer: add a folder through the picker, a closed place is
     // refused, remove the Desktop; each change is saved and reaches the next launch.
     out.push_back(
@@ -507,6 +606,19 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             .click("Send", exactly(kThread, "Send"))
             .waitFor("claude got the message", [](Driver& d) { return fakeLog(d).find("hello moodboards") != std::string::npos; },
                      "the orchestrator to receive the message", 30.0)
+            .check("the engine's asset tools look in Moodboards, and no longer on the Desktop",
+                   [](Driver& d) -> std::optional<std::string> {
+                       std::string error;
+                       if (d.callAssistantTool("asset.list_importable", json{{"folder", (home() / "Moodboards").string()}}, &error)
+                               .is_null()) {
+                           return "asset.list_importable refused Moodboards: " + error;
+                       }
+                       if (!d.callAssistantTool("asset.list_importable", json{{"folder", (home() / "Desktop").string()}}, &error)
+                                .is_null()) {
+                           return std::string("asset.list_importable still lists the Desktop after it was removed");
+                       }
+                       return std::nullopt;
+                   })
             .check("the launch reads Moodboards, not the Desktop, and still denies the closed places",
                    [](Driver& d) -> std::optional<std::string> {
                        const Launch l = lastLaunch(d);
