@@ -225,6 +225,9 @@ struct LimitBanner {
     bool resume = false;      // "Resume" (after signing in again on the same account)
     bool stopKeep = false;    // "Stop and keep changes"
     bool stopUndo = false;    // "Stop and undo the iteration"
+    // An error pause (ADR-3273) always shows its three choices; during a show only keeping what is on screen applies.
+    bool resumeEnabled = true;
+    bool undoEnabled = true;
     bool stopOnly = false;    // during a show: only "Stop" (it keeps what is on screen)
 };
 // `reset` formats the reset time ("Sun 03:00"); empty: the banner says no time.

@@ -73,7 +73,7 @@ enum class IterationStatus : std::uint8_t {
     Stopped,          // cancelled by the person; rolled back
     Declined,         // the person rejected the proposal; nothing changed
     NoOutcome,        // the journal started it but holds no outcome: the run that made it ended first
-    Paused,           // Claude Code stopped at a usage limit or a needed sign-in; its transaction is still open
+    Paused,           // Claude Code stopped at a usage limit, a needed sign-in or an error; its transaction is still open
     // U-4 (ADR-2391): the task is Held, which is the project's, not the account's. Nothing writes; its transaction is open.
     HeldDecision,     // the engine asks the person a question ("Waiting for you")
     HeldShow,         // a show is running ("Held while the show runs")

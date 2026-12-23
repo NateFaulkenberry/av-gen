@@ -331,7 +331,9 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         }
         if (const auto pause = claude::pauseOf(*it.task); pause && !it.task->finished()) {
             row(ThreadRowKind::Status, "pause",
-                pause->reason == claude::Pause::Reason::SignIn
+                pause->reason == claude::Pause::Reason::Error
+                    ? std::string("Paused: Claude Code stopped with an error. The work so far is kept.")
+                : pause->reason == claude::Pause::Reason::SignIn
                     ? fmt::format("Paused: {} needs to sign in again.", name(pause->account))
                     : fmt::format("Paused: {} reached its {}.", name(pause->account), limitName(pause->rateLimitType)));
         }
@@ -1085,10 +1087,12 @@ HeaderState headerFor(const HeaderFacts& f) {
     }
     case IterationStatus::Paused: {
         const bool signIn = f.pause && f.pause->reason == claude::Pause::Reason::SignIn;
-        h.chip = signIn ? "Sign-in needed" : "Paused: usage limit";
+        const bool failed = f.pause && f.pause->reason == claude::Pause::Reason::Error;
+        h.chip = signIn ? "Sign-in needed" : failed ? "Paused: error" : "Paused: usage limit";
         h.role = ChipRole::Held;
         h.agents = "Orchestrator paused";
         h.activity = signIn ? "Sign in again under Settings > Claude, then resume. Nothing is lost."
+                     : failed ? "The work so far is kept. Resume, or stop and keep or undo it."
                             : (f.pause && !f.pause->message.empty() ? firstLine(f.pause->message)
                                                                     : std::string("The account reached its limit."));
         break;
@@ -1189,6 +1193,8 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     }
     if (pause->reason == claude::Pause::Reason::SignIn) {
         b.title = fmt::format("{} needs to sign in again.", who);
+    } else if (pause->reason == claude::Pause::Reason::Error) {
+        b.title = "Claude Code stopped with an error. The work so far is kept.";
     } else {
         const std::string when = pause->resetsAt && reset ? reset(*pause->resetsAt) : std::string{};
         b.title = fmt::format("{} reached its {}{}.", who, limitName(pause->rateLimitType),
@@ -1204,6 +1210,11 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
             calls += fmt::format(" and {} more", pause->cutOff.size() - 4);
         }
         b.detail += (b.detail.empty() ? "" : " ") + fmt::format("Cut off: {}.", calls);
+    }
+    if (pause->reason == claude::Pause::Reason::Error) {
+        b.resume = b.stopKeep = b.stopUndo = true;
+        b.resumeEnabled = b.undoEnabled = !showActive;
+        return b;
     }
     if (showActive) {
         // A show is running: nothing new starts in front of an audience. Stop keeps what is on screen.

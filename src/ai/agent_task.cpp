@@ -205,6 +205,7 @@ const char* taskPauseReasonName(TaskPause::Reason reason) {
     switch (reason) {
     case TaskPause::Reason::UsageLimit: return "usage-limit";
     case TaskPause::Reason::SignIn: return "sign-in";
+    case TaskPause::Reason::Error: return "error";
     }
     return "usage-limit";
 }

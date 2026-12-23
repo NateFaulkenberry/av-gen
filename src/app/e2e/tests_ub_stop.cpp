@@ -3,6 +3,8 @@
 
 #include "app/e2e/tests_common.hpp"
 #include "app/e2e/tests_ub.hpp"
+#include "app/engine.hpp"
+#include "scene/composition.hpp"
 
 #include <fmt/format.h>
 
@@ -239,6 +241,77 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                    })
             .cleanup("the held words", [](Driver& d) { d.create()->model().clearWaiting(); return StepResult::done(); })
             .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
+    const auto pausedWithWork = [](Driver& d) -> std::optional<std::string> {
+        const auto* it = d.create()->model().log().newest();
+        if (it == nullptr || ui::workspace::statusOf(*it) != ui::workspace::IterationStatus::Paused) {
+            return std::string("the request is not paused");
+        }
+        if (d.engine() == nullptr || d.engine()->composition() == nullptr || d.engine()->composition()->findNode("e2e_error_marker") == nullptr) {
+            return std::string("what the request made is gone");
+        }
+        for (const char* label : {"Resume", "Stop and keep changes", "Stop and undo the iteration"}) {
+            const Item* button = d.find(exactly(kThread, label));
+            if (button == nullptr || button->disabled) {
+                return fmt::format("\"{}\" cannot be pressed", label);
+            }
+        }
+        return std::nullopt;
+    };
+    const auto isPaused = [](Driver& d) {
+        const auto* it = d.create()->model().log().newest();
+        return it != nullptr && ui::workspace::statusOf(*it) == ui::workspace::IterationStatus::Paused;
+    };
+    const auto idle = [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning; };
+    const auto hasMarker = [](Driver& d) {
+        return d.engine() != nullptr && d.engine()->composition() != nullptr && d.engine()->composition()->findNode("e2e_error_marker") != nullptr;
+    };
+    out.push_back(
+        T("regress.error-pauses", "regress", "An error part-way pauses the request; Resume goes on, undo takes it back")
+            .screen("Create > Conversation")
+            .component("pause banner, resume, undo")
+            .expect("an error after a change says that Claude Code stopped with an error and that the work is kept, with Resume, Stop "
+                    "and keep changes, and Stop and undo the iteration all enabled; undo takes the change back; the second time, "
+                    "Resume goes on and the request ends Done with the change in place")
+            .tag("real-input")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .frames("settle", 6)
+            .type("a request", byId(kThread, "##message"), "ERROR-PART make the marker")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("paused", isPaused, "the pause after the error", 30.0)
+            .frames("settle", 10)
+            .check("the work is kept and all three choices are there", pausedWithWork)
+            .capture("paused-by-an-error")
+            .click("Undo", exactly(kThread, "Stop and undo the iteration"))
+            .waitFor("the request ends", idle, "the request to end", 20.0)
+            .check("the change is undone",
+                   [hasMarker](Driver& d) { return hasMarker(d) ? std::optional<std::string>("the marker is still there") : std::nullopt; })
+            .type("the request again", byId(kThread, "##message"), "ERROR-PART make the marker once more")
+            .click("Send again", exactly(kThread, "Send"))
+            .waitFor("paused again", isPaused, "the pause after the error", 30.0)
+            .frames("settle", 10)
+            .check("the work is kept again", pausedWithWork)
+            .click("Resume", exactly(kThread, "Resume"))
+            .waitFor("the request ends after Resume", idle, "the request to end", 30.0)
+            .check("it is Done, with the change",
+                   [hasMarker](Driver& d) -> std::optional<std::string> {
+                       const auto* it = d.create()->model().log().newest();
+                       if (it == nullptr || ui::workspace::statusOf(*it) != ui::workspace::IterationStatus::Done) {
+                           return std::string("the newest iteration is not Done");
+                       }
+                       if (!answered(d, "Carried on after the error.") || !hasMarker(d)) {
+                           return std::string("the answer or the marker is missing");
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
+            .step("undo it", [](Driver& d) { return d.key("Cmd+Z"); })
+            .frames("settle", 10)
+            .check("one undo takes the whole request back",
+                   [hasMarker](Driver& d) { return hasMarker(d) ? std::optional<std::string>("the marker is still there") : std::nullopt; })
             .take());
 }
 
