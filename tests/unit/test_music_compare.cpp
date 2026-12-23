@@ -205,6 +205,41 @@ TEST_CASE("compare: two parts on one dense grid are 'same grid', not 'together'"
     CHECK(p.relation == "same grid");
 }
 
+TEST_CASE("compare: a wrongly tracked beat does not turn a shared grid into 'together'", "[music][music-d][compare][chance]") {
+    // Two patterns drawn independently on the sixteenths of 96 BPM, while the tracker says 77.4 BPM.
+    const double step = 60.0 / 96.0 / 4.0;
+    auto pattern = [&](std::uint32_t seed) {
+        std::uint32_t x = seed * 2654435761u + 12345u;
+        std::vector<double> out;
+        for (double t = 1.0; t < 59.0; t += step) {
+            x = x * 1664525u + 1013904223u;
+            if ((x >> 8) % 2u == 0u) {
+                out.push_back(t);
+            }
+        }
+        return out;
+    };
+    SongInput song;
+    song.durationSeconds = 60.0;
+    song.grid = gridAt(77.4, 60.0);
+    song.stems = {makeStem("shaker", pattern(3), 5000.0, 60.0), makeStem("tick", pattern(8), 6500.0, 60.0)};
+    const auto r = compareStems(song, {}, {0.0, 60.0});
+    REQUIRE(r);
+    REQUIRE(r->pairs.size() == 1);
+    INFO("together " << r->pairs[0].together.value_or(-1.0f) << " chance " << r->pairs[0].expectedByChance.value_or(-1.0f));
+    CHECK(r->pairs[0].relation == "same grid");
+
+    // And two parts that both play every beat are still together, whatever the tracker says.
+    const double beat = 60.0 / 120.0;
+    for (const double tracked : {120.0, 97.0}) {
+        song.grid = gridAt(tracked, 60.0);
+        song.stems = {makeStem("kick", every(beat, 1.0, 59.0), 80.0, 60.0), makeStem("bass", every(beat, 1.0, 59.0), 160.0, 60.0)};
+        const auto b = compareStems(song, {}, {0.0, 60.0});
+        REQUIRE(b);
+        CHECK(b->pairs.at(0).relation == "together");
+    }
+}
+
 TEST_CASE("compare: independent irregular parts are unrelated", "[music][music-d][compare][unrelated]") {
     const auto song = songOf({makeStem("a", irregular(3, 2.0, 62.0), 1000.0, 64.0),
                               makeStem("b", irregular(4, 2.0, 62.0), 1000.0, 64.0)},

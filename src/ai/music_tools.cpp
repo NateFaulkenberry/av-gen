@@ -60,6 +60,12 @@ ToolAnnotations readAnnotations() {
     return withLive(std::move(a), LiveShow::Safe);
 }
 
+// Reads like the others, but its work grows with the square of the stem count, on the host thread: not in a show.
+ToolAnnotations compareAnnotations() {
+    ToolAnnotations a = readAnnotations();
+    return withLive(std::move(a), LiveShow::Never, "comparing many stems takes long enough to hold up the live frame");
+}
+
 // A CPU job that changes no document: it fills the analysis cache. Never in a show: a worker competes with the live
 // frame for the machine, and a show must not start new work.
 ToolAnnotations jobAnnotations() {
@@ -125,6 +131,9 @@ SongRead readSong(app::Engine& engine) {
     in.sections = out.sections.sections;
     return out;
 }
+
+// Under this the tracker's beat is a guess: on the test songs it is where beats were invented for music with none.
+constexpr float kWeakBeat = 0.3f;
 
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 double round2(double v) { return std::round(v * 100.0) / 100.0; }
@@ -266,6 +275,9 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     if (o.tempoBpm) {
         json t = provenanceJson(o.tempo);
         t["bpm"] = round3(*o.tempoBpm);
+        if (o.tempo.confidence && *o.tempo.confidence < kWeakBeat) {
+            t["note"] = "Weak evidence: this song may have no steady beat, or a different tempo. Check before building on the beat.";
+        }
         out["tempo"] = std::move(t);
     } else {
         out["tempo"] = nullptr;
@@ -273,6 +285,9 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     json bpb = provenanceJson(o.meter);
     bpb["value"] = o.beatsPerBar;
     bpb["assumed"] = o.meter.kind == music::ValueKind::Default;
+    if (o.meter.kind == music::ValueKind::Default) {
+        bpb["note"] = "Not detected. In 5/4, 7/8 and other metres the bar lines and bar counts here are wrong.";
+    }
     bpb.erase("alternatives");
     out["beatsPerBar"] = std::move(bpb);
 
@@ -396,6 +411,9 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
     for (const auto& w : timeline->windows) {
         starts.push_back(round3(w.start));
         ends.push_back(round3(w.end));
+    }
+    if (req.resolution == music::Resolution::Bar && !read.input.beatsPerBarStated) {
+        out["barNote"] = fmt::format("Bars assume {} beats; beats per bar is not detected.", read.input.meter.sanitized().beatsPerBar);
     }
     out["starts"] = std::move(starts);
     out["ends"] = std::move(ends);
@@ -723,8 +741,8 @@ void registerMusicTools(ToolRegistry& registry) {
         analyzeSong);
 
     add(registry, "audio.get_song_overview", "The whole song at a glance",
-        "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed 4 "
-        "unless a person set it), sections with the stems active, entering and leaving in each, and what each stem does "
+        "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, "
+        "not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does "
         "(active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. "
         "Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which "
         "(sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what "
@@ -769,12 +787,13 @@ void registerMusicTools(ToolRegistry& registry) {
         "together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and "
         "shared bands. Together is not cause: two parts on one grid line up without either following the other. Most "
         "telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see "
-        "others. Contrasts say when a stem enters, exits or changes.",
+        "others. Contrasts say when a stem enters, exits or changes, the first 20 in time order: "
+        "shorten the span for more. Refused in a live show: a long song with many stems takes a while.",
         schema::object({{"stems", schema::array(schema::string("A stem key"), "Which stems (default all)", 2)},
                         {"start", schema::number("Seconds (default 0)", 0.0)},
                         {"end", schema::number("Seconds (default: the song's end)", 0.0)},
                         {"limit", schema::integer("Most pairs returned (default 10)", 1, 50)}}),
-        readAnnotations(),
+        compareAnnotations(),
         schema::object({{"span", anything("{start, end}")},
                         {"pairs", objects("Most telling first")},
                         {"pairsTotal", schema::integer("All pairs compared")},

@@ -381,6 +381,8 @@ TEST_CASE("music tools: the overview after analysis has tempo with its source, s
     Rig rig(7);
     rig.analyse();
     const json o = rig.ok("audio.get_song_overview").result;
+    CHECK(o.at("beatsPerBar").at("assumed") == true); // nothing detects it, and the answer says what that spoils
+    CHECK(o.at("beatsPerBar").contains("note"));
     const json& tempo = o.at("tempo");
     CHECK(tempo.at("bpm").get<double>() == Catch::Approx(120.0).margin(3.0));
     CHECK(tempo.at("kind") == "estimated");
@@ -697,7 +699,7 @@ TEST_CASE("music tools: a section a person edited survives apply_sections, and t
 
 // ---- a show -----------------------------------------------------------------------------------------------------------
 
-TEST_CASE("music tools: in a show the section job and the two edits are refused, and the reads still answer",
+TEST_CASE("music tools: in a show the section job, the comparison and the two edits are refused, and the reads still answer",
           "[music][music-f][live]") {
     Rig rig(21, "p", true, true, false, api::ClientKind::Mcp, true);
     rig.analyse(); // before the show: the sections are found and cached
@@ -712,14 +714,14 @@ TEST_CASE("music tools: in a show the section job and the two edits are refused,
 
     CHECK(rig.ok("audio.get_song_overview").result.at("sections").size() >= 2);
     CHECK(rig.ok("audio.get_timeline", json{{"sources", {"mix"}}, {"features", {"rms"}}, {"step", 8.0}}).success);
-    CHECK(rig.ok("audio.compare_stems").success);
+    CHECK(rig.refused("audio.compare_stems", json::object()) == ai::ToolErrorCode::Busy); // its work grows with the stems
     CHECK(rig.jobCount() == jobs); // no path started a job
 
     const ai::Tool* analyse = rig.s->tools().find("audio.analyze_song");
     REQUIRE(analyse != nullptr);
     CHECK(*analyse->definition.annotations.liveShow == ai::LiveShow::Never);
     CHECK_FALSE(analyse->definition.annotations.liveShowWhy.empty());
-    for (const char* name : {"audio.get_song_overview", "audio.get_timeline", "audio.compare_stems"}) {
+    for (const char* name : {"audio.get_song_overview", "audio.get_timeline"}) {
         const ai::Tool* t = rig.s->tools().find(name);
         REQUIRE(t != nullptr);
         CHECK(*t->definition.annotations.liveShow == ai::LiveShow::Safe);
