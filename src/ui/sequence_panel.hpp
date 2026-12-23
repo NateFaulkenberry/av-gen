@@ -31,6 +31,7 @@
 #include "ui/edit_history.hpp"
 #include "seq/timeline_activity.hpp"
 #include "seq/timeline_filter.hpp"
+#include "ui/contact_lane.hpp"
 #include "ui/timeline_layout.hpp"
 #include "ui/timeline_rows.hpp"
 #include "ui/ui_logic.hpp"
@@ -182,6 +183,17 @@ public:
         std::size_t rows = 0;
     };
     [[nodiscard]] const TrackArea& trackArea() const { return trackArea_; }
+    // ADR-3234: the Contacts lane as last drawn, in screen points: its time axis, and its Find button (`findX` its
+    // middle; -1 on a strip too narrow for headers).
+    struct ContactsArea {
+        float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f;
+        float findX = -1.0f;
+        bool find = false;    // the button can be pressed
+        bool reading = false; // the piece is being read
+        bool current = false; // the marks are this project's as it is now
+    };
+    [[nodiscard]] const ContactsArea& contactsArea() const { return contactsArea_; }
+    [[nodiscard]] const ContactLane& contactLane() const { return contacts_; }
     // The group being renamed, or empty.
     [[nodiscard]] const std::string& renamingGroup() const { return renaming_; }
     // ADR-2970: the folded groups' overview lanes (and how often they have been built), and the count the pointer was
@@ -558,6 +570,10 @@ private:
     float renameX_ = 0.0f, renameY_ = 0.0f, renameW_ = 0.0f, renameH_ = 0.0f;
     std::vector<RowRect> rowRects_;
     TrackArea trackArea_;
+    ContactLane contacts_;
+    ContactsArea contactsArea_;
+    bool contactsFind_ = false;
+    std::optional<std::size_t> contactHover_;
     // ADR-2970: what a folded group's row shows.
     // ADR-3000: the track filter (view state, never saved).
     seq::TrackFilter filter_;

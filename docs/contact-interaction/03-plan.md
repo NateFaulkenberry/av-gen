@@ -117,11 +117,15 @@ The foot gap is worked out on a scratch copy of the rig when asked, so it costs 
 
 Each is one branch, merges alone and ends in something visible. Demos use the repo's `assets/imported` alien (idle, walk and run clips) and UFO, both CC0, `assets/kenney` plants and generated terrain. Sizes are relative.
 
-### M1. Foundation, inspection, plants that move (large)
-1. Walk clock survives a seek, with the new test shown failing first.
-2. Contact log, detectors for feet, bodies against plants, object and UFO landings; surface defaults by category.
-3. Scan, `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`; near misses with gaps; timeline lane.
-4. Wide contact map with push only; every plant bends and springs back; camera wake moved over and the old disturbance set removed.
+### M1. Foundation, inspection, plants that move (large, in three parts)
+**M0. The walk clock survives a seek** (built). The clips a body asked for are replayed with the body, so a pose after a scrub or a part-way start equals a full play's (ADR-3230). Measured on two real pieces, starting 10 s in: the worst joint was 2.03 and 2.15 m off before, and none differs after.
+
+**M1a. Detection and inspection** (built; ADR-3231 to 3234).
+1. Contact log; detectors for feet, bodies against plants and each other, and things landing; surfaces from names.
+2. Imported ground and imported plants, unprepared. Layered ground: the first surface below the foot wins, so a floor or a bridge hides what is under it and a ceiling is not ground.
+3. Scan, `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`; near misses with gaps; crowds counted; the timeline lane.
+
+**M1b. Plants that move.** Wide contact map with push only; every plant, imported or not, single or scattered, bends and springs back; camera wake moved over and the old disturbance set removed. Its first step reads the device's texture limit; its GPU cost is measured before anything is built on it.
 
 **Seen:** an alien walks through a meadow, a UFO lands, the grass parts and recovers, and the timeline shows every footfall.
 **Later milestones add consumers and do not change the log.** Hands arrive as a new producer in M4.

@@ -1,0 +1,392 @@
+// What touched what (ADR-3231, ADR-3232): the log is the same however a second is reached, it says what a thing is
+// made of from the names a model came with, and nothing that reads it is known to what writes it.
+
+#include "assets/asset_registry.hpp"
+#include "contact/recorder.hpp"
+#include "contact/surface_name.hpp"
+#include "core/time.hpp"
+#include "entity/entity.hpp"
+#include "params/modulation.hpp"
+#include "params/parameter_set.hpp"
+#include "scene/animation.hpp"
+#include "scene/composition.hpp"
+#include "scene/procedural.hpp"
+#include "signals/signal_bus.hpp"
+#include "support/contact_clearing.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+using namespace avgen;
+using contact::ContactLog;
+using contact::Kind;
+using contact::Record;
+using contact::State;
+using contact::With;
+namespace fs = std::filesystem;
+using nlohmann::json;
+using test::contacts::clearing;
+using test::contacts::scratch;
+
+namespace {
+
+struct Stage {
+    params::ParameterSet params;
+    params::Modulator modulator;
+    signals::SignalBus bus;
+    std::unique_ptr<assets::AssetRegistry> registry;
+    std::unique_ptr<scene::Composition> comp;
+    double fps;
+    long long frame = 0;
+
+    explicit Stage(const json& doc, double rate = 60.0) : fps(rate) {
+        registry = std::make_unique<assets::AssetRegistry>(scratch());
+        auto loaded = scene::Composition::fromJson(doc, *registry);
+        INFO((loaded ? std::string{} : loaded.error().message));
+        REQUIRE(loaded.has_value());
+        comp = std::move(*loaded);
+        comp->attach(params, modulator);
+        comp->setViewport(640, 360);
+        comp->scene().detailLimits = scene::DetailLimits::offlineDefault();
+        comp->setContactRecording(true);
+    }
+    void tick(bool landing = false) {
+        FrameTime time;
+        time.renderTime = static_cast<double>(frame) / fps;
+        time.deltaTime = frame == 0 || landing ? 0.0 : 1.0 / fps;
+        time.frameIndex = static_cast<std::uint64_t>(frame);
+        params.resetFinals();
+        comp->updateBehaviour(time, bus);
+        comp->update(time);
+        ++frame;
+    }
+    void playThrough(long long last) {
+        while (frame <= last) {
+            tick();
+        }
+    }
+    void seekTo(long long target) {
+        comp->seekWithDirector(static_cast<double>(target) / fps, params, entity::SeekBudget{.rate = fps}, 1.0 / fps);
+        frame = target;
+        tick(true);
+    }
+    [[nodiscard]] const ContactLog& log() const { return comp->contacts()->log(); }
+};
+
+std::string firstDifference(const ContactLog& a, const ContactLog& b) {
+    std::ostringstream out;
+    out << a.records().size() << " and " << b.records().size() << " contacts, " << a.path().size() << " and "
+        << b.path().size() << " path samples";
+    for (std::size_t i = 0; i < std::min(a.records().size(), b.records().size()); ++i) {
+        const Record& x = a.records()[i];
+        const Record& y = b.records()[i];
+        if (!(x == y) || a.idOf(x) != b.idOf(y)) {
+            out << "; first at " << i << ": " << a.idOf(x) << " with " << a.name(x.other) << " " << x.begin << ".." << x.end
+                << " against " << b.idOf(y) << " with " << b.name(y.other) << " " << y.begin << ".." << y.end;
+            break;
+        }
+    }
+    return out.str();
+}
+
+std::size_t count(const ContactLog& log, const auto& fn) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        n += fn(log.records()[i]) ? 1u : 0u;
+    }
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("what touched what is the same after a play, a scrub and a render from part-way",
+          "[contact][seek][determinism][adr3231]") {
+    for (const bool terrain : {false, true}) {
+        for (const double fps : {60.0, 24.0}) {
+            const json doc = clearing(terrain);
+            Stage play(doc, fps);
+            Stage seek(doc, fps);
+            Stage range(doc, fps);
+            seek.playThrough(5);
+            const auto at = [&](double seconds) { return static_cast<long long>(std::llround(seconds * fps)); };
+            range.seekTo(at(3.0) + 1);
+            for (const double s : {1.0, 2.4, 5.0, 9.7, 14.0}) {
+                play.playThrough(at(s));
+                seek.seekTo(at(s));
+                INFO((terrain ? "terrain" : "imported ground") << ", " << fps << " frames a second, " << s << " s: "
+                                                               << firstDifference(play.log(), seek.log()));
+                CHECK(play.log() == seek.log());
+                if (s > 4.0) {
+                    range.playThrough(at(s));
+                    INFO("from part-way: " << firstDifference(play.log(), range.log()));
+                    CHECK(play.log() == range.log());
+                }
+            }
+            // Back to a second whose checkpoint has been passed, and on again to one past the end.
+            Stage early(doc, fps);
+            early.playThrough(at(2.4));
+            seek.seekTo(at(2.4));
+            CHECK(early.log() == seek.log());
+            seek.seekTo(at(14.0));
+            CHECK(play.log() == seek.log());
+
+            // The subject: everybody walked, and things were brushed and left again.
+            for (const char* name : {"ash", "birch", "cedar"}) {
+                INFO(name);
+                const contact::NameId who = play.log().findName(name);
+                CHECK(count(play.log(), [&](const Record& r) { return r.entity == who && r.kind == Kind::Foot && r.state == State::Touched && !r.open(); }) >= 8);
+            }
+            CHECK(count(play.log(), [&](const Record& r) { return r.with == With::Plant && !r.open(); }) >= 5);
+        }
+    }
+}
+
+TEST_CASE("a paused playhead touches nothing twice", "[contact][determinism][adr3231]") {
+    Stage through(clearing());
+    Stage paused(clearing());
+    for (long long f = 30; f <= 300; f += 30) {
+        through.playThrough(f);
+        paused.playThrough(f);
+        for (int i = 0; i < 3; ++i) {
+            --paused.frame;
+            paused.tick(true);
+        }
+    }
+    INFO(firstDifference(through.log(), paused.log()));
+    CHECK(through.log() == paused.log());
+}
+
+TEST_CASE("a footfall says which foot, on what, and when between two frames", "[contact][adr3231][adr3232]") {
+    Stage stage(clearing());
+    stage.playThrough(60 * 14);
+    const ContactLog& log = stage.log();
+    std::set<std::string> parts;
+    std::set<std::string> surfaces;
+    std::set<std::string> plants;
+    bool between = false;
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        const Record& r = log.records()[i];
+        INFO(log.idOf(r) << " with " << log.name(r.other) << " (" << log.name(r.surface) << ") at " << r.begin);
+        if (r.kind == Kind::Foot) {
+            parts.insert(log.name(r.part));
+            surfaces.insert(log.name(r.surface));
+            CHECK(r.state == State::Touched);
+            CHECK(log.name(r.other).starts_with("clearing"));
+            CHECK(log.name(r.surface) == (r.point.x < 0.0f ? "moss" : "snow")); // the deck four metres up is not ground
+            CHECK(std::abs(r.point.y) < 1e-4f);
+            CHECK(r.normal.y > 0.99f);
+            between = between || std::abs(r.begin * 60.0 - std::round(r.begin * 60.0)) > 0.05;
+        }
+        if (r.with == With::Plant) {
+            plants.insert(log.name(r.other));
+        }
+        CHECK(r.intensity >= 0.0f);
+        CHECK(r.intensity <= 1.0f);
+    }
+    CHECK(parts == std::set<std::string>{"left_foot", "right_foot"});
+    CHECK(surfaces == std::set<std::string>{"moss", "snow"});
+    CHECK(between);
+    CHECK(plants.contains("field"));
+    CHECK(stage.comp->contacts()->plants().size() == 16 * 16 + 2); // and the bush, and the fern in the ground's file
+}
+
+TEST_CASE("a foot is where the drawn foot is when it comes down", "[contact][adr3231]") {
+    // The footfall is worked out from the clip and the body's path; the drawn skeleton is the judge.
+    Stage stage(clearing());
+    int judged = 0;
+    std::size_t seen = 0;
+    float worst = 0.0f;
+    std::map<std::string, std::string> joints{{"left_foot", "mixamorig:LeftFoot"}, {"right_foot", "mixamorig:RightFoot"}};
+    while (stage.frame < 60 * 12) {
+        stage.tick();
+        const ContactLog& log = stage.log();
+        for (; seen < log.records().size(); ++seen) {
+            const Record r = log.records()[seen];
+            const double now = static_cast<double>(stage.frame - 1) / 60.0;
+            if (r.kind != Kind::Foot || now < 0.1) {
+                continue;
+            }
+            const scene::CompositionNode* node = stage.comp->findNode(log.name(r.entity));
+            const scene::SkinnedRig& rig = stage.comp->scene().rigs[node->rigs.front()];
+            if (rig.player.blending(now) || log.name(r.entity) == "cedar") {
+                continue; // half of another clip is still in the picture
+            }
+            std::vector<glm::mat4> model;
+            scene::poseToModel(rig.skeleton, rig.pose, model);
+            const int joint = rig.skeleton.find(joints[log.name(r.part)]);
+            REQUIRE(joint >= 0);
+            const glm::vec3 drawn(stage.comp->nodeWorldTransform(*node).matrix() * model[static_cast<std::size_t>(joint)][3]);
+            worst = std::max(worst, glm::length(glm::vec2(drawn.x - r.point.x, drawn.z - r.point.z)));
+            ++judged;
+        }
+    }
+    INFO("worst of " << judged << ": " << worst << " m");
+    CHECK(judged > 20);
+    CHECK(worst < 0.03f); // under a frame's walk
+}
+
+TEST_CASE("ground is the first surface below, whatever is above or under it", "[contact][adr3232]") {
+    const auto box = [](glm::vec3 lo, glm::vec3 hi) {
+        auto made = scene::makeSourceMesh({.kind = scene::PrimitiveKind::Box, .size = hi - lo});
+        REQUIRE(made.has_value());
+        for (scene::Vertex& v : made->vertices) {
+            v.position += 0.5f * (lo + hi);
+        }
+        return std::make_shared<const scene::MeshData>(std::move(*made));
+    };
+    contact::SolidMeshes solids;
+    const auto add = [&](const char* name, glm::vec3 lo, glm::vec3 hi, const glm::mat4& at = glm::mat4(1.0f)) {
+        const auto mesh = box(lo, hi);
+        solids.addPiece(solids.addMesh([mesh] { return mesh; }, lo, hi), at, {name, name, -1, false});
+    };
+    add("floor", {-10, -1, -10}, {10, 0, 10});
+    add("bridge", {-2, 2, -10}, {2, 2.25f, 10});
+    add("far rock", {100, 0, 100}, {101, 5, 101});
+    glm::mat4 ramp(1.0f);
+    ramp[1][0] = 0.0f;
+    ramp = glm::mat4(glm::vec4(2, 1, 0, 0), glm::vec4(-0.5f, 1, 0, 0), glm::vec4(0, 0, 2, 0), glm::vec4(6, 0, 0, 1));
+    add("ramp", {-1, -0.5f, -1}, {1, 0, 1}, ramp);
+    solids.build();
+    const auto under = [&](glm::vec3 p, float reach = 3.0f) {
+        const contact::GroundHit hit = solids.below(p, reach);
+        return hit.found ? solids.piece(hit.piece).node + "@" + std::to_string(static_cast<int>(std::lround(hit.point.y * 100.0f)))
+                         : std::string("nothing");
+    };
+    CHECK(under({0, 0.5f, 0}) == "floor@0");    // walking under the bridge
+    CHECK(under({0, 2.6f, 0}) == "bridge@225"); // walking over it
+    CHECK(under({0, 2.1f, 0}) == "bridge@200"); // a foot sunk into the deck is not on the floor two metres down
+    CHECK(under({5, 0.5f, 5}) == "floor@0");
+    CHECK(under({5, 9.0f, 5}) == "nothing"); // out of reach
+    CHECK(under({50, 1, 50}) == "nothing");
+    CHECK(under({6.0f, 0.4f, 0.0f}) == "ramp@0");
+    CHECK(solids.below({6.0f, 0.4f, 0.0f}, 3.0f).normal.y < 0.95f);
+    CHECK(solids.below({6.0f, 0.4f, 0.0f}, 3.0f).normal.y > 0.8f);
+    CHECK(solids.indexed() == 3); // the far rock was never looked at
+}
+
+TEST_CASE("a craft lands once, between two frames, and leaves", "[contact][adr3231]") {
+    contact::Recorder recorder;
+    contact::Body craft;
+    craft.name = "craft";
+    craft.lo = {-3.0f, 0.0f, -3.0f};
+    craft.hi = {3.0f, 2.0f, 3.0f};
+    contact::PlantField plants;
+    const std::uint32_t grass = plants.addKind({"grass", "grass"});
+    plants.add({{1.0f, 0.0f, 0.0f}, 0.2f, 0.4f, grass, 0});
+    plants.add({{9.0f, 0.0f, 0.0f}, 0.2f, 0.4f, grass, 1});
+    plants.build();
+    recorder.configure({craft}, std::move(plants), {});
+    const contact::GroundFn flat = [](const glm::vec3& from, float reach) {
+        contact::Ground g;
+        g.found = from.y >= 0.0f && from.y <= reach;
+        g.point = {from.x, 0.0f, from.z};
+        g.node = "land";
+        g.surface = "ground";
+        return g;
+    };
+    const auto height = [](double t) { return static_cast<float>(t < 4.0 ? 3.7 - t : t < 6.0 ? 0.0 : t - 6.0); };
+    std::vector<contact::Recorder::Snapshot> kept;
+    std::vector<ContactLog> played;
+    for (int f = 0; f <= 480; ++f) {
+        const double t = f / 60.0;
+        contact::BodyStep step;
+        step.world[3] = glm::vec4(0.0f, std::max(height(t), 0.0f), 0.0f, 1.0f);
+        recorder.step(t, std::span(&step, 1), flat);
+        kept.push_back(recorder.snapshot());
+        played.push_back(recorder.log());
+    }
+    const ContactLog& log = recorder.log();
+    std::vector<Record> landings;
+    std::vector<Record> brushed;
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        (log.records()[i].with == With::Plant ? brushed : landings).push_back(log.records()[i]);
+    }
+    REQUIRE(landings.size() == 1);
+    CHECK(landings[0].kind == Kind::Landing);
+    CHECK(landings[0].begin == Catch::Approx(3.64).margin(1e-3)); // six centimetres up is down, for a craft this size
+    CHECK(landings[0].speed == Catch::Approx(1.0).margin(1e-2));
+    CHECK_FALSE(landings[0].open());
+    CHECK(landings[0].end > 6.0);
+    REQUIRE(brushed.size() == 1); // the grass it came down on, and not the grass nine metres away
+    CHECK(brushed[0].instance == 0);
+    // A snapshot is what the log was, however much has been written since.
+    for (std::size_t f = 0; f < kept.size(); f += 37) {
+        recorder.restore(kept[f]);
+        CHECK(recorder.log() == played[f]);
+    }
+}
+
+TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {
+    CHECK(contact::surfaceName("M_Moss.001", "Plane.003", "ground") == "moss");
+    CHECK(contact::surfaceName("Mossy Rock", "", "ground") == "rock");
+    CHECK(contact::surfaceName("Material.002", "Snow_Field", "ground") == "snow");
+    CHECK(contact::surfaceName("M_Lunar_Regolith", "Plane", "ground") == "lunar regolith");
+    CHECK(contact::surfaceName("Material", "Plane.001", "ground") == "ground");
+    CHECK(contact::surfaceName("", "", "ground") == "ground");
+    CHECK(contact::growthFromName("Fern_012") == contact::Growth::Plant);
+    CHECK(contact::growthFromName("GrassGround") == contact::Growth::Solid);
+    CHECK(contact::growthFromName("Suzanne") == contact::Growth::Unknown);
+    CHECK(contact::partName("mixamorig:LeftFoot") == "left_foot");
+    CHECK(contact::partName("DEF-foot.R") == "right_foot");
+    CHECK(contact::partName("hoof_fl") == "hoof_fl");
+
+    scene::Skeleton rig;
+    for (const char* j : {"root", "MCH-foot.L", "shin.L", "foot.L", "toe.L", "shin.R", "foot.R", "toe.R", "foot_ik.R"}) {
+        scene::Joint joint;
+        joint.name = j;
+        joint.parent = static_cast<int>(rig.joints.size()) - 1;
+        rig.joints.push_back(joint);
+    }
+    rig.joints[5].parent = 0;
+    CHECK(contact::footJoints(rig) == std::vector<std::string>{"foot.L", "foot.R"});
+}
+
+TEST_CASE("what writes contacts knows nothing of what reads them", "[contact][adr3231]") {
+    // The rule that keeps this one system: a detector names no consumer, and a consumer calls no detector.
+    const fs::path src = fs::path(AVGEN_SOURCE_DIR) / "src";
+    const auto text = [](const fs::path& file) {
+        std::ostringstream out;
+        out << std::ifstream(file).rdbuf();
+        return out.str();
+    };
+    const std::set<std::string> detectors{"recorder.hpp", "recorder.cpp", "feet.hpp", "feet.cpp", "statics.hpp", "statics.cpp",
+                                          "contact_log.hpp", "contact_log.cpp"};
+    for (const std::string& name : detectors) {
+        std::istringstream lines(text(src / "contact" / name));
+        for (std::string line; std::getline(lines, line);) {
+            if (line.starts_with("#include \"")) {
+                const std::string file = line.substr(10, line.size() - 11);
+                INFO(name << " includes " << file);
+                const bool own = file.starts_with("contact/") && detectors.contains(file.substr(8));
+                CHECK((own || file.starts_with("scene/animation") || file.starts_with("scene/skeleton") ||
+                       file.starts_with("scene/motion_analysis") || file.starts_with("scene/scene_types") ||
+                       file.starts_with("scene/camera_route_mesh")));
+            }
+        }
+    }
+    for (const auto& entry : fs::recursive_directory_iterator(src)) {
+        if (!entry.is_regular_file() || (entry.path().extension() != ".cpp" && entry.path().extension() != ".hpp")) {
+            continue;
+        }
+        const std::string name = entry.path().filename().string();
+        const std::string body = text(entry.path());
+        if (entry.path().parent_path().filename() == "contact" || name.starts_with("composition")) {
+            continue; // the host: it says what is where, and nothing else
+        }
+        INFO(entry.path().string());
+        CHECK(body.find("contact/recorder.hpp") == std::string::npos);
+        CHECK(body.find("contact/feet.hpp") == std::string::npos);
+    }
+}

@@ -251,6 +251,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);
+    registerContactTools(registry);
     registerTimelineTools(registry);
     registerCameraRouteTools(registry);
     registerDocumentTools(registry);
