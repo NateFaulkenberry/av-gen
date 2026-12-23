@@ -46,9 +46,14 @@ FAMILY_FIELD = {  # measure -> truth field it comes from (for provenance)
     "keyExact": "keys", "keyWeighted": "keys", "chordRoot": "chords", "chordMajmin": "chords",
     "eventPrecision": "events", "eventRecall": "events", "activityOverlap": "activity", "activityF1": "activity",
     "onsetF": "onsets", "relationRecall": "relations", "relationDecoyClear": "relations", "meterRight": "meter",
+    "structEventPrecision": "events", "allEventPrecision": "events", "allEventRecall": "events", "structEventRecall": "events", "edgePrecision": "activity",
+    "edgeRecall": "activity", "edgeF1": "activity", "sectionKeyWeighted": "keys", "steadyBeatRight": "tempo",
 }
+STRUCT_EVENT_TYPES = ("build", "drop", "break", "silence")   # the events that are not a stem's own edge
+EDGE_TOLERANCE = 1.0              # an entrance or exit within this many seconds is the same one
+EDGE_GRACE = 0.25                 # an entrance this near the start or an exit this near the end is not one
 HEADLINE = ("beatF", "downbeatF", "boundaryF05", "boundaryF3", "groupingF", "onsetF", "keyWeighted", "eventRecall",
-            "activityF1", "relationRecall")
+            "activityF1", "relationRecall", "structEventRecall", "edgeF1", "steadyBeatRight")
 
 
 class HoldoutRefused(Exception):
@@ -261,6 +266,75 @@ def event_measures(truth, est_events):
     return out, info
 
 
+def struct_event_measures(truth, est_events):
+    """Builds, drops, breaks and silences only: the events that are not one stem starting or stopping, which a
+    generated song lists only for the stems it chose to list (see `edge_measures` for those)."""
+    sub = dict(truth, events=[t for t in truth["events"] if t["type"] in STRUCT_EVENT_TYPES])
+    out, info = event_measures(sub, [e for e in est_events if e["type"] in STRUCT_EVENT_TYPES])
+    return ({"structEventPrecision": out["eventPrecision"]} if "eventPrecision" in out else {}) | \
+           ({"structEventRecall": out["eventRecall"]} if "eventRecall" in out else {}), info
+
+
+def _truth_edges(truth):
+    """Each stem's entrances and exits, from its activity spans: (type, stem, time). The song's own start and end
+    are not edges."""
+    dur = float(truth.get("durationSeconds", 0)) or max([e for v in truth["activity"].values() for _, e in v] or [0.0])
+    edges = []
+    for stem, spans in truth["activity"].items():
+        for s, e in spans:
+            if float(s) > EDGE_GRACE:
+                edges.append(("entrance", stem, float(s)))
+            if float(e) < dur - EDGE_GRACE:
+                edges.append(("exit", stem, float(e)))
+    return edges
+
+
+def edge_measures(truth, est_events):
+    """Entrances and exits against the edges of the truth's activity spans, stem by stem, within one second."""
+    tedges = _truth_edges(truth)
+    eedges = [(e["type"], st, float(e["start"])) for e in est_events if e["type"] in ("entrance", "exit")
+              for st in (e.get("stems") or [])]
+    # When every stem goes quiet together the engine reports one silence, with the stems that stopped and restarted
+    # in it: those are the stems' exit at its start and entrance at its end.
+    for e in est_events:
+        if e["type"] == "silence":
+            for st in (e.get("stems") or []):
+                eedges.append(("exit", st, float(e["start"])))
+                eedges.append(("entrance", st, float(e["end"])))
+    used, hits = set(), 0
+    for typ, stem, t in eedges:
+        best, bd = None, None
+        for i, (ty, st, tt) in enumerate(tedges):
+            if i in used or ty != typ or st != stem:
+                continue
+            d = abs(tt - t)
+            if d <= EDGE_TOLERANCE and (bd is None or d < bd):
+                best, bd = i, d
+        if best is not None:
+            used.add(best)
+            hits += 1
+    out = {}
+    p = hits / len(eedges) if eedges else (1.0 if not tedges else 0.0)
+    r = hits / len(tedges) if tedges else (1.0 if not eedges else 0.0)
+    out["edgePrecision"], out["edgeRecall"] = p, r
+    out["edgeF1"] = 2 * p * r / (p + r) if p + r else 0.0
+    return out, {"edgeHits": hits, "edgeEstimated": len(eedges), "edgeTruth": len(tedges)}
+
+
+def section_key_measures(truth_keys, est_section_keys):
+    """Each estimated section key against the truth key in force at the middle of that section."""
+    scores = []
+    for sk in est_section_keys:
+        mid = (float(sk["start"]) + float(sk["end"])) / 2
+        cover = [k for k in truth_keys if float(k["start"]) <= mid < float(k["end"])]
+        if not cover or not sk.get("tonic"):
+            if cover:
+                scores.append(0.0)       # a truth key was there and none was found
+            continue
+        scores.append(float(_quiet(mir_eval.key.weighted_score, _norm_key(cover[0]), _norm_key(sk))))
+    return {"sectionKeyWeighted": sum(scores) / len(scores)} if scores else {}
+
+
 def _raster(spans, n):
     a = np.zeros(n, dtype=bool)
     for s, e in spans:
@@ -374,11 +448,24 @@ def confidence_items(truth, est, m, tempo):
                 items.append(("sections", float(s["confidence"]), bool(np.min(np.abs(tb - float(s["start"]))) <= 0.5)))
     if _has(truth, "events") and _has(est, "events"):
         bar = bar_seconds(truth)
+        tedges = _truth_edges(truth) if est.get("stemsHeard") and _has(truth, "activity") and truth["activity"] else []
         for e in est["events"]:
-            if "confidence" in e:
-                ok = any(t["type"] == e["type"] and abs(float(t["start"]) - float(e["start"])) <= bar
-                         and not t.get("ambiguous") for t in truth["events"])
-                items.append(("events", float(e["confidence"]), ok))
+            if "confidence" not in e:
+                continue
+            if e["type"] in ("entrance", "exit"):
+                # one stem's edge: right when that stem has that edge within a second, by its activity spans
+                if tedges:
+                    ok = any(ty == e["type"] and st in (e.get("stems") or []) and abs(tt - float(e["start"])) <= EDGE_TOLERANCE
+                             for ty, st, tt in tedges)
+                    items.append(("events", float(e["confidence"]), ok))
+                continue
+            ok = any(t["type"] == e["type"] and abs(float(t["start"]) - float(e["start"])) <= bar
+                     and not t.get("ambiguous") for t in truth["events"])
+            items.append(("events", float(e["confidence"]), ok))
+    if "steadyBeatRight" in m and est.get("steadyBeat", {}).get("confidence") is not None:
+        items.append(("steadyBeat", float(est["steadyBeat"]["confidence"]), m["steadyBeatRight"] >= 1.0))
+    if "keyExact" in m and est.get("keys") and est["keys"][0].get("confidence") is not None:
+        items.append(("keys", float(est["keys"][0]["confidence"]), m["keyExact"] >= 1.0))
     agg = {}
     for kind, c, ok in items:
         a = agg.setdefault((kind, band(c)), {"kind": kind, "band": band(c), "n": 0, "right": 0})
@@ -533,6 +620,12 @@ def score_song(truth, est, option=None):
             return
         res["tempo"] = tempo_class(truth["tempo"], est["tempo"])
 
+    def steady():
+        # The song has a steady beat when its truth lists a tempo; an empty list is "known to have none".
+        if not _has(truth, "tempo") or not isinstance(est.get("steadyBeat"), dict):
+            return
+        m["steadyBeatRight"] = 1.0 if bool(est["steadyBeat"].get("steady")) == bool(truth["tempo"]) else 0.0
+
     def meter():
         if not _has(truth, "meter") or not truth["meter"] or not given("meter"):
             return
@@ -555,6 +648,8 @@ def score_song(truth, est, option=None):
         if not _has(truth, "keys") or not truth["keys"] or not given("keys"):
             return
         m.update(key_measures(truth["keys"], est["keys"]))
+        if est.get("sectionKeys"):
+            m.update(section_key_measures(truth["keys"], est["sectionKeys"]))
 
     def chords():
         if not _has(truth, "chords") or not truth["chords"] or not given("chords"):
@@ -570,6 +665,22 @@ def score_song(truth, est, option=None):
         out, info = event_measures(truth, est["events"])
         m.update(out)
         res["events"] = info
+        sout, sinfo = struct_event_measures(truth, est["events"])
+        m.update(sout)
+        res["structEvents"] = sinfo
+        # Entrances and exits are scored stem by stem against the activity spans, when the method heard the stems.
+        if est.get("stemsHeard") and _has(truth, "activity") and truth["activity"]:
+            eout, einfo = edge_measures(truth, est["events"])
+            m.update(eout)
+            res["edges"] = einfo
+            # One precision and recall over every event reported: the structural ones against the truth's events, the
+            # entrances and exits against the activity edges.
+            sh, sn = sinfo["hits"], sinfo["hits"] + sinfo["falseAlarms"]
+            eh, en = einfo["edgeHits"], einfo["edgeEstimated"]
+            est_n, truth_n = sn + en, sinfo["truthCounted"] + einfo["edgeTruth"]
+            hits = sh + eh
+            m["allEventPrecision"] = hits / est_n if est_n else (1.0 if not truth_n else 0.0)
+            m["allEventRecall"] = hits / truth_n if truth_n else (1.0 if not est_n else 0.0)
 
     def activity():
         if not _has(truth, "activity") or not truth["activity"] or not given("activity"):
@@ -596,7 +707,7 @@ def score_song(truth, est, option=None):
         m.update(out)
         res["relations"] = info
 
-    for name, fn in (("beats", beats), ("downbeats", downbeats), ("tempo", tempo), ("meter", meter),
+    for name, fn in (("beats", beats), ("downbeats", downbeats), ("tempo", tempo), ("steadyBeat", steady), ("meter", meter),
                      ("sections", sections), ("keys", keys), ("chords", chords), ("events", events),
                      ("activity", activity), ("onsets", onsets), ("relations", relations)):
         family(name, fn)
@@ -641,7 +752,8 @@ def _median(v):
     return statistics.median(v) if v else None
 
 
-CONF_FIELD = {"beats": "beats", "downbeats": "downbeats", "tempo": "tempo", "sections": "sections", "events": "events"}
+CONF_FIELD = {"beats": "beats", "downbeats": "downbeats", "tempo": "tempo", "sections": "sections", "events": "events",
+              "steadyBeat": "tempo", "keys": "keys"}
 TEMPO_CLASSES = ("right", "half", "double", "wrong", "claimed", "missed")
 
 

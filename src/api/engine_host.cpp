@@ -183,6 +183,7 @@ EngineHost::EngineHost(EngineHostOptions options)
     // ADR-2133/2155: an API host opens no OSC port and no MIDI input, whatever a project it opens says. Nothing
     // here or in the clients calls setLiveOsc.
     engine_->setLiveControl(false);
+    engine_->setSongProviders(options_.songProviders);
     // ADR-2154: Stepped by default; nothing advances until a client asks (transport.step).
     const app::TimePolicy policy = options_.timePolicy.value_or(app::TimePolicy::Stepped);
     if (auto r = engine_->setTimePolicy(policy); !r) {

@@ -10,7 +10,8 @@
 //          --replay-user-messages --settings <run>/settings.json   (ADR-3272)
 //          --tools "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch[,TaskStop]"
 //          --allowedTools "mcp__avgen__*,Read(//<project>/**)[,Read(//<readable folder>/**)...]
-//                          [,Read(//<this session's tool-results folder>/**)...],WebSearch,WebFetch"
+//                          [,Read(//<this session's tool-results folder>/**)...]
+//                          [,Read(//<plugin>/skills/audio-analysis/**)],WebSearch,WebFetch"
 //          --disallowedTools "Read(//<closed place>/**),..."   (ADR-3085: ai/file_access.hpp)
 //          --permission-mode dontAsk --permission-prompts none
 //          --append-system-prompt <AV Gen's role text> --add-dir <project> [--add-dir <readable folder>...]

@@ -67,6 +67,8 @@ target_sources(avgen_tests PRIVATE
     # ADR-931: the evaluator hook's host side -- a scratch copy, child processes and the Critic's
     # answer -- checked here with stand-in programs; no GPU and no Critic needed.
     "${CMAKE_SOURCE_DIR}/src/app/directing_evaluate.cpp"
+    # ADR-3204: the real music providers (Beat This!, Apple's helper); a test can install them on an offline engine.
+    "${CMAKE_SOURCE_DIR}/src/app/song_providers.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/viewport_camera.cpp"
     # The editor shell's panel registry and layout file (ADR-076). Deliberately ImGui-free so it
@@ -307,6 +309,9 @@ endif()
 target_compile_definitions(avgen_tests PRIVATE AVGEN_CMAKE_COMMAND="${CMAKE_COMMAND}")
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
+# ADR-3204: whether this build's package carries the Beat This! model (cmake/BeatThisModel.cmake).
+set_property(SOURCE unit/test_install_layout.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             AVGEN_PACKAGE_HAS_BEAT_THIS=$<BOOL:${AVGEN_HAVE_BEAT_THIS}>)
 # ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.
 if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.

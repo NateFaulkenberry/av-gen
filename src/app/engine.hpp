@@ -38,6 +38,9 @@
 #include "comp/layer_stack.hpp"
 #include "core/error.hpp"
 #include "core/time.hpp"
+#include "music/song_answers.hpp"
+#include "music/song_job.hpp"
+#include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
@@ -1240,6 +1243,24 @@ public:
     // ADR-3186: the blocks the snapshot and the edit history also restore, which document.patch does not write
     // ("shaders"). `projectBlock`, `checkProjectBlock` and `applyProjectBlocks` take them like the patchable ones.
     [[nodiscard]] static std::span<const std::string_view> snapshotOnlyProjectBlocks();
+    // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
+    // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
+    [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
+    // ADR-3204: the answers the project stored about its song ("songAnalysis" is a snapshot-only block too: document.patch
+    // cannot write it and `audio.use_analysis` does). Nothing here analyses or asks a provider.
+    [[nodiscard]] const std::optional<music::SongAnswers>& songAnalysis() const { return songAnalysis_; }
+    // The same, only when it is about the song that is loaded (its hash is this song's); null for another song or none.
+    [[nodiscard]] const music::SongAnswers* songAnalysisForLoadedSong() const;
+    // The hash of the loaded song's samples, rate and channels; zero with no audio. Worked out once per installed song,
+    // and only when something asks (a project with the block, or a tool).
+    [[nodiscard]] Hash128 songHash() const;
+    // Stores (or removes, when empty) the answers and re-reads the beat clock from them: one place, so undo, a load and the
+    // tool all do the same thing.
+    void setSongAnalysis(std::optional<music::SongAnswers> answers);
+    // The providers `audio.analyze_song` asks. None until a host installs them (the app does at start-up; tests pass fakes),
+    // so nothing in the engine can start one by itself.
+    void setSongProviders(music::SongProviders providers) { songProviders_ = std::move(providers); }
+    [[nodiscard]] const music::SongProviders& songProviders() const { return songProviders_; }
     // The directory a block's file references are relative to: the project's own, as `projectDocument` writes them.
     [[nodiscard]] std::filesystem::path projectBlockDir() const;
     // The block as a save writes it now.
@@ -1616,6 +1637,12 @@ private:
     RenderSettings render_;
     rendering::EditorDraft editorDraft_; // ADR-2203
     seq::TimelineGroups timelineGroups_;   // ADR-2900
+    params::CreativeDirection creativeDirection_; // ADR-3203
+    std::optional<music::SongAnswers> songAnalysis_; // ADR-3204
+    music::SongProviders songProviders_;             // ADR-3204: empty slots until a host installs some
+    mutable Hash128 songHash_;                       // ADR-3204: of audioFile_, when songHashRevision_ matches
+    mutable std::uint64_t songHashRevision_ = ~std::uint64_t{0};
+    mutable const void* songHashFile_ = nullptr;
     std::uint64_t timelineGroupsRevision_ = 0;
     // A block this build could not read (a later version, a hand edit gone wrong): written back unchanged until a
     // patch replaces it, so opening and saving a project never destroys it.

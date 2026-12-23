@@ -18,6 +18,37 @@ std::string count(std::int64_t n, const char* one, const char* many) {
 
 } // namespace
 
+std::vector<DirectionRow> directionRows(const json& projectState) {
+    struct Named {
+        const char* key;
+        const char* label;
+    };
+    static constexpr Named kFields[] = {{"world", "World"},
+                                        {"mood", "Mood and story"},
+                                        {"look", "Look"},
+                                        {"movement", "Movement"},
+                                        {"avoid", "Avoid"}};
+    const json* block = nullptr;
+    if (projectState.is_object()) {
+        if (const auto it = projectState.find("creativeDirection"); it != projectState.end() && it->is_object()) {
+            block = &*it;
+        }
+    }
+    std::vector<DirectionRow> rows;
+    for (const Named& f : kFields) {
+        DirectionRow row{f.key, f.label, {}, "Empty"};
+        if (block != nullptr) {
+            if (const auto it = block->find(f.key); it != block->end() && it->is_object()) {
+                row.text = it->value("text", std::string{});
+                const std::string status = it->value("status", std::string("empty"));
+                row.status = row.text.empty() ? "Empty" : status == "draft" ? "Draft" : "Yours";
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 OverviewModel buildOverview(const AppState& state, const json& ps, const std::filesystem::path& home,
                             bool manualOnly) {
     OverviewModel m;
@@ -68,6 +99,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         }
     }
     m.attentionFix.assign(m.attention.size(), OverviewFix{});
+    m.direction = directionRows(ps);
     if (ps.is_object()) {
         if (const auto f = ps.find("fixes"); f != ps.end() && f->is_array()) {
             for (const json& fix : *f) {

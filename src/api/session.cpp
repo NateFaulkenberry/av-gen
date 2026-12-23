@@ -473,6 +473,14 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
                                clientKindName(client_.kind)),
                    "performance mode is set from Studio's Perform controls", json{{"field", "client"}});
     }
+    // ADR-3203: the person's own writing of the creative direction is the person's session's alone.
+    if (name == kPersonCreativeDirectionTool && !mayWriteCreativeDirectionAsPerson(client_.kind)) {
+        return err(ai::ToolErrorCode::PermissionDenied,
+                   fmt::format("'{}' is the person's: a {} session may not write text as theirs", name,
+                               clientKindName(client_.kind)),
+                   "draft with project.set_creative_direction; the person keeps a draft as their own",
+                   json{{"field", "client"}});
+    }
     // "read" and "write" are not refused here: whether a path is inside a root is the PathPolicy's answer,
     // given when the tool resolves the path it was handed (a group node needs no file at all). A session
     // with no roots gets the same PermissionDenied from there, with the same recovery.
