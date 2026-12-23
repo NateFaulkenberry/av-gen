@@ -516,6 +516,12 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
                 p.lagMs.reset();
                 p.lagSpreadMs.reset();
             }
+            if (!p.expectedByChance) {
+                // A share without its chance level says nothing (two stems that never play together).
+                p.together.reset();
+                p.lagMs.reset();
+                p.lagSpreadMs.reset();
+            }
             if (p.relation != "alternating" && p.alternation && *p.alternation > 0.0f && starts > 0) {
                 p.provenance.basis.push_back(fixed(static_cast<double>(*p.alternation) * 100.0, 0) + "% of the span's starts come as the other stops");
             }
