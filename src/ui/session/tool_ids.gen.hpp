@@ -108,6 +108,12 @@ inline constexpr ToolId director_watch_events{.name = "director.watch_events", .
 inline constexpr ToolId director_evaluate{.name = "director.evaluate", .domain = "director", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId director_compare{.name = "director.compare", .domain = "director", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId director_propose_plan{.name = "director.propose_plan", .domain = "director", .execClass = ExecClass::Read, .readOnly = true, .requiresApproval = true, .since = 1};
+inline constexpr ToolId audio_analyze_song{.name = "audio.analyze_song", .domain = "audio", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId audio_get_song_overview{.name = "audio.get_song_overview", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId audio_get_timeline{.name = "audio.get_timeline", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId audio_compare_stems{.name = "audio.compare_stems", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId audio_set_feeds{.name = "audio.set_feeds", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changing a feed rebuilds the beat grid and the response feed, which stalls the live frame"};
+inline constexpr ToolId audio_apply_sections{.name = "audio.apply_sections", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it rewrites the section timeline the show is playing and installs the sequence"};
 inline constexpr ToolId project_refresh_assets{.name = "project.refresh_assets", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId session_info{.name = "session.info", .domain = "session", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId transaction_begin{.name = "transaction.begin", .domain = "transaction", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "opening a gesture snapshots the whole document", .liveWhen = {.argument = "scope", .equals = "values", .tier = LiveTier::Safe, .why = ""}};
@@ -179,7 +185,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 165> kAll{
+inline constexpr std::array<ToolId, 171> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -276,6 +282,12 @@ inline constexpr std::array<ToolId, 165> kAll{
     director_evaluate,
     director_compare,
     director_propose_plan,
+    audio_analyze_song,
+    audio_get_song_overview,
+    audio_get_timeline,
+    audio_compare_stems,
+    audio_set_feeds,
+    audio_apply_sections,
     project_refresh_assets,
     session_info,
     transaction_begin,
