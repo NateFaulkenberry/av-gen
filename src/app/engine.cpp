@@ -3088,12 +3088,14 @@ void Engine::seekSeconds(double seconds) {
             if (historyAutomation_ != nullptr) {
                 historyBank_.setAutomationKey(historyAutomation_->key());
             }
+            composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
             composition->seekWithDirector(seconds, params_,
                                           entity::SeekBudget{.maxSeconds = 90.0,
                                                              .maxBodySteps = seekBodyStepBudget_,
                                                              .mode = seekMode,
                                                              .rate = seekRate_},
                                           seekStep_, signalReplay); // ADR-2239: the play's grid
+            composition->setClipCueSource({}); // it points into this sequence; it is for this replay only
         }
         // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
         // not anywhere a frame ago. Left alone, the first frame after every scrub carries joint

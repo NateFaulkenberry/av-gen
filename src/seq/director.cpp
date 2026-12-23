@@ -1,4 +1,5 @@
 #include "seq/director.hpp"
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <limits>
@@ -210,6 +211,53 @@ void applyAnimation(const Sequence& sequence, std::span<const ScheduledClip> sch
                                            resolved->blendSeconds, resolved->speed, /*rebase=*/true,
                                            resolved->loop, resolved->blendFromSeconds);
     }
+}
+
+scene::Composition::ClipCueSource replayedCues(const Sequence& sequence, std::span<const ScheduledClip> scheduled,
+                                               scene::Composition& composition) {
+    scene::Composition::ClipCueSource out;
+    std::uint64_t h = 1469598103934665603ULL;
+    const auto text = [&h](std::string_view s) {
+        for (const char c : s) {
+            h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
+        }
+        h = (h ^ 0xffu) * 1099511628211ULL;
+    };
+    const auto number = [&h](double d) { h = (h ^ std::bit_cast<std::uint64_t>(d)) * 1099511628211ULL; };
+    for (const Actor& actor : sequence.actors) {
+        const bool named = std::any_of(scheduled.begin(), scheduled.end(),
+                                       [&](const ScheduledClip& s) { return s.actor == actor.id; });
+        if (actor.clips.empty() && !named) {
+            continue;
+        }
+        out.nodes.push_back(actor.nodeName());
+        text(actor.id);
+        text(actor.nodeName());
+        for (const ClipCue& cue : actor.clips) {
+            text(cue.clip);
+            text(cue.then);
+            number(cue.timeSeconds);
+            number(static_cast<double>(cue.speed));
+            number(static_cast<double>(cue.blendSeconds));
+            number(static_cast<double>(cue.offsetSeconds));
+            number(static_cast<double>(static_cast<int>(cue.playback)));
+        }
+    }
+    if (out.nodes.empty()) {
+        return out;
+    }
+    for (const ScheduledClip& s : scheduled) {
+        text(s.actor);
+        text(s.clip);
+        number(s.timeSeconds);
+        number(static_cast<double>(s.speed));
+        number(static_cast<double>(s.blendSeconds));
+    }
+    out.key = h;
+    out.apply = [&sequence, scheduled, &composition](double seconds) {
+        applyAnimation(sequence, scheduled, composition, seconds);
+    };
+    return out;
 }
 
 namespace {

@@ -1033,8 +1033,7 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
             // leaves the foot to the clip, lift and all, which is the whole point for a walk, whose swing
             // is the clip's. Only the slide is taken away. See `PoseLayer::footLockMode` for why this
             // one point is remembered, and what may trust it.
-            const bool stanceLock = layer.kind == PoseLayerKind::Foot && !layer.hasTarget && layer.hasGround &&
-                                    layer.footLock > 0.0f && layer.footLockMode == FootLockMode::Stance;
+            const bool stanceLock = layer.locksStance() && !layer.hasTarget && layer.hasGround;
             float stanceHold = 1.0f;
             if (stanceLock) {
                 PoseLayer::StanceMemory& memory = layer.stance;
@@ -1043,19 +1042,10 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
                     result = LayerResolution::Inactive;
                     continue;
                 }
-                // The same stance as the last frame this layer held: the same span, not begun again,
-                // and the next posed frame after it rather than one a seek, a step back or a cull
-                // arrived at.
-                const bool same = memory.holding && memory.span == layer.contactSpan &&
-                                  layer.contactElapsed + 1e-4f >= memory.elapsed && now > memory.time &&
-                                  now - memory.time <= kStanceGap;
-                if (!same) {
+                if (!layer.continuesStance(now)) {
                     memory.world = glm::vec3(layer.modelToWorld * glm::vec4(chain.tip, 1.0f));
                 }
-                memory.holding = true;
-                memory.span = layer.contactSpan;
-                memory.elapsed = layer.contactElapsed;
-                memory.time = now;
+                layer.rememberStance(now);
                 const glm::vec3 held = glm::vec3(glm::inverse(layer.modelToWorld) * glm::vec4(memory.world, 1.0f));
                 const float duration = std::max(layer.contactElapsed + layer.contactRemaining, 1e-4f);
                 const float along = std::clamp(layer.contactElapsed / duration, 0.0f, 1.0f);
