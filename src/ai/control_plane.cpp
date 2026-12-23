@@ -94,7 +94,7 @@ ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::Sessi
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
-    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
+    session_->setReadAccessSource([this] { return readAccessNow(); }); // project.list and every path a tool reads
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -104,7 +104,7 @@ ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::Ses
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
-    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
+    session_->setReadAccessSource([this] { return readAccessNow(); }); // project.list and every path a tool reads
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -172,7 +172,19 @@ void ControlPlane::setAppContentFolders(std::vector<fs::path> folders) {
 
 ReadAccess ControlPlane::readAccessNow() const {
     const std::lock_guard lock(configMutex_);
-    return resolveReadAccess(readableEntries_, fileAccessEnv_);
+    return readAccessLocked();
+}
+
+// The one place it is worked out: each launch's rules for Claude Code's file tools, and every path the engine tools read.
+ReadAccess ControlPlane::readAccessLocked() const {
+    ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
+    // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
+    for (std::string& d : appContentDenials(appContent_, project_.empty() ? scratch_ : project_)) {
+        if (std::find(access.denied.begin(), access.denied.end(), d) == access.denied.end()) {
+            access.denied.push_back(std::move(d));
+        }
+    }
+    return access;
 }
 
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
@@ -304,18 +316,12 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.pluginDir = pluginDir_;
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
-        ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
+        ReadAccess access = readAccessLocked();
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
         cfg.readableFolders = std::move(access.folders);
         cfg.deniedReads = std::move(access.denied);
-        // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
-        for (std::string& d : appContentDenials(appContent_, cfg.projectDir)) {
-            if (std::find(cfg.deniedReads.begin(), cfg.deniedReads.end(), d) == cfg.deniedReads.end()) {
-                cfg.deniedReads.push_back(std::move(d));
-            }
-        }
         cfg.studioData = studioDataPaths(fileAccessEnv_);
         resume = resume_;
         scratch = scratch_;

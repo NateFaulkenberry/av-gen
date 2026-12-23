@@ -15,8 +15,13 @@ the file with no conversion, so the file must already be right. These convention
 ## Files you can read
 
 Read files inside the project folder only. The person's attachments are in `references/`; an archive they attached is
-already unpacked into `references/<archive name>/`. Nothing outside the project is readable, and you write only through
-Blender into `art/`.
+already unpacked into `references/<archive name>/`. You write only through Blender into `art/`.
+
+**A model in another project** is reached with the asset tools, not with Read or Blender. When the brief names a folder
+the person lets the assistant read, `asset.list_importable` with `folder` finds the model, `asset.inspect` and
+`asset.preview` show it, and `asset.import` with its full path copies it, buffers and textures included, into
+`assets/models/`. Do that first; then open the copy in Blender by its path in this project. Only glTF and GLB models come
+in this way: for an FBX, OBJ or .blend, ask the person to attach the file in Create.
 
 ## The file
 
