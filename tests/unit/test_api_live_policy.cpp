@@ -108,6 +108,8 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"shader.add", LiveShow::Never},    // compiles a new pipeline for the layer
     {"shader.set", LiveShow::Never},
     {"shader.remove", LiveShow::Never},
+    {"project.set_creative_direction", LiveShow::Never},   // ADR-3203: an edit of the project document, like document.patch
+    {"project.write_creative_direction", LiveShow::Never}, // ADR-3203: the person's own typing and Keep
     {"scene.set_parent", LiveShow::Never},
     {"asset.import", LiveShow::Never},
     {"asset.import_audio", LiveShow::Never},

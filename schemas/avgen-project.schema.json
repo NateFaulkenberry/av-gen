@@ -1667,6 +1667,104 @@
     "control": {
       "x-avgen-untyped": true
     },
+    "creativeDirection": {
+      "additionalProperties": true,
+      "description": "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some field has text. Not patchable: assistants use project.set_creative_direction.",
+      "properties": {
+        "avoid": {
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "enum": [
+                "yours",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "At most 1000 characters.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        },
+        "look": {
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "enum": [
+                "yours",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "At most 1000 characters.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        },
+        "mood": {
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "enum": [
+                "yours",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "At most 1000 characters.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        },
+        "movement": {
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "enum": [
+                "yours",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "At most 1000 characters.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        },
+        "world": {
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "enum": [
+                "yours",
+                "draft"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "At most 1000 characters.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "drop"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "drop"
+    },
     "directingEvaluations": {
       "description": "Director state.",
       "x-avgen-untyped": true

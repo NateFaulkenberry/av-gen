@@ -241,8 +241,8 @@ std::optional<std::string> readTicketLine(int fd, std::chrono::steady_clock::tim
 } // namespace
 
 bool attachOffersTool(std::string_view tool, bool lifecycle) {
-    if (tool.starts_with("transaction.") || tool == kPerformanceModeSetter) {
-        return false;
+    if (tool.starts_with("transaction.") || tool == kPerformanceModeSetter || tool == kPersonCreativeDirectionTool) {
+        return false; // ADR-3203: the person's own writing is never an agent's tool, lifecycle or not
     }
     if (lifecycle) {
         return true;
