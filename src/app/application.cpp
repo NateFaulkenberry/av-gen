@@ -3915,7 +3915,7 @@ int Application::runAiTask() {
         return 0;
     }
     if (paused()) {
-        // A usage limit or a needed sign-in: a batch run has nobody to resume it, so it stops and undoes.
+        // A usage limit, a needed sign-in or an error: a batch run has nobody to resume it, so it stops and undoes.
         const auto pause = task->pause();
         log::error("ai: paused: {}; the request is undone", pause ? pause->message : std::string("usage limit"));
         (void)ai_->stopCurrentTask(false);

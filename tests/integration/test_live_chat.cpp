@@ -411,19 +411,183 @@ TEST_CASE("A limit meets the orchestrator and an agent together; on another acco
     CHECK(s.nodeExists("near"));
 }
 
-TEST_CASE("The child dies while an agent works: the request fails, everything is undone, the agent has ended",
-          "[integration][ai][claude][livechat][adr3272]") {
+// ---- an error is a pause (ADR-3273) ---------------------------------------------------------------------------------------
+
+namespace {
+
+bool paused(const std::shared_ptr<ai::AgentTask>& task, const char* reason = "error") {
+    const auto p = task->pause();
+    return task->state() == ai::TaskState::Paused && p && std::string(ai::taskPauseReasonName(p->reason)) == reason;
+}
+// One change, then an error in the same turn; what the resume message gets is `resumed`.
+json failing(json resumed) {
+    return json{{"turns", json::array({json{{"text", "Working."}, {"toolCalls", json::array({makes("c1", "near")})}},
+                                       json{{"error", "API Error: 529 overloaded"}}})},
+                {"onMessage", json::array({json{{"contains", "stopped with an error"}, {"turns", std::move(resumed)}}})}};
+}
+
+} // namespace
+
+TEST_CASE("An error part-way pauses the request with its work kept; resumed, it is one undo", "[integration][ai][claude][livechat][adr3273]") {
+    Studio s;
+    s.rig.scriptJson(failing(json::array({json{{"text", "Going on."}, {"toolCalls", json::array({makes("c2", "far")})}}, said("Both are there.")})));
+    const auto task = s.start("near and far");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    REQUIRE(paused(task));
+    CHECK(task->pause()->message.find("529 overloaded") != std::string::npos);
+    CHECK(s.nodeExists("near"));
+    CHECK(s.edits.history().undoSize() == 0); // still open
+    // Nothing is tried again by itself.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+    s.until([&] { return std::chrono::steady_clock::now() > until; });
+    CHECK(paused(task));
+    CHECK(s.rig.records("start").size() == 1);
+    CHECK(s.rig.records("user").size() == 1);
+
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(task->outcome().summary == "Both are there.");
+    CHECK(s.rig.records("start").back().at("configDir") == s.rig.records("start").front().at("configDir")); // the same account
+    CHECK(s.plane.history().size() == 1);
+    REQUIRE(s.edits.history().undoSize() == 1);
+    REQUIRE(s.edits.execute(app::EditAction::Undo, s.engine));
+    CHECK_FALSE(s.nodeExists("near"));
+    CHECK_FALSE(s.nodeExists("far"));
+}
+
+TEST_CASE("An error again after Resume pauses again, also when Claude Code cannot start; the work stays", "[integration][ai][claude][livechat][adr3273]") {
+    Studio s;
+    s.rig.scriptJson(failing(json::array({json{{"error", "API Error: 500"}}})));
+    const auto task = s.start("near");
+    REQUIRE(s.until([&] { return paused(task) || task->finished(); }));
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return (paused(task) && task->pause()->message.find("500") != std::string::npos) || task->finished(); }));
+    REQUIRE(paused(task));
+    CHECK(s.nodeExists("near"));
+
+    ai::ClaudeSetup broken = s.plane.claude();
+    const ai::ClaudeSetup good = broken;
+    broken.executable = s.folder / "no-such-claude";
+    s.plane.setClaude(broken);
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return (paused(task) && task->pause()->message.find("500") == std::string::npos) || task->finished(); }));
+    REQUIRE(paused(task));
+    CHECK(s.nodeExists("near"));
+
+    s.plane.setClaude(good);
+    s.rig.scriptJson(failing(json::array({said("Done after all.")})));
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(s.edits.history().undoSize() == 1);
+}
+
+TEST_CASE("A pause names the account the request ran on, not one chosen meanwhile", "[integration][ai][claude][livechat][adr3273]") {
+    Studio s;
+    const char* reason = GENERATE("error", "usage-limit");
+    json script = failing(json::array());
+    script["turns"][1] = json{{"delayMs", 1500}, {std::string(reason) == "error" ? "error" : "limit", std::string(reason) == "error" ? json("API Error: 529") : json(true)}};
+    s.rig.scriptJson(script);
+    const auto task = s.start("near");
+    REQUIRE(s.until([&] { return s.nodeExists("near"); }));
+    s.rig.apply(s.plane, "acc-other");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    REQUIRE(paused(task, reason));
+    CHECK(task->pause()->account == "acc-chat");
+}
+
+TEST_CASE("After an error the person keeps the work, undoes it, or leaves Studio, which undoes it", "[integration][ai][claude][livechat][adr3273]") {
+    const std::string way = GENERATE("keep", "undo", "leave", "leave at a usage limit");
+    INFO(way);
+    Studio s;
+    json script = failing(json::array());
+    const bool limit = way == "leave at a usage limit";
+    if (limit) { // what leaving did before, to compare
+        script["turns"][1] = json{{"limit", true}};
+    }
+    s.rig.scriptJson(script);
+    const auto task = s.start("near");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    REQUIRE(paused(task, limit ? "usage-limit" : "error"));
+    if (way == "keep") {
+        REQUIRE(s.plane.stopCurrentTask(true));
+        CHECK(task->state() == ai::TaskState::Completed);
+        CHECK(s.nodeExists("near"));
+        CHECK(s.edits.history().undoSize() == 1);
+        CHECK(task->outcome().summary.find("usage limit") == std::string::npos);
+        return;
+    }
+    if (way == "undo") {
+        REQUIRE(s.plane.stopCurrentTask(false));
+        CHECK_FALSE(s.nodeExists("near"));
+        CHECK(task->outcome().error == "stopped and undone after an error");
+    } else {
+        s.plane.shutdown();
+        CHECK(s.engine.composition()->findNode("near") == nullptr);
+    }
+    CHECK(task->state() == ai::TaskState::Cancelled);
+    CHECK(task->outcome().rolledBack);
+    CHECK(s.edits.history().undoSize() == 0);
+}
+
+TEST_CASE("An error in a short answer while an agent works keeps the agent's work", "[integration][ai][claude][livechat][adr3273]") {
     Studio s;
     s.rig.scriptJson(json{{"turns", json::array({json{{"text", "It works."},
-                                                      {"delegations", json::array({agent("toolu_E", "engine", json::array({makes("e1", "near"), makes("e2", "far")}), 600)})}},
-                                                 said("Never said.")})}});
+                                                      {"delegations", json::array({agent("toolu_E", "engine", json::array({makes("e1", "near"), makes("e2", "far")}), 1500)})}}})},
+                          {"onMessage", json::array({json{{"contains", "stopped with an error"}, {"turns", json::array({said("The near one is there.")})}},
+                                                     json{{"contains", "how is it going"}, {"turns", json::array({json{{"error", "API Error: 529 overloaded"}}})}}})}});
     const auto task = s.start("near and far");
     REQUIRE(s.until([&] { return s.nodeExists("near"); }));
-    REQUIRE(::kill(s.plane.claudeSession()->pid(), SIGKILL) == 0);
-    REQUIRE(s.until([&] { return task->finished(); }, 20.0));
-    CHECK(task->state() == ai::TaskState::Failed);
-    CHECK_FALSE(s.nodeExists("near"));
+    s.say("how is it going?");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    REQUIRE(paused(task));
+    CHECK(s.nodeExists("near"));
     CHECK(s.working(0));
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(s.nodeExists("near"));
+    CHECK(s.edits.history().undoSize() == 1);
+    json resumed;
+    CHECK(s.reads("These agents were stopped before they finished: engine (engine work)", &resumed) == 1);
+    CHECK(resumed.value("text", "").find("how is it going?") != std::string::npos); // it had no answer
+    CHECK(s.model.waiting().empty());
+}
+
+TEST_CASE("The child dies while an agent works: the request pauses with the work kept, and an unread message goes with the resume",
+          "[integration][ai][claude][livechat][adr3272][adr3273]") {
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({json{{"text", "It works."},
+                                                      {"goOn", true},
+                                                      {"delegations", json::array({agent("toolu_E", "engine", json::array({makes("e1", "near"), makes("e2", "far")}), 1200)})}},
+                                                 json{{"delayMs", 20000}, {"text", "Never said."}}})},
+                          {"onMessage", json::array({json{{"contains", "stopped with an error"}, {"turns", json::array({said("Going on.")})}},
+                                                     json{{"contains", "make it blue"}, {"turns", json::array({said("Blue.")})}}})}});
+    const auto task = s.start("near and far");
+    REQUIRE(s.until([&] { return s.nodeExists("near"); }));
+    s.say("make it blue");
+    REQUIRE(s.until([&] { return !task->messages().empty() && task->messages()[0].state == ai::TaskMessage::State::Delivered; }));
+    REQUIRE(::kill(s.plane.claudeSession()->pid(), SIGKILL) == 0);
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }, 20.0));
+    REQUIRE(paused(task));
+    CHECK(s.nodeExists("near"));
+    CHECK(s.working(0));
+    CHECK(s.model.waiting() == std::vector<std::string>{"make it blue"});
+    REQUIRE(s.plane.resumeCurrentTask());
+    REQUIRE(s.until([&] { return task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Completed);
+    CHECK(s.reads("make it blue") == 1);
+    CHECK(s.edits.history().undoSize() == 1);
+}
+
+TEST_CASE("An error before anything was done fails the request; there is nothing to keep", "[integration][ai][claude][livechat][adr3273]") {
+    Studio s;
+    s.rig.scriptJson(json{{"turns", json::array({json{{"error", "API Error: 529 overloaded"}}})}});
+    const auto task = s.start("near");
+    REQUIRE(s.until([&] { return task->state() == ai::TaskState::Paused || task->finished(); }));
+    CHECK(task->state() == ai::TaskState::Failed);
+    CHECK(task->outcome().error.find("529 overloaded") != std::string::npos);
 }
 
 TEST_CASE("Whatever a Claude Code says or leaves out about a message, it is read once and never lost",
