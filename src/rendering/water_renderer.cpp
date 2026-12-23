@@ -78,8 +78,8 @@ WaterUniforms waterUniformsFrom(const scene::WaterSettings& s, float flowTime, f
                              s.skyMirror,
                              // ADR-2021
                              s.ssrBlur, s.ssrEdgeFade,
-                             // ADR-3183
-                             s.whitewater, s.wakeLength};
+                             // ADR-3182, ADR-3183
+                             s.flow, s.whitewater, s.wakeLength};
     bool ok = finite3(s.shallowColor) && finite3(s.deepColor) && finite3(s.foamColor) &&
               finite3(s.glowColor) && finite3(s.sparkleColor) && finite3(s.reflectionTint) &&
               finite3(s.emissiveColor) && finite3(s.absorption) && finite3(s.reflectionTint2) &&
