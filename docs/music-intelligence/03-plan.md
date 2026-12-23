@@ -4,7 +4,7 @@
 
 **What we build first.** AV Gen already measures the whole song and every stem, but agents see only one instant. The first milestone opens that up: a song overview, timelines, stem comparison, section detection an agent can start itself, and a simple way to set feeds. It needs no new library, model or download.
 
-**What we test alongside it.** Apple's built-in music analysis, Beat This! for beats, and Basic Pitch and CLAP for notes and similarity. An audio-language model is tested last, against controls, because the independent evidence on such models is weak.
+**What we test alongside it.** Apple's built-in music analysis, Beat This! for beats, and Basic Pitch and CLAP for notes and similarity. Apple's comes first, because the owner is curious about it. AI models that describe music get one short trial at the end at most.
 
 **How we know it works.** A test set of 16 songs: 8 that we generate, where the truth is exact, and 8 real ones with stems. Larger annotated collections add scores for single questions such as key.
 
@@ -64,10 +64,9 @@ All go to `~/Documents/GitHub/av-gen-music-lab/`, outside the repo, with source,
 | Beat This!, both sizes | 0.09 GB | MIT | [Project](https://github.com/CPJKU/beat_this) |
 | Basic Pitch | under 1 MB | Apache-2.0 | [Project](https://github.com/spotify/basic-pitch) |
 | CLAP music | 0.78 GB | Apache-2.0 | [Hugging Face](https://huggingface.co/laion/larger_clap_music) |
-| MOSS-Music 8B Instruct | 18.1 GB, plus about 10 GB when converted | Apache-2.0 weights; code unclear | [Hugging Face](https://huggingface.co/OpenMOSS-Team/MOSS-Music-8B-Instruct) |
 | Python tools: librosa, mir_eval, PyTorch, ONNX Runtime | Not measured | Permissive; checked again on install | PyPI |
 
-That is about 19 GB without MOSS-Music and 47 GB with it, before the Python tools. It stays under the 60 GB limit, but I will check before fetching MOSS-Music.
+That is about 19 GB before unpacking and the Python tools, inside the 60 GB limit. MOSS-Music was on this list and has been removed: it is too large for the one short trial that remains, and its code licence is unclear.
 
 ---
 
@@ -315,13 +314,13 @@ Three songs, three contrasting scene directions, and three conditions: real anal
 | | Question | Adopt if |
 |---|---|---|
 | E1 | How good is today's analysis? | Baseline for the rest |
-| E2 | Is Apple's framework better, on mixes and on single stems? | Clearly better on real songs in at least one capability, and stable when repeated |
+| E2 | Is Apple's framework better, on mixes and on single stems? First look during waves 1 and 2, wide trial after the targets are fixed | Clearly better on real songs in at least one capability, and stable when repeated |
 | E3 | Does Beat This! beat our grid, including 5/4 and Candombe? | Clearly better downbeats with no loss on beats |
 | E4 | Does Basic Pitch give useful notes on melodic stems? | Good enough against mshoxxDB MIDI to state contour and range |
-| E5 | Does CLAP find repeats and changes we miss? | Improves sections or repetition over ours |
-| E6 | Can an audio-language model add true facts? | Beats the silence, noise and wrong-song controls, and gives the same facts twice |
+| E5 | Does CLAP find repeats we miss? One quick pass | Clearly better at repeats |
+| E6 | Can an audio-language model add true facts? One small model, at most three songs, no tuning and no follow-up | Not adopted from this trial. Skipped if no small model has a clear licence |
 
-"Clearly" is fixed as a number after E1 and before any candidate runs, so results cannot move the bar. For E6 I read all model code before running it, and the fast Mac version waits until its licence is clear.
+"Clearly" is fixed as a number in [04-targets.md](04-targets.md), after E1 and before the deciding runs, so results cannot move the bar. For E6 I read all model code before running it.
 
 ## Milestones and acceptance
 
@@ -371,7 +370,7 @@ Up to three helper agents run at once, with me coordinating. Each package owns i
 | **E** | Background job, headless sections, caching | `src/music/song_job.*` and its tests | Agreements | Sections without a window; cancel works; second call comes from the cache | Sonnet |
 | **F** | Agent tools and feeds, corrected descriptions, tool catalogue | `src/ai/music_tools.*`, `src/ai/engine_tools.cpp`, `src/ai/director_tools.cpp`, `schemas/tool-catalogue.json` | D, E | Each tool tested through the real tool path; limits, undo and show refusal tested | Sonnet |
 | **G** | Events, section comparison, key, beatless structure, LUFS | `src/music/events.*`, `harmony.*`, `loudness.*`, `src/analysis/structure.*` | C, D | M2 criteria; existing structure tests still pass | Sonnet; I set the rules |
-| **H** | Provider trials E2 to E5, then E6 | `tools/music_lab/providers/` | B, C | A score, time and memory figure for each, and a written adopt or drop | Sonnet |
+| **H** | Provider trials E2 to E5, then E6 if it is worth it | `tools/music_lab/providers/` | B, C | A score, time and memory figure for each, and a written adopt or drop | Sonnet |
 | **I** | Skills and creative direction record | `resources/studio-plugin/skills/`, `src/ai/studio_plugin.cpp`, `src/ai/context.cpp`, `src/ai/agent_roles.cpp`, the project direction block | F | M3 criteria | **Opus** |
 | **J** | Creative comparison: three songs, three scenes, three conditions | `tools/music_lab/creative/` | I | Plans produced blind and ready to review | **Opus** |
 
@@ -416,13 +415,10 @@ I check each result myself before reporting it: read the change, rerun its tests
 3. **An audio-language model should not be central.** Evidence that agents can check beats fluent descriptions that may be wrong.
 4. **"Tension" and "mood" should not be measurements.** The agent may say them, with reasons.
 5. **Naming instruments automatically is risky.** We removed one such classifier already. Use the artist's stem names and roles first.
-6. **Windows comparison is not possible yet** for the engine, because it does not build there.
-7. **Detecting time signature is a bigger job than it looks.** Much of the engine assumes 4/4. The plan makes it honest first and leaves full support for later.
+6. **Detecting time signature is a bigger job than it looks.** Much of the engine assumes 4/4. The plan makes it honest first and leaves full support for later.
 
 ## Not verified yet
 
-- Accuracy, speed and stem behaviour of Apple's framework, and its SDK terms on commercial use.
 - Speed and memory of every model on this machine.
 - Stem contents of Tiny AAM and "Ghostly Ambience", and the drum content of the 5/4 recording.
-- How often our present confidence values are right.
 - What key and section scores our own analysis reaches.
