@@ -404,6 +404,14 @@
       ]
     },
     {
+      "contains": "LIVE-HOW",
+      "turns": [
+        {
+          "text": "The art agent is still on its long job."
+        }
+      ]
+    },
+    {
       "contains": "STOP-ART",
       "turns": [
         {

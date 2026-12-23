@@ -3,7 +3,7 @@
 // `--agents`, starts each agent's inline MCP server (a NEW relay process for every delegation), runs delegations in parallel
 // up to the cap, stamps the agents' messages with `parent_tool_use_id` and carries the tool_use id in every `tools/call`.
 //
-//   - the child is launched with --agents, the three subagent variables and the agents' servers allowed;
+//   - the child is launched with --agents, the subagent variables and the agents' servers allowed;
 //   - an engine and an art agent run in parallel through their own connections; each call is attributed to its role and its
 //     delegation (the stream's join of `claudecode/toolUseId`); the commit's attribution and `byAgent` say who did what;
 //   - one decision (a destructive call by the engine agent) holds the whole task, the art agent's reads go on, and Stop
@@ -142,7 +142,7 @@ struct Rig {
 
 } // namespace
 
-TEST_CASE("Delegation is on by default: the child gets --agents, the three subagent variables and the agents' servers",
+TEST_CASE("Delegation is on by default: the child gets --agents, the subagent variables and the agents' servers",
           "[integration][ai][claude][adr2413]") {
     Rig r("launch");
     r.rig.script({fake::Turn{"Nothing to hand over."}});
@@ -158,9 +158,12 @@ TEST_CASE("Delegation is on by default: the child gets --agents, the three subag
     CHECK(rec.at("names") == json::array({"art", "engine"}));
     CHECK(rec.at("spawnDepth") == "1");
     CHECK(rec.at("maxConcurrent") == "2");
-    CHECK(rec.at("backgroundDisabled") == "1");
+    CHECK(rec.at("backgroundDisabled") == "");
+    CHECK(rec.at("mcpAutoBackgroundMs") == "0");
+    CHECK(rec.at("forkSubagent") == "0");
     for (const char* name : {"art", "engine"}) {
         CHECK(rec.at("definitions").at(name).at("tools").is_array());
+        CHECK(rec.at("definitions").at(name).at("background") == true);
         CHECK(rec.at("definitions").at(name).at("mcpServers").size() == 1);
     }
     // The file is private to this user: 0600, in the endpoint's 0700 run folder.
@@ -495,7 +498,7 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     const auto it = std::find(withoutPlugin.begin(), withoutPlugin.end(), "--plugin-dir");
     REQUIRE(it != withoutPlugin.end());
     withoutPlugin.erase(it, it + 2);
-    // Only the per-launch values (the run folder in --mcp-config and --agents, the session id) differ.
+    // Only the per-launch values (the run folder in --mcp-config, --agents and --settings, the session id) differ.
     REQUIRE(withoutPlugin.size() == a.argv.size());
     // (each run's project is a fresh scratch folder, so its number is masked too)
     // (and inside the session's tool-results Read rule, ADR-3101, each run's account folder, project key and session id)
@@ -512,6 +515,7 @@ TEST_CASE("Skills: with the plugin the engine and art agents preload them and no
     const std::string sessionB = fake::Rig::flag(b.argv, "--session-id");
     for (std::size_t i = 0; i < a.argv.size(); ++i) {
         if (a.argv[i].find("/mcp.json") == std::string::npos && a.argv[i].find("/agents.json") == std::string::npos &&
+            a.argv[i].find("/settings.json") == std::string::npos &&
             a.argv[i] != sessionA) {
             CHECK(mask(withoutPlugin[i], sessionB) == mask(a.argv[i], sessionA));
         }

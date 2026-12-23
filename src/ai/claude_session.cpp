@@ -53,6 +53,24 @@ bool writeAll(int fd, std::string_view data) {
     return true;
 }
 
+// The child's input does not block (`sendMore`); this waits for it to take everything, up to `limit`.
+bool writeWhole(int fd, std::string_view data, std::chrono::milliseconds limit) {
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    std::size_t done = 0;
+    while (done < data.size()) {
+        const ssize_t n = ::write(fd, data.data() + done, data.size() - done);
+        if (n > 0) {
+            done += static_cast<std::size_t>(n);
+        } else if (n < 0 && errno == EAGAIN && std::chrono::steady_clock::now() < deadline) {
+            pollfd p{fd, POLLOUT, 0};
+            (void)::poll(&p, 1, 100);
+        } else if (!(n < 0 && errno == EINTR)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A file only this user can read, written whole.
 Result<void> writePrivate(const fs::path& path, const std::string& text) {
     const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -173,8 +191,12 @@ ToolResultsAccess claudeToolResultsAccess(const ClaudeSessionConfig& config, con
 
 std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, const fs::path& mcpConfig,
                                          const std::string& sessionId, const std::optional<fs::path>& resume,
-                                         const std::optional<fs::path>& agentsFile) {
-    std::vector<std::string> a{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"};
+                                         const std::optional<fs::path>& agentsFile, const fs::path& settingsFile) {
+    std::vector<std::string> a{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                               "--replay-user-messages"}; // ADR-3272: the only sure sign that a message was read
+    if (!settingsFile.empty()) {
+        a.insert(a.end(), {"--settings", settingsFile.string()});
+    }
     if (!config.model.empty()) {
         a.insert(a.end(), {"--model", config.model});
     }
@@ -190,7 +212,10 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     // in --allowedTools too. WebFetch reads a page into the conversation only: with no Write nothing is saved.
     // `Glob`, `Grep` (ADR-3086): listing and searching. No bare `Glob` or `Grep` rule: that would let them look anywhere.
     // They reach where Read reaches -- the --add-dir folders and the Read(//...) rules -- and the deny rules close them too.
-    a.insert(a.end(), {"--tools", "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch"});
+    // `TaskStop` (ADR-3272): the orchestrator stops one agent of its own; offered only when it has agents. `SendMessage` is
+    // not offered: it can reach the person's other Claude Code sessions, and no rule or hook closes that reliably.
+    a.insert(a.end(), {"--tools", std::string("Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch") +
+                                      (config.agents.empty() ? "" : ",TaskStop")});
     // ADR-3085: `//` starts an absolute path in a rule (a single `/` is relative to the settings source, and matched
     // nothing: the project's rule before ADR-3085 was a no-op, the --add-dir did the work). A project path the rule
     // language cannot carry gets no rule (its --add-dir still lets Read, Glob and Grep in): a comma or a bracket in a
@@ -208,6 +233,9 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
         allowed += "," + readRule(folder.string());
     }
     allowed += ",WebSearch,WebFetch";
+    if (!config.agents.empty()) {
+        allowed += ",TaskStop";
+    }
     for (const AgentRole& role : config.agents) {
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
@@ -238,6 +266,8 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     }
     return a;
 }
+
+std::string claudeSettings() { return json{{"crossSessionInbound", "refuse"}}.dump(2) + "\n"; }
 
 std::string claudeMcpConfig(const ClaudeSessionConfig& config, const fs::path& socket, const std::string& ticket) {
     json args = json::array();
@@ -329,7 +359,7 @@ void ClaudeSession::discardEvents() {
     events_.clear();
 }
 
-Result<void> ClaudeSession::send(const std::string& text) {
+Result<void> ClaudeSession::send(const std::string& text, const std::string& uuid) {
     if (running() && stdin_ < 0) {
         reap(true); // its input was closed (idle, a limit): let it finish, then resume
     }
@@ -339,12 +369,37 @@ Result<void> ClaudeSession::send(const std::string& text) {
             return launched;
         }
     }
-    if (!writeAll(stdin_, userMessageLine(text))) {
+    const std::string line = std::exchange(unwritten_, {}) + userMessageLine(text, uuid);
+    if (!writeWhole(stdin_, line, std::chrono::seconds{30})) {
         return fail("claude: the child's input is closed");
     }
     const std::lock_guard lock(mutex_);
     activity_ = std::chrono::steady_clock::now();
     return {};
+}
+
+bool ClaudeSession::sendMore(const std::string& text, const std::string& uuid) {
+    if (!running() || stdin_ < 0) {
+        return false;
+    }
+    unwritten_ += userMessageLine(text, uuid);
+    flushInput();
+    const std::lock_guard lock(mutex_);
+    activity_ = std::chrono::steady_clock::now();
+    return true;
+}
+
+void ClaudeSession::flushInput() {
+    while (!unwritten_.empty() && stdin_ >= 0) {
+        const ssize_t n = ::write(stdin_, unwritten_.data(), unwritten_.size());
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return; // full (the next call goes on), or the child is gone (its exit says so)
+        }
+        unwritten_.erase(0, static_cast<std::size_t>(n));
+    }
 }
 
 Result<void> ClaudeSession::launch() {
@@ -404,6 +459,11 @@ Result<void> ClaudeSession::launch() {
         endpoint_.reset();
         return w;
     }
+    const fs::path settingsFile = endpoint_->runDir() / "settings.json";
+    if (auto w = writePrivate(settingsFile, claudeSettings()); !w) {
+        endpoint_.reset();
+        return w;
+    }
     // ADR-2413: one ticket per delegated role, in the agents file beside mcp.json (0600, in the 0700 run folder, which
     // goes with the endpoint). The file stays until then: Claude Code may read an agent's definition when it starts the
     // agent. A ticket alone opens nothing: the peer must still descend from this child.
@@ -449,7 +509,8 @@ Result<void> ClaudeSession::launch() {
     }
     argv_ = {config_.executable.string()};
     for (std::string& a : claudeArguments(config_, mcpConfig_, sessionId_, resume,
-                                         config_.agents.empty() ? std::nullopt : std::optional<fs::path>(agentsFile_))) {
+                                         config_.agents.empty() ? std::nullopt : std::optional<fs::path>(agentsFile_),
+                                         settingsFile)) {
         argv_.push_back(std::move(a));
     }
 
@@ -526,6 +587,8 @@ Result<void> ClaudeSession::launch() {
     pid_.store(pid, std::memory_order_release);
     start_ = api::processStartTime(pid).value_or(0);
     stdin_ = in[1];
+    (void)::fcntl(stdin_, F_SETFL, ::fcntl(stdin_, F_GETFL) | O_NONBLOCK); // Studio's end only
+    unwritten_.clear();
     exited_.store(false, std::memory_order_release);
     ++launches_;
     const std::uint64_t launch = launches_;

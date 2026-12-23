@@ -36,6 +36,26 @@ std::pair<long, long> pidsOf(Driver& d) {
     return {0, 0};
 }
 
+// What the thread says became of the person's message, and whether the orchestrator said `text`.
+std::string stateOf(Driver& d, const std::string& message) {
+    std::string state;
+    for (const auto& r : d.create()->threadRows()) {
+        if (r.kind == ui::workspace::ThreadRowKind::Person && r.text == message) {
+            state = r.state;
+        }
+    }
+    return state;
+}
+
+bool answered(Driver& d, const std::string& text) {
+    for (const auto& r : d.create()->threadRows()) {
+        if (r.kind == ui::workspace::ThreadRowKind::Orchestrator && r.text.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool alive(long pid) { return pid > 0 && ::kill(static_cast<pid_t>(pid), 0) == 0; }
 
 } // namespace
@@ -46,7 +66,7 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
             .screen("Create > composer")
             .component("composer buttons, stop, art agent, Blender")
             .expect("idle, Send and the Stop pill are both there, Send disabled with an empty box and Stop disabled; while the art agent "
-                    "runs a long job, Stop is enabled; words typed in the box enable Send, which queues them; Stop ends the "
+                    "runs a long job, Stop is enabled; words typed in the box enable Send, which gives them to the orchestrator without ending the art agent's work; Stop ends the "
                     "request as stopped, with the art agent's Blender and its child gone")
             .tag("real-input")
             .tag("regress")
@@ -108,7 +128,7 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .type("words for the next turn", byId(kThread, "##message"), "and then make it blue")
+            .type("a question meanwhile", byId(kThread, "##message"), "LIVE-HOW is it going?")
             .frames("settle", 6)
             .check("Send is enabled, Stop stays, and nothing moved",
                    [](Driver& d) -> std::optional<std::string> {
@@ -129,18 +149,34 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .click("Send queues the words", exactly(kThread, "Send"))
-            .frames("settle", 10)
-            .check("the words wait for the next turn, and the art agent still works",
+            .step("remember the iterations", [](Driver& d) {
+                d.setNum("_iterations", static_cast<double>(d.create()->model().log().iterations().size()));
+                return StepResult::done();
+            })
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("the orchestrator read it and answered",
+                     [](Driver& d) {
+                         return stateOf(d, "LIVE-HOW is it going?") == "Read" && answered(d, "The art agent is still on its long job.");
+                     },
+                     "the answer, while the art agent works", 20.0)
+            .check("the art agent still works, nothing waits, and it is the same iteration",
                    [](Driver& d) -> std::optional<std::string> {
-                       if (d.create()->model().waiting().size() != 1) {
-                           return fmt::format("{} messages waiting, expected 1", d.create()->model().waiting().size());
-                       }
                        if (!alive(static_cast<long>(d.num("_blender")))) {
-                           return std::string("Send stopped the art agent's Blender");
+                           return std::string("the message ended the art agent's Blender");
                        }
-                       return std::nullopt;
+                       if (!d.create()->model().composerFacts(false).taskRunning) {
+                           return std::string("the answer ended the request");
+                       }
+                       if (!d.create()->model().waiting().empty()) {
+                           return std::string("the message is still held");
+                       }
+                       if (d.create()->model().log().iterations().size() != static_cast<std::size_t>(d.num("_iterations"))) {
+                           return std::string("the question became an iteration");
+                       }
+                       const Item* stop = d.find(byId(kThread, kStopLabel));
+                       return stop == nullptr || stop->disabled ? std::optional<std::string>("Stop cannot be pressed") : std::nullopt;
                    })
+            .capture("answered-while-an-agent-works")
             .click("Stop", byId(kThread, kStopLabel))
             .waitFor("the request is stopped",
                      [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning; },
@@ -154,12 +190,54 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
                        if (it == nullptr || ui::workspace::statusOf(*it) != ui::workspace::IterationStatus::Stopped) {
                            return std::string("the newest iteration is not Stopped");
                        }
+                       if (!d.create()->model().waiting().empty()) {
+                           return std::string("a message that was read came back");
+                       }
                        return std::nullopt;
                    })
             .cleanup("the queued words", [](Driver& d) { d.create()->model().clearWaiting(); return StepResult::done(); })
             .cleanup("click the message box", [](Driver& d) { return d.click(byId(kThread, "##message")); })
             .cleanup("select all", [](Driver& d) { return d.key("Cmd+A"); })
             .cleanup("delete", [](Driver& d) { return d.key("Backspace"); })
+            .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
+            .take());
+
+    out.push_back(
+        T("regress.message-while-orchestrator-speaks", "regress", "A message sent while the orchestrator itself is busy says Delivered, and Stop gives it back")
+            .screen("Create > Conversation")
+            .component("composer, thread, stop")
+            .expect("a message sent during the orchestrator's own slow step says Delivered on its row, in the same request; pressing "
+                    "Stop before it was read ends the request and puts the words back in the list of held messages, once, and "
+                    "nothing starts by itself")
+            .tag("real-input")
+            .tag("regress")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .frames("settle", 6)
+            .type("a slow request", byId(kThread, "##message"), "MODEL-SLOW take your time")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("the orchestrator is in its slow step", [](Driver& d) { return answered(d, "Working on it."); }, "its first words", 30.0)
+            .type("a message meanwhile", byId(kThread, "##message"), "and then make it blue")
+            .click("Send", exactly(kThread, "Send"))
+            .waitFor("the row says Delivered", [](Driver& d) { return stateOf(d, "and then make it blue") == "Delivered"; },
+                     "Delivered on the message's row", 4.0)
+            .capture("delivered")
+            .click("Stop", byId(kThread, kStopLabel))
+            .waitFor("the request is stopped", [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning; },
+                     "the request to end", 20.0)
+            .frames("settle", 30)
+            .check("the words are held, once, and nothing started",
+                   [](Driver& d) -> std::optional<std::string> {
+                       const auto& waiting = d.create()->model().waiting();
+                       if (waiting.size() != 1 || waiting.front() != "and then make it blue") {
+                           return fmt::format("{} messages held, expected the one that was not read", waiting.size());
+                       }
+                       if (d.create()->model().composerFacts(false).taskRunning) {
+                           return std::string("the message was sent again by itself after Stop");
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("the held words", [](Driver& d) { d.create()->model().clearWaiting(); return StepResult::done(); })
             .cleanup("let go of the keyboard", [](Driver& d) { return d.key("Escape"); })
             .take());
 }
