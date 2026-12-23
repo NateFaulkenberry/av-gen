@@ -11,8 +11,10 @@
 //   submit(request)  -> one stream-json user message: the request, its briefing and the ambient context
 //   the model turns  -> Claude Code's loop
 //   the tool calls   -> the attach endpoint -> ToolRunner (ai/tool_runner) -> the assistant's api::Session
-//   the states       -> Preparing at send; WaitingForModel / ExecutingTools from the runner; the `result` event closes
-//                       the iteration's transaction (commit on success, roll back on Stop or failure)
+//   the states       -> Preparing at send; WaitingForModel / ExecutingTools from the runner; the iteration's transaction
+//                       closes when the request is finished (ai/request_flow: no turn, no agent, nothing unread): commit on
+//                       success, roll back on Stop or failure
+//   deliver(message) -> another user message into the running request (ADR-3272)
 //   Modify/Regenerate-> a new user message in the same Claude session
 //   a usage limit    -> Paused, the transaction still open; resume (on another account) or stop (keep, or undo)
 //
@@ -187,6 +189,14 @@ public:
     // session**: it waits on the main-thread queue, which the main thread is what services.
     void runTaskBlocking(AgentTask& task);
 
+    // ADR-3272: a message for the request that is running, read by the orchestrator between two of its steps or at once
+    // while only its agents work. It is part of that request: one transaction, one undo. Returns its id, whose fate
+    // `AgentTask::messages` tells; empty when the running request takes no message (none runs, or it is paused, waits for
+    // an approval, is parked for a show, is being stopped or is ending), and then nothing was sent. `briefing` as `submit`'s.
+    [[nodiscard]] std::string deliver(std::string text, std::string briefing = {});
+    // Whether `deliver` would take one now.
+    [[nodiscard]] bool takesMessages() const;
+
     [[nodiscard]] std::shared_ptr<AgentTask> currentTask() const;
     [[nodiscard]] const std::vector<std::shared_ptr<AgentTask>>& history() const { return history_; }
     void cancelCurrentTask();
@@ -232,6 +242,8 @@ private:
     [[nodiscard]] std::shared_ptr<AgentTask> start(std::shared_ptr<AgentTask> task, bool resume);
     void runIteration(AgentTask& task, bool resume);
     void drive(AgentTask& task, Drive& d);
+    // The next user message: the words, their briefing and the project as it is now. Empty when `task` was cancelled first.
+    [[nodiscard]] std::optional<std::string> compose(AgentTask& task, const std::string& text, const std::string& briefing);
     [[nodiscard]] Result<void> ensureClaude();
     void endChildIfDue();
     // ADR-2413: DelegationStarted / DelegationFinished activities for what the ledger has learned since the last call.
@@ -278,7 +290,7 @@ private:
     ClaudeConversation conversation_;
     std::map<std::string, RateLimitInfo> rateLimits_;
     // The drive of the current task while it is between jobs (Paused). One task at a time, so at most one.
-    std::mutex driveMutex_;
+    mutable std::mutex driveMutex_;
     std::map<const AgentTask*, std::shared_ptr<Drive>> drives_;
     // Job bodies still inside this plane. A task is `finished()` before its job body has left runIteration (which
     // still takes driveMutex_ to erase the drive), so shutdown waits on this, not on the task, before members go.

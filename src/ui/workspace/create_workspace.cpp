@@ -293,7 +293,7 @@ void CreateWorkspace::registerCommands() {
         c.keys = {*shell::KeyChord::parse("Cmd+Return")}; // Enter sends too (the composer); Shift+Enter is a new line
         c.scope = shell::Scope::text();
         c.help = "send your message to the orchestrator (Enter; Shift+Enter for a new line); while an iteration runs it "
-                 "waits for the next turn";
+                 "goes to the orchestrator at once";
         c.gate = [this] { return sendGate(composerFacts()); };
         c.run = [this] { send(); };
         add(std::move(c));
@@ -365,9 +365,18 @@ void CreateWorkspace::send() {
         draft_.clear();
         return;
     }
-    if (sendAction(facts) == SendAction::Queue) {
-        // The orchestrator is mid-turn: the message waits for its next one.
-        model_.queue(std::move(text));
+    BriefingFacts briefing;
+    briefing.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
+    prepareDrawings(briefing); // the marked pictures, for a message sent into a running request as for one that starts it
+    if (const SendAction action = sendAction(facts); action != SendAction::Start) {
+        // An iteration runs: the message goes into it, with the open notes. One that takes no message now (paused, a plan
+        // waits, or it is just ending) leaves the words held; notes alone stay open.
+        if (action == SendAction::Queue || !model_.deliver(text, briefing)) {
+            if (text.empty()) {
+                return;
+            }
+            model_.queue(std::move(text));
+        }
         followThread_ = true;
         draft_.clear();
         attached_.clear();
@@ -378,9 +387,6 @@ void CreateWorkspace::send() {
         return;
     }
     // The open notes go with the message, as the next iteration's briefing: one send, the same payload a revision always had.
-    BriefingFacts briefing;
-    briefing.nodeExists = [this](const std::string& node) { return !nodeExists || nodeExists(node); };
-    prepareDrawings(briefing);
     const bool sent = model_.notes().openCount() > 0
                           ? model_.requestRevision(std::move(text), briefing, std::chrono::system_clock::now())
                           : model_.sendWithWaiting(std::move(text), std::chrono::system_clock::now());
@@ -1500,11 +1506,15 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
         }
         ImGui::SameLine();
         if (row.kind == ThreadRowKind::Waiting) {
-            muted("waiting for the orchestrator's next turn");
+            muted("Waiting");
         } else {
             kit::monoText(relativeTime(row.at, now), p.textMuted);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !row.at.empty()) {
                 ImGui::SetTooltip("%s", row.at.c_str());
+            }
+            if (!row.state.empty()) {
+                ImGui::SameLine();
+                muted(row.state);
             }
         }
         const float textW = cardW - 20.0f;
@@ -1985,7 +1995,7 @@ void CreateWorkspace::drawComposer() {
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
     // Send and Stop are always there, in fixed places: Send is enabled when there is something to send, and Stop (a pill with an
     // X) while any agent of the request works (the status bar's "Claude working"); it stops the whole request. Sending while
-    // something works queues the words for the next turn.
+    // something works delivers the words into it.
     const float sendW = ImGui::CalcTextSize("Send").x + style.FramePadding.x * 2.0f;
     const float stopW = ImGui::CalcTextSize(kit::icon::kClose).x + style.FramePadding.x * 3.0f;
     const shell::Command* stopCmd = commands != nullptr ? commands->find(cmd::kStop) : nullptr;
@@ -2021,7 +2031,7 @@ void CreateWorkspace::drawComposer() {
         ImGui::SetKeyboardFocusHere();
         focusComposer_ = false;
     }
-    // The draft stays editable while an iteration runs (Send then keeps it for the next turn) and during a show.
+    // The draft stays editable while an iteration runs (Send then delivers it) and during a show.
     const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW - style.ItemSpacing.x);
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
@@ -2100,8 +2110,6 @@ void CreateWorkspace::drawComposer() {
         muted(status_);
     } else if (facts.taskRunning && currentPause()) {
         muted("The iteration is paused. What you send now waits until it resumes or stops.");
-    } else if (facts.taskRunning) {
-        muted("The orchestrator is working. What you send now waits for its next turn.");
     } else if (const std::string note = journalNote(model_.journalFacts()); !note.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
         ImGui::TextUnformatted(note.c_str());

@@ -29,7 +29,7 @@
 // (the orchestrator's closing words), verbatim. `role` is "person", "orchestrator" or "agent" (an agent's closing words, with
 // `agent` and `delegation`; ADR-2420); `iteration` names the iteration
 // the message went with (a person's) or came from (the orchestrator's). Ids are `<iteration id>/p<k>` and
-// `<iteration id>/o` (an agent's: `<iteration id>/a/<tool_use id>`), so a message is written once per iteration and a restated one supersedes.
+// `<iteration id>/o` (the closing reply; `<iteration id>/o<k>` for each before it, ADR-3272) (an agent's: `<iteration id>/a/<tool_use id>`), so a message is written once per iteration and a restated one supersedes.
 //
 // A `note` (C1, ADR-2277 amendment) is a person's mark on the picture: a pin, a region or a moment, with its words, the
 // node it snapped to and the iteration it was made on. A later `note` record with the same id restates it (its text,
@@ -39,6 +39,7 @@
 //    "anchor":{"source":"viewport|result","x":0.42,"y":0.31,"x2":0.6,"y2":0.5,"time":12.0,"timeEnd":14.0,
 //              "output":{"job":"job-5","file":"renders/it3/onKick.png","sha256":"...","current":false}},
 //    "node":"Snare_Glow","iteration":"s-.../task-3","status":"open|sent|resolved|deleted","sentIn":"s-.../task-4",
+//    "sentMessage":"s-.../task-4/p2",
 //    "at":"..."}
 //
 // Ids are per Studio run for now: a run token (`s-<UTC start>-<pid>`) and the control plane's task id. Unique job ids,
@@ -182,6 +183,7 @@ struct JournalNote {
     std::string iteration; // the iteration it was made on; empty: none yet
     std::string status = "open"; // open, sent, resolved, deleted
     std::string sentIn;    // the iteration it was sent with, once sent
+    std::string sentMessage; // the message it went with, when that was one sent while the iteration ran (ADR-3272)
     std::string at;
     nlohmann::json raw;
 };

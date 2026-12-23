@@ -104,13 +104,18 @@ public:
     [[nodiscard]] std::optional<nlohmann::json> remove(std::string_view id) { return setStatus(id, "deleted", {}); }
     // Revision: every note in `ids` is sent with `iteration`. Settling: the notes sent with an iteration are resolved
     // (it addressed them) or reopened (it did not finish). Records, oldest first.
-    [[nodiscard]] std::vector<nlohmann::json> markSent(const std::vector<std::string>& ids, const std::string& iteration);
+    // `message` (ADR-3272): the message they went with, when it was sent while the iteration ran. One that comes back unread
+    // brings only its own notes back.
+    [[nodiscard]] std::vector<nlohmann::json> markSent(const std::vector<std::string>& ids, const std::string& iteration,
+                                                       const std::string& message = {});
+    [[nodiscard]] std::vector<nlohmann::json> reopenSentWithMessage(std::string_view message);
     [[nodiscard]] std::vector<nlohmann::json> resolveSentWith(std::string_view iteration);
     [[nodiscard]] std::vector<nlohmann::json> reopenSentWith(std::string_view iteration);
 
 private:
     [[nodiscard]] Note* mutableFind(std::string_view id);
-    [[nodiscard]] std::optional<nlohmann::json> setStatus(std::string_view id, std::string status, std::string sentIn);
+    [[nodiscard]] std::optional<nlohmann::json> setStatus(std::string_view id, std::string status, std::string sentIn,
+                                                          std::string sentMessage = {});
     std::vector<Note> notes_;
     std::size_t minted_ = 0;
 };

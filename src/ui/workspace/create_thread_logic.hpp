@@ -5,7 +5,8 @@
 //
 // The THREAD is a conversation about results, oldest first: for each iteration, a section marker, the person's
 // messages, the system cards (a kit error block for a failure; a muted centred line for a notice or a recovery), and
-// the orchestrator's message. Messages typed while a turn runs follow at the end, marked waiting. Tool calls are not
+// the orchestrator's message. A message sent while it runs is where it was sent, with what became of it (ADR-3272); one
+// Studio still holds follows at the end, marked waiting. Tool calls are not
 // in the thread; they are Details > Steps.
 //
 // Every word on a row is copied: the person's and the orchestrator's from the journal's `message` records, a
@@ -48,7 +49,7 @@ enum class ThreadRowKind : std::uint8_t {
     Orchestrator, // "Orchestrator"
     Error,        // a kit error block: a failure
     Status,       // a muted centred line: a notice, a recovery, a pause
-    Waiting,      // a message kept for the orchestrator's next turn
+    Waiting,      // a message Studio holds: the running request takes none now
     Activity,     // one tool call of the running (or finished) iteration: a compact row, `title` and `text`
     Working,      // the live "Working" row at the end of a running iteration
     Decision,     // a closed decision: a compact row ("Discard your unsaved changes? You chose Cancel.")
@@ -90,6 +91,8 @@ struct ThreadRow {
     bool folded = false;   // Error: a tool's failure, one line (its first line and the tool's name) that opens on a click
     std::string recovery;  // Error: what happened to the work ("Everything it changed was rolled back together.")
     std::string at;        // ISO-8601, shown relative
+    std::string message;   // Person, sent while the iteration ran: its journal id
+    std::string state;     // ... and, while it runs, what became of it: "Sending", "Delivered", "Read"
     std::size_t feedback = 0; // Person: notes on results sent with it (C1); 0 draws nothing
     std::vector<std::string> feedbackLines; // Person: those notes' words, in the order they were made
     // Person (ADR-3271): the drawings sent with it, and the pictures with the marks on them (project-relative, one per

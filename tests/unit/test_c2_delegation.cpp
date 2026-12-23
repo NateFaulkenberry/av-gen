@@ -267,10 +267,11 @@ TEST_CASE("The launch: --agents and the agents' own servers only with delegation
     CHECK((*(allowed + 1)).find("mcp__avgen__*") != std::string::npos);
     CHECK((*(allowed + 1)).find("mcp__avgen-engine__*") != std::string::npos);
     CHECK((*(allowed + 1)).find("mcp__avgen-art__*") != std::string::npos);
-    // The main thread's tool set does not change: the agents' servers are theirs alone (inline), never `--mcp-config`.
+    // The main thread gains only the tool that stops an agent (ADR-3272): the agents' servers are theirs alone (inline), never
+    // `--mcp-config`.
     const auto tools = std::find(withAgents.begin(), withAgents.end(), "--tools");
     REQUIRE(tools != withAgents.end());
-    CHECK(*(tools + 1) == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(*(tools + 1) == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch,TaskStop");
     CHECK((*(allowed + 1)).find(",WebSearch,WebFetch,") != std::string::npos);
     const std::string mcp = ai::claudeMcpConfig(c, "/run/s", "tkt");
     CHECK(mcp.find("avgen-art") == std::string::npos);
@@ -292,7 +293,7 @@ TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)
     }
 }
 
-TEST_CASE("The three subagent settings come from typed fields; a CLAUDE_CODE_* name in `extra` is dropped", "[ai][delegation][adr2413][security]") {
+TEST_CASE("The subagent settings come from typed fields; a CLAUDE_CODE_* name in `extra` is dropped", "[ai][delegation][adr2413][security]") {
     const std::vector<std::string> parent{"PATH=/bin", "HOME=/h", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=99",
                                           "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=0", "ANTHROPIC_API_KEY=sk-secret"};
     ai::claude_env::SessionVariables off;
@@ -312,12 +313,16 @@ TEST_CASE("The three subagent settings come from typed fields; a CLAUDE_CODE_* n
     REQUIRE(env.has_value());
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH") == "1");
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS") == "3");
-    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1");
+    // ADR-3272: agents run in the background, so the person can talk meanwhile; a long call of the orchestrator's own does not.
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS").empty());
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS") == "0");
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_FORK_SUBAGENT") == "0");
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS") == "1");
     CHECK(ai::claude_env::environmentValue(*env, "ANTHROPIC_API_KEY").empty());
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT") == "0");
     // Each name exactly once.
     for (const char* name : {"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
-                             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"}) {
+                             "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "CLAUDE_CODE_FORK_SUBAGENT"}) {
         const std::string prefix = std::string(name) + "=";
         CHECK(std::count_if(env->begin(), env->end(), [&](const std::string& e) { return e.starts_with(prefix); }) == 1);
     }

@@ -10,7 +10,7 @@
 // ## Transactions
 //
 // One transaction per iteration, opened lazily before the first tool that mutates anything (an inspection costs
-// nothing), committed when the iteration's `result` arrives, rolled back on Stop or failure. A single tool error does
+// nothing), committed when the request is finished (ai/request_flow), rolled back on Stop or failure. A single tool error does
 // not roll anything back: it is information the agent recovers from. A usage limit does not either: the iteration is
 // Paused with its transaction still open, and the person decides (resume on another account, keep, or undo).
 //
@@ -107,6 +107,7 @@ enum class ActivityKind : std::uint8_t {
     Hold,          // U-4: the task was held, or the hold ended; `data` says why
     Decision,      // U-4: a decision was raised or answered; `data` is the decision's record
     DelegationStarted,  // ADR-2413: the orchestrator handed work to an agent; `agent` is its role, `delegation` its id
+    PersonMessage,      // ADR-3272: the person wrote while the task runs; `data.message` is its id (AgentTask::messages)
     DelegationFinished, // ADR-2413: that agent ended (`success` false when it failed or was stopped); `data` is its record
 };
 [[nodiscard]] const char* activityKindName(ActivityKind kind);
@@ -225,6 +226,27 @@ struct TaskOutcome {
     nlohmann::json delegations = nlohmann::json::array();
 };
 
+// ADR-3272: a message the person sent while the task runs. Its state is what Claude Code said about it, never what Studio
+// did with it.
+struct TaskMessage {
+    enum class State : std::uint8_t {
+        Sending,   // on its way; nothing heard yet
+        Delivered, // Claude Code has it, and reads it at the next chance
+        Read,      // it is in the conversation
+        Returned,  // the task ended or paused first: it was not read, and is the person's again
+    };
+    std::string id;
+    std::string text; // the person's words
+    State state = State::Sending;
+};
+[[nodiscard]] const char* taskMessageStateName(TaskMessage::State state);
+
+// What the orchestrator said at the end of one of the task's turns, and how many of the person's messages came before it.
+struct TaskReply {
+    std::string text;
+    std::size_t after = 0;
+};
+
 // The shared object the worker writes and the UI reads. Everything mutable is behind the mutex or
 // atomic, because the two are genuinely on different threads and pretending otherwise is how a UI
 // ends up reading a half-written string.
@@ -290,6 +312,17 @@ public:
     void setHold(std::optional<TaskHold> hold);
     [[nodiscard]] std::vector<DecisionRecord> decisions() const;
     void recordDecision(DecisionRecord record);
+    // ADR-3272: the person's messages while it ran, in the order sent, and the orchestrator's replies, in the order given (the
+    // last is the closing one, once the task is finished).
+    [[nodiscard]] std::vector<TaskMessage> messages() const;
+    [[nodiscard]] std::vector<TaskReply> replies() const;
+    void addMessage(std::string id, std::string text); // and its PersonMessage activity
+    // A message only moves forward, and one that was read stays read.
+    void setMessageState(const std::string& id, TaskMessage::State state);
+    void addReply(std::string text);
+    // Whether the orchestrator itself is at work, not only its agents.
+    [[nodiscard]] bool turnRunning() const { return turnRunning_.load(std::memory_order_relaxed); }
+    void setTurnRunning(bool running) { turnRunning_.store(running, std::memory_order_relaxed); }
     // U-4: Stop from a hold may keep what was done (commit) instead of undoing it. Read by the iteration's cancel path.
     [[nodiscard]] bool keepOnStop() const { return keepOnStop_.load(std::memory_order_acquire); }
     void setKeepOnStop(bool keep) { keepOnStop_.store(keep, std::memory_order_release); }
@@ -311,6 +344,9 @@ private:
     std::optional<TaskPause> pause_;
     std::optional<TaskHold> hold_;
     std::vector<DecisionRecord> decisions_;
+    std::vector<TaskMessage> messages_;
+    std::vector<TaskReply> replies_;
+    std::atomic<bool> turnRunning_{false};
     nlohmann::json observation_; // ADR-767: the last watch's observation, for the tools that follow it
 public:
     [[nodiscard]] nlohmann::json observation() const;
