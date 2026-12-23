@@ -94,6 +94,17 @@ Outcome<ModelFolder> readModelFolder(const fs::path& dir) {
     }
 }
 
+Outcome<void> requireShippedModel(const ModelFolder& folder) {
+    if (folder.identity.variant != kShippedVariant || folder.identity.precision != kShippedPrecision) {
+        return unavailable("the installed Beat This! model is not the version this app uses");
+    }
+    const auto sum = sha256File(folder.compiled / "weights" / "weight.bin");
+    if (!sum || *sum != kShippedWeightsSha256) {
+        return unavailable("the installed Beat This! model is not the version this app uses");
+    }
+    return {};
+}
+
 Outcome<ModelFolder> locateModel(std::span<const fs::path> roots) {
     std::error_code ec;
     for (const fs::path& root : roots) {

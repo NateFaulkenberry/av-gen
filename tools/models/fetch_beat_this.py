@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -109,6 +110,12 @@ def fetch_code(work):
     return src
 
 
+def shipped_weights():
+    """The weights the app accepts, from the header it checks them with."""
+    header = open(os.path.join(REPO, "src", "music", "providers", "beat_this_model.hpp")).read()
+    return re.search(r'kShippedWeightsSha256 = "([0-9a-f]{64})"', header).group(1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--variant", choices=["final", "small"], default="final")
@@ -137,6 +144,12 @@ def main():
     compiled = os.path.join(out, "BeatThis.mlmodelc")
     if not os.path.isdir(compiled):
         sys.exit("fetch_beat_this: coremlcompiler did not write BeatThis.mlmodelc")
+    is_shipped = sha256_file(os.path.join(compiled, "weights", "weight.bin")) == shipped_weights()
+    if name == "final0" and a.precision == "16" and not is_shipped:
+        shutil.rmtree(out)
+        sys.exit("fetch_beat_this: the converted weights are not the ones the app accepts; nothing was written")
+    if not is_shipped:
+        print("note: the app and the package use final0 at 16 bits only; this model is for measurements")
     shutil.copyfile(os.path.join(src, "LICENSE"), os.path.join(out, "LICENSE-beat_this.txt"))
     info = json.load(open(os.path.join(build, "model_info.json")))
     manifest = {

@@ -602,6 +602,10 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     if (o.meter.kind == music::ValueKind::Default) {
         bpb["note"] = "Not detected. In 5/4, 7/8 and other metres the bar lines and bar counts here are wrong.";
     }
+    if (o.meter.kind == music::ValueKind::Default && read.stored != nullptr && read.stored->beats.value &&
+        !read.stored->beats.value->beatsPerBarNote.empty()) {
+        bpb["basis"] = json::array({read.stored->beats.value->beatsPerBarNote}); // why the stored answer has no bar length
+    }
     bpb.erase("alternatives");
     out["beatsPerBar"] = std::move(bpb);
 

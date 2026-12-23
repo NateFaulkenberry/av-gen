@@ -19,6 +19,13 @@ namespace avgen::music::providers::beat_this {
 
 inline constexpr const char* kModelManifestName = "beat_this_model.json";
 
+// The one model the app runs and a package carries: the official `final0` checkpoint at half precision. The manifest's
+// own checksum only says a folder is intact, not that it is this model. The weights come out of the conversion the same
+// every time (Core ML's bookkeeping files do not), so they are what is pinned. cmake/Install.cmake reads this line.
+inline constexpr const char* kShippedWeightsSha256 = "e1ca62e049dfa7bcb5c8114b06d46a195a34392b1c724690da8bdfa4b3e6bce1";
+inline constexpr const char* kShippedVariant = "final0";
+inline constexpr const char* kShippedPrecision = "16";
+
 struct ModelFolder {
     std::filesystem::path dir;
     std::filesystem::path compiled; // the .mlmodelc folder
@@ -33,6 +40,9 @@ struct ModelFolder {
 
 // Reads and verifies one folder (manifest present and sane, compiled model present, tree hash matches).
 [[nodiscard]] Outcome<ModelFolder> readModelFolder(const std::filesystem::path& dir);
+
+// Whether a folder readModelFolder accepted is the shipped model above; any other is not available, with the reason.
+[[nodiscard]] Outcome<void> requireShippedModel(const ModelFolder& folder);
 
 // The first root that holds a manifest. A root that holds one which fails verification is reported, not skipped, so a
 // damaged install is never hidden by a second copy elsewhere. No roots, or none with a manifest: unavailable.
