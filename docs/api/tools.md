@@ -229,7 +229,7 @@ Output schema: `{"additionalProperties":true,"properties":{"cached":{"descriptio
 
 MCP name `audio_get_song_overview`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
 
-The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed 4 unless a person set it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
+The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
 
 Input: none.
 
@@ -257,7 +257,7 @@ Output schema: `{"additionalProperties":true,"properties":{"ends":{"description"
 
 MCP name `audio_compare_stems`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
 
-How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes.
+How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes, the first 20 in time order: shorten the span for more. Refused in a live show: a long song with many stems takes a while.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

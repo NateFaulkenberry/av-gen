@@ -8188,7 +8188,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed 4 unless a person set it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
+      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8402,7 +8402,8 @@
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,
-        "liveShow": "safe",
+        "liveShow": "never",
+        "liveShowWhy": "comparing many stems takes long enough to hold up the live frame",
         "mutatesProject": false,
         "mutatesSession": false,
         "permissions": [],
@@ -8416,7 +8417,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes.",
+      "description": "How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes, the first 20 in time order: shorten the span for more. Refused in a live show: a long song with many stems takes a while.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
