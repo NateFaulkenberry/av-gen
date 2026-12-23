@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <map>
+#include <memory>
 #include <string>
 
 using namespace avgen;
@@ -398,4 +400,98 @@ TEST_CASE("Notes go back with the message they went with, and not with the other
     CHECK(notes.find(ids[1])->status == "open");
     CHECK(notes.find(ids[1])->sentMessage.empty());
     CHECK(notes.find(ids[0])->status == "sent");
+}
+
+TEST_CASE("A drawing sent into a running request goes with its message and comes back with it, as a note does",
+          "[ui][create][livechat][notes][drawing][adr3272][adr3271]") {
+    NotesModel notes;
+    NoteDraft note;
+    note.text = "too white";
+    NoteDraft drawing;
+    drawing.kind = "drawing";
+    drawing.shape = "arrow";
+    drawing.points = {0.1f, 0.2f, 0.8f, 0.9f};
+    drawing.source = "result";
+    drawing.outputJob = "job-1";
+    drawing.outputFile = "/pictures/a.png";
+    std::vector<std::string> ids;
+    for (const NoteDraft& d : {note, drawing, drawing}) {
+        const auto r = notes.add(d, "run", "run/1", "at");
+        REQUIRE(r);
+        ids.push_back((*r)["id"].get<std::string>());
+    }
+    // The first drawing and the note go with message p2, the second drawing with p3.
+    (void)notes.markSent({ids[0], ids[1]}, "run/1", "run/1/p2");
+    (void)notes.markSent({ids[2]}, "run/1", "run/1/p3");
+    CHECK(notes.find(ids[1])->sentMessage == "run/1/p2");
+    CHECK(notes.find(ids[1])->kind == "drawing");
+
+    // The thread lists the drawing under the message it went with, the other under the other.
+    auto task = std::make_shared<ai::AgentTask>("a boulder");
+    IterationLog log;
+    log.reset({}, "run");
+    task->setState(ai::TaskState::WaitingForModel);
+    task->addReply("On it.");
+    task->addMessage("u1", "see this");
+    task->addMessage("u2", "and this");
+    task->setMessageState("u1", ai::TaskMessage::State::Read);
+    task->setMessageState("u2", ai::TaskMessage::State::Read);
+    std::string text;
+    std::map<std::string, std::string> messageIds; // message text -> journal id
+    std::string iteration;
+    for (const json& r : log.sync({task}, "2026-11-27T10:15:02Z")) {
+        text += r.dump() + "\n";
+        if (r.at("type") == "message") {
+            messageIds[r.at("text").get<std::string>()] = r.at("id").get<std::string>();
+            iteration = r.value("iteration", iteration);
+        }
+    }
+    REQUIRE(messageIds.contains("see this"));
+    REQUIRE(messageIds.contains("and this"));
+    IterationLog reopened;
+    reopened.reset(app::foldJournal(text), "s-2");
+    std::vector<app::JournalNote> sentNotes;
+    const auto addSent = [&](const std::string& id, const std::string& message, const std::string& marked) {
+        app::JournalNote j;
+        j.id = id;
+        j.kind = id == ids[0] ? "pin" : "drawing";
+        j.text = id == ids[0] ? "too white" : "";
+        j.marked = marked;
+        j.status = "sent";
+        j.sentIn = iteration;
+        j.sentMessage = message;
+        sentNotes.push_back(j);
+    };
+    addSent(ids[0], messageIds["see this"], "");
+    addSent(ids[1], messageIds["see this"], "references/m1.png");
+    addSent(ids[2], messageIds["and this"], "references/m2.png");
+    ThreadInputs in;
+    in.log = &reopened;
+    in.notes = &sentNotes;
+    std::size_t seen = 0;
+    for (const ThreadRow& r : buildThread(in)) {
+        if (r.kind != ThreadRowKind::Person) {
+            continue;
+        }
+        if (r.text == "see this") {
+            CHECK(r.feedback == 1);
+            CHECK(r.drawings == 1);
+            CHECK(r.feedbackImages == std::vector<std::string>{"references/m1.png"});
+            ++seen;
+        } else if (r.text == "and this") {
+            CHECK(r.feedback == 0);
+            CHECK(r.drawings == 1);
+            CHECK(r.feedbackImages == std::vector<std::string>{"references/m2.png"});
+            ++seen;
+        }
+    }
+    CHECK(seen == 2);
+
+    // A message that came back unread gives back its drawing and its note, and only those.
+    CHECK(notes.reopenSentWithMessage("run/1/p2").size() == 2);
+    CHECK(notes.find(ids[0])->status == "open");
+    CHECK(notes.find(ids[1])->status == "open");
+    CHECK(notes.find(ids[1])->sentMessage.empty());
+    CHECK(notes.find(ids[2])->status == "sent");
+    CHECK(notes.openDrawings().size() == 1);
 }
