@@ -80,6 +80,10 @@ struct EventsResult {
     std::vector<Unavailable> unavailable;
 };
 
+// Only the silences, from a scan of the mix's frames (cheap: no stems, no windows). `findEvents` starts from these, then
+// folds the entrances and exits at their edges into them.
+[[nodiscard]] std::vector<MusicEvent> findSilences(const SongInput& song, const EventsConfig& config = {});
+
 [[nodiscard]] EventsResult findEvents(const SongInput& song, const EventsConfig& config = {});
 
 } // namespace avgen::music

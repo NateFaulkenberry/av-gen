@@ -3,6 +3,7 @@
 // The reference signals are the ones EBU Tech 3341 (meters) and Tech 3342 (range) describe, synthesised here: a 1 kHz
 // sine, stereo, at a stated level. Each case states the number the standard gives and the tolerance it allows.
 
+#include "analysis/analysis_cache.hpp"
 #include "music/loudness.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
 #include <numbers>
 #include <vector>
 
@@ -163,4 +167,64 @@ TEST_CASE("loudness: what cannot be measured is absent and named, never 0", "[mu
         REQUIRE_FALSE(r.has_value());
         CHECK(r.error().message.find("cancelled") != std::string::npos);
     }
+}
+
+TEST_CASE("loudness: the cached form returns the same numbers, and a damaged or other-version entry is a miss",
+          "[music][music-g][loudness][cache]") {
+    std::vector<float> pcm;
+    tone(pcm, 2, 5.0, -23.0);
+    const auto r = measureLoudness(pcm, 2, kRate);
+    REQUIRE(r.has_value());
+    const std::string bytes = serialiseLoudness(*r);
+    const auto back = deserialiseLoudness(bytes);
+    REQUIRE(back.has_value());
+    CHECK(back->integratedLufs == r->integratedLufs);
+    CHECK(back->shortTermMaxLufs == r->shortTermMaxLufs);
+    CHECK(back->rangeLu == r->rangeLu);
+    CHECK(back->truePeakDbtp == r->truePeakDbtp);
+    CHECK(back->durationSeconds == r->durationSeconds);
+    CHECK(back->provenance.source == r->provenance.source);
+    CHECK(back->unavailable.size() == r->unavailable.size());
+
+    // A short clip has absent values; they stay absent, never 0.
+    std::vector<float> shortPcm;
+    tone(shortPcm, 2, 2.0, -23.0);
+    const auto s = measureLoudness(shortPcm, 2, kRate);
+    REQUIRE(s.has_value());
+    const auto sBack = deserialiseLoudness(serialiseLoudness(*s));
+    REQUIRE(sBack.has_value());
+    CHECK_FALSE(sBack->rangeLu.has_value());
+    CHECK(sBack->unavailable.size() == s->unavailable.size());
+
+    CHECK_FALSE(deserialiseLoudness(bytes.substr(0, bytes.size() - 3)).has_value());
+    std::string other = bytes;
+    other[0] = static_cast<char>(other[0] + 1); // another version
+    CHECK_FALSE(deserialiseLoudness(other).has_value());
+    CHECK_FALSE(deserialiseLoudness(bytes + "x").has_value());
+}
+
+TEST_CASE("loudness: the cache keys on the song and the library, and no key means no cache",
+          "[music][music-g][loudness][cache]") {
+    const auto dir = std::filesystem::temp_directory_path() / ("avgen-loudness-cache-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    analysis::AnalysisCache cache(dir);
+    std::vector<float> pcm;
+    tone(pcm, 2, 5.0, -23.0);
+    const auto r = measureLoudness(pcm, 2, kRate);
+    REQUIRE(r.has_value());
+    Hash128 a;
+    a.lo = 11;
+    a.hi = 22;
+    Hash128 b = a;
+    b.lo = 12;
+    CHECK(loudnessCacheKey(a) != loudnessCacheKey(b));
+    CHECK_FALSE(cachedLoudness(a, cache).has_value());
+    storeLoudness(a, cache, *r);
+    const auto stored = cachedLoudness(a, cache);
+    REQUIRE(stored.has_value());
+    CHECK(stored->integratedLufs == r->integratedLufs);
+    CHECK_FALSE(cachedLoudness(b, cache).has_value());
+    storeLoudness(Hash128{}, cache, *r);
+    CHECK_FALSE(cachedLoudness(Hash128{}, cache).has_value());
+    std::filesystem::remove_all(dir);
 }

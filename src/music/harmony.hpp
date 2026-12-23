@@ -18,6 +18,7 @@
 #include "music/types.hpp"
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -56,9 +57,12 @@ struct ChromaTrack {
 };
 
 // Background only. `mono` is one channel of decoded audio; an empty or too short input gives an empty track.
+// `progress` is called with 0..1 now and then; returning false stops the work and gives an empty track.
+using ChromaProgress = std::function<bool(double fraction)>;
 [[nodiscard]] ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate,
-                                        const ChromaConfig& config = {});
-[[nodiscard]] ChromaTrack computeChroma(const audio::AudioFile& file, const ChromaConfig& config = {});
+                                        const ChromaConfig& config = {}, const ChromaProgress& progress = {});
+[[nodiscard]] ChromaTrack computeChroma(const audio::AudioFile& file, const ChromaConfig& config = {},
+                                        const ChromaProgress& progress = {});
 
 // Several sources heard as one: the frames add. Tracks of different lengths add over the shorter overlap and keep the
 // longer one's tail; tuning is the frame-weighted mean.

@@ -168,6 +168,46 @@ const char* eventTypeName(EventType type) {
     return "silence";
 }
 
+std::vector<MusicEvent> findSilences(const SongInput& song, const EventsConfig& cfg) {
+    std::vector<MusicEvent> found;
+    const bool haveMix = song.mix && !song.mix->empty();
+    double duration = song.durationSeconds;
+    if (!(duration > 0.0) && haveMix) {
+        duration = song.mix->frames().back().timeSeconds;
+    }
+    if (haveMix) {
+        const auto& frames = song.mix->frames();
+        const double hop = frames.size() > 1 ? frames[1].timeSeconds - frames[0].timeSeconds : 0.0;
+        const double floorRms = std::pow(10.0, cfg.silenceFloorDb / 20.0);
+        std::size_t i = 0;
+        while (i < frames.size()) {
+            if (!(static_cast<double>(frames[i].rms) < floorRms)) {
+                ++i;
+                continue;
+            }
+            std::size_t j = i;
+            while (j + 1 < frames.size() && static_cast<double>(frames[j + 1].rms) < floorRms) {
+                ++j;
+            }
+            const double a = frames[i].timeSeconds - 0.5 * hop;
+            const double b = frames[j].timeSeconds + 0.5 * hop;
+            // The song's own beginning and end are not silences inside it.
+            if (b - a >= cfg.minSilenceSeconds && a > cfg.edgeGraceSeconds && b < duration - cfg.edgeGraceSeconds) {
+                MusicEvent e;
+                e.type = EventType::Silence;
+                e.span = {a, b};
+                e.provenance.kind = ValueKind::Measured;
+                e.provenance.source = "engine: rules";
+                e.provenance.confidence = 0.9f;
+                e.provenance.basis = {fmt::format("the whole mix is under {:.0f} dBFS from {} to {}", cfg.silenceFloorDb, seconds(a), seconds(b))};
+                found.push_back(std::move(e));
+            }
+            i = j + 1;
+        }
+    }
+    return found;
+}
+
 EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
     EventsResult out;
     out.barSeconds = detail::barSecondsOf(song, cfg.fallbackBarSeconds, cfg.minGridConfidence, out.barsFromBeatGrid);
@@ -194,35 +234,8 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
     }
 
     // ---- silence --------------------------------------------------------------------------------------------------
-    if (haveMix) {
-        const auto& frames = song.mix->frames();
-        const double hop = frames.size() > 1 ? frames[1].timeSeconds - frames[0].timeSeconds : 0.0;
-        const double floorRms = std::pow(10.0, cfg.silenceFloorDb / 20.0);
-        std::size_t i = 0;
-        while (i < frames.size()) {
-            if (!(static_cast<double>(frames[i].rms) < floorRms)) {
-                ++i;
-                continue;
-            }
-            std::size_t j = i;
-            while (j + 1 < frames.size() && static_cast<double>(frames[j + 1].rms) < floorRms) {
-                ++j;
-            }
-            const double a = frames[i].timeSeconds - 0.5 * hop;
-            const double b = frames[j].timeSeconds + 0.5 * hop;
-            // The song's own beginning and end are not silences inside it.
-            if (b - a >= cfg.minSilenceSeconds && a > cfg.edgeGraceSeconds && b < duration - cfg.edgeGraceSeconds) {
-                MusicEvent e;
-                e.type = EventType::Silence;
-                e.span = {a, b};
-                e.provenance.kind = ValueKind::Measured;
-                e.provenance.source = "engine: rules";
-                e.provenance.confidence = 0.9f;
-                e.provenance.basis = {fmt::format("the whole mix is under {:.0f} dBFS from {} to {}", cfg.silenceFloorDb, seconds(a), seconds(b))};
-                out.events.push_back(std::move(e));
-            }
-            i = j + 1;
-        }
+    for (MusicEvent& e : findSilences(song, cfg)) {
+        out.events.push_back(std::move(e));
     }
 
     // ---- entrances and exits --------------------------------------------------------------------------------------

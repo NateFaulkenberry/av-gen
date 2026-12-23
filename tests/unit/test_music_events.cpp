@@ -485,3 +485,21 @@ TEST_CASE("lab: g1's break, build and drop; g8's riser with no drop; g2's two si
         CHECK(ofType(r, EventType::Break).empty());
     }
 }
+
+TEST_CASE("events: findSilences is the same silences findEvents folds the stems into, from the mix alone",
+          "[music][music-g][events][silence]") {
+    Options o;
+    o.silenceInside = true;
+    const auto song = house(o).song;
+    const auto found = findEvents(song);
+    const auto all = ofType(found, EventType::Silence);
+    const auto only = findSilences(song);
+    REQUIRE(only.size() == all.size());
+    REQUIRE(only.size() == 1);
+    CHECK(only[0].span == all[0]->span);
+    CHECK(only[0].provenance.basis == all[0]->provenance.basis);
+    CHECK(only[0].stems.empty()); // the stems at its edges are folded in by findEvents, not here
+    SongInput noMix = song;
+    noMix.mix.reset();
+    CHECK(findSilences(noMix).empty());
+}

@@ -5,6 +5,7 @@
 // Background only: it reads decoded audio, never runs in playback, and publishes no signal. `measureLoudness` is pure:
 // the same samples give the same numbers on every run.
 
+#include "analysis/analysis_cache.hpp"
 #include "audio/audio_file.hpp"
 #include "core/error.hpp"
 #include "music/types.hpp"
@@ -12,6 +13,8 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::music {
@@ -40,5 +43,13 @@ using LoudnessProgress = std::function<bool(double fraction)>;
 
 [[nodiscard]] Result<LoudnessResult> measureLoudness(const audio::AudioFile& file,
                                                      const LoudnessProgress& progress = {});
+
+// The small form for the analysis cache (ADR-3071), keyed on the song's own key and the measuring library's version, so
+// a reading is made once per song. Never measures: a read of the cache.
+[[nodiscard]] std::string serialiseLoudness(const LoudnessResult& result);
+[[nodiscard]] std::optional<LoudnessResult> deserialiseLoudness(std::string_view bytes);
+[[nodiscard]] Hash128 loudnessCacheKey(const Hash128& trackKey);
+[[nodiscard]] std::optional<LoudnessResult> cachedLoudness(const Hash128& trackKey, analysis::AnalysisCache& cache);
+void storeLoudness(const Hash128& trackKey, analysis::AnalysisCache& cache, const LoudnessResult& result);
 
 } // namespace avgen::music

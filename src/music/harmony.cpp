@@ -46,7 +46,8 @@ float median21(const std::array<float, kLogBins>& x, std::size_t at, std::size_t
 
 // ---- chroma ---------------------------------------------------------------------------------------------------------
 
-ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate, const ChromaConfig& config) {
+ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate, const ChromaConfig& config,
+                          const ChromaProgress& progress) {
     ChromaTrack out;
     out.hopSeconds = config.hopSeconds;
     out.source = "mix";
@@ -79,6 +80,10 @@ ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate,
     std::array<float, kLogBins> logSpec{};
     std::array<double, kLogBins> total{};
     for (std::size_t w = 0; w < windows; ++w) {
+        if (progress && w % 16 == 0 && !progress(static_cast<double>(w) / static_cast<double>(windows))) {
+            out.frames.clear();
+            return out; // stopped: nothing half-made is returned
+        }
         for (std::size_t i = 0; i < n; ++i) {
             buffer[i] = mono[w * hop + i] * window[i];
         }
@@ -160,8 +165,8 @@ ChromaTrack computeChroma(std::span<const float> mono, std::uint32_t sampleRate,
     return out;
 }
 
-ChromaTrack computeChroma(const audio::AudioFile& file, const ChromaConfig& config) {
-    return computeChroma(file.mono(), file.sampleRate(), config);
+ChromaTrack computeChroma(const audio::AudioFile& file, const ChromaConfig& config, const ChromaProgress& progress) {
+    return computeChroma(file.mono(), file.sampleRate(), config, progress);
 }
 
 ChromaTrack mergeChroma(const std::vector<ChromaTrack>& tracks, std::string source) {
