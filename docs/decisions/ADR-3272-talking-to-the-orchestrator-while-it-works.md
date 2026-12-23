@@ -22,6 +22,11 @@ it went, correct it, or stop one agent.
   does: without it the row goes from Sending to Read.
 - **What was not read comes back.** After Stop, a failure or an exit, unread messages return to the held list with their notes open
   again. A read one is never sent as a message twice. Paused, or with a plan waiting, Studio holds the words as before.
+- **A held message goes with its notes.** However a message leaves the held list (into the running request, as the next one by itself,
+  or with Send), every note open at that moment goes with it, as with Send, and is marked sent with that message or iteration. When
+  several go one by one the notes go with the first, so nothing is read before them. Refused: the words stay held and the notes open.
+  While a note's words are being typed what is held waits. What only the workspace knows of the notes is asked at that moment
+  (`CreateModel::Host`).
 - **A usage limit** ends the agents and the child, on the main thread or in an agent. The child's last lines are read first, so a message
   it picked up in that moment counts as read. The resume, on this account or another, names the agents that were stopped and
   quotes the person's words that were read and may have had no answer; unread ones are delivered as messages.
