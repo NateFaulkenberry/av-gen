@@ -4,6 +4,7 @@
 
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
+#include "ai/music_tools.hpp"
 #include "ai/persistent_changes.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
@@ -244,6 +245,7 @@ void LocalHost::installHooks(ai::ToolContext& ctx) {
 void registerAllTools(ai::ToolRegistry& registry) {
     ai::registerEngineTools(registry);
     ai::registerDirectorTools(registry);
+    ai::registerMusicTools(registry);
     registerSessionTools(registry);
     registerRenderTools(registry);
     registerAssetTools(registry);
