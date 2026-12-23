@@ -85,7 +85,7 @@ Rules:
   was answered **[ran, closequeued, closeagents]**, so nothing goes back; a message still unread after that is returned.
   A Claude Code that names no messages (no replay line, no `user_message_uuids`) gets there after 10 s instead of 3 minutes,
   and each of its replies answers the oldest message.
-- An error `result` on the main thread fails or pauses the whole request and Studio ends the child, as now. It must do so
+- An error `result` on the main thread pauses the whole request, or fails it when nothing was done (ADR-3273), and Studio ends the child. It must do so
   itself: left alone, the agents carry on and each report starts another turn that fails the same way **[ran]**.
   An empty `result`
   (`num_turns: 0`) never replaces the closing text.

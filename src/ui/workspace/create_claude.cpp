@@ -34,7 +34,9 @@ std::optional<Pause> pauseOf(const ai::AgentTask& task) {
     }
     Pause out;
     if (const std::optional<ai::TaskPause> p = task.pause()) {
-        out.reason = p->reason == ai::TaskPause::Reason::SignIn ? Pause::Reason::SignIn : Pause::Reason::UsageLimit;
+        out.reason = p->reason == ai::TaskPause::Reason::SignIn  ? Pause::Reason::SignIn
+                     : p->reason == ai::TaskPause::Reason::Error ? Pause::Reason::Error
+                                                                 : Pause::Reason::UsageLimit;
         out.account = p->account;
         out.message = p->message;
         out.resetsAt = p->resetsAt;

@@ -78,9 +78,9 @@ struct Usage {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
-// Why a task is Paused (U-20; the Claude accounts plan, section 6).
+// Why a task is Paused (U-20; the Claude accounts plan, section 6). Error: Claude Code failed or died part-way (ADR-3273).
 struct TaskPause {
-    enum class Reason : std::uint8_t { UsageLimit, SignIn };
+    enum class Reason : std::uint8_t { UsageLimit, SignIn, Error };
     Reason reason = Reason::UsageLimit;
     std::string account;       // the account that hit it
     std::string message;       // Claude Code's own words ("You've hit your weekly limit · resets 3am ...")
