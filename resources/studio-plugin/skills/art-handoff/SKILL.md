@@ -110,7 +110,10 @@ over the hollow with `scene.create_water`: ripples, reflections and a soft shore
 mesh. Hand over, in your closing paragraph, where the hollow is and how deep it is: the world position of the lowest
 point of the bed, the height of the lowest bank, and the outline of the pool or the centreline and width of the stream,
 in metres, so the water can be set between them. Keep the bed lower than the banks everywhere inside that outline,
-and leave the banks without a hard rim at the waterline. Only when the person supplies a model that already has a lake
+and leave the banks without a hard rim at the waterline. For a stream, say which end is upstream and give the bed's
+height along it: the water flows downhill, faster on steeper and narrower reaches. Rocks that stand up through the
+water get foam round them and a trail behind; a step in the bed (a ledge, a drop of a few tens of centimetres to a
+metre) becomes a small falls, so model it where you want one and say where it is and how far it drops. Only when the person supplies a model that already has a lake
 sheet in it, give that material a plain name (`lake_water`): the engine agent can mark that material as water on its node.
 
 ## Previews

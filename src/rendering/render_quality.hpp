@@ -413,6 +413,9 @@ struct QualitySettings {
     // ADR-2022: whether a water surface's `reflectBlended` may draw the blended meshes into the frame copy. No tier
     // turns it off; it exists so `--ab nowaterblend` can measure the extra pass interleaved against itself.
     bool waterBlendedReflection = true;
+    // ADR-3183: whether a water surface's `whitewater` is drawn (the wake probes and the froth). No tier turns it off; it
+    // exists so `--ab nowhitewater` can measure its cost interleaved against itself.
+    bool waterWhitewater = true;
     // ADR-1651: the aurora ribbons' planes (ADR-1641 `ribbonSteps`), as a fraction of the authored count (never under
     // the march's own floor of 8). 1 = as authored; nothing else reads it, so a scene with no ribbons is unchanged.
     float auroraStepScale = 1.0f;

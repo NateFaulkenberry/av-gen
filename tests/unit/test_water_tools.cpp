@@ -422,3 +422,89 @@ TEST_CASE("scene.set_water changes the look and the level, and refuses what is n
         CHECK(code(notWater) == "INVALID_ARGUMENTS");
     }
 }
+
+// ---- flow (ADR-3182) ---------------------------------------------------------------------------------------------
+
+TEST_CASE("a stream made from a path flows: its lanes are on the sheet and its speed reaches the surface", "[api][water-flow]") {
+    Rig rig("flow");
+    const auto r = rig.call("scene.create_water", json{{"name", "brook"},
+                                                       {"path", {{0, 0.6, 0}, {10, 0.4, 3}, {20, 0.2, 0}, {30, 0.0, -2}}},
+                                                       {"width", 2.5},
+                                                       {"flow", 0.8}});
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(r.result.at("flow").get<float>() == Approx(0.8f));
+    REQUIRE(r.result.contains("speeds"));
+    CHECK(r.result.at("speeds").at("ordinary").get<float>() == Approx(0.8f));
+    CHECK(r.result.at("speeds").at("fastest").get<float>() >= 0.8f * 0.95f);
+    const scene::CompositionNode* node = rig.node("brook");
+    REQUIRE(node != nullptr);
+    REQUIRE(node->waterMaterials.size() == 1);
+    CHECK(node->waterMaterials[0].settings.flow == Approx(0.8f));
+    rig.frames();
+    REQUIRE(rig.engine.scene().waters.size() == 1);
+    CHECK(rig.engine.scene().waters[0].fastestFlow == Approx(0.8f));
+    // The sheet's vertices carry the current: a direction in xz (the still sheet's normals are straight up, with none)
+    // pointing on average down the path, which runs toward +x.
+    std::size_t waterMeshes = 0;
+    glm::vec2 mean(0.0f);
+    for (const scene::Entity& e : rig.engine.scene().entities) {
+        if (e.style != scene::MeshStyle::Water || e.mesh == scene::kInvalidMesh) {
+            continue;
+        }
+        ++waterMeshes;
+        for (const scene::Vertex& v : rig.engine.scene().meshes[e.mesh].vertices) {
+            CHECK(glm::length(glm::vec2(v.normal.x, v.normal.z)) == Approx(1.0f).margin(1e-3));
+            CHECK(v.normal.y > 0.0f);
+            mean += glm::vec2(v.normal.x, v.normal.z);
+        }
+    }
+    REQUIRE(waterMeshes == 1);
+    CHECK(glm::normalize(mean).x > 0.9f);
+}
+
+TEST_CASE("flow is set, changed and kept, and refused where there is no downstream", "[api][water-flow]") {
+    Rig rig("flowset");
+    SECTION("a path with no flow runs at the ordinary brook's speed; flow 0 is still") {
+        REQUIRE(rig.call("scene.create_water", json{{"name", "a"}, {"path", {{0, 0}, {10, 0}}}, {"width", 2}, {"level", 0}}).success);
+        CHECK(rig.node("a")->waterMaterials[0].settings.flow == Approx(0.5f));
+        REQUIRE(rig.call("scene.create_water", json{{"name", "b"}, {"path", {{0, 5}, {10, 5}}}, {"width", 2}, {"level", 0}, {"flow", 0}}).success);
+        CHECK(rig.node("b")->waterMaterials[0].settings.flow == 0.0f);
+        rig.frames();
+        CHECK(rig.engine.scene().waters[1].fastestFlow == Approx(0.05f)); // still water's drift
+    }
+    SECTION("set_water changes the speed, and a new look keeps it") {
+        REQUIRE(rig.call("scene.create_water", json{{"name", "a"}, {"path", {{0, 0}, {10, 0}}}, {"width", 2}, {"level", 0}}).success);
+        const auto set = rig.call("scene.set_water", json{{"name", "a"}, {"flow", 1.5}});
+        INFO(code(set));
+        REQUIRE(set.success);
+        CHECK(rig.node("a")->waterMaterials[0].settings.flow == Approx(1.5f));
+        REQUIRE(rig.call("scene.set_water", json{{"name", "a"}, {"look", "lake"}}).success);
+        CHECK(rig.node("a")->waterMaterials[0].settings.flow == Approx(1.5f));
+        REQUIRE(rig.call("scene.set_water", json{{"name", "a"}, {"water", {{"flow", 0.3}}}}).success);
+        CHECK(rig.node("a")->waterMaterials[0].settings.flow == Approx(0.3f));
+    }
+    SECTION("each point may carry its own width") {
+        const auto r = rig.call("scene.create_water",
+                                json{{"name", "c"}, {"path", {{0, 0, 0, 4}, {10, 0, 0, 4}, {20, 0, 0, 2}, {30, 0, 0, 4}, {40, 0, 0, 4}}}});
+        INFO(code(r));
+        REQUIRE(r.success);
+        CHECK(r.result.at("speeds").at("fastest").get<float>() > 1.5f * r.result.at("speeds").at("ordinary").get<float>());
+    }
+    SECTION("refusals") {
+        json pond = pondArgs();
+        pond["flow"] = 1.0;
+        const auto noPath = rig.call("scene.create_water", pond);
+        REQUIRE_FALSE(noPath.success);
+        CHECK(code(noPath) == "INVALID_ARGUMENTS");
+        const auto tooFast = rig.call("scene.create_water", json{{"name", "a"}, {"path", {{0, 0}, {10, 0}}}, {"width", 2}, {"level", 0}, {"flow", 50}});
+        REQUIRE_FALSE(tooFast.success);
+        const auto noWidth = rig.call("scene.create_water", json{{"name", "a"}, {"path", {{0, 0, 0}, {10, 0, 0}}}});
+        REQUIRE_FALSE(noWidth.success);
+    }
+    SECTION("a path given downstream first is reported") {
+        const auto r = rig.call("scene.create_water", json{{"name", "up"}, {"path", {{0, 0, 0}, {10, 0.5, 0}}}, {"width", 2}});
+        REQUIRE(r.success);
+        CHECK(r.result.at("warnings").dump().find("upstream") != std::string::npos);
+    }
+}

@@ -90,6 +90,21 @@ struct WaterSettings {
     // water is untouched whatever this is. 0 = a steep reach shaded about its own plane with no whitewater.
     float cascade = 0.0f;
 
+    // ---- flowing sheets (ADR-3182) ----------------------------------------------------------------------
+    // Metres per second of a glTF water sheet's ordinary midstream current. A sheet made from a path by
+    // scene.create_water carries its flow lanes on its vertices (direction down the path, speed as a multiple of
+    // this: faster on steps and narrows, slower at the banks), so this is what sets the whole stream going. A plain
+    // sheet has no direction and drifts along +X at this speed. 0 (the default) is still water, the slow drift a
+    // sheet always had. A terrain's water ignores it: its speed comes from its own water courses.
+    float flow = 0.0f;
+    // ---- whitewater (ADR-3183) ---------------------------------------------------------------------------
+    // Foam a moving current makes, over the shoreline's band: a lip on the upstream face of anything standing in the
+    // water and a trail of streaks behind it, and froth where the current runs fast (a riffle, the churn below a
+    // falls). 0 (the default) draws none and the surface is the bytes it was. Flowing water only: it scales with the
+    // speed, so still water stays clean.
+    float whitewater = 0.0f;
+    float wakeLength = 3.0f;     // metres a wake trails behind what made it (0.5..20)
+
     // ---- tears (ADR-916) ------------------------------------------------------------------------
     // Thin, stepped seams across the surface in which the ripples are compressed into dense parallel
     // stripes. Off at 0, where the surface is byte-identical to one with no tears at all.
@@ -198,7 +213,8 @@ struct WaterSurface {
     std::string program;
     WaterSettings settings;
     // Metres per second of the quickest body in the world this surface belongs to. The vertex's
-    // speed lane is a fraction of it, so the shader needs it to get back to metres per second.
+    // speed lane is a fraction of it, so the shader needs it to get back to metres per second. A glTF
+    // sheet's lanes (ADR-3182) are multiples of its ordinary speed instead, up to kWaterLaneHeadroom on a falls.
     float fastestFlow = 0.55f;
     // ADR-2021: whether the surface's pixels carry its entity's identifier in the ids target (and so the id AOV).
     // A terrain's water leaves the bed's identifier there, as it always has (ADR-035); a gltf water material is an

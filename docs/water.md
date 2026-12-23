@@ -46,9 +46,46 @@ settings above (ADR-2020). The sheet is the extent: the surface exists inside th
 below the level, and the shoreline fades where the ground rises through it. `look` (pond, lake, stream) starts the
 settings from daylight values and `reflections` (`scene`: frame march, sky mirror, refracted bed; `sky`: environment
 only) picks the cost; `water` overrides single keys, and a key the settings do not have is refused with the near names
-(the scene file itself ignores it). `scene.set_water` edits a body afterwards. Limits: still water (a sheet has no flow
-direction, so ripples drift along +X at `rippleSpeed` times 0.05 m/s), at most 8 surfaces in a scene, no routes onto a
-gltf water's settings, and the level is checked by eye, not by the engine.
+(the scene file itself ignores it). `scene.set_water` edits a body afterwards. Limits: an outline or an ellipse is
+still water (a sheet has no flow direction, so ripples drift along +X at `rippleSpeed` times 0.05 m/s), at most 8
+surfaces in a scene, no routes onto a gltf water's settings, and the level is checked by eye, not by the engine.
+
+### A stream that flows (ADR-3182, ADR-3183, ADR-3184)
+
+A `path` makes a flowing sheet. `scene::buildWaterChannel` (`scene/water_sheet.hpp`) smooths the centreline
+(Catmull-Rom in plan, a monotone Fritsch-Carlson curve in height so a step never rises before it drops) and lays a
+strip of five lanes across it (bank, mid, centre, mid, bank). Each vertex carries the river's lane encoding: normal xz
+is the downstream direction, normal y the speed as a multiple of the sheet's `flow` (the ordinary midstream speed in
+m/s, a water key; 0 is still), and uv is (a bed depth guess for a frame with no depth, 1 at the centreline to 0 at the
+bank). The multiple follows the bed:
+
+- `sqrt((S + 0.003) / (S_typ + 0.003)) * (W_typ / W)`: Manning's root of the slope and continuity's inverse width,
+  each against the channel's own median, so an even stream runs at 1 all along;
+- clamped to 0.3..4 (`kWaterLaneHeadroom`), so a falls runs at most four times the stream;
+- carried on below a fast reach (at most 2.5, decaying over three widths), the churn at a falls' foot;
+- smoothed once along the run, and scaled across by the parabola `1 - 0.7 r^2`, as the terrain's river is.
+
+The surface's `fastestFlow` is the sheet's `flow`, so `laneSpeed * flow` is metres per second. The shader clamps a lane
+to 0..4 (a terrain's never exceeds 1, so it draws as before) and everything that travels (ripples, foam break-up,
+glow, streaks, cascade streaks) advects along it under the bounded two-phase advection (ADR-914): no pulsing, and a
+pure function of the timeline second, so a seek lands on the frame play reaches.
+
+**Whitewater** (`whitewater`, 0..4, and `wakeLength`, metres; the stream look sets 1 and 2.5) is the foam a current
+makes. It reads the scene's depth a short way up the local flow: six probes over `wakeLength`, alternating sides and
+spreading about 17 degrees. Where the water there was blocked or thinner than 6 cm, this pixel is in a wake. Two probes
+just downstream make the lip on an obstacle's upstream face. The lane's speed makes froth on fast water (from 1.4 times
+the ordinary speed or 1.2 m/s). All of it rides a combed, advected noise laced by a finer ridged octave, and is gated by speed, so still water has
+none. It cannot see an obstacle off the frame upstream, or behind something nearer (a face more than 1.5 m in front of
+the probed point is taken as foreground). It rides the two free lanes of the uniform record (`emissive.w`,
+`params.w`), because a field appended to the record would sit at a different offset in each pipeline variant. At 0 it
+is byte-identical to the shader without it. A bank is not an obstacle: a wake's source must have open water 0.9 m to
+either side across the flow. Cost at 1080p (live frame, `--ab nowhitewater`): +0.28 ms with a quarter of the frame water,
++0.56 ms with half.
+
+**Falls**: two path points close together (0.5 to 1 m), the second lower by the drop. The monotone height makes the
+face steep (60 degrees for 1 m over 0.8 m) without a lip or a dip, ADR-985's cascade shading takes any face steeper than
+20 degrees down its flow (`cascade`, which the stream look sets to 1.2), and the churn below froths. The ground must
+step too.
 
 ### The four knobs that decide whether it reads as water
 

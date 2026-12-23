@@ -20,6 +20,7 @@
 // The vertex carries, from world::buildChunkWater:
 //   position  the surface, at the water level
 //   normal    xz = the downstream direction here, y = speed as a fraction of the world's fastest
+//             (a glTF sheet's, ADR-3182: a multiple of its ordinary speed, up to 4)
 //   uv        x = bed depth in metres, y = across the channel (1 centreline, 0 bank)
 #include "common.wgsl"
 #include "lighting.wgsl"
@@ -46,14 +47,14 @@ struct WaterUniforms {
     glowColor: vec4<f32>,      // rgb, w = glow amount
     sparkleColor: vec4<f32>,   // rgb, w = sparkle amount
     reflectTint: vec4<f32>,    // rgb, w = reflection multiplier
-    emissive: vec4<f32>,       // rgb * intensity, w = 0
+    emissive: vec4<f32>,       // rgb * intensity, w = whitewater amount (ADR-3183; 0 = none)
     surface: vec4<f32>,        // x = fresnel, y = specular, z = roughness, w = maxOpacity
     ripples: vec4<f32>,        // x = amplitude, y = scale (cycles/m), z = speed, w = chop
     shore: vec4<f32>,          // x = foamWidth (m), y = edgeFade (m), z = refraction (m),
                                //   w = cascade (the whitewater on a falls, ADR-985)
     life: vec4<f32>,           // x = glowScale, y = glowCoverage, z = glowDepth (m), w = swell (m)
     params: vec4<f32>,         // x = flow time (s), y = world's fastest body (m/s), z = 1 when the
-                               //   linear-depth texture is real, w = 0
+                               //   linear-depth texture is real, w = the whitewater's wake length (m, ADR-3183)
     // ---- tears (ADR-916) begin ----
     tears: vec4<f32>,          // x = amount (ripple amplitude a seam adds), y = shear (m), z = coverage,
                                //   w = lattice cell (m)
@@ -709,6 +710,135 @@ fn cascadeWhite(p: vec2<f32>, dir: vec2<f32>, speed: f32, t: f32, desync: f32, f
 }
 // ---- cascade (ADR-985) end ----
 
+// ---- whitewater (ADR-3183) begin ----
+// The foam a current makes against what stands in it (ADR-3183). A rock in a stream piles a lip of foam on its
+// upstream face and trails a widening wake of streaks behind it; a riffle or the churn below a falls froths all over.
+// Film bakes this from a whitewater simulation and games paint it into a mask; this surface has neither, but it has
+// the scene's depth, which already knows where the water is thin or blocked -- the shoreline is read from it. So the
+// wake is read the same way, a short way UPSTREAM along the local flow: if the water a metre or two up the current was
+// blocked (something stands there, its face just in front of the water's own point) or thin, this pixel is in that
+// thing's wake. A few probes, alternating to either side and spreading as they go, make the wake a V; two probes just
+// downstream make the lip. A bank runs along the current rather than across it, so an obstacle only counts where the
+// water is open a little way to either side of it. The froth is the lane's own speed. All of it rides an advected, combed noise (bounded
+// advection, ADR-914), so it travels with the water and seeks the frame it plays.
+//
+// What it cannot see: an obstacle off the frame upstream, or one hidden behind something nearer, casts no wake. A face
+// more than kWakeReach in front of the probed point is taken for something in the foreground, not in the water.
+const kWakeProbes: u32 = 6u;
+const kWakeReach: f32 = 1.5;     // metres: how far in front of the water a blocking face may be and still stand in it
+const kWakeSpread: f32 = 0.3;    // the wake's half-width per metre behind the obstacle (about 17 degrees)
+const kWakeThin: f32 = 0.06;     // metres of water under which the water counts as blocked
+const kWhiteGrain: f32 = 0.12;   // metres: the foam's grain across the flow
+const kWhiteLace: f32 = 2.7;     // the lace octave's frequency over the grain's
+const kWakeClear: f32 = 0.9;     // metres to either side across the flow an obstacle must have water at (a bank has not)
+
+// The water's vertical depth at the world point `q` on the surface, from the scene's depth: 0 where something stands
+// in the water there, and -1 where it cannot be told (off the frame, behind the camera, hidden behind the foreground).
+fn whitewaterDepthAt(q: vec3<f32>) -> f32 {
+    let clip = frame.viewProj * vec4<f32>(q, 1.0);
+    if (clip.w <= 1e-4) {
+        return -1.0;
+    }
+    let ndc = clip.xy / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return -1.0;
+    }
+    let toEye = frame.cameraPos.xyz - q;
+    let dist = max(length(toEye), 1e-4);
+    let vq = toEye / dist;
+    let viewDepth = max(dot(q - frame.cameraPos.xyz, frame.cameraForward.xyz), 1e-4);
+    let bed = bedDepthAt(uv);
+    let inFront = viewDepth - bed;
+    if (inFront > kWakeReach) {
+        return -1.0;  // the foreground, not the water
+    }
+    if (inFront > 0.0) {
+        return 0.0;   // something stands in the water here
+    }
+    let cosAxis = max(dot(frame.cameraForward.xyz, -vq), 1e-3);
+    return (bed - viewDepth) / cosAxis * abs(vq.y);
+}
+
+// How blocked the water at `q` is, 0..1 (unknown counts as open water).
+fn whitewaterBlocked(q: vec3<f32>) -> f32 {
+    let d = whitewaterDepthAt(q);
+    return select(1.0 - smoothstep(0.0, kWakeThin, d), 0.0, d < 0.0);
+}
+
+// How white the moving water is here, 0..1. `p` is the surface point, `dir` the flow, `laneSpeed` the lane's multiple
+// of the ordinary speed, `speedMs` metres per second, `vertical` the water's depth under the pixel.
+fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f32, desync: f32, footprint: f32,
+                vertical: f32) -> f32 {
+    let across = vec2<f32>(-dir.y, dir.x);
+    let wakeLength = water.params.w;
+    // The wake: blocked water up the current, nearer counting more.
+    var wake = 0.0;
+    var source = p;
+    for (var k = 1u; k <= kWakeProbes; k = k + 1u) {
+        let back = wakeLength * f32(k) / f32(kWakeProbes);
+        let side = select(-1.0, 1.0, (k & 1u) == 1u) * back * kWakeSpread;
+        let q = vec3<f32>(p.x - dir.x * back + across.x * side, p.y, p.z - dir.y * back + across.y * side);
+        let fade = 1.0 - back / (wakeLength * 1.15);
+        let w = whitewaterBlocked(q) * fade * fade;
+        if (w > wake) {
+            wake = w;
+            source = q;
+        }
+    }
+    // The lip: blocked water just down the current, so this pixel is on the obstacle's upstream face.
+    let lipA = vec3<f32>(p.x + dir.x * 0.3, p.y, p.z + dir.y * 0.3);
+    let lipB = vec3<f32>(p.x + dir.x * 0.7, p.y, p.z + dir.y * 0.7);
+    let lip = max(whitewaterBlocked(lipA), 0.6 * whitewaterBlocked(lipB));
+    // A bank is blocked water too, but the current runs ALONG it, not into it: what stands in the stream has water on
+    // both sides of it across the flow. So the wake's source, and the lip's, must be open a little way to each side.
+    let reach = across * kWakeClear;
+    if (wake > 0.0) {
+        wake = wake * (1.0 - whitewaterBlocked(source + vec3<f32>(reach.x, 0.0, reach.y))) *
+               (1.0 - whitewaterBlocked(source - vec3<f32>(reach.x, 0.0, reach.y)));
+    }
+    let lipAt = select(lipB, lipA, whitewaterBlocked(lipA) > 0.0);
+    let lipOpen = (1.0 - whitewaterBlocked(lipAt + vec3<f32>(reach.x, 0.0, reach.y))) *
+                  (1.0 - whitewaterBlocked(lipAt - vec3<f32>(reach.x, 0.0, reach.y)));
+    // The froth: fast water, by its own speed and by how far above the stream's ordinary speed it runs.
+    let froth = max(smoothstep(1.4, 3.2, laneSpeed), smoothstep(1.2, 3.0, speedMs)) * 0.8;
+    // No current, no whitewater: a still pond with a rock in it is a pond.
+    let moving = smoothstep(0.04, 0.35, speedMs);
+    let signal = clamp(max(max(wake, lip * lipOpen), froth) * moving, 0.0, 1.0);
+    if (signal <= 0.0) {
+        return 0.0;
+    }
+    // The grain: combed noise along the flow (a short line integral back up the current, as the cascade's streaks
+    // are), carried at the water's speed under bounded advection. Coverage grows with the signal, so a strong wake is a
+    // dense tongue of foam and a weak one a few streaks.
+    let ph = flowPhases(t, kFlowPeriod / 1.2, desync + 0.61, 8u);
+    let run = dir * (max(speedMs, 0.05) * 1.2);
+    let f = 1.0 / kWhiteGrain;
+    var a = 0.0;
+    var b = 0.0;
+    for (var k = 0u; k < 6u; k = k + 1u) {
+        let up = p.xz - dir * (f32(k) * 0.05);
+        a = a + noiseD((up - run * ph.travel.x) * f + ph.jump0).x;
+        b = b + noiseD((up - run * ph.travel.y) * f + ph.jump1).x;
+    }
+    let field = clamp((a * ph.weight.x + b * ph.weight.y) / 6.0 * 1.2 + 0.5, 0.0, 1.0);
+    // The lace: a finer octave, ridged, so a patch of foam is a web of bubbles with dark holes in it rather than a flat
+    // cut-out, and its edge frays instead of ending on one smooth contour.
+    let fl = f * kWhiteLace;
+    let la = noiseD((p.xz - run * ph.travel.x) * fl + ph.jump0.yx).x;
+    let lb = noiseD((p.xz - run * ph.travel.y) * fl + ph.jump1.yx).x;
+    let ridge = 1.0 - abs(la * ph.weight.x + lb * ph.weight.y);
+    let lace = mix(0.45, ridge * ridge * ridge, rippleLayerFade(fl, footprint));
+    // Never solid: at full strength about two thirds of the water is foam, the rest the dark gaps between streaks.
+    let edge = 1.0 - 0.7 * signal;
+    let body = field * 0.8 + lace * 0.3;
+    let white = smoothstep(edge, min(edge + 0.2, 1.0), body) * (0.5 + 0.5 * lace) * sqrt(signal);
+    // Grain finer than a couple of pixels fades to its mean, so a far reach is a pale wash, not a crawl.
+    let resolved = mix(signal * 0.4, white, rippleLayerFade(f, footprint));
+    return resolved * smoothstep(0.0, 0.02, vertical);
+}
+// ---- whitewater (ADR-3183) end ----
+
 @fragment
 fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut {
     let screenUv = in.clip.xy * frame.targetSize.zw;
@@ -723,11 +853,14 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     let flowDir2 = in.flow.xz;
     let flowLen = length(flowDir2);
     let dir = select(vec2<f32>(1.0, 0.0), flowDir2 / max(flowLen, 1e-4), flowLen > 1e-4);
-    let speedFraction = clamp(in.flow.y, 0.0, 1.0);
+    // ADR-3182: a glTF sheet's lane is a multiple of its ordinary speed, up to four on a falls; a terrain's is a
+    // fraction of its fastest body and never above 1, so for it this is the clamp it always was.
+    let laneSpeed = clamp(in.flow.y, 0.0, 4.0);
+    let speedFraction = min(laneSpeed, 1.0);
     // Still water still has a surface. A body with no flow gets the ripple pattern at a small fixed
     // rate, which is what wind does to a pond; without this floor a tarn is a mirror and reads as
     // glass rather than as water.
-    let speed = max(speedFraction * water.params.y, 0.08) * water.ripples.z;
+    let speed = max(laneSpeed * water.params.y, 0.08) * water.ripples.z;
     let t = water.params.x;
 
     // ---- the surface normal ------------------------------------------------------------------
@@ -1192,6 +1325,13 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
                      rippleLayerFade(surfFrequency, lodFootprint);
         foam = band * broken * water.foamColor.w * mix(0.45, 1.0, speedFraction);
     }
+    // ---- whitewater (ADR-3183) begin ----
+    // The foam the current makes against what stands in it, and on fast water, in the foam's colour.
+    if (water.emissive.w > 0.0 && !underwater) {
+        foam = foam + whitewaterAt(in.worldPos, dir, laneSpeed, laneSpeed * water.params.y, t, desync, lodFootprint,
+                                   vertical) * water.emissive.w;
+    }
+    // ---- whitewater (ADR-3183) end ----
     // ---- cascade (ADR-985) begin ----
     // Whitewater on the slope, in the foam's colour and composited as foam is, thinning out where the
     // water does so the bank stays the shoreline's.

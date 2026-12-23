@@ -34,6 +34,66 @@ inline constexpr float kMaxWaterExtent = 20000.0f;      // metres: the longest s
 // the right. A bend tighter than the width, which would fold the bank over itself, is refused.
 [[nodiscard]] Result<std::vector<glm::vec3>> waterChannelRing(std::span<const glm::vec3> centreline, float width);
 
+// ---- flowing channels (ADR-3182) -------------------------------------------------------------------------------
+//
+// A channel made from a centreline is not just an outline: it is a strip of lanes that carries the water's flow on
+// every vertex, the way the terrain's own river does (ADR-099). The vertex normal's xz is the downstream direction and
+// its y is the speed there as a multiple of the surface's `flow` (the ordinary midstream speed, metres per second), so
+// the shader advects its ripples and foam along the path. Speed follows the bed: faster where the path is steeper or
+// the channel narrower (Manning and continuity), slowest at the banks (a parabola across), and still fast for a few
+// widths below a steep step, which is the churn at the foot of a falls.
+
+// How many times the ordinary speed a lane may carry: a falls runs up to this.
+inline constexpr float kWaterLaneHeadroom = 4.0f;
+// Lanes across the channel, bank to bank (bank, mid, centre, mid, bank).
+inline constexpr std::size_t kWaterChannelLanes = 5;
+
+// One point of a channel's centreline: where (x, y, z) and how wide the channel is there (metres).
+struct WaterChannelPoint {
+    glm::vec3 position{0.0f};
+    float width = 1.0f;
+};
+
+// One sample down the smoothed centreline.
+struct WaterChannelSample {
+    glm::vec3 position{0.0f};
+    glm::vec2 direction{1.0f, 0.0f}; // downstream, unit, in xz
+    float width = 1.0f;
+    float along = 0.0f;              // metres from the first point
+    float slope = 0.0f;              // downhill drop per metre of run (0 where flat or rising)
+    float speed = 1.0f;              // midstream speed as a multiple of the ordinary speed (0.3..kWaterLaneHeadroom)
+};
+
+// The flowing sheet: vertices with the flow lane in the normal and (bed depth guess, 1 at the centreline .. 0 at the
+// bank) in the uv, triangles facing +Y, and the outline ring (left bank down, right bank back up) for the checks.
+struct WaterChannelMesh {
+    std::vector<WaterChannelSample> samples;
+    std::vector<glm::vec3> positions;
+    std::vector<glm::vec3> normals;
+    std::vector<glm::vec2> uvs;
+    std::vector<std::uint32_t> indices;
+    std::vector<glm::vec3> ring;
+    float fastest = 1.0f;            // the largest midstream speed multiple along the channel
+    bool runsUphill = false;         // the last point is higher than the first
+};
+
+// How much of the midstream speed a lane keeps at `r` (-1 one bank, 0 the centre, +1 the other bank).
+[[nodiscard]] float waterChannelShear(float r);
+
+// The channel strip for a centreline of at least two points. Smoothed through the points in xz (Catmull-Rom); the
+// height between points never overshoots them (monotone), so a step down stays a step and never rises before it.
+// Refused like waterChannelRing: too few points, a non-positive width, two points at one place, a bend tighter than
+// the width.
+[[nodiscard]] Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> centreline);
+
+// A GLB of any water mesh: positions relative to `origin`, the given normals (the flow lanes; not normalised) and uvs,
+// one material named kWaterSheetMaterial.
+[[nodiscard]] Result<std::vector<std::uint8_t>> buildWaterMeshGlb(std::span<const glm::vec3> positions,
+                                                                  std::span<const glm::vec3> normals,
+                                                                  std::span<const glm::vec2> uvs,
+                                                                  std::span<const std::uint32_t> indices,
+                                                                  glm::vec3 origin);
+
 // A ring is usable when it has 3..kMaxWaterRingPoints finite points, a non-trivial area, an extent under
 // kMaxWaterExtent and no two edges crossing. `what` names the shape in the message.
 [[nodiscard]] Result<void> checkWaterRing(std::span<const glm::vec3> ring, const std::string& what);

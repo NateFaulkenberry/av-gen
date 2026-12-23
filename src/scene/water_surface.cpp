@@ -79,6 +79,16 @@ Result<void> WaterSettings::validate() const {
     if (!(cascade >= 0.0f && cascade <= 10.0f)) {
         return fail("water: cascade must be in [0, 10]");
     }
+    // ADR-3182, ADR-3183. Written as `!(inside)` so a NaN fails too.
+    if (!(flow >= 0.0f && flow <= 20.0f)) {
+        return fail("water: flow must be in [0, 20] metres per second");
+    }
+    if (!(whitewater >= 0.0f && whitewater <= 4.0f)) {
+        return fail("water: whitewater must be in [0, 4]");
+    }
+    if (!(wakeLength >= 0.5f && wakeLength <= 20.0f)) {
+        return fail("water: wakeLength must be in [0.5, 20] metres");
+    }
     // ADR-916. Written as `!(inside)` so a NaN fails too.
     if (!(tears >= 0.0f && tears <= 20.0f)) {
         return fail("water: tears must be in [0, 20]");
