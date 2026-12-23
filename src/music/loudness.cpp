@@ -18,6 +18,34 @@ using State = std::unique_ptr<ebur128_state, StateDeleter>;
 
 constexpr double kShortTermNeedsSeconds = 3.0;
 
+constexpr const char* kLoudnessCacheKind = "music-loudness";
+// Bump when the record's meaning changes; the library's version is in the key as well.
+constexpr std::uint32_t kLoudnessCacheVersion = 1;
+constexpr const char* kLoudnessSource = "libebur128 1.2.6 (ITU-R BS.1770-4, EBU R128)";
+
+Provenance loudnessProvenance() {
+    Provenance p;
+    p.kind = ValueKind::Measured;
+    p.source = kLoudnessSource;
+    p.basis = {"K-weighted, gated by the standard's rules, over the whole mix"};
+    return p;
+}
+
+void writeOptional(analysis::ByteWriter& w, const std::optional<double>& v) {
+    w.pod(static_cast<std::uint8_t>(v.has_value() ? 1 : 0));
+    w.pod(v.value_or(0.0));
+}
+
+bool readOptional(analysis::ByteReader& r, std::optional<double>& v) {
+    std::uint8_t has = 0;
+    double value = 0.0;
+    if (!r.pod(has) || has > 1 || !r.pod(value) || !std::isfinite(value)) {
+        return false;
+    }
+    v = has == 1 ? std::optional<double>(value) : std::nullopt;
+    return true;
+}
+
 } // namespace
 
 Result<LoudnessResult> measureLoudness(std::span<const float> interleaved, std::uint32_t channels,
@@ -63,9 +91,7 @@ Result<LoudnessResult> measureLoudness(std::span<const float> interleaved, std::
 
     LoudnessResult out;
     out.durationSeconds = static_cast<double>(frames) / sampleRate;
-    out.provenance.kind = ValueKind::Measured;
-    out.provenance.source = "libebur128 1.2.6 (ITU-R BS.1770-4, EBU R128)";
-    out.provenance.basis = {"K-weighted, gated by the standard's rules, over the whole mix"};
+    out.provenance = loudnessProvenance();
 
     double v = 0.0;
     if (ebur128_loudness_global(st.get(), &v) == EBUR128_SUCCESS && std::isfinite(v)) {
@@ -101,6 +127,73 @@ Result<LoudnessResult> measureLoudness(std::span<const float> interleaved, std::
 
 Result<LoudnessResult> measureLoudness(const audio::AudioFile& file, const LoudnessProgress& progress) {
     return measureLoudness(file.interleaved(), file.channels(), file.sampleRate(), progress);
+}
+
+// ---- the cache --------------------------------------------------------------------------------------------------------
+
+std::string serialiseLoudness(const LoudnessResult& result) {
+    analysis::ByteWriter w;
+    w.pod(kLoudnessCacheVersion);
+    writeOptional(w, result.integratedLufs);
+    writeOptional(w, result.shortTermMaxLufs);
+    writeOptional(w, result.rangeLu);
+    writeOptional(w, result.truePeakDbtp);
+    w.pod(result.durationSeconds);
+    w.pod(static_cast<std::uint64_t>(result.unavailable.size()));
+    for (const Unavailable& u : result.unavailable) {
+        w.str(u.what);
+        w.str(u.reason);
+    }
+    return w.take();
+}
+
+std::optional<LoudnessResult> deserialiseLoudness(std::string_view bytes) {
+    analysis::ByteReader r(bytes);
+    std::uint32_t version = 0;
+    std::uint64_t count = 0;
+    LoudnessResult out;
+    if (!r.pod(version) || version != kLoudnessCacheVersion || !readOptional(r, out.integratedLufs) ||
+        !readOptional(r, out.shortTermMaxLufs) || !readOptional(r, out.rangeLu) || !readOptional(r, out.truePeakDbtp) ||
+        !r.pod(out.durationSeconds) || !std::isfinite(out.durationSeconds) || !r.pod(count) || count > 16) {
+        return std::nullopt;
+    }
+    for (std::uint64_t i = 0; i < count; ++i) {
+        Unavailable u;
+        if (!r.str(u.what) || !r.str(u.reason) || u.what.size() > 256 || u.reason.size() > 1024) {
+            return std::nullopt;
+        }
+        out.unavailable.push_back(std::move(u));
+    }
+    if (!r.done()) {
+        return std::nullopt;
+    }
+    out.provenance = loudnessProvenance();
+    return out;
+}
+
+Hash128 loudnessCacheKey(const Hash128& trackKey) {
+    analysis::ByteWriter key;
+    key.str(kLoudnessCacheKind);
+    key.pod(kLoudnessCacheVersion);
+    key.pod(trackKey.lo);
+    key.pod(trackKey.hi);
+    key.str(kLoudnessSource);
+    return key.hash();
+}
+
+std::optional<LoudnessResult> cachedLoudness(const Hash128& trackKey, analysis::AnalysisCache& cache) {
+    if (trackKey == Hash128{}) {
+        return std::nullopt;
+    }
+    const auto stored = cache.read(kLoudnessCacheKind, loudnessCacheKey(trackKey));
+    return stored ? deserialiseLoudness(*stored) : std::nullopt;
+}
+
+void storeLoudness(const Hash128& trackKey, analysis::AnalysisCache& cache, const LoudnessResult& result) {
+    if (trackKey == Hash128{}) {
+        return;
+    }
+    cache.write(kLoudnessCacheKind, loudnessCacheKey(trackKey), serialiseLoudness(result));
 }
 
 } // namespace avgen::music

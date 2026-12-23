@@ -446,3 +446,24 @@ TEST_CASE("lab: the generated songs' keys, from the mix, section by section", "[
         }
     }
 }
+
+TEST_CASE("chroma: progress is reported, and stopping it gives an empty track and not a half-made one",
+          "[music][music-g][chroma][progress]") {
+    Mono m;
+    progressionMajor(m, 0.0, 8.0, 48);
+    std::vector<double> seen;
+    const ChromaTrack whole = computeChroma(m, kRate, {}, [&](double f) {
+        seen.push_back(f);
+        return true;
+    });
+    CHECK_FALSE(whole.frames.empty());
+    CHECK(seen.size() >= 2);
+    CHECK(std::is_sorted(seen.begin(), seen.end()));
+    CHECK(seen.front() >= 0.0);
+    CHECK(seen.back() < 1.0);
+    // The same answer with no callback at all.
+    CHECK(computeChroma(m, kRate) == whole);
+
+    const ChromaTrack stopped = computeChroma(m, kRate, {}, [](double) { return false; });
+    CHECK(stopped.frames.empty());
+}

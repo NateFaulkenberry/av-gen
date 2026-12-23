@@ -3,12 +3,15 @@
 #include "music/song_job.hpp"
 
 #include "analysis/structure.hpp"
+#include "music/harmony.hpp"
+#include "music/loudness.hpp"
 #include "song/section_timeline.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <type_traits>
+#include <set>
 #include <utility>
 
 namespace avgen::music {
@@ -315,6 +318,160 @@ SectionsForReader sectionsFor(const seq::Sequence& sequence, const std::optional
         none.reason = "the project has no sections and none have been looked for in this song yet";
     }
     return none;
+}
+
+// ---- the key and the loudness -----------------------------------------------------------------------------------------
+
+const char* partStateName(PartState state) {
+    switch (state) {
+    case PartState::Cached: return "cached";
+    case PartState::Done: return "done";
+    case PartState::Unavailable: return "unavailable";
+    case PartState::Cancelled: return "cancelled";
+    }
+    return "unavailable";
+}
+
+namespace {
+
+PartOutcome outcome(PartState state, std::string reason = {}) {
+    PartOutcome o;
+    o.state = state;
+    o.reason = std::move(reason);
+    return o;
+}
+
+// A part of a job reports 0..1 inside itself; false from the caller stops it.
+bool go(const JobProgress& progress, double fraction, const std::string& phase) {
+    return !progress || progress(fraction, phase);
+}
+
+} // namespace
+
+HarmonyPlan planHarmony(const SongInput& song, const std::vector<std::pair<std::string, std::filesystem::path>>& stemFiles) {
+    HarmonyPlan plan;
+    const std::vector<std::string> heard = harmonicStemKeys(song);
+    if (heard.empty()) {
+        return plan;
+    }
+    std::string names = "stems: ";
+    std::vector<std::pair<std::string, std::filesystem::path>> chosen;
+    for (const std::string& key : heard) {
+        const auto stem = std::find_if(song.stems.begin(), song.stems.end(), [&](const StemInput& s) { return s.key == key; });
+        const auto file = std::find_if(stemFiles.begin(), stemFiles.end(), [&](const auto& f) { return f.first == key; });
+        if (stem == song.stems.end() || file == stemFiles.end() || file->second.empty()) {
+            continue;
+        }
+        if (stem->offsetSeconds != 0.0) {
+            return plan; // not on the mix's time axis: hear the mix
+        }
+        names += (chosen.empty() ? "" : ", ") + key;
+        chosen.push_back(*file);
+    }
+    if (chosen.empty()) {
+        return plan;
+    }
+    plan.sourceKey = std::move(names);
+    plan.stems = std::move(chosen);
+    return plan;
+}
+
+std::optional<ChromaTrack> cachedKeyChroma(const HarmonyPlan& plan, const Hash128& trackKey, analysis::AnalysisCache& cache) {
+    if (auto stored = cachedChroma(trackKey, plan.sourceKey, cache)) {
+        return stored;
+    }
+    // The job falls back to the mix when a stem cannot be read, and keeps that under the mix's name.
+    return plan.sourceKey == "mix" ? std::nullopt : cachedChroma(trackKey, "mix", cache);
+}
+
+PartOutcome findKeyPart(const HarmonyPlan& plan, const std::shared_ptr<const audio::AudioFile>& mix, const Hash128& trackKey,
+                        analysis::AnalysisCache& cache, const JobProgress& progress) {
+    if (cachedKeyChroma(plan, trackKey, cache)) {
+        return outcome(PartState::Cached);
+    }
+    if (mix == nullptr && plan.stems.empty()) {
+        return outcome(PartState::Unavailable,
+                       "the song's audio is not loaded, so its key cannot be read; load the project's audio and run audio.analyze_song again");
+    }
+    const auto report = [&](double base, double span, double fraction, const char* what) {
+        return go(progress, base + span * fraction, what);
+    };
+    ChromaTrack chroma;
+    std::string heardFrom = "mix";
+    bool fromStems = false;
+    if (!plan.stems.empty()) {
+        std::vector<ChromaTrack> parts;
+        const double share = 1.0 / static_cast<double>(plan.stems.size());
+        for (std::size_t i = 0; i < plan.stems.size(); ++i) {
+            const double base = share * static_cast<double>(i);
+            if (!report(base, share, 0.0, "listening to the parts for the key")) {
+                return outcome(PartState::Cancelled);
+            }
+            auto file = audio::AudioFile::load(plan.stems[i].second);
+            if (!file) {
+                parts.clear(); // one part cannot be read: hear the mix instead, for all of them
+                break;
+            }
+            bool stopped = false;
+            ChromaTrack part = computeChroma(*file, {}, [&](double f) {
+                stopped = !report(base, share, f, "listening to the parts for the key");
+                return !stopped;
+            });
+            if (stopped) {
+                return outcome(PartState::Cancelled);
+            }
+            parts.push_back(std::move(part));
+        }
+        if (!parts.empty()) {
+            chroma = mergeChroma(parts, plan.sourceKey);
+            heardFrom = plan.sourceKey;
+            fromStems = true;
+        }
+    }
+    if (!fromStems) {
+        if (mix == nullptr) {
+            return outcome(PartState::Unavailable,
+                           "a part of the song could not be read and the mix is not loaded, so its key cannot be read; check the stem files");
+        }
+        bool stopped = false;
+        chroma = computeChroma(*mix, {}, [&](double f) {
+            stopped = !go(progress, f, "listening to the mix for the key");
+            return !stopped;
+        });
+        if (stopped) {
+            return outcome(PartState::Cancelled);
+        }
+    }
+    if (!go(progress, 1.0, "key read")) {
+        return outcome(PartState::Cancelled);
+    }
+    // An empty track (audio under about a third of a second) is kept as an answer: reading it again would say the same.
+    storeChroma(trackKey, heardFrom, cache, chroma);
+    return outcome(PartState::Done);
+}
+
+PartOutcome measureLoudnessPart(const std::shared_ptr<const audio::AudioFile>& mix, const Hash128& trackKey,
+                                analysis::AnalysisCache& cache, const JobProgress& progress) {
+    if (cachedLoudness(trackKey, cache)) {
+        return outcome(PartState::Cached);
+    }
+    if (mix == nullptr) {
+        return outcome(PartState::Unavailable,
+                       "the song's audio is not loaded, so its loudness cannot be measured; load the project's audio and run audio.analyze_song again");
+    }
+    bool stopped = false;
+    auto measured = measureLoudness(*mix, [&](double f) {
+        stopped = !go(progress, f, "measuring loudness");
+        return !stopped;
+    });
+    if (stopped) {
+        return outcome(PartState::Cancelled);
+    }
+    if (!measured) {
+        return outcome(PartState::Unavailable, measured.error().message);
+    }
+    storeLoudness(trackKey, cache, *measured);
+    return outcome(PartState::Done);
 }
 
 } // namespace avgen::music
