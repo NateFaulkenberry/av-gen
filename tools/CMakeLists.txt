@@ -29,6 +29,11 @@ target_link_libraries(avgen_help_lint PRIVATE avgen_core)
 add_executable(avgen_music_report music_report.cpp)
 target_link_libraries(avgen_music_report PRIVATE avgen_core)
 
+# The engine's own answers about a song, in the music lab's estimate format (tools/music_lab/FORMAT.md), for the lab's
+# scorer to compare with a song's truth. Links only the core and runs exactly the analysis the engine runs.
+add_executable(avgen_music_export music_lab/score/export_engine.cpp)
+target_link_libraries(avgen_music_export PRIVATE avgen_core)
+
 # A stand-in for a MIDI keyboard and a synth (ADR-1025): a CoreMIDI virtual source plus a small synthesizer played
 # into an audio output (BlackHole), for measuring and testing live Sonic input without the owner's hardware.
 add_executable(avgen_sonic_probe sonic_live_probe.cpp)
