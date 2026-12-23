@@ -86,6 +86,8 @@ struct ServeOptions {
     std::vector<ai::Tool> extraTools;
     // ADR-2159: the host's GPU half. Empty: a CPU host (render tools `UNAVAILABLE`).
     RenderBackendFactory renderBackend;
+    // ADR-3204: the song-analysis providers (the app builds them); empty: not available.
+    music::SongProviders songProviders;
 };
 
 // The server itself, over a session someone else owns: `serve` runs one over its own EngineHost; ADR-2321's attach
@@ -140,7 +142,8 @@ private:
 // `ServeProtocol::Mcp` `avgen mcp [--stdio] [the same flags]`: protects stdout and serves stdin/stdout. Exit code
 // 0, 2 for usage, 7 for a host failure.
 [[nodiscard]] int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend = {},
-                                  ServeProtocol protocol = ServeProtocol::JsonRpc);
+                                  ServeProtocol protocol = ServeProtocol::JsonRpc,
+                                  music::SongProviders songProviders = {});
 [[nodiscard]] const char* serveUsage();
 [[nodiscard]] const char* mcpUsage();
 

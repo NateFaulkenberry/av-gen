@@ -1,4 +1,5 @@
 #include "ai/engine_tools.hpp"
+#include "ai/creative_direction_tools.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "api/asset_root.hpp"
 #include "api/gltf_sidecars.hpp"
@@ -1619,6 +1620,17 @@ void registerProjectTools(ToolRegistry& registry) {
                                      {"target", f.target}, {"detail", f.detail}});
             }
             j["fixes"] = std::move(fixes);
+            // ADR-3203: the creative direction, every field with its status (Studio's Overview reads it here).
+            {
+                json direction = json::object();
+                for (std::size_t i = 0; i < params::kDirectionFields; ++i) {
+                    const auto field = static_cast<params::DirectionField>(i);
+                    direction[std::string(params::directionKey(field))] = {
+                        {"status", std::string(params::directionStatusName(engine.creativeDirection().status(field)))},
+                        {"text", engine.creativeDirection().entry(field).text}};
+                }
+                j["creativeDirection"] = std::move(direction);
+            }
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
             }
@@ -1676,7 +1688,8 @@ void registerProjectTools(ToolRegistry& registry) {
             }
             const std::string id = args.at("id").get<std::string>();
             const json before = SnapshotStore::captureDocument(ctx.engine());
-            if (auto r = ctx.snapshots()->restore(ctx.engine(), id); !r) {
+            std::vector<std::string> keptDirection;
+            if (auto r = ctx.snapshots()->restore(ctx.engine(), id, &keptDirection); !r) {
                 return ToolResult::failure(ToolErrorCode::NotFound, r.error().message,
                                            "call project.list_snapshots for valid ids");
             }
@@ -1687,6 +1700,10 @@ void registerProjectTools(ToolRegistry& registry) {
             out["parametersChanged"] = changed.size();
             if (changed.size() <= 20) {
                 out["paths"] = changed;
+            }
+            if (!keptDirection.empty()) {
+                // ADR-3203: the person's own text is never rolled back by an agent's restore.
+                out["creativeDirectionKept"] = keptDirection;
             }
             ctx.changes().note(id, fmt::format("restored, {} parameter(s) changed", changed.size()));
             return ToolResult::ok(std::move(out), "restored " + id);
@@ -6981,6 +6998,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerAudioTools(registry);
     registerModulationTools(registry);
     registerSignalSourceTools(registry);
+    registerCreativeDirectionTools(registry); // ADR-3203
     registerPerformanceTools(registry);
 }
 

@@ -1,3 +1,4 @@
+#include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -4281,6 +4282,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     }
     options_ = options;
     engine_ = std::make_unique<Engine>(options.headless ? EngineMode::Offline : EngineMode::Live);
+    // ADR-3204: the providers audio.analyze_song asks (Beat This!, Apple's analysis). Building them starts nothing.
+    engine_->setSongProviders(makeSongProviders());
     // ADR-2154: the parked clock is a named setting. A headless run's Offline engine keeps its fixed-step
     // clock (`Offline`), whatever the flag says: its outputs must not change.
     if (!options.headless) {

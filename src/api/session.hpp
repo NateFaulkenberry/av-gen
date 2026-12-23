@@ -111,6 +111,11 @@ enum class ClientKind : std::uint8_t { Studio, StudioAgent, Cli, JsonRpc, Mcp, T
 // The performance-mode setter ADR-2176 proposes. No such tool is registered yet; a session refuses it by name for
 // every kind `maySetPerformanceMode` refuses, so the rule holds from the day the tool lands.
 inline constexpr std::string_view kPerformanceModeSetter = "session.set_performance_mode";
+// ADR-3203: the person's own writing of the project's creative direction (typing, Keep). Registered like any tool, but a
+// session refuses it for every client kind but the person's own, and attach never offers it: an agent drafts with
+// `project.set_creative_direction` and cannot mark text as the person's by any argument.
+inline constexpr std::string_view kPersonCreativeDirectionTool = "project.write_creative_direction";
+[[nodiscard]] constexpr bool mayWriteCreativeDirectionAsPerson(ClientKind kind) { return kind == ClientKind::Studio; }
 
 struct ClientInfo {
     ClientKind kind = ClientKind::Test;

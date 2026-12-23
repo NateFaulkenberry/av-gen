@@ -4,6 +4,7 @@
 #include "ai/context.hpp"
 #include "ai/persistent_changes.hpp"
 #include "ai/request_flow.hpp"
+#include "ai/studio_plugin.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
@@ -346,7 +347,8 @@ Result<void> ControlPlane::ensureClaude() {
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.roleText = claudeRoleText() + readableFoldersRoleText(cfg.readableFolders) +
-                   delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
+                   delegationRoleText(cfg.agents, cfg.maxConcurrentAgents) +
+                   (cfg.agents.empty() ? std::string{} : orchestratorSkillText(cfg.pluginDir)); // the plugin goes with delegation
     // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
     cfg.offered = [tools = &session_->tools(), lane = artLane_](std::string_view role, std::string_view tool) {
         // ADR-2419, ADR-3091: an application's tool only while that application can run (found, licensed, the sandbox there).

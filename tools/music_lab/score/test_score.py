@@ -393,3 +393,60 @@ def test_tempo_only_song_still_gets_a_group_and_tempo_confidence_is_per_segment(
     g = rep["groups"][0]
     assert g["set"] == "core-real" and g["tempo"]["right"] == 1 and g["provenance"] == "published"
     assert {(c["band"], c["n"], c["right"]) for c in g["confidence"]} == {("high", 2, 1)}
+
+
+# --- package G: structural events, entrances and exits by stem, section keys, steady beat ------------------------------
+
+def test_structural_events_are_scored_apart_from_entrances_and_exits():
+    t = make_truth()
+    t["events"] = [{"type": "drop", "start": 24.0, "end": 24.0, "ambiguous": False},
+                   {"type": "entrance", "start": 8.0, "end": 8.0, "stems": ["kick"], "ambiguous": False}]
+    est = perfect_estimate(t, events=[{"type": "drop", "start": 24.0, "end": 24.0, "stems": []},
+                                      {"type": "entrance", "start": 60.0, "end": 60.0, "stems": ["hats"]}])
+    m = M(sc(t, est))
+    assert m["structEventRecall"] == 1.0 and m["structEventPrecision"] == 1.0
+    assert m["eventPrecision"] == 0.5 and m["eventRecall"] == 0.5     # the stem-blind measure still counts them all
+
+
+def test_entrance_and_exit_edges_are_scored_stem_by_stem_within_a_second():
+    t = make_truth()
+    t["durationSeconds"] = 100.0
+    t["activity"] = {"kick": [[0.0, 40.0], [60.0, 100.0]], "hats": [[10.0, 90.0]]}
+    ev = lambda typ, stem, at: {"type": typ, "start": at, "end": at, "stems": [stem]}
+    est = perfect_estimate(t, events=[ev("exit", "kick", 40.4), ev("entrance", "kick", 59.5), ev("entrance", "hats", 10.2),
+                                      ev("exit", "hats", 80.0)])
+    est["stemsHeard"] = True
+    r = sc(t, est)
+    m = M(r)
+    # truth edges: kick exit 40, kick entrance 60, hats entrance 10, hats exit 90 (the song's own 0 and 100 are not edges)
+    assert r["edges"]["edgeTruth"] == 4 and r["edges"]["edgeEstimated"] == 4 and r["edges"]["edgeHits"] == 3
+    assert abs(m["edgeF1"] - 0.75) < 1e-9
+    # a method that did not hear the stems is not scored on edges
+    est2 = perfect_estimate(t, events=[])
+    assert "edgeF1" not in M(sc(t, est2))
+
+
+def test_section_keys_are_scored_against_the_truth_key_at_the_middle():
+    t = make_truth()
+    t["keys"] = [{"start": 0.0, "end": 50.0, "tonic": "C", "mode": "major"}, {"start": 50.0, "end": 100.0, "tonic": "A", "mode": "minor"}]
+    est = perfect_estimate(t, keys=[{"start": 0.0, "end": 100.0, "tonic": "C", "mode": "major"}])
+    est["sectionKeys"] = [{"start": 0.0, "end": 50.0, "tonic": "C", "mode": "major"},
+                          {"start": 50.0, "end": 100.0, "tonic": "C", "mode": "major"}]   # relative major: 0.3
+    m = M(sc(t, est))
+    assert abs(m["sectionKeyWeighted"] - 0.65) < 1e-9
+
+
+def test_steady_beat_is_right_when_it_agrees_with_whether_the_truth_has_a_tempo():
+    t = make_truth()
+    est = perfect_estimate(t)
+    est["steadyBeat"] = {"steady": True, "confidence": 0.9}
+    assert M(sc(t, est))["steadyBeatRight"] == 1.0
+    est["steadyBeat"] = {"steady": False, "confidence": 0.9}
+    r = sc(t, est)
+    assert M(r)["steadyBeatRight"] == 0.0
+    assert any(c["kind"] == "steadyBeat" and c["right"] == 0 for c in r["confidence"])
+    t2 = make_truth()
+    t2["tempo"] = []
+    est2 = perfect_estimate(t2)
+    est2["steadyBeat"] = {"steady": False, "confidence": 0.8}
+    assert M(sc(t2, est2))["steadyBeatRight"] == 1.0

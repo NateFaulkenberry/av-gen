@@ -195,8 +195,9 @@ SongOverview songOverview(const SongInput& song, const ActivityConfig& activity)
             o.tempo.source = "the project's manual beat clock";
         } else {
             o.tempo.kind = ValueKind::Estimated;
-            o.tempo.source = song.grid.sourceKey.empty() ? "beat tracker on the mix"
-                                                         : "beat tracker on stem." + song.grid.sourceKey;
+            o.tempo.source = !song.grid.stored.empty()   ? "stored beats (" + song.grid.stored + ")"
+                             : song.grid.sourceKey.empty() ? "beat tracker on the mix"
+                                                           : "beat tracker on stem." + song.grid.sourceKey;
             o.tempo.confidence = beats.confidence;
         }
         o.tempo.basis = {std::to_string(beats.beatTimes.size()) + " beats tracked"};
@@ -212,6 +213,11 @@ SongOverview songOverview(const SongInput& song, const ActivityConfig& activity)
         o.meter.kind = ValueKind::Stated;
         o.meter.source = "set by a person";
         o.meter.basis = {"beats per bar stated in the project"};
+    } else if (song.grid.beatsPerBar > 0) {
+        // ADR-3204: counted by the model between its own bar lines and kept in the project.
+        o.meter.kind = ValueKind::Model;
+        o.meter.source = "stored beats (" + song.grid.stored + ")";
+        o.meter.basis = {"beats per bar counted between the model's bar lines (four bars in five agree)"};
     } else {
         o.meter.kind = ValueKind::Default;
         o.meter.source = "engine default";

@@ -2,6 +2,7 @@
 
 #include "ai/file_access.hpp"
 #include "ai/read_guard.hpp"
+#include "ai/studio_plugin.hpp"
 #include "core/log.hpp"
 
 #include <fmt/format.h>
@@ -231,6 +232,12 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
     const ToolResultsAccess toolResults = claudeToolResultsAccess(config, sessionId, resume);
     for (const fs::path& folder : toolResults.folders) {
         allowed += "," + readRule(folder.string());
+    }
+    // The skills the orchestrator loads when a request depends on the music; only when the plugin itself is passed.
+    if (agentsFile && !config.agents.empty()) {
+        for (const fs::path& skill : orchestratorSkillFolders(config.pluginDir)) {
+            allowed += "," + readRule(skill.string());
+        }
     }
     allowed += ",WebSearch,WebFetch";
     if (!config.agents.empty()) {
