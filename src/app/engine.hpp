@@ -38,6 +38,7 @@
 #include "comp/layer_stack.hpp"
 #include "core/error.hpp"
 #include "core/time.hpp"
+#include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
@@ -1240,6 +1241,9 @@ public:
     // ADR-3186: the blocks the snapshot and the edit history also restore, which document.patch does not write
     // ("shaders"). `projectBlock`, `checkProjectBlock` and `applyProjectBlocks` take them like the patchable ones.
     [[nodiscard]] static std::span<const std::string_view> snapshotOnlyProjectBlocks();
+    // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
+    // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
+    [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
     // The directory a block's file references are relative to: the project's own, as `projectDocument` writes them.
     [[nodiscard]] std::filesystem::path projectBlockDir() const;
     // The block as a save writes it now.
@@ -1616,6 +1620,7 @@ private:
     RenderSettings render_;
     rendering::EditorDraft editorDraft_; // ADR-2203
     seq::TimelineGroups timelineGroups_;   // ADR-2900
+    params::CreativeDirection creativeDirection_; // ADR-3203
     std::uint64_t timelineGroupsRevision_ = 0;
     // A block this build could not read (a later version, a hand edit gone wrong): written back unchanged until a
     // patch replaces it, so opening and saving a project never destroys it.

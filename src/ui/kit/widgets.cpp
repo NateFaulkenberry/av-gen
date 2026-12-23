@@ -81,6 +81,7 @@ bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, c
     rec.contentMin = ImVec2(at.x + pad.x, y + pad.y);
     rec.contentMax = ImVec2(at.x + box.x - pad.x, y + box.y - pad.y);
     rec.busy = busy;
+    rec.text.assign(text);
     ++rec.draws;
     if (busy) {
         drawTurned(dl, ImVec2(at.x + pad.x, y + (box.y - glyph.y) * 0.5f), glyph, textColour);
