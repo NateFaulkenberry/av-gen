@@ -151,6 +151,16 @@ struct Call {
     }
 };
 
+// A bundle a script could write into art/, with no window and no Dock icon: it only says that it ran.
+void writeProbeApp(const fs::path& app, const fs::path& ran) {
+    writeFile(app / "Contents" / "Info.plist",
+              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key>"
+              "<string>org.example.avgen-probe</string><key>CFBundleExecutable</key><string>probe</string>"
+              "<key>CFBundlePackageType</key><string>APPL</string><key>LSBackgroundOnly</key><true/></dict></plist>\n");
+    writeFile(app / "Contents" / "MacOS" / "probe", "#!/bin/sh\necho ran > '" + ran.string() + "'\n");
+    fs::permissions(app / "Contents" / "MacOS" / "probe", fs::perms::owner_all);
+}
+
 } // namespace
 
 TEST_CASE("A cancelled Blender run leaves nothing running: a process that left its group is stopped too, another run's and "
@@ -318,15 +328,9 @@ TEST_CASE("Negative: an art script cannot start a program outside its sandbox th
     }
     const fs::path root = freshDir("launch");
     const fs::path project = root / "proj";
-    // A bundle a script could write into art/, with no window and no Dock icon: it only says that it ran.
     const fs::path app = project / "art" / "Probe.app";
     const fs::path ran = root / "ran.txt";
-    writeFile(app / "Contents" / "Info.plist",
-              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key>"
-              "<string>org.example.avgen-probe</string><key>CFBundleExecutable</key><string>probe</string>"
-              "<key>CFBundlePackageType</key><string>APPL</string><key>LSBackgroundOnly</key><true/></dict></plist>\n");
-    writeFile(app / "Contents" / "MacOS" / "probe", "#!/bin/sh\necho ran > '" + ran.string() + "'\n");
-    fs::permissions(app / "Contents" / "MacOS" / "probe", fs::perms::owner_all);
+    writeProbeApp(app, ran);
     ai::ArtLane lane;
     lane.configure(blenderConfig(root));
     lane.setProject(project);
@@ -336,6 +340,127 @@ TEST_CASE("Negative: an art script cannot start a program outside its sandbox th
     CHECK(r.result.at("output").at("steps").at(0).at("ok") == false);
     CHECK_FALSE(waitFor([&] { return fs::exists(ran); }, 1.5));
     lane.stop();
+    fs::remove_all(root);
+}
+
+// The applications themselves (hidden: set the variables and run under tools/gpu-lock.sh). A script in each one's own
+// Python starts a process that leaves its group; the cancel stops that and the application, and the person's own copy of
+// the application, open at the same time, goes on. The script also asks Launch Services to open a bundle: refused in the
+// run, while the person's copy, asking the same way for its own, is answered (so the question itself is a good one).
+TEST_CASE("Real Blender and Houdini: a cancel stops a process their script detached, and never the person's own copy",
+          "[.][blender][houdini][art][adr3193]") {
+    const char* blender = std::getenv("AVGEN_TEST_BLENDER");
+    const char* blenderMcp = std::getenv("AVGEN_TEST_BLENDER_MCP");
+    const char* hython = std::getenv("AVGEN_TEST_HYTHON");
+    const char* home = std::getenv("HOME");
+    if (blender == nullptr || blenderMcp == nullptr || hython == nullptr || home == nullptr) {
+        SKIP("set AVGEN_TEST_BLENDER, AVGEN_TEST_BLENDER_MCP and AVGEN_TEST_HYTHON");
+    }
+    const fs::path root = freshDir("real");
+    const fs::path project = root / "proj";
+    const fs::path pid = project / "art" / "escaped.pid";
+    const KillAtEnd cleanup{{pid}};
+    fs::create_directories(pid.parent_path());
+    const fs::path ran = root / "ran.txt";
+    const fs::path personRan = root / "person_ran.txt";
+    const fs::path status = project / "art" / "launch.txt";
+    writeProbeApp(project / "art" / "Probe.app", ran);
+    writeProbeApp(root / "person" / "Probe.app", personRan);
+    const auto launch = [](const fs::path& app, const fs::path& answer) {
+        return fmt::format("import ctypes\n"
+                           "cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')\n"
+                           "ls = ctypes.CDLL('/System/Library/Frameworks/CoreServices.framework/CoreServices')\n"
+                           "cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p\n"
+                           "cf.CFURLCreateFromFileSystemRepresentation.argtypes = "
+                           "[ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_ubyte]\n"
+                           "ls.LSOpenCFURLRef.argtypes = [ctypes.c_void_p, ctypes.c_void_p]\n"
+                           "ls.LSOpenCFURLRef.restype = ctypes.c_int32\n"
+                           "path = b'{}'\n"
+                           "status = ls.LSOpenCFURLRef(cf.CFURLCreateFromFileSystemRepresentation(None, path, len(path), 1), None)\n"
+                           "with open('{}', 'w') as f:\n"
+                           "    f.write(str(status))\n",
+                           app.string(), answer.string());
+    };
+    const std::string script = launch(project / "art" / "Probe.app", status) +
+                               fmt::format("import os, time\n"
+                                           "if os.fork() == 0:\n"
+                                           "    os.setsid()\n"
+                                           "    if os.fork() == 0:\n"
+                                           "        with open('{0}.part', 'w') as f:\n"
+                                           "            f.write(str(os.getpid()))\n"
+                                           "        os.rename('{0}.part', '{0}')\n"
+                                           "        time.sleep(600)\n"
+                                           "    os._exit(0)\n"
+                                           "time.sleep(600)\n",
+                                           pid.string());
+    const std::string personScript =
+        launch(root / "person" / "Probe.app", root / "person" / "launch.txt") + "import time\ntime.sleep(600)\n";
+    // The person's copy: the same program, outside every run, with preferences of its own under the test's folder.
+    const auto personal = [&](const char* program, std::vector<std::string> args) {
+        ::setenv("BLENDER_USER_RESOURCES", (root / "person").c_str(), 1);
+        std::vector<char*> argv{const_cast<char*>(program)};
+        for (std::string& a : args) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        pid_t p = -1;
+        REQUIRE(::posix_spawn(&p, program, nullptr, nullptr, argv.data(), environ) == 0);
+        ::unsetenv("BLENDER_USER_RESOURCES");
+        return p;
+    };
+    pid_t person = -1;
+    api::CallResult result;
+    SECTION("Blender") {
+        person = personal(blender, {"-b", "--factory-startup", "--python-expr", personScript});
+        ai::ArtLaneConfig c;
+        c.blender = blender;
+        c.blenderMcp = blenderMcp;
+        c.home = home;
+        c.tempParent = root;
+        ai::ArtLane lane;
+        lane.configure(c);
+        lane.setProject(project);
+        Call call([&](const std::function<bool()>& cut) { return lane.call("blender.run", json{{"code", script}}, cut); });
+        const bool started = waitFor([&] { return fs::exists(pid); }, 90.0);
+        call.cut.store(true);
+        call.join();
+        INFO(call.result.toWire().dump());
+        CHECK(started);
+        result = call.result;
+        lane.stop();
+    }
+    SECTION("Houdini") {
+        person = personal(hython, {"-c", personScript});
+        ai::HoudiniConfig c;
+        c.hython = hython;
+        c.home = home;
+        c.tempParent = root;
+        ai::HoudiniLane lane;
+        lane.configure(c);
+        Call call([&](const std::function<bool()>& cut) { return lane.call("houdini.run", json{{"code", script}}, project, cut); });
+        const bool started = waitFor([&] { return fs::exists(pid); }, 90.0);
+        call.cut.store(true);
+        call.join();
+        INFO(call.result.toWire().dump());
+        CHECK(started);
+        result = call.result;
+        lane.stop();
+    }
+    CHECK(waitFor([&] { return fs::exists(personRan); }, 60.0));
+    const bool lives = ::waitpid(person, nullptr, WNOHANG) == 0;
+    ::kill(person, SIGKILL);
+    ::waitpid(person, nullptr, 0);
+    CHECK(lives);
+    // Refused, and nothing ran: the answer is Launch Services' own error, not a script that failed before it asked.
+    REQUIRE(fs::exists(status));
+    int code = 0;
+    std::ifstream(status) >> code;
+    CHECK(code != 0);
+    CHECK_FALSE(fs::exists(ran));
+    REQUIRE(pidIn(pid) > 1);
+    CHECK(waitFor([&] { return !alive(pidIn(pid)); }, 2.0));
+    REQUIRE(result.error.has_value());
+    CHECK(result.error->code == ai::ToolErrorCode::Cancelled);
     fs::remove_all(root);
 }
 
