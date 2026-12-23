@@ -107,7 +107,8 @@ Outcome<ModelFolder> locateModel(std::span<const fs::path> roots) {
 std::vector<fs::path> defaultModelRoots(const fs::path& exeDir, const fs::path& sourceDir) {
     std::vector<fs::path> roots;
     if (const char* env = std::getenv("AVGEN_BEAT_THIS_DIR"); env != nullptr && *env != '\0') {
-        roots.emplace_back(env);
+        // An explicit folder is the only one asked: a broken one is reported as broken, not quietly replaced by another.
+        return {fs::path(env)};
     }
     if (!exeDir.empty()) {
         roots.push_back(exeDir / "models" / "beat_this");

@@ -126,6 +126,11 @@ TEST_CASE("New project: several audio files make the same project as adding the 
     }
     s = flow->onCall(CallOutcome::success(json{}));
     REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.analyze_song");
+    s = flow->onCall(CallOutcome::success(json{{"cached", true}, {"state", "done"}}));
+    CHECK(s.call.tool.name == "audio.use_analysis");
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "project.save");
     s = flow->onCall(CallOutcome::success(json{}));
     REQUIRE(s.kind == StepKind::Done);
@@ -150,7 +155,7 @@ TEST_CASE("New project: a stem that does not import is a notice, the rest still 
     s = flow->onCall(CallOutcome::success(json{}));
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "audio.analyze_song");
-    s = flow->onCall(CallOutcome::success(json{{"cached", true}})); // nothing left to wait for
+    s = flow->onCall(CallOutcome::success(json{{"cached", true}, {"state", "done"}})); // nothing left to wait for
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "audio.use_analysis");
     s = flow->onCall(CallOutcome::success(json{}));
@@ -699,7 +704,7 @@ TEST_CASE("External references are the engine's word, or not in this build", "[s
 }
 
 TEST_CASE("New project: an analysis that fails is one notice, the project is still made and saved", "[studio][flows][music]") {
-    for (const int how : {0, 1, 2}) {
+    for (const int how : {0, 1, 2, 3, 4}) {
         NewProjectRequest r;
         r.name = "Tide Garden";
         r.location = kLocation;
@@ -714,9 +719,17 @@ TEST_CASE("New project: an analysis that fails is one notice, the project is sti
         } else if (how == 1) { // the job fails
             s = flow->onCall(CallOutcome::success(json{{"job", "job-1"}, {"state", "queued"}}));
             REQUIRE(s.call.tool.name == "job.status");
-            s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "failed"}}));
+            s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "failed"},
+                                                       {"error", json{{"code", "FAILED"}, {"message", "no sound"}}}}));
+        } else if (how == 3) { // the job disappears
+            s = flow->onCall(CallOutcome::success(json{{"job", "job-1"}, {"state", "queued"}}));
+            REQUIRE(s.call.tool.name == "job.status");
+            s = flow->onCall(CallOutcome::failure("NOT_FOUND", "no such job"));
+        } else if (how == 4) { // cancelled, with no error to read
+            s = flow->onCall(CallOutcome::success(json{{"job", "job-1"}, {"state", "running"}}));
+            s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "cancelled"}, {"error", nullptr}}));
         } else { // it works, but the answer cannot be stored
-            s = flow->onCall(CallOutcome::success(json{{"cached", true}}));
+            s = flow->onCall(CallOutcome::success(json{{"cached", true}, {"state", "done"}}));
             REQUIRE(s.call.tool.name == "audio.use_analysis");
             s = flow->onCall(CallOutcome::failure("FAILED_PRECONDITION", "run audio.analyze_song first"));
         }

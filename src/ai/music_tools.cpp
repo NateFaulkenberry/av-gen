@@ -1410,6 +1410,10 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
     music::ProviderAnswer<providers::apple::AppleAnalysis> apple;
     {
         CancelBridge bridge(cancelled);
+        if (cancelled && cancelled()) { // asked to stop before any provider ran
+            out.cancelled = true;
+            return out;
+        }
         beat = music::askBeatThis(input.providers.beatThis, input.songHash, input.audio, cache,
                                   providerControl(haveBeats, kBeatsWeight, bridge));
         if (wasCancelled(beat) || (cancelled && cancelled())) {

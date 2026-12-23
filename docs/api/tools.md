@@ -11,7 +11,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 ## Domains
 
 - [asset](#asset) (8)
-- [audio](#audio) (13)
+- [audio](#audio) (14)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
@@ -219,11 +219,11 @@ Output schema: `{"additionalProperties":false,"properties":{"key":{"description"
 
 MCP name `audio_analyze_song`. Class `job`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
 
-Find the song's sections, its key and its loudness in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when all of them are already found; otherwise it does only what is missing, and `parts` says for each one done, cached or unavailable (with the reason: one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache; audio.get_song_overview reads it, and audio.apply_sections writes the sections into the project.
+Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's analysis (section starts and key). Returns at once with cached: true only when every part is already found and no installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache and the project changes in no way: audio.get_song_overview reads it, audio.use_analysis stores the chosen answers in the project, and audio.apply_sections writes the sections into the timeline.
 
 Input: none.
 
-Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when the sections were already found: no job was started","type":"boolean"},"found":{"description":"Whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"parts":{"description":"{sections, key, loudness}, each {state: cached, done, unavailable, reason}"},"sections":{"description":"How many sections","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when everything was already found and no installed source is left to ask: no job was started","type":"boolean"},"found":{"description":"Whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"parts":{"description":"{beats, sections, key, loudness}, each {state: cached, done, unavailable, reason, source, passedOver}"},"sections":{"description":"How many sections","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
 
 ### `audio.get_song_overview`: The whole song at a glance
 
@@ -326,6 +326,16 @@ Write the sections audio.analyze_song found into the project as one undoable ste
 Input: none.
 
 Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"True when the sections were written","type":"boolean"},"kept":{"description":"What was kept because a person set it","items":{"description":"A kept section","type":"string"},"type":"array"},"keptCount":{"description":"How many were kept","type":"integer"},"sections":{"description":"Sections in the project now","type":"integer"},"summary":{"description":"In words","type":"string"}},"required":["applied","sections","kept"],"type":"object"}`
+
+### `audio.use_analysis`: Store the chosen beats, sections and key in the project
+
+MCP name `audio_use_analysis`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Choose the best answer for the song's beats and bar lines (Beat This!, else the engine), section starts (Apple, else the engine) and key (Apple, else the engine) from what audio.analyze_song kept, and write them into the project as one undoable step. With them stored, the project plays, seeks and renders the same beats on every Mac, whatever analysis is installed there. Needs audio.analyze_song to have run: it refuses with a plain reason otherwise. Says what changed (tempo, beat count, beats per bar, sections, key, and where each came from) and, for every source that could have answered and did not, why. Replaces a previous stored analysis of this song, so call it once for a new song and again only when asked to. Changes nothing but this one block. Refused in a live show.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"False when the project already held exactly these answers","type":"boolean"},"before":{"description":"{tempoBpm, beatCount, beatsFrom, beatsPerBar, sections, key} before"},"noAnswer":{"description":"{beats, sections, key}: the reason, for a part nothing could answer"},"now":{"description":"The same, after"},"passedOver":{"description":"{part, source, reason}: a source that could have answered and did not","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sources":{"description":"{beats, sections, key}: the source of each stored answer, or null"}},"required":["applied","before","now","sources"],"type":"object"}`
 
 ## camera
 

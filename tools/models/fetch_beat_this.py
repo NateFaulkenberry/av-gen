@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the official Beat This! checkpoint, converts it to Core ML and writes models/beat_this/ for the build.
 
-  python3 tools/models/fetch_beat_this.py [--variant final|small] [--precision 32|16] [--out DIR] [--venv DIR]
+  python3 tools/models/fetch_beat_this.py [--variant final|small] [--precision 16|32] [--out DIR] [--venv DIR]
 
 Beat This! (CPJKU/beat_this) is MIT-licensed, code and weights. The weights are never committed: this script downloads
 the official checkpoint, checks its pinned sha256, converts it in a virtual environment OUTSIDE the repository
@@ -112,7 +112,7 @@ def fetch_code(work):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--variant", choices=["final", "small"], default="final")
-    ap.add_argument("--precision", choices=["32", "16"], default="32")
+    ap.add_argument("--precision", choices=["32", "16"], default="16")
     ap.add_argument("--out", default=os.path.join(REPO, "models", "beat_this"))
     ap.add_argument("--venv", default=os.path.expanduser("~/Library/Caches/avgen-models/venv-beat-this"))
     ap.add_argument("--work", default=os.path.expanduser("~/Library/Caches/avgen-models/beat-this-work"))

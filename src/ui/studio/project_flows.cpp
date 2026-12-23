@@ -697,19 +697,26 @@ private:
             notices_.push_back(analysisNotice(errorOf(o).message));
             return save();
         }
-        // A cached answer has no job to wait for.
-        std::string state = o.result.contains("job") || o.result.contains("state")
-                                ? o.result.value("state", std::string{})
-                                : std::string("succeeded");
+        // analyze_song answers "done" (cached: no job) or a job's state; job.status answers the job's own record, whose
+        // `error` is an object {code, message} once it failed.
+        std::string state = o.result.value("state", std::string{});
+        if (state == "done" || o.result.value("cached", false)) {
+            state = "succeeded";
+        }
         if (state == "queued" || state == "preparing" || state == "running") {
             stage_ = Stage::Analysing;
-            if (o.result.contains("job")) {
-                jobId_ = o.result.value("job", std::string{}); // analyze_song's answer; job.status's has "id"
+            if (const auto j = o.result.find("job"); j != o.result.end() && j->is_string()) {
+                jobId_ = j->get<std::string>(); // analyze_song's answer; job.status's record has "id"
             }
             return callStep(tool::job_status, json{{"id", jobId_}});
         }
         if (state != "succeeded") {
-            std::string why = o.result.value("error", std::string{});
+            std::string why;
+            if (const auto e = o.result.find("error"); e != o.result.end() && e->is_object()) {
+                if (const auto m = e->find("message"); m != e->end() && m->is_string()) {
+                    why = m->get<std::string>();
+                }
+            }
             if (why.empty()) {
                 why = "the analysis " + (state.empty() ? std::string("did not finish") : state);
             }
