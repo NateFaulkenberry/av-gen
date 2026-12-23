@@ -197,6 +197,18 @@ private:
 enum class LiveQualityLevel : std::uint8_t { Ultra, High, Medium, Low, Emergency };
 inline constexpr std::size_t kLiveQualityLevels = 5;
 
+// ADR-3191: the ceiling a ladder level puts on a placed volume's shadow march (steps a sample). Ultra is the tier's own.
+[[nodiscard]] constexpr std::uint32_t liveVolumeShadowStepsCeiling(LiveQualityLevel level) {
+    switch (level) {
+    case LiveQualityLevel::Ultra: return 8;
+    case LiveQualityLevel::High: return 4;
+    case LiveQualityLevel::Medium: return 2;
+    case LiveQualityLevel::Low:
+    case LiveQualityLevel::Emergency: return 0;
+    }
+    return 0;
+}
+
 [[nodiscard]] constexpr const char* liveQualityLevelName(LiveQualityLevel level) {
     switch (level) {
     case LiveQualityLevel::Ultra: return "Ultra";

@@ -1,4 +1,5 @@
 #include "rendering/volume_renderer.hpp"
+#include "rendering/volume_shadow_choice.hpp"
 #include "gpu/frame_input_hash.hpp"
 
 #include "gpu/pipeline_compile.hpp"
@@ -16,6 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace avgen::rendering {
 
@@ -86,7 +90,9 @@ struct VolumeRenderer::Impl {
     // ADR-919: the step counts the tier's floor last raised, from and to, so the raise is logged
     // once when it starts or changes rather than every frame.
     int loggedFloorFrom = -1;
+    std::set<std::string> warnedVolumeNames; // ADR-3176: a name that did not resolve, said once
     int loggedFloorTo = -1;
+    std::uint32_t loggedShadowCap = 0; // ADR-3191: the wanted-volume count the cap's note was last said for
 };
 
 VolumeRenderer::VolumeRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
@@ -552,15 +558,65 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
     //
     // Slots past `mediumCount` stay zero, and lane 0's `.w` (the radius) at zero is the per-slot
     // gate the march tests, so an unused slot costs one comparison.
+    std::uint32_t placedShaded = 0;
     {
-        u.mediaInfo = glm::vec4(static_cast<float>(scene.atmospherics.mediumCount), 0.0f, 0.0f, 0.0f);
+        // ADR-3176: how many steps the shadow march takes through a placed volume, when any volume shades itself.
+        float volumeShadowSteps = 0.0f;
+        // ADR-3191: which volumes shade themselves this frame. Over the tier's cap the nearest to the camera keep it
+        // and the rest draw unshadowed; said once per change, never per frame.
+        std::vector<glm::vec3> centres;
+        std::vector<bool> wants;
+        for (std::size_t slot = 0; slot < world::kMaxMedia && slot < scene.atmospherics.mediumCount; ++slot) {
+            const auto& m = scene.atmospherics.media[slot];
+            const bool isVolume = m.kind == static_cast<std::uint32_t>(world::EffectKind::Volume);
+            centres.emplace_back(m.lane[0].x, m.lane[0].y, m.lane[0].z);
+            wants.push_back(isVolume && m.lane[4].z > 0.0f && quality.volumeShadowSteps > 0);
+        }
+        const std::vector<bool> shaded = chooseShadowedVolumes(centres, wants, scene.camera.position,
+                                                               quality.volumeShadowedMax);
+        placedShaded = static_cast<std::uint32_t>(std::count(shaded.begin(), shaded.end(), true));
+        const auto wantedCount = static_cast<std::uint32_t>(std::count(wants.begin(), wants.end(), true));
+        if (wantedCount > std::count(shaded.begin(), shaded.end(), true)) {
+            if (im.loggedShadowCap != wantedCount) {
+                im.loggedShadowCap = wantedCount;
+                log::info("{} placed volumes shade themselves; this tier shades the {} nearest the camera and draws "
+                          "the rest unshadowed", wantedCount, quality.volumeShadowedMax);
+            }
+        } else {
+            im.loggedShadowCap = 0;
+        }
         for (std::size_t slot = 0; slot < world::kMaxMedia; ++slot) {
             const bool live = slot < scene.atmospherics.mediumCount;
             for (std::size_t lane = 0; lane < world::kMediumLanes; ++lane) {
                 u.media[slot * world::kMediumLanes + lane] =
                     live ? scene.atmospherics.media[slot].lane[lane] : glm::vec4(0.0f);
             }
+            if (live && scene.atmospherics.media[slot].kind == static_cast<std::uint32_t>(world::EffectKind::Volume)) {
+                // The grid names are the scene's; their slots are this frame's. A name that is not an enabled grid
+                // field leaves the slot at -1 and the volume draws nothing -- said once, never silently.
+                glm::vec4& l4 = u.media[slot * world::kMediumLanes + 4];
+                const world::MediumSource& names = scene.atmospherics.mediaSource[slot];
+                const auto resolve = [&](const char* name, const char* what) {
+                    if (name[0] == '\0') {
+                        return -1;
+                    }
+                    const int found = fields != nullptr ? fields->slotOf(name) : -1;
+                    if (found < 0 && im.warnedVolumeNames.insert(std::string(what) + ":" + name).second) {
+                        log::warn("a placed volume's {} '{}' is not an enabled field of the scene; the volume draws "
+                                  "nothing for it", what, name);
+                    }
+                    return found;
+                };
+                l4.x = static_cast<float>(resolve(names.grid, "grid"));
+                l4.y = static_cast<float>(resolve(names.temperature, "temperature grid"));
+                if (slot < shaded.size() && shaded[slot]) {
+                    volumeShadowSteps = static_cast<float>(std::min(quality.volumeShadowSteps, 16u));
+                } else {
+                    l4.z = 0.0f;
+                }
+            }
         }
+        u.mediaInfo = glm::vec4(static_cast<float>(scene.atmospherics.mediumCount), volumeShadowSteps, 0.0f, 0.0f);
     }
     gpu::writeBuffer(im.context.queue(), im.uniforms, 0, &u, sizeof(u));
 
@@ -572,6 +628,8 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
     stats_.media = static_cast<std::uint32_t>(scene.atmospherics.mediumCount);
     stats_.mediaDropped = scene.atmospherics.mediaDropped;
     stats_.shadowSteps = static_cast<std::uint32_t>(std::clamp(env.volumeShadowSteps, 0, 16));
+    stats_.placedShadowSteps = static_cast<std::uint32_t>(u.mediaInfo.y);
+    stats_.placedShaded = placedShaded;
     stats_.halfResolution = im.half.width() < width || im.half.height() < height;
     stats_.resolutionScale = resolutionScale;
     stats_.marchWidth = im.half.width();

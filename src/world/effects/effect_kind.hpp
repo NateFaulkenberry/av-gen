@@ -101,6 +101,9 @@ enum class EffectKind : std::uint8_t {
     Bubble = 45,      // a thin-film sphere: interference colour, reflection, rim lensing, a triggered pop
     Portal = 46,      // an opening with a swirling rim and an interior with depth (no Remote View)
     RealityTear = 47, // a jagged crack in space: white-hot edges, a void inside, the image sheared apart
+    // A placed volume with its own colour (ADR-3176): a box in the world holding a density grid -- a Houdini smoke or
+    // pyro, still or moving -- with its own albedo, density, emission and self-shadow. The fifth placed medium.
+    Volume = 48,
 };
 
 // Derived from the registry's schemas rather than written out here, so a type whose name does not

@@ -159,6 +159,14 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    the same way and plays on the scene's clock: frame 0 shows at `frameStart` seconds (0 unless you set it; set it to
    start the puff on a beat), then the frames follow at `frameRate`, blended, holding the last one (or `"loop": true`).
    A seek or a render of any range shows the same frame as a play. Capture at two times to see it move.
+   A volume has two ways in, and the choice is about the air. Set `environment.volumeDensityField` when the volume IS the
+   scene's air (a fog, a cloud bank that replaces the fog: one density, the fog's colour, nothing else in that air). Add the
+   file's `volume` block to the scene's `/effects` (as `/effects` holding it when there is no list yet, else `/effects/-`) instead when it should STAND in the world beside the scene's fog with a colour,
+   glow or shadow of its own (a green smoke, a glowing plume, two clouds of different colours): the `grid` and `field`
+   blocks are needed either way, and the effect's `grid` row names that field. Then set `color` for what the smoke scatters
+   the lights with, `emission` and `emissionColor` for a glow, `density` for how thick it is, and `selfShadow` above 0 to
+   darken its far side from the lights (it costs more, so only where it shows). Several can stand in one scene (the march
+   holds four placed media of every kind together). Keep the block's `"timing": {"fadeIn": 0, "fadeOut": 0}`: an effect with the default fade-in is not drawn at the first moment, so a still frame at second 0 would show nothing. Capture to look at its colour before the glow.
    Moving rigid pieces (a fracture: a GLB with one clip, from Houdini through Blender) and a model with node animation
    (a door, a wheel) are placed held on the clip's first frame: `document.patch {document: "scene"}` adding to `/nodes/-` `{"name": <node>, "kind": "gltf", "asset":
    <the id>, "animation": {"state": <clip>, "speed": 0}}` (without it the clip would loop from the start). Then cue the clip once at its moment in the project's sequence with

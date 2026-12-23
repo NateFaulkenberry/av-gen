@@ -441,7 +441,12 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                             {"grid", {{"name", arg}, {"mode", "scalar"}, {"resolution", {8, 8, 8}},
                                       {"boundsMin", {-4, -4, -4}}, {"boundsMax", {4, 4, 4}}, {"initialFile", rel}}},
                             {"field", {{"name", arg + "Density"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", arg}}}}},
-                            {"environment", {{"volumeDensityField", arg + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}}};
+                            {"environment", {{"volumeDensityField", arg + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}},
+                            {"volume", {{"id", arg}, {"type", "volume"}, {"name", arg}, {"owner", {{"kind", "world"}}},
+                                        {"timing", {{"fadeIn", 0.0}, {"fadeOut", 0.0}}},
+                                        {"parameters", {{"centerX", 0.0}, {"centerY", 0.0}, {"centerZ", 0.0}, {"sizeX", 8.0},
+                                                        {"sizeY", 8.0}, {"sizeZ", 8.0}, {"density", 1.0},
+                                                        {"grid", arg + "Density"}, {"temperatureGrid", ""}}}}}};
             ok = ok && writeFile(out + "/" + arg + ".volume.json", desc.dump(1), err);
             steps.push_back(step(op, arg, ok, err));
         } else if (op == "volumeframes") {
@@ -474,7 +479,12 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
                             {"file", rel}, {"format", "float32"}, {"frames", count}, {"fps", 24.0}, {"peak", 1.0},
                             {"grid", grid},
                             {"field", {{"name", asset + "Density"}, {"kind", "field"}, {"field", {{"kind", "grid"}, {"reference", asset}}}}},
-                            {"environment", {{"volumeDensityField", asset + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}}};
+                            {"environment", {{"volumeDensityField", asset + "Density"}, {"volumeDensity", 1.0}, {"fogHeightFalloff", 0.0}}},
+                            {"volume", {{"id", asset}, {"type", "volume"}, {"name", asset}, {"owner", {{"kind", "world"}}},
+                                        {"timing", {{"fadeIn", 0.0}, {"fadeOut", 0.0}}},
+                                        {"parameters", {{"centerX", 0.0}, {"centerY", 0.0}, {"centerZ", 0.0}, {"sizeX", 8.0},
+                                                        {"sizeY", 8.0}, {"sizeZ", 8.0}, {"density", 1.0},
+                                                        {"grid", asset + "Density"}, {"temperatureGrid", ""}}}}}};
             ok = ok && writeFile(out + "/" + asset + ".volume.json", desc.dump(1), err);
             steps.push_back(step(op, arg, ok, err));
         } else if (op == "pieces") {

@@ -74,7 +74,7 @@ constexpr std::string_view kProbeName = "conformance probe";
     // auroras' worth. Asked and answered yes: `auroras` is compared whole below, lane for lane.
     // 2596 -> 2660 for ADR-1641: two more vec4s per aurora (the ribbons). The same answer.
     // 2660 -> 2692 for ADR-1652: one more vec4 per aurora (the ribbons' pulse). The same answer.
-    static_assert(sizeof(AtmosphericFrame) == 2692,
+    static_assert(sizeof(AtmosphericFrame) == 2692 + sizeof(MediumSource) * kMaxMedia,
                   "AtmosphericFrame changed size: check that frameDiffers still reads all of it");
     if (a.cometCount != b.cometCount || a.auroraCount != b.auroraCount ||
         a.cometSteps != b.cometSteps || a.mediumCount != b.mediumCount ||
@@ -87,6 +87,8 @@ constexpr std::string_view kProbeName = "conformance probe";
     // Lanes are `vec4` and the only sub-word member is padded explicitly, so the whole array
     // compares with no indeterminate byte in it -- which the preamble above is the story of.
     static_assert(sizeof(MediumSlot) == sizeof(glm::vec4) * kMediumLanes + 16);
+    static_assert(sizeof(MediumSource) == 80); // two char[40]: no padding
+    if (std::memcmp(&a.mediaSource, &b.mediaSource, sizeof(a.mediaSource)) != 0) { return true; } // ADR-3176
     return std::memcmp(&a.media, &b.media, sizeof(a.media)) != 0;
 }
 

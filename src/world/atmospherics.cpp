@@ -869,6 +869,9 @@ void buildAtmosphericFrame(std::span<const EffectInstance> effects, const Effect
     for (auto& slot : out.media) {
         slot = MediumSlot{};
     }
+    for (auto& names : out.mediaSource) {
+        names = MediumSource{};
+    }
     for (std::size_t i = 0; i < counts.vortices && out.mediumCount < kMaxMedia; ++i) {
         const ResolvedAtmospheric& rv = vortices[i];
         if (rv.effect == nullptr) {
@@ -897,6 +900,9 @@ void buildAtmosphericFrame(std::span<const EffectInstance> effects, const Effect
         // What is left here is one call with the flow attached, which is the whole of it.
         packMediumSlot(*rv.effect, rv.envelope, out.media[out.mediumCount],
                        MediumFlowInput{rv.flow, rv.flowInfluence});
+        if (schema->resolve.source != nullptr) {
+            schema->resolve.source(*rv.effect, out.mediaSource[out.mediumCount]);
+        }
         ++out.mediumCount;
     }
     // Everything the resolve could not seat. ADR-560: this number had one reader in the whole tree

@@ -300,7 +300,7 @@ TEST_CASE("every kind registers the leaf the panel's field row names",
         CHECK(r.clean() == samplesFields);
         subscribed += samplesFields ? 1u : 0u;
     }
-    CHECK(subscribed == 6); // comet, aurora, vortex, shower, fog, tornado
+    CHECK(subscribed == 7); // comet, aurora, vortex, shower, fog, tornado, volume (ADR-3176)
 }
 
 TEST_CASE("a comet subscribed to the wind is moved by where it is, not only by when",

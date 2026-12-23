@@ -270,6 +270,86 @@ fn mediumTornadoUniforms(s: u32) -> TornadoUniformsWgsl {
                                mediaLane(s, 12u));
 }
 
+// ADR-3176: the placed volume with its own colour -- a box holding a density grid, with its own albedo, glow and
+// self-shadow. Lanes: 0 centre + bound radius, 1 half-extents + extinction per metre, 2 albedo + scene-light weight,
+// 3 glow rgb + temperature follow, 4 (density slot, temperature slot, self-shadow), 5 (cos yaw, sin yaw).
+const kMediumKindVolume: u32 = 48u; // EffectKind::Volume
+
+// The grid reading at `p` for a placed volume: the box stretches the grid's data over itself, so the point is turned into
+// the box's own frame, divided by its size, and mapped onto the grid's bounds. Zero outside the box, exactly.
+fn volumeGridAt(s: u32, slot: i32, p: vec3<f32>) -> f32 {
+    if (!fieldValid(slot)) {
+        return 0.0;
+    }
+    let fi = u32(slot);
+    let l0 = mediaLane(s, 0u);
+    let half = mediaLane(s, 1u).xyz;
+    let rot = mediaLane(s, 5u);
+    let d = p - l0.xyz;
+    let local = vec3<f32>(rot.x * d.x + rot.y * d.z, d.y, -rot.y * d.x + rot.x * d.z);
+    let u = local / (2.0 * half) + vec3<f32>(0.5);
+    if (any(u < vec3<f32>(0.0)) || any(u > vec3<f32>(1.0))) {
+        return 0.0;
+    }
+    return gridScalarOf(fi, u);
+}
+
+// The grid's scalar reading at the box's own coordinate `u` (0..1 across each axis of the data): `gridScalarAt`'s result
+// for the point `lo + u * (hi - lo)`, with the record read once and the eight neighbours' indices worked out once, not
+// eight times. A placed volume samples this at every march step and every shadow step, so the cost is the gather.
+fn gridScalarOf(fi: u32, u: vec3<f32>) -> f32 {
+    let res4 = fieldBlock.fields[fi].gridRes;
+    if (res4.w < 0.5) {
+        return 0.0;
+    }
+    let bounds1 = fieldBlock.fields[fi].gridBounds1;
+    let res = vec3<i32>(res4.xyz);
+    if (res.x <= 0 || res.y <= 0 || res.z <= 0) {
+        return 0.0;
+    }
+    let comps = i32(bounds1.w + 0.5);
+    let bits = u32(res4.w + 0.5);
+    let chosen = i32((bits >> 2u) & 7u) - 1; // the same channel rule as `gridScalarAt`
+    let channel = select(select(0, 1, comps == 2), chosen, chosen >= 0);
+    if (channel >= comps) {
+        return 0.0;
+    }
+    let base = i32(fieldBlock.fields[fi].gridBounds0.w + 0.5);
+    // `u` is 0..1 over the data, so cell i is centred at (i + 0.5) / n: the cell coordinate is u * n - 0.5.
+    let coord = u * vec3<f32>(res) - vec3<f32>(0.5);
+    let fl = floor(coord);
+    let f = coord - fl;
+    let i0 = vec3<i32>(fl);
+    let wraps = (bits & 2u) != 0u;
+    var lo = i0;
+    var hi = i0 + vec3<i32>(1);
+    if (wraps) {
+        lo = vec3<i32>(gridAxisIndex(lo.x, res.x, true), gridAxisIndex(lo.y, res.y, true), gridAxisIndex(lo.z, res.z, true));
+        hi = vec3<i32>(gridAxisIndex(hi.x, res.x, true), gridAxisIndex(hi.y, res.y, true), gridAxisIndex(hi.z, res.z, true));
+    } else {
+        lo = clamp(lo, vec3<i32>(0), res - vec3<i32>(1));
+        hi = clamp(hi, vec3<i32>(0), res - vec3<i32>(1));
+    }
+    let row = res.x;
+    let plane = res.x * res.y;
+    let o = base + channel;
+    let c000 = gridTable[u32(o + (lo.z * plane + lo.y * row + lo.x) * comps)];
+    let c100 = gridTable[u32(o + (lo.z * plane + lo.y * row + hi.x) * comps)];
+    let c010 = gridTable[u32(o + (lo.z * plane + hi.y * row + lo.x) * comps)];
+    let c110 = gridTable[u32(o + (lo.z * plane + hi.y * row + hi.x) * comps)];
+    let c001 = gridTable[u32(o + (hi.z * plane + lo.y * row + lo.x) * comps)];
+    let c101 = gridTable[u32(o + (hi.z * plane + lo.y * row + hi.x) * comps)];
+    let c011 = gridTable[u32(o + (hi.z * plane + hi.y * row + lo.x) * comps)];
+    let c111 = gridTable[u32(o + (hi.z * plane + hi.y * row + hi.x) * comps)];
+    let x00 = c000 + (c100 - c000) * f.x;
+    let x10 = c010 + (c110 - c010) * f.x;
+    let x01 = c001 + (c101 - c001) * f.x;
+    let x11 = c011 + (c111 - c011) * f.x;
+    let y0 = x00 + (x10 - x00) * f.y;
+    let y1 = x01 + (x11 - x01) * f.y;
+    return y0 + (y1 - y0) * f.z;
+}
+
 // The per-metre EXTINCTION for slot `s`. Kind-aware for the same reason `mediumShape` is: a
 // vortex and a fog bank share a lane layout because they share a field, and a tornado does not.
 // Reading `lane(1).w` unconditionally -- which both call sites used to do -- gives a tornado its
@@ -287,6 +367,9 @@ fn mediumScatterWeight(s: u32) -> f32 {
     if (mediumKind(s) == kMediumKindTornado) {
         return mediaLane(s, 12u).w;
     }
+    if (mediumKind(s) == kMediumKindVolume) {
+        return mediaLane(s, 2u).w;
+    }
     return mediaLane(s, 5u).z;
 }
 
@@ -294,10 +377,19 @@ fn mediumScatterWeight(s: u32) -> f32 {
 // vortex's, for the one shot that needed it -- so it answers zero rather than reading a lane that
 // means something else entirely.
 fn mediumCometResponse(s: u32) -> f32 {
-    if (mediumKind(s) == kMediumKindTornado) {
+    if (mediumKind(s) == kMediumKindTornado || mediumKind(s) == kMediumKindVolume) {
         return 0.0;
     }
     return mediaLane(s, 5u).x;
+}
+
+// ADR-3176: the colour a medium scatters the scene's light with. White for every kind but the placed volume, so the
+// scattered light of the fog, the vortex and the tornado is multiplied by exactly 1.
+fn mediumAlbedo(s: u32) -> vec3<f32> {
+    if (mediumKind(s) == kMediumKindVolume) {
+        return mediaLane(s, 2u).rgb;
+    }
+    return vec3<f32>(1.0);
 }
 
 // The dispatch the kind tag exists for.
@@ -313,12 +405,29 @@ fn mediumShape(s: u32, p: vec3<f32>, t: f32, step: vec3<f32>) -> f32 {
     if (mediumKind(s) == kMediumKindTornado) {
         return tornadoDensityAt(mediumTornadoUniforms(s), p, t, vortexFilterWidth());
     }
+    if (mediumKind(s) == kMediumKindVolume) {
+        return max(volumeGridAt(s, i32(mediaLane(s, 4u).x), p), 0.0);
+    }
     return vortexShapeAt(mediumVortexUniforms(s), p, t, vortexFilterWidth());
 }
 
 // The medium's own light. Emissive rather than lit: nothing in this scene could illuminate
 // something that size, and the brief's reference is a nebula, which glows.
 fn mediumEmissionAt(s: u32, p: vec3<f32>, shape: f32, t: f32) -> vec3<f32> {
+    if (mediumKind(s) == kMediumKindVolume) {
+        // Glow per metre = colour x strength x density, and with a temperature grid, x how hot the point is (mixed by
+        // the amount the glow follows it). A volume lights nothing else, it is only seen.
+        let l3 = mediaLane(s, 3u);
+        if (shape <= 0.0 || (l3.r + l3.g + l3.b) <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        var heat = 1.0;
+        let heatSlot = i32(mediaLane(s, 4u).y);
+        if (heatSlot >= 0 && l3.w > 0.0) {
+            heat = mix(1.0, clamp(volumeGridAt(s, heatSlot, p), 0.0, 1.0e3), l3.w);
+        }
+        return l3.rgb * (shape * heat);
+    }
     if (mediumKind(s) == kMediumKindTornado) {
         // A tornado is SMOKE and is mostly LIT rather than glowing, so its emission may be zero and
         // it still reads -- the opposite default from a nebula. Two colours rather than three: the
@@ -419,6 +528,12 @@ fn mediumBoundOf(s: u32) -> vec3<f32> {
         return vec3<f32>(max(funnel, skirt) + lateral,
                          centre.y - radius * tornadoSupportBelow(mediumTornadoUniforms(s)),
                          centre.y + radius * 1.08);
+    }
+
+    // ADR-3176: a box's bound is the cylinder round it, a hundredth wider so a sample on a face is inside (`world::mediumBound`).
+    if (mediumKind(s) == kMediumKindVolume) {
+        let halfY = mediaLane(s, 1u).y;
+        return vec3<f32>(radius * 1.01, centre.y - halfY * 1.01, centre.y + halfY * 1.01);
     }
 
     if (mediumKind(s) != kMediumKindFog) {
@@ -731,12 +846,29 @@ fn lightTowards(index: i32, p: vec3<f32>) -> vec3<f32> {
 fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
     let steps = i32(vol.selfShadow.x);
     let strength = vol.selfShadow.y;
-    if (steps <= 0 || strength <= 0.0) {
+    // ADR-3176: a placed volume shades itself on its own terms -- its own strength (lane 4 z), a step count the
+    // renderer sets when any volume asks for it (`mediaInfo.y`), independent of the environment's two controls above.
+    let globalOn = steps > 0 && strength > 0.0;
+    let volumeSteps = i32(vol.mediaInfo.y);
+    if (!globalOn && volumeSteps <= 0) {
         return 1.0;
     }
     let mediumCount = u32(vol.mediaInfo.x);
     var tau = 0.0;
+    var tauVolume = 0.0;
     for (var s = 0u; s < mediumCount; s = s + 1u) {
+        let isVolume = mediumKind(s) == kMediumKindVolume;
+        var shadowSteps = steps;
+        var volumeStrength = 1.0;
+        if (isVolume) {
+            shadowSteps = volumeSteps;
+            volumeStrength = mediaLane(s, 4u).z;
+            if (shadowSteps <= 0 || volumeStrength <= 0.0) {
+                continue;
+            }
+        } else if (!globalOn) {
+            continue;
+        }
         // The SAME bound the primary march clips to (ADR-566), so the shadow ray cannot miss part
         // of a medium the camera ray can see -- and so an ADR-566-style defect could not be
         // introduced here separately: there is one bound and this is a second reader of it.
@@ -768,7 +900,7 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
             if (iv.y <= iv.x) {
                 continue;
             }
-            let dt = (iv.y - iv.x) / f32(steps);
+            let dt = (iv.y - iv.x) / f32(shadowSteps);
             // Through the KIND-AWARE accessor, not `mediaLane(s, 1u).w`. That direct read is what this
             // line said when ADR-570 wrote it on `agent/fog`, where the only kinds were the vortex and
             // the fog bank and they share a lane layout. `agent/tornado` brought a kind that does not:
@@ -777,11 +909,15 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
             // tornado would swallow every light that crossed it. The merge created that defect by
             // putting a new shared reader and a new kind in the same tree; `mediumDensityCoeff` is the
             // accessor that already existed for exactly this and this is now its third call site.
-            for (var k = 0; k < steps; k = k + 1) {
+            for (var k = 0; k < shadowSteps; k = k + 1) {
                 let x = p + towards * (iv.x + (f32(k) + 0.5) * dt);
                 let shape = mediumShape(s, x, t, towards * dt);
                 if (shape > 0.0) {
-                    tau = tau + shape * extinctionPerShape * dt;
+                    if (isVolume) {
+                        tauVolume = tauVolume + shape * extinctionPerShape * dt * volumeStrength;
+                    } else {
+                        tau = tau + shape * extinctionPerShape * dt;
+                    }
                 }
                 // NO EARLY-OUT HERE, and that is a measurement rather than an oversight. The primary
                 // march breaks at `transmittance < 0.002` and the same test was written into this
@@ -799,7 +935,7 @@ fn mediumSelfShadow(p: vec3<f32>, towards: vec3<f32>, t: f32) -> f32 {
     // shadow ray and the camera ray agree about how opaque the medium is. `strength` is the
     // artist's dial on top: 1 is physical, less is a softer bank that light reaches further into,
     // and more is a bank that swallows light -- which is a look, not an error.
-    return exp(-tau * vol.params1.x * strength);
+    return exp(-tau * vol.params1.x * strength) * exp(-tauVolume * vol.params1.x);
 }
 
 // ADR-1344: which of the eight frame lights can reach any sample of this pixel's ray, as a bit mask, decided once per
@@ -1079,7 +1215,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
             fogDensity = fogDensity * (1.0 + vol.heightFog.w * t * 0.001);
         }
         var mediumDensity = 0.0;
-        var mediumScatter = 0.0;
+        var mediumScatter = vec3<f32>(0.0); // ADR-3176: per channel, so a placed volume can scatter in its own colour
         var mediumEmission = vec3<f32>(0.0);
         var cometLit = 0.0;
         for (var s = 0u; s < mediumCount; s = s + 1u) {
@@ -1095,7 +1231,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
             mediumDensity = mediumDensity + d;
             // Per-slot scene-light scattering weight (ADR-388), so a dark forward-scattering
             // tornado and a self-luminous nebula can stand in one frame without sharing a knob.
-            mediumScatter = mediumScatter + d * mediumScatterWeight(s);
+            mediumScatter = mediumScatter + (d * mediumScatterWeight(s)) * mediumAlbedo(s);
             mediumEmission = mediumEmission + mediumEmissionAt(s, p, shape, vol.noiseParams.w);
             cometLit = cometLit + shape * mediumCometResponse(s);
         }
@@ -1127,7 +1263,7 @@ fn fs_volume(in: FsIn) -> @location(0) vec4<f32> {
         // -- a throat, a void and a rim -- full scattering is worth +15 luminance levels on the
         // shipped frame, not a wash. The refusal is still the right default. The number is no
         // longer what this knob does, and it is left above because it is why the knob starts at 0.
-        let scattering = (fogDensity + mediumScatter) * vol.params0.w;
+        let scattering = (vec3<f32>(fogDensity) + mediumScatter) * vol.params0.w;
         var emission = vec3<f32>(0.0);
         if (vol.params1.z > 0.0) {
             var emissionColor = vol.fogColor.rgb;

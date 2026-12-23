@@ -386,6 +386,17 @@ template <std::size_t N>
     return f;
 }
 
+// ADR-3176: a row that holds a NAME, not a number -- the grid a placed volume reads. It is not a parameter (a route
+// cannot drive a name); it is stored in `EffectInstance::values` as text under `<schema key>/<leaf>`, drawn on the card as
+// a picker over what the scene has, and written to the file by the kind's own `writeExtra` / `readExtra`.
+enum class EffectTextKind : std::uint8_t { GridField }; // a field of the scene that samples a grid
+struct EffectTextField {
+    const char* leaf = "";
+    const char* label = "";
+    const char* tip = "";
+    EffectTextKind kind = EffectTextKind::GridField;
+};
+
 // ---- the rest of a declaration -------------------------------------------------------------------
 
 // A style configures the underlying parameters and then gets out of the way; nothing reads the name
@@ -544,6 +555,9 @@ struct EffectResolve {
     // ADR first.
     void (*pack)(const EffectInstance&, float envelope, const MediumFlowInput& flow,
                  MediumSlot& out) = nullptr;
+    // ADR-3176, `EffectBucket::Medium` only, optional: the names of the grids this medium reads, for the renderer to
+    // resolve against the scene's fields (a name is not a lane). Null for a kind that names nothing.
+    void (*source)(const EffectInstance&, MediumSource& out) = nullptr;
     // ADR-703. For a bucket with a builder of its own (everything but Comet/Aurora/Medium): how
     // many records ONE live instance contributes to its bucket in `context`, asked through the same
     // code the builder runs. What the conformance probe's "resolves into its own bucket" check
@@ -615,6 +629,8 @@ struct EffectSchema {
     const char* addTip = "";      // what the button's tooltip says
     // What appears in the panel under the collapsing header, above "Advanced". Rows, in order.
     std::span<const EffectField> fields;
+    // ADR-3176: the name rows, drawn after `fields`' main rows. Empty for every kind but the placed volume.
+    std::span<const EffectTextField> texts;
     std::span<const EffectStyle> styles;
     std::span<const EffectRoute> routes;
     // The leaf the "Beat response" slider drives. Must be one of `fields`; `checkRegistry` says so
@@ -673,7 +689,7 @@ struct EffectSchema {
 // enumerators declared there, failing **by the name of the one that is missing**. That is the guard,
 // and it is the only one that fires: `AVGEN_WARNINGS_AS_ERRORS` is OFF (`CMakeLists.txt:33`), so a
 // `-Wswitch` diagnostic is a line in a five-thousand-line log.
-inline constexpr std::array<EffectKind, 48> kEffectKinds{
+inline constexpr std::array<EffectKind, 49> kEffectKinds{
     EffectKind::Comet,         //
     EffectKind::Aurora,        //
     EffectKind::Vortex,        //
@@ -722,6 +738,7 @@ inline constexpr std::array<EffectKind, 48> kEffectKinds{
     EffectKind::Bubble,        // Wave 3 (SHELL + DF + EMIT + TRIGGER)
     EffectKind::Portal,        // Wave 3 (SHELL + DF + EMIT + LIGHTMOD)
     EffectKind::RealityTear,   // Wave 3 (BOLT + SHELL + DF + EMIT)
+    EffectKind::Volume,        // ADR-3176: a placed volume with its own colour
 };
 
 // The kind's position in `kEffectKinds`, or `size()` for an enumerator that is not in it --

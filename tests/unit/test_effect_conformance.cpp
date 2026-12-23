@@ -473,6 +473,7 @@ TEST_CASE("every type is attachable to what ADR-702 says, and to nothing else",
         {EffectKind::Bubble, {EffectTarget::Entity, EffectTarget::World}},
         {EffectKind::Portal, {EffectTarget::World, EffectTarget::Entity}},
         {EffectKind::RealityTear, {EffectTarget::World, EffectTarget::Entity}},
+        {EffectKind::Volume, {EffectTarget::World}}, // ADR-3176
     };
     REQUIRE(expected.size() == conf::kEffectKinds.size());
     for (const EffectKind kind : conf::kEffectKinds) {

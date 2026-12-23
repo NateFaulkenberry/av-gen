@@ -368,6 +368,26 @@ void buildVortexDebug(DebugDraw& draw, const scene::Scene& scene, double time) {
         if (radius <= 0.0f) {
             continue;
         }
+        // ADR-3176: a placed volume is a box, drawn as one (its lanes are not a funnel's).
+        if (m.lane[15].x > 47.5f && m.lane[15].x < 48.5f) {
+            const glm::vec3 half(m.lane[1]);
+            const float c = m.lane[5].x;
+            const float sn = m.lane[5].y;
+            const glm::vec4 boxColour(0.95f, 0.8f, 0.3f, 0.9f);
+            const auto corner = [&](float sx, float sy, float sz) {
+                const glm::vec3 l(sx * half.x, sy * half.y, sz * half.z);
+                return centre + glm::vec3(c * l.x - sn * l.z, l.y, sn * l.x + c * l.z);
+            };
+            for (int a = 0; a < 8; ++a) {
+                const float sx = (a & 1) ? 1.0f : -1.0f;
+                const float sy = (a & 2) ? 1.0f : -1.0f;
+                const float sz = (a & 4) ? 1.0f : -1.0f;
+                if (!(a & 1)) { draw.line(corner(sx, sy, sz), corner(-sx, sy, sz), boxColour); }
+                if (!(a & 2)) { draw.line(corner(sx, sy, sz), corner(sx, -sy, sz), boxColour); }
+                if (!(a & 4)) { draw.line(corner(sx, sy, sz), corner(sx, sy, -sz), boxColour); }
+            }
+            continue;
+        }
         const float rotationSpeed = m.lane[1].z;
         const float funnelDepth = m.lane[4].x;
         const float throatFraction = m.lane[4].y;

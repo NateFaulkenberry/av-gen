@@ -32,6 +32,8 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <cstdint>
+#include "rendering/volume_shadow_choice.hpp"
+#include <vector>
 #include <memory>
 
 namespace avgen::gpu {
@@ -43,6 +45,7 @@ class ShaderLibrary;
 namespace avgen::rendering {
 
 class FieldUniforms;
+
 
 struct VolumeStats {
     std::uint32_t steps = 0;            // raymarch samples per pixel this frame (0 = fog off)
@@ -58,6 +61,8 @@ struct VolumeStats {
     std::uint32_t media = 0;            // placed media the march marched this frame
     std::uint32_t mediaDropped = 0;     // ...and the ones that did not fit (ADR-560)
     std::uint32_t shadowSteps = 0;      // ADR-570's self-shadow march, 0 = off
+    std::uint32_t placedShadowSteps = 0; // ADR-3191: the shadow march's steps for placed volumes this frame (0 = none)
+    std::uint32_t placedShaded = 0;      // ...and how many placed volumes were shaded
     bool halfResolution = true;         // true when the march runs below the scene's resolution
     // ADR-139: what the tier actually asked for and what it produced, so a reader of a record
     // can tell a scale that was applied from one that was clamped away by a small viewport.

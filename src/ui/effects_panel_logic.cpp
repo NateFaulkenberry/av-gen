@@ -152,6 +152,34 @@ bool resetEffectParameters(world::EffectInstance& effect) {
     return true;
 }
 
+std::vector<std::string> gridFieldNames(const spatial::FieldSet& fields) {
+    std::vector<std::string> out;
+    for (const spatial::FieldSpec& f : fields.fields) {
+        if (f.enabled && f.kind == spatial::FieldKind::Grid) {
+            out.push_back(f.name);
+        }
+    }
+    return out;
+}
+
+std::string effectTextKey(const world::EffectSchema& schema, const world::EffectTextField& row) {
+    return std::string(schema.key) + "/" + row.leaf;
+}
+
+std::string effectTextValue(const world::EffectInstance& effect, const world::EffectSchema& schema,
+                            const world::EffectTextField& row) {
+    return effect.values.getText(effectTextKey(schema, row));
+}
+
+bool setEffectText(world::EffectInstance& effect, const world::EffectSchema& schema,
+                   const world::EffectTextField& row, std::string value) {
+    if (value.size() >= sizeof(world::MediumSource::grid)) {
+        return false;
+    }
+    effect.values.setText(effectTextKey(schema, row), std::move(value));
+    return true;
+}
+
 namespace {
 
 constexpr std::array<world::SourceKind, 6> kEndpointKinds{

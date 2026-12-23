@@ -118,6 +118,15 @@ MediumBound cylinderBound(const MediumSlot& m) {
         return b;
     }
 
+    // ADR-3176: a placed volume's box, as the cylinder round it, a hundredth wider (`mediumBoundOf`'s twin).
+    if (kind == EffectKind::Volume) {
+        const float halfY = m.lane[1].y;
+        b.radiusXZ = radius * 1.01f;
+        b.yBot = centre.y - halfY * 1.01f;
+        b.yTop = centre.y + halfY * 1.01f;
+        return b;
+    }
+
     if (kind != EffectKind::VolumetricFog) {
         b.radiusXZ = radius * breath * 1.35f;
         b.yTop = centre.y + thickness * 3.0f;

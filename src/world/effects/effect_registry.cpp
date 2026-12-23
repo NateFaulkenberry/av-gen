@@ -39,6 +39,7 @@ const EffectSchema& vortexSchema();
 const EffectSchema& meteorShowerSchema();
 const EffectSchema& volumetricFogSchema();
 const EffectSchema& tornadoSchema();
+const EffectSchema& volumeSchema();     // placed volume with its own colour
 const EffectSchema& groundPulseSchema(); // ADR-702
 const EffectSchema& travelBeamSchema();  // ADR-702
 const EffectSchema& glowSchema();        // ADR-703 (FXL)
@@ -134,6 +135,7 @@ const std::vector<const EffectSchema*>& builtinSchemas() {
         &bubbleSchema(),
         &portalSchema(),
         &realityTearSchema(),
+        &volumeSchema(),
     };
     return kSchemas;
 }
@@ -293,6 +295,19 @@ void EffectValueStore::setFloat(std::string_view key, float value) {
         return;
     }
     it->second = value;
+}
+std::string EffectValueStore::getText(std::string_view key, const std::string& fallback) const {
+    const auto it = findEntry(texts, key);
+    return it == texts.end() ? fallback : it->second;
+}
+void EffectValueStore::setText(std::string_view key, std::string value) {
+    const auto it = findEntry(texts, key);
+    if (it == texts.end()) {
+        texts.emplace_back(std::string(key), std::move(value));
+        std::sort(texts.begin(), texts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        return;
+    }
+    it->second = std::move(value);
 }
 glm::vec3 EffectValueStore::getColor(std::string_view key, glm::vec3 fallback) const {
     const auto it = findEntry(colors, key);

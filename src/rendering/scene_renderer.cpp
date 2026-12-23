@@ -6351,8 +6351,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 apply.cloudColour = clouds_->airColourView();
                 apply.cloudDepth = clouds_->airDepthView();
             }
+            // ADR-3191: an offline deliverable shades every placed volume; the live tiers cap the count.
+            QualitySettings volumeQuality = qualitySettings_;
+            if (offlineDeliverable_) {
+                volumeQuality.volumeShadowedMax = 0;
+            }
             volumes_->update(scene, time, hdr_.width(), hdr_.height(), hdr_.depthView(), fields_.get(),
-                             particles_->glowSystems(), qualitySettings_, apply);
+                             particles_->glowSystems(), volumeQuality, apply);
             volumes_->encode(encoder, hdr_.colorView(), frameBindGroup_);
         }
     }

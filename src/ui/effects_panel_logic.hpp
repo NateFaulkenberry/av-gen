@@ -12,6 +12,7 @@
 // A panel that asks the registry a question inside an ImGui call is a panel whose answer no test can reach.
 
 #include "core/error.hpp"
+#include "spatial/field.hpp"
 #include "world/effects/effect_instance.hpp"
 #include "world/effects/effect_registry.hpp"
 #include "world/wave_effect.hpp"
@@ -113,6 +114,19 @@ struct StackPosition {
 // identity, owner, order, enabled, style, activation, timing, the shared rows and the endpoints
 // alone -- "reset the look", not "replace the effect". False for a kind with no schema or factory.
 bool resetEffectParameters(world::EffectInstance& effect);
+
+// ---- name rows (ADR-3176) ------------------------------------------------------------------------
+
+// The scene's fields that read a grid, by name, in scene order: what a placed volume's Grid row offers.
+[[nodiscard]] std::vector<std::string> gridFieldNames(const spatial::FieldSet& fields);
+// `<schema key>/<leaf>`, where a name row keeps its text in `EffectInstance::values`.
+[[nodiscard]] std::string effectTextKey(const world::EffectSchema& schema, const world::EffectTextField& row);
+// The name a row holds now ("" for none).
+[[nodiscard]] std::string effectTextValue(const world::EffectInstance& effect, const world::EffectSchema& schema,
+                                          const world::EffectTextField& row);
+// Sets it. False for a name that is too long to carry to the renderer.
+bool setEffectText(world::EffectInstance& effect, const world::EffectSchema& schema,
+                   const world::EffectTextField& row, std::string value);
 
 // ---- endpoints -----------------------------------------------------------------------------------
 
