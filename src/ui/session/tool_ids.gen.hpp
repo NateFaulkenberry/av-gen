@@ -117,6 +117,7 @@ inline constexpr ToolId audio_find_events{.name = "audio.find_events", .domain =
 inline constexpr ToolId audio_compare_sections{.name = "audio.compare_sections", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "comparing two sections reads the whole mix and every stem over them, which takes over ten milliseconds on a long song and would hold up the live frame"};
 inline constexpr ToolId audio_compare_stems{.name = "audio.compare_stems", .domain = "audio", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "comparing many stems takes long enough to hold up the live frame"};
 inline constexpr ToolId audio_set_feeds{.name = "audio.set_feeds", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changing a feed rebuilds the beat grid and the response feed, which stalls the live frame"};
+inline constexpr ToolId audio_use_analysis{.name = "audio.use_analysis", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the beats, sections and key the show follows"};
 inline constexpr ToolId audio_apply_sections{.name = "audio.apply_sections", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it rewrites the section timeline the show is playing and installs the sequence"};
 inline constexpr ToolId project_refresh_assets{.name = "project.refresh_assets", .domain = "project", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId session_info{.name = "session.info", .domain = "session", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
@@ -189,7 +190,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 174> kAll{
+inline constexpr std::array<ToolId, 176> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -296,6 +297,7 @@ inline constexpr std::array<ToolId, 174> kAll{
     audio_compare_stems,
     audio_set_feeds,
     audio_apply_sections,
+    audio_use_analysis,
     project_refresh_assets,
     session_info,
     transaction_begin,

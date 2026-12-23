@@ -72,7 +72,20 @@ TEST_CASE("New project: an empty world in its own folder, then the music", "[stu
     CHECK(s.call.arguments == json{{"file", "/home/someone/Music/tide.wav"}});
 
     // Importing marks the project edited; the flow saves it so a project just created is not "unsaved".
+    // ADR-3204: then the song is analysed once and the answer is stored, still before the first save.
     s = flow->onCall(CallOutcome::success(json{{"durationSeconds", 161.0}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.analyze_song");
+    s = flow->onCall(CallOutcome::success(json{{"job", "job-1"}, {"state", "running"}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "job.status");
+    CHECK(s.call.arguments == json{{"id", "job-1"}});
+    s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "running"}}));
+    CHECK(s.call.tool.name == "job.status");
+    s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "succeeded"}}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.use_analysis");
+    s = flow->onCall(CallOutcome::success(json{{"applied", true}}));
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "project.save");
     s = flow->onCall(CallOutcome::success(json{}));
@@ -134,6 +147,12 @@ TEST_CASE("New project: a stem that does not import is a notice, the rest still 
     s = flow->onCall(CallOutcome::failure("INVALID_ARGUMENTS", "decoded no frames"));
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.arguments.at("key") == "good");
+    s = flow->onCall(CallOutcome::success(json{}));
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.analyze_song");
+    s = flow->onCall(CallOutcome::success(json{{"cached", true}})); // nothing left to wait for
+    REQUIRE(s.kind == StepKind::Call);
+    CHECK(s.call.tool.name == "audio.use_analysis");
     s = flow->onCall(CallOutcome::success(json{}));
     REQUIRE(s.kind == StepKind::Call);
     CHECK(s.call.tool.name == "project.save");
@@ -677,4 +696,49 @@ TEST_CASE("External references are the engine's word, or not in this build", "[s
     g = bundleGate(json{{"toolDetail", json::array({{{"name", kLocalizeTool}, {"supported", true}, {"available", true},
                                                      {"permitted", true}}})}});
     CHECK(g.enabled);
+}
+
+TEST_CASE("New project: an analysis that fails is one notice, the project is still made and saved", "[studio][flows][music]") {
+    for (const int how : {0, 1, 2}) {
+        NewProjectRequest r;
+        r.name = "Tide Garden";
+        r.location = kLocation;
+        r.music = "/x/mix.wav";
+        auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
+        (void)flow->start();
+        (void)flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
+        FlowStep s = flow->onCall(CallOutcome::success(json{})); // the music
+        REQUIRE(s.call.tool.name == "audio.analyze_song");
+        if (how == 0) { // the call itself is refused
+            s = flow->onCall(CallOutcome::failure("UNAVAILABLE", "no helper"));
+        } else if (how == 1) { // the job fails
+            s = flow->onCall(CallOutcome::success(json{{"job", "job-1"}, {"state", "queued"}}));
+            REQUIRE(s.call.tool.name == "job.status");
+            s = flow->onCall(CallOutcome::success(json{{"id", "job-1"}, {"state", "failed"}}));
+        } else { // it works, but the answer cannot be stored
+            s = flow->onCall(CallOutcome::success(json{{"cached", true}}));
+            REQUIRE(s.call.tool.name == "audio.use_analysis");
+            s = flow->onCall(CallOutcome::failure("FAILED_PRECONDITION", "run audio.analyze_song first"));
+        }
+        REQUIRE(s.kind == StepKind::Call);
+        CHECK(s.call.tool.name == "project.save");
+        s = flow->onCall(CallOutcome::success(json{}));
+        REQUIRE(s.kind == StepKind::Done);
+        CHECK(s.done.created);
+        REQUIRE(s.done.notices.size() == 1);
+        CHECK_THAT(s.done.notices[0], ContainsSubstring("tempo and sections were not worked out"));
+    }
+}
+
+TEST_CASE("New project: no music means no analysis", "[studio][flows][music]") {
+    NewProjectRequest r;
+    r.name = "Tide Garden";
+    r.location = kLocation;
+    r.stems = {"/x/drums.wav"};
+    auto flow = makeNewProjectFlow(r, SessionFacts{}, nothingExists());
+    (void)flow->start();
+    FlowStep s = flow->onCall(CallOutcome::success(json{{"file", kTideFile.string()}}));
+    CHECK(s.call.tool.name == "audio.import_stem");
+    s = flow->onCall(CallOutcome::success(json{}));
+    CHECK(s.call.tool.name == "project.save");
 }
