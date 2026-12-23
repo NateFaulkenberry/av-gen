@@ -116,6 +116,17 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "it. Every group is listed once (by `root` or one other group), a member appears once, and a "
                       "track not listed follows the listed members at the top level."));
     }
+    {
+        const json field = object({{"text", string("At most 1000 characters.")},
+                                   {"status", oneOfNames(std::vector<std::string>{"yours", "draft"})}},
+                                  "drop");
+        add(e, "/creativeDirection",
+            described(object({{"world", field}, {"mood", field}, {"look", field}, {"movement", field}, {"avoid", field}},
+                             "drop"),
+                      "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. "
+                      "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
+                      "field has text. Not patchable: assistants use project.set_creative_direction."));
+    }
     add(e, "/pathtrace", untyped("ADR-366."));
     add(e, "/transport", untyped());
     add(e, "/feeds", untyped("ADR-1580: which sources feed analysis."));

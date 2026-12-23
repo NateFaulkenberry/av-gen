@@ -89,6 +89,8 @@ inline constexpr ToolId modulation_remove{.name = "modulation.remove", .domain =
 inline constexpr ToolId signal_create_source{.name = "signal.create_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId signal_set_source{.name = "signal.set_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId signal_remove_source{.name = "signal.remove_source", .domain = "signal", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId project_set_creative_direction{.name = "project.set_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId project_write_creative_direction{.name = "project.write_creative_direction", .domain = "project", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId performance_get_stats{.name = "performance.get_stats", .domain = "performance", .execClass = ExecClass::Read, .readOnly = true, .since = 1};
 inline constexpr ToolId performance_profile_scene{.name = "performance.profile_scene", .domain = "performance", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId performance_optimize_scene{.name = "performance.optimize_scene", .domain = "performance", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
@@ -265,6 +267,8 @@ inline constexpr std::array<ToolId, 173> kAll{
     signal_create_source,
     signal_set_source,
     signal_remove_source,
+    project_set_creative_direction,
+    project_write_creative_direction,
     performance_get_stats,
     performance_profile_scene,
     performance_optimize_scene,

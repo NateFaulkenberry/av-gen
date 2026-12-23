@@ -37,6 +37,14 @@ struct ElsewhereRow {
     bool importable = false;
 };
 
+// One of the creative direction's five boxes (ADR-3203), as project.get_state reports it.
+struct DirectionRow {
+    std::string key;    // "world", "mood", "look", "movement", "avoid": what project.write_creative_direction names
+    std::string label;  // "World", "Mood and story", "Look", "Movement", "Avoid"
+    std::string text;
+    std::string status; // "Yours" | "Draft" | "Empty"
+};
+
 struct OverviewModel {
     std::string title;           // the project's name
     std::string location;        // its file, ~ for home
@@ -47,9 +55,14 @@ struct OverviewModel {
     // Files the project uses from outside its folder (owner, 2026-12-14), each with Import. Never a warning. Files under
     // the project folder are inside the project, whichever sub-folder holds them.
     std::vector<ElsewhereRow> elsewhere;
+    // The creative direction: always five rows in this order, empty until the project's state is read.
+    std::vector<DirectionRow> direction;
     std::string resultsNote;     // what Latest results shows in this build
     std::vector<OverviewAction> next;
 };
+
+// The five boxes from project.get_state's "creativeDirection" (all five, in order, also when the state is not read yet).
+[[nodiscard]] std::vector<DirectionRow> directionRows(const nlohmann::json& projectState);
 
 [[nodiscard]] OverviewModel buildOverview(const AppState& state, const nlohmann::json& projectState,
                                           const std::filesystem::path& home, bool manualOnly);

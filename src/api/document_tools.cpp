@@ -1041,6 +1041,7 @@ const char* ownerOf(const std::string& key) {
         {"sceneNodes", "document.patch {document: scene}"},
         {"cameraDirection", "document.patch {document: scene}"},
         {"shaders", "shader.add, shader.set and shader.remove (a layer is checked on the GPU before it joins)"},
+        {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
     };
     const auto it = owners.find(key);
     return it == owners.end() ? "no tool: this block is not writable through the API yet" : it->second;

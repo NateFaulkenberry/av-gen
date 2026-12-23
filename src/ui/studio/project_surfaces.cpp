@@ -7,6 +7,7 @@
 #include "ui/kit/widgets.hpp"
 #include "ui/studio/project_assets.hpp"
 #include "ui/studio/overview_model.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cfloat>
 #include <cstdio>
 
@@ -789,8 +791,134 @@ void drawOpening(const AppState& state) {
 
 // ---- Overview: docked into the shell's Overview tree ----
 
-void drawOverview(ProjectController& c, StudioStore& store, const AppState& state, const SurfaceHost& host,
-                  ImGuiID dockspace) {
+// ---- the creative direction's boxes (ADR-3203) ----
+
+constexpr std::size_t kDirectionChars = 1000;
+constexpr double kDirectionWait = 3.0; // seconds a commit may take to come back before the box shows the engine's text
+
+std::size_t characters(std::string_view text) {
+    std::size_t n = 0;
+    for (const char c : text) {
+        n += (static_cast<unsigned char>(c) & 0xC0) != 0x80 ? 1 : 0;
+    }
+    return n;
+}
+
+// The box stops accepting at the limit: a typed character or a paste that goes past it is cut back at once.
+int directionEdited(ImGuiInputTextCallbackData* data) {
+    if (characters(std::string_view(data->Buf, static_cast<std::size_t>(data->BufTextLen))) <= kDirectionChars) {
+        return 0;
+    }
+    std::size_t seen = 0;
+    int at = 0;
+    for (; at < data->BufTextLen; ++at) {
+        if ((static_cast<unsigned char>(data->Buf[at]) & 0xC0) != 0x80 && ++seen > kDirectionChars) {
+            break;
+        }
+    }
+    data->DeleteChars(at, data->BufTextLen - at);
+    return 0;
+}
+
+bool blankText(std::string_view text) {
+    return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
+}
+
+void commitDirection(ProjectController& c, DirectionBox& box, const std::string& key) {
+    const std::string text = box.buf.data();
+    if (!c.setDirection(key, text)) {
+        return;
+    }
+    box.edited = false;
+    box.expecting = true;
+    box.expect = blankText(text) ? std::string{} : text;
+    box.expectUntil = ImGui::GetTime() + kDirectionWait;
+}
+
+// The five boxes, each with its status word and Keep beside it. They are always all five, in the same places: the status
+// word changes and Keep enables, nothing appears or moves.
+void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
+                   const std::vector<DirectionRow>& rows) {
+    const Palette& p = palette();
+    const bool editable = !state.readOnly && !c.busy() && store.availability.gate(session::tool::project_write_creative_direction).enabled();
+    const float colW = 96.0f;
+    const float lineH = ImGui::GetTextLineHeight();
+    const float boxH = lineH * 4.0f + ImGui::GetStyle().FramePadding.y * 2.0f;
+    const float boxW = std::max(200.0f, ImGui::GetContentRegionAvail().x - colW - ImGui::GetStyle().ItemSpacing.x);
+    for (std::size_t i = 0; i < rows.size() && i < ui.direction.size(); ++i) {
+        const DirectionRow& row = rows[i];
+        DirectionBox& box = ui.direction[i];
+        if (box.project != state.file.string()) { // another project: the buffer is read again
+            box = DirectionBox{};
+            box.project = state.file.string();
+        }
+        // What the engine holds reaches the box only while the person is not in it and has typed nothing uncommitted.
+        if (!box.wasActive && !box.edited) {
+            if (box.expecting && (row.text == box.expect || ImGui::GetTime() > box.expectUntil)) {
+                box.expecting = false;
+            }
+            if (!box.expecting && (!box.seeded || row.text != box.buf.data())) {
+                std::snprintf(box.buf.data(), box.buf.size(), "%s", row.text.c_str());
+                box.seeded = true;
+            }
+        }
+        ImGui::TextUnformatted(row.label.c_str());
+        const std::string id = "##direction-" + row.key;
+        ImGui::BeginDisabled(!editable);
+        const bool changed = ImGui::InputTextMultiline(id.c_str(), box.buf.data(), box.buf.size(), ImVec2(boxW, boxH),
+                                                       ImGuiInputTextFlags_CallbackEdit, directionEdited);
+        const bool active = ImGui::IsItemActive();
+        const bool left = ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::EndDisabled();
+        box.edited = box.edited || changed;
+        if (left || (box.edited && box.wasActive && !active)) {
+            commitDirection(c, box, row.key);
+        }
+        box.wasActive = active;
+        box.drawnFrame = ImGui::GetFrameCount();
+        // Typing in a box makes it the person's, as soon as they type.
+        const std::string shownText = box.buf.data();
+        std::string status = row.status;
+        if (box.edited || (shownText != row.text && !box.expecting)) {
+            status = blankText(shownText) ? "Empty" : "Yours";
+        } else if (box.expecting) {
+            status = blankText(box.expect) ? "Empty" : "Yours";
+            if (row.text == box.expect) {
+                status = row.status;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        kit::chip(("direction-status-" + row.key).c_str(), status, 0, status == "Draft" ? p.warning : p.textMuted);
+        const bool canKeep = editable && status == "Draft" && !box.edited && !box.expecting;
+        ImGui::BeginDisabled(!canKeep);
+        if (ImGui::Button(("Keep##direction-" + row.key).c_str()) && canKeep) {
+            (void)c.keepDirection(row.key);
+            box.expecting = true;
+            box.expect = row.text;
+            box.expectUntil = ImGui::GetTime() + kDirectionWait;
+        }
+        ImGui::EndDisabled();
+        ImGui::EndGroup();
+    }
+}
+
+// Typing that was never committed because its box stopped being drawn (another workspace, the window closing): committed
+// here, once the box is a frame or two stale.
+void flushDirection(ProjectController& c, SurfaceState& ui, const AppState& state) {
+    static constexpr const char* kKeys[] = {"world", "mood", "look", "movement", "avoid"};
+    for (std::size_t i = 0; i < ui.direction.size(); ++i) {
+        DirectionBox& box = ui.direction[i];
+        if (box.edited && box.project == state.file.string() && box.drawnFrame < ImGui::GetFrameCount() - 2 &&
+            state.phase == AppPhase::Project) {
+            box.wasActive = false;
+            commitDirection(c, box, kKeys[i]);
+        }
+    }
+}
+
+void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
+                  const SurfaceHost& host, ImGuiID dockspace) {
     ImGuiWindowClass cls;
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
     ImGui::SetNextWindowClass(&cls);
@@ -818,6 +946,8 @@ void drawOverview(ProjectController& c, StudioStore& store, const AppState& stat
     for (const std::string& f : m.facts) {
         ImGui::BulletText("%s", f.c_str());
     }
+    heading("Creative direction");
+    drawDirection(c, store, ui, state, m.direction);
     if (!m.elsewhere.empty()) {
         heading("Outside this project");
         muted("The project uses these files where they are.");
@@ -951,11 +1081,10 @@ void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName) {
 
 bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
                           shell::WorkspaceId id, ImGuiID dockspace) {
-    (void)ui;
     if (id != shell::WorkspaceId::Overview) {
         return false;
     }
-    drawOverview(controller, store, controller.appState(), host, dockspace);
+    drawOverview(controller, store, ui, controller.appState(), host, dockspace);
     return true;
 }
 
@@ -969,6 +1098,7 @@ void drawProjectSurfaces(ProjectController& controller, StudioStore& store, Surf
         drawHome(controller, state, ui, host);
     }
     drawOpening(state);
+    flushDirection(controller, ui, state);
     drawNewProjectSheet(controller, ui, host);
     drawSaveAsSheet(controller, ui, host);
     drawAsk(controller, ui, host);

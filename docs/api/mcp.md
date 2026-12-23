@@ -140,6 +140,8 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `signal_create_source` | `signal.create_source` |  |  |  |
 | `signal_set_source` | `signal.set_source` |  |  |  |
 | `signal_remove_source` | `signal.remove_source` |  | yes |  |
+| `project_set_creative_direction` | `project.set_creative_direction` |  |  | yes |
+| `project_write_creative_direction` | `project.write_creative_direction` |  |  | yes |
 | `performance_get_stats` | `performance.get_stats` | yes |  | yes |
 | `performance_profile_scene` | `performance.profile_scene` | yes |  |  |
 | `performance_optimize_scene` | `performance.optimize_scene` |  |  |  |
