@@ -70,15 +70,8 @@ Result<void> replaceIn(const FolderHandle& to, const std::string& name, const st
     if (::close(out) != 0 && ok) {
         ok = fail("{}", std::strerror(errno));
     }
-    struct stat old{};
-    if (ok && !backup.empty() && ::fstatat(to.get(), name.c_str(), &old, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(old.st_mode)) {
-        (void)::unlinkat(to.get(), backup.c_str(), 0);
-        if (::renameat(to.get(), name.c_str(), to.get(), backup.c_str()) != 0) {
-            ok = fail("{}", std::strerror(errno));
-        }
-    }
-    if (ok && ::renameat(to.get(), temp.c_str(), to.get(), name.c_str()) != 0) {
-        ok = fail("{}", std::strerror(errno));
+    if (ok) {
+        ok = putInPlace(to, temp, name, backup);
     }
     if (!ok) {
         (void)::unlinkat(to.get(), temp.c_str(), 0);
@@ -88,6 +81,33 @@ Result<void> replaceIn(const FolderHandle& to, const std::string& name, const st
 }
 
 } // namespace
+
+Result<void> putInPlace(const FolderHandle& in, const std::string& from, const std::string& name, const std::string& backup) {
+    const auto rename = [&](const std::string& a, const std::string& b) {
+        return ::renameat(in.get(), a.c_str(), in.get(), b.c_str()) == 0;
+    };
+    struct stat old{};
+    const bool keep = !backup.empty() && ::fstatat(in.get(), name.c_str(), &old, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(old.st_mode);
+    // The file that is there waits under a name of its own until the new one is in place, so an older backup is only
+    // replaced once this has worked.
+    const std::string aside = from + ".old";
+    if (keep && !rename(name, aside)) {
+        return fail("{}", std::strerror(errno));
+    }
+    int error = 0;
+    if (!rename(from, name)) {
+        error = errno;
+    } else if (keep && !rename(aside, backup)) {
+        error = errno;
+    }
+    if (error == 0) {
+        return {};
+    }
+    if (keep && !rename(aside, name)) {
+        return fail("{}; the file that was there is now '{}'", std::strerror(error), aside);
+    }
+    return fail("{}", std::strerror(error));
+}
 
 FolderHandle::~FolderHandle() {
     if (fd_ >= 0) {

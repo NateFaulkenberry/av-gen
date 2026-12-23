@@ -74,6 +74,11 @@ struct NewRunFolder {
 [[nodiscard]] Result<void> keepText(const FolderHandle& to, const std::string& name, const std::string& text,
                                     const std::string& backup);
 
+// Renames `from`, a file of the folder, to `name`, keeping the file that had the name as `backup` (empty: not kept). If any
+// step fails, `name` is again the file it was and the older backup is untouched. The two above end with this.
+[[nodiscard]] Result<void> putInPlace(const FolderHandle& in, const std::string& from, const std::string& name,
+                                      const std::string& backup);
+
 // Before Studio writes `file` by its path into the project (`project`/art/...): makes its folders as openArtFolder does,
 // and removes a link (or a second name) left where the file goes.
 [[nodiscard]] Result<void> clearArtTarget(const std::filesystem::path& project, const std::filesystem::path& file);
