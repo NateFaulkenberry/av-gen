@@ -1,10 +1,13 @@
 // ADR-2452 (C2 Piece 7): Studio's skills plugin. The folder is tracked (resources/studio-plugin), found at run time from the
 // app's location, passed to Claude Code as --plugin-dir only when delegation is on, and named in the engine and art agents'
-// `skills` and nowhere else.
+// `skills`. The orchestrator preloads none; it may Read the audio-analysis one (ADR-3200).
 
 #include "ai/agent_roles.hpp"
 #include "ai/claude_session.hpp"
 #include "ai/studio_plugin.hpp"
+#include "ai/tool_api.hpp"
+#include "api/session.hpp"
+#include "music/timeline.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 
 using namespace avgen;
@@ -116,9 +120,10 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
     const json file = json::parse(ai::agentsFileText(withSkills, "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
     const json base{"avgen-studio:scene-authoring", "avgen-studio:art-handoff"};
     CHECK(file.at("art").at("skills") == base);
-    // ADR-3186: the engine agent also preloads the shader-layers skill.
+    // ADR-3186, ADR-3200: the engine agent also preloads the shader-layers and audio-analysis skills.
     CHECK(file.at("engine").at("skills") ==
-          json{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:shader-layers"});
+          json{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:shader-layers",
+               "avgen-studio:audio-analysis"});
     CHECK(file.size() == 2); // no orchestrator entry: it is the main thread, and preloads nothing
     // Without the plugin the definitions carry no `skills` key at all.
     const json bare = json::parse(ai::agentsFileText(ai::agentRoles(ai::ArtApps{}), "/app/avgen", {"mcp", "--attach"}, "/run/s", tickets));
@@ -132,7 +137,7 @@ TEST_CASE("agents.json lists the skills for the engine and art agents only", "[a
           std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff", "avgen-studio:art-apps",
                                    "avgen-studio:rigged-models"});
     CHECK(blender.front().skills == std::vector<std::string>{"avgen-studio:scene-authoring", "avgen-studio:art-handoff",
-                                                             "avgen-studio:shader-layers"});
+                                                             "avgen-studio:shader-layers", "avgen-studio:audio-analysis"});
     // Switching a role off (Settings) leaves the other with its skills.
     ai::AgentPlan plan;
     plan.engine.enabled = false;
@@ -165,5 +170,91 @@ TEST_CASE("The launch carries --plugin-dir only with delegation, and with agents
         const auto src = std::find(args->begin(), args->end(), "--setting-sources");
         REQUIRE(src != args->end());
         CHECK(*(src + 1) == "user");
+    }
+}
+
+// A skill that names a tool or an argument that does not exist sends an agent into refusals. In this skill every tool is
+// written in backticks as `namespace.name`, with any arguments beside it in braces: names alone (`{stems, start}`) or an
+// example call with bare keys (`{resolution: "section"}`), which must also hold values the schema takes.
+TEST_CASE("Every tool and argument the audio-analysis skill names exists", "[ai][skills][music]") {
+    ai::ToolRegistry registry;
+    api::registerAllTools(registry);
+    const std::string text = slurp(sourcePlugin() / "skills" / "audio-analysis" / "SKILL.md");
+    std::set<std::string> features;
+    for (const auto& f : music::timelineFeatures()) {
+        features.insert(std::string(f.name));
+    }
+    const std::regex span("`([^`]+)`");
+    const std::regex toolLike(R"(^([a-z_]+\.[a-z_]+)(?: (\{.*\}))?$)");
+    int tools = 0;
+    int calls = 0;
+    for (auto it = std::sregex_iterator(text.begin(), text.end(), span); it != std::sregex_iterator(); ++it) {
+        const std::string code = (*it)[1].str();
+        INFO("in the skill: `" << code << "`");
+        std::smatch m;
+        if (!std::regex_match(code, m, toolLike)) {
+            // An argument with a value outside a call would go unchecked; a dotted name in another shape would too.
+            CHECK(code.find(": ") == std::string::npos);
+            CHECK(code.find('.') == std::string::npos);
+            continue;
+        }
+        ++tools;
+        const ai::Tool* tool = registry.find(m[1].str());
+        CHECK(tool != nullptr);
+        if (tool == nullptr || !m[2].matched) {
+            continue;
+        }
+        ++calls;
+        const json& schema = tool->definition.inputSchema;
+        const json properties = schema.value("properties", json::object());
+        const std::string braces = m[2].str();
+        if (braces.find(':') == std::string::npos) {
+            const std::regex word("[A-Za-z]+");
+            for (auto w = std::sregex_iterator(braces.begin(), braces.end(), word); w != std::sregex_iterator(); ++w) {
+                INFO("argument " << w->str());
+                CHECK(properties.contains(w->str()));
+            }
+            continue;
+        }
+        const json args = json::parse(std::regex_replace(braces, std::regex(R"(([{,] ?)([A-Za-z]+):)"), "$1\"$2\":"), nullptr, false);
+        REQUIRE(args.is_object());
+        for (const auto& [key, value] : args.items()) {
+            INFO("argument " << key);
+            REQUIRE(properties.contains(key));
+            CHECK_FALSE(ai::validateAgainstSchema(properties.at(key), value, key).has_value());
+        }
+        for (const json& f : args.value("features", json::array())) {
+            INFO("feature " << f);
+            CHECK(features.contains(f.get<std::string>()));
+        }
+    }
+    CHECK(tools >= 10); // the pattern still finds them
+    CHECK(calls >= 3);
+}
+
+TEST_CASE("The orchestrator may read the audio-analysis skill, only with the plugin and only that folder",
+          "[ai][skills][music][security]") {
+    const std::string session = "11111111-1111-4111-8111-111111111111";
+    const auto allowed = [&](const ai::ClaudeSessionConfig& c, const std::optional<fs::path>& agentsFile) {
+        const auto args = ai::claudeArguments(c, "/run/mcp.json", session, std::nullopt, agentsFile);
+        return *(std::find(args.begin(), args.end(), "--allowedTools") + 1);
+    };
+    const std::string rule = "Read(//app/studio-plugin/skills/audio-analysis/**)";
+    ai::ClaudeSessionConfig c = baseConfig();
+    c.pluginDir = "/app/studio-plugin";
+    CHECK(allowed(c, std::nullopt).find("studio-plugin") == std::string::npos); // agents off: no plugin, no rule
+    c.agents = ai::agentRoles(ai::ArtApps{}, {}, true);
+    const std::string on = allowed(c, fs::path("/run/agents.json"));
+    CHECK(on.find(rule) != std::string::npos);
+    CHECK(on.find("studio-plugin") == on.rfind("studio-plugin")); // the one folder, once
+    // The sentence names the file the rule opens, and it is a real one in the tracked plugin.
+    const std::string text = ai::orchestratorSkillText(c.pluginDir);
+    CHECK(text.find("/app/studio-plugin/skills/audio-analysis/SKILL.md") != std::string::npos);
+    CHECK(fs::is_regular_file(ai::orchestratorSkillFolder(sourcePlugin()) / "SKILL.md"));
+    // No plugin, or a path a rule cannot carry: neither the rule nor the sentence.
+    for (const char* dir : {"", "/app (copy)/studio-plugin"}) {
+        c.pluginDir = dir;
+        CHECK(ai::orchestratorSkillText(dir).empty());
+        CHECK(allowed(c, fs::path("/run/agents.json")).find("audio-analysis") == std::string::npos);
     }
 }

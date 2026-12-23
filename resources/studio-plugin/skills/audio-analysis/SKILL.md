@@ -1,0 +1,147 @@
+---
+name: audio-analysis
+description: How to investigate a piece of music with AV Gen's audio tools before making choices that depend on it - what to read and in what order, how far to trust each number, how to check a surprising finding, and the short written reading of the song to end with. Read before describing a song, choosing its key moments, choosing feeds or writing its sections.
+---
+
+# Investigating a piece of music
+
+Marker: AVGEN-SKILL audio-analysis
+
+You cannot hear the song. You read what the engine measured on the finished audio. This sheet is about finding out what
+the music does; it does not choose what the scene should do about it.
+
+## Read as much as the question needs, and stop
+
+Start from the request, not from the tools.
+
+- **One part, one response** ("make the lamp pulse with the kick"): `audio.list_stems`, then `signal.list {query}` for
+  that stem's signals. If the kick has a stem of its own, you are done. Skip the rest of this sheet.
+- **One moment** ("what happens at 1:20?"): the overview, then step 5 on half a minute round it.
+- **The whole song** (a scene, a cut or a plan built on it): every step, in order.
+
+1. `audio.get_song_overview`: length, tempo, sections, and what each stem does. Read `unavailable` and every `note`
+   first: they say what is missing and how to get it.
+2. If it has no sections and the question needs the song's shape, run `audio.analyze_song`, `job.wait {id}` with the
+   `job` it returns, and read the overview again. With `cached` true there is no job: it was already done. A song too
+   short or too even has none: work from step 5.
+3. **Sections.** Read down the list for what changes from one to the next: `entering`, `leaving`, energy, onsets per
+   second, brightness. `activeStems` lists only stems that play for half the section or more, so a short part is missing
+   from it. For a whole-song question, also read the song in one coarse pass that does not depend on the sections:
+   `audio.get_timeline {sources, features, step}` with a step of a few seconds, `rms` for the mix and every stem, then
+   `onsetRate` and `brightness` for the mix. With many stems the points run out and `joined` rises above 1, which blurs
+   the edges you are looking for: ask in two halves, or pass `maxPoints`. Where the pass shows a clear step inside a
+   section, the finder missed an edge: cut the song there yourself and say so. One very long section among short ones
+   usually hides several. When every source is `null` or far below the rest of the song, the music has stopped: the
+   sections do not tell you that.
+4. **Stems.** Who plays when (`firstEntry`, `lastExit`, `activeShare`), who is busy, who is bright. `firstEntry` and
+   `lastExit` hide the rests between them. A stem noted as silent may still hold short, sparse hits: check its `rms` in
+   the coarse pass before you leave it out. If it matters which parts move together, use
+   `audio.compare_stems {stems, start, end}` on those parts.
+5. **Ranges.** `audio.get_timeline {sources, features, start, end, step}` on the few places the answer turns on, with a
+   short step: a second or so for a build or a fade, a fraction of a second for a hit or an exact edge. A wide window's
+   `mean` hides a short event; look at `max` too. `energy` follows brightness, density and width, not loudness, and
+   arrives late: use `rms` for loudness and to place a change. If `joined` is above 1, shorten the range.
+
+## Three kinds of statement, never mixed
+
+- **Measured**: level, bands, brightness, width, onsets per second, when a stem is active. State them plainly, with
+  units.
+- **Estimated**: tempo, beats, section edges, labels and groups, how two stems relate. Give the confidence, what it
+  rests on and any `alternatives` when the answer depends on them.
+- **Your interpretation**: "tense", "euphoric", "the emotional peak". No tool reports a mood. Write it as yours and put
+  the readings behind it in the same sentence: "I read 1:04 to 1:20 as tense: the bass is gone and onsets double while
+  the level holds."
+
+If your interpretation disagrees with a measurement, the measurement stands, or you say why you set it aside.
+
+## Where the numbers are weak
+
+- **Beats** are good on steady 4/4. They are weak where half or double the tempo also fits, where the tempo changes, and
+  in odd metre.
+- **A beat is reported even when the music has none.** Low confidence is the only warning. Do not build on a beat you
+  have not checked.
+- **Beats per bar is assumed, never detected.** In 5/4 or 7/8 every bar line and bar count is wrong. Give times in
+  seconds unless you have a reason to believe the bars.
+- **Section edges** are often off by a second or more. Before anything has to land on one, find the change itself with a
+  fine timeline, or as an entry or exit in the `contrasts` of `audio.compare_stems`. Its "busier" and "brighter" are
+  only looked for at known section edges, so their absence means nothing.
+- **Section labels** are guesses from energy: music with no verse or drop still gets those words. Say what the section
+  does and leave the label out unless the person uses it.
+- **No chord or key is reported.** An edge where level, density and brightness all hold may be a change of harmony or a
+  mistake: you can't tell which. Two parts you find alike may still have different chords, so say "alike in level and
+  density", not "the same".
+- **Confidence** is a rough guide, not a probability. A tempo at double speed and a "drop" that is only a riser can both
+  score high.
+- **"together"** means two stems coincide more than chance would give. It never means one drives the other. "same grid"
+  is not a relationship at all. "too little to say" is normal for slow parts with few onsets; compare their level over
+  time instead.
+- **Nothing names an instrument.** Use the artist's stem names and roles, and describe the rest by what it does ("the
+  bright, sparse part").
+
+## Check anything surprising a second way
+
+A finding is surprising when it would change your plan, contradicts the stems, or sits on a low confidence. Check it
+with something that does not share its weakness:
+
+- the moment itself: a timeline round it on the mix, a few seconds each side;
+- a stem alone: does the part that should cause it change at that time?
+- the same place elsewhere: does the other section in its `group` do it too?
+- a beat: set the onset rate of the part that marks the pulse (not the busiest one) against the tempo and its
+  `alternatives`. If two of them fit, give both.
+
+If two ways disagree, or there is no second way, write "I can't tell", say what you saw and what would settle it. That
+is a useful answer. A confident guess is not.
+
+## Common questions
+
+- **What carries the rhythm?** Among the stems that play through most of the song, the one with many onsets and a
+  `peakRmsDb` far above its `meanRmsDb`. Onsets alone mislead: repeated chords can have as many as the drums.
+- **What makes this moment different?** Timeline from before to after it, mix and stems. Name the part that enters,
+  leaves or changes; if none does, say which band, brightness or width moved.
+- **How do two choruses differ?** Check their edges first, then read both ranges with the same step, mix and every stem,
+  and compare window by window: level, onset rate, brightness, who is active. A stem that plays in one only is the first
+  thing to look for. If nothing else differs, say so; that is a finding.
+- **Where does the energy turn?** In the coarse pass first, then finer on each side of the largest steps. A step in one
+  stem and a step in the whole mix are different events. A slow climb has a start and an end: give both.
+- **What is worth reacting to?** What changes clearly, more than once or at an important moment, and that a listener
+  would notice. A part that never changes is a steady texture, not a list of events.
+- **No beat** (low tempo confidence, few sharp onsets): stop using beats and bars. Use entries, exits, swells and slow
+  changes in level and brightness, in seconds.
+- **No stems**: use the mix's bands and `onsetRate`. Say that you see registers and not parts, and that stems would
+  settle who plays what.
+- **A busy stem hides a quiet one**: the mix's onsets and level follow the loudest part, and a loud wash or riser can
+  make steady hits vanish from the mix's `onsetRate`. Ask for the quiet stem alone, and use `level`, which is relative
+  to that stem, rather than `rms`.
+
+The questions are the same for any music; the answers are not. Dance music may turn on the bar where the low end drops
+out. A slow ambient piece may turn on one layer fading in over half a minute, with no beat, no drop and no chorus to
+find.
+
+## End with a short reading
+
+For a whole-song question, write this, and nothing longer:
+
+1. **What it is**: one or two sentences. Length, tempo if you trust it (else "no steady beat I can confirm"), density,
+   the main contrast.
+2. **The arc**: each section with its times and what it does, one line each. Merge neighbours that do the same thing,
+   and mark the edges you placed yourself.
+3. **Who does what**: one line for each stem.
+4. **Three to five moments that matter**: the time, what happens (measured), and why it matters (yours).
+5. **What is uncertain**: what you could not settle, and what it would affect.
+
+For a smaller question, answer it in a sentence or two with the readings behind it.
+
+## Two tools change the project
+
+Reading never does. These do, so use them only when the request is for a change that rests on them, and say what you
+did.
+
+- **`audio.set_feeds`** chooses which source runs the beat clock, the hits, the levels and the audio history for the
+  whole project. Right when one stem clearly carries what a feed should follow and the mix muddies it. Read
+  `audio.get_feeds` first: feeds already set are someone's choice, and everything that already reacts will change with
+  them. Wrong for one response: route that stem's own signal and leave the feeds alone. Wrong for the beat when no stem
+  has a steady pulse.
+- **`audio.apply_sections`** writes the found sections into the project, where section signals and the timeline use
+  them. Right when the work will be cued to sections and you have checked the edges that matter. Wrong when
+  `sectionsFrom` shows the project has its own, when you are only answering a question, and when the edges did not
+  survive a check.
