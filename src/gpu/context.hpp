@@ -5,6 +5,7 @@
 // needs from the API is reachable through the wgpu:: handles returned here; the facade adds
 // nothing WebGPU does not have.
 
+#include "gpu/error_tally.hpp"
 #include "core/error.hpp"
 
 #include <webgpu/webgpu_cpp.h>
@@ -95,9 +96,12 @@ public:
     bool waitFor(wgpu::Future future, std::uint64_t timeoutNs = 10'000'000'000ull);
 
     // ---- diagnostics ----
-    [[nodiscard]] std::uint64_t errorCount() const { return errorCount_; }
+    // The lifetime total: a verdict on the process (its exit code). Work that asks whether IT raised an error opens a
+    // `gpu::ErrorWindow` over `errors()` instead (ADR-3274).
+    [[nodiscard]] std::uint64_t errorCount() const { return errors_.total; }
+    [[nodiscard]] const ErrorTally& errors() const { return errors_; }
     [[nodiscard]] const std::string& lastError() const { return lastError_; }
-    void clearErrors() { errorCount_ = 0; lastError_.clear(); }
+    void clearErrors() { errors_ = {}; lastError_.clear(); }
 
     // ---- ADR-2131: did the GPU run it? ----
     // macOS aborts a command buffer that runs past its GPU watchdog (kIOGPUCommandBufferCallbackErrorTimeout) and then
@@ -109,6 +113,8 @@ public:
     [[nodiscard]] std::uint64_t encodeExecutionStamp(wgpu::CommandEncoder& encoder, const wgpu::Buffer& dst,
                                                      std::uint64_t dstOffset);
     void reportNotExecuted(std::string_view what);
+    // The same for a frame of the live window, which no render beside it answers for (ADR-3274).
+    void reportWindowFrameNotExecuted(std::string_view what);
     static constexpr std::uint64_t kExecutionStampBytes = 8;
     [[nodiscard]] bool deviceLost() const { return deviceLost_; }
 
@@ -150,7 +156,7 @@ private:
     wgpu::Queue queue_;
     std::unique_ptr<Surface> primarySurface_;
     Capabilities caps_;
-    std::uint64_t errorCount_ = 0;
+    ErrorTally errors_;
     std::string lastError_;
     bool deviceLost_ = false;
     // ADR-2131: the stamps' source, a ring of 8-byte slots so an encoder still unsubmitted keeps its own token
