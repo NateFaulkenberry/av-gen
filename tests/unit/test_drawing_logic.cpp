@@ -5,6 +5,7 @@
 #include "app/engine.hpp"
 #include "app/workspace_journal.hpp"
 #include "assets/image.hpp"
+#include "ui/kit/tokens.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/workspace/drawing_logic.hpp"
 #include "ui/workspace/notes_model.hpp"
@@ -300,4 +301,13 @@ TEST_CASE("A sent or removed drawing leaves no dead undo step", "[drawing][edits
     CHECK(history.undoSize() == 2);
     CHECK(history.labels() == std::vector<std::string>{"Move Alien", "Draw"}); // the scene edit stays
     CHECK(history.dropExternal([](const ui::ExternalChange&) { return false; }) == 0);
+}
+
+TEST_CASE("The pencil's colours in the theme are the ones the marked picture is painted with", "[drawing][kit]") {
+    for (const auto& t : {avgen::ui::kit::darkTokens(), avgen::ui::kit::lightTokens()}) {
+        CHECK(int(t.pen.r) == avgen::ui::workspace::kPenRed);
+        CHECK(int(t.pen.g) == avgen::ui::workspace::kPenGreen);
+        CHECK(int(t.pen.b) == avgen::ui::workspace::kPenBlue);
+        CHECK(int(t.penOutline.r) == avgen::ui::workspace::kOutlineLevel);
+    }
 }

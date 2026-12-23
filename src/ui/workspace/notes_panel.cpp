@@ -1041,8 +1041,8 @@ namespace {
 
 constexpr float kMinStrokePx = 4.0f;
 
-ImU32 penColour() { return IM_COL32(kPenRed, kPenGreen, kPenBlue, 255); }
-ImU32 outlineColour() { return IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255); }
+ImU32 penColour() { return palette().pen; }
+ImU32 outlineColour() { return palette().penOutline; }
 
 StrokeData strokeOf(const Note& n) {
     StrokeData d;
