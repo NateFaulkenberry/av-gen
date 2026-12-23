@@ -5,6 +5,7 @@
 #include "app/engine.hpp"
 #include "app/workspace_journal.hpp"
 #include "assets/image.hpp"
+#include "ui/ai_panel_logic.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/workspace/drawing_logic.hpp"
@@ -310,4 +311,32 @@ TEST_CASE("The pencil's colours in the theme are the ones the marked picture is 
         CHECK(int(t.pen.b) == avgen::ui::workspace::kPenBlue);
         CHECK(int(t.penOutline.r) == avgen::ui::workspace::kOutlineLevel);
     }
+}
+
+TEST_CASE("A drawing made after an iteration supersedes Undo Iteration the way a scene edit does, and undoing it restores it",
+          "[drawing][edits]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    app::EditSystem edits;
+    edits.attach(&engine);
+    const std::string path = "scene/volumeDensity";
+    REQUIRE(engine.params().find(path) != nullptr);
+    const float origin = engine.params().find(path)->baseComponent(0);
+    ui::EditCommand iteration("the iteration");
+    engine.params().find(path)->setBaseComponent(0, origin + 0.25f);
+    iteration.params.push_back(ui::ParamChange{path, {origin}, {origin + 0.25f}});
+    edits.history().push(std::move(iteration));
+    const std::uint64_t taskState = edits.history().stateId();
+    CHECK(ui::taskUndoState(taskState, edits.history().stateId(), edits.history().canUndo()) == ui::TaskUndo::Available);
+
+    ui::EditCommand stroke("Draw");
+    stroke.external = std::make_unique<ui::ExternalChange>();
+    stroke.external->owners = {"r1"};
+    stroke.external->apply = [](bool) {};
+    edits.history().push(std::move(stroke));
+    // Cmd+Z would now take back the stroke, not the iteration, so the iteration is offered no longer.
+    CHECK(ui::taskUndoState(taskState, edits.history().stateId(), edits.history().canUndo()) == ui::TaskUndo::Superseded);
+    REQUIRE(edits.execute(app::EditAction::Undo, engine));
+    CHECK(ui::taskUndoState(taskState, edits.history().stateId(), edits.history().canUndo()) == ui::TaskUndo::Available);
+    CHECK(engine.params().find(path)->baseComponent(0) == origin + 0.25f);
 }
