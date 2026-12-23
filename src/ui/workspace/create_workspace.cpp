@@ -1244,7 +1244,8 @@ void CreateWorkspace::drawBanner(const LimitBanner& b) {
             muted(fitLine(b.detail, std::max(40.0f, width - ImGui::GetCursorPosX() - 24.0f)));
         }
     }
-    const auto action = [](const char* label, bool primary = false) {
+    const auto action = [](const char* label, bool primary = false, bool enabled = true) {
+        ImGui::BeginDisabled(!enabled);
         if (primary) {
             ImGui::PushStyleColor(ImGuiCol_Button, palette().accentMuted);
         }
@@ -1252,6 +1253,7 @@ void CreateWorkspace::drawBanner(const LimitBanner& b) {
         if (primary) {
             ImGui::PopStyleColor();
         }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         return pressed;
     };
@@ -1272,13 +1274,13 @@ void CreateWorkspace::drawBanner(const LimitBanner& b) {
         if (b.signIn && action("Sign in again", true) && openSettings) {
             openSettings();
         }
-        if (b.resume && action("Resume")) {
+        if (b.resume && action("Resume", false, b.resumeEnabled)) {
             resumePaused();
         }
         if (b.stopKeep && action("Stop and keep changes")) {
             stopPaused(true);
         }
-        if (b.stopUndo && action("Stop and undo the iteration")) {
+        if (b.stopUndo && action("Stop and undo the iteration", false, b.undoEnabled)) {
             stopPaused(false);
         }
         ImGui::AlignTextToFramePadding();

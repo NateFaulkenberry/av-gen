@@ -473,6 +473,35 @@
       ]
     },
     {
+      "contains": "ERROR-PART",
+      "turns": [
+        {
+          "text": "Making the marker.",
+          "toolCalls": [
+            {
+              "id": "e2e_err_1",
+              "name": "scene.create_node",
+              "arguments": {
+                "name": "e2e_error_marker",
+                "kind": "group"
+              }
+            }
+          ]
+        },
+        {
+          "error": "API Error: 529 overloaded"
+        }
+      ]
+    },
+    {
+      "contains": "stopped with an error",
+      "turns": [
+        {
+          "text": "Carried on after the error."
+        }
+      ]
+    },
+    {
       "contains": "LIVE-HOW",
       "turns": [
         {

@@ -308,7 +308,7 @@ TEST_CASE("A tool error is recoverable: the agent sees it and carries on", "[int
                WithinAbs(3.0, 1e-5));
 }
 
-TEST_CASE("A Claude Code failure part-way through rolls the whole task back", "[integration][ai]") {
+TEST_CASE("A Claude Code failure part-way through pauses, and undoing takes the whole task back", "[integration][ai]") {
     Session s;
     const auto before = static_cast<double>(s.engine.params().find("orb/scale")->baseComponent(0));
     s.script({
@@ -318,12 +318,18 @@ TEST_CASE("A Claude Code failure part-way through rolls the whole task back", "[
     });
 
     auto task = s.plane.submit("go wild");
-    REQUIRE(s.runToCompletion(task));
-    CHECK(task->state() == ai::TaskState::Failed);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    while (!task->finished() && task->state() != ai::TaskState::Paused && std::chrono::steady_clock::now() < deadline) {
+        s.plane.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE(task->state() == ai::TaskState::Paused);
+    CHECK(task->pause()->message.find("provider went away") != std::string::npos);
+    REQUIRE(s.plane.stopCurrentTask(false));
+    CHECK(task->state() == ai::TaskState::Cancelled);
 
     const ai::TaskOutcome outcome = task->outcome();
     CHECK(outcome.rolledBack);
-    CHECK(outcome.error.find("provider went away") != std::string::npos);
     // §27: never leave the project in an obviously corrupted partial state. Both writes are gone,
     // not just the second.
     CHECK_THAT(static_cast<double>(s.engine.params().find("orb/scale")->baseComponent(0)),
