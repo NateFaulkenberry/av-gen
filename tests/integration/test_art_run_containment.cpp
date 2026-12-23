@@ -533,6 +533,15 @@ TEST_CASE("Run files: a plain file with one name, to a size; a kept file replace
     REQUIRE(ai::keepRunFile(*folder, "plain", *to, "a.txt", "a.bak"));
     CHECK(slurp(root / "art" / "src" / "new" / "a.txt") == "0123456789");
     CHECK(slurp(root / "art" / "src" / "new" / "a.bak") == "one");
+    // A step that fails leaves the person's file under its name, and the older backup.
+    const fs::path kept = root / "art" / "src" / "new";
+    CHECK_FALSE(ai::putInPlace(*to, "gone", "a.txt", "a.bak")); // the new file is not there to be renamed
+    CHECK(slurp(kept / "a.txt") == "0123456789");
+    CHECK(slurp(kept / "a.bak") == "one");
+    writeFile(kept / "taken.bak" / "x", "x"); // the backup's name is a folder with something in it
+    CHECK_FALSE(ai::keepText(*to, "a.txt", "two", "taken.bak"));
+    CHECK(slurp(kept / "a.txt") == "0123456789");
+    CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 3); // nothing half-done left behind
     CHECK_FALSE(ai::keepRunFile(*folder, "soft", *to, "a.txt", ""));
     CHECK(slurp(root / "art" / "src" / "new" / "a.txt") == "0123456789"); // a refused copy leaves it as it was
     fs::remove(root / "art" / "src" / "new" / "a.txt");

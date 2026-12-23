@@ -25,6 +25,8 @@ One helper, `ai/run_files`, does all of it, for every lane.
   and a named size limit. The folder is held open, so swapping it for a link changes nothing.
 - **Write into `art/`:** every folder on the way is a real folder, a new file is renamed over the old one, or a link at the
   name is removed first.
+- **Replacing a kept source cannot lose it.** The file that is there waits under a third name until the new one is in place,
+  and only then becomes the backup. If a step fails it gets its name back, and the older backup is untouched.
 - **Houdini gets Blender's shape:** Studio's files are in `<temp>/avgen-houctl-<pid>-<n>`, which a run reads and cannot
   write. Each call writes back into a new folder with a random name that Studio holds open. The scene is taken from there
   under the runner's own names, never from a path the result gives.
