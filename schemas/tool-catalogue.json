@@ -7597,7 +7597,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round (\"chorus 2\" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (kick, snare, hat), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.",
+      "description": "What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round (\"chorus 2\" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (every attack in the mix, not split by instrument), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.",
       "domain": "director",
       "inputSchema": {
         "additionalProperties": false,
@@ -7731,7 +7731,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, \"reactive\"): routes at three levels -- hats and claps on small things, the kick and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.",
+      "description": "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, \"reactive\"): routes at three levels -- the mix's attacks on small things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.",
       "domain": "director",
       "inputSchema": {
         "additionalProperties": false,
@@ -8103,6 +8103,575 @@
       "name": "director.propose_plan",
       "since": 1,
       "title": "Propose a Director Plan"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "a job competes with the live frame for the GPU and the machine",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Find the song's sections in the background (a job: job.wait for it, job.cancel stops it). Returns at once with cached: true when they are already found. Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Found sections go in the analysis cache; audio.apply_sections writes them into the project.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "audio_analyze_song",
+      "name": "audio.analyze_song",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "cached": {
+            "description": "True when the sections were already found: no job was started",
+            "type": "boolean"
+          },
+          "found": {
+            "description": "Cached: whether any sections were found",
+            "type": "boolean"
+          },
+          "job": {
+            "description": "The job's id: job.wait, job.status, job.cancel",
+            "type": "string"
+          },
+          "sections": {
+            "description": "Cached: how many",
+            "type": "integer"
+          },
+          "state": {
+            "description": "queued, running or done",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cached"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Find the song's sections"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness). Reads finished analysis only and starts nothing. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "audio_get_song_overview",
+      "name": "audio.get_song_overview",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "beatsPerBar": {
+            "description": "{value, assumed, kind, source}"
+          },
+          "durationSec": {
+            "description": "The song's length in seconds",
+            "type": "number"
+          },
+          "sections": {
+            "description": "In time order",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sectionsFrom": {
+            "description": "sectionTimeline, structure, analysis or none",
+            "type": "string"
+          },
+          "stems": {
+            "description": "One per stem",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tempo": {
+            "description": "{bpm, kind, source, confidence, alternatives}, or null with no beat grid"
+          },
+          "unavailable": {
+            "description": "{what, reason}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "durationSec",
+          "sectionsFrom",
+          "sections",
+          "stems",
+          "unavailable"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "The whole song at a glance"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "Named features over a range, for the mix and/or stems (sources \"mix\", \"stem.<key>\"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden. resolution: seconds (with step), beat, bar, or section (needs found sections). If more windows are asked for than maxPoints (default 400) they are joined and `joined` says how many at a time; ask for a shorter span for detail. Absent values are null.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds (default: the song's end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "features": {
+            "description": "At least one",
+            "items": {
+              "description": "A feature name",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "maxPoints": {
+            "description": "Most points over all series (default 400)",
+            "maximum": 2000.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "resolution": {
+            "description": "Window size (default seconds)",
+            "enum": [
+              "seconds",
+              "beat",
+              "bar",
+              "section"
+            ],
+            "type": "string"
+          },
+          "sources": {
+            "description": "At least one",
+            "items": {
+              "description": "mix or stem.<key>",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "start": {
+            "description": "Seconds (default 0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "step": {
+            "description": "Seconds per window for resolution seconds (default 1)",
+            "minimum": 0.001,
+            "type": "number"
+          }
+        },
+        "required": [
+          "sources",
+          "features"
+        ],
+        "type": "object"
+      },
+      "mcpName": "audio_get_timeline",
+      "name": "audio.get_timeline",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "ends": {
+            "description": "One per window",
+            "items": {
+              "description": "Window end, seconds",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "joined": {
+            "description": "Windows joined into each point; 1 when none were",
+            "type": "integer"
+          },
+          "resolution": {
+            "description": "What was used",
+            "type": "string"
+          },
+          "series": {
+            "description": "{source, feature, unit, mean, max}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "starts": {
+            "description": "One per window",
+            "items": {
+              "description": "Window start, seconds",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "description": "{what, reason}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "starts",
+          "ends",
+          "joined",
+          "series"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "A feature over time"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "comparing many stems takes long enough to hold up the live frame",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes, the first 20 in time order: shorten the span for more. Refused in a live show: a long song with many stems takes a while.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds (default: the song's end)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "limit": {
+            "description": "Most pairs returned (default 10)",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "Seconds (default 0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "stems": {
+            "description": "Which stems (default all)",
+            "items": {
+              "description": "A stem key",
+              "type": "string"
+            },
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "audio_compare_stems",
+      "name": "audio.compare_stems",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contrasts": {
+            "description": "{stem, what, at}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pairs": {
+            "description": "Most telling first",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pairsLeftOut": {
+            "description": "Pairs not shown",
+            "type": "integer"
+          },
+          "pairsTotal": {
+            "description": "All pairs compared",
+            "type": "integer"
+          },
+          "span": {
+            "description": "{start, end}"
+          },
+          "unavailable": {
+            "description": "{what, reason}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pairs",
+          "pairsTotal",
+          "pairsLeftOut"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "How the stems line up"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changing a feed rebuilds the beat grid and the response feed, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is \"audio\" or \"\" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": {
+            "description": "Source for beat: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "history": {
+            "description": "Source for history: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "historyOnsets": {
+            "description": "Source for historyOnsets: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "historySpectrum": {
+            "description": "Source for historySpectrum: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "hits": {
+            "description": "Source for hits: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "levels": {
+            "description": "Source for levels: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "low": {
+            "description": "Source for low: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          },
+          "onset": {
+            "description": "Source for onset: audio or \"\" (the mix), a stem key, or role.<role>",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "audio_set_feeds",
+      "name": "audio.set_feeds",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "applied": {
+            "description": "The feeds block now"
+          },
+          "changed": {
+            "description": "The feeds whose value changed",
+            "items": {
+              "description": "A feed name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "description": "Worth knowing, e.g. a role no stem has",
+            "items": {
+              "description": "A note",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "previous": {
+            "description": "The feeds block before; {} means the mix feeds everything"
+          }
+        },
+        "required": [
+          "previous",
+          "applied",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Choose the audio feeds"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it rewrites the section timeline the show is playing and installs the sequence",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Write the sections audio.analyze_song found into the project as one undoable step, the way Studio's Analyze does. Sections a person made or edited are kept (boundaries, label, type), and `kept` lists them. Afterwards the section.* signals and the overview use them without Studio. Needs audio.analyze_song to have run. Refused in a live show.",
+      "domain": "audio",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "audio_apply_sections",
+      "name": "audio.apply_sections",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "applied": {
+            "description": "True when the sections were written",
+            "type": "boolean"
+          },
+          "kept": {
+            "description": "What was kept because a person set it",
+            "items": {
+              "description": "A kept section",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "keptCount": {
+            "description": "How many were kept",
+            "type": "integer"
+          },
+          "sections": {
+            "description": "Sections in the project now",
+            "type": "integer"
+          },
+          "summary": {
+            "description": "In words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "applied",
+          "sections",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Write the found sections into the project"
     },
     {
       "annotations": {

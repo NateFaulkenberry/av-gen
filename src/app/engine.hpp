@@ -1481,6 +1481,9 @@ public:
     // as a `shared_ptr` rather than copied into the job because an analyzed four-minute track is
     // tens of megabytes of spectra.
     [[nodiscard]] std::shared_ptr<const analysis::AnalysisTrack> trackShared() const { return track_; }
+    // ADR-3200: what `trackShared()` was analysed from and how (ADR-3071's key; zero when the cache is off). A result
+    // derived from the track is cached under a key built on this one.
+    [[nodiscard]] const Hash128& trackKey() const { return trackKey_; }
     [[nodiscard]] const analysis::AnalysisFrame& latestFrame() const { return clock_.latest; }
     // ADR-1116: the audio history Spectrum and Onset fields read (null when there is no audio). The
     // whole analysed track when there is one -- offline, and live playback of a file -- else the live
