@@ -451,6 +451,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the examples menu test) draws the Director panel
         "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
