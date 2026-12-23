@@ -7,7 +7,8 @@
 //   claude -p --input-format stream-json --output-format stream-json --verbose
 //          --model <setting> --effort <setting>
 //          --mcp-config <run>/mcp.json --strict-mcp-config --setting-sources user
-//          --tools "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch"
+//          --replay-user-messages --settings <run>/settings.json   (ADR-3272)
+//          --tools "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch[,TaskStop]"
 //          --allowedTools "mcp__avgen__*,Read(//<project>/**)[,Read(//<readable folder>/**)...]
 //                          [,Read(//<this session's tool-results folder>/**)...],WebSearch,WebFetch"
 //          --disallowedTools "Read(//<closed place>/**),..."   (ADR-3085: ai/file_access.hpp)
@@ -30,7 +31,11 @@
 // `stop` ends it for good: the input closes, then the group is terminated after a grace. One child per project: a
 // lock file beside the transcript records it, and a child a crashed Studio left behind is killed at the next launch.
 //
-// Threads. `send`, `interrupt`, `closeInput` and `stop` from any one owner thread; `nextEvent` from one consumer.
+// Messages. `send` writes the one that starts a request; `sendMore` writes another while the child works, without ever
+// waiting for the child to read it (ADR-3272). What became of a message is what the stream says about its id, never that
+// the write succeeded.
+//
+// Threads. `send`, `sendMore`, `flushInput`, `interrupt`, `closeInput` and `stop` from any one owner thread; `nextEvent` from one consumer.
 // Two internal threads read stdout (into the event queue) and stderr (into a bounded tail).
 
 #include "ai/agent_roles.hpp"
@@ -131,7 +136,10 @@ struct ClaudeSessionConfig {
                                                        const std::filesystem::path& mcpConfig,
                                                        const std::string& sessionId,
                                                        const std::optional<std::filesystem::path>& resume,
-                                                       const std::optional<std::filesystem::path>& agentsFile = std::nullopt);
+                                                       const std::optional<std::filesystem::path>& agentsFile = std::nullopt,
+                                                       const std::filesystem::path& settingsFile = {});
+// settings.json's text: no other Claude Code session of the person's may write to this one.
+[[nodiscard]] std::string claudeSettings();
 // mcp.json's text: the one `avgen` server entry running the relay against `socket`, the ticket in its env block.
 [[nodiscard]] std::string claudeMcpConfig(const ClaudeSessionConfig& config, const std::filesystem::path& socket,
                                           const std::string& ticket);
@@ -172,7 +180,14 @@ public:
     void rememberTranscript(std::filesystem::path path) { knownTranscript_ = std::move(path); }
 
     // One user message. Starts the child first (new, or resuming the conversation) when none is running.
-    [[nodiscard]] Result<void> send(const std::string& text);
+    // `uuid` names the message in the stream.
+    [[nodiscard]] Result<void> send(const std::string& text, const std::string& uuid);
+    // Another message for the running child. Never blocks: what the pipe does not take is written by `flushInput`. False when
+    // the child is gone or its input is closed.
+    [[nodiscard]] bool sendMore(const std::string& text, const std::string& uuid);
+    void flushInput();
+    // Some of a message is still waiting for room in the pipe: the child does not have it.
+    [[nodiscard]] bool hasUnwritten() const { return !unwritten_.empty(); }
     // The next event, waiting up to `wait`. Exited comes once per launch, after its last stream event.
     [[nodiscard]] std::optional<ClaudeSessionEvent> nextEvent(std::chrono::milliseconds wait);
     // Drops queued events (from a launch that is over).
@@ -218,6 +233,7 @@ private:
     std::atomic<pid_t> pid_{-1};
     api::ProcessStartTime start_ = 0;
     int stdin_ = -1;
+    std::string unwritten_; // of the child's input (`sendMore`)
     std::atomic<bool> exited_{true};
     std::uint64_t launches_ = 0;
     std::thread stdoutThread_;

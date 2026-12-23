@@ -29,6 +29,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,12 +43,17 @@ struct Delegation {
     std::string id;          // the Agent tool_use block's id
     std::string role;        // `subagent_type`: "engine" or "art"; an unknown type is kept as the stream said it
     std::string description; // the orchestrator's one-line brief
+    // ADR-3272: an agent in the background. Its Agent call is answered when it starts; its own notice ends it.
+    bool background = false;
+    std::string taskId;      // Claude Code's id for it, and for this run of it
+    std::string runId;
     State state = State::Running;
     double startedAt = 0.0;  // seconds since the ledger's epoch (the task start)
     double endedAt = 0.0;
     int toolCalls = 0;       // calls its connection made through the runner (`noteCall`)
     std::uint64_t tokens = 0; // task_notification's total_tokens, when given (a cross-check of the per-message sums)
     bool rateLimited = false; // it retried because of a rate limit (the plan section 6: a pause, not a failure)
+    bool endedByLimit = false; // ... and gave up: its notice may still be to come (ADR-3272)
     std::string summary;
     // ADR-2419: the files the art lane saw this delegation's calls write under `<project>/art/` ({path, bytes, sha256}).
     nlohmann::json produced = nlohmann::json::array();
@@ -86,7 +92,7 @@ public:
     // Started and not yet finished.
     [[nodiscard]] int outstanding() const;
     [[nodiscard]] bool anyRateLimited() const;
-    // Stop: every running delegation ends as Stopped. Returns their ids.
+    // Stop: every running delegation ends as Stopped. Returns their ids. What a late notice says changes nothing.
     std::vector<std::string> stopAll();
     // The roles' totals; the orchestrator's (`kOrchestratorRole`) is the main thread's messages and calls.
     [[nodiscard]] std::map<std::string, AgentTotals> totals() const;
@@ -102,11 +108,15 @@ private:
     mutable std::condition_variable changed_;
     std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
     std::vector<Delegation> delegations_;
+    std::vector<std::string> list_; // task ids: Claude Code's newest list of running agents (ADR-3272)
+    std::set<std::string> listed_;  // delegations a list has named
     std::map<std::string, std::string> parentOf_;  // a subagent's tool_use id -> its delegation's id
     std::map<std::string, Message> messages_;      // message id -> role and usage (a block's repeat overwrites)
     std::map<std::string, int> calls_;             // role -> calls
     [[nodiscard]] double nowLocked() const;
     Delegation* findLocked(const std::string& id);
+    // The one a task event is about: by the Agent call's id, else by Claude Code's task id.
+    Delegation* ofTaskLocked(const StreamEvent& event);
 };
 
 } // namespace avgen::ai

@@ -55,6 +55,23 @@ std::string textOf(const json& content) {
     return out;
 }
 
+void readOrigin(const json& j, StreamEvent& e) {
+    if (const auto o = j.find("origin"); o != j.end() && o->is_object()) {
+        e.originKind = str(*o, "kind");
+        e.originRunId = str(*o, "runId");
+    }
+}
+
+void readAnswered(const json& j, StreamEvent& e) {
+    if (const auto ids = j.find("user_message_uuids"); ids != j.end() && ids->is_array()) {
+        for (const json& id : *ids) {
+            if (id.is_string()) {
+                e.userMessageUuids.push_back(id.get<std::string>());
+            }
+        }
+    }
+}
+
 StreamUsage usageOf(const json& u) {
     StreamUsage out;
     if (!u.is_object()) {
@@ -78,6 +95,10 @@ const char* streamKindName(StreamKind kind) {
     case StreamKind::ApiRetry: return "api-retry";
     case StreamKind::PermissionDenied: return "permission-denied";
     case StreamKind::Task: return "task";
+    case StreamKind::UserMessage: return "user-message";
+    case StreamKind::MessageState: return "message-state";
+    case StreamKind::SessionState: return "session-state";
+    case StreamKind::BackgroundTasks: return "background-tasks";
     case StreamKind::Other: return "other";
     case StreamKind::Invalid: return "invalid";
     }
@@ -125,9 +146,33 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.kind = StreamKind::ApiRetry;
         e.retryError = str(j, "error");
         e.attempt = j.value("attempt", 0);
+    } else if (e.type == "system" && e.subtype == "background_tasks_changed") {
+        e.kind = StreamKind::BackgroundTasks;
+        const auto tasks = j.find("tasks");
+        if (tasks == j.end() || !tasks->is_array()) {
+            e.kind = StreamKind::Other; // no list is not an empty one
+        } else {
+            for (const json& t : *tasks) {
+                if (t.is_object()) {
+                    e.runningTasks.push_back(str(t, "task_id"));
+                }
+            }
+        }
+    } else if (e.type == "system" && e.subtype == "session_state_changed") {
+        e.kind = StreamKind::SessionState;
+        e.idle = str(j, "state") == "idle";
+    } else if (e.type == "command_lifecycle") {
+        e.kind = StreamKind::MessageState;
+        e.uuid = str(j, "command_uuid");
+        e.messageState = str(j, "state");
     } else if (e.type == "system" && e.subtype.starts_with("task_")) {
         e.kind = StreamKind::Task;
         e.taskId = str(j, "task_id");
+        e.taskRunId = str(j, "run_id");
+        e.taskType = str(j, "task_type");
+        if (const auto b = j.find("is_backgrounded"); b != j.end() && b->is_boolean()) {
+            e.taskBackground = b->get<bool>();
+        }
         e.taskToolUseId = str(j, "tool_use_id");
         e.taskDescription = str(j, "description");
         e.taskAgent = str(j, "subagent_type");
@@ -155,6 +200,7 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.kind = StreamKind::Assistant;
         e.error = str(j, "error");
         e.parentToolUseId = str(j, "parent_tool_use_id");
+        readAnswered(j, e);
         if (const auto m = j.find("message"); m != j.end() && m->is_object()) {
             e.messageId = str(*m, "id");
             e.messageModel = str(*m, "model");
@@ -187,12 +233,23 @@ StreamEvent parseStreamLine(std::string_view line) {
                 }
             }
         }
+        e.parentToolUseId = str(j, "parent_tool_use_id");
+        readOrigin(j, e);
+        if (const auto r = j.find("tool_use_result"); r != j.end() && r->is_object()) {
+            e.asyncLaunched = str(*r, "status") == "async_launched";
+            e.asyncAgentId = str(*r, "agentId");
+        }
         if (e.toolResults.empty()) {
-            e.kind = StreamKind::Other; // a replayed user message
+            const auto replay = j.find("isReplay");
+            const bool replayed = replay != j.end() && replay->is_boolean() && replay->get<bool>();
+            e.kind = replayed ? StreamKind::UserMessage : StreamKind::Other;
+            e.uuid = str(j, "uuid");
         }
     } else if (e.type == "result") {
         e.kind = StreamKind::Result;
         e.isError = j.value("is_error", false);
+        readOrigin(j, e);
+        readAnswered(j, e);
         if (const auto r = j.find("result"); r != j.end()) {
             e.resultText = textOf(*r);
         }
@@ -263,8 +320,12 @@ Interruption classifyInterruption(const StreamEvent& event) {
     }
 }
 
-std::string userMessageLine(std::string_view text) {
+std::string userMessageLine(std::string_view text, std::string_view uuid) {
     const json message{{"type", "user"},
+                       {"uuid", uuid},
+                       {"priority", "next"},
+                       {"origin", json{{"kind", "human"}}},
+                       {"client_composed", true},
                        {"message", json{{"role", "user"}, {"content", json::array({json{{"type", "text"}, {"text", text}}})}}}};
     return message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
 }

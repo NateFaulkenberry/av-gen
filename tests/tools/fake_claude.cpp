@@ -15,7 +15,8 @@
 //     system/api_retry, a 429 result and an authentication failure.
 //   - Its transcript is `$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME/<session>.jsonl`, and `--resume
 //     <absolute path>` continues it (the script's cursor included, so a resumed conversation carries on where it was).
-//   - SIGINT ends the running turn with an error result and the process keeps reading.
+//   - SIGINT ends the running turn with an error result, every agent with it, and the process exits 0 a moment later. With no
+//     turn running there is no result, only the exit (seen on 2.1.356, tests/tools/claude_live_probe.py).
 //
 // The script (AVGEN_FAKE_CLAUDE_SCRIPT, the old ScriptedProvider turn format plus test-only keys):
 //   { "turns": [ { "text": "...", "toolCalls": [ {"id": "c1", "name": "parameter.set", "arguments": {...}} ],
@@ -51,6 +52,19 @@
 // threads up to CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (the next gets Claude Code's "Concurrent subagent limit" error),
 // emits task_started, the agent's messages with `parent_tool_use_id`, its tool results, task_notification, and then the
 // main thread's tool_result for the Agent block. Every MCP `tools/call` carries `_meta["claudecode/toolUseId"]`.
+// Agents in the background, and messages while a request runs (ADR-3272; what 2.1.356 does, docs/live-chat). An agent whose
+// definition says `"background": true` is launched, not waited for: its Agent call is answered "async_launched" at once.
+//   - By default the turn that launched agents ends there with its `result`, and the script's next turn plays once the last
+//     of them has reported, as that report's turn. `"goOn": true` on the turn plays the next one at once instead.
+//   - An agent that ends sends its notice; its report starts a turn of its own, or joins the turn that is running after the
+//     call in progress. `"onReport": [ {"id": "toolu_A", "turns": [...]} ]` says what a report's turn does; else it is silent.
+//   - A message that arrives during a turn is read after the call in progress (an `onMessage` entry's first text answers it),
+//     and at once when no turn runs. An unmatched one that arrives while agents work is answered "noted".
+//   - A turn's `"stop": ["toolu_A"]` stops an agent with TaskStop.
+//   - Lines: command_lifecycle, replayed user lines (--replay-user-messages), `user_message_uuids`, `origin`, idle and running
+//     (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS). The script's top-level `"claude": {"lifecycle": false | "changed",
+//     "replay": false, "uuids": false, "origin": false, "state": false, "background": false}` leaves each out, for a Claude
+//     Code that does not have it. `"idleDelayMs"` and `"initDelayMs"` make the idle line and a turn's start late.
 // A --resume transcript with no readable line is refused before anything starts ("No conversation found", exit 1).
 // AVGEN_FAKE_CLAUDE_LOG names a JSON-lines log of what it was given (argv, environment checks, each user message,
 // each tool result). AVGEN_FAKE_CLAUDE_VERSION overrides the version it reports (default 2.1.330).
@@ -59,9 +73,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -230,6 +246,8 @@ struct Relay {
     std::set<std::string> tools; // MCP names
     bool connected = false;
     long nextId = 1;
+    const std::atomic<bool>* stopped = nullptr; // an agent's own stop, beside the SIGINT
+    [[nodiscard]] bool cut() const { return gInterrupted.load() || (stopped != nullptr && stopped->load()); }
 
     bool send(const json& message) {
         const std::string line = message.dump() + "\n";
@@ -239,7 +257,7 @@ struct Relay {
     std::optional<json> await(long id, bool interruptible, int timeoutMs = 120000) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         while (std::chrono::steady_clock::now() < deadline) {
-            if (interruptible && gInterrupted.load()) {
+            if (interruptible && cut()) {
                 return std::nullopt;
             }
             auto line = out.next(50);
@@ -262,7 +280,7 @@ struct Relay {
             return std::nullopt;
         }
         auto answer = await(id, interruptible);
-        if (!answer && interruptible && gInterrupted.load()) {
+        if (!answer && interruptible && gInterrupted.load() && stopped == nullptr) {
             (void)send(json{{"jsonrpc", "2.0"}, {"method", "notifications/cancelled"},
                             {"params", json{{"requestId", id}, {"reason", "interrupted"}}}});
         }
@@ -277,49 +295,74 @@ std::set<std::string> loadedSkills;
 
 // One delegation (ADR-2413), on its own thread: the agent's inline MCP server is started afresh, its calls carry the
 // tool_use id in `_meta`, and everything it says is stamped with `parent_tool_use_id` = the Agent block's id.
-// Returns the Agent tool's result: {"isError": bool, "text": "..."}.
-json runDelegation(const json& g, const json& agents, const std::string& sessionId, std::atomic<long>& counter) {
+// Returns the Agent tool's result: {"isError": bool, "text": "..."}. A background one is launched by the caller, which also
+// says it ended (`status` is what its notice says); `own` is its stop flag.
+json runDelegation(const json& g, const json& agents, const std::string& sessionId, std::atomic<long>& counter,
+                   bool background = false, const std::string& runId = {}, const std::atomic<bool>* own = nullptr) {
     const std::string id = g.value("id", std::string{});
+    const auto cut = [own] { return gInterrupted.load() || (own != nullptr && own->load()); };
     const std::string agentName = g.value("agent", std::string{});
     const auto began = std::chrono::steady_clock::now();
     const auto elapsedMs = [&] {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
     };
-    emit(json{{"type", "system"}, {"subtype", "task_started"}, {"task_id", "task_" + id}, {"tool_use_id", id},
-              {"description", g.value("description", std::string{})}, {"subagent_type", agentName},
-              {"is_backgrounded", false}, {"spawn_depth", 1}, {"task_type", "local_agent"}, {"session_id", sessionId}});
+    if (!background) {
+        emit(json{{"type", "system"}, {"subtype", "task_started"}, {"task_id", "task_" + id}, {"tool_use_id", id},
+                  {"description", g.value("description", std::string{})}, {"subagent_type", agentName},
+                  {"is_backgrounded", false}, {"spawn_depth", 1}, {"task_type", "local_agent"}, {"session_id", sessionId}});
+    }
+    json notice;
     const auto notify = [&](const std::string& status, const std::string& summary, long tools) {
-        emit(json{{"type", "system"}, {"subtype", "task_notification"}, {"task_id", "task_" + id}, {"tool_use_id", id},
-                  {"status", status}, {"summary", summary},
-                  {"usage", json{{"total_tokens", 10 * (tools + 1)}, {"tool_uses", tools}, {"duration_ms", elapsedMs()}}},
-                  {"session_id", sessionId}});
+        notice = json{{"type", "system"}, {"subtype", "task_notification"}, {"task_id", "task_" + id}, {"tool_use_id", id},
+                      {"status", status}, {"summary", summary}, {"session_id", sessionId}};
+        if (background) {
+            notice["run_id"] = runId;
+        }
+        if (!background || status != "stopped") {
+            notice["usage"] = json{{"total_tokens", 10 * (tools + 1)}, {"tool_uses", tools}, {"duration_ms", elapsedMs()}};
+        }
+        if (!background) {
+            emit(notice);
+        }
     };
     const auto say = [&](json blocks, const std::string& suffix) {
-        emit(json{{"type", "assistant"},
+        json line{{"type", "assistant"},
                   {"message", json{{"id", "msg_" + id + "_" + suffix},
                                    {"role", "assistant"},
                                    {"model", "fake-agent"},
                                    {"content", std::move(blocks)},
                                    {"usage", json{{"input_tokens", 7}, {"output_tokens", 3}}}}},
                   {"parent_tool_use_id", id},
-                  {"session_id", sessionId}});
+                  {"session_id", sessionId}};
+        if (background) {
+            line["agent_id"] = "task_" + id;
+        }
+        emit(line);
     };
     if (!agents.contains(agentName)) {
         notify("failed", "no such agent: " + agentName, 0);
-        return json{{"isError", true}, {"text", "Agent type '" + agentName + "' not found"}};
+        return json{{"isError", true}, {"text", "Agent type '" + agentName + "' not found"}, {"notice", notice}};
     }
     // Rate limit (Piece 0, check 9): silent retries as tool_progress heartbeats, then the agent fails.
     if (g.value("rateLimit", false)) {
-        for (int attempt = 1; attempt <= 3 && !gInterrupted.load(); ++attempt) {
+        for (int attempt = 1; attempt <= 3 && !cut(); ++attempt) {
             emit(json{{"type", "tool_progress"}, {"parent_tool_use_id", id}, {"session_id", sessionId},
                       {"subagent_retry", json{{"attempt", attempt}, {"max_retries", 10}, {"retry_delay_ms", 100 * attempt},
                                               {"error_status", 429}, {"error_category", "rate_limit"}}}});
             std::this_thread::sleep_for(std::chrono::milliseconds{30});
         }
+        if (background) {
+            emit(json{{"type", "assistant"}, {"error", "rate_limit"}, {"parent_tool_use_id", id}, {"agent_id", "task_" + id},
+                      {"message", json{{"role", "assistant"},
+                                       {"content", json::array({json{{"type", "text"},
+                                                                     {"text", "API Error: Request rejected (429)"}}})}}},
+                      {"session_id", sessionId}});
+        }
         notify("failed", "rate limited", 0);
-        return json{{"isError", true}, {"text", "the agent hit a rate limit"}};
+        return json{{"isError", true}, {"text", "the agent hit a rate limit"}, {"notice", notice}};
     }
     Relay relay;
+    relay.stopped = own;
     const json def = agents[agentName];
     bool up = false;
     if (def.contains("mcpServers") && def["mcpServers"].is_array() && !def["mcpServers"].empty()) {
@@ -346,16 +389,16 @@ json runDelegation(const json& g, const json& agents, const std::string& session
     bool failed = false;
     int n = 0;
     for (const json& c : g.value("toolCalls", json::array())) {
-        if (gInterrupted.load()) {
+        if (cut()) {
             failed = true;
             break;
         }
         if (const int delay = c.value("delayMs", g.value("delayMs", 0)); delay > 0) { // a call's own wait, else the agent's
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
-            while (std::chrono::steady_clock::now() < until && !gInterrupted.load()) {
+            while (std::chrono::steady_clock::now() < until && !cut()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{5});
             }
-            if (gInterrupted.load()) {
+            if (cut()) {
                 failed = true;
                 break;
             }
@@ -406,12 +449,12 @@ json runDelegation(const json& g, const json& agents, const std::string& session
     }
     if (failed) {
         notify("stopped", "stopped", calls);
-        return json{{"isError", true}, {"text", "the agent was interrupted"}};
+        return json{{"isError", true}, {"text", "the agent was interrupted"}, {"notice", notice}};
     }
     const std::string closing = g.value("text", std::string("done"));
     say(json::array({json{{"type", "text"}, {"text", closing}}}), "final");
     notify("completed", closing, calls);
-    return json{{"isError", false}, {"text", closing}};
+    return json{{"isError", false}, {"text", closing}, {"notice", notice}};
 }
 
 bool startRelay(const fs::path& mcpConfig, Relay& relay) {
@@ -524,10 +567,10 @@ int main(int argc, char** argv) {
                                        "--mcp-config",   "--setting-sources", "--tools",        "--allowedTools",
                                        "--permission-mode", "--permission-prompts", "--append-system-prompt",
                                        "--add-dir",      "--max-turns",     "--session-id",     "--resume", "--agents", "--plugin-dir",
-                                       "--disallowedTools"}; // ADR-3085: the closed places' deny rules
+                                       "--disallowedTools", "--settings"}; // ADR-3085: the closed places' deny rules
     // ADR-3085: Claude Code takes --add-dir more than once (the project, then each readable folder); the argv in the
     // start record keeps every one, `values` the last.
-    const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config"};
+    const std::set<std::string> bare{"-p", "--verbose", "--strict-mcp-config", "--replay-user-messages"};
     for (int i = 0; i < argc; ++i) {
         o.argv.emplace_back(argv[i]);
     }
@@ -643,7 +686,9 @@ int main(int argc, char** argv) {
                  {"definitions", agents},
                  {"spawnDepth", envOr("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")},
                  {"maxConcurrent", envOr("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")},
-                 {"backgroundDisabled", envOr("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")}});
+                 {"backgroundDisabled", envOr("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")},
+                 {"forkSubagent", envOr("CLAUDE_CODE_FORK_SUBAGENT")},
+                 {"mcpAutoBackgroundMs", envOr("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS")}});
     const int concurrencyCap = std::max(1, std::atoi(envOr("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "1000").c_str()));
     std::atomic<long> delegationCounter{0};
 
@@ -652,6 +697,7 @@ int main(int argc, char** argv) {
     int cursor = 0;
     std::string scriptHash; // the script the cursor counts in
     int priorUsers = 0;
+    std::set<std::string> lostAgents; // background agents the last process left running
     if (o.values.contains("--resume")) {
         transcript = value("--resume");
         if (!transcript.is_absolute() || !fs::is_regular_file(transcript, ec)) {
@@ -677,6 +723,13 @@ int main(int argc, char** argv) {
             if (j.value("type", "") == "script") {
                 scriptHash = j.value("hash", std::string{});
             }
+            if (j.value("type", "") == "agent") {
+                if (j.value("running", false)) {
+                    lostAgents.insert(j.value("id", ""));
+                } else {
+                    lostAgents.erase(j.value("id", ""));
+                }
+            }
         }
         if (valid == 0) {
             // As Claude Code does with a transcript it cannot read: refuse before anything starts.
@@ -695,7 +748,9 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    std::mutex recordMutex;
     const auto record = [&](const json& j) {
+        const std::lock_guard lock(recordMutex);
         std::ofstream out(transcript, std::ios::app);
         out << j.dump() << "\n";
     };
@@ -703,6 +758,8 @@ int main(int argc, char** argv) {
     // The script is read again for every user message: a test that writes a new one starts it from its first turn,
     // and one that does not carries on where the conversation was (resumed ones included).
     json turns = json::array();
+    json onReport = json::array();
+    json behaviour = json::object(); // the script's "claude": what this Claude Code does not do
     json onMessage = json::array(); // ADR-2971: turns a message picks by its text, beside the cursor's
     const auto loadScript = [&] {
         const std::string path = envOr("AVGEN_FAKE_CLAUDE_SCRIPT");
@@ -715,6 +772,7 @@ int main(int argc, char** argv) {
         const json doc = json::parse(text, nullptr, false);
         turns = doc.is_object() ? doc.value("turns", json::array()) : json::array();
         onMessage = doc.is_object() ? doc.value("onMessage", json::array()) : json::array();
+        onReport = doc.is_object() ? doc.value("onReport", json::array()) : json::array();
         if (hash != scriptHash) {
             scriptHash = hash;
             cursor = 0;
@@ -735,40 +793,197 @@ int main(int argc, char** argv) {
     const bool mcpUp = startRelay(value("--mcp-config"), relay);
     const std::string version = envOr("AVGEN_FAKE_CLAUDE_VERSION", "2.1.330");
 
-    LineReader input{STDIN_FILENO};
-    long toolUseCounter = 0;
-    std::map<std::string, json> callResults; // ADR-2684: what each main-thread call returned, by id
-    for (;;) {
-        auto line = input.next(200);
-        if (!line) {
-            if (input.eof) {
-                break;
-            }
-            gInterrupted.store(false); // a SIGINT between turns ends nothing
-            continue;
+    // What this Claude Code does, before any message is read (the stdin thread asks it).
+    {
+        std::ifstream in(envOr("AVGEN_FAKE_CLAUDE_SCRIPT"));
+        const json doc = json::parse(in, nullptr, false);
+        behaviour = doc.is_object() ? doc.value("claude", json::object()) : json::object();
+    }
+    const auto does = [&](const char* what) { return !behaviour.contains(what) || behaviour[what] != json(false); };
+    const bool saysLifecycle = does("lifecycle");
+    const bool lifecycleChanged = behaviour.value("lifecycle", json()) == json("changed");
+    const bool saysReplay = o.flags.contains("--replay-user-messages") && does("replay");
+    const bool saysUuids = does("uuids");
+    const bool saysOrigin = does("origin");
+    const bool saysState = envOr("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS") == "1" && does("state");
+    const bool backgroundAllowed = envOr("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") != "1" && does("background");
+    const auto lifecycle = [&](const std::string& uuid, const char* state) {
+        if (!saysLifecycle || uuid.empty()) {
+            return;
         }
-        const json message = json::parse(*line, nullptr, false);
-        if (!message.is_object() || message.value("type", "") != "user") {
-            continue;
+        if (lifecycleChanged) { // a later version that says it another way
+            emit(json{{"type", "command_lifecycle"}, {"command", json{{"id", uuid}}}, {"phase", std::string("x-") + state},
+                      {"session_id", sessionId}});
+            return;
         }
+        emit(json{{"type", "command_lifecycle"}, {"command_uuid", uuid}, {"state", state}, {"session_id", sessionId}});
+    };
+    bool stateRunning = false; // under mailMutex
+    const auto sayState = [&](bool running) {
+        if (saysState && stateRunning != running) {
+            emit(json{{"type", "system"}, {"subtype", "session_state_changed"}, {"state", running ? "running" : "idle"},
+                      {"session_id", sessionId}});
+        }
+        stateRunning = running;
+    };
+
+    struct Mail {
+        bool report = false;
+        std::string uuid; // a message's
         std::string text;
-        const json content = message["message"].value("content", json());
-        if (content.is_string()) {
-            text = content.get<std::string>();
-        } else {
-            for (const json& b : content) {
-                if (b.value("type", "") == "text") {
-                    text += b.value("text", "");
+        json notice;      // a report's
+    };
+    std::mutex mailMutex;
+    std::condition_variable mailChanged;
+    std::deque<Mail> mail;
+    bool inputEnded = false;
+    int agentsRunning = 0;
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> agentStops; // by the Agent call's id
+    std::map<std::string, json> liveTasks;
+    std::vector<std::thread> agentThreads;
+    const auto sayTasks = [&] { // under mailMutex
+        json tasks = json::array();
+        for (const auto& [id, t] : liveTasks) {
+            tasks.push_back(t);
+        }
+        emit(json{{"type", "system"}, {"subtype", "background_tasks_changed"}, {"tasks", tasks}, {"session_id", sessionId}});
+    };
+    std::thread([&] { // never joined: it is blocked in read() when the process exits
+        LineReader input{STDIN_FILENO};
+        while (!input.eof) {
+            const auto line = input.next(200);
+            if (!line) {
+                continue;
+            }
+            const json message = json::parse(*line, nullptr, false);
+            if (!message.is_object() || message.value("type", "") != "user") {
+                continue;
+            }
+            Mail m;
+            m.uuid = message.value("uuid", std::string{});
+            const json content = message["message"].value("content", json());
+            if (content.is_string()) {
+                m.text = content.get<std::string>();
+            } else {
+                for (const json& b : content) {
+                    if (b.value("type", "") == "text") {
+                        m.text += b.value("text", "");
+                    }
                 }
             }
+            const std::lock_guard lock(mailMutex);
+            sayState(true);
+            lifecycle(m.uuid, "queued");
+            mail.push_back(std::move(m));
+            mailChanged.notify_all();
         }
-        gInterrupted.store(false);
-        loadScript();
-        logLine(json{{"event", "user"}, {"text", text}, {"priorUserMessages", priorUsers}, {"cursor", cursor}});
-        record(json{{"type", "user"}, {"text", text}});
-        ++priorUsers;
+        const std::lock_guard lock(mailMutex);
+        inputEnded = true;
+        mailChanged.notify_all();
+    }).detach();
 
-        json tools = json::array({"Read", "Task"});
+    for (const std::string& id : lostAgents) {
+        emit(json{{"type", "system"}, {"subtype", "task_notification"}, {"task_id", "task_" + id}, {"status", "stopped"},
+                  {"summary", "Background agent did not finish before the previous session ended"}, {"session_id", sessionId}});
+        record(json{{"type", "agent"}, {"id", id}, {"running", false}});
+    }
+    bool sayLostResult = !lostAgents.empty();
+
+    long toolUseCounter = 0;
+    long turnCounter = 0;
+    long runCounter = 0;
+    bool awaitingAgents = false; // the script's next turn waits for the last report
+    std::map<std::string, json> callResults; // ADR-2684: what each main-thread call returned, by id
+    // Every way out: whatever still runs is told, its relay ends with it.
+    const auto leave = [&](const char* why) {
+        {
+            const std::lock_guard lock(mailMutex);
+            for (const Mail& m : mail) {
+                if (!m.report) {
+                    lifecycle(m.uuid, "cancelled");
+                }
+            }
+            for (auto& [id, stop] : agentStops) {
+                stop->store(true);
+            }
+        }
+        for (std::thread& t : agentThreads) {
+            t.join();
+        }
+        if (relay.pid > 0) {
+            ::close(relay.in);
+            int status = 0;
+            ::waitpid(relay.pid, &status, 0);
+        }
+        logLine(json{{"event", "exit"}, {"why", why}});
+        std::fflush(nullptr);
+        ::_exit(0);
+    };
+    for (;;) {
+        Mail mailItem;
+        {
+            std::unique_lock lock(mailMutex);
+            if (mail.empty() && agentsRunning == 0) {
+                if (const int late = behaviour.value("idleDelayMs", 0); late > 0 && stateRunning) {
+                    lock.unlock();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(late));
+                    lock.lock();
+                }
+                if (mail.empty() && agentsRunning == 0) {
+                    sayState(false);
+                }
+            }
+            while (mail.empty() && !gInterrupted.load() && !(inputEnded && agentsRunning == 0)) {
+                mailChanged.wait_for(lock, std::chrono::milliseconds{20});
+            }
+            if (gInterrupted.load()) {
+                lock.unlock();
+                logLine(json{{"event", "signal"}, {"name", "SIGINT"}, {"turn", false}});
+                leave("SIGINT");
+            }
+            if (mail.empty()) {
+                break; // the input ended and nothing is left to do
+            }
+            mailItem = std::move(mail.front());
+            mail.pop_front();
+        }
+        const std::string text = mailItem.text;
+        if (const int late = behaviour.value("initDelayMs", 0); late > 0 && mailItem.report) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(late));
+        }
+        ++turnCounter;
+        json uuids = json::array(); // the messages this turn answers
+        bool replayed = false;
+        const auto replay = [&] { // the message that began the turn, just before the first thing it says
+            if (replayed) {
+                return;
+            }
+            replayed = true;
+            if (saysReplay && !mailItem.report && !mailItem.uuid.empty()) {
+                emit(json{{"type", "user"}, {"isReplay", true}, {"uuid", mailItem.uuid}, {"origin", json{{"kind", "human"}}},
+                          {"message", json{{"role", "user"}, {"content", json::array({json{{"type", "text"}, {"text", text}}})}}},
+                          {"parent_tool_use_id", nullptr}, {"session_id", sessionId}});
+            }
+        };
+        if (!mailItem.report) {
+            loadScript();
+            logLine(json{{"event", "user"}, {"text", text}, {"priorUserMessages", priorUsers}, {"cursor", cursor},
+                         {"during", "idle"}, {"agents", agentsRunning}});
+            record(json{{"type", "user"}, {"text", text}});
+            ++priorUsers;
+            if (!mailItem.uuid.empty()) {
+                uuids.push_back(mailItem.uuid);
+            }
+            if (sayLostResult) {
+                sayLostResult = false;
+                emit(json{{"type", "result"}, {"subtype", "success"}, {"is_error", false}, {"result", ""}, {"num_turns", 0},
+                          {"origin", json{{"kind", "task-notification"}}}, {"session_id", sessionId},
+                          {"usage", json{{"input_tokens", 0}, {"output_tokens", 0}}}});
+            }
+            lifecycle(mailItem.uuid, "started");
+        }
+
+        json tools = json::array({"Read", "Task", "TaskStop"});
         for (const std::string& t : relay.tools) {
             tools.push_back("mcp__avgen__" + t);
         }
@@ -793,27 +1008,78 @@ int main(int argc, char** argv) {
 
         // ADR-2971: a message whose text contains an `onMessage` entry's `contains` plays that entry's turns from their
         // first, and the main script's cursor stays where it was (several Studio tests share one script).
+        const json mainTurns = turns;
         std::optional<int> mainCursor;
-        for (const json& m : onMessage) {
-            const std::string needle = m.value("contains", std::string{});
-            if (!needle.empty() && text.find(needle) != std::string::npos) {
-                mainCursor = cursor;
-                turns = m.value("turns", json::array());
-                cursor = 0;
-                logLine(json{{"event", "onMessage"}, {"contains", needle}});
-                break;
+        const auto playInstead = [&](json other) {
+            mainCursor = cursor;
+            turns = std::move(other);
+            cursor = 0;
+        };
+        const auto matching = [&](const std::string& words) -> std::optional<json> {
+            for (const json& m : onMessage) {
+                const std::string needle = m.value("contains", std::string{});
+                if (!needle.empty() && words.find(needle) != std::string::npos) {
+                    logLine(json{{"event", "onMessage"}, {"contains", needle}});
+                    return m.value("turns", json::array());
+                }
             }
+            return std::nullopt;
+        };
+        bool silent = false; // a report nobody scripted: read, nothing said
+        if (mailItem.report) {
+            const std::string id = mailItem.notice.value("tool_use_id", std::string{});
+            logLine(json{{"event", "report"}, {"id", id}, {"status", mailItem.notice.value("status", "")}, {"during", "idle"}});
+            bool found = false;
+            for (const json& r : onReport) {
+                if (r.value("id", "") == id) {
+                    playInstead(r.value("turns", json::array()));
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                const std::lock_guard lock(mailMutex);
+                const bool more = agentsRunning > 0 || std::any_of(mail.begin(), mail.end(), [](const Mail& m) { return m.report; });
+                silent = !awaitingAgents || more;
+                if (!silent) {
+                    awaitingAgents = false; // the last one: the script goes on
+                }
+            }
+        } else if (auto other = matching(text)) {
+            playInstead(std::move(*other));
+        } else if (awaitingAgents) {
+            playInstead(json::array({json{{"text", "noted"}}}));
         }
         int played = 0;
         std::string finalText;
+        long spentIn = 0; // the main thread's own tokens this turn, which is what a `result` counts
+        long spentOut = 0;
+        const auto spend = [&](long out) {
+            spentIn += 11;
+            spentOut += out;
+            return json{{"input_tokens", 11}, {"output_tokens", out}};
+        };
         const auto result = [&](json r) {
             r["type"] = "result";
             r["session_id"] = sessionId;
             r["num_turns"] = played;
+            if (saysOrigin) {
+                r["origin"] = mailItem.report ? json{{"kind", "task-notification"}, {"runId", mailItem.notice.value("run_id", "")}}
+                                              : json{{"kind", "human"}};
+            }
+            if (saysUuids && !uuids.empty()) {
+                r["user_message_uuids"] = uuids;
+            }
             if (!r.contains("usage")) {
-                r["usage"] = json{{"input_tokens", 0}, {"output_tokens", 0}};
+                r["usage"] = json{{"input_tokens", spentIn}, {"output_tokens", spentOut}};
             }
             emit(r);
+            if (r.value("is_error", false)) {
+                return;
+            }
+            for (const json& u : uuids) {
+                lifecycle(u.get<std::string>(), "completed");
+            }
         };
         const auto interrupted = [&] {
             if (!gInterrupted.load()) {
@@ -821,11 +1087,65 @@ int main(int argc, char** argv) {
             }
             logLine(json{{"event", "signal"}, {"name", "SIGINT"}});
             result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "Request interrupted by user"}});
-            gInterrupted.store(false);
+            leave("SIGINT");
             return true;
+        };
+        // What came in while a call ran is read now, in this turn.
+        const auto absorb = [&] {
+            std::deque<Mail> came;
+            {
+                const std::lock_guard lock(mailMutex);
+                came.swap(mail);
+            }
+            for (const Mail& m : came) {
+                if (m.report) {
+                    logLine(json{{"event", "report"}, {"id", m.notice.value("tool_use_id", "")},
+                                 {"status", m.notice.value("status", "")}, {"during", "turn"}});
+                    if (saysReplay) {
+                        emit(json{{"type", "user"}, {"isReplay", true},
+                                  {"origin", json{{"kind", "task-notification"}, {"runId", m.notice.value("run_id", "")}}},
+                                  {"message", json{{"role", "user"}, {"content", "<task-notification>"}}},
+                                  {"parent_tool_use_id", nullptr}, {"session_id", sessionId}});
+                    }
+                    continue;
+                }
+                logLine(json{{"event", "user"}, {"text", m.text}, {"priorUserMessages", priorUsers}, {"cursor", cursor},
+                             {"during", "turn"}});
+                record(json{{"type", "user"}, {"text", m.text}});
+                ++priorUsers;
+                lifecycle(m.uuid, "started");
+                if (saysReplay && !m.uuid.empty()) {
+                    emit(json{{"type", "user"}, {"isReplay", true}, {"uuid", m.uuid}, {"origin", json{{"kind", "human"}}},
+                              {"message", json{{"role", "user"}, {"content", json::array({json{{"type", "text"}, {"text", m.text}}})}}},
+                              {"parent_tool_use_id", nullptr}, {"session_id", sessionId}});
+                }
+                if (!m.uuid.empty()) {
+                    uuids.push_back(m.uuid);
+                }
+                std::string answer = "noted";
+                if (const auto other = matching(m.text); other && !other->empty()) {
+                    answer = (*other)[0].value("text", answer);
+                }
+                emit(json{{"type", "assistant"},
+                          {"message", json{{"id", "msg_absorbed_" + std::to_string(priorUsers)}, {"role", "assistant"},
+                                           {"content", json::array({json{{"type", "text"}, {"text", answer}}})},
+                                           {"usage", spend(5)}}},
+                          {"parent_tool_use_id", nullptr},
+                          {"session_id", sessionId}});
+            }
         };
         for (;;) {
             if (interrupted()) {
+                break;
+            }
+            if (silent) {
+                played = 1;
+                (void)spend(1);
+                result(json{{"subtype", "success"}, {"is_error", false}, {"result", ""}});
+                break;
+            }
+            if (mainCursor && cursor >= static_cast<int>(turns.size())) { // a message's or a report's turns are over
+                result(json{{"subtype", "success"}, {"is_error", false}, {"result", finalText}});
                 break;
             }
             if (cursor >= static_cast<int>(turns.size())) {
@@ -841,7 +1161,9 @@ int main(int argc, char** argv) {
             }
             const json turn = turns[static_cast<std::size_t>(cursor)];
             ++cursor;
-            record(json{{"type", "cursor"}, {"value", cursor}});
+            if (!mainCursor) {
+                record(json{{"type", "cursor"}, {"value", cursor}});
+            }
             if (const int delay = turn.value("delayMs", 0); delay > 0) {
                 const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
                 while (std::chrono::steady_clock::now() < until && !gInterrupted.load()) {
@@ -851,6 +1173,7 @@ int main(int argc, char** argv) {
                     break;
                 }
             }
+            replay();
             if (const auto rl = turn.find("rateLimit"); rl != turn.end()) {
                 emit(json{{"type", "rate_limit_event"}, {"rate_limit_info", *rl}, {"session_id", sessionId}});
             }
@@ -919,6 +1242,12 @@ int main(int argc, char** argv) {
                                       {"input", c.value("arguments", json::object())}});
                 uses.emplace_back(id, c);
             }
+            std::vector<std::pair<std::string, std::string>> stops; // the TaskStop call's id, the agent's Agent call id
+            for (const json& target : turn.value("stop", json::array())) {
+                stops.emplace_back("toolu_stop_" + std::to_string(++toolUseCounter), target.get<std::string>());
+                blocks.push_back(json{{"type", "tool_use"}, {"id", stops.back().first}, {"name", "TaskStop"},
+                                      {"input", json{{"task_id", "task_" + stops.back().second}}}});
+            }
             const json delegations = turn.value("delegations", json::array());
             for (const json& g : delegations) {
                 blocks.push_back(json{{"type", "tool_use"},
@@ -928,12 +1257,36 @@ int main(int argc, char** argv) {
                                                      {"prompt", g.value("prompt", std::string("do it"))},
                                                      {"subagent_type", g.value("agent", std::string{})}}}});
             }
-            emit(json{{"type", "assistant"},
-                      {"message", json{{"id", "msg_" + std::to_string(cursor)}, {"role", "assistant"}, {"content", blocks},
-                                       {"usage", json{{"input_tokens", 11}, {"output_tokens", 5}}}}},
-                      {"parent_tool_use_id", nullptr},
-                      {"session_id", sessionId}});
-            if (uses.empty() && delegations.empty()) {
+            {
+                json said{{"type", "assistant"},
+                          {"message", json{{"id", "msg_" + std::to_string(turnCounter) + "_" + std::to_string(cursor)},
+                                           {"role", "assistant"}, {"content", blocks},
+                                           {"usage", spend(5)}}},
+                          {"parent_tool_use_id", nullptr},
+                          {"session_id", sessionId}};
+                if (saysUuids && played == 1 && !uuids.empty()) {
+                    said["user_message_uuids"] = uuids;
+                }
+                emit(said);
+            }
+            for (const auto& [stopId, target] : stops) {
+                bool known = false;
+                {
+                    const std::lock_guard lock(mailMutex);
+                    if (const auto it = agentStops.find(target); it != agentStops.end() && !it->second->load()) {
+                        it->second->store(true);
+                        known = true;
+                    }
+                }
+                emit(json{{"type", "user"},
+                          {"message", json{{"role", "user"},
+                                           {"content", json::array({json{{"type", "tool_result"}, {"tool_use_id", stopId},
+                                                                         {"content", known ? "stopped" : "No such task"},
+                                                                         {"is_error", !known}}})}}},
+                          {"parent_tool_use_id", nullptr},
+                          {"session_id", sessionId}});
+            }
+            if (uses.empty() && delegations.empty() && stops.empty()) {
                 result(json{{"subtype", "success"}, {"is_error", false}, {"result", finalText}});
                 break;
             }
@@ -942,8 +1295,70 @@ int main(int argc, char** argv) {
             std::map<std::string, json> delegationResults;
             std::mutex resultsMutex;
             std::atomic<int> runningAgents{0};
+            bool launched = false;
             for (const json& g : delegations) {
                 const std::string gid = g.value("id", std::string{});
+                const std::string agentName = g.value("agent", std::string{});
+                const bool background = backgroundAllowed && agents.contains(agentName) && agents[agentName].value("background", false);
+                const auto answer = [&](const std::string& words, bool isError, json extra) {
+                    json line{{"type", "user"},
+                              {"message", json{{"role", "user"},
+                                               {"content", json::array({json{{"type", "tool_result"},
+                                                                             {"tool_use_id", gid},
+                                                                             {"content", json::array({json{{"type", "text"}, {"text", words}}})},
+                                                                             {"is_error", isError}}})}}},
+                              {"parent_tool_use_id", nullptr},
+                              {"session_id", sessionId}};
+                    if (!extra.is_null()) {
+                        line["tool_use_result"] = std::move(extra);
+                    }
+                    emit(line);
+                };
+                if (background) {
+                    const std::lock_guard lock(mailMutex);
+                    if (agentsRunning >= concurrencyCap) {
+                        logLine(json{{"event", "over-cap"}, {"id", gid}, {"running", agentsRunning}});
+                        answer("Concurrent subagent limit reached: " + std::to_string(concurrencyCap) +
+                                   " are already running, so this one has not started.",
+                               true, json());
+                        continue;
+                    }
+                    ++agentsRunning;
+                    launched = true;
+                    const std::string runId = "run-" + std::to_string(++runCounter);
+                    auto own = std::make_shared<std::atomic<bool>>(false);
+                    agentStops[gid] = own;
+                    liveTasks[gid] = json{{"task_id", "task_" + gid}, {"run_id", runId}, {"task_type", "local_agent"},
+                                          {"subagent_type", agentName}, {"description", g.value("description", std::string{})}};
+                    record(json{{"type", "agent"}, {"id", gid}, {"running", true}});
+                    sayTasks();
+                    emit(json{{"type", "system"}, {"subtype", "task_started"}, {"task_id", "task_" + gid}, {"run_id", runId},
+                              {"tool_use_id", gid}, {"description", g.value("description", std::string{})},
+                              {"subagent_type", agentName}, {"is_backgrounded", true}, {"spawn_depth", 1},
+                              {"task_type", "local_agent"}, {"session_id", sessionId}});
+                    answer("Async agent launched successfully.", false,
+                           json{{"isAsync", true}, {"status", "async_launched"}, {"agentId", "task_" + gid}});
+                    agentThreads.emplace_back([&, g, gid, runId, own] {
+                        const json r = runDelegation(g, agents, sessionId, delegationCounter, true, runId, own.get());
+                        const std::lock_guard mailLock(mailMutex);
+                        --agentsRunning;
+                        liveTasks.erase(gid);
+                        if (gInterrupted.load()) {
+                            return; // the whole process is going: nothing is said
+                        }
+                        record(json{{"type", "agent"}, {"id", gid}, {"running", false}});
+                        const json notice = r.value("notice", json::object());
+                        if (!g.value("noNotice", false)) { // a notice lost: only the list of running agents says it
+                            emit(notice);
+                        }
+                        sayTasks();
+                        if (!g.value("noNotice", false)) {
+                            mail.push_back(Mail{true, {}, {}, notice});
+                        }
+                        mailChanged.notify_all();
+                    });
+                    continue;
+                }
                 if (runningAgents.load() >= concurrencyCap) {
                     const std::lock_guard lock(resultsMutex);
                     delegationResults[gid] = json{{"isError", true},
@@ -972,6 +1387,9 @@ int main(int argc, char** argv) {
                 }
                 for (const json& g : delegations) {
                     const std::string gid = g.value("id", std::string{});
+                    if (!delegationResults.contains(gid)) {
+                        continue; // in the background: answered when it was launched
+                    }
                     const json& r = delegationResults[gid];
                     emit(json{{"type", "user"},
                               {"message", json{{"role", "user"},
@@ -1037,17 +1455,20 @@ int main(int argc, char** argv) {
                 result(json{{"subtype", "error_during_execution"}, {"is_error", true}, {"result", "the MCP server went away"}});
                 break;
             }
+            if (launched && !turn.value("goOn", false)) {
+                if (!mainCursor) {
+                    awaitingAgents = true; // the turn is over; the script goes on with the last report
+                }
+                result(json{{"subtype", "success"}, {"is_error", false}, {"result", finalText}});
+                break;
+            }
+            absorb();
         }
         if (mainCursor) {
             cursor = *mainCursor;
-            record(json{{"type", "cursor"}, {"value", cursor}});
+            turns = mainTurns;
         }
     }
-    if (relay.pid > 0) {
-        ::close(relay.in);
-        int status = 0;
-        ::waitpid(relay.pid, &status, 0);
-    }
-    logLine(json{{"event", "exit"}});
+    leave("input ended");
     return 0;
 }

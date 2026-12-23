@@ -182,23 +182,26 @@ std::optional<nlohmann::json> NotesModel::snap(std::string_view id, std::string 
     return r;
 }
 
-std::optional<nlohmann::json> NotesModel::setStatus(std::string_view id, std::string status, std::string sentIn) {
+std::optional<nlohmann::json> NotesModel::setStatus(std::string_view id, std::string status, std::string sentIn,
+                                                     std::string sentMessage) {
     Note* n = mutableFind(id);
     if (n == nullptr || !app::knownNoteStatus(status)) {
         return std::nullopt;
     }
     n->status = std::move(status);
     n->sentIn = std::move(sentIn);
+    n->sentMessage = std::move(sentMessage);
     nlohmann::json r = app::noteRecord(*n);
     n->raw = r;
     return r;
 }
 
-std::vector<nlohmann::json> NotesModel::markSent(const std::vector<std::string>& ids, const std::string& iteration) {
+std::vector<nlohmann::json> NotesModel::markSent(const std::vector<std::string>& ids, const std::string& iteration,
+                                                 const std::string& message) {
     std::vector<nlohmann::json> out;
     for (const std::string& id : ids) {
         if (const Note* n = find(id); n != nullptr && n->status == "open") {
-            if (auto r = setStatus(id, "sent", iteration)) {
+            if (auto r = setStatus(id, "sent", iteration, message)) {
                 out.push_back(std::move(*r));
             }
         }
@@ -215,6 +218,18 @@ std::vector<nlohmann::json> NotesModel::resolveSentWith(std::string_view iterati
     for (const std::string& id : ids) {
         if (auto r = setStatus(id, "resolved", {})) {
             out.push_back(std::move(*r));
+        }
+    }
+    return out;
+}
+
+std::vector<nlohmann::json> NotesModel::reopenSentWithMessage(std::string_view message) {
+    std::vector<nlohmann::json> out;
+    for (std::size_t i = 0; i < notes_.size(); ++i) {
+        if (notes_[i].status == "sent" && !message.empty() && notes_[i].sentMessage == message) {
+            if (auto r = setStatus(notes_[i].id, "open", {})) {
+                out.push_back(std::move(*r));
+            }
         }
     }
     return out;
