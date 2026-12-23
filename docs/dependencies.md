@@ -36,6 +36,7 @@ research conclusion; details and alternatives are in `docs/research/`.
 | Syphon-Framework | commit 71351d4 (2025-10-06, master; the last tag "5" is from 2019 and predates the Metal server), compiled from source into a static `syphon` library (Metal server/client, messaging, directory; OpenGL server/client left out), one patch in `cmake/patches/` so the Metal renderer compiles its shader from source when no framework bundle exists | BSD-2-Clause | Syphon output (milestone 1.2): `share/syphon_share.mm` publishes an IOSurface written by Dawn (`SharedTextureMemoryIOSurface`) through `SyphonMetalServer`; in-process `SyphonMetalClient` in the tests | the macOS standard for GPU frame sharing (Resolume, VDMX, MadMapper, TouchDesigner, OBS plugins); maintained by its original authors (last commit 2025-10, pixel-format pull request merged); tiny, Metal-native, no daemon |
 | NDI (libndi, optional, runtime-loaded) | whatever the user has installed: `AVGEN_NDI_LIB`, `NDI_RUNTIME_DIR_V6`/`_V5`, `/usr/local/lib/libndi.dylib`, `/Library/NDI SDK for Apple/lib/macOS/libndi.dylib`, `/Library/Application Support/NDI/lib/libndi.dylib`, then the dyld search path; not pinned, not fetched | proprietary (NDI SDK licence, Vizrt); the licence permits applications to load and use the redistributable runtime, requires the "NDI" mark be used per its brand guidelines, and forbids redistributing the SDK itself | NDI output (milestone 1.2): `share/ndi_runtime.*` resolves `NDIlib_initialize/destroy/version`, `NDIlib_send_create/destroy`, `NDIlib_send_send_video_(async_)v2`, `NDIlib_send_get_no_connections` with `dlopen`/`dlsym`; the three structures used (`NDIlib_send_create_t`, `NDIlib_video_frame_v2_t`, `NDIlib_frame_format_type_e`) are declared in our own header from the public SDK 6 headers' layout (unchanged since v4) with size checks | never linked, never shipped: without the runtime the feature reports "not available" and everything else works; the network transport is the de-facto IP video standard in broadcast/VJ setups |
 | ffmpeg (optional, external process) | whatever the user has installed (`VideoSettings::ffmpegPath`, `AVGEN_FFMPEG`, `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`); not pinned | LGPL-2.1-or-later by default; **GPL-2.0-or-later** when built with `--enable-gpl` (libx264, libx265); `--enable-nonfree` builds are undistributable | any encoder the user's build has (VP9, AV1, `prores_ks`, HAP, ...) and any container | never linked, never shipped, never downloaded: avgen spawns the user's binary as a separate process and pipes raw RGBA frames to its stdin, so no libav* code enters the application and the licence of the user's build stays theirs; research `offline-rendering.md` §8.1 |
+| Beat This! (optional model, never committed; `tools/models/fetch_beat_this.py`) | code `CPJKU/beat_this` v1.1.0 (commit b95c8ab0), checkpoints `final0` (sha256 8c328b45...b8331) and `small0` (6074be2c...7d47b), converted to Core ML; runs in-process through the system CoreML framework | MIT, code and published weights (repository `LICENSE`; its README adds that some training files carry their own licences) | beats and bar lines for `src/music/providers/beat_this*` | best open beat and downbeat model measured (ADR-3200); bundled by the install step only when the fetched folder is present, with its licence in `THIRD-PARTY.md`; see "Beat This! training data" below |
 
 Maintenance status and release dates were verified against the projects' GitHub APIs on
 2026-09-08 (`docs/research/tooling.md`, `docs/research/rendering.md`).
@@ -89,3 +90,26 @@ carried by whoever publishes the work, which is a process control and not a tech
 The corpus itself is not in version control (`assets` is gitignored), so a measurement taken on it
 is only reproducible if its provenance is recorded alongside the result: where the subset came
 from and how it was subsetted.
+
+## Beat This! training data (owner-accepted, this model only)
+
+The Beat This! code and weights are MIT. The model was trained on 16 annotated sets (the project's annotation list:
+asap, ballroom, beatles, candombe, filosax, groove_midi, gtzan, guitarset, hainsworth, harmonix, hjdb, jaah, rwc, simac,
+smc, tapcorrect; `final*` and `small*` were trained on all of them except GTZAN, which is held out). Some of that audio is
+not freely licensed, which the project's README states ("some of the training files are fully copyrighted or under
+limited Creative Commons licenses, and it is up to the user to assess whether this may impact their use case"). Checked
+2026-12-23 against the projects' own pages:
+
+| Set | Terms | Source page |
+|---|---|---|
+| ASAP | CC BY-NC-SA 4.0 ("made available under a Creative Commons Attribution Non-Commercial Share-Alike 4.0 license") | github.com/fosfrancesco/asap-dataset |
+| RWC | "may not be used for any purpose other than research"; not to be redistributed | staff.aist.go.jp/m.goto/RWC-MDB |
+| Beatles | commercially released recordings; the annotations are what is shared | beat_this_annotations lists it |
+| Candombe | CC BY 4.0 (Zenodo 6533068, as recorded in the music lab manifest) | zenodo.org/records/6533068 |
+| the other eleven | not individually checked here; the annotations repository states no terms for them | github.com/CPJKU/beat_this_annotations |
+
+The owner knows this and accepts it for Beat This! only. It is not a precedent: any other model trained on
+non-commercial or research-only data stays a lab tool (docs/music-intelligence/02-technology.md). Whether weights
+trained on such data are themselves restricted is a legal question this file does not settle; it is recorded so the
+decision is made with the facts. Apple's MusicUnderstanding (system framework, macOS 27+, optional helper process) is
+used under the Apple SDK terms, which forbid using its output to train another model; nothing here does.
