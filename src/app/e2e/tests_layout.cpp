@@ -97,6 +97,41 @@ void addLayoutTests(std::vector<TestDef>& out) {
     addSizeTest(out, "small", "the smallest window", 1280, 800, {}); // the window refuses to be narrower than 1280
     addSizeTest(out, "large", "a large window", 1920, 1080, {});
 
+    out.push_back(T("layout.small-inspect-editor-view", "layout",
+                    "Inspect's viewport toolbar fits the smallest window on the editor viewpoint")
+                      .screen("Inspect > Viewport toolbar")
+                      .component("viewport toolbar, movement keys")
+                      .expect("at 1280x800 with the longest viewpoint label, every toolbar control is inside the "
+                              "viewport, and so is the button that puts the movement keys away")
+                      .tag("visual")
+                      .step("project", needProject, 20.0)
+                      .step("window 1280x800", [](Driver& d) { return d.resizeWindow(1280, 800); })
+                      .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+                      .step("the editor viewpoint", [](Driver& d) {
+                          d.setViewportMode("editor");
+                          return StepResult::done();
+                      })
+                      .frames("settle", 30)
+                      .capture("layout-small-inspect-editor-view")
+                      .check("nothing cut off", [](Driver& d) { return describeClipping(d, "Inspect at 1280x800"); })
+                      .check("the movement keys' x is in reach", [](Driver& d) -> std::optional<std::string> {
+                          for (const Item& it : d.items().items()) {
+                              if (it.labelled && it.label.starts_with("x##keys-tip")) {
+                                  if (it.reachable() && it.clip.x1 >= it.rect.x1) {
+                                      return std::nullopt;
+                                  }
+                                  return "the x that puts the movement keys away is cut off";
+                              }
+                          }
+                          return "the x that puts the movement keys away is not drawn";
+                      })
+                      .cleanup("the film's camera", [](Driver& d) {
+                          d.setViewportMode("film");
+                          return StepResult::done();
+                      })
+                      .check("no error logged", noErrorsLogged)
+                      .take());
+
     out.push_back(T("layout.reset-workspace", "layout", "View > Reset This Workspace puts every panel back")
                       .screen("Inspect")
                       .component("View menu, dock layout")
