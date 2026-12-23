@@ -58,7 +58,7 @@ Hash128 sectionsKey(const Hash128& trackKey, const analysis::StructureConfig& c)
     key.pod(c.minSectionSeconds);
     key.pod(c.peakThresholdMad);
     key.pod(c.maxSections);
-    key.pod(static_cast<std::uint8_t>(c.allowBeatless ? 1 : 0));
+    key.pod(static_cast<std::uint8_t>(c.forceTimeGrid ? 1 : 0));
     key.pod(c.beatlessGridSeconds);
     return key.hash();
 }

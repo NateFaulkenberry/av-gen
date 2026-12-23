@@ -198,9 +198,10 @@ struct StructureConfig {
     float peakThresholdMad = 2.2f;
     // The most sections to return. A cap rather than a target: a piece with six sections returns six.
     int maxSections = 32;
-    // ADR-3200 package G: with no steady beat, find sections on a time grid of this many seconds instead of refusing.
-    // Off: the old behaviour (a track whose beat grid is missing is refused).
-    bool allowBeatless = true;
+    // Package G: the tracker's beats are used whenever there are eight or more, exactly as before; the steady-beat
+    // judgement only advises. Sections are found on a fixed time grid (of beatlessGridSeconds) when there are fewer
+    // beats, or when this is set. Off by default.
+    bool forceTimeGrid = false;
     double beatlessGridSeconds = 0.5;
 };
 

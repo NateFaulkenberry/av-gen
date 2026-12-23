@@ -10,8 +10,8 @@
 // playback; everything else here reads that small track and is pure.
 //
 // What it does not claim: a key is an estimate (`ValueKind::Estimated`) from correlating the song's pitch-class
-// profile with a published key profile. Modal, atonal and modulating music has no one key; the answer then is "no clear
-// key", never the least bad guess.
+// profile with a scale template, and it always names the best key when there are notes to hear; how sure it is lives in
+// the confidence, and the relative and parallel keys are always listed. "No clear key" is only for no pitched sound.
 
 #include "analysis/analysis_cache.hpp"
 #include "audio/audio_file.hpp"
@@ -29,24 +29,26 @@ namespace avgen::music {
 // ---- chroma ---------------------------------------------------------------------------------------------------------
 
 struct ChromaConfig {
-    double hopSeconds = 0.5;     // one output frame per this
-    double windowSeconds = 0.34; // the FFT window, rounded up to a power of two samples
-    double subHopSeconds = 0.125;// windows are taken this often; the output frame is their per-class median, so a
-                                 // drum hit inside half a second does not decide what that half second was
-    double minHz = 80.0;         // spectral peaks outside this range are not counted (E2 .. about F6); a kick's thump sits under it
-    double maxHz = 1400.0;
-    double peakFloor = 3e-4;     // a peak under this sine amplitude is noise
-    double peakRangeDb = 35.0;   // and so is one this far under the window's strongest
+    double hopSeconds = 0.5; // one output frame per this
+    // The window is 16384 samples (8192 under 32 kHz), half overlapped: 0.34 s at 48 kHz, bins 3 Hz wide.
+    int whiteningBins = 21;  // a running median over this many bins of the log-frequency spectrum (five to a semitone)
+                             // is taken off, which removes drums and noise and leaves the notes
+    int octaves = 4;         // C2 up this many octaves are folded into the twelve pitch classes
+    double validShare = 0.05;// a window quieter than this share of the loudest (in whitened energy) does not count
 };
 
 struct ChromaTrack {
     double hopSeconds = 0.5;
-    // How far the music's tuning sits from A = 440 Hz, in cents (-50..+50), as found over the whole song and already
+    // How far the music's tuning sits from A = 440 Hz, in cents (-40..+40), as found over the whole song and already
     // removed from the frames.
     double tuningCents = 0.0;
-    // Frame i covers [i * hopSeconds, (i + 1) * hopSeconds). Pitch classes C, C#, ... B. Raw weights, not normalised: a
-    // frame of silence is all zero, and two tracks add (`mergeChroma`) with louder music counting for more.
+    // Frame i covers [i * hopSeconds, (i + 1) * hopSeconds). Pitch classes C, C#, ... B: the sum of the profiles of the
+    // windows in it, each profile adding to 1, so a frame of silence is all zero and a frame counts for the number of
+    // windows it holds. Two tracks add (`mergeChroma`).
     std::vector<std::array<float, 12>> frames;
+    // Per frame, how far the strongest note stands above the spectrum around it (the whitened peak, in log units): the
+    // evidence that there is pitched sound there at all.
+    std::vector<float> pitched;
     std::string source; // "mix", or "stems: a, b" -- what was heard
 
     [[nodiscard]] double durationSeconds() const { return hopSeconds * static_cast<double>(frames.size()); }
@@ -79,18 +81,17 @@ void storeChroma(const Hash128& trackKey, std::string_view sourceKey, analysis::
 
 // ---- keys -----------------------------------------------------------------------------------------------------------
 
-enum class KeyProfile : std::uint8_t {
-    Krumhansl, // Krumhansl and Kessler (1982), from probe-tone ratings
-    Temperley, // Temperley (2001), fitted to a corpus of notated music
-    Diatonic,  // the scale's seven notes, with the tonic and the dominant counting more: no corpus behind it
-};
-[[nodiscard]] const char* keyProfileName(KeyProfile p);
-
 struct KeyConfig {
-    KeyProfile profile = KeyProfile::Diatonic; // chosen on the aam and generated tune sets only (see ADR)
-    // Under this correlation with the best key, or this flat a pitch-class profile, the answer is "no clear key".
-    float minCorrelation = 0.4f;
-    float maxEntropy = 0.99f; // entropy of the profile over log(12): 1 is every pitch class equally present
+    // "No clear key" only when there is no pitched sound: fewer than this share of the frames hold a note standing at
+    // least this far above its surroundings (see `ChromaTrack::pitched`).
+    float minPitchedPeak = 2.0f; // white noise reads 0.9, a drum kit 0.4, played notes 4 or more (generated and synthetic tests)
+    double minPitchedShare = 0.1;
+    // Confidence = fitWeight * (correlation - fitFloor) / fitSpan + the rest * margin over the runner-up / marginSpan,
+    // each clamped to 0..1.
+    double fitFloor = 0.7;
+    double fitSpan = 0.4;
+    double marginSpan = 0.15;
+    double fitWeight = 0.5;
     double minSectionSeconds = 4.0; // a shorter section is not given a key of its own
 };
 

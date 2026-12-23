@@ -46,7 +46,7 @@ FAMILY_FIELD = {  # measure -> truth field it comes from (for provenance)
     "keyExact": "keys", "keyWeighted": "keys", "chordRoot": "chords", "chordMajmin": "chords",
     "eventPrecision": "events", "eventRecall": "events", "activityOverlap": "activity", "activityF1": "activity",
     "onsetF": "onsets", "relationRecall": "relations", "relationDecoyClear": "relations", "meterRight": "meter",
-    "structEventPrecision": "events", "structEventRecall": "events", "edgePrecision": "activity",
+    "structEventPrecision": "events", "allEventPrecision": "events", "allEventRecall": "events", "structEventRecall": "events", "edgePrecision": "activity",
     "edgeRecall": "activity", "edgeF1": "activity", "sectionKeyWeighted": "keys", "steadyBeatRight": "tempo",
 }
 STRUCT_EVENT_TYPES = ("build", "drop", "break", "silence")   # the events that are not a stem's own edge
@@ -666,6 +666,14 @@ def score_song(truth, est, option=None):
             eout, einfo = edge_measures(truth, est["events"])
             m.update(eout)
             res["edges"] = einfo
+            # One precision and recall over every event reported: the structural ones against the truth's events, the
+            # entrances and exits against the activity edges.
+            sh, sn = sinfo["hits"], sinfo["hits"] + sinfo["falseAlarms"]
+            eh, en = einfo["edgeHits"], einfo["edgeEstimated"]
+            est_n, truth_n = sn + en, sinfo["truthCounted"] + einfo["edgeTruth"]
+            hits = sh + eh
+            m["allEventPrecision"] = hits / est_n if est_n else (1.0 if not truth_n else 0.0)
+            m["allEventRecall"] = hits / truth_n if truth_n else (1.0 if not est_n else 0.0)
 
     def activity():
         if not _has(truth, "activity") or not truth["activity"] or not given("activity"):

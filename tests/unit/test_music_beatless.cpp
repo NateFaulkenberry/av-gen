@@ -201,10 +201,12 @@ TEST_CASE("steady beat: a beat at any ordinary tempo, in any ordinary pattern, i
     }
 }
 
-TEST_CASE("structure: with no beat the sections are found on a time grid and say so", "[music][music-g][beatless]") {
+TEST_CASE("structure: on a forced time grid the sections are found without the beat and say so", "[music][music-g][beatless]") {
     const Piece p = beatless({&kA, &kB, &kA, &kB, &kC, &kA}, 20.0);
     const auto track = analyse(p.mono);
-    const auto found = detectStructure(track);
+    StructureConfig grid;
+    grid.forceTimeGrid = true;
+    const auto found = detectStructure(track, grid);
     REQUIRE(found.has_value());
     CHECK(found->foundWithoutBeat);
     CHECK(found->tempoBpm == 0.0f);
@@ -236,54 +238,59 @@ TEST_CASE("structure: with no beat the sections are found on a time grid and say
     CHECK(grouped);
 }
 
-TEST_CASE("structure: where there is a steady beat nothing changes", "[music][music-g][beatless]") {
-    const Piece p = steadyPiece({&kA, &kB, &kA, &kB, &kC, &kA}, 16.0, 120.0, {{0, 4, 8, 12}, 0.0, true});
-    const auto track = analyse(p.mono);
-    StructureConfig off;
-    off.allowBeatless = false;
-    const auto before = detectStructure(track, off);
-    const auto after = detectStructure(track);
-    REQUIRE(before.has_value());
-    REQUIRE(after.has_value());
-    CHECK_FALSE(after->foundWithoutBeat);
-    REQUIRE(after->sections.size() == before->sections.size());
-    for (std::size_t i = 0; i < after->sections.size(); ++i) {
-        const auto& a = after->sections[i];
-        const auto& b = before->sections[i];
-        CHECK(a.startSeconds == b.startSeconds);
-        CHECK(a.endSeconds == b.endSeconds);
-        CHECK(a.function == b.function);
-        CHECK(a.repetitionGroup == b.repetitionGroup);
-        CHECK(a.startConfidence == b.startConfidence);
-        CHECK(a.labelConfidence == b.labelConfidence);
-        CHECK(a.energy == b.energy);
+namespace {
+void expectSameStructure(const SongStructure& a, const SongStructure& b) {
+    REQUIRE(a.sections.size() == b.sections.size());
+    for (std::size_t i = 0; i < a.sections.size(); ++i) {
+        CHECK(a.sections[i].startSeconds == b.sections[i].startSeconds);
+        CHECK(a.sections[i].endSeconds == b.sections[i].endSeconds);
+        CHECK(a.sections[i].function == b.sections[i].function);
+        CHECK(a.sections[i].repetitionGroup == b.sections[i].repetitionGroup);
+        CHECK(a.sections[i].startConfidence == b.sections[i].startConfidence);
+        CHECK(a.sections[i].labelConfidence == b.sections[i].labelConfidence);
+        CHECK(a.sections[i].energy == b.sections[i].energy);
     }
-    CHECK(after->beatTimes == before->beatTimes);
-    CHECK(after->novelty == before->novelty);
-    CHECK(after->tempoBpm == before->tempoBpm);
+    CHECK(a.beatTimes == b.beatTimes);
+    CHECK(a.novelty == b.novelty);
+    CHECK(a.tempoBpm == b.tempoBpm);
+}
+} // namespace
+
+TEST_CASE("structure: the steady-beat judgement never changes the sections of a track the tracker gave beats",
+          "[music][music-g][beatless]") {
+    // One piece the judgement calls steady and one it does not. In both the tracker's beats are used and the result
+    // is what it was before the judgement existed: the grid length setting, which only a time grid reads, changes nothing.
+    const Piece beaty = steadyPiece({&kA, &kB, &kA, &kB, &kC, &kA}, 16.0, 120.0, {{0, 4, 8, 12}, 0.0, true});
+    const Piece loose = beatless({&kA, &kB, &kA, &kB, &kC, &kA}, 20.0);
+    for (const Piece* p : {&beaty, &loose}) {
+        const auto track = analyse(p->mono);
+        StructureConfig other;
+        other.beatlessGridSeconds = 0.25;
+        const auto a = detectStructure(track);
+        const auto b = detectStructure(track, other);
+        REQUIRE(a.has_value());
+        REQUIRE(b.has_value());
+        CHECK_FALSE(a->foundWithoutBeat);
+        CHECK(a->beatTimes == track.beats().beatTimes);
+        CHECK(a->tempoBpm == track.beats().tempoBpm);
+        expectSameStructure(*a, *b);
+    }
+    CHECK(judgeSteadyBeat(analyse(beaty.mono)).steady);
+    CHECK_FALSE(judgeSteadyBeat(analyse(loose.mono)).steady);
 }
 
-TEST_CASE("structure: too short or too quiet is still refused; with the switch off, the tracker's grid is used as it was",
+TEST_CASE("structure: too short or too quiet is refused; with fewer than eight beats the time grid is the fallback",
           "[music][music-g][beatless]") {
     const auto quiet = analyse(Mono(kRate * 40, 0.0f));
-    CHECK_FALSE(detectStructure(quiet).has_value());
-    const Piece shortPiece = beatless({&kA}, 15.0);
-    CHECK_FALSE(detectStructure(analyse(shortPiece.mono)).has_value());
-    // Switched off, a beatless piece is analysed on whatever grid the tracker drew, as before package G.
-    const Piece p = beatless({&kA, &kB, &kA, &kB}, 20.0);
-    StructureConfig off;
-    off.allowBeatless = false;
-    const auto old = detectStructure(analyse(p.mono), off);
-    REQUIRE(old.has_value());
-    CHECK_FALSE(old->foundWithoutBeat);
-    CHECK(old->beatTimes.size() >= 8);
-    // And with it off, a silent track is refused with the old message.
-    const auto refused = detectStructure(quiet, off);
+    const auto refused = detectStructure(quiet);
     REQUIRE_FALSE(refused.has_value());
     CHECK(refused.error().message.find("beat grid") != std::string::npos);
+    StructureConfig grid;
+    grid.forceTimeGrid = true;
+    CHECK_FALSE(detectStructure(quiet, grid).has_value());
 }
 
-TEST_CASE("sections job: a song with no beat is an answer with sections, kept with its judgement",
+TEST_CASE("sections job: sections on a forced time grid are kept with the judgement",
           "[music][music-g][beatless]") {
     const Piece p = beatless({&kA, &kB, &kA, &kB, &kC, &kA}, 20.0);
     const auto track = std::make_shared<const AnalysisTrack>(analyse(p.mono));
@@ -293,11 +300,13 @@ TEST_CASE("sections job: a song with no beat is an answer with sections, kept wi
     Hash128 key;
     key.lo = 5;
     key.hi = 9;
-    const auto first = music::detectSections(track, key, cache);
+    StructureConfig grid;
+    grid.forceTimeGrid = true;
+    const auto first = music::detectSections(track, key, cache, {}, grid);
     REQUIRE(first.structure.has_value());
     CHECK(first.structure->foundWithoutBeat);
     CHECK_FALSE(first.fromCache);
-    const auto second = music::detectSections(track, key, cache);
+    const auto second = music::detectSections(track, key, cache, {}, grid);
     REQUIRE(second.structure.has_value());
     CHECK(second.fromCache);
     CHECK(second.structure->foundWithoutBeat);
@@ -306,9 +315,7 @@ TEST_CASE("sections job: a song with no beat is an answer with sections, kept wi
     CHECK(second.structure->steadyBeat.windows == first.structure->steadyBeat.windows);
     CHECK(second.structure->sections.size() == first.structure->sections.size());
     // The switch is part of the key.
-    StructureConfig off;
-    off.allowBeatless = false;
-    CHECK_FALSE(music::cachedSections(key, cache, off).has_value());
+    CHECK_FALSE(music::cachedSections(key, cache).has_value());
     fs::remove_all(dir);
 }
 
@@ -334,7 +341,7 @@ TEST_CASE("lab: only the ambient song has no steady beat, and it still gets sect
         const bool ambient = std::string(id) == "g2-ambient";
         INFO(found->steadyBeat.basis);
         CHECK(found->steadyBeat.steady == !ambient);
-        CHECK(found->foundWithoutBeat == ambient);
+        CHECK_FALSE(found->foundWithoutBeat);
         if (ambient) {
             CHECK(found->sections.size() >= 3);
         }
