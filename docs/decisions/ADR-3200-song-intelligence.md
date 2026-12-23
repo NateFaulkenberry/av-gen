@@ -17,6 +17,14 @@ plan (03-plan.md) adds a song overview, timelines, stem comparison and sections 
 - Sections found this way are kept in the analysis cache (ADR-3071) under a key built on the song's own key
   (`Engine::trackKey()`). A reader sees the project's own sections first, so a person's edit always wins.
 - Stems are described by what they do. Nothing names an instrument (ADR-1784).
+- Agents reach it through `audio.analyze_song` (a CPU job that finds sections), `audio.get_song_overview`,
+  `audio.get_timeline`, `audio.compare_stems`, `audio.set_feeds` and `audio.apply_sections`. The last two are undoable
+  edits over the project-block path. In a show only the overview and the timeline answer: the job is new work, the edits
+  rebuild what is playing, and a comparison grows with the square of the stem count on the host thread.
+- "Together" is only said against a chance level: the same share with one stem moved along the grid. The tracked beat can
+  be wrong, and moves along a wrong beat miss the grid the stems share, so the pair's own pulse (80 to 220 ms, read from
+  their onset differences) is tried too and the higher level counts.
+- Beats per bar is reported as assumed, never detected, and a tempo with weak evidence says it may be no beat at all.
 - The Music Lab's truth and estimate files share one shape (`tools/music_lab/FORMAT.md`), so the engine and any other
   method are scored by the same code.
 
