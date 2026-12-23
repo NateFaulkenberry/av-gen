@@ -8,7 +8,7 @@
 //
 // The child runs in a process group of its own. Cancelling a call sends `notifications/cancelled` and then kills the
 // whole group: `blender-mcp` runs Blender with `subprocess.run`, which a cancel notification does not stop, so the group
-// is the only handle on the Blender it started. A killed server is not reused: the next `start` makes a new one.
+// is the handle on the Blender it started, and the run's mark on anything that left the group. A killed server is not reused: the next `start` makes a new one.
 //
 // Nothing here reads a credential. The child's environment is exactly `McpLaunch::env` (no inheritance).
 
@@ -37,6 +37,7 @@ struct McpLaunch {
     std::vector<std::string> argv; // argv[0] is an absolute path
     std::vector<std::string> env;  // "NAME=value", complete: nothing is inherited
     std::filesystem::path cwd;     // empty: the caller's
+    std::string runMark;           // the mark in the server's sandbox profile (ai/run_processes): empty, the group only
 };
 
 struct McpCallOutcome {
@@ -83,6 +84,7 @@ private:
 
     mutable std::mutex procMutex_; // pid_ against a kill from another thread while stop() reaps
     pid_t pid_ = -1;
+    std::string mark_; // as the launch's; set before pid_
     int stdin_ = -1;
     std::atomic<bool> ended_{false}; // stdout reached its end
     std::atomic<bool> killed_{false};
