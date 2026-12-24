@@ -50,6 +50,7 @@ bool ParameterSet::remove(std::string_view path) {
         return false;
     }
     IParameter* raw = it->second;
+    ++removals_;
     index_.erase(it);
     ordered_.erase(std::remove(ordered_.begin(), ordered_.end(), raw), ordered_.end());
     storage_.erase(std::remove_if(storage_.begin(), storage_.end(),
@@ -59,6 +60,7 @@ bool ParameterSet::remove(std::string_view path) {
 }
 
 void ParameterSet::clear() {
+    ++removals_;
     index_.clear();
     ordered_.clear();
     storage_.clear();

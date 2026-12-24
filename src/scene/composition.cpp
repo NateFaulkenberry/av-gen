@@ -13688,6 +13688,7 @@ nlohmann::json Composition::nodeToJson(const std::string& name) const {
 }
 
 nlohmann::json Composition::toJson(const std::string* onlyNode) const {
+    const AuthoredValues authored(*this); // ADR-3276: a save in the middle of a scenario writes the scene, not the moment
     json j;
     j["format"] = kFormatName;
     j["version"] = kFormatVersion;
@@ -14353,15 +14354,18 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
             n["lod"] = std::move(lod);
         }
         if (node.kind == NodeKind::Gltf && node.animation.authored()) { // ADR-086
+            // ADR-3276: the clip the file asked for, not the one a cue, a crowd or a behaviour is playing.
+            const CompositionNode::AuthoredClip clip = node.animationAuthored.value_or(
+                CompositionNode::AuthoredClip{node.animation.state, node.animation.blend, node.animation.speed});
             json anim = json::object();
-            if (!node.animation.state.empty()) {
-                anim["state"] = node.animation.state;
+            if (!clip.state.empty()) {
+                anim["state"] = clip.state;
             }
-            if (node.animation.blend >= 0.0f) {
-                anim["blend"] = node.animation.blend;
+            if (clip.blend >= 0.0f) {
+                anim["blend"] = clip.blend;
             }
-            if (node.animation.speed != 1.0f) {
-                anim["speed"] = node.animation.speed;
+            if (clip.speed != 1.0f) {
+                anim["speed"] = clip.speed;
             }
             if (node.animation.phase != 0.0f) {
                 anim["phase"] = node.animation.phase; // ADR-2116
@@ -14553,7 +14557,9 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
                 }
                 anim["rootMotion"] = std::move(rm);
             }
-            n["animation"] = anim;
+            if (!anim.empty()) {
+                n["animation"] = std::move(anim);
+            }
         }
         if (node.kind == NodeKind::Particles) {
             n["particles"] = particlesToJson(node.particles);

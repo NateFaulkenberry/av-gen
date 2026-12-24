@@ -1794,6 +1794,19 @@ public:
 
     // ---- files ----
     [[nodiscard]] nlohmann::json toJson() const;
+    // ADR-3276: while this lives, a parameter that a scenario or a look has written as the piece plays holds its authored
+    // value. `toJson` puts one around itself; anything else that writes base values to a document needs one. The
+    // parameters must not be registered again while it lives.
+    class AuthoredValues {
+    public:
+        explicit AuthoredValues(const Composition& composition);
+        ~AuthoredValues();
+        AuthoredValues(const AuthoredValues&) = delete;
+        AuthoredValues& operator=(const AuthoredValues&) = delete;
+
+    private:
+        std::vector<std::pair<params::IParameter*, std::vector<float>>> run_; // what the run had left in each
+    };
     // One node as `toJson` writes it, without the cost of the others; null when there is no such node.
     [[nodiscard]] nlohmann::json nodeToJson(const std::string& name) const;
     static Result<std::unique_ptr<Composition>> fromJson(const nlohmann::json& j, assets::AssetRegistry& registry,

@@ -8,7 +8,8 @@
 //
 // This is not hypothetical and it is not rare: four consecutive saves of Glowmere re-introduced it
 // while the previous fix was being written, each one re-breaking a scene the commit before had
-// repaired. That is what moved the repair out of a cleanup script and into the save.
+// repaired. That is what moved the repair out of a cleanup script and into the save. A save now writes the authored value
+// of whatever a scenario has written (ADR-3276; the cases in the middle of a run are in test_scene_edits_saved.cpp).
 
 #include "app/engine.hpp"
 #include "scene/composition.hpp"

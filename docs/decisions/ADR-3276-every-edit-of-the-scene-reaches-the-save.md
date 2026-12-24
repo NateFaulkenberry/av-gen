@@ -13,6 +13,11 @@ Eleven tools changed the scene and did not: the walls, portals, groups, members 
 unsaved-changes question lost it in the same way. By hand it was the same for grouping, a deformer stack, a group's wind body, a lock and a
 generated world; and for an undo after a save, by either route.
 
+Writing the scene file more often made a second fault permanent. A staging scenario, a timeline cue, a scene state and a portal's look write
+parameter *bases* as the piece plays, the same values an author sets, so a save in the middle of a piece recorded what it had hidden or moved, and the clip a character was
+playing in it.
+ADR-264 had the project drop the visibility and transform of every body a scenario can move, which left a hand move of one unsaved.
+
 ## Decision
 
 - **The edit is found by comparison, not declared.** `Engine::SceneEditScope` takes the scene before and compares it after. A difference the
@@ -27,6 +32,11 @@ generated world; and for an undo after a save, by either route.
 - **A value set back to the one its document opened with is written** once a scene file has been written with another. A project records the
   values that differ from the opening ones (ADR-2132), and the new file no longer holds those.
 - **A surface's navmesh settings** are written while the grid is in use, instead of being dropped until the navmesh is chosen.
+- **What the piece wrote is not saved; what somebody set is.** Each such write keeps the value it wrote over and the value it left
+  (`params::RunWrites`, `Staging`). A document is written with the first wherever a parameter still holds the second, component by component,
+  and the picture gets the moment back. A value that is no longer what the piece left was set by somebody: it is saved, and a scenario that
+  stops leaves it. A state somebody picks is theirs; one a trigger recalls, or the opening one, is the piece's.
+- **A project keeps the visibility and transform of a staged body** like any other node's, since they are now the author's.
 
 ## Consequences
 
@@ -37,6 +47,9 @@ generated world; and for an undo after a save, by either route.
 - `tests/unit/test_scene_edits_saved.cpp` holds the list. It saves and reopens after every tool that edits the scene, and fails for a tool
   that edits the project and is not in its table.
 - A save that must write the scene and finds another file at that path is refused, as it was for `document.patch`.
+
+- A value set by hand to exactly what the piece had left there cannot be told from the piece's own, and is not saved.
+- A project last saved before ADR-264 keeps a moment that was recorded in it then; the save no longer strips it.
 
 ## Rejected
 
