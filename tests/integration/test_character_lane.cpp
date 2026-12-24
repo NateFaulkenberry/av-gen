@@ -165,6 +165,14 @@ json givenBack(bool clip) {
     return out;
 }
 
+// It offers something, lets its hands down, and a clip takes its arms.
+json lentOut() {
+    return json::parse(R"({"seconds": 3, "why": "Nobody wants it.", "poses": [
+        {"at": 0, "hands": {"L": {"at": "shoulder", "place": [0.1, 0.6, -0.4], "fingers": [0.1, 0.9, 0.2], "palm": [0, 0.3, 1]}, "R": {"at": "shoulder", "place": [0.1, 0.6, -0.4], "fingers": [0.1, 0.9, 0.2], "palm": [0, 0.3, 1]}}},
+        {"at": 0.5, "takes": 0.4, "hands": {"L": {"on": "side"}, "R": {"on": "side"}}}],
+      "clips": [{"clip": "step", "at": 1, "until": 3, "parts": ["arms"], "influence": [[1, 0], [1.6, 1], [3, 1]]}]})");
+}
+
 // A capture of one second as a .bvh, in centimetres: a body that raises its right arm to the side. Its one motion is called after the file.
 struct Fault {
     double wild = 0.0;   // degrees every joint is off by, another amount each frame
@@ -413,6 +421,13 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         INFO(elbow);
         CHECK(glm::length(place(held[1], 80) - place(held[0], 80)) < 0.005F);
         CHECK(glm::length(place(held[1], 80) - place(held[1], 40)) > 0.1F); // the clip did have it somewhere else
+    }
+    // Two ways of writing one turn: a hand that a clip takes over goes there the short way (ADR-3295).
+    const json lent = call("performance.build", {{"character", "plain"}, {"name", "lent"}, {"performance", lentOut()}});
+    INFO(lent.at("check").dump(1));
+    CHECK(lent.at("check").at("findings").empty());
+    for (const char* side : {"L", "R"}) {
+        CHECK(lent.at("check").at("measured").at("arms").at(side).at("wristDegrees").get<double>() < 60.0); // 119 the long way
     }
     const json nods = call("performance.build", nodding());
     INFO(nods.at("check").dump(1));

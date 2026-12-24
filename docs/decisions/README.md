@@ -1518,3 +1518,4 @@ confirm the citation you are about to change is your own.
 | [3292](ADR-3292-a-head-changes-its-speed-over-frames.md) | A head's turning is eased over five frames, and `performance.check` finds a head that changes its turning in one, near a strike too. |
 | [3293](ADR-3293-the-place-that-goes-with-a-turn-is-the-files.md) | An actor's place on a path is given for the file's own origin, which may lie beside the feet, so planted feet stay where they stand through a turn. |
 | [3294](ADR-3294-an-arm-a-clip-gives-back-keeps-its-hold-on-the-body.md) | A pose says that the elbow's marker rides on the chest, so an arm that a fading clip gives back does not flip on the last frame. |
+| [3295](ADR-3295-a-clip-takes-a-hand-over-the-short-way.md) | Where a clip fades in or out, its turns are written the way of what lies under it, so a hand does not go right round between two poses that are nearly alike. |

@@ -44,7 +44,8 @@ constexpr std::size_t kMostNames = 1000;
 constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
-const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
+                                         "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {

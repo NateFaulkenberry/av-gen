@@ -510,7 +510,8 @@ TEST_CASE("a take with findings is published only when they are accepted by name
     CHECK(made.result.at("check").at("clean") == false);
     NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}}), "not fit to publish");
     NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"floor"}}}), "not fit to publish");
-    OK(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn"}}}));
+    NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn"}}}), "not fit to publish"); // one of the two things a snap of the head is
+    OK(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part"}}})); // every code can be named
 }
 
 TEST_CASE("the tools are the art lane's, under Blender", "[ai][character][adr3283]") {
