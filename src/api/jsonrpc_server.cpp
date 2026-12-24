@@ -1040,7 +1040,12 @@ std::string protocolMarkdown() {
            "- **Results**: `frameHashes` (FNV-1a over each frame's read-back pixels, 16 hex digits), `sequenceHash`, "
            "`frameHash` (the last), `outputs` `[{path, frame, bytes, sha256}]`, `timing` (queued, load, lock wait, "
            "start -- device and compile -- render, total; `deviceCreated` for the cold job; `pipelinesCreated`), "
-           "`lock` `{path, waited, waitedSeconds, heldByAncestor, holderSeen}`, `warnings` and `gpuErrors`.\n\n";
+           "`lock` `{path, waited, waitedSeconds, heldByAncestor, holderSeen}`, `warnings`, `gpuErrors`, `size`, and `drawnSize` with "
+           "`supersample` (the size drawn inside: the project's render supersample multiplies both sides).\n"
+           "- **A render the GPU cannot take** fails with a size that should work in `error.recovery`: `OUT_OF_RANGE` when "
+           "it is too large or one step of the scene too heavy at that size, `FAILED_PRECONDITION` with "
+           "`details.restartNeeded` when macOS stopped the application's GPU work and it has to be restarted. Neither is "
+           "worth sending again unchanged.\n\n";
     out += "## The machine's GPU lock\n\n";
     out += "GPU work on one machine is serialised by a lock directory that `tools/gpu-lock.sh` and the server share. "
            "The server takes it for each job, after loading the snapshot and before touching the device, and "

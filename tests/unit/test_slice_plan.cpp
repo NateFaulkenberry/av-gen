@@ -1,0 +1,151 @@
+// ADR-3274: how a pass is cut into bands, against simulated passes. No GPU.
+
+#include "gpu/slice_plan.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+using avgen::gpu::BandWalk;
+using avgen::gpu::SliceBook;
+using avgen::gpu::SliceTuning;
+
+namespace {
+
+struct Drawn {
+    std::uint32_t bands = 0;
+    double longest = 0.0;
+    double total = 0.0;
+    double whole = 0.0;
+    double peakRow = 0.0;
+    bool stuck = false;
+    std::uint32_t covered = 0;
+    bool aligned = true;
+    bool contiguous = true;
+};
+
+// A pass whose rows cost what `row` says, plus `fixed` for every band; the rest drawn at once when the walk allows it.
+Drawn draw(std::uint32_t height, double known, const SliceTuning& t, double fixed,
+           const std::function<double(std::uint32_t)>& row) {
+    BandWalk walk(height, known, t);
+    Drawn d;
+    const auto cost = [&](BandWalk::Band b) {
+        double ms = fixed;
+        for (std::uint32_t y = b.begin; y < b.end; ++y) {
+            ms += row(y);
+        }
+        return ms;
+    };
+    while (!walk.finished()) {
+        if (walk.restIsCheap()) {
+            const auto b = walk.rest();
+            d.contiguous = d.contiguous && b.begin == d.covered;
+            d.covered = b.end;
+            d.longest = std::max(d.longest, cost(b));
+            break;
+        }
+        const auto b = walk.next();
+        d.contiguous = d.contiguous && b.begin == d.covered && b.end > b.begin;
+        d.aligned = d.aligned && b.begin % t.minRows == 0;
+        d.covered = b.end;
+        const double ms = cost(b);
+        d.longest = std::max(d.longest, ms);
+        walk.done(ms);
+        if (walk.stuck()) {
+            break;
+        }
+    }
+    d.bands = walk.bands();
+    d.total = walk.totalMs();
+    d.whole = walk.wholeMs();
+    d.peakRow = walk.peakRowMs();
+    d.stuck = walk.stuck();
+    return d;
+}
+
+} // namespace
+
+TEST_CASE("A dear pass is cut so no band runs long, from the first frame", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    // 6 s in one piece at 4320 rows: what macOS stops
+    const auto even = draw(4320, 0.0, t, 0.3, [](std::uint32_t) { return 6000.0 / 4320.0; });
+    CHECK(even.covered == 4320);
+    CHECK(even.contiguous);
+    CHECK(even.aligned);
+    CHECK(even.longest < 100.0);
+    CHECK(even.whole > 5000.0);
+    CHECK(even.whole < 6500.0);
+    // the second frame knows the rows
+    const auto again = draw(4320, even.peakRow, t, 0.3, [](std::uint32_t) { return 6000.0 / 4320.0; });
+    CHECK(again.longest < 1.3 * t.targetMs);
+    // rows that turn dear half way down: at most one band of the old size into them
+    const auto cliff = draw(4320, 0.0, t, 0.3, [](std::uint32_t y) { return y < 2000 ? 0.05 : 1.5; });
+    CHECK(cliff.covered == 4320);
+    CHECK(cliff.longest < 1000.0);
+}
+
+TEST_CASE("A cheap pass is not cut, and an unmeasured one costs a thin band to find out", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    const auto cheap = draw(1080, 0.0, t, 0.2, [](std::uint32_t) { return 2.0 / 1080.0; });
+    CHECK(cheap.covered == 1080);
+    CHECK(cheap.bands == 1);
+
+    SliceBook book;
+    CHECK(book.decide("p", 1920, 1080, t) == SliceBook::How::Probe);
+    CHECK(book.decide("p", 128, 128, t) == SliceBook::How::Whole); // too small to be worth a wait
+    book.learnWhole("p", 1920.0 * 1080.0, 9.0);
+    CHECK(book.decide("p", 1920, 1080, t) == SliceBook::How::Whole);
+    // the same pass at sixteen times the pixels is not a pass that is known to be cheap
+    CHECK(book.decide("p", 7680, 4320, t) == SliceBook::How::Bands);
+    CHECK(*book.predict("p", 7680.0 * 4320.0) == Catch::Approx(144.0));
+}
+
+TEST_CASE("A pass's cost rises at once and falls slowly", "[gpu][slices][adr3274]") {
+    SliceBook book;
+    const double px = 1920.0 * 1080.0;
+    book.learnWhole("p", px, 10.0);
+    book.learnWhole("p", px, 80.0);
+    CHECK(*book.predict("p", px) == Catch::Approx(80.0));
+    book.learnWhole("p", px, 10.0);
+    CHECK(*book.predict("p", px) == Catch::Approx(59.0));
+    // one label over several sizes: a blur's small level does not speak for its large one
+    book.learnWhole("p", px / 16.0, 0.1);
+    CHECK(*book.predict("p", px) == Catch::Approx(59.0));
+    // bands were measured on an idle queue: taken as they are
+    book.learnBands("p", px, 20.0, 0.02, 1920.0);
+    CHECK(*book.predict("p", px) == Catch::Approx(20.0));
+    CHECK(book.peakRowMs("p", 3840.0) == Catch::Approx(0.04));
+}
+
+TEST_CASE("Work that is the same in every band is not paid many times over", "[gpu][slices][adr3274]") {
+    // 60 ms of vertex work under 200 ms of pixels: bands at the 25 ms target would redo the vertices without end
+    const SliceTuning t = SliceTuning::render();
+    const auto d = draw(2160, 0.0, t, 60.0, [](std::uint32_t) { return 200.0 / 2160.0; });
+    CHECK(d.covered == 2160);
+    CHECK(d.longest < 250.0);
+    CHECK(d.bands < 16);
+}
+
+TEST_CASE("A pass that cannot be cut is said to be so", "[gpu][slices][adr3274]") {
+    const SliceTuning t = SliceTuning::render();
+    const auto d = draw(1080, 0.0, t, 1500.0, [](std::uint32_t) { return 0.1; });
+    CHECK(d.stuck);
+    CHECK(d.bands == 1);
+    CHECK_FALSE(draw(1080, 0.0, t, 300.0, [](std::uint32_t) { return 0.1; }).stuck);
+}
+
+TEST_CASE("The live window cuts only what would hold the display up", "[gpu][slices][adr3274]") {
+    const SliceTuning live = SliceTuning::live();
+    SliceBook book;
+    book.learnWhole("scene", 2.0e6, 60.0);
+    CHECK(book.decide("scene", 2000, 1000, live) == SliceBook::How::Whole);
+    CHECK(book.decide("scene", 2000, 1000, live.underPressure()) == SliceBook::How::Bands);
+    CHECK(book.decide("scene", 2000, 1000, SliceTuning::render()) == SliceBook::How::Bands);
+    // a waited submission takes 11 ms there whatever it holds: that is not the pass's cost
+    const auto d = draw(1200, 0.0, live, 11.0, [](std::uint32_t) { return 2.0 / 1200.0; });
+    CHECK(d.bands == 1);
+    CHECK(d.whole < 90.0);
+}

@@ -985,6 +985,7 @@ private:
     // ADR-3061: the proof that the GPU ran each live frame, and what the editor did about one it did not.
     std::unique_ptr<gpu::LiveFrameCheck> liveFrameCheck_;
     void serviceLiveFrameCheck();
+    bool liveWorkStopped_ = false;       // ADR-3274: a piece of the last world frame did not run
     bool liveGpuFailureShown_ = false;   // the GPU-failure notice is raised once a run
     // ADR-3062: the rung the project being opened starts at, and the project the remembered rung is for.
     void startLiveQualityForProject();

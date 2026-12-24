@@ -16,6 +16,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 #include "spatial/sdf.hpp"
 
@@ -1399,7 +1400,8 @@ void SdfRenderer::encodeRaymarchPass(wgpu::CommandEncoder& encoder, const wgpu::
                                      const wgpu::TextureView& depth, const wgpu::BindGroup& frameBindGroup,
                                      const wgpu::BindGroup& iblBindGroup, const scene::Scene& scene,
                                      const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
-                                     const wgpu::TextureView* auxTargets, std::uint32_t auxCount) {
+                                     const wgpu::TextureView* auxTargets, std::uint32_t auxCount,
+                                     std::uint32_t width, std::uint32_t height) {
     Impl& im = *impl_;
     if (!im.initialised || im.raymarchItems.empty()) {
         return;
@@ -1439,21 +1441,21 @@ void SdfRenderer::encodeRaymarchPass(wgpu::CommandEncoder& encoder, const wgpu::
             }
         }
     }
-    wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&desc);
-    pass.SetBindGroup(0, frameBindGroup);
-    pass.SetBindGroup(3, iblBindGroup);
-    for (const auto& item : im.raymarchItems) {
-        if (item.objectIndex >= scene.sdfs.size() || !item.onCamera) {
-            continue; // ADR-1160: a shadow-only item has no pixels on the camera's screen
+    gpu::encodePass(im.timeline, encoder, desc, width, height, [&](wgpu::RenderPassEncoder& pass, bool) {
+        pass.SetBindGroup(0, frameBindGroup);
+        pass.SetBindGroup(3, iblBindGroup);
+        for (const auto& item : im.raymarchItems) {
+            if (item.objectIndex >= scene.sdfs.size() || !item.onCamera) {
+                continue; // ADR-1160: a shadow-only item has no pixels on the camera's screen
+            }
+            pass.SetPipeline(item.compiled != nullptr ? item.compiled->lit : im.raymarchPipeline);
+            const std::array<std::uint32_t, 2> offsets = {item.offset, item.offset};
+            pass.SetBindGroup(1, item.densityView ? im.densityGroup(item.densityView, item.coarseView) : im.sdfGroup, offsets.size(),
+                              offsets.data());
+            pass.SetBindGroup(2, materialBindGroup(scene.sdfs[item.objectIndex].material));
+            pass.Draw(6);
         }
-        pass.SetPipeline(item.compiled != nullptr ? item.compiled->lit : im.raymarchPipeline);
-        const std::array<std::uint32_t, 2> offsets = {item.offset, item.offset};
-        pass.SetBindGroup(1, item.densityView ? im.densityGroup(item.densityView, item.coarseView) : im.sdfGroup, offsets.size(),
-                          offsets.data());
-        pass.SetBindGroup(2, materialBindGroup(scene.sdfs[item.objectIndex].material));
-        pass.Draw(6);
-    }
-    pass.End();
+    });
     if (statsSlot != nullptr) {
         encoder.CopyBufferToBuffer(im.stats, 0, statsSlot->read, 0, Impl::kStatsBytes);
     }

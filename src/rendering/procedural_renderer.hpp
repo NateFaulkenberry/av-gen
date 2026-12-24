@@ -525,6 +525,8 @@ public:
     void setShadowViews(std::span<const FrustumPlanes> views);
 
     [[nodiscard]] const ProceduralStats& stats() const { return stats_; }
+    // ADR-3274: put back what the counters were before a pass's draws were encoded again for another band of it.
+    void restoreStats(const ProceduralStats& stats) { stats_ = stats; }
     // Drops cached meshes not used for `frames` frames (called by update).
     void setMeshCacheLimit(std::size_t frames) { cacheFrames_ = frames; }
 

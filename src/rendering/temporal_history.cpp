@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 
 #include <algorithm>
@@ -466,11 +467,11 @@ void TemporalHistory::encodeCapture(wgpu::CommandEncoder& encoder, const wgpu::T
     if (im.timeline != nullptr) {
         pass.timestampWrites = im.timeline->mark("temporal/capture", gpu::FrameTimeline::PassKind::Render);
     }
-    wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-    rp.SetPipeline(im.captureColour);
-    rp.SetBindGroup(0, group);
-    rp.Draw(3);
-    rp.End();
+    gpu::encodePass(im.timeline, encoder, pass, width(), height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+        rp.SetPipeline(im.captureColour);
+        rp.SetBindGroup(0, group);
+        rp.Draw(3);
+    });
 
     ring.info[ring.writeLayer] = LayerInfo{im.captureFrame, im.renderTime, true};
     im.haveCapture = true;

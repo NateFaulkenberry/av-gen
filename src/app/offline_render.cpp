@@ -107,6 +107,7 @@ public:
         return g;
     }
     api::GpuJobOutcome outcome() const override;
+    std::optional<api::GpuJobRefusal> refusal() const override;
 
 private:
     GpuRenderBackend& backend_;
@@ -227,6 +228,25 @@ Result<bool> GpuJob::startSlice(const api::CompileWaitFn& onCompileWait, double 
     return r;
 }
 
+std::optional<api::GpuJobRefusal> GpuJob::refusal() const {
+    if (!job_ || !job_->refusal()) {
+        return std::nullopt;
+    }
+    const RenderRefusal& r = *job_->refusal();
+    const RenderSettings& s = job_->settings();
+    const DrawnSize drawn = drawnSize(s);
+    const bool size = r.kind == RenderRefusal::Kind::TooLarge || r.kind == RenderRefusal::Kind::TooHeavy;
+    api::GpuJobRefusal out;
+    out.code = size ? ai::ToolErrorCode::OutOfRange : ai::ToolErrorCode::FailedPrecondition;
+    out.message = r.message;
+    out.recovery = r.hint;
+    out.details = nlohmann::json{{"size", {{"width", s.width}, {"height", s.height}}},
+                                 {"drawnSize", {{"width", drawn.width}, {"height", drawn.height}}},
+                                 {"supersample", s.supersample},
+                                 {"restartNeeded", !size}};
+    return out;
+}
+
 api::GpuJobOutcome GpuJob::outcome() const {
     api::GpuJobOutcome o;
     o.shaderCheck = probe_;
@@ -238,6 +258,10 @@ api::GpuJobOutcome GpuJob::outcome() const {
         o.error = "the render never started";
         return o;
     }
+    const DrawnSize drawn = drawnSize(job_->settings());
+    o.supersample = job_->settings().supersample;
+    o.drawnWidth = drawn.width;
+    o.drawnHeight = drawn.height;
     const RenderProgress p = job_->progress();
     o.cancelled = p.cancelled;
     o.error = p.error;

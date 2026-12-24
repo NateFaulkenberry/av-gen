@@ -3,10 +3,13 @@
 #include "gpu/frame_input_hash.hpp"
 
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
+
+#include <fmt/format.h>
 
 #include <array>
 #include <cstring>
@@ -293,11 +296,14 @@ void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::
         rpDesc.colorAttachmentCount = 1;
         rpDesc.colorAttachments = &color;
         rpDesc.timestampWrites = ctx.timeline != nullptr ? ctx.timeline->mark("shaderlayer") : nullptr;
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&rpDesc);
-        rp.SetPipeline(*pipeline);
-        rp.SetBindGroup(0, group);
-        rp.Draw(3);
-        rp.End();
+        // ADR-3274: a label per layer and pass, so each one's cost is its own
+        const std::string cost = fmt::format("shader-layer {} pass {}", layer.id, passIndex);
+        rpDesc.label = cost.c_str();
+        gpu::encodePass(ctx.timeline, encoder, rpDesc, target.width, target.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+            rp.SetPipeline(*pipeline);
+            rp.SetBindGroup(0, group);
+            rp.Draw(3);
+        });
         if (target.persistent) {
             target.current = 1 - target.current; // what we just wrote becomes next frame's read view
         }

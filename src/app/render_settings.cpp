@@ -667,4 +667,65 @@ pathtrace::TraceSettings traceSettingsFrom(const PathTraceSettings& settings, st
     return t;
 }
 
+DrawnSize drawnSize(const RenderSettings& settings) {
+    const float scale = std::clamp(settings.supersample, 1.0f, 2.0f);
+    return {static_cast<std::uint32_t>(std::lround(static_cast<float>(settings.width) * scale)),
+            static_cast<std::uint32_t>(std::lround(static_cast<float>(settings.height) * scale))};
+}
+
+std::string describeRenderSize(const RenderSettings& settings) {
+    if (settings.supersample <= 1.0f) {
+        return fmt::format("{}x{}", settings.width, settings.height);
+    }
+    const DrawnSize d = drawnSize(settings);
+    return fmt::format("{}x{} (drawn at {}x{}, supersample {:g})", settings.width, settings.height, d.width, d.height,
+                       std::min(settings.supersample, 2.0f));
+}
+
+std::string suggestLighterRender(const RenderSettings& settings) {
+    if (settings.supersample > 1.0f) {
+        return fmt::format("render at {}x{} with the project's render supersample at 1", settings.width, settings.height);
+    }
+    const auto half = [](std::uint32_t v) { return std::max(2u, v / 4u * 2u); }; // even, as a video needs
+    return fmt::format("render at {}x{} or smaller", half(settings.width), half(settings.height));
+}
+
+std::optional<RenderRefusal> refuseRenderSize(const RenderSettings& settings, std::uint32_t maxTexture,
+                                              std::uint64_t memoryBytes) {
+    const DrawnSize drawn = drawnSize(settings);
+    const auto fits = [&](double w, double h) {
+        const bool texture = maxTexture == 0 || (w <= maxTexture && h <= maxTexture);
+        return texture && (memoryBytes == 0 || w * h * kRenderBytesPerPixel <= 0.4 * static_cast<double>(memoryBytes));
+    };
+    if (fits(drawn.width, drawn.height)) {
+        return std::nullopt;
+    }
+    RenderRefusal r;
+    r.kind = RenderRefusal::Kind::TooLarge;
+    if (maxTexture != 0 && (drawn.width > maxTexture || drawn.height > maxTexture)) {
+        r.message = fmt::format("{} is too large for this GPU, which draws at most {} pixels a side", describeRenderSize(settings),
+                                maxTexture);
+    } else {
+        const double need = static_cast<double>(drawn.width) * drawn.height * kRenderBytesPerPixel;
+        constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+        r.message = fmt::format("{} needs about {:.0f} GB of graphics memory, more than this Mac's {:.0f} GB leaves for a render",
+                                describeRenderSize(settings), need / kGiB, static_cast<double>(memoryBytes) / kGiB);
+    }
+    // The largest that fits at the asked shape: the asked size itself without the supersample, else scaled down.
+    if (settings.supersample > 1.0f && fits(settings.width, settings.height)) {
+        r.hint = suggestLighterRender(settings);
+        return r;
+    }
+    double scale = 1.0;
+    while (scale > 0.01 && !fits(settings.width * scale, settings.height * scale)) {
+        scale -= 0.05;
+    }
+    const auto even = [scale](std::uint32_t v) {
+        return std::max(2u, static_cast<std::uint32_t>(static_cast<double>(v) * scale) / 2u * 2u);
+    };
+    r.hint = fmt::format("render at {}x{} or smaller{}", even(settings.width), even(settings.height),
+                         settings.supersample > 1.0f ? " with the project's render supersample at 1" : "");
+    return r;
+}
+
 } // namespace avgen::app
