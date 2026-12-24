@@ -4156,6 +4156,8 @@ void Composition::updateBehaviour(const FrameTime& time, const signals::SignalBu
             seekLandedSeconds_ = -1.0; // the playhead has left the instant; a later return is a new frame
             staging_.update(stageCtx);
             raiseDirectorBeats(time.renderTime);
+        } else {
+            staging_.holdBack(*params_); // ADR-3237
         }
     }
     applyPerformers(time.renderTime, time.deltaTime); // ADR-758: after the director, before the step

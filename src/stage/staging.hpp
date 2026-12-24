@@ -697,6 +697,10 @@ public:
     };
     [[nodiscard]] Checkpoint checkpoint(const params::ParameterSet& params) const;
     void restore(const Checkpoint& checkpoint, params::ParameterSet& params);
+    // A frame rebuilds its finals from the bases before the director writes them, so a play shows what the director wrote
+    // at one frame on the next. A frame drawn again at the instant a seek landed on has the new bases already: this puts
+    // its finals back to what the play's frame showed (ADR-3237).
+    void holdBack(params::ParameterSet& params) const;
     // Bumped by everything that changes what a replay would compute other than a parameter base:
     // the description and the parameter registration.
     [[nodiscard]] std::uint64_t epoch() const { return epoch_; }
@@ -718,6 +722,14 @@ private:
     Staging& operator=(const Staging&) = default;
 
     std::uint64_t epoch_ = 1;
+
+    struct Late { // a base the last update changed, and what it was
+        std::string path;
+        std::size_t component = 0;
+        float before = 0.0f;
+    };
+    std::vector<Late> late_;
+    void writeBase(params::IParameter& p, std::size_t component, float v);
 
     struct Claim {
         std::string entity;

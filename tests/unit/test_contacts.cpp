@@ -200,6 +200,84 @@ TEST_CASE("who is there to be touched is a matter of the second, not of the last
     CHECK(touches() > 4);
 }
 
+TEST_CASE("a character that is taken and shown again touches nothing while it is gone, and is shown again as a play shows it",
+          "[contact][seek][determinism][adr3230][adr3231]") {
+    json doc = clearing(true);
+    for (json& n : doc["nodes"]) {
+        if (n["name"] == "ash") { // feet that hold still for a whole step, which is what a pose remembers
+            n["animation"]["contacts"] = {"mixamorig:LeftFoot", "mixamorig:RightFoot"};
+            for (const std::string side : {"Left", "Right"}) {
+                n["animation"]["layers"].push_back({{"name", side}, {"kind", "foot"}, {"drive", "ground"}, {"footLock", 1.0}, {"footLockMode", "stance"},
+                                                    {"chain", {"mixamorig:" + side + "UpLeg", "mixamorig:" + side + "Leg", "mixamorig:" + side + "Foot"}}});
+            }
+        }
+    }
+    const auto step = [](const char* kind, const char* name, double seconds) { return json{{"kind", kind}, {"name", name}, {"duration", seconds}}; };
+    doc["staging"] = {{"actors", {{{"name", "ghost"}, {"body", "ash"}}}},
+                      {"scenarios", {{{"name", "vanish"}, {"actor", "ghost"}, {"autoStart", true}, {"maxCycles", 1},
+                                      {"beats", {{{"name", "go"},
+                                                  {"cues", {{{"role", "actor"},
+                                                             {"steps", {step("wait", "a", 4.0), json{{"kind", "hide"}, {"name", "b"}}, step("wait", "c", 7.0),
+                                                                        json{{"kind", "show"}, {"name", "d"}}, step("wait", "e", 1.0)}}}}}}}}}}}};
+    struct Look {
+        bool shown = false;
+        std::vector<glm::mat4> palette, before;
+        std::size_t presses = 0;
+        std::size_t touches = 0;
+    };
+    const auto look = [](const Stage& s) {
+        Look out;
+        const scene::CompositionNode* const ash = s.comp->findNode("ash");
+        REQUIRE(ash != nullptr);
+        out.shown = s.params.find("nodes/ash/visible")->finalComponent(0) >= 0.5f;
+        out.palette = s.comp->scene().rigs[ash->rigs.front()].palette;
+        out.before = s.comp->scene().rigs[ash->rigs.front()].previousPalette;
+        out.presses = s.comp->scene().presses.now.size();
+        const ContactLog& log = s.log();
+        out.touches = count(log, [&](const Record& r) { return log.name(r.entity) == "ash" || log.name(r.other) == "ash"; });
+        return out;
+    };
+    std::vector<Look> played;
+    Stage play(doc);
+    while (play.frame <= 900) {
+        play.tick();
+        played.push_back(look(play));
+    }
+    long long gone = 0;
+    while (played[static_cast<std::size_t>(gone)].shown) {
+        REQUIRE(++gone < 900);
+    }
+    long long back = gone;
+    while (!played[static_cast<std::size_t>(back)].shown) {
+        REQUIRE(++back < 900);
+    }
+    REQUIRE(back - gone > 330); // longer than anything it bent takes to rise
+    const auto at = [&](long long f) -> const Look& { return played[static_cast<std::size_t>(f)]; };
+    CHECK(at(gone).touches > 4);
+    CHECK(at(back - 1).touches == at(gone).touches);
+    CHECK(at(899).touches > at(back).touches);
+    const ContactLog& log = play.log();
+    CHECK(count(log, [&](const Record& r) { // and nothing it touched is still touched
+              return (log.name(r.entity) == "ash" || log.name(r.other) == "ash") && r.begin <= static_cast<double>(gone) / 60.0 && r.end > static_cast<double>(gone) / 60.0 + 1e-9;
+          }) == 0);
+    for (const long long f : {gone - 1, gone, gone + 40, back - 1, back, back + 1, back + 9, back + 200}) {
+        Stage sought(doc);
+        sought.seekTo(f);
+        const Look now = look(sought);
+        INFO("frame " << f << "; gone from " << gone << ", back at " << back);
+        CHECK(now.shown == at(f).shown);
+        CHECK(now.presses == at(f).presses);
+        CHECK(now.touches == at(f).touches);
+        if (now.shown) {
+            CHECK(now.palette == at(f).palette);
+        }
+        if (f == back) { // it was nowhere the frame before, so it does not streak in from its last pose
+            CHECK(at(f).before == at(f).palette);
+            CHECK(now.before == now.palette);
+        }
+    }
+}
+
 TEST_CASE("a moving thing has one shape, wherever it is when somebody first asks", "[contact][seek][determinism][adr3231]") {
     json doc = clearing();
     doc["nodes"].push_back({{"name", "crate"},
