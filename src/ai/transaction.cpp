@@ -78,7 +78,8 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     return doc;
 }
 
-Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::json& doc) {
+Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::json& doc,
+                                          std::vector<std::string>* keptDirection) {
     if (auto r = params::loadProject(doc, engine.params(), engine.modulator(), nullptr,
                                      &engine.presets());
         !r) {
@@ -115,6 +116,26 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
         for (const auto& [key, value] : blocks->items()) {
             if (engine.projectBlock(key) != value) {
                 differing.emplace(key, value);
+            }
+        }
+        std::vector<params::DirectionField> kept;
+        // ADR-3203: a restore or a rollback is an agent's route, and it must never remove the person's text: a field that
+        // is the person's now and differs from the snapshot stays as it is; every other field goes back.
+        if (const auto direction = differing.find("creativeDirection"); direction != differing.end()) {
+            auto snapshot = params::CreativeDirection::fromJson(direction->second);
+            if (snapshot) {
+                const auto guarded = params::CreativeDirection::restoreKeepingPerson(engine.creativeDirection(), *snapshot,
+                                                                                    &kept);
+                if (keptDirection != nullptr) {
+                    for (const params::DirectionField f : kept) {
+                        keptDirection->emplace_back(params::directionKey(f));
+                    }
+                }
+                if (guarded == engine.creativeDirection()) {
+                    differing.erase(direction);
+                } else {
+                    direction->second = guarded.toJson();
+                }
             }
         }
         if (!differing.empty()) {
@@ -327,7 +348,7 @@ const ProjectSnapshot* SnapshotStore::find(std::string_view id) const {
     return it == snapshots_.end() ? nullptr : &*it;
 }
 
-Result<void> SnapshotStore::restore(app::Engine& engine, std::string_view id) {
+Result<void> SnapshotStore::restore(app::Engine& engine, std::string_view id, std::vector<std::string>* keptDirection) {
     const ProjectSnapshot* snapshot = find(id);
     if (snapshot == nullptr) {
         return fail("no snapshot '{}'", id);
@@ -335,7 +356,7 @@ Result<void> SnapshotStore::restore(app::Engine& engine, std::string_view id) {
     // Copy: applyDocument migrates in place inside params::loadProject and the stored snapshot has
     // to stay restorable more than once.
     const nlohmann::json document = snapshot->document;
-    return applyDocument(engine, document);
+    return applyDocument(engine, document, keptDirection);
 }
 
 // ---- the snapshot-backed sink ------------------------------------------------------------------

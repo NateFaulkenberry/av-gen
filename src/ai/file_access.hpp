@@ -30,9 +30,11 @@
 #include "core/error.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::ai {
@@ -82,6 +84,22 @@ struct ReadAccess {
 // the person added is never told apart from a default one by anything but its text, so the same text gets the same
 // treatment (ADR-3085 amendment).
 [[nodiscard]] bool absentDefaultReadableFolder(std::string_view entry, const FileAccessEnv& env);
+
+// The closed places as one test on a file (ADR-3192): the engine tools ask it about every path a read root or a readable
+// folder would let them open, with the same list each Claude launch turns into deny rules. By name (as written and as
+// resolved, both in the list) and by identity: a folder above the file that IS a closed place, whatever spelling
+// (letter case on a case-insensitive disk) reached it.
+class ClosedPlaces {
+public:
+    ClosedPlaces() = default;
+    explicit ClosedPlaces(std::vector<std::string> denied);
+    // `file` is absolute, with links resolved. It need not exist.
+    [[nodiscard]] bool holds(const std::filesystem::path& file) const;
+
+private:
+    std::vector<std::string> denied_;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> ids_; // device and inode of each closed place that exists
+};
 
 // What the orchestrator is told about `folders` (appended to its role text; "" when there are none): it may list, search
 // and Read them, never write there, and the subagents it starts see the same list only if it names it.

@@ -3,6 +3,8 @@
 #include "ai/claude_usage.hpp"
 #include "ai/context.hpp"
 #include "ai/persistent_changes.hpp"
+#include "ai/request_flow.hpp"
+#include "ai/studio_plugin.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
@@ -13,6 +15,7 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include <deque>
 #include <set>
 #include <thread>
 
@@ -81,9 +84,25 @@ struct ControlPlane::Drive {
     bool sawPlan = false;
     int turn = 0;
     bool parked = false;             // U-4: the turn ended while a show held its writes; waits for the person
-    // ADR-2413: the `result` came while a delegation was still outstanding: wait (bounded) for its notification.
-    bool draining = false;
-    std::chrono::steady_clock::time_point drainUntil;
+    RequestFlow flow;                // ADR-3272: what is still to come
+    std::string messageId;           // `message`'s id in the stream
+    // For a resume to say, until a turn has answered: the agents a pause ended, and the person's words that were read and that
+    // the limit may have left without an answer.
+    std::vector<std::string> stopped;
+    std::vector<std::string> unanswered;
+    std::set<std::string> limited; // agents a limit ended, already named
+    // ADR-3272: the person's messages while the request runs. The main thread puts them in while `open`; the drive takes
+    // them out and writes them. The request ends only by closing the door under the same lock with nothing in it, so a
+    // message is in this request or refused, never neither and never both.
+    struct Message {
+        std::string id;
+        std::string text;
+        std::string briefing;
+    };
+    std::mutex door;
+    bool open = false;
+    std::deque<Message> outbox;
+    std::map<std::string, Message> written; // not known to be read yet
     std::set<std::string> announced; // delegations whose start was reported
     std::set<std::string> finished;  // ... and whose end was
 };
@@ -94,7 +113,7 @@ ControlPlane::ControlPlane(app::Engine& engine, app::JobSystem* jobs, api::Sessi
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
-    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
+    session_->setReadAccessSource([this] { return readAccessNow(); }); // project.list and every path a tool reads
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -104,7 +123,7 @@ ControlPlane::ControlPlane(api::EngineHost& host, app::JobSystem* jobs, api::Ses
     runner_->setDelegations(ledger_);
     runner_->setArtLane(artLane_);
     host_->local().setAssistantInfo([this] { return assistantInfo(); });
-    session_->setReadableFoldersSource([this] { return readAccessNow().folders; }); // project.list, read-only
+    session_->setReadAccessSource([this] { return readAccessNow(); }); // project.list and every path a tool reads
     log::info("ai: control plane ready -- {} tool(s) across {} domain(s)", tools().size(), tools().domains().size());
 }
 
@@ -172,7 +191,19 @@ void ControlPlane::setAppContentFolders(std::vector<fs::path> folders) {
 
 ReadAccess ControlPlane::readAccessNow() const {
     const std::lock_guard lock(configMutex_);
-    return resolveReadAccess(readableEntries_, fileAccessEnv_);
+    return readAccessLocked();
+}
+
+// The one place it is worked out: each launch's rules for Claude Code's file tools, and every path the engine tools read.
+ReadAccess ControlPlane::readAccessLocked() const {
+    ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
+    // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
+    for (std::string& d : appContentDenials(appContent_, project_.empty() ? scratch_ : project_)) {
+        if (std::find(access.denied.begin(), access.denied.end(), d) == access.denied.end()) {
+            access.denied.push_back(std::move(d));
+        }
+    }
+    return access;
 }
 
 std::vector<AgentRole> ControlPlane::agentRolesNow() const {
@@ -304,25 +335,20 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.pluginDir = pluginDir_;
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
-        ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
+        ReadAccess access = readAccessLocked();
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
         cfg.readableFolders = std::move(access.folders);
         cfg.deniedReads = std::move(access.denied);
-        // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
-        for (std::string& d : appContentDenials(appContent_, cfg.projectDir)) {
-            if (std::find(cfg.deniedReads.begin(), cfg.deniedReads.end(), d) == cfg.deniedReads.end()) {
-                cfg.deniedReads.push_back(std::move(d));
-            }
-        }
         cfg.studioData = studioDataPaths(fileAccessEnv_);
         resume = resume_;
         scratch = scratch_;
     }
     cfg.projectKey = claudeProjectKey(cfg.projectDir);
     cfg.roleText = claudeRoleText() + readableFoldersRoleText(cfg.readableFolders) +
-                   delegationRoleText(cfg.agents, cfg.maxConcurrentAgents);
+                   delegationRoleText(cfg.agents, cfg.maxConcurrentAgents) +
+                   (cfg.agents.empty() ? std::string{} : orchestratorSkillText(cfg.pluginDir)); // the plugin goes with delegation
     // ADR-2413: what each role's connection is offered. The session outlives the Claude session built here.
     cfg.offered = [tools = &session_->tools(), lane = artLane_](std::string_view role, std::string_view tool) {
         // ADR-2419, ADR-3091: an application's tool only while that application can run (found, licensed, the sandbox there).
@@ -479,6 +505,49 @@ void ControlPlane::runTaskBlocking(AgentTask& task) {
     runIteration(task, false);
 }
 
+std::optional<std::string> ControlPlane::compose(AgentTask& task, const std::string& text, const std::string& briefing) {
+    json ambient = json::object();
+    if (!session_->onHost([&](app::Engine& engine) { ambient = ambientContext(engine); }, task.cancel())) {
+        return std::nullopt;
+    }
+    return composeUserTurn(briefing.empty() ? text : text + "\n\n" + briefing, ambient);
+}
+
+std::string ControlPlane::deliver(std::string text, std::string briefing) {
+    const std::shared_ptr<AgentTask> task = currentTask();
+    if (task == nullptr || text.empty() || task->cancel().cancelled()) {
+        return {};
+    }
+    const std::lock_guard lock(driveMutex_);
+    const auto it = drives_.find(task.get());
+    if (it == drives_.end()) {
+        return {};
+    }
+    Drive& d = *it->second;
+    const std::lock_guard door(d.door);
+    if (!d.open) {
+        return {};
+    }
+    std::string id = newClaudeSessionId(); // any fresh UUID
+    task->addMessage(id, text);
+    d.outbox.push_back(Drive::Message{id, std::move(text), std::move(briefing)});
+    return id;
+}
+
+bool ControlPlane::takesMessages() const {
+    const std::shared_ptr<AgentTask> task = currentTask();
+    if (task == nullptr || task->cancel().cancelled()) {
+        return false;
+    }
+    const std::lock_guard lock(driveMutex_);
+    const auto it = drives_.find(task.get());
+    if (it == drives_.end()) {
+        return false;
+    }
+    const std::lock_guard door(it->second->door);
+    return it->second->open;
+}
+
 void ControlPlane::runIteration(AgentTask& task, bool resume) {
     std::shared_ptr<Drive> d;
     if (resume) {
@@ -518,13 +587,12 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
         task.append(std::move(started));
         // The ambient context, gathered on the host thread because it reads engine state (section 38). It changes,
         // so it goes in each user message; the role text is fixed and Claude Code records it once.
-        json ambient = json::object();
-        if (!session_->onHost([&](app::Engine& engine) { ambient = ambientContext(engine); }, task.cancel())) {
+        auto message = compose(task, task.prompt(), task.briefing());
+        if (!message) {
             failNow("cancelled before the task started", true);
             return;
         }
-        d->message = composeUserTurn(task.briefing().empty() ? task.prompt() : task.prompt() + "\n\n" + task.briefing(),
-                                     ambient);
+        d->message = std::move(*message);
         ledger_->reset(); // ADR-2413: the iteration's delegations count from here
         runner_->begin(borrowed(task));
     }
@@ -542,12 +610,40 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
     }
 }
 
+namespace {
+// Everyone's tokens in the iteration.
+Usage spent(const DelegationLedger& ledger) {
+    Usage all;
+    for (const auto& [role, t] : ledger.totals()) {
+        all += Usage{t.inputTokens, t.outputTokens, t.cachedInputTokens, t.cacheWriteTokens};
+    }
+    return all;
+}
+} // namespace
+
 void ControlPlane::drive(AgentTask& task, Drive& d) {
+    using Flow = RequestFlow::Status;
+    // No more messages for this request. Those nobody read are the person's again, before the task says it has ended.
+    const auto closeDoor = [&] {
+        const std::lock_guard door(d.door);
+        d.open = false;
+        for (const auto& [id, m] : d.written) {
+            task.setMessageState(id, TaskMessage::State::Returned);
+        }
+        for (const Drive::Message& m : d.outbox) {
+            task.setMessageState(m.id, TaskMessage::State::Returned);
+        }
+        d.written.clear();
+        d.outbox.clear();
+        task.setTurnRunning(false);
+    };
     const auto finishFailed = [&](std::string message, bool cancelled) {
+        closeDoor();
         d.outcome.success = false;
         d.outcome.cancelled = cancelled;
         d.outcome.error = std::move(message);
         d.outcome.summary = d.finalText;
+        d.outcome.usage = spent(*ledger_);
         Activity a;
         a.kind = ActivityKind::TaskFinished;
         a.title = cancelled ? "Cancelled" : "Failed";
@@ -556,9 +652,16 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.append(std::move(a));
         task.finish(d.outcome);
     };
+    ClaudeSession* claude = nullptr;
     const auto rollBackAndFail = [&](std::string message, const std::string& why) {
         task.setState(TaskState::RollingBack);
-        ledger_->stopAll(); // ADR-2413: no agent outlives its iteration
+        // ADR-2413: no agent outlives its iteration. ADR-3272: left alone, an agent works on after the main thread has
+        // failed, and a message not read yet would be answered after the person has it back. So the child goes first.
+        const bool agents = !ledger_->stopAll().empty();
+        if (claude != nullptr && claude->running() && (agents || !d.flow.unread().empty())) {
+            claude->interrupt();
+            claude->stop();
+        }
         syncDelegations(task, d);
         runner_->close(false, d.outcome, why);
         finishFailed(std::move(message), false);
@@ -579,11 +682,104 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         d.pendingMessage.clear();
     };
 
+    std::uint64_t launch = 0;
+    const auto noteNews = [&] {
+        const RequestFlow::News news = d.flow.takeNews();
+        for (const std::string& id : news.delivered) {
+            task.setMessageState(id, TaskMessage::State::Delivered);
+        }
+        const std::lock_guard door(d.door);
+        for (const std::string& id : news.read) {
+            task.setMessageState(id, TaskMessage::State::Read);
+            if (const auto w = d.written.find(id); w != d.written.end()) {
+                d.unanswered.push_back(w->second.briefing.empty() ? w->second.text : w->second.text + "\n\n" + w->second.briefing);
+                d.written.erase(w);
+            }
+        }
+    };
+    const auto pausePath = [&](TaskPause::Reason why, const std::string& words) {
+        {
+            const std::lock_guard door(d.door);
+            d.open = false;
+        }
+        runner_->hold();
+        const std::vector<std::string> ended = ledger_->stopAll(); // the child ends; a running agent does not survive the pause
+        for (const Delegation& agent : ledger_->delegations()) {
+            // One the limit ended is named too, whether its notice came before the pause or not.
+            const bool wasRunning = std::find(ended.begin(), ended.end(), agent.id) != ended.end();
+            if ((agent.endedByLimit && d.limited.insert(agent.id).second) || (wasRunning && !agent.endedByLimit)) {
+                d.stopped.push_back(agent.description.empty() ? agent.role : agent.role + " (" + agent.description + ")");
+            }
+        }
+        syncDelegations(task, d);
+        TaskPause p;
+        const bool signIn = why == TaskPause::Reason::SignIn;
+        const bool limit = why == TaskPause::Reason::UsageLimit;
+        p.reason = why;
+        p.account = claude != nullptr ? claude->config().account : this->claude().account; // the one it ran on
+        p.message = !words.empty() ? words
+                    : signIn       ? std::string("Claude Code is not signed in on this account")
+                    : limit        ? std::string("the Claude account reached its usage limit")
+                                   : std::string("Claude Code reported an error");
+        if (limit) {
+            const std::lock_guard lock(taskMutex_);
+            if (const auto rl = rateLimits_.find(p.account); rl != rateLimits_.end()) {
+                p.resetsAt = rl->second.resetsAt;
+                p.rateLimitType = rl->second.rateLimitType;
+            }
+        }
+        p.cutOff = runner_->takeCutOff();
+        Activity a;
+        a.kind = ActivityKind::Note;
+        a.title = signIn ? "Paused: sign in needed" : limit ? "Paused: usage limit" : "Paused: Claude Code stopped with an error";
+        a.detail = p.message;
+        a.success = false;
+        task.append(std::move(a));
+        task.setPause(std::move(p));
+        // The child's input closes and it ends. The transaction stays open in Studio, on the assistant's session, so
+        // the iteration can continue on another account and still be one undo.
+        if (claude != nullptr && claude->running() && (!ended.empty() || !d.flow.unread().empty())) {
+            // Its agents would work on, each report starting a turn that fails the same way. A message it had not read may be
+            // picked up in the moment before it ends: its last lines say which were, and only the others go back to the person.
+            claude->interrupt();
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while (std::chrono::steady_clock::now() < until) {
+                if (auto e = claude->nextEvent(kPoll); e && e->child == launch) {
+                    if (e->kind == ClaudeSessionEvent::Kind::Exited) {
+                        break;
+                    }
+                    d.flow.observe(e->stream, std::chrono::steady_clock::now());
+                }
+            }
+            noteNews();
+        }
+        closeDoor(); // what was not read goes with the resumed request
+        if (claude != nullptr) {
+            claude->closeInputThenEnd(this->claude().limitGrace);
+        }
+        task.holdOutcome(d.outcome);
+        task.setState(TaskState::Paused);
+    };
+
+    const auto pauseFor = [&](Interruption why, const StreamEvent& event) {
+        pausePath(why == Interruption::SignIn ? TaskPause::Reason::SignIn : TaskPause::Reason::UsageLimit,
+                  event.resultText.empty() ? event.text : event.resultText);
+    };
+    // ADR-3273: Claude Code failed or is gone. What the request has done is the person's to keep or undo, and it can go on from
+    // there. With nothing changed and no agent started there is nothing to keep: it has failed, and the words can be sent again.
+    const auto failPart = [&](const std::string& message, const std::string& why) {
+        if (!task.cancel().cancelled() && (runner_->transactionOpen() || !ledger_->delegations().empty())) {
+            flushText(false);
+            pausePath(TaskPause::Reason::Error, message);
+        } else {
+            rollBackAndFail(message, why);
+        }
+    };
+
     if (auto ready = ensureClaude(); !ready) {
-        rollBackAndFail(ready.error().message, "Claude Code could not start, so nothing was left half-applied");
+        failPart(ready.error().message, "Claude Code could not start, so nothing was left half-applied");
         return;
     }
-    ClaudeSession* claude = nullptr;
     {
         const std::lock_guard lock(claudeMutex_);
         claude = claude_.get();
@@ -613,6 +809,12 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         return primerText(); // takes the locks it needs itself
     };
+    d.flow = RequestFlow{};
+    d.messageId = newClaudeSessionId();
+    {
+        const std::lock_guard door(d.door);
+        d.open = true;
+    }
     std::string message = d.message;
     if (claude->transcriptLost()) {
         message = primeAfresh("its transcript is missing") + message;
@@ -620,11 +822,13 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     if (!claude->running()) {
         runner_->expectInit(); // a new child: its calls wait until its init line is read and accepted
     }
-    if (auto sent = claude->send(message); !sent) {
-        rollBackAndFail(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+    if (auto sent = claude->send(message, d.messageId); !sent) {
+        failPart(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
         return;
     }
-    std::uint64_t launch = claude->launches();
+    d.flow.sent(d.messageId, std::chrono::steady_clock::now());
+    task.setTurnRunning(true);
+    launch = claude->launches();
     const auto argvHas = [&](const char* flag) {
         const auto argv = claude->lastArgv();
         return std::find(argv.begin(), argv.end(), flag) != argv.end();
@@ -647,6 +851,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
     const auto cancelPath = [&] {
         // Stop: the running call is cancelled (the task's token reaches it), the iteration rolls back, then SIGINT
         // ends the child's turn; a child that does not answer within seconds is stopped (the next message resumes).
+        closeDoor();
         const bool keep = task.keepOnStop(); // U-4: Stop from a hold may keep what was done
         task.setState(keep ? TaskState::Validating : TaskState::RollingBack);
         // ADR-2413: Stop ends every delegation. SIGINT below ends the child's whole turn and with it the agents and their
@@ -659,6 +864,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         // the turn and then exit a moment later (measured 2026-12-06: result at +0.05 s, exit 0 at +0.4 s). A message
         // sent in that gap was written to a child that was leaving, and failed with "stopped before it answered". So
         // after the result it gets 1.5 s to go, then its process group is stopped; the next message resumes either way.
+        // With only agents at work there is no `result` at all, just the exit (ADR-3272).
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
         bool exited = false;
         bool turnEnded = false;
@@ -690,58 +896,71 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         finishFailed("cancelled", true);
     };
-    const auto pausePath = [&](Interruption why, const StreamEvent& event) {
-        runner_->hold();
-        ledger_->stopAll(); // the child ends; an agent that was running does not survive the pause
-        syncDelegations(task, d);
-        TaskPause p;
-        p.reason = why == Interruption::SignIn ? TaskPause::Reason::SignIn : TaskPause::Reason::UsageLimit;
-        p.account = account;
-        p.message = !event.resultText.empty()     ? event.resultText
-                    : !event.text.empty()         ? event.text
-                    : why == Interruption::SignIn ? std::string("Claude Code is not signed in on this account")
-                                                  : std::string("the Claude account reached its usage limit");
-        {
-            const std::lock_guard lock(taskMutex_);
-            if (const auto rl = rateLimits_.find(account); rl != rateLimits_.end()) {
-                p.resetsAt = rl->second.resetsAt;
-                p.rateLimitType = rl->second.rateLimitType;
+    // Writes what the person sent since the last look. False when a message could not be composed (the task was cancelled).
+    const auto writeMessages = [&] {
+        for (;;) {
+            Drive::Message next;
+            {
+                const std::lock_guard door(d.door);
+                if (d.outbox.empty()) {
+                    break;
+                }
+                next = d.outbox.front();
             }
+            const auto text = compose(task, next.text, next.briefing);
+            if (!text || !claude->sendMore(*text, next.id)) {
+                break; // cancelled, or the child is gone: both are seen below, and the message is still in the outbox
+            }
+            d.flow.sent(next.id, std::chrono::steady_clock::now());
+            const std::lock_guard door(d.door);
+            d.outbox.pop_front();
+            const std::string id = next.id;
+            d.written.emplace(id, std::move(next));
         }
-        p.cutOff = runner_->takeCutOff();
-        Activity a;
-        a.kind = ActivityKind::Note;
-        a.title = why == Interruption::SignIn ? "Paused: sign in needed" : "Paused: usage limit";
-        a.detail = p.message;
-        a.success = false;
-        task.append(std::move(a));
-        task.setPause(std::move(p));
-        // The child's input closes and it ends. The transaction stays open in Studio, on the assistant's session, so
-        // the iteration can continue on another account and still be one undo.
-        claude->closeInputThenEnd(this->claude().limitGrace);
-        task.holdOutcome(d.outcome);
-        task.setState(TaskState::Paused);
+        claude->flushInput();
+    };
+    // The request may end only with nothing the person sent still waiting.
+    const auto shutDoor = [&] {
+        const std::lock_guard door(d.door);
+        if (!d.outbox.empty()) {
+            return false;
+        }
+        d.open = false;
+        return true;
     };
 
     bool done = false;
+    bool ending = false; // its input is closed: it answers what it was given, and exits
     while (!done) {
         if (task.cancel().cancelled()) {
             cancelPath();
             return;
         }
-        if (d.draining && (ledger_->outstanding() == 0 || std::chrono::steady_clock::now() >= d.drainUntil)) {
-            if (ledger_->outstanding() > 0) {
-                Activity a;
-                a.kind = ActivityKind::Note;
-                a.title = "An agent did not report back";
-                a.detail = "the request ended while an agent had not said it was finished; it was stopped";
-                a.success = false;
-                task.append(std::move(a));
-                ledger_->stopAll();
-                syncDelegations(task, d);
-            }
+        if (!ending) {
+            writeMessages();
+        }
+        const Flow flow = d.flow.status(std::chrono::steady_clock::now());
+        if (pending && flow != Flow::Turn) {
+            pauseFor(*pending, pendingEvent); // a limit an agent met while no turn runs
+            return;
+        }
+        if (flow == Flow::Finished && shutDoor()) {
             done = true;
             break;
+        }
+        if (flow == Flow::Quiet && shutDoor()) {
+            // What is missing will not come by waiting. With its input closed the child answers everything it was given and
+            // exits, so its exit settles what its lines did not.
+            // (One the pipe never took is not given to it: the child is ended, and the person has the words back.)
+            if (ending || claude->hasUnwritten()) {
+                claude->stop();
+                done = true;
+                break;
+            }
+            log::info("claude: nothing heard for a while with {} message(s) unread; closing the child's input", d.flow.unread().size());
+            ending = true;
+            claude->closeInput();
+            d.flow.waitAgain(std::chrono::steady_clock::now());
         }
         auto event = claude->nextEvent(kPoll);
         if (!event || event->child != launch) {
@@ -754,9 +973,22 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 retried = true;
                 message = primeAfresh("Claude Code refused to resume it") + d.message;
                 runner_->expectInit();
-                if (auto sent = claude->send(message); !sent) {
-                    rollBackAndFail(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
+                if (auto sent = claude->send(message, d.messageId); !sent) {
+                    failPart(sent.error().message, "Claude Code could not start, so nothing was left half-applied");
                     return;
+                }
+                d.flow = RequestFlow{};
+                d.flow.sent(d.messageId, std::chrono::steady_clock::now());
+                {
+                    // Nothing the refused child was given was read: the person's messages go to the new one, in their order.
+                    const std::lock_guard door(d.door);
+                    std::vector<TaskMessage> order = task.messages();
+                    for (auto m = order.rbegin(); m != order.rend(); ++m) {
+                        if (const auto w = d.written.find(m->id); w != d.written.end()) {
+                            d.outbox.push_front(std::move(w->second));
+                            d.written.erase(w);
+                        }
+                    }
                 }
                 launch = claude->launches();
                 resumedLaunch = argvHas("--resume");
@@ -766,22 +998,29 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 continue;
             }
             if (pending) {
-                pausePath(*pending, pendingEvent);
+                pauseFor(*pending, pendingEvent);
                 return;
             }
-            if (d.draining) {
-                break; // the process ended while waiting for an agent's report: commit what was done
+            if (ending && event->exitStatus == 0 && !d.flow.turnOpen()) {
+                d.flow.allRead();
+                noteNews();
+            }
+            if (flow != Flow::Turn && !d.flow.turnOpen() && (ending || d.flow.outstanding() == 0)) {
+                break; // it had finished its work and given its reply: commit (a message it had not read is returned)
             }
             std::string tail = claude->stderrTail();
             if (tail.size() > 600) {
                 tail = tail.substr(tail.size() - 600);
             }
-            rollBackAndFail(fmt::format("Claude Code stopped before it answered (exit {}){}{}", event->exitStatus,
+            failPart(fmt::format("Claude Code stopped before it answered (exit {}){}{}", event->exitStatus,
                                         tail.empty() ? "" : ": ", tail),
                             "Claude Code stopped part-way through, so nothing was left half-applied");
             return;
         }
         const StreamEvent& e = event->stream;
+        d.flow.observe(e, std::chrono::steady_clock::now());
+        task.setTurnRunning(d.flow.turnOpen());
+        noteNews();
         if (const Interruption i = classifyInterruption(e); i != Interruption::None && !pending) {
             pending = i;
             pendingEvent = e;
@@ -802,7 +1041,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         case StreamKind::Init: {
             if (const auto v = parseCliVersion(e.version); !v || *v < kMinimumClaudeVersion) {
                 claude->stop();
-                rollBackAndFail(fmt::format("Claude Code {} is older than {}.{}.{}, the oldest AV Gen runs: update it",
+                failPart(fmt::format("Claude Code {} is older than {}.{}.{}, the oldest AV Gen runs: update it",
                                             e.version.empty() ? std::string("(unknown version)") : e.version,
                                             kMinimumClaudeVersion.major, kMinimumClaudeVersion.minor,
                                             kMinimumClaudeVersion.patch),
@@ -810,8 +1049,11 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 return;
             }
             runner_->admit();
-            sawInit = true;
             claude->markEstablished();
+            if (sawInit) {
+                break; // every turn begins with this line; a launch is reported once
+            }
+            sawInit = true;
             {
                 std::string servers;
                 for (const auto& [name, status] : e.mcpServers) {
@@ -891,38 +1133,47 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         case StreamKind::Result: {
             flushText(false);
-            d.outcome.usage.inputTokens += e.usage.inputTokens;
-            d.outcome.usage.outputTokens += e.usage.outputTokens;
-            d.outcome.usage.cachedInputTokens += e.usage.cachedInputTokens;
+            d.outcome.usage = spent(*ledger_);
             d.outcome.iterations += e.numTurns;
             if (pending) {
                 // A usage limit or a needed sign-in is a pause, never a failure (plan section 6).
-                pausePath(*pending, e.resultText.empty() ? pendingEvent : e);
+                pauseFor(*pending, e.resultText.empty() ? pendingEvent : e);
                 return;
             }
             if (e.isError) {
                 for (const json& denial : e.permissionDenials) {
                     log::warn("claude: a tool was refused: {}", denial.dump().substr(0, 300));
                 }
-                rollBackAndFail(e.resultText.empty() ? std::string("Claude Code reported an error") : e.resultText,
+                failPart(e.resultText.empty() ? std::string("Claude Code reported an error") : e.resultText,
                                 "Claude Code failed part-way through, so nothing was left half-applied");
                 return;
-            } else if (!e.isError && !e.resultText.empty()) {
+            }
+            if (!e.resultText.empty()) {
                 d.finalText = e.resultText;
+                task.addReply(e.resultText);
+                d.stopped.clear();
+                d.unanswered.clear();
             }
-            if (ledger_->outstanding() > 0 && !d.draining) {
-                // ADR-2413: with background tasks off the `result` comes after the agents. If it did not, the iteration
-                // does not end (and nothing commits) while one is outstanding: wait, bounded, for what it still says.
-                d.draining = true;
-                d.drainUntil = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-                break;
-            }
-            done = true;
-            break;
+            break; // a turn has ended; the request ends when nothing is outstanding (ai/request_flow)
         }
         default: break;
         }
     }
+
+    if (ledger_->outstanding() > 0) {
+        Activity a;
+        a.kind = ActivityKind::Note;
+        a.title = "An agent did not report back";
+        a.detail = "the request ended while an agent had not said it was finished; it was stopped";
+        a.success = false;
+        task.append(std::move(a));
+        ledger_->stopAll();
+        syncDelegations(task, d);
+        // Nothing it may still do reaches the project after the request has ended; the next message resumes the conversation.
+        claude->interrupt();
+        claude->stop();
+    }
+    closeDoor();
 
     // U-4: the turn ended while a show held the agent's writes, and some were refused: nothing is committed and the task
     // is not done. It waits (transaction open) for the person to resume it, or stop it, keeping or undoing the work.
@@ -958,7 +1209,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.append(std::move(a));
     }
     log::info("ai: {} finished: {} tool call(s), {} turn(s), {} parameter(s) changed, {} in / {} out tokens", task.id(),
-              d.outcome.toolCalls, d.outcome.iterations, d.outcome.changedTargets.size(), d.outcome.usage.inputTokens,
+              d.outcome.toolCalls, d.outcome.iterations, d.outcome.changedTargets.size(),
+              d.outcome.usage.inputTokens + d.outcome.usage.cacheWriteTokens,
               d.outcome.usage.outputTokens);
     if (const auto proposal = task.proposal()) {
         // A plan is proposed: the task waits for the person, having changed nothing the plan describes. The state is
@@ -1120,10 +1372,27 @@ bool ControlPlane::resumeCurrentTask() {
         list += (list.empty() ? "" : ", ") + c;
     }
     const bool signIn = pause && pause->reason == TaskPause::Reason::SignIn;
+    const bool failed = pause && pause->reason == TaskPause::Reason::Error;
     d->message = fmt::format("{}; continue the request.{}",
-                             signIn ? "The Claude account was signed in again" : "Your account changed after a usage limit",
+                             signIn ? "The Claude account was signed in again"
+                             : failed ? "Claude Code stopped with an error"
+                                      : "Your account changed after a usage limit",
                              cut.empty() ? std::string(" No tool calls were cut off.")
                                          : " These tool calls were cut off: " + list + ".");
+    if (!d->stopped.empty()) {
+        std::string agents;
+        for (const std::string& a : d->stopped) {
+            agents += (agents.empty() ? "" : ", ") + a;
+        }
+        d->message += " These agents were stopped before they finished: " + agents +
+                      ". What they finished is kept; start one again only for what is still missing, and tell the person.";
+    }
+    if (!d->unanswered.empty()) {
+        d->message += " The person wrote this meanwhile and may not have had an answer:";
+        for (const std::string& words : d->unanswered) {
+            d->message += "\n\n" + words;
+        }
+    }
     task->setPause(std::nullopt);
     runner_->release();
     runner_->refreshHold();
@@ -1163,14 +1432,18 @@ bool ControlPlane::stopCurrentTask(bool keepChanges) {
         return true;
     }
     TaskOutcome outcome = d ? d->outcome : task->outcome();
-    runner_->close(keepChanges, outcome, held ? "stopped while held, and undone as one" : "stopped after a usage limit, and undone as one");
+    const std::optional<TaskPause> pause = task->pause();
+    const std::string after = pause && pause->reason == TaskPause::Reason::Error    ? "after an error"
+                              : pause && pause->reason == TaskPause::Reason::SignIn ? "while signed out"
+                                                                                    : "after a usage limit";
+    runner_->close(keepChanges, outcome, held ? std::string("stopped while held, and undone as one") : "stopped " + after + ", and undone as one");
     outcome.success = keepChanges;
     outcome.cancelled = !keepChanges;
     outcome.summary = d ? d->finalText : std::string();
     if (!keepChanges) {
-        outcome.error = held ? "stopped and undone while held" : "stopped and undone after a usage limit";
+        outcome.error = held ? std::string("stopped and undone while held") : "stopped and undone " + after;
     } else if (outcome.summary.empty()) {
-        outcome.summary = fmt::format("Stopped {}; {} tool call(s) kept.", held ? "while held" : "after a usage limit",
+        outcome.summary = fmt::format("Stopped {}; {} tool call(s) kept.", held ? std::string("while held") : after,
                                       outcome.toolCalls);
     }
     if (keepChanges) {
@@ -1252,7 +1525,7 @@ json ControlPlane::liveByAgent(double orchestratorSeconds) const {
     json out = json::object();
     for (auto& [role, t] : totals) {
         out[role] = json{{"toolCalls", t.toolCalls},
-                         {"tokens", json{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}}},
+                         {"tokens", tokensJson(t)},
                          {"seconds", role == kOrchestratorRole ? orchestratorSeconds : t.seconds}};
     }
     return out;

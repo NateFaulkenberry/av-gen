@@ -41,6 +41,7 @@
 
 #include "api/session.hpp"
 #include "core/error.hpp"
+#include "music/song_job.hpp"
 
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
@@ -93,6 +94,9 @@ struct EngineHostOptions {
     // it on; `avgen serve`/`call`, whose host thread does nothing else, keep it inline. The operator's own jobs'
     // `prepare` always runs on the host thread.
     bool prepareOnWorker = false;
+    // ADR-3204: the providers `audio.analyze_song` asks (Beat This!, Apple). Only the app can build them, so its entry
+    // points hand them in; empty slots mean "not available here". Ignored by a host over a borrowed engine.
+    music::SongProviders songProviders;
 };
 
 // What `EngineHost` reports about a job beside the RenderJob's own numbers (for tests and results).
@@ -246,7 +250,8 @@ void restoreStdout(int protocolFd);
 
 // `avgen call ...` (api/cli_call.cpp). Returns the exit code: 0 success, 1 a tool failed (its envelope is still
 // printed), 2 usage, 7 internal or host failure. `renderBackend` is the GPU half (ADR-2159); empty: CPU only.
-[[nodiscard]] int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend = {});
+[[nodiscard]] int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend = {},
+                                 music::SongProviders songProviders = {});
 [[nodiscard]] const char* callUsage();
 
 } // namespace avgen::api

@@ -1,3 +1,4 @@
+#include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -37,6 +38,9 @@
 #include "app/open_history.hpp"
 #include "assets/video_writer.hpp"
 
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
@@ -105,6 +109,24 @@ namespace avgen::app {
 constexpr std::uint32_t kRenderPreviewAtlas = 512;
 
 namespace {
+// Shows `file` in Finder with the file selected (macOS `open -R`); a file that is not there, or another platform, opens
+// the folder it would be in.
+void revealFile(const std::filesystem::path& file) {
+    std::error_code ec;
+#ifdef __APPLE__
+    if (std::filesystem::exists(file, ec)) {
+        const std::string path = file.string();
+        char* const argv[] = {const_cast<char*>("open"), const_cast<char*>("-R"), const_cast<char*>(path.c_str()), nullptr};
+        pid_t pid = 0;
+        if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) == 0) {
+            int status = 0;
+            (void)waitpid(pid, &status, 0);
+            return;
+        }
+    }
+#endif
+    (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+}
 // "a:b:c" -> {"a","b","c"}. Empty tokens are dropped so a trailing separator is not an arm.
 std::vector<std::string> splitList(std::string_view spec, char sep) {
     std::vector<std::string> out;
@@ -1897,7 +1919,7 @@ void Application::initStudioShell() {
         // The same as Inspect's reveal: the file's folder. A capture or a script only logs it.
         log::info("create: reveal {}", file.string());
         if (!options_.captureUi && options_.uiScript.empty()) {
-            (void)SDL_OpenURL(("file://" + file.parent_path().string()).c_str());
+            revealFile(file);
         }
     };
     create_->openNote = [this](const std::string& node) {
@@ -3915,7 +3937,7 @@ int Application::runAiTask() {
         return 0;
     }
     if (paused()) {
-        // A usage limit or a needed sign-in: a batch run has nobody to resume it, so it stops and undoes.
+        // A usage limit, a needed sign-in or an error: a batch run has nobody to resume it, so it stops and undoes.
         const auto pause = task->pause();
         log::error("ai: paused: {}; the request is undone", pause ? pause->message : std::string("usage limit"));
         (void)ai_->stopCurrentTask(false);
@@ -4281,6 +4303,8 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     }
     options_ = options;
     engine_ = std::make_unique<Engine>(options.headless ? EngineMode::Offline : EngineMode::Live);
+    // ADR-3204: the providers audio.analyze_song asks (Beat This!, Apple's analysis). Building them starts nothing.
+    engine_->setSongProviders(makeSongProviders());
     // ADR-2154: the parked clock is a named setting. A headless run's Offline engine keeps its fixed-step
     // clock (`Offline`), whatever the flag says: its outputs must not change.
     if (!options.headless) {
@@ -4443,6 +4467,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // engine still loads whatever an open scene references; the person's own session keeps them.
             std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
             std::vector<std::filesystem::path> roots;
+            std::filesystem::path desktop;
             // Where a person keeps the file they are about to point at. Deliberate, and the narrowest
             // set that makes "import the track on my desktop" work at all: Desktop and Downloads, read
             // only, and nothing else of the home directory. The session's PathPolicy resolves `..` and
@@ -4456,12 +4481,17 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                         roots.push_back(candidate);
                     }
                 }
+                desktop = (homeDir / "Desktop").lexically_normal();
             }
             for (std::filesystem::path& root : roots) {
                 std::error_code absEc;
                 root = std::filesystem::absolute(root, absEc).lexically_normal();
             }
-            session.permissions.readRoots = roots;
+            // The Desktop is the assistant's only while Settings > Claude > Readable folders covers it (ADR-3192). The
+            // other folders listed there reach only the tools that look at a file or copy it into the project.
+            for (const std::filesystem::path& root : roots) {
+                (root == desktop ? session.permissions.settingsReadRoots : session.permissions.readRoots).push_back(root);
+            }
             log::info("ai: {} content root(s) readable", roots.size());
             // ADR-2660: no projects folder for the assistant either. It works in the open project (the
             // openProjectFolder rule); a project is made by the person, in the folder they choose. A bare-name

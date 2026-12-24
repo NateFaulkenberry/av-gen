@@ -2439,6 +2439,19 @@ void addRegressTests(std::vector<TestDef>& out) {
         const auto menuItem = [](const char* label) { return Query{"", label, true, false, 0, true}; };
         auto viewBefore = std::make_shared<ui::workspace::ViewTransform>();
         auto revealed = std::make_shared<std::filesystem::path>();
+        // The first result card that is not the one shown as A: its index among the drawn cards, and its file's name.
+        const auto otherCard = [](Driver& d) -> std::optional<std::pair<int, std::string>> {
+            int index = 0;
+            for (const auto& g : d.create()->results()) {
+                for (const auto& c : g.cards) {
+                    if (c.job != d.create()->viewer().state().a && c.present && (!c.image.empty() || !c.video.empty())) {
+                        return std::pair<int, std::string>{index, std::filesystem::path(c.image.empty() ? c.video : c.image).filename().string()};
+                    }
+                    ++index;
+                }
+            }
+            return std::nullopt;
+        };
         const auto rightClick = [stageRect](Driver& d) {
             const auto r = stageRect(d);
             return r ? d.clickAt(r->x + r->w * 0.4f, r->y + r->h * 0.5f, 1) : StepResult::fail("no picture");
@@ -2454,16 +2467,21 @@ void addRegressTests(std::vector<TestDef>& out) {
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
-            .step("a still (render.capture into the project)",
+            .step("two stills (render.capture into the project: the second is the card the menu is tried on besides)",
                   [](Driver& d) {
                       std::string err;
-                      (void)d.callTool("render.capture", {{"path", "renders/e2e-menu.png"},
-                                                          {"time", 1.0},
-                                                          {"history", "seek"},
-                                                          {"width", 480},
-                                                          {"height", 270}},
-                                       &err);
-                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                      for (const char* name : {"renders/e2e-menu-b.png", "renders/e2e-menu.png"}) {
+                          (void)d.callTool("render.capture", {{"path", name},
+                                                              {"time", 1.0},
+                                                              {"history", "seek"},
+                                                              {"width", 480},
+                                                              {"height", 270}},
+                                           &err);
+                          if (!err.empty()) {
+                              return StepResult::fail("render.capture refused: " + err);
+                          }
+                      }
+                      return StepResult::done();
                   },
                   60.0)
             .waitFor("the viewer shows it as A",
@@ -2601,6 +2619,28 @@ void addRegressTests(std::vector<TestDef>& out) {
                 return !want.empty() && revealed->filename() == want
                            ? std::nullopt
                            : std::optional<std::string>("Reveal in Finder asked for '" + revealed->string() + "', not " + want);
+            })
+            // The results strip's card menu reveals the card's own file, not the one shown as A.
+            .step("watch Reveal again", [revealed, otherCard](Driver& d) {
+                *revealed = std::filesystem::path();
+                d.create()->reveal = [revealed](const std::filesystem::path& file) { *revealed = file; };
+                return otherCard(d).has_value() ? StepResult::done() : StepResult::fail("no second result card to try");
+            })
+            .step("right-click the other card", [otherCard](Driver& d) {
+                const auto other = otherCard(d);
+                return other ? d.click(withIndex(byId("###create.results", "##card"), other->first), 1)
+                             : StepResult::fail("no second result card");
+            })
+            .waitFor("the card menu is up", [menuItem](Driver& d) { return d.present(menuItem("Compare against this (B)")); },
+                     "no card menu", 5.0)
+            .click("Reveal in Finder on the card", menuItem("Reveal in Finder"))
+            .frames("settle", 4)
+            .check("the host was asked for that card's own file", [revealed, otherCard](Driver& d) -> std::optional<std::string> {
+                d.create()->reveal = nullptr;
+                const auto other = otherCard(d);
+                return other && revealed->filename() == other->second
+                           ? std::nullopt
+                           : std::optional<std::string>("the card's Reveal in Finder asked for '" + revealed->string() + "'");
             })
             .check("no error logged", noErrorsLogged);
         out.push_back(t.take());

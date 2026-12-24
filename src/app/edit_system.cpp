@@ -144,8 +144,19 @@ bool EditSystem::canExecute(EditAction action) const {
     return contextFor(action) != nullptr;
 }
 
+bool EditSystem::writesProjectNow(EditAction action) const {
+    // ADR-3271: undoing or redoing a pencil drawing writes nothing in the project, so the writer's guard does not hold it.
+    if (action == EditAction::Undo && history_.undoIsExternalOnly()) {
+        return false;
+    }
+    if (action == EditAction::Redo && history_.redoIsExternalOnly()) {
+        return false;
+    }
+    return writesProject(action);
+}
+
 bool EditSystem::execute(EditAction action, Engine& engine) {
-    if (writesProject(action)) {
+    if (writesProjectNow(action)) {
         if (const std::string why = writeRefusal(); !why.empty()) {
             ++refusedWrites_;
             log::info("edit refused ({}): {}", editActionName(action), why);
@@ -290,6 +301,13 @@ void EditSystem::historyChanged(ui::EditHistory::Change change, const ui::EditCo
         // A project boundary; the load reset the revisions, and the new base state is that document.
         stateRevisions_.clear();
         stateRevisions_[state] = engine_->revisions().project;
+        return;
+    }
+    if (command != nullptr && command->externalOnly()) {
+        // A drawing (ADR-3271): the document is as it was, so the revision stays and the new state is that revision.
+        if (change == ui::EditHistory::Change::Push) {
+            stateRevisions_[state] = engine_->revisions().project;
+        }
         return;
     }
     const RevisionScope scope =

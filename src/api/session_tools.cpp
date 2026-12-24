@@ -149,7 +149,11 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                                                "prompt}, held, hold {reason: decision | show, decision, show {reasons[], "
                                                "ended}, refused[], since}, decision {id, kind, prompt, options[], default, "
                                                "tool, subject}|null}")},
-                        {"permissions", anything("The session's fixed permissions")},
+                        {"permissions", anything("What the session may do: {readRoots[], writeRoots[], openProjectFolder, "
+                                                 "projectAccess, gpu, subprocess, liveControl, network}. Studio's assistant also "
+                                                 "has readableFolders[]: the folders the person lets it read, as they are now. "
+                                                 "The asset tools list, inspect, preview and import from them; no tool writes "
+                                                 "there or opens a project there")},
                         {"version", anything("api::version(): engine, revision, api level, formats")},
                         {"project", anything("{state, file, folder, writable, hasComposition}, and ADR-2208's asset "
                                              "root: {projectFolder, assetRoot, assetRootState: none | ok | missing | "

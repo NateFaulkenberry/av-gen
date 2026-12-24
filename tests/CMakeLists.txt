@@ -67,6 +67,8 @@ target_sources(avgen_tests PRIVATE
     # ADR-931: the evaluator hook's host side -- a scratch copy, child processes and the Critic's
     # answer -- checked here with stand-in programs; no GPU and no Critic needed.
     "${CMAKE_SOURCE_DIR}/src/app/directing_evaluate.cpp"
+    # ADR-3204: the real music providers (Beat This!, Apple's helper); a test can install them on an offline engine.
+    "${CMAKE_SOURCE_DIR}/src/app/song_providers.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/viewport_camera.cpp"
     # The editor shell's panel registry and layout file (ADR-076). Deliberately ImGui-free so it
@@ -213,6 +215,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_model.cpp" # C1: notes
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_viewer_logic.cpp" # C1: the notes in the result viewer
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/notes_compose_logic.cpp" # ADR-2650: the inline note field
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/drawing_logic.cpp"  # ADR-3271: the pencil's strokes and the marked copy
+    "${CMAKE_SOURCE_DIR}/src/ui/workspace/drawing_export.cpp" # ADR-3271: writing the marked picture
     # ADR-2398 (E-11): the Render workspace's form, queue, job rows and output rows.
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/render_logic.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/workspace/show_setup_logic.cpp" # ADR-2426 (F-8): Show setup's decisions
@@ -305,6 +309,9 @@ endif()
 target_compile_definitions(avgen_tests PRIVATE AVGEN_CMAKE_COMMAND="${CMAKE_COMMAND}")
 # ADR-2160: test_install_layout reads the install rules CMake generated (cmake_install.cmake) from the build tree.
 target_compile_definitions(avgen_tests PRIVATE AVGEN_BINARY_DIR="${CMAKE_BINARY_DIR}")
+# ADR-3204: whether this build's package carries the Beat This! model (cmake/BeatThisModel.cmake).
+set_property(SOURCE unit/test_install_layout.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             AVGEN_PACKAGE_HAS_BEAT_THIS=$<BOOL:${AVGEN_HAVE_BEAT_THIS}>)
 # ADR-2321: the attach endpoint's stand-in process tree (the relay, a "claude" parent, a sleeper). Tests only.
 if(UNIX)
     # The relay's own file and nothing else: it needs no engine, and linking one would prove less.
@@ -328,13 +335,15 @@ if(UNIX)
     add_dependencies(avgen_tests avgen_fake_blender_mcp)
     target_compile_definitions(avgen_tests PRIVATE AVGEN_FAKE_BLENDER_MCP="$<TARGET_FILE:avgen_fake_blender_mcp>")
     if(APPLE)
-        target_link_libraries(avgen_fake_blender_mcp PRIVATE "-framework IOKit" "-framework CoreFoundation")
+        target_link_libraries(avgen_fake_blender_mcp PRIVATE "-framework IOKit" "-framework CoreFoundation"
+                                                             "-framework CoreServices")
     endif()
     # ADR-3092: the same stand-in as Houdini's hython, alone in a folder of its own (its "installation"), named hython.
     add_executable(avgen_fake_hython "${CMAKE_CURRENT_SOURCE_DIR}/tools/fake_blender_mcp.cpp")
     target_link_libraries(avgen_fake_hython PRIVATE nlohmann_json::nlohmann_json)
     if(APPLE)
-        target_link_libraries(avgen_fake_hython PRIVATE "-framework IOKit" "-framework CoreFoundation")
+        target_link_libraries(avgen_fake_hython PRIVATE "-framework IOKit" "-framework CoreFoundation"
+                                                             "-framework CoreServices")
     endif()
     set_target_properties(avgen_fake_hython PROPERTIES OUTPUT_NAME hython
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake-houdini/bin")
@@ -447,6 +456,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/edit_system.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the examples menu test) draws the Director panel
         "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819

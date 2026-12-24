@@ -2,6 +2,8 @@
 
 #include "ai/art_lane.hpp"
 #include "ai/art_sandbox.hpp"
+#include "ai/run_files.hpp"
+#include "ai/run_processes.hpp"
 #include "core/log.hpp"
 
 #include <fmt/format.h>
@@ -47,6 +49,7 @@ using nlohmann::json;
 namespace {
 
 constexpr std::size_t kOutputCap = 32u << 10;
+constexpr std::size_t kResultCap = 4u << 20; // a run's result file, read at most this far
 constexpr std::size_t kPageCap = 24u << 10;
 constexpr int kLicencePort = 1714; // hserver, the local licence server every Houdini process asks
 constexpr const char* kNoLicence = "No licenses could be found";
@@ -67,8 +70,9 @@ bool inside(const fs::path& p, const fs::path& root) {
     return r == root.end();
 }
 
+// Studio's own file in its control folder (no run can write there), replaced whole; never through a link.
 Result<void> writePrivate(const fs::path& path, const std::string& text) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         return fail("cannot write '{}': {}", path.string(), std::strerror(errno));
     }
@@ -88,13 +92,18 @@ Result<void> writePrivate(const fs::path& path, const std::string& text) {
     return {};
 }
 
-std::string readText(const fs::path& path, std::size_t cap = std::string::npos) {
-    std::ifstream in(path, std::ios::binary);
-    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (s.size() > cap) {
-        s = s.substr(s.size() - cap); // the end is what explains a failure
+// What a run answered, read as untrusted (ai/run_files): null when it left none, or one that is not a plain JSON object.
+json readAnswer(const FolderHandle& folder) {
+    bool over = false;
+    const auto text = readRunFile(folder, "result.json", kResultCap, over);
+    if (!text) {
+        return json();
     }
-    return s;
+    if (over) {
+        return json{{"ok", true}, {"result", "(the result was over 4 MB and was cut: write large data to a file under art/)"}};
+    }
+    json doc = json::parse(*text, nullptr, false);
+    return doc.is_object() ? doc : json();
 }
 
 // The run's log as the agent should read it: Houdini prints a line per OpenCL probe when the GPU is denied; folded.
@@ -129,10 +138,10 @@ struct ProcessEnd {
 };
 
 // One sandboxed process in a group of its own, its stdout and stderr into `output`, waited for. `group` is set while it
-// runs (under `handle`), so a cancel from another thread reaches it.
+// runs (under `handle`), so a cancel from another thread reaches it. Whatever left the group is found by the run's `mark`.
 ProcessEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
                     const fs::path& output, std::chrono::milliseconds timeout, const std::function<bool()>& cancelled,
-                    pid_t& group, std::mutex& handle) {
+                    const std::string& mark, pid_t& group, std::string& groupMark, std::mutex& handle) {
     ProcessEnd end;
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -175,6 +184,7 @@ ProcessEnd runGroup(const std::vector<std::string>& argv, const std::vector<std:
     {
         const std::lock_guard lock(handle);
         group = pid;
+        groupMark = mark;
     }
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     int status = 0;
@@ -200,7 +210,9 @@ ProcessEnd runGroup(const std::vector<std::string>& argv, const std::vector<std:
         const std::lock_guard lock(handle);
         (void)::killpg(pid, SIGKILL); // anything it left behind in its group (husk)
         group = -1;
+        groupMark.clear();
     }
+    (void)stopRunProcesses(RunProcesses{.mark = mark});
     // Killed from another thread (Stop, a show) while it ran: that is a cancel, not a crash.
     if (killedFor == ProcessEnd::How::Exited && WIFSIGNALED(status) && cancelled && cancelled()) {
         killedFor = ProcessEnd::How::Cancelled;
@@ -273,20 +285,6 @@ Result<Spawned> spawnServing(const std::vector<std::string>& argv, const std::ve
     return Spawned{pid, fds[1]};
 }
 
-// The bytes of `path` from `offset`, at most `cap` (the last `cap` when there are more).
-std::string readFrom(const fs::path& path, std::uintmax_t offset, std::size_t cap) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return {};
-    }
-    in.seekg(static_cast<std::streamoff>(offset));
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (text.size() > cap) {
-        text = text.substr(text.size() - cap);
-    }
-    return text;
-}
-
 std::atomic<int> gScratchCounter{0};
 
 } // namespace
@@ -342,7 +340,7 @@ std::vector<std::string> houdiniEnvironment(const fs::path& scratch, const fs::p
 
 const std::string& houdiniRunnerSource() {
     static const std::string source = R"AVGENPY(# AV Gen Studio's Houdini runner: scripts in a windowless Houdini (hython), inside the art sandbox.
-# Studio writes this file into the lane's scratch folder and runs either
+# Studio writes this file into a folder a run can read and not write, and runs either
 #   hython <this file> <request.json>    once: the licence probe
 #   hython <this file> --serve           a session: one request path per line on descriptor 3, until it closes
 # A request names the script, the result file, the project's art/ folder, an optional .hip* to load first and where to
@@ -1364,7 +1362,7 @@ void HoudiniLane::configure(HoudiniConfig config) {
     if (config_.probeLicence && executable(config_.hython) && artSandboxSupported() && !config_.home.empty() &&
         !config_.tempParent.empty()) {
         if (auto s = ensureScratchLocked(); s) {
-            probe_ = std::thread([this, c = config_, s = scratch_] { probe(c, s); });
+            probe_ = std::thread([this, c = config_, s = scratch_, k = control_] { probe(c, s, k); });
         }
     }
     watchdog_ = std::thread([this] { watch(); });
@@ -1396,11 +1394,16 @@ void HoudiniLane::endSessionLocked() {
             (void)::killpg(session_.pid, SIGKILL);
             if (running_ == session_.pid) {
                 running_ = -1;
+                runningMark_.clear();
             }
         }
         int status = 0;
         while (::waitpid(session_.pid, &status, 0) < 0 && errno == EINTR) {
         }
+    }
+    // What left the group, whether Houdini was killed here or had died.
+    if (!stopRunProcesses(RunProcesses{.mark = session_.mark})) {
+        log::warn("ai: Houdini: a process its session started could not be stopped");
     }
     if (session_.input >= 0) {
         ::close(session_.input);
@@ -1460,6 +1463,11 @@ std::filesystem::path HoudiniLane::scratch() const {
     return scratch_;
 }
 
+std::filesystem::path HoudiniLane::controlFolder() const {
+    const std::lock_guard lock(mutex_);
+    return control_;
+}
+
 void HoudiniLane::waitForProbe() {
     std::thread t;
     {
@@ -1472,13 +1480,23 @@ void HoudiniLane::waitForProbe() {
 }
 
 bool HoudiniLane::cancelRunning() {
-    const std::lock_guard lock(handleMutex_);
-    const bool was = running_ > 0;
-    if (running_ > 0) {
-        (void)::killpg(running_, SIGKILL);
+    bool was = false;
+    std::string marks[2];
+    {
+        const std::lock_guard lock(handleMutex_);
+        was = running_ > 0;
+        if (running_ > 0) {
+            (void)::killpg(running_, SIGKILL);
+            marks[0] = runningMark_;
+        }
+        if (probing_ > 0) {
+            (void)::killpg(probing_, SIGKILL);
+            marks[1] = probingMark_;
+        }
     }
-    if (probing_ > 0) {
-        (void)::killpg(probing_, SIGKILL);
+    // What left the group. A short look, as this may be the main thread: the run's own thread takes the time it needs.
+    for (const std::string& mark : marks) {
+        (void)stopRunProcesses(RunProcesses{.mark = mark}, std::chrono::milliseconds{100});
     }
     return was;
 }
@@ -1501,23 +1519,35 @@ void HoudiniLane::stop() {
         fs::remove_all(scratch_, ec);
         scratch_.clear();
     }
+    if (!control_.empty()) {
+        std::error_code ec;
+        fs::remove_all(control_, ec);
+        control_.clear();
+    }
 }
 
 Result<void> HoudiniLane::ensureScratchLocked() {
     std::error_code ec;
-    if (!scratch_.empty() && fs::is_directory(scratch_, ec)) {
+    if (!scratch_.empty() && !control_.empty() && isRealFolder(scratch_) && isRealFolder(control_)) {
         return {};
     }
-    const fs::path dir = config_.tempParent / fmt::format("avgen-houdini-{}-{}", ::getpid(), gScratchCounter.fetch_add(1));
-    fs::remove_all(dir, ec);
-    if (::mkdir(dir.c_str(), 0700) != 0) {
-        return fail("cannot make Houdini's scratch folder '{}': {}", dir.string(), std::strerror(errno));
+    const int n = gScratchCounter.fetch_add(1);
+    const fs::path dir = config_.tempParent / fmt::format("avgen-houdini-{}-{}", ::getpid(), n);
+    // ADR-3194: Studio's own files beside it, in a folder no run may write. Its name does not begin with the scratch
+    // folder's, so no rule for one can match the other.
+    const fs::path ctl = config_.tempParent / fmt::format("avgen-houctl-{}-{}", ::getpid(), n);
+    for (const fs::path& d : {dir, ctl}) {
+        fs::remove_all(d, ec);
+        if (::mkdir(d.c_str(), 0700) != 0) {
+            return fail("cannot make Houdini's folder '{}': {}", d.string(), std::strerror(errno));
+        }
     }
     scratch_ = resolvedPath(dir);
-    for (const char* sub : {"home", "tmp", "prefs", "jobs", "probe/art"}) {
+    control_ = resolvedPath(ctl);
+    for (const char* sub : {"home", "tmp", "prefs", "probe/art"}) {
         fs::create_directories(scratch_ / sub, ec);
     }
-    if (auto w = writePrivate(scratch_ / "runner.py", houdiniRunnerSource()); !w) {
+    if (auto w = writePrivate(control_ / "runner.py", houdiniRunnerSource()); !w) {
         return std::unexpected(w.error());
     }
     return {};
@@ -1527,7 +1557,8 @@ namespace {
 
 // The sandbox of one Houdini run: the art lane's, plus the licence server's port, no GPU, the shell, and the person's
 // Houdini preferences and hserver's folder never opened.
-Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scratch, const fs::path& project) {
+Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scratch, const fs::path& control,
+                                   const fs::path& project, const std::string& mark) {
     const fs::path root = houdiniInstallRoot(c.hython);
     const fs::path bin = resolvedPath(c.hython).parent_path();
     ArtSandbox box;
@@ -1535,7 +1566,8 @@ Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scrat
     box.project = project;
     box.art = project / "art";
     box.scratch = scratch;
-    box.readRoots = {root};
+    box.readRoots = {root, control};
+    box.runMark = mark;
     // Only these run: hython (and the interpreter it is), husk for Karma previews, and the shell the Karma ROP starts husk
     // with (macOS's /bin/sh runs /bin/bash). Not the GUI applications, the licence tools or hserver.
     for (const char* name : {"hython", "hython3.13", "husk"}) {
@@ -1555,13 +1587,13 @@ Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scrat
 
 } // namespace
 
-Result<fs::path> HoudiniLane::profileFor(const fs::path& project) {
+Result<fs::path> HoudiniLane::profileFor(const fs::path& project, const std::string& mark) {
     // Under mutex_.
-    auto text = houdiniProfile(config_, scratch_, project);
+    auto text = houdiniProfile(config_, scratch_, control_, project, mark);
     if (!text) {
         return std::unexpected(text.error());
     }
-    const fs::path path = scratch_ / "sandbox.sb";
+    const fs::path path = control_ / "sandbox.sb";
     if (auto w = writePrivate(path, *text); !w) {
         return std::unexpected(w.error());
     }
@@ -1580,18 +1612,22 @@ void HoudiniLane::learnFromResult(const json& result) {
     }
 }
 
-void HoudiniLane::probe(HoudiniConfig config, fs::path scratch) {
+void HoudiniLane::probe(HoudiniConfig config, fs::path scratch, fs::path control) {
     const fs::path project = scratch / "probe";
-    auto text = houdiniProfile(config, scratch, project);
+    const std::string mark = newRunMark();
+    auto text = houdiniProfile(config, scratch, control, project, mark);
     if (!text) {
         log::warn("ai: Houdini: no sandbox for the licence check: {}", text.error().message);
         return;
     }
-    const fs::path profile = scratch / "probe.sb";
-    const fs::path request = scratch / "probe" / "request.json";
-    const fs::path result = scratch / "probe" / "result.json";
+    const fs::path profile = control / "probe.sb";
+    const fs::path request = control / "probe.json";
+    const auto answer = openRunFolder(project);
+    if (!answer) {
+        return;
+    }
     if (!writePrivate(profile, *text) ||
-        !writePrivate(request, json{{"mode", "probe"}, {"result", result.string()}, {"art", (project / "art").string()},
+        !writePrivate(request, json{{"mode", "probe"}, {"result", (project / "result.json").string()}, {"art", (project / "art").string()},
                                     {"code", ""}}
                                    .dump())) {
         return;
@@ -1599,13 +1635,13 @@ void HoudiniLane::probe(HoudiniConfig config, fs::path scratch) {
     if (stopping_.load()) {
         return;
     }
-    const ProcessEnd end = runGroup(sandboxedArgv(profile, {config.hython.string(), (scratch / "runner.py").string(),
+    const ProcessEnd end = runGroup(sandboxedArgv(profile, {config.hython.string(), (control / "runner.py").string(),
                                                             request.string()}),
                                     houdiniEnvironment(scratch, config.hython, 2), project / "art",
-                                    scratch / "probe" / "output.txt", config.probeTimeout,
-                                    [this] { return stopping_.load(); }, probing_, handleMutex_);
-    const std::string output = readText(scratch / "probe" / "output.txt", kOutputCap);
-    const json doc = json::parse(readText(result), nullptr, false);
+                                    control / "probe.log", config.probeTimeout, [this] { return stopping_.load(); }, mark,
+                                    probing_, probingMark_, handleMutex_);
+    const std::string output = readRunLog(control / "probe.log", 0, kOutputCap);
+    const json doc = readAnswer(*answer);
     const std::lock_guard lock(mutex_);
     if (doc.is_object() && doc.value("ok", false)) {
         learnFromResult(doc);
@@ -1693,18 +1729,19 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
                                                       "letters, digits, - and _ only", nullptr});
         }
     }
-    auto profile = profileFor(realProject);
-    if (!profile) {
-        return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Houdini's sandbox: " + profile.error().message,
-                                                  "", nullptr});
-    }
-    const fs::path job = scratch_ / "jobs" / std::to_string(++jobs_);
+    // Studio's files for this call, which it reads and cannot write, and a new folder for what it writes back, held open: a
+    // script that swaps it for a link changes nothing Studio reads.
+    const fs::path job = control_ / "jobs" / std::to_string(++jobs_);
     fs::create_directories(job, ec);
+    auto answer = makeRunFolder(scratch_);
+    if (!answer) {
+        return api::CallResult::refused(ToolError{ToolErrorCode::Internal, answer.error().message, "", nullptr});
+    }
     const json request{{"code", (job / "code.py").string()},
-                       {"result", (job / "result.json").string()},
+                       {"result", (answer->path / "result.json").string()},
                        {"art", (realProject / "art").string()},
                        {"hip", hip.empty() ? json(nullptr) : json(hip.string())},
-                       {"saveHip", (job / "scene").string()}};
+                       {"saveHip", (answer->path / "scene").string()}};
     if (auto w = writePrivate(job / "code.py", code); !w) {
         return api::CallResult::refused(ToolError{ToolErrorCode::Internal, w.error().message, "", nullptr});
     }
@@ -1731,11 +1768,17 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     }
     bool started = false;
     if (session_.pid < 0) {
+        const std::string mark = newRunMark();
+        auto profile = profileFor(realProject, mark);
+        if (!profile) {
+            return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
+                                                      "Houdini's sandbox: " + profile.error().message, "", nullptr});
+        }
         const std::vector<std::string> argv =
-            sandboxedArgv(*profile, {config_.hython.string(), (scratch_ / "runner.py").string(), "--serve"});
+            sandboxedArgv(*profile, {config_.hython.string(), (control_ / "runner.py").string(), "--serve"});
         const unsigned cores = std::max(2u, std::thread::hardware_concurrency());
         const std::vector<std::string> env = houdiniEnvironment(scratch_, config_.hython, static_cast<int>(cores) - 2);
-        const fs::path sessionLog = scratch_ / fmt::format("session-{}.log", ++sessions_);
+        const fs::path sessionLog = control_ / fmt::format("session-{}.log", ++sessions_);
         auto spawned = spawnServing(argv, env, realProject / "art", sessionLog);
         if (!spawned) {
             return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
@@ -1743,6 +1786,7 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
                                                       nullptr});
         }
         session_.pid = spawned->pid;
+        session_.mark = mark;
         session_.input = spawned->input;
         session_.owner = owner;
         session_.project = realProject;
@@ -1753,6 +1797,7 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     session_.busy = true;
     const int calls = ++session_.calls;
     const pid_t pid = session_.pid;
+    const std::string mark = session_.mark;
     const int input = session_.input;
     const fs::path sessionLog = session_.log;
     std::error_code sizeEc;
@@ -1760,13 +1805,13 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     {
         const std::lock_guard handle(handleMutex_);
         running_ = pid;
+        runningMark_ = mark;
     }
     lock.unlock();
 
     const ArtFolderState before = scanArtFolder(realProject);
     const ArtScratchState scratchBefore = scanArtScratch(realProject);
     const auto began = std::chrono::steady_clock::now();
-    const fs::path resultFile = job / "result.json";
     ProcessEnd end;
     end.how = ProcessEnd::How::Exited;
     bool died = false;
@@ -1776,7 +1821,7 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
     }
     const auto deadline = began + timeout;
     while (!died) {
-        if (fs::exists(resultFile, sizeEc)) {
+        if (runFileThere(answer->handle, "result.json")) {
             break;
         }
         int status = 0;
@@ -1812,16 +1857,27 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
         {
             const std::lock_guard handle(handleMutex_);
             running_ = -1;
+            runningMark_.clear();
         }
         wake_.notify_all();
+    }
+    if (!lost) {
+        // The session stays, and only it: whatever the script left running (in its group or out of it) ends with the call.
+        // An idle Houdini takes no CPU, which is why a show may start beside one.
+        (void)stopRunProcesses(RunProcesses{.mark = mark, .except = pid});
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     // The run's scratch goes before the diff, so it is neither listed as produced nor taken for an asset.
     const std::vector<std::string> scratchCleared = pruneRunScratch(realProject, scratchBefore);
     std::vector<std::string> removed;
     std::vector<ProducedFile> produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);
-    const std::string log = tidyLog(readFrom(sessionLog, logFrom, kOutputCap));
-    const json doc = json::parse(readText(job / "result.json"), nullptr, false);
+    const std::string log = tidyLog(readRunLog(sessionLog, logFrom, kOutputCap));
+    const json doc = readAnswer(answer->handle);
+    if (!lost && !doc.is_object()) {
+        // Its answer is not one Studio may read: the process that wrote it is not kept for the next call.
+        const std::lock_guard l(mutex_);
+        endSessionLocked();
+    }
     // ADR-3091 (amended): a finished run that made an asset keeps its source in art/src/houdini: the script, the source
     // of truth, and the scene Houdini saved under the licence's extension.
     json source = nullptr;
@@ -1830,25 +1886,29 @@ api::CallResult HoudiniLane::run(const json& arguments, const fs::path& project,
             asset = assetFromProduced(produced);
         }
         if (!asset.empty()) {
-            const fs::path dir = realProject / "art" / "src" / "houdini";
-            source = json::object();
-            // A source this run replaces is kept beside it (<asset>.bak.py, <asset>.bak.<ext>), so it is never lost.
-            if (fs::is_regular_file(dir / (asset + ".py"), ec)) {
-                fs::rename(dir / (asset + ".py"), dir / (asset + ".bak.py"), ec);
-            }
-            std::ofstream(dir / (asset + ".py"), std::ios::binary) << code;
-            source["script"] = "art/src/houdini/" + asset + ".py";
-            const fs::path saved{doc.value("hipSaved", std::string{})};
-            const std::string ext = saved.extension().string();
-            if (!saved.empty() && inside(resolvedPath(saved), resolvedPath(job)) && (ext == ".hip" || ext == ".hipnc" || ext == ".hiplc") &&
-                fs::is_regular_file(saved, ec)) {
-                if (fs::is_regular_file(dir / (asset + ext), ec)) {
-                    fs::rename(dir / (asset + ext), dir / (asset + ".bak" + ext), ec);
+            // Through no link on either side (ai/run_files). A source this run replaces is kept beside it (<asset>.bak.py,
+            // <asset>.bak.<ext>), so it is never lost.
+            if (auto dir = openArtFolder(realProject / "art", fs::path("src") / "houdini"); dir) {
+                source = json::object();
+                if (auto kept = keepText(*dir, asset + ".py", code, asset + ".bak.py"); kept) {
+                    source["script"] = "art/src/houdini/" + asset + ".py";
+                } else {
+                    log::warn("ai: Houdini: could not keep the script of '{}': {}", asset, kept.error().message);
                 }
-                fs::copy_file(saved, dir / (asset + ext), fs::copy_options::overwrite_existing, ec);
-                if (!ec) {
-                    source["scene"] = "art/src/houdini/" + asset + ext;
+                // The scene, under the extension the licence writes: the runner's own file, never the path it names.
+                for (const char* ext : {".hip", ".hipnc", ".hiplc"}) {
+                    if (!runFileThere(answer->handle, std::string("scene") + ext)) {
+                        continue;
+                    }
+                    if (auto kept = keepRunFile(answer->handle, std::string("scene") + ext, *dir, asset + ext, asset + ".bak" + ext);
+                        kept) {
+                        source["scene"] = "art/src/houdini/" + asset + ext;
+                    } else {
+                        log::warn("ai: Houdini: could not keep the scene of '{}': {}", asset, kept.error().message);
+                    }
                 }
+            } else {
+                log::warn("ai: Houdini: could not keep the source of '{}': {}", asset, dir.error().message);
             }
             removed.clear();
             produced = producedFiles(realProject, before, scanArtFolder(realProject), &removed);

@@ -210,3 +210,6 @@ __pycache__/
 /examples/neon-dreams/meshes/_thirdparty/
 /examples/world/_probe-*
 /examples/world/_defect-*
+
+# Beat This! (ADR-3200 package K): the converted model, written by tools/models/fetch_beat_this.py; never committed.
+/models/

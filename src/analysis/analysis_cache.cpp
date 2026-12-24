@@ -257,12 +257,28 @@ void keyHeader(ByteWriter& key, std::string_view kind) {
 
 } // namespace
 
+namespace {
+Hash128 sampleHash(const audio::AudioFile& file) {
+    const auto samples = file.interleaved();
+    return fastHash128({reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)});
+}
+} // namespace
+
+Hash128 songContentHash(const audio::AudioFile& file) {
+    const Hash128 content = sampleHash(file);
+    ByteWriter w;
+    w.str("song-content");
+    w.pod(content.lo);
+    w.pod(content.hi);
+    w.pod(file.sampleRate());
+    w.pod(static_cast<std::uint64_t>(file.channels()));
+    return w.hash();
+}
+
 Hash128 mixKey(const audio::AudioFile& file, const AnalyzerConfig& config, const BeatTrackerConfig& beatConfig) {
     ByteWriter key;
     keyHeader(key, "mix");
-    const auto samples = file.interleaved();
-    const Hash128 content = fastHash128(
-        {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)});
+    const Hash128 content = sampleHash(file);
     key.pod(content.lo);
     key.pod(content.hi);
     key.pod(file.sampleRate());

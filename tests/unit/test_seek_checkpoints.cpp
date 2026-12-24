@@ -164,7 +164,8 @@ TEST_CASE("a checkpoint holds every member EntityWorld has, or the author was ma
     // ADR-1955: ground_, configuration -- a pointer to the host's tiles ground, set before every step; the ground's own
     // state (its landings) is in the host's half of the checkpoint (DirectorCheckpoint / HistoryCheckpoint::landings).
     // (2080 before it: ADR-833, landmarkTags_, configuration -- setLandmarkTags bumps inputEpoch_.)
-    constexpr std::size_t kEntityWorldSize = 2088;
+    // ADR-3230: landedAt_, scratch -- the second the last seek landed on, set by every seek and spent by the next update.
+    constexpr std::size_t kEntityWorldSize = 2096;
     INFO("sizeof(EntityWorld) = " << sizeof(entity::EntityWorld));
     CHECK(sizeof(entity::EntityWorld) == kEntityWorldSize);
 
