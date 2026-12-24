@@ -276,7 +276,7 @@ tool described.
 |---|---|
 | Terrain | Being reworked concurrently; its parameter surface is in flux. Whatever the current scene registers is still visible to `parameter.search`. |
 | Adding or removing a light | Authored scene lights already register `lights/<id>/*` parameters (`enabled`, `intensity`, `position`, `color`, ...), so editing one is `parameter.set`. Adding or removing one is a scene-document change, which has no tool yet. |
-| Seeing the rendered frame | The agent inspects structured renderer and performance state. Faking visual verification would be worse than not having it. |
+| Watching the piece run, or the person's screen | An assistant can look: `render.capture` writes a frame as a PNG in the project folder, and Studio's three roles can all read it there. A tool's answer carries the path and never the picture. No tool plays a video or shows the screen, so motion is judged from frames in order. |
 
 ## Roles and delegation (ADR-2413)
 

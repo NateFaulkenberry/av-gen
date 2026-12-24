@@ -144,11 +144,13 @@ const std::vector<DomainCapability> kDomains = {
      "lights the ecology derives are rebuilt every frame and are not editable."},
     {"render", "Rendering",
      "Measuring what the camera sees, capturing one frame, and rendering a range to files as a job.", true, {}},
-    {"vision", "Looking at the rendered frame", {}, false,
-     "Not exposed. The agent inspects structured renderer and performance state; it cannot see the "
-     "image. Faking visual verification would be worse than not having it. The provider layer "
-     "already reports a vision capability per provider, which is where an image-feedback loop "
-     "would attach."},
+    {"vision", "Looking at the picture",
+     "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
+     "Several frames close together, or a render.start sequence, show how something moves.",
+     true,
+     "Nothing here plays a video or watches the piece run, so judge motion from frames in order and say that is how it was "
+     "judged. The person's screen cannot be seen: only pictures they share, and frames rendered here. A client outside "
+     "Studio is given the path only, and must be able to open files itself."},
 };
 
 } // namespace
