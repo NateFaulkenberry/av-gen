@@ -94,6 +94,55 @@
    }
   },
   {
+   "name": "young grass",
+   "kind": "procedural",
+   "procedural": {
+    "source": {
+     "kind": "mesh",
+     "asset": "../../../assets/kenney/grass.glb"
+    },
+    "distribution": {
+     "kind": "grid",
+     "gridCount": [
+      44,
+      1,
+      22
+     ],
+     "gridSpacing": [
+      0.2,
+      1.0,
+      0.2
+     ]
+    },
+    "variation": {
+     "seed": 9,
+     "position": [
+      0.1,
+      0.0,
+      0.1
+     ],
+     "rotation": [
+      0.0,
+      3.14,
+      0.0
+     ],
+     "uniformScale": 0.45
+    },
+    "sourceTransform": {
+     "scale": [
+      0.8,
+      0.8,
+      0.8
+     ]
+    }
+   },
+   "position": [
+    -5.0,
+    0.0,
+    2.0
+   ]
+  },
+  {
    "name": "mushroom 1",
    "kind": "gltf",
    "asset": "../../../assets/kenney/mushroom_redGroup.glb",
@@ -5589,8 +5638,8 @@
      {
       "burst": {
        "look": "spores",
-       "count": 10,
-       "size": 0.02
+       "count": 12,
+       "size": 0.012
       }
      }
     ]
@@ -5628,8 +5677,13 @@
      {
       "burst": {
        "look": "spores",
-       "count": 90,
-       "speed": 0.8,
+       "color": [
+        1.0,
+        0.7,
+        0.32
+       ],
+       "count": 130,
+       "speed": 0.9,
        "life": 5.0
       }
      }
@@ -5645,13 +5699,12 @@
      {
       "ripple": {
        "radius": 2.0,
-       "strength": 0.8
+       "strength": 1.0
       }
      },
      {
       "burst": {
-       "look": "splash",
-       "count": 18
+       "look": "splash"
       }
      }
     ]

@@ -1113,7 +1113,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         emissive = emissive + pulseFlash(worldPos, emissive);
     }
     if (frame.contactGlow.w > 0.5) { // ADR-3238
-        emissive = emissive + contactGlow(worldPos, n, baseColor.rgb);
+        emissive = emissive + contactGlow(worldPos, n, baseColor.rgb, object.ids.w > 0.5);
     }
 
     if (object.flags.z > 0.5) { // unlit

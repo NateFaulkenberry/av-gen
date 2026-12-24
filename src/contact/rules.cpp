@@ -26,9 +26,9 @@ struct Look {
     float count, size, speed, life, glow, spread, fall;
 };
 constexpr Look kLooks[] = {
-    {"spores", {0.55f, 1.0f, 0.75f}, 24, 0.035f, 0.5f, 3.5f, 2.5f, 0.6f, -0.04f},
+    {"spores", {0.55f, 1.0f, 0.75f}, 40, 0.014f, 0.7f, 4.0f, 1.0f, 0.75f, -0.04f},
     {"dust", {0.62f, 0.54f, 0.44f}, 18, 0.10f, 0.7f, 1.4f, 0.0f, 0.9f, 0.05f},
-    {"splash", {0.75f, 0.88f, 1.0f}, 28, 0.03f, 2.2f, 0.9f, 0.3f, 0.45f, 1.0f},
+    {"splash", {0.75f, 0.88f, 1.0f}, 45, 0.018f, 2.4f, 0.9f, 0.3f, 0.5f, 1.0f},
     {"sparks", {1.0f, 0.62f, 0.2f}, 22, 0.018f, 2.6f, 0.8f, 8.0f, 0.7f, 0.7f},
     {"petals", {1.0f, 0.62f, 0.78f}, 14, 0.06f, 0.9f, 3.0f, 0.0f, 0.8f, 0.12f},
 };
@@ -772,7 +772,7 @@ float envelope(double age, double seconds) {
         return 0.0f;
     }
     const auto left = static_cast<float>(1.0 - age / seconds);
-    return glm::smoothstep(0.0f, 1.0f, static_cast<float>(age / std::min(0.08, 0.5 * seconds))) * left * left;
+    return glm::smoothstep(0.0f, 1.0f, static_cast<float>(age / std::min(0.2, 0.5 * seconds))) * left * left;
 }
 
 void Responder::set(RuleSet rules, std::span<const ShotSpan> shots) {

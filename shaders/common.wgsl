@@ -926,11 +926,27 @@ fn contactPush(p: vec3<f32>, layer: i32) -> vec2<f32> {
 
 // ADR-3238. The light of the glows lying at a place on a surface facing `n`: `albedo` tints it a little, so what is
 // under it still shows. It lies on the ground and what is on it, not on whoever stands there.
-fn contactGlow(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+fn glowGrain(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - i);
+    return mix(mix(hash21(i), hash21(i + vec2<f32>(1.0, 0.0)), f.x), mix(hash21(i + vec2<f32>(0.0, 1.0)), hash21(i + vec2<f32>(1.0, 1.0)), f.x), f.y);
+}
+
+// `figure`: a character. What was touched glows; whoever stands in it takes a little of that light, from below.
+fn contactGlow(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, figure: bool) -> vec3<f32> {
     if (any(p.xz < frame.contactGlowBounds.xy) || any(p.xz > frame.contactGlowBounds.zw)) {
         return vec3<f32>(0.0);
     }
-    let rel = (p.xz - frame.contactGlow.xy) * frame.contactGlow.z;
+    // Living ground has no round edge: the place that is asked for wanders, and some of the ground lights better than the
+    // rest. Both belong to the ground, so neither moves, and both go where they are finer than the picture.
+    let pixel = 2.0 * distance(p, frame.cameraPos.xyz) * frame.cameraUp.w * frame.targetSize.w;
+    let fine = select(1.0 - smoothstep(0.03, 0.09, pixel), 0.0, figure);
+    var at = p.xz;
+    if (fine > 0.0) {
+        at = at + fine * 0.3 * (vec2<f32>(glowGrain(p.xz * 5.0), glowGrain(p.zx * 5.0 + vec2<f32>(37.0, 11.0))) - 0.5) +
+             fine * 0.12 * (vec2<f32>(glowGrain(p.xz * 17.0 + vec2<f32>(5.0, 71.0)), glowGrain(p.zx * 17.0)) - 0.5);
+    }
+    let rel = (at - frame.contactGlow.xy) * frame.contactGlow.z;
     let edge = max(abs(rel.x), abs(rel.y));
     if (edge >= 0.5) {
         return vec3<f32>(0.0);
@@ -941,8 +957,13 @@ fn contactGlow(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
         t = mix(textureSampleLevel(contactGlowTex, contactMapSampler, rel * 4.0 + vec2<f32>(0.5), 0, 0.0), t, far);
     }
     let above = abs(p.y - frame.cameraPos.y - t.a);
+    if (figure) {
+        let left = 1.0 - smoothstep(0.0, 0.5, above);
+        return t.rgb * albedo * (0.3 * left * left * (0.55 - 0.45 * n.y));
+    }
     let lies = (1.0 - smoothstep(0.35, 0.9, above)) * (0.35 + 0.65 * max(n.y, 0.0));
-    return t.rgb * (vec3<f32>(0.2) + 0.8 * albedo) * lies;
+    let grain = mix(1.0, 0.45 + 0.75 * glowGrain(p.xz * 11.0) + 0.3 * glowGrain(p.xz * 29.0), fine);
+    return t.rgb * (vec3<f32>(0.2) + 0.8 * albedo) * (lies * grain);
 }
 
 const kPressOver: f32 = 1.35; // radians

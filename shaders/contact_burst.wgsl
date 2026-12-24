@@ -17,8 +17,8 @@ struct Burst {
     spread: f32,
     fall: f32,
     seed: u32,
-    unused0: u32,
-    unused1: u32,
+    wide: f32,
+    lies: u32,
     unused2: u32,
 };
 
@@ -56,13 +56,16 @@ fn speckAt(b: Burst, seed: u32, age: f32) -> vec3<f32> {
     let g = vec3<f32>(0.0, -9.81 * b.fall, 0.0);
     var p = v * slowed + g * ((age - slowed) / drag);
     // What hardly falls drifts.
-    let drift = (1.0 - clamp(abs(b.fall) * 4.0, 0.0, 1.0)) * 0.12 * min(age, 2.0);
+    let drift = (1.0 - clamp(abs(b.fall) * 4.0, 0.0, 1.0)) * 0.22 * min(age, 2.0);
     let phase = speckRandom(seed, 4u) * 2.0 * PI;
     p = p + vec3<f32>(sin(age * 1.1 + phase), 0.35 * sin(age * 0.8 + 2.0 * phase), cos(age * 0.9 + 1.7 * phase)) * drift;
     // And nothing goes into the ground.
-    let under = dot(p, n);
-    p = p - n * min(under - 0.5 * b.size, 0.0);
-    return b.at + p;
+    if (b.lies != 0u) {
+        let under = dot(p, n);
+        p = p - n * min(under - 0.5 * b.size, 0.0);
+    }
+    let start = vec3<f32>(speckRandom(seed, 7u), speckRandom(seed, 8u), speckRandom(seed, 9u)) * 2.0 - 1.0;
+    return b.at + p + start * b.wide;
 }
 
 @vertex
@@ -73,7 +76,7 @@ fn vs_speck(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: 
     let part = clamp(b.age / lives, 0.0, 1.0);
     let centre = speckAt(b, seed, b.age);
     let before = speckAt(b, seed, b.ageBefore);
-    var half = 0.5 * b.size * mix(0.6, 1.3, speckRandom(seed, 6u)) * smoothstep(0.0, 0.04, part);
+    var half = 0.5 * b.size * mix(0.5, 1.7, pow(speckRandom(seed, 6u), 2.5)) * smoothstep(0.0, 0.04, part);
     var coverage = (1.0 - smoothstep(0.55, 1.0, part)) * select(1.0, 0.0, b.age >= lives);
     // Never thinner than a pixel and a half: further off it fades instead of flickering.
     let depth = max(dot(centre - frame.cameraPos.xyz, frame.cameraForward.xyz), 1e-3);
@@ -101,7 +104,7 @@ fn vs_speck(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: 
     out.prevClip = frame.prevViewProj * vec4<f32>(before + offset, 1.0);
     out.offset = side;
     out.world = world;
-    let own = b.color * b.glow;
+    let own = b.color * b.glow * mix(0.35, 1.0, speckRandom(seed, 10u)); // some near, some deep in the cloud
     let lit = b.color * light;
     out.color = vec4<f32>(own + lit, coverage);
     out.glow = b.glow;
