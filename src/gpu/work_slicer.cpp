@@ -80,10 +80,11 @@ bool slicingOff() {
 } // namespace
 
 WorkSlicer::WorkSlicer(Context& context) : context_(context) {
-    // AVGEN_SLICE_ROWS=n: every pass of every renderer in bands of n rows (even). The proof arm: run any render, or the
-    // whole GPU suite, with it and the pictures are the ones without it.
+    // AVGEN_SLICE_ROWS=n: every pass of every renderer in bands of n rows, rounded up to a multiple of 32. The proof arm:
+    // run any render, or the whole GPU suite, with it and the pictures are the ones without it.
     if (const char* rows = std::getenv("AVGEN_SLICE_ROWS")) {
-        forcedRows_ = static_cast<std::uint32_t>(std::max(0, std::atoi(rows))) / 2u * 2u;
+        const auto asked = static_cast<std::uint32_t>(std::max(0, std::atoi(rows)));
+        forcedRows_ = (asked + kBandRowStep - 1) / kBandRowStep * kBandRowStep;
         enabled_ = forcedRows_ != 0;
     }
 }

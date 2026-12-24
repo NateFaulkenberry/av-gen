@@ -67,7 +67,7 @@ void SliceBook::learnBands(std::string_view label, double pixels, double ms, dou
     c.peakWidth = width;
 }
 
-BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning) : tuning_(tuning), height_(height) {
+BandWalk::BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning) : tuning_(tuning), height_(height), unmeasured_(!(rowMs > 0.0)) {
     // Unmeasured: a 64th of the picture. A frame that would take 5 s whole starts with about 80 ms.
     rows_ = rowMs > 0.0 ? aligned(tuning_.targetMs / rowMs) : aligned(static_cast<double>(height) / 64.0);
 }
@@ -94,12 +94,12 @@ void BandWalk::done(double ms) {
     totalMs_ += ms;
     longestMs_ = std::max(longestMs_, ms);
     minMs_ = bands_ == 1 ? ms : std::min(minMs_, ms);
-    if (rows <= 2 * tuning_.minRows && ms > tuning_.refuseAboveMs) {
+    if (rows < 2 * tuning_.minRows && ms > tuning_.refuseAboveMs) {
         stuck_ = true;
     }
-    // Halving the rows did not bring the time down by a quarter: most of it is there whatever the rows, and smaller
-    // bands would only pay it more often.
-    if (lastRows_ != 0 && rows * 2 <= lastRows_ && ms > 0.75 * lastMs_) {
+    // Halving the rows did not bring the time down by a quarter, or doubling them did not bring it up by a third: most of
+    // it is there whatever the rows, and smaller bands would only pay it more often.
+    if (lastRows_ != 0 && ((rows * 2 <= lastRows_ && ms > 0.75 * lastMs_) || (rows >= 2 * lastRows_ && 0.75 * ms < lastMs_))) {
         fixedMs_ = std::max(fixedMs_, std::min(ms, lastMs_) * 0.75);
     }
     fixedMs_ = std::min(fixedMs_, minMs_);
@@ -111,7 +111,17 @@ void BandWalk::done(double ms) {
     const double target = std::max(tuning_.targetMs, std::min(tuning_.fixedCapMs, 2.0 * fixedMs_));
     const double room = std::max(target - shared, 0.25 * target);
     // Never more than four times the last: the next rows may be far dearer than these.
-    rows_ = aligned(std::min(rowMs_ > 0.0 ? room / rowMs_ : 4.0 * rows, 4.0 * rows));
+    double want = std::min(rowMs_ > 0.0 ? room / rowMs_ : 4.0 * rows, 4.0 * rows);
+    // The smallest band cannot be halved to tell its fixed part from its rows, so it is doubled, where twice the time is
+    // still under the limit.
+    if (rows <= tuning_.minRows && fixedMs_ <= 0.0 && 2.0 * ms <= tuning_.sliceAboveMs) {
+        want = std::max(want, 2.0 * rows);
+    }
+    // A pass measured for the first time: a sixteenth of the picture at most, however cheap the rows so far.
+    if (unmeasured_) {
+        want = std::min(want, std::max(static_cast<double>(height_) / 16.0, 2.0 * tuning_.minRows));
+    }
+    rows_ = aligned(want);
 }
 
 bool BandWalk::restIsCheap() const {

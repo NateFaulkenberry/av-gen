@@ -16,6 +16,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
+#include "world/effects/effect_lights.hpp"
 #include "world/effects/effect_registry.hpp"
 #include "world/effects/effect_stack.hpp"
 #include "world/effects/ribbon_frame.hpp"
@@ -24,6 +25,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <nlohmann/json.hpp>
+
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -230,7 +234,7 @@ TEST_CASE("draws that upload or count for themselves are the same in bands", "[g
         r->setQualitySettings(q);
     }
     banded.setSplitSubmissions(true);
-    banded.slicer().forceRows(22);
+    banded.slicer().forceRows(gpu::kBandRowStep);
     for (std::uint64_t f = 0; f < 6; ++f) {
         FrameTime t{};
         t.renderTime = 1.0 + static_cast<double>(f) / 30.0;
@@ -275,7 +279,7 @@ TEST_CASE("a frame drawn in bands is the frame drawn whole", "[gpu][renderer][sl
     whole.setQuality(tier);
     banded.setQuality(tier);
     banded.setSplitSubmissions(true);
-    banded.slicer().forceRows(18); // not a divisor of every target: the last band is short
+    banded.slicer().forceRows(gpu::kBandRowStep); // not a divisor of every target: the last band is short
     for (std::uint64_t f = 0; f < 5; ++f) {
         s.entities[40].transform.position.x += 0.2f;
         FrameTime t{};
@@ -301,6 +305,80 @@ TEST_CASE("a frame drawn in bands is the frame drawn whole", "[gpu][renderer][sl
     CHECK(ctx->errorCount() == 0);
 }
 
+// Screen derivatives are where a band can differ: `fwidth` came out unlike the whole pass's when a band ended off a
+// multiple of 32 rows. Every effect that draws its own geometry, one at a time, on the picture before tone mapping.
+TEST_CASE("an effect's own geometry is the same in bands", "[gpu][renderer][slices][effects][adr3274]") {
+    using K = world::EffectKind;
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    world::reportShellLinearDepth(true);
+    constexpr const char* kStage = R"({ "format": "avgen-scene", "version": 1, "name": "bands-kinds",
+  "camera": { "mode": 1, "position": [0.0, 12.0, 26.0], "target": [0.0, 4.0, 0.0], "fov": 50.0, "orbitSpeed": 0.0 },
+  "environment": { "background": [0.01, 0.014, 0.03], "fogColor": [0.02, 0.03, 0.06], "volumeDensity": 0.0067, "volumeMaxDistance": 0.0 },
+  "nodes": [ { "kind": "orb", "name": "craft", "position": [0, 6, 0], "scale": [1.2, 0.5, 1.2] },
+             { "kind": "orb", "name": "floor", "position": [0, -0.6, 0], "scale": [30.0, 0.15, 30.0] } ],
+  "entities": [ { "name": "craft", "node": "craft", "seed": 7,
+                  "behaviors": [ { "kind": "orbit", "radius": 10.0, "rate": 30.0, "authority": "simulation" } ] } ] })";
+    for (const K kind : {K::Trail, K::EnergyShield, K::Portal, K::Plasma, K::ForceField, K::ChargeUp, K::LightBeam, K::Halo,
+                         K::Bubble, K::RealityTear, K::Lightning, K::Arc, K::ElectricField, K::Discharge, K::Shockwave,
+                         K::Ripple, K::GroundPulse}) {
+        const std::string key = world::effectSchema(kind)->key;
+        world::EffectInstance e = world::makeEffect(kind, key);
+        e.id = "one";
+        const bool free = kind == K::Lightning || kind == K::GroundPulse;
+        e.owner = free ? world::EffectOwner::world() : world::EffectOwner::entity("craft");
+        e.wave.source.kind = free ? world::SourceKind::World : world::SourceKind::Owner;
+        if (kind == K::Arc) {
+            e.wave.hasTarget = true;
+            e.wave.target.kind = world::SourceKind::World;
+        }
+        if (e.activation == world::Activation::Trigger) {
+            e.timing.trigger.source = world::TriggerSource::Repeat;
+            e.timing.trigger.period = 10.0;
+            e.timing.trigger.phase = 1.95;
+        } else {
+            e.activation = world::Activation::Always;
+        }
+        if (kind == K::GroundPulse) {
+            e.timing.repeatSeconds = 3.0;
+        }
+        app::Engine engine(app::EngineMode::Offline);
+        REQUIRE(engine.setCompositionJson(nlohmann::json::parse(kStage)).has_value());
+        INFO(key);
+        REQUIRE(engine.setEffects({e}).has_value());
+        engine.setViewport(640, 360);
+        engine.seekSeconds(2.0);
+        engine.update(FrameTime{2.0 + 1.0 / 60.0, 1.0 / 60.0, 121});
+        const world::EffectStatus status = engine.effectStatus("one");
+        INFO("status " << world::effectStatusName(status) << " " << engine.effectStatusReason("one"));
+        CHECK((status == world::EffectStatus::Drawn || status == world::EffectStatus::Partial));
+        const auto draw = [&](std::uint32_t rows) {
+            rendering::SceneRenderer r(*ctx, shaders);
+            REQUIRE(r.init().has_value());
+            r.setQuality(rendering::QualityTier::Offline);
+            if (rows != 0) {
+                r.setSplitSubmissions(true);
+                r.slicer().forceRows(rows);
+            }
+            auto image = r.renderToImageFloat(engine.scene(), FrameTime{2.0, 1.0 / 60.0, 121}, 640, 360);
+            REQUIRE(image.has_value());
+            return std::move(image->rgba);
+        };
+        const std::vector<float> whole = draw(0);
+        for (const std::uint32_t steps : {1u, 2u, 3u, 4u}) {
+            const std::vector<float> bands = draw(steps * gpu::kBandRowStep);
+            REQUIRE(bands.size() == whole.size());
+            std::size_t differ = 0;
+            for (std::size_t i = 0; i < whole.size(); ++i) {
+                differ += std::memcmp(&whole[i], &bands[i], sizeof(float)) != 0 ? 1u : 0u;
+            }
+            INFO(steps * gpu::kBandRowStep << " rows a band");
+            CHECK(differ == 0);
+        }
+    }
+    CHECK(ctx->errorCount() == 0);
+}
+
 TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices][examples][adr3274]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
@@ -322,7 +400,7 @@ TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices
     REQUIRE(whole.init().has_value());
     REQUIRE(banded.init().has_value());
     banded.setSplitSubmissions(true);
-    banded.slicer().forceRows(30);
+    banded.slicer().forceRows(gpu::kBandRowStep);
     FixedStepClock clock(30.0);
     engine.seekSeconds(4.0);
     constexpr std::uint32_t W = 320, H = 180;

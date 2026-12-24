@@ -16,12 +16,18 @@
 
 namespace avgen::gpu {
 
+// A band begins and ends on a multiple of this many rows. Screen derivatives (`fwidth`) came out unlike the whole pass's in
+// bands of 8, 16, 22 and 90 rows and equal to the bit in bands of 32, 64, 96 and 128 (measured). The likely reason, not proved, is
+// that the GPU draws in 32-pixel tiles.
+inline constexpr std::uint32_t kBandRowStep = 32;
+
 struct SliceTuning {
-    double targetMs = 25.0;     // what a band aims for (ADR-2710's band)
-    double sliceAboveMs = 40.0; // a pass predicted under this is drawn whole
+    // The evidence for both is in ADR-3274: buffers of 400 ms and more were stopped while something else used the GPU.
+    double targetMs = 100.0;     // what a band aims for: few and large, as each costs 2 to 3 ms of GPU time
+    double sliceAboveMs = 150.0; // a pass predicted under this is drawn whole
     double refuseAboveMs = 1000.0; // the smallest band still takes longer than this: the pass cannot be cut, the frame stops
-    double fixedCapMs = 100.0;  // where bands are mostly a fixed cost (the vertex work, a wait), how far the target may rise
-    std::uint32_t minRows = 8;  // a band's rows are a multiple of this: even, so a 2x2 derivative quad is never split
+    double fixedCapMs = 150.0;  // where bands are mostly a fixed cost (the vertex work, a wait), how far the target may rise
+    std::uint32_t minRows = kBandRowStep; // a band's rows are a multiple of this
     double waitMs = 1.0;        // what waiting for a submission costs however little it holds
     double probePixels = 65536.0; // an unmeasured pass smaller than this is not worth a probe
 
@@ -32,6 +38,7 @@ struct SliceTuning {
         SliceTuning t;
         t.targetMs = 60.0;
         t.sliceAboveMs = 90.0;
+        t.fixedCapMs = 100.0;
         t.waitMs = 11.0;
         t.refuseAboveMs = 1.0e9; // the window goes on with whatever it can draw
         return t;
@@ -121,6 +128,7 @@ private:
     double peakRowMs_ = 0.0;
     std::uint32_t bands_ = 0;
     bool stuck_ = false;
+    bool unmeasured_ = false; // nothing was known when the walk began
 };
 
 } // namespace avgen::gpu
