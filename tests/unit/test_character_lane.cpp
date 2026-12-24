@@ -211,6 +211,29 @@ TEST_CASE("what an agent sends is checked before anything runs", "[ai][character
     d.tidy();
 }
 
+TEST_CASE("a take can be looked at eight times a second, a few seconds a picture", "[ai][character][adr3283]") {
+    Desk d("sequence");
+    OK(d.inspect());
+    OK(d.build());
+    const fs::path notes = d.project / "art/performances/body/wait/take-001/made.json";
+    json made = readJson(notes);
+    made["seconds"] = 5.0;
+    put(notes, made.dump());
+    json job;
+    d.after = [&](const std::string&, const json& args) { job = args; };
+    const auto first = d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}});
+    OK(first);
+    REQUIRE(job.at("times").size() == 32);
+    CHECK(job.at("times")[1] == 0.125);
+    CHECK(first.result.at("next") == 4.0);
+    const auto rest = d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}, {"from", first.result.at("next")}});
+    OK(rest);
+    CHECK(job.at("times").front() == 4.0);
+    CHECK(job.at("times").back() == 5.0);
+    CHECK_FALSE(rest.result.contains("next"));
+    CHECK(rest.result.at("picture") != first.result.at("picture")); // both are there to be read one after the other
+}
+
 TEST_CASE("the job is data: nothing in it can become code", "[ai][character][adr3283]") {
     const std::string sly = "'); import os; os.system('x') #";
     const std::string script = ai::characterScript("take", {{"folder", "/f"}, {"name", sly}, {"end", "')\n'''"}});
