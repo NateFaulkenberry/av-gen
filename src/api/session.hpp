@@ -532,6 +532,7 @@ void registerReferenceTools(ai::ToolRegistry& registry);
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E
 void registerCrowdTools(ai::ToolRegistry& registry); // ADR-2225 piece E
+void registerContactTools(ai::ToolRegistry& registry); // ADR-3233
 // ADR-2971: timeline.list_groups, create_group, move, rename_group, delete_group, fold, group_activity, organise; and
 // ADR-3001: timeline.find_tracks; ADR-3013: timeline.color_group (api/timeline_tools.cpp).
 void registerTimelineTools(ai::ToolRegistry& registry);

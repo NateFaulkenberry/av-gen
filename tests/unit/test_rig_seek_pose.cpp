@@ -241,7 +241,7 @@ TEST_CASE("a scripted clip has the play's phase and cross-fade after a seek",
     // a half in the middle of its walk; the targets are inside the cue's fade, in the middle of it, just past it
     // and long past it.
     constexpr double kFps = 60.0;
-    const auto stage = [] {
+    const auto stage = [](float runSpeed = 1.2f) {
         auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
         nlohmann::json doc = document();
         for (nlohmann::json& node : doc["nodes"]) {
@@ -255,7 +255,7 @@ TEST_CASE("a scripted clip has the play's phase and cross-fade after a seek",
         seq::Sequence piece;
         seq::Actor actor;
         actor.id = "plain";
-        actor.clips.push_back(seq::ClipCue{.timeSeconds = 2.0, .clip = "Run", .speed = 1.2f, .blendSeconds = 0.4f});
+        actor.clips.push_back(seq::ClipCue{.timeSeconds = 2.0, .clip = "Run", .speed = runSpeed, .blendSeconds = 0.4f});
         actor.clips.push_back(seq::ClipCue{.timeSeconds = 3.5, .clip = "Idle", .blendSeconds = 0.3f});
         piece.actors.push_back(actor);
         REQUIRE(engine->setSequence(piece).has_value());
@@ -291,6 +291,19 @@ TEST_CASE("a scripted clip has the play's phase and cross-fade after a seek",
         }
     }
     CHECK(ran);
+
+    // And a cue edited after a seek has left checkpoints under the old one: the next seek is the edited piece's.
+    seq::Sequence edited = seek->sequence();
+    edited.actors.front().clips.front().speed = 0.7f;
+    REQUIRE(seek->setSequence(edited).has_value());
+    seek->seekSeconds(170.0 / kFps);
+    draw(*seek, 170, true);
+    const auto fresh = stage(0.7f);
+    for (long long f = 0; f <= 170; ++f) {
+        draw(*fresh, f);
+    }
+    CHECK(rigOf(*fresh, "plain").player.currentState() == "Run");
+    CHECK(rigOf(*fresh, "plain").palette == rigOf(*seek, "plain").palette);
 }
 
 TEST_CASE("a pause in the middle of a walk does not change the walk", "[scene][animation][determinism][adr3230]") {

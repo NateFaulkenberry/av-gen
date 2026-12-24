@@ -215,6 +215,8 @@ struct EngineStats {
     std::uint32_t allocsOther = 0;
 };
 
+class ContactScans;
+
 class Engine {
 public:
     explicit Engine(EngineMode mode);
@@ -349,6 +351,8 @@ public:
     // "unsaved changes" prompt that would have let them decline (Director program 0.4). Relative
     // asset paths are made relative to `path`, so the copy loads from wherever it is written.
     [[nodiscard]] Result<void> writeProjectCopy(const std::filesystem::path& path);
+    // ADR-3233: the latest scan of what touches what in this project (app/contact_scan.hpp).
+    [[nodiscard]] const std::shared_ptr<ContactScans>& contactScans() const { return contactScans_; }
     // Copies every asset the project names into `assetsDir` and writes `projectFile` with
     // references rewritten to point at the copies. Shared by `exportBundle` and Save As.
     [[nodiscard]] Result<void> bundleInto(const std::filesystem::path& projectFile,
@@ -1955,6 +1959,7 @@ private:
     // re-mix of the arrangement cannot drift apart. A buffer with no frames means "no audio".
     [[nodiscard]] Result<void> installAudio(std::shared_ptr<const audio::AudioFile> file);
 
+    std::shared_ptr<ContactScans> contactScans_;
     std::vector<audio::AudioClip> audioClips_;
     std::uint64_t audioRevision_ = 1;
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no
