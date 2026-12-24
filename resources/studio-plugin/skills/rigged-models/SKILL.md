@@ -98,8 +98,10 @@ time, so a later run that opens the kept `.blend` adds to the set).
 When a motion is hard to key by hand (a natural walk, a sit on the ground, a dance), look for an existing animation file
 to adapt.
 
-**Where to look.** Prefer CC0 and public-domain sources: the CMU Graphics Lab motion-capture database (BVH conversions of
-it are free to use), and CC0 animation packs that say so on their own page. Never sign in anywhere to get a file, never
+**Where to look.** Prefer CC0 animation packs that say so on their own page. The CMU Graphics Lab motion-capture database
+is neither CC0 nor public domain: its own terms let its motions go into finished work, sold work too, and forbid reselling
+the motion data, even converted to another format; and a conversion of it can carry stricter terms than the original (some
+are non-commercial), so read the page the file comes from. Never sign in anywhere to get a file, never
 use a paid store, never Mixamo (it needs an Adobe sign-in), never Substance 3D Assets. A file whose page states no
 licence is not used. Read the licence on the page, then save the file with `reference.fetch_file`: the file's own https
 URL, `pageUrl` (the page it was on), `licence` as the page gives it, and `licenceUrl` and `licenceText` when the page has
