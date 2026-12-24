@@ -27,6 +27,7 @@
 #include "song/from_analysis.hpp"
 #include "song/section_cue.hpp"
 #include "ui/edit/document_edit.hpp"
+#include "ui/contact_lane.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -822,6 +823,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         lanes.laneHeight *= scale;
         lanes.audioLaneHeight *= scale;
         lanes.sectionLaneHeight *= scale;
+        lanes.contactLaneHeight *= scale;
         // The rows compress with the lanes: a scaled copy, made only while the panel is this short.
         scaledOffsets_.resize(rowOffsets_.size());
         for (std::size_t i = 0; i < rowOffsets_.size(); ++i) {
@@ -1303,6 +1305,84 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         } else {
             draw->AddRect(a, b, pal.border, 3.0f);
         }
+    }
+    // ---- contacts (ADR-3234) ----
+    //
+    // What touched what, from the latest reading of the piece: a tick where each contact begins, and a line for as
+    // long as a body stays against something. A reading an edit has overtaken is drawn faint until the next one.
+    {
+        const app::ContactScans& scans = *engine.contactScans();
+        const std::shared_ptr<const app::ContactScan> scan = scans.latest();
+        contacts_.refresh(scan);
+        const app::ContactScanKey key = app::contactScanKey(engine);
+        const bool current = scan != nullptr && scan->key == key;
+        const bool reading = !scans.running().job.empty();
+        const float top = lanes.contactsTop();
+        const float h = lanes.contactLaneHeight;
+        laneBackground(top, h, false);
+        const auto [ha, hb] = laneHeader(top, h, "Contacts", false);
+        contactsFind_ = !current && !reading && client != nullptr && availability != nullptr &&
+                        availability->gate(session::tool::contact_summary).enabled();
+        if (lanes.gutter > 0.0f) {
+            // The button that reads the piece again: always here, live when there is something to read.
+            const ImVec2 at(hb.x - 11.0f, 0.5f * (ha.y + hb.y));
+            const bool over = overGutter && hoverLane == StripLane::Contacts && mouse.x >= hb.x - 20.0f;
+            const ImU32 ink = contactsFind_ ? (over ? pal.text : pal.textMuted) : pal.textDisabled;
+            const float turn = reading ? static_cast<float>(std::fmod(ImGui::GetTime(), 1.0)) * 6.2831853f : 0.0f;
+            const float r = std::min(4.5f, 0.32f * h);
+            draw->PathArcTo(at, r, turn + 0.6f, turn + 5.6f, 12);
+            draw->PathStroke(ink, 0, 1.5f);
+            const ImVec2 tip(at.x + r * std::cos(turn + 5.6f), at.y + r * std::sin(turn + 5.6f));
+            draw->AddTriangleFilled(ImVec2(tip.x - 2.6f, tip.y - 1.0f), ImVec2(tip.x + 2.6f, tip.y - 1.0f),
+                                    ImVec2(tip.x, tip.y + 2.8f), ink);
+            if (over) {
+                ImGui::SetTooltip("%s", reading ? "Finding contacts" : (current ? "Contacts are up to date" : "Find contacts"));
+            }
+        }
+        const double perPixel = span / static_cast<double>(width);
+        const auto& marks = contacts_.marks();
+        const auto ink = [&](const ContactMark& m) {
+            const ImU32 c = m.missed ? pal.warning
+                            : m.kind == contact::Kind::Foot ? pal.accent
+                            : m.kind == contact::Kind::Body ? pal.success
+                                                            : pal.text;
+            return current ? c : mixColour(pal.lane, c, 0.35f);
+        };
+        const float y0 = origin.y + top;
+        draw->PushClipRect(ImVec2(axisX, y0), ImVec2(axisRight, y0 + h), true);
+        const auto [first, last] = contacts_.between(-1.0, view_ + span);
+        for (std::size_t i = first; i < last; ++i) {
+            const ContactMark& m = marks[i];
+            if (m.kind == contact::Kind::Body && m.end > view_) {
+                draw->AddRectFilled(ImVec2(std::max(toX(m.begin), axisX), y0 + h - 4.0f),
+                                    ImVec2(std::min(std::max(toX(m.end), toX(m.begin) + 1.0f), axisRight), y0 + h - 2.0f), ink(m));
+            }
+        }
+        // One tick to a pixel: a crowded second is a solid stretch, not thousands of lines on one another.
+        const auto [seen, end] = contacts_.between(view_, view_ + span);
+        double drawnTo = -1.0;
+        for (std::size_t i = seen; i < end; ++i) {
+            const ContactMark& m = marks[i];
+            if (m.begin < drawnTo && !m.missed) {
+                continue;
+            }
+            const float x = std::floor(toX(m.begin)) + 0.5f;
+            draw->AddLine(ImVec2(x, y0 + 2.0f), ImVec2(x, y0 + h - (m.kind == contact::Kind::Body ? 4.0f : 5.0f)), ink(m), m.missed ? 2.0f : 1.0f);
+            drawnTo = m.begin + perPixel;
+        }
+        contactHover_ = overAxis && hoverLane == StripLane::Contacts ? contacts_.nearest(mouseTime, 5.0 * perPixel) : std::nullopt;
+        if (contactHover_) {
+            const float x = std::floor(toX(marks[*contactHover_].begin)) + 0.5f;
+            draw->AddLine(ImVec2(x, y0), ImVec2(x, y0 + h), pal.text, 2.0f);
+            wantCursor = ImGuiMouseCursor_Hand;
+        }
+        draw->PopClipRect();
+        if (contactHover_) {
+            ImGui::SetTooltip("%s", contacts_.label(*contactHover_).c_str());
+        }
+        contactsArea_ = ContactsArea{.x = axisX, .y = y0, .width = width, .height = h,
+                                     .findX = lanes.gutter > 0.0f ? hb.x - 11.0f : -1.0f, .find = contactsFind_, .reading = reading,
+                                     .current = current};
     }
     laneY = origin.y + lanes.actorsTop();
 
@@ -1883,6 +1963,14 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             // strip where a click means "this row" instead of "this moment", which is exactly why
             // the headers are outside the time axis rather than floating over it.
             hitBlock = true;
+            if (lane == StripLane::Contacts && contactsFind_ && localX >= lanes.gutter - 21.0f) {
+                // As far as the strip goes, for a piece with no sound and no shots to say how long it is.
+                nlohmann::json args{{"limit", 0}};
+                if (app::pieceSeconds(engine) <= 0.0) {
+                    args["end"] = duration;
+                }
+                client->call(session::tool::contact_summary, std::move(args));
+            }
             if (pressRow >= 0) {
                 const seq::GroupRow& row = rows_[static_cast<std::size_t>(pressRow)];
                 const seq::GroupMember member = memberOf(row);
@@ -1939,6 +2027,12 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                     }
                 }
             }
+        } else if (lane == StripLane::Contacts && contactHover_) {
+            // To the moment itself, not to the grid: a footfall is where it is.
+            hitBlock = true;
+            core::interactions().beginFromInput(core::Interaction::TimelineClick);
+            core::interactions().markCommand();
+            engine.requestSeek(std::clamp(contacts_.marks()[*contactHover_].begin, 0.0, duration), false);
         } else if (lane == StripLane::Ruler) {
             // The playhead's handle is a grab, and everything else in the ruler is a scrub that
             // *becomes* a grab -- pressing anywhere on the ruler moves the playhead there and then
@@ -2894,6 +2988,7 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
         }
         break;
     }
+    case StripLane::Contacts:
     case StripLane::Ruler:
     case StripLane::None:
     default: {

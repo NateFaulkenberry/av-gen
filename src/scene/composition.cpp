@@ -2774,6 +2774,8 @@ GroundSample Composition::TerrainGroundQuery::sampleAt(const glm::vec3& worldPoi
     return out;
 }
 
+Transform Composition::composed(const Transform& outer, const Transform& inner) { return compose(outer, inner); }
+
 const IGroundQuery& Composition::groundQuery() const {
     return groundQuery_ != nullptr ? *groundQuery_ : terrainGround_;
 }
@@ -4541,7 +4543,8 @@ private:
         if (!rig.enabled || !rig.valid() || (slot.sink != nullptr && !slot.sink->entity().active())) {
             return false;
         }
-        if ((r.lagging || r.stance || rig.updateHz > 0.0f) && stepsLeft < tail_) {
+        if ((r.lagging || r.stance || rig.updateHz > 0.0f) &&
+            (stepsLeft < tail_ || (comp_.contactMeasuring_ && (r.lagging || r.stance)))) {
             r.posedAt = SkinnedRig::sampleTime(now, rig.rateFor(0.0f));
             return true;
         }
@@ -4602,6 +4605,7 @@ struct DirectorCheckpoint final : entity::HostCheckpoint {
     std::vector<params::ProcessorChain::State> reactions;  // ADR-870: the reaction routes' envelopes
     std::vector<TileEvent> landings;                       // ADR-1954: the tiles ground's springs so far
     Composition::PoseReplay::Memory poses;                 // ADR-3230: what the clips were asked
+    std::shared_ptr<const contact::Recorder::Snapshot> contacts; // ADR-3231: null when none are recorded
     std::size_t measured = 0;
     [[nodiscard]] std::size_t bytes() const override { return measured; }
 };
@@ -4615,10 +4619,11 @@ struct HistoryCheckpoint final : entity::HostCheckpoint {
     std::vector<params::ProcessorChain::State> reactions;
     std::vector<TileEvent> landings; // ADR-1954: the tiles ground's springs so far
     Composition::PoseReplay::Memory poses; // ADR-3230: what the clips were asked
+    std::shared_ptr<const contact::Recorder::Snapshot> contacts; // ADR-3231: null when none are recorded
     [[nodiscard]] std::size_t bytes() const override {
         return history.bytes() + sizeof(HistoryCheckpoint) + (signals != nullptr ? signals->bytes() : 0) +
                reactions.size() * sizeof(params::ProcessorChain::State) + landings.size() * sizeof(TileEvent) +
-               poses.bytes();
+               poses.bytes() + (contacts != nullptr ? contacts->bytes() : 0);
     }
 };
 
@@ -4791,13 +4796,34 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // ADR-3230: the clips are replayed with the bodies that ask for them.
     PoseReplay poses(*this, seconds, step);
     poses.reset();
+    // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
+    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    if (contacts_ != nullptr) {
+        params.resetFinals(); // as authored, not as the last frame shown left it
+        refreshContacts();
+        contacts_->reset();
+    }
+    const auto contactsNow = [&]() -> std::shared_ptr<const contact::Recorder::Snapshot> {
+        return contacts_ != nullptr ? std::make_shared<const contact::Recorder::Snapshot>(contacts_->snapshot()) : nullptr;
+    };
+    const auto withContactKey = [&](std::uint64_t key) {
+        return contacts_ != nullptr
+                   ? key ^ ((contactKey_ ^ (automation != nullptr ? automation->key() : 0)) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2))
+                   : key;
+    };
     if (stagingDesc_.empty()) {
         entity::EntityWorld::SeekHooks hooks;
-        hooks.inputKey = poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions));
-        if (!poses.empty()) {
+        hooks.inputKey = withContactKey(poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions)));
+        if (!poses.empty() || contacts_ != nullptr) {
             hooks.poseTail = poses.tail();
             hooks.pose = [&](double now, std::uint64_t stepsLeft) {
                 poses.step(now, stepsLeft, params, /*offsetsApplied=*/false);
+                if (contacts_ != nullptr && seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
+                    params.resetFinals();
+                    entityWorld_.applyAllOffsets(); // where the bodies are drawn
+                    recordContacts(now, automation);
+                    params.resetFinals();
+                }
             };
         }
         if (!performers_.empty() || !directives_.empty() || signals != nullptr) {
@@ -4828,11 +4854,12 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                 params.resetFinals();
             };
         }
-        if (history != nullptr || signals != nullptr || tileGround_.valid() || !poses.empty()) {
+        if (history != nullptr || signals != nullptr || tileGround_.valid() || !poses.empty() || contacts_ != nullptr) {
             hooks.capture = [&]() -> std::shared_ptr<const entity::HostCheckpoint> {
                 auto c = std::make_shared<HistoryCheckpoint>();
                 c->landings = tileGround_.landings();
                 c->poses = poses.capture();
+                c->contacts = contactsNow();
                 if (history != nullptr) {
                     c->history = history->snapshot();
                 }
@@ -4847,6 +4874,9 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
             hooks.restore = [&](const entity::HostCheckpoint& host) {
                 const auto& c = static_cast<const HistoryCheckpoint&>(host);
                 poses.restore(c.poses);
+                if (contacts_ != nullptr && c.contacts != nullptr) {
+                    contacts_->restore(*c.contacts);
+                }
                 tileGround_.restoreLandings(c.landings);
                 if (history != nullptr) {
                     history->restore(c.history);
@@ -4908,6 +4938,7 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
         c->valid = placement.valid();
         c->landings = tileGround_.landings();
         c->poses = poses.capture();
+        c->contacts = contactsNow();
         if (history != nullptr) {
             c->history = history->snapshot();
         }
@@ -4923,6 +4954,9 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     hooks.restore = [&](const entity::HostCheckpoint& host) {
         const auto& c = static_cast<const DirectorCheckpoint&>(host);
         poses.restore(c.poses);
+        if (contacts_ != nullptr && c.contacts != nullptr) {
+            contacts_->restore(*c.contacts);
+        }
         staging_.restore(c.staging, params);
         tileGround_.restoreLandings(c.landings);
         placement.set(c.placed, c.valid);
@@ -4936,12 +4970,15 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
             restoreReactionStates(*reactions, c.reactions);
         }
     };
-    hooks.inputKey = poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions));
-    if (!poses.empty()) {
+    hooks.inputKey = withContactKey(poses.key(withSignalKey(withHistoryKey(replayInputKey(), history), signals, reactions)));
+    if (!poses.empty() || contacts_ != nullptr) {
         hooks.poseTail = poses.tail();
         // After `after`, which wrote the bodies' offsets.
         hooks.pose = [&](double now, std::uint64_t stepsLeft) {
             poses.step(now, stepsLeft, params, /*offsetsApplied=*/true);
+            if (seconds > 0.0) { // at 0 no clip has been asked for: the first frame records it
+                recordContacts(now, automation);
+            }
         };
     }
     tileGround_.forgetAfter(seconds); // ADR-1954: the landings that had not happened yet
@@ -5789,6 +5826,73 @@ WorldBounds Composition::nodeBounds(const std::string& name) {
     return out;
 }
 
+namespace {
+// One part of a scattered model: its own material, unless the scene set one for the node (`authored`, the node's) or for
+// that part by name.
+Material resolvePartMaterial(const CompositionNode& node, const Material& authored, const AssetPart& part) {
+    Material resolved = part.material;
+    resolved.program = authored.program;
+    if (node.proceduralMaterialAuthored) {
+        // Textures come from the asset, factors from the author. That split is
+        // what lets one curated library become several biomes: the mesh and its
+        // maps stay put while base colour, emission and roughness are retuned
+        // per scene. An author who wants the asset's own colour simply omits
+        // the material block. An authored block speaks for every part -- the
+        // author wrote one material and gets one set of factors.
+        resolved.baseColor = authored.baseColor;
+        resolved.opacity = authored.opacity;
+        resolved.emissiveColor = authored.emissiveColor;
+        resolved.emissiveIntensity = authored.emissiveIntensity;
+        resolved.roughness = authored.roughness;
+        resolved.metallic = authored.metallic;
+        // ADR-1283: the author's switches too, where the author turned them on. Before this
+        // a mesh whose GLB carried any material silently dropped an authored cutout
+        // (alphaMode/alphaCutoff), its base-colour texture, doubleSided and unlit: a leaf card
+        // drew as an opaque rectangle and a frond as a one-sided sheet.
+        resolved.doubleSided = resolved.doubleSided || authored.doubleSided;
+        resolved.unlit = resolved.unlit || authored.unlit;
+        if (authored.alphaMode != AlphaMode::Opaque) {
+            resolved.alphaMode = authored.alphaMode;
+            resolved.alphaCutoff = authored.alphaCutoff;
+        }
+        if (authored.baseColorTexture.valid()) {
+            resolved.baseColorTexture = authored.baseColorTexture;
+        }
+        // ADR-1603: and the author's optics -- refraction, thin film, anisotropy -- which a GLB cannot
+        // carry; dropping them here made a refractive crystal mesh draw opaque.
+        if (authored.refraction.authored()) { // ADR-1996: at any opacity (it may be keyed below 1)
+            resolved.refraction = authored.refraction;
+        }
+        if (authored.thinFilm.enabled()) {
+            resolved.thinFilm = authored.thinFilm;
+        }
+        if (authored.anisotropy.enabled()) {
+            resolved.anisotropy = authored.anisotropy;
+        }
+    }
+    // ADR-2101: the scene's per-part override, by the glTF material's name
+    for (const auto& [name, override] : node.procedural.partMaterials) {
+        if (name != part.name) {
+            continue;
+        }
+        if (!override.program.empty()) {
+            resolved.program = override.program;
+        }
+        if (override.emissiveColor) {
+            resolved.emissiveColor = *override.emissiveColor;
+        }
+        if (override.emissiveIntensity) {
+            resolved.emissiveIntensity = *override.emissiveIntensity;
+        }
+        if (override.baseColor) { // ADR-2102
+            resolved.baseColor = *override.baseColor;
+        }
+    }
+    return resolved;
+}
+
+} // namespace
+
 Result<CompositionNode*> Composition::addNode(CompositionNode node) {
     const std::string base = node.name.empty() ? std::string(nodeKindName(node.kind)) : sanitise(node.name);
     node.name = uniqueName(base);
@@ -5944,6 +6048,18 @@ Result<CompositionNode*> Composition::addNode(CompositionNode node) {
     CompositionNode* added = nodes_.back().get();
     dirty_ = true;
     if (attached()) {
+        // The parameters start from the material that will be drawn. A node read with its scene is built first; this one
+        // is not, and would start from the engine's default and draw in it.
+        if (added->kind == NodeKind::Procedural && added->procedural.source.kind == PrimitiveKind::Mesh &&
+            !added->procedural.source.asset.empty()) {
+            if (const auto model = registry_.loadScene(added->procedural.source.asset)) {
+                const std::vector<AssetPart> parts = assetMaterialParts(**model);
+                if (parts[0].hasMaterial) {
+                    added->proceduralRest.material = resolvePartMaterial(*added, added->procedural.material, parts[0]);
+                }
+                added->proceduralSubRest.assign(parts.size() - 1, added->proceduralRest); // one set of controls a part
+            }
+        }
         registerNodeParameters(*added);
     }
     return added;
@@ -7778,9 +7894,9 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
         if (node.kind == NodeKind::Procedural) {
             unregisterProceduralParameters(*params_, node.proceduralParams);
             for (const auto& part : node.materialPartParams) {
-                for (const params::IParameter* parameter : std::array<const params::IParameter*, 4>{
+                for (const params::IParameter* parameter : std::array<const params::IParameter*, 5>{
                          part.tint, part.emissiveGain,
-                         part.roughnessScale, part.opacityScale}) {
+                         part.roughnessScale, part.opacityScale, part.emissiveColor}) {
                     if (parameter != nullptr) params_->remove(parameter->path());
                 }
             }
@@ -8354,6 +8470,7 @@ Importance Composition::importanceOfNode(const CompositionNode& node) const {
 }
 
 void Composition::rebuild() {
+    contactsStale_ = true;
     ++flattens_;
     // Captured before anything clears the table, because `Scene::addTexture` moves the counter on
     // its own and the decision below is about the whole of this rebuild, not about the last writer.
@@ -9482,6 +9599,9 @@ void Composition::rebuild() {
             break;
         }
         case NodeKind::Procedural: {
+            // The material starts from what the scene says each time. What is resolved below goes into the rest copy, and
+            // that is the first part's: read back as the author's, it gave the leaves' cutout and texture to the bark.
+            nodePtr->proceduralRest.material = node.procedural.material;
             ProceduralGeometry pg = node.proceduralRest;
             // ADR-044: a mesh source is an imported asset. Resolving it here rather than in the
             // renderer keeps makeSourceMesh a pure function of the spec, and reuses the same
@@ -9516,68 +9636,8 @@ void Composition::rebuild() {
                 // The asset's own material per part, unless the scene deliberately overrode it. An
                 // imported material with no textures is the same "flat grey blob" problem
                 // procedural geometry has, so its texture refs are remapped into this scene.
-                const auto resolveMaterial = [&](const AssetPart& part) {
-                    Material resolved = part.material;
-                    resolved.program = node.proceduralRest.material.program;
-                    if (node.proceduralMaterialAuthored) {
-                        // Textures come from the asset, factors from the author. That split is
-                        // what lets one curated library become several biomes: the mesh and its
-                        // maps stay put while base colour, emission and roughness are retuned
-                        // per scene. An author who wants the asset's own colour simply omits
-                        // the material block. An authored block speaks for every part -- the
-                        // author wrote one material and gets one set of factors.
-                        const Material& authored = node.proceduralRest.material;
-                        resolved.baseColor = authored.baseColor;
-                        resolved.opacity = authored.opacity;
-                        resolved.emissiveColor = authored.emissiveColor;
-                        resolved.emissiveIntensity = authored.emissiveIntensity;
-                        resolved.roughness = authored.roughness;
-                        resolved.metallic = authored.metallic;
-                        // ADR-1283: the author's switches too, where the author turned them on. Before this
-                        // a mesh whose GLB carried any material silently dropped an authored cutout
-                        // (alphaMode/alphaCutoff), its base-colour texture, doubleSided and unlit: a leaf card
-                        // drew as an opaque rectangle and a frond as a one-sided sheet.
-                        resolved.doubleSided = resolved.doubleSided || authored.doubleSided;
-                        resolved.unlit = resolved.unlit || authored.unlit;
-                        if (authored.alphaMode != AlphaMode::Opaque) {
-                            resolved.alphaMode = authored.alphaMode;
-                            resolved.alphaCutoff = authored.alphaCutoff;
-                        }
-                        if (authored.baseColorTexture.valid()) {
-                            resolved.baseColorTexture = authored.baseColorTexture;
-                        }
-                        // ADR-1603: and the author's optics -- refraction, thin film, anisotropy -- which a GLB cannot
-                        // carry; dropping them here made a refractive crystal mesh draw opaque.
-                        if (authored.refraction.authored()) { // ADR-1996: at any opacity (it may be keyed below 1)
-                            resolved.refraction = authored.refraction;
-                        }
-                        if (authored.thinFilm.enabled()) {
-                            resolved.thinFilm = authored.thinFilm;
-                        }
-                        if (authored.anisotropy.enabled()) {
-                            resolved.anisotropy = authored.anisotropy;
-                        }
-                    }
-                    // ADR-2101: the scene's per-part override, by the glTF material's name
-                    for (const auto& [name, override] : node.proceduralRest.partMaterials) {
-                        if (name != part.name) {
-                            continue;
-                        }
-                        if (!override.program.empty()) {
-                            resolved.program = override.program;
-                        }
-                        if (override.emissiveColor) {
-                            resolved.emissiveColor = *override.emissiveColor;
-                        }
-                        if (override.emissiveIntensity) {
-                            resolved.emissiveIntensity = *override.emissiveIntensity;
-                        }
-                        if (override.baseColor) { // ADR-2102
-                            resolved.baseColor = *override.baseColor;
-                        }
-                    }
-                    return resolved;
-                };
+                const Material authored = node.proceduralRest.material; // a copy: the rest copy becomes the first part's
+                const auto resolveMaterial = [&](const AssetPart& part) { return resolvePartMaterial(node, authored, part); };
                 // The node's `materialTextures` (material.set_textures): the same maps a model node takes, applied to a
                 // part's material, so every instance of a scatter shows them. A tiled uvScale swaps the part's mesh.
                 // The scatter's own maps, else those of a model node made from the same file (its source model).
@@ -10191,6 +10251,12 @@ void Composition::update(const FrameTime& time) {
     // frame's -- a raft that has moved out of frame must be culled on where it is now.
     updateFloaters(time.renderTime);
     updateCharacters(time);
+    if (contacts_ != nullptr) { // ADR-3231: once every body and clip is where this frame has it
+        if (contactsStale_ || !contacts_->begun()) { // the first frame finishes building the scene
+            refreshContacts();
+        }
+        recordContacts(time.renderTime, nullptr);
+    }
     groundCharactersOnTiles(); // ADR-1991: after the rigs are posed, before anything culls or draws them
     // ADR-912: after the rigs are posed, so a cut's frame draws no joint motion across it either.
     if (cameraCutThisFrame_) {
@@ -14479,6 +14545,12 @@ nlohmann::json Composition::toJson() const {
         }
         if (node.kind == NodeKind::Procedural) {
             n["procedural"] = node.procedural.toJson();
+            // A model nobody gave a material draws in its own. Writing the engine's default for it would read back as
+            // somebody's choice, and repaint every part.
+            if (!node.proceduralMaterialAuthored && node.procedural.source.kind == PrimitiveKind::Mesh &&
+                n["procedural"]["material"] == ProceduralGeometry{}.toJson()["material"]) {
+                n["procedural"].erase("material");
+            }
             if (node.floats.has_value()) {
                 n["float"] = node.floats->toJson();
             }

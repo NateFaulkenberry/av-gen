@@ -11,6 +11,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/settings.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/claude_accounts.cpp" # ADR-2298: the Claude accounts model (settings.cpp reads it)
     "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
     "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
     "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
     # ADR-902: `avgen --audit-routes` -- an offline engine and a report, no GPU, so it is checked here.
@@ -399,6 +400,7 @@ endif()
 if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
     add_executable(avgen_render_tests ${AVGEN_RENDER_TEST_SOURCES}
         "${CMAKE_SOURCE_DIR}/src/app/engine.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/contact_scan.cpp" # ADR-3233: the engine keeps the latest scan
         "${CMAKE_SOURCE_DIR}/src/app/engine_project.cpp" # QA pass 2: engine.cpp's project persistence
         "${CMAKE_SOURCE_DIR}/src/app/engine_shader_block.cpp" # ADR-3186: the shader layers as a project block
         "${CMAKE_SOURCE_DIR}/src/app/transport.cpp"

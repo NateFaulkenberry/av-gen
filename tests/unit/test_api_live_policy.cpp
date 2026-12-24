@@ -101,6 +101,10 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"crowd.schedule", LiveShow::Never},
     {"crowd.unschedule", LiveShow::Never},
     {"crowd.get_state_at", LiveShow::Paused}, // simulates a copy of the crowd forward
+    {"contact.explain", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
+    {"contact.query", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
+    {"contact.responses", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
+    {"contact.summary", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
     {"scene.delete_node", LiveShow::Never},
     {"scene.create_water", LiveShow::Never}, // writes a sheet into the project and rebuilds the scene to draw it
     {"scene.set_water", LiveShow::Never},

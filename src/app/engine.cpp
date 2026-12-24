@@ -2,6 +2,7 @@
 #include "api/open_for_write.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
+#include "app/contact_scan.hpp"
 #include "app/project_paths.hpp"
 
 #include "scene/authored_cut.hpp"
@@ -607,6 +608,7 @@ std::optional<TempoSource> tempoSourceFromName(std::string_view name) {
 Engine::Engine(EngineMode mode)
     : mode_(mode), shaderLayers_(params_),
       timePolicy_(mode == EngineMode::Offline ? TimePolicy::Offline : TimePolicy::StoppedAmbient) {
+    contactScans_ = std::make_shared<ContactScans>();
     // Generators that scenes can name (ADR-175). Registering here rather than from a static
     // initialiser keeps the order explicit and keeps `scene` free of any knowledge of what a
     // mushroom is; re-registering a name is defined to replace it, so calling this per Engine is
@@ -3139,6 +3141,11 @@ void Engine::seekSeconds(double seconds) {
             if (historyAutomation_ != nullptr) {
                 historyBank_.setAutomationKey(historyAutomation_->key());
             }
+            // The cues' source points into this sequence and is for this replay only, however it ends.
+            struct ReplayedCues {
+                scene::Composition& composition;
+                ~ReplayedCues() { composition.setClipCueSource({}); }
+            } const replayedCues{*composition};
             composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
             composition->seekWithDirector(seconds, params_,
                                           entity::SeekBudget{.maxSeconds = 90.0,
@@ -3146,7 +3153,6 @@ void Engine::seekSeconds(double seconds) {
                                                              .mode = seekMode,
                                                              .rate = seekRate_},
                                           seekStep_, signalReplay); // ADR-2239: the play's grid
-            composition->setClipCueSource({}); // it points into this sequence; it is for this replay only
         }
         // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
         // not anywhere a frame ago. Left alone, the first frame after every scrub carries joint
@@ -5272,7 +5278,8 @@ public:
         }
         for (const params::Track& track : timeline_.tracks()) {
             const std::string_view target = track.target;
-            if (!(target.ends_with("/position") || target.ends_with("/rotation") || target.ends_with("/scale"))) {
+            if (!(target.ends_with("/position") || target.ends_with("/rotation") || target.ends_with("/scale") ||
+                  target.ends_with("/visible"))) { // ADR-3231: what is hidden touches nothing
                 continue;
             }
             for (const char c : target) {
