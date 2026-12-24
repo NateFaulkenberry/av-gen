@@ -199,6 +199,152 @@ TEST_CASE("who is there to be touched is a matter of the second, not of the last
     CHECK(touches() > 4);
 }
 
+TEST_CASE("a moving thing has one shape, wherever it is when somebody first asks", "[contact][seek][determinism][adr3231]") {
+    json doc = clearing();
+    doc["nodes"].push_back({{"name", "crate"},
+                            {"kind", "procedural"},
+                            {"position", {4.0, 0.5, 4.0}},
+                            {"rotation", {0.0, 30.0, 0.0}},
+                            {"procedural", {{"source", {{"kind", "box"}, {"size", {2.0, 1.0, 0.6}}}}, {"distribution", {{"kind", "single"}}}}}});
+    json mind = test::contacts::mind("crate", 7u);
+    mind.erase("clips");
+    doc["entities"].push_back(mind);
+    const auto crate = [](const Stage& s) {
+        const auto& bodies = s.comp->contacts()->bodies();
+        const auto it = std::find_if(bodies.begin(), bodies.end(), [](const contact::Body& b) { return b.name == "crate"; });
+        REQUIRE(it != bodies.end());
+        return *it;
+    };
+    Stage early(doc);
+    Stage late(doc);
+    early.playThrough(600);
+    late.comp->setContactRecording(false);
+    late.playThrough(400); // it has gone somewhere and turned
+    late.comp->setContactRecording(true);
+    late.seekTo(600);
+    CHECK(crate(early).lo == crate(late).lo);
+    CHECK(crate(early).hi == crate(late).hi);
+    CHECK(crate(early).hi.x - crate(early).lo.x == Catch::Approx(2.0f).margin(1e-3));
+    CHECK(crate(early).hi.z - crate(early).lo.z == Catch::Approx(0.6f).margin(1e-3));
+    INFO(firstDifference(early.log(), late.log()));
+    CHECK(early.log() == late.log());
+}
+
+TEST_CASE("the first frame can still finish building the scene", "[contact][determinism][adr3231]") {
+    // A render seeks to its start before its first frame, and what drives the scene's shape is applied in that frame.
+    Stage render(clearing());
+    Stage play(clearing());
+    const auto widen = [](Stage& s) {
+        params::IParameter* const count = s.params.find("procedural/field/distribution/gridCountX");
+        REQUIRE(count != nullptr);
+        count->setBaseComponent(0, 20.0f);
+    };
+    render.comp->seekWithDirector(0.0, render.params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+    widen(render);
+    widen(play);
+    render.playThrough(300);
+    play.playThrough(300);
+    CHECK(render.comp->contacts()->plants().size() == 20 * 16 + 2);
+    CHECK(render.comp->contacts()->plants().size() == play.comp->contacts()->plants().size());
+    INFO(firstDifference(play.log(), render.log()));
+    CHECK(play.log() == render.log());
+}
+
+// Everything the picture of a frame is made from that contacts could reach.
+std::string firstPictureDifference(const Stage& a, const Stage& b) {
+    for (const params::IParameter* p : a.params.ordered()) {
+        const params::IParameter* q = b.params.find(p->path());
+        for (std::size_t c = 0; q != nullptr && c < p->componentCount(); ++c) {
+            if (p->finalComponent(c) != q->finalComponent(c) || p->baseComponent(c) != q->baseComponent(c)) {
+                return "parameter " + p->path();
+            }
+        }
+    }
+    const scene::Scene& x = a.comp->scene();
+    const scene::Scene& y = b.comp->scene();
+    for (std::size_t r = 0; r < x.rigs.size(); ++r) {
+        if (x.rigs[r].palette != y.rigs[r].palette) {
+            return "pose of " + x.rigs[r].name;
+        }
+    }
+    for (std::size_t e = 0; e < x.entities.size(); ++e) {
+        if (x.entities[e].transform.matrix() != y.entities[e].transform.matrix() || x.entities[e].visible != y.entities[e].visible) {
+            return "place of " + x.entities[e].name;
+        }
+    }
+    const auto& minds = a.comp->entityWorld().entities();
+    for (std::size_t e = 0; e < minds.size(); ++e) {
+        const entity::Entity& other = *b.comp->entityWorld().entities()[e];
+        if (minds[e]->state().position() != other.state().position() || minds[e]->state().speed != other.state().speed) {
+            return "body " + minds[e]->name();
+        }
+    }
+    return {};
+}
+
+TEST_CASE("recording what touches what changes nothing that is drawn", "[contact][seek][determinism][adr3231]") {
+    for (const bool directed : {false, true}) {
+        for (const bool terrain : {false, true}) {
+            json doc = clearing(terrain);
+            for (json& n : doc["nodes"]) {
+                if (terrain && n["name"] == "birch") { // feet put on the ground, which measuring poses for
+                    n["animation"]["contacts"] = {"mixamorig:LeftFoot", "mixamorig:RightFoot"};
+                    for (const std::string side : {"Left", "Right"}) {
+                        n["animation"]["layers"].push_back({{"name", side}, {"kind", "foot"}, {"drive", "ground"}, {"chain", {"mixamorig:" + side + "UpLeg", "mixamorig:" + side + "Leg", "mixamorig:" + side + "Foot"}}});
+                    }
+                }
+            }
+            if (directed) {
+                doc["staging"] = {{"actors", {{{"name", "ghost"}, {"body", "ash"}}}},
+                                  {"scenarios", {{{"name", "vanish"}, {"actor", "ghost"}, {"autoStart", true}, {"maxCycles", 2},
+                                                  {"beats", {{{"name", "go"},
+                                                              {"cues", {{{"role", "actor"},
+                                                                         {"steps", {{{"kind", "wait"}, {"name", "a"}, {"duration", 2.0}},
+                                                                                    {{"kind", "hide"}, {"name", "b"}},
+                                                                                    {{"kind", "wait"}, {"name", "c"}, {"duration", 2.0}},
+                                                                                    {{"kind", "show"}, {"name", "d"}}}}}}}}}}}}}};
+            }
+            Stage off(doc);
+            Stage on(doc);
+            Stage measuring(doc);
+            off.comp->setContactRecording(false);
+            measuring.comp->setContactMeasuring(true);
+            bool hidden = false;
+            const auto same = [&](const char* when) {
+                INFO(when << (directed ? ", directed" : "") << (terrain ? ", terrain" : ", imported ground") << ", frame " << off.frame);
+                CHECK(firstPictureDifference(off, on) == "");
+                CHECK(firstPictureDifference(off, measuring) == "");
+                hidden = hidden || off.params.find("nodes/ash/visible")->finalComponent(0) < 0.5f;
+            };
+            while (off.frame < 330) {
+                off.tick();
+                on.tick();
+                measuring.tick();
+                if (off.frame % 15 == 0) {
+                    same("played");
+                }
+            }
+            for (const long long to : {500LL, 170LL, 171LL, 0LL, 420LL}) {
+                for (Stage* s : {&off, &on, &measuring}) {
+                    s->comp->seekWithDirector(static_cast<double>(to) / 60.0, s->params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+                    s->frame = to;
+                }
+                same("as a seek left it");
+                for (Stage* s : {&off, &on, &measuring}) {
+                    s->tick(true);
+                }
+                same("the frame a seek lands on");
+                for (Stage* s : {&off, &on, &measuring}) {
+                    s->playThrough(to + 20);
+                }
+                same("played on");
+            }
+            CHECK(hidden == directed);
+            CHECK(on.log().records().size() > 20);
+        }
+    }
+}
+
 TEST_CASE("a paused playhead touches nothing twice", "[contact][determinism][adr3231]") {
     Stage through(clearing());
     Stage paused(clearing());
