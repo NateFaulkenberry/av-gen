@@ -23,7 +23,7 @@ struct Press {
 
 struct PressOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) from: vec2<f32>, // metres from the middle
+    @location(0) offset: vec2<f32>, // metres from the middle
     @location(1) @interpolate(flat) index: u32,
 };
 
@@ -32,8 +32,8 @@ fn vs_press(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: 
     let p = presses[index];
     let side = vec2<f32>(select(-1.0, 1.0, (corner & 1u) != 0u), select(-1.0, 1.0, (corner & 2u) != 0u));
     var out: PressOut;
-    out.from = side * p.radius;
-    let at = (p.at - view.centre + out.from) * view.toClip;
+    out.offset = side * p.radius;
+    let at = (p.at - view.centre + out.offset) * view.toClip;
     out.clip = vec4<f32>(at.x, -at.y, 0.0, 1.0); // z grows down the texture
     out.index = index;
     return out;
@@ -42,13 +42,13 @@ fn vs_press(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: 
 @fragment
 fn fs_press(in: PressOut) -> @location(0) vec4<f32> {
     let p = presses[in.index];
-    let away = length(in.from);
+    let away = length(in.offset);
     let d = away / p.radius;
     if (d >= 1.0) {
         discard;
     }
     let fall = (1.0 - d * d) * (1.0 - d * d);
-    let way = in.from / max(away, 0.15 * p.radius) + p.along;
+    let way = in.offset / max(away, 0.15 * p.radius) + p.along;
     let push = way / max(1.0, length(way)) * (fall * p.amount);
     return vec4<f32>(push.x, -push.x, push.y, -push.y);
 }
