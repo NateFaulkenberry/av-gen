@@ -186,7 +186,7 @@ double lumaAt(const gpu::Image8& img, const scene::Scene& s, glm::vec3 p) {
 TEST_CASE("ADR-1662: a path wave follows the bend, and a dark or distant one leaves the ground as it was",
           "[gpu][waves][adr1662]") {
     auto ctx = makeContext();
-    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {waterShaderDir()});
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     scene::Scene scene = groundScene();
@@ -300,7 +300,7 @@ TEST_CASE("ADR-1662: with no path wave lit the water is byte-identical to the sh
 TEST_CASE("ADR-1663: a light ball lights the ground below it and shows its core in front of it",
           "[gpu][waves][adr1663]") {
     auto ctx = makeContext();
-    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {waterShaderDir()});
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     scene::Scene scene = groundScene();
@@ -336,7 +336,7 @@ TEST_CASE("ADR-1663: a light ball lights the ground below it and shows its core 
 TEST_CASE("ADR-1665: a fireball's looks draw a warm, fire-coloured ball; with no ball the frame is as it was",
           "[gpu][waves][adr1665]") {
     auto ctx = makeContext();
-    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {waterShaderDir()});
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     scene::Scene scene = groundScene();

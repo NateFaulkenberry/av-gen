@@ -13,14 +13,15 @@
 // renamed or deleted fails loudly instead of quietly comparing the shader with itself.
 //
 // A ShaderLibrary searches its directories in order and resolves `#include` through the same search
-// (`ShaderLibrary::locate`), so a library over `{variant dir, AVGEN_SHADER_SOURCE_DIR}` takes this
+// (`ShaderLibrary::locate`), so a library over `{variant dir, waterShaderDir()}` takes this
 // file's `water.wgsl` and every other module -- including everything `water.wgsl` includes -- from
-// the working tree.
+// the live shaders.
 
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -28,8 +29,18 @@
 
 namespace avgen::testsupport {
 
+// Where the live shaders are: $AVGEN_SHADER_DIR when it is set (a copy taken when the run was queued, so that the tree
+// can be worked in while it waits), else the source tree. Every water test reads them here and nowhere else
+// (test_water_frozen_shaders_gpu.cpp): a renderer made in the middle of a run reads the files as they are then.
+inline std::filesystem::path waterShaderDir() {
+    if (const char* env = std::getenv("AVGEN_SHADER_DIR")) {
+        return env;
+    }
+    return AVGEN_SHADER_SOURCE_DIR;
+}
+
 inline std::string readWaterShaderSource() {
-    const std::filesystem::path path = std::filesystem::path(AVGEN_SHADER_SOURCE_DIR) / "water.wgsl";
+    const std::filesystem::path path = waterShaderDir() / "water.wgsl";
     std::ifstream in(path);
     REQUIRE(in.good());
     std::stringstream buffer;
