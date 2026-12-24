@@ -1,7 +1,7 @@
 # ADR-3183: Whitewater: the foam a current makes against what stands in it, and on fast water
 
 - Status: Accepted (2026-12-22), eng/water-step2. Builds on ADR-3182, ADR-099 (the shoreline foam), ADR-914.
-- Code: the `whitewater (ADR-3183)` blocks of `shaders/water.wgsl` (`whitewaterDepthAt`, `whitewaterBlocked`,
+- Code: the `whitewater (ADR-3183)` blocks of `shaders/water.wgsl` (`whitewaterBlockedWithin`, `whitewaterBlocked`,
   `whitewaterAt`), `WaterSettings::whitewater` and `wakeLength`, the uniform packing in
   `src/rendering/water_renderer.cpp`, `QualitySettings::waterWhitewater` and the `--ab nowhitewater` arm.
 - Tests: `tests/rendering/test_water_flow_gpu.cpp` (`[whitewater]`).
@@ -33,7 +33,9 @@ rocks an art agent placed.
   - **A bank is not an obstacle.** It is blocked water too, but the current runs along it, not into it. So the wake's
     source, and the lip's, must have open water 0.9 m to either side across the flow. A bank has ground on one side,
     and without this test every bank of a bending channel trailed a wide white band.
-  - Two probes 0.3 m and 0.7 m downstream make the lip.
+  - Two probes 0.3 m and 0.7 m downstream make the lip. They count a face only within 0.45 m in front of the point.
+  - The probes give out gradually over the outer 8% of the frame and toward their reach (2026-12-24). Cut off there, a
+    rock at the bottom of the picture left two copies of its outline in foam up the current, each ending on a ruled line.
   - Off the frame, behind the camera, or a face more than 1.5 m in front (the foreground) counts as unknown, which is
     open water.
 - **Froth comes from the lane's speed:** from 1.4 times the ordinary speed, or 1.2 m/s. So riffles, narrows, a falls'
