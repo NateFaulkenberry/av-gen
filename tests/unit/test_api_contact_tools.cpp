@@ -323,3 +323,16 @@ TEST_CASE("rules are made, changed for a shot, answered for and taken away with 
     set("contact.set_rule", {{"name", "steps"}, {"remove", true}});
     CHECK(rig.engine.composition()->contactRules().find("steps") == nullptr);
 }
+
+TEST_CASE("the moss lab answers its visitor, its crowd and its pool", "[contact][api][tools][crowd][adr3238]") {
+    if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
+        SKIP("the lab's visitor is not here");
+    }
+    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "contact" / "contact-moss.scene.json");
+    const json said = rig.ask("contact.responses", json{{"end", 16.0}, {"limit", 500}});
+    INFO(said.at("rules").dump(1));
+    REQUIRE(said.at("rules").size() == 4);
+    for (const json& rule : said.at("rules")) {
+        CHECK(rule.value("fired", 0) > 0);
+    }
+}
