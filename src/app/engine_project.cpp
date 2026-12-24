@@ -851,11 +851,11 @@ nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { retu
 
 nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
     // ADR-3276: what the author set, wherever the playhead is.
-    const params::RunWrites::Authored run(runWrites_, params_);
     std::optional<scene::Composition::AuthoredValues> authored;
     if (const scene::Composition* comp = composition(); comp != nullptr) {
         authored.emplace(*comp);
     }
+    const params::RunWrites::Authored run(runWrites_, params_);
     // ADR-2132: the overrides, not every registered value (params::ParameterBasis has the rule and the measurement).
     nlohmann::json doc = params::saveProject(params_, modulator_, &sources_, &presets_, &parameterBasis_);
     const auto dir = std::filesystem::absolute(path).parent_path();
