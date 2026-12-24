@@ -1,0 +1,774 @@
+{
+ "seconds": 11.2,
+ "why": "Composed people laugh against their will. The body must stay shut (folded arms, turned head) while the breath gives it away, then it opens all at once.",
+ "style": {
+  "size": 1.0,
+  "spine_lag": 0.05,
+  "head_lag": 0.08,
+  "hand_lag": 0.07
+ },
+ "poses": [
+  {
+   "at": 0.0,
+   "say": "watching, weight on one hip, arms shut",
+   "hips": [
+    0.05,
+    0,
+    -0.01
+   ],
+   "hips_turn": [
+    0,
+    0,
+    3
+   ],
+   "spine": [
+    -3,
+    6,
+    -4
+   ],
+   "head": [
+    2,
+    8,
+    3
+   ],
+   "shoulders": [
+    2,
+    6
+   ],
+   "feet": {
+    "L": {
+     "out": 0.05,
+     "turn": 10
+    },
+    "R": {
+     "out": 0.07,
+     "forward": 0.08,
+     "turn": -16
+    }
+   },
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "mouth"
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 1.2,
+   "say": "it starts; still pretending",
+   "spine": [
+    -2,
+    6,
+    -4
+   ],
+   "head": [
+    4,
+    6,
+    3
+   ],
+   "shoulders": [
+    5,
+    7
+   ]
+  },
+  {
+   "at": 1.7,
+   "say": "looks away so nobody sees",
+   "lead": 0.12,
+   "hips": [
+    0.06,
+    0,
+    -0.02
+   ],
+   "spine": [
+    6,
+    -16,
+    3
+   ],
+   "head": [
+    16,
+    -34,
+    -6
+   ],
+   "shoulders": [
+    9,
+    10
+   ]
+  },
+  {
+   "at": 2.7,
+   "say": "holding it, tighter and higher",
+   "spine": [
+    9,
+    -18,
+    3
+   ],
+   "head": [
+    20,
+    -36,
+    -8
+   ],
+   "shoulders": [
+    14,
+    12
+   ]
+  },
+  {
+   "at": 3.15,
+   "say": "fist to the mouth, last defence",
+   "hips": [
+    0.04,
+    0,
+    -0.03
+   ],
+   "spine": [
+    14,
+    -10,
+    2
+   ],
+   "head": [
+    18,
+    -14,
+    -4
+   ],
+   "shoulders": [
+    12,
+    14
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "mouth"
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.95
+   }
+  },
+  {
+   "at": 3.75,
+   "say": "peeks back at the alien: the mistake",
+   "lead": 0.1,
+   "spine": [
+    10,
+    2,
+    0
+   ],
+   "head": [
+    10,
+    14,
+    6
+   ],
+   "shoulders": [
+    12,
+    12
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "mouth"
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.95
+   }
+  },
+  {
+   "at": 4.12,
+   "say": "gasp: everything goes up and back before it goes down",
+   "hips": [
+    0.02,
+    -0.05,
+    0.0
+   ],
+   "hips_turn": [
+    -6,
+    0,
+    2
+   ],
+   "spine": [
+    -20,
+    4,
+    0
+   ],
+   "head": [
+    -22,
+    8,
+    4
+   ],
+   "shoulders": [
+    16,
+    -6
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.18,
+      0.62,
+      0.05
+     ],
+     "fingers": [
+      -0.2,
+      0.3,
+      1
+     ],
+     "palm": [
+      -0.3,
+      -1,
+      0
+     ]
+    }
+   },
+   "curl": {
+    "L": 0.25,
+    "R": 0.2
+   }
+  },
+  {
+   "at": 4.55,
+   "say": "loses it: folds over",
+   "hips": [
+    0.0,
+    -0.17,
+    -0.18
+   ],
+   "hips_turn": [
+    34,
+    0,
+    0
+   ],
+   "spine": [
+    38,
+    0,
+    0
+   ],
+   "head": [
+    16,
+    0,
+    0
+   ],
+   "shoulders": [
+    8,
+    14
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.25
+   }
+  },
+  {
+   "at": 5.0,
+   "say": "both hands to the knees, it is that bad",
+   "hips": [
+    0.0,
+    -0.21,
+    -0.23
+   ],
+   "hips_turn": [
+    42,
+    0,
+    0
+   ],
+   "spine": [
+    36,
+    0,
+    0
+   ],
+   "head": [
+    26,
+    0,
+    0
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.25
+  },
+  {
+   "at": 6.1,
+   "say": "empty lungs, hanging there",
+   "hips": [
+    0.0,
+    -0.22,
+    -0.25
+   ],
+   "hips_turn": [
+    44,
+    0,
+    0
+   ],
+   "spine": [
+    42,
+    0,
+    0
+   ],
+   "head": [
+    30,
+    0,
+    0
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 6.55,
+   "say": "air: chest lifts, looks up at the alien again",
+   "lead": 0.1,
+   "hips": [
+    0.0,
+    -0.2,
+    -0.23
+   ],
+   "hips_turn": [
+    40,
+    0,
+    0
+   ],
+   "spine": [
+    16,
+    4,
+    0
+   ],
+   "head": [
+    -42,
+    10,
+    4
+   ],
+   "shoulders": [
+    10,
+    2
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.25
+  },
+  {
+   "at": 7.0,
+   "say": "points at the alien: did you SEE that",
+   "hips": [
+    -0.02,
+    -0.16,
+    -0.2
+   ],
+   "hips_turn": [
+    34,
+    6,
+    0
+   ],
+   "spine": [
+    16,
+    14,
+    0
+   ],
+   "head": [
+    -34,
+    6,
+    8
+   ],
+   "shoulders": [
+    10,
+    6
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.05,
+      1.4,
+      -0.55
+     ],
+     "fingers": [
+      -0.1,
+      1,
+      -0.02
+     ],
+     "palm": [
+      -1,
+      0,
+      0
+     ],
+     "anchor": "root",
+     "elbow": [
+      0.8,
+      0.2,
+      -0.8
+     ]
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.2
+   }
+  },
+  {
+   "at": 7.75,
+   "say": "cannot keep the arm up; slaps the knee",
+   "hips": [
+    0.0,
+    -0.22,
+    -0.24
+   ],
+   "hips_turn": [
+    46,
+    0,
+    0
+   ],
+   "spine": [
+    36,
+    -4,
+    0
+   ],
+   "head": [
+    28,
+    -6,
+    -4
+   ],
+   "shoulders": [
+    12,
+    12
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.1
+   }
+  },
+  {
+   "at": 8.0,
+   "say": "the arm swings wide for a second slap",
+   "hips": [
+    0.0,
+    -0.2,
+    -0.22
+   ],
+   "spine": [
+    30,
+    -12,
+    -4
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.75,
+      0.55,
+      -0.75
+     ],
+     "fingers": [
+      0.5,
+      0.5,
+      -0.7
+     ],
+     "palm": [
+      0,
+      -0.4,
+      -1
+     ],
+     "anchor": "root",
+     "elbow": [
+      1,
+      -0.4,
+      0.2
+     ]
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.05
+   }
+  },
+  {
+   "at": 8.25,
+   "say": "slap",
+   "hips": [
+    0.0,
+    -0.22,
+    -0.25
+   ],
+   "spine": [
+    38,
+    -2,
+    0
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.1
+   }
+  },
+  {
+   "at": 9.0,
+   "say": "runs out",
+   "hips": [
+    0.0,
+    -0.21,
+    -0.22
+   ],
+   "hips_turn": [
+    42,
+    0,
+    0
+   ],
+   "spine": [
+    34,
+    2,
+    0
+   ],
+   "head": [
+    24,
+    0,
+    2
+   ],
+   "shoulders": [
+    6,
+    8
+   ],
+   "hands": {
+    "L": {
+     "on": "knee"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 9.75,
+   "say": "coming up, wiping the visor",
+   "hips": [
+    0.03,
+    -0.03,
+    -0.03
+   ],
+   "hips_turn": [
+    8,
+    0,
+    2
+   ],
+   "spine": [
+    8,
+    4,
+    0
+   ],
+   "head": [
+    12,
+    6,
+    6
+   ],
+   "shoulders": [
+    8,
+    8
+   ],
+   "hands": {
+    "L": {
+     "on": "thigh"
+    },
+    "R": {
+     "on": "brow"
+    }
+   },
+   "curl": {
+    "L": 0.25,
+    "R": 0.35
+   }
+  },
+  {
+   "at": 10.6,
+   "say": "done, nearly; one leftover shake",
+   "hips": [
+    0.05,
+    0,
+    -0.01
+   ],
+   "hips_turn": [
+    0,
+    0,
+    3
+   ],
+   "spine": [
+    -2,
+    6,
+    -3
+   ],
+   "head": [
+    2,
+    12,
+    5
+   ],
+   "shoulders": [
+    3,
+    3
+   ],
+   "hands": {
+    "L": {
+     "on": "hip"
+    },
+    "R": {
+     "on": "hip"
+    }
+   },
+   "curl": 0.35
+  }
+ ],
+ "layers": [
+  {
+   "laugh": [
+    1.25,
+    2.0
+   ],
+   "size": 0.35,
+   "hz": 5.2,
+   "kind": "held"
+  },
+  {
+   "laugh": [
+    2.15,
+    3.1
+   ],
+   "size": 0.75,
+   "hz": 5.4,
+   "kind": "held"
+  },
+  {
+   "laugh": [
+    3.2,
+    3.75
+   ],
+   "size": 0.7,
+   "hz": 5.4,
+   "kind": "held"
+  },
+  {
+   "laugh": [
+    4.6,
+    6.1
+   ],
+   "size": 2.1,
+   "hz": 4.6
+  },
+  {
+   "laugh": [
+    6.75,
+    7.6
+   ],
+   "size": 1.8,
+   "hz": 4.8
+  },
+  {
+   "laugh": [
+    8.3,
+    9.1
+   ],
+   "size": 1.7,
+   "hz": 4.6
+  },
+  {
+   "laugh": [
+    9.3,
+    9.6
+   ],
+   "size": 0.6,
+   "hz": 4.6
+  },
+  {
+   "laugh": [
+    10.4,
+    10.8
+   ],
+   "size": 0.45,
+   "hz": 4.6
+  },
+  {
+   "breath": [
+    0,
+    11.2
+   ],
+   "size": 0.7,
+   "every": 3.2
+  }
+ ],
+ "clips": [
+  {
+   "clip": "Idle_FoldArms_Loop",
+   "parts": [
+    "arms"
+   ],
+   "at": 0,
+   "until": 3.4,
+   "influence": [
+    [
+     0,
+     1
+    ],
+    [
+     2.75,
+     1
+    ],
+    [
+     3.3,
+     0
+    ]
+   ]
+  }
+ ]
+}

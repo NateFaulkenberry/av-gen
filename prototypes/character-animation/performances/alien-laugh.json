@@ -1,0 +1,436 @@
+{
+ "seconds": 6.0,
+ "why": "The alien never does anything with one part of itself. It giggles fast and high, hides its mouth, and the laugh throws its light body about until a leg goes.",
+ "style": {
+  "spine_lag": 0.03,
+  "head_lag": 0.05,
+  "hand_lag": 0.05,
+  "laugh": {
+   "chest": 8,
+   "shoulders": 12,
+   "head": -9,
+   "drop": 0.03
+  }
+ },
+ "spring": [
+  [
+   [
+    "Antenna",
+    "Antenna.001",
+    "Antenna.002",
+    "Antenna.003"
+   ],
+   3.2,
+   0.18
+  ]
+ ],
+ "poses": [
+  {
+   "at": 0,
+   "say": "offended, chin up, turned away",
+   "hips": [
+    -0.05,
+    0,
+    -0.01
+   ],
+   "hips_turn": [
+    0,
+    10,
+    -3
+   ],
+   "spine": [
+    -6,
+    16,
+    4
+   ],
+   "head": [
+    -10,
+    24,
+    8
+   ],
+   "shoulders": [
+    4,
+    0
+   ],
+   "feet": {
+    "L": {
+     "out": 0.02,
+     "turn": 18
+    },
+    "R": {
+     "out": 0.04,
+     "forward": 0.05,
+     "turn": -24
+    }
+   },
+   "hands": {
+    "L": {
+     "on": "hip"
+    },
+    "R": {
+     "on": "hip"
+    }
+   },
+   "curl": 0.5
+  },
+  {
+   "at": 0.9,
+   "say": "one eye back",
+   "lead": 0.15,
+   "head": [
+    2,
+    -14,
+    14
+   ],
+   "spine": [
+    -2,
+    10,
+    4
+   ]
+  },
+  {
+   "at": 1.25,
+   "say": "something slips out; hands fly to the mouth",
+   "hips": [
+    0.0,
+    0.02,
+    -0.08
+   ],
+   "hips_turn": [
+    0,
+    0,
+    0
+   ],
+   "spine": [
+    14,
+    -6,
+    -4
+   ],
+   "head": [
+    14,
+    -10,
+    -8
+   ],
+   "shoulders": [
+    16,
+    12
+   ],
+   "hands": {
+    "L": {
+     "on": "mouth"
+    },
+    "R": {
+     "on": "mouth"
+    }
+   },
+   "curl": 0.35
+  },
+  {
+   "at": 2.0,
+   "say": "it gets past the hands",
+   "hips": [
+    0.05,
+    -0.02,
+    -0.03
+   ],
+   "spine": [
+    -8,
+    8,
+    8
+   ],
+   "head": [
+    -14,
+    12,
+    14
+   ],
+   "hands": {
+    "L": {
+     "on": "mouth"
+    },
+    "R": {
+     "on": "belly"
+    }
+   },
+   "curl": 0.35
+  },
+  {
+   "at": 2.5,
+   "say": "points: you, YOU",
+   "hips": [
+    -0.05,
+    0.02,
+    -0.06
+   ],
+   "hips_turn": [
+    8,
+    -6,
+    -4
+   ],
+   "spine": [
+    14,
+    -14,
+    -6
+   ],
+   "head": [
+    -6,
+    -10,
+    -12
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.1,
+      0.95,
+      0.0
+     ],
+     "fingers": [
+      0,
+      1,
+      0.05
+     ],
+     "palm": [
+      -0.4,
+      0,
+      -1
+     ]
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.55
+   }
+  },
+  {
+   "at": 3.1,
+   "say": "thrown the other way, a foot leaves the ground",
+   "hips": [
+    0.09,
+    -0.06,
+    -0.06
+   ],
+   "hips_turn": [
+    -8,
+    8,
+    8
+   ],
+   "spine": [
+    -14,
+    10,
+    12
+   ],
+   "head": [
+    -20,
+    10,
+    16
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.7,
+      0.4,
+      0.35
+     ],
+     "fingers": [
+      0.5,
+      0.2,
+      0.9
+     ],
+     "palm": [
+      0,
+      1,
+      0.2
+     ]
+    }
+   },
+   "curl": {
+    "L": 0.3,
+    "R": 0.05
+   },
+   "feet": {
+    "R": {
+     "out": 0.08,
+     "forward": 0.2,
+     "up": 0.16,
+     "pitch": -25,
+     "turn": -24
+    }
+   }
+  },
+  {
+   "at": 3.55,
+   "say": "foot back down, folded over it",
+   "hips": [
+    0.0,
+    -0.12,
+    -0.14
+   ],
+   "hips_turn": [
+    26,
+    0,
+    0
+   ],
+   "spine": [
+    30,
+    -6,
+    -4
+   ],
+   "head": [
+    14,
+    -6,
+    -8
+   ],
+   "shoulders": [
+    12,
+    12
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.3,
+   "feet": {
+    "R": {
+     "out": 0.05,
+     "forward": 0.05,
+     "turn": -24
+    }
+   }
+  },
+  {
+   "at": 4.5,
+   "say": "peeks up",
+   "hips": [
+    0.0,
+    -0.1,
+    -0.12
+   ],
+   "spine": [
+    16,
+    4,
+    2
+   ],
+   "head": [
+    -26,
+    8,
+    14
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "knee"
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 5.3,
+   "say": "sags, forgiven",
+   "hips": [
+    0.05,
+    0,
+    -0.03
+   ],
+   "hips_turn": [
+    2,
+    0,
+    4
+   ],
+   "spine": [
+    6,
+    4,
+    -4
+   ],
+   "head": [
+    4,
+    8,
+    -12
+   ],
+   "shoulders": [
+    -4,
+    4
+   ],
+   "hands": {
+    "L": {
+     "on": "thigh"
+    },
+    "R": {
+     "on": "thigh"
+    }
+   },
+   "curl": 0.4
+  }
+ ],
+ "layers": [
+  {
+   "laugh": [
+    1.05,
+    1.25
+   ],
+   "size": 0.8,
+   "hz": 7
+  },
+  {
+   "laugh": [
+    1.35,
+    1.95
+   ],
+   "size": 0.7,
+   "hz": 7,
+   "kind": "held"
+  },
+  {
+   "laugh": [
+    2.0,
+    2.9
+   ],
+   "size": 1.2,
+   "hz": 6.4
+  },
+  {
+   "laugh": [
+    3.05,
+    3.5
+   ],
+   "size": 1.1,
+   "hz": 6.4
+  },
+  {
+   "laugh": [
+    3.6,
+    4.5
+   ],
+   "size": 1.4,
+   "hz": 6.2
+  },
+  {
+   "laugh": [
+    4.7,
+    5.2
+   ],
+   "size": 0.7,
+   "hz": 6
+  },
+  {
+   "breath": [
+    0,
+    6
+   ],
+   "size": 0.8,
+   "every": 2.1
+  }
+ ]
+}

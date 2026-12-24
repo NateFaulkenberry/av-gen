@@ -179,6 +179,12 @@ show. Keep each Blender run well under two minutes, and do not retry a run that 
    "visible": true, "keys": [], "clips": [{"time": <second>, "clip": <clip>, "speed": 1, "playback": "once"}]}`, or, when
    the project has no `/sequence` yet, add `/sequence` as `{"actors": [that actor]}`. `once` holds the last frame, so the
    rubble stays down; before the cue the pieces stand at rest. Capture before and after the cue.
+   A clip made for one character (a performance, not a walk that is reused anywhere) takes `"adjust": "final"` in its cue: the
+   joints are then drawn as they were made, and the scene adds no foot fitting, lean, sway or look. `"height"` lets only
+   the feet follow the ground's height, for a performance on uneven ground. Leave the field out for ordinary clips. Give the cue a
+   `blend` (0.2 to 0.4 seconds) so the character eases into it.
+   A performance the art agent published has its actor ready: `performance.actor {character, name, node, start, position,
+   heading}` answers the patch for `document.patch`, with the path as keys when the character travels. Use it as it is.
    A bending shape (a GLB with morph targets and a clip of their weights: a flag, cloth, a growth) is placed as any
    model, and its clip plays on the scene's clock from the start, looping, so a waving flag needs nothing else. A
    one-off (a growth that happens once) is held and cued like the pieces above. To set a shape's weight yourself,

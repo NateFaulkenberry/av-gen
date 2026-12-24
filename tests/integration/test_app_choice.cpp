@@ -280,8 +280,10 @@ TEST_CASE("App choice: every combination of installed apps offers the art agent 
             for (const std::string& tool : toolNamesOf(app)) {
                 INFO(tool);
                 CHECK((ai::roleMayCall("art", tool, registry) && lane.offers(tool)) == on);
-                CHECK_FALSE(ai::roleMayCall("engine", tool, registry));
-                CHECK_FALSE(ai::roleMayCall("avgen", tool, registry));
+                // Except the one that only reads and answers what the scene's side needs (ADR-3283).
+                const bool everyone = tool == "performance.actor";
+                CHECK(ai::roleMayCall("engine", tool, registry) == everyone);
+                CHECK(ai::roleMayCall("avgen", tool, registry) == everyone);
                 // Called anyway, an application that is off refuses; one that is on answers.
                 const api::CallResult called = lane.call(tool, json::object(), [] { return false; });
                 CHECK(called.success == on);
@@ -389,9 +391,9 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
         known.insert(s.name);
     }
-    const std::regex tool("\\b(blender|houdini|designer|painter|sampler)\\.([a-z_]+)\\b");
+    const std::regex tool("\\b(blender|houdini|designer|painter|sampler|character|motion|performance)\\.([a-z_]+)\\b");
     std::string all;
-    for (const std::string& folder : {"art-apps", "art-handoff", "designer-authoring", "houdini-authoring", "painter-authoring",
+    for (const std::string& folder : {"art-apps", "art-handoff", "character-performance", "designer-authoring", "houdini-authoring", "painter-authoring",
                                       "rigged-models", "sampler-authoring", "scene-authoring", "shader-layers"}) {
         const std::string text = skillText(folder);
         all += text + "\n";
@@ -399,7 +401,7 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
             const std::string name = (*it)[0].str();
             INFO(folder << ": " << name);
             // A file name like "blender.blend" is not a tool; a tool-shaped word with no such tool is a mistake.
-            if ((*it)[2].str() == "blend" || (*it)[2].str() == "py") {
+            if ((*it)[2].str() == "blend" || (*it)[2].str() == "py" || (*it)[2].str() == "json") {
                 continue;
             }
             CHECK(known.count(name) == 1);

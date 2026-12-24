@@ -617,6 +617,29 @@ struct BodyCompensationSpec {
     friend bool operator==(const BodyCompensationSpec&, const BodyCompensationSpec&) = default;
 };
 
+// ADR-3280: how much of each kind of adjustment reaches the pose, 0 to 1, where a sequence says how far a performed
+// clip may be adjusted. All ones, the default, is every layer exactly as it was authored and driven. Written each frame
+// and each replayed step before the rig is posed, as a function of the timeline second; nothing here is remembered.
+struct PoseFit {
+    float ground = 1.0f;     // the height of feet a ground drive stands on the surface
+    float groundLock = 1.0f; // the hold that stops such a foot sliding; and the body's tilt to the ground
+    float feet = 1.0f;       // foot layers a timeline drives by hand
+    float rest = 1.0f;       // every other layer
+    friend bool operator==(const PoseFit&, const PoseFit&) = default;
+    [[nodiscard]] float forLayer(const PoseLayer& layer) const {
+        if (layer.kind != PoseLayerKind::Foot) {
+            return rest;
+        }
+        if (layer.drive != PoseLayerDrive::Ground) {
+            return feet;
+        }
+        return layer.locksStance() ? groundLock : ground;
+    }
+    [[nodiscard]] float forLock(const PoseLayer& layer) const {
+        return layer.drive == PoseLayerDrive::Ground ? groundLock : rest;
+    }
+};
+
 // An ordered stack of layers over one skeleton. Lives on `SkinnedRig`; copied with it, because
 // ADR-086 copies a rig per node instance and two characters must be able to be looking at
 // different things.
@@ -664,6 +687,10 @@ public:
     [[nodiscard]] PoseLayer* find(PoseLayerDrive drive);
     [[nodiscard]] const PoseLayer* find(std::string_view name) const;
 
+    // ADR-3280: this frame's share of every adjustment.
+    void setFit(const PoseFit& fit) { fit_ = fit; }
+    [[nodiscard]] const PoseFit& fit() const { return fit_; }
+
     void clear();
     // Installs `layers` and resolves every mask against `skeleton`, reporting in prose what it
     // could not resolve: a joint name this rig does not carry, a pivot it does not carry, a clip it
@@ -689,6 +716,7 @@ private:
     void ensureModel(const Skeleton& skeleton, const Pose& pose);
 
     std::vector<PoseLayer> layers_;
+    PoseFit fit_;
     std::vector<JointMask> masks_;
     // Stride (Phase B §7): the joint whose excursion is scaled, and the joint it is measured from.
     // Parallel to `layers_`, like every other resolved index here.

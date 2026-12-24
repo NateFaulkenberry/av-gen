@@ -4654,6 +4654,19 @@ void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor) {
             touch();
         }
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        const char* const adjusts[] = {"Fit", "Height", "Final"};
+        auto adjust = static_cast<int>(cue.adjust);
+        if (ImGui::Combo("adjust", &adjust, adjusts, 3)) {
+            cue.adjust = static_cast<seq::PoseAdjust>(adjust);
+            touch();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Fit: the scene fits the clip to the ground and adds its own movement.\n"
+                              "Height: only the feet follow the height of the ground.\n"
+                              "Final: the clip plays exactly as it was made.");
+        }
+        ImGui::SameLine();
         if (ImGui::SmallButton("x")) {
             actor.clips.erase(actor.clips.begin() + static_cast<std::ptrdiff_t>(i));
             touch();

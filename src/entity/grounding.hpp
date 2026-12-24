@@ -105,6 +105,9 @@ public:
         normal_ = glm::vec3(0.0f, 1.0f, 0.0f);
     }
 
+    // ADR-3280: the body was put down at this height; the smoothing goes on from here.
+    void setDown(float height) { height_ = height; }
+
     // `p` is the body's XZ, `yaw` its facing in radians about +Y, `speed` its horizontal m/s.
     // Samples the surface once, or twice when looking ahead.
     [[nodiscard]] GroundResult update(const Navigator& nav, glm::vec2 p, float yaw, float speed,
