@@ -343,6 +343,7 @@ class Character:
         ep = conv(elbow) * self.arm_len + self.landmark("shoulder", s)
         self.ctl.pose.bones[e].location = self.rest[e].to_3x3().inverted() @ (ep - self.rest[e].to_translation())
         self.ctl.pose.bones[e].keyframe_insert("location", frame=self.f(t), group=e)
+        self._weights(e, t, self.chest)  # said, though it never changes: what no pose says goes to nothing with a clip that fades, and the elbow lets go of the body
         self.ik("arm", s, t, 1.0)
 
     told = {}  # {side: {frame: where the hand was asked to be}}, of the performance being built
