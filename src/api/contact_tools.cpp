@@ -701,7 +701,7 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
     const std::string& part = scan.log.name(r.part);
     switch (r.reason) {
     case contact::Reason::NotThere:
-        return fmt::format("Its {} was to meet {} at {:.2f} s, but {} is not in the scene then.", part, other, r.begin, other);
+        return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not in the scene then.", part, other, r.begin);
     case contact::Reason::OutOfReach:
         return fmt::format("Its {} was to meet {} at {:.2f} s and stopped {} away.", part, other, r.begin, centimetres(r.gap));
     case contact::Reason::NotMeasured:
@@ -715,7 +715,7 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
 // What to do about one that failed.
 std::string plannedAdvice(const Record& r) {
     switch (r.reason) {
-    case contact::Reason::NotThere: return "show the other character at that second, or give its sequence actor the id the contact names";
+    case contact::Reason::NotThere: return "show both characters at that second, and check that the contact names the other by the id of its sequence actor";
     case contact::Reason::OutOfReach: return "place both with performance.actor from the same position, heading, start and speed";
     case contact::Reason::NotMeasured: return "let both cues play with adjust final, blended in before the contact";
     default: return {};

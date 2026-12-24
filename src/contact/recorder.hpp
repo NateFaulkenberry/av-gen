@@ -50,6 +50,7 @@ struct Playing {
     std::size_t clip = 0;
     float time = 0.0f; // clip seconds
     float rate = 1.0f; // clip seconds in a second
+    float played = 0.0f; // clip seconds since it began: before that there was no earlier turn of a loop
 };
 
 struct BodyStep {
