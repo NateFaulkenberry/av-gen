@@ -9,6 +9,7 @@
 
 #include "contact/contact_log.hpp"
 #include "core/error.hpp"
+#include "crowd/crowd_world.hpp"
 
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
@@ -133,6 +134,9 @@ struct Cause {
     std::string_view entity, other, surface;
 };
 [[nodiscard]] Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules);
+[[nodiscard]] Cause causeOf(const crowd::Footfall& foot, std::string_view group, std::string_view surface);
+// A pulse's parameter, with {entity} and {other} as they are for this contact.
+[[nodiscard]] std::string pulsePath(const std::string& path, const Cause& cause);
 
 enum class Held : std::uint8_t {
     No,

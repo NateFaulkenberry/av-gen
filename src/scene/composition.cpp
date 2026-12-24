@@ -71,7 +71,7 @@ constexpr std::string_view kSceneKeys[] = {
     "wind",       "post",           "environment",    "composition",   "heroes",
     "effects", "entityProfiles", "entities", "fields",
     "staging",    "graph",          "grids",          "materialPrograms", "nodes",
-    "worldEvents", "ecosystem", "astral", "clouds", "attractorWorld", "flight", "meshWire", "corruption", "lunarWorld", "portal", "portals", "looks", "crowd"};
+    "worldEvents", "ecosystem", "astral", "clouds", "attractorWorld", "flight", "meshWire", "corruption", "lunarWorld", "portal", "portals", "looks", "crowd", "contacts"};
 constexpr std::string_view kEnvironmentKeys[] = {
     "map", "lightRig", "intensity", "stylized", "rotation", "skyIntensity",
     "dayNight",
@@ -4786,7 +4786,11 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
     // tests/unit/test_crowd_world.cpp ("crowd lab 804") is what holds the two seeks equal until then.
+    if (contacts_ != nullptr || contactsStale_) {
+        prepareContacts(); // a crowd's footfalls ask what they are on
+    }
     syncCrowdInputs();
+    syncCrowdFeet();
     crowd_.advanceTo(seconds);
     // ADR-3230: as a played frame does before its bodies step. A seek in a fresh process replayed every step with
     // no providers, and landed on a body that had only just begun to move.
@@ -10297,6 +10301,7 @@ void Composition::update(const FrameTime& time) {
     // against the camera; the destination world updates after this one's camera is final
     applyCameraOverride();
     pressPlants(time);        // ADR-3235: the camera is one of what presses
+    answerContacts(time);     // ADR-3238
     updateTileDynamics(time); // ADR-1953: after the camera is final (a ring can land ahead of it)
     cullEntityNodes();
     if (legs_.size() > 1) activateLeg(std::min(legForTime(currentTime_), static_cast<int>(legs_.size()) - 1)); // ADR-1895
@@ -10897,6 +10902,9 @@ void Composition::driveNavigatedCrowd(double seconds) {
         return;
     }
     syncCrowdInputs();
+    if (seconds > currentTime_) { // while nothing plays, an edit need not walk the crowd from the start again
+        syncCrowdFeet();
+    }
     crowd_.advanceTo(seconds);
     const crowd::CrowdState& st = crowd_.state();
     for (std::size_t i = 0; i < crowd_.size(); ++i) {
@@ -14834,6 +14842,9 @@ nlohmann::json Composition::toJson() const {
     if (!crowdDesc_.empty()) {
         j["crowd"] = crowd::crowdToJson(crowdDesc_); // ADR-2225
     }
+    if (!contactRules_.empty()) {
+        j["contacts"] = contact::rulesToJson(contactRules_); // ADR-3238
+    }
     if (astral_.enabled) {
         j["astral"] = astralToJson(astral_); // ADR-1221
     }
@@ -16067,6 +16078,14 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
             return fail("scene file '{}': {}", scenePath.string(), crowd.error().message);
         }
         comp->crowdDesc_ = std::move(*crowd);
+    }
+    if (j.contains("contacts")) {
+        // ADR-3238: what answers a contact.
+        auto rules = contact::rulesFromJson(j.at("contacts"));
+        if (!rules) {
+            return fail("scene file '{}': {}", scenePath.string(), rules.error().message);
+        }
+        comp->setContactRules(std::move(*rules));
     }
     if (j.contains("graph")) {
         const json& gj = j.at("graph");

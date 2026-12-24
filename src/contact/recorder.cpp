@@ -65,7 +65,11 @@ std::size_t Recorder::Snapshot::bytes() const {
     return n;
 }
 
-void Recorder::clear() { *this = Recorder{}; }
+void Recorder::clear() {
+    const std::uint64_t generation = generation_ + 1;
+    *this = Recorder{};
+    generation_ = generation;
+}
 
 void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans) {
     bodies_ = std::move(bodies);
@@ -100,6 +104,7 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
 }
 
 void Recorder::reset() {
+    ++generation_;
     log_.clear();
     memory_.assign(bodies_.size(), BodyMemory{});
     planned_.assign(plans_.size(), PlanMemory{});
@@ -110,6 +115,7 @@ void Recorder::reset() {
 }
 
 void Recorder::restore(const Snapshot& s) {
+    ++generation_;
     log_ = s.log;
     memory_ = s.bodies;
     planned_ = s.plans;
