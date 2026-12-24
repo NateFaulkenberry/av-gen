@@ -1,0 +1,27 @@
+OPTIONAL: body motion from a filmed take (GEM-X)
+
+AV Gen works without this. Nothing of it is part of AV Gen: it is downloaded now, from the people who made it, into the folder you named, and it
+runs there on its own. It needs about 9 GB. Reading a take needs no graphics card and no network; a 20 second take took about 20 minutes.
+
+What is downloaded, and what its owners ask of you. This is a summary, not legal advice; the full texts are saved in <folder>/licences.
+
+  GEM-X, the program (NVIDIA)                      Apache License 2.0
+      You may use it in paid work. Keep the notices if you pass it on.
+
+  A part of GEM-X made from Meta's SAM 3D Body     SAM License, 19 November 2025
+      You may use it in paid work. By using it you agree to that licence. It forbids:
+        - military or warfare purposes, nuclear industries, espionage, guns and illegal weapons, and anything under the US arms rules (ITAR);
+        - taking it apart to find out how it is made.
+      If you publish research that used it, the publication must name Meta's SAM materials.
+      Privacy law applies to who you film. The licence goes with every copy, and Meta may change its terms.
+
+  GEM-X, the trained weights (NVIDIA)              NVIDIA Open Model License, 24 October 2025
+      You may use them in paid work, and NVIDIA claims no rights in the motion that comes out.
+      NVIDIA's Trustworthy AI terms apply: https://www.nvidia.com/en-us/agreements/trustworthy-ai/terms/
+
+  SOMA-X, the body the motion is given on          Apache License 2.0
+  Python packages                                  open licences, each stated by the package
+
+Two things GEM-X's own instructions suggest are left out on purpose. Do not add them without reading their terms:
+  - the YOLOX person detector: the pictures it learned from are for non-commercial use only. The Mac's own person finder is used instead.
+  - the EgoHand hand weights: they need a sign-in and an agreement of their own. So fingers are not read from a take.

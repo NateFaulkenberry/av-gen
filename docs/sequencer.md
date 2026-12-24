@@ -141,6 +141,11 @@ that happens to name a rig.
 
   `"final"` is for a performance made for this body: its joints are drawn as they are in the file. Going into and out of
   a performance, the change is spread over the cue's own `blend` (a cue with `"blend": 0` is a cut, and cuts this too).
+- **`contacts`** on a clip cue lists the hands the clip was made to bring together (ADR-3284), so the contact log can record when, and
+  whether, they met:
+  `{"from": 2.3, "to": 2.43, "joint": "hand.R", "point": [0, 0.1, 0.02], "with": {"actor": "other", "joint": "hand_l", "point": [0, 0.09, 0.03]}}`. `from` and
+  `to` are seconds of the clip; a point is in its joint's own space. Write it on one of the two actors only. It is measured when both cues are `final` and blended in.
+  `performance.actor` writes it.
 - A key with `"interp": "step"` is how you move a character across a cut without smearing it across
   one frame.
 

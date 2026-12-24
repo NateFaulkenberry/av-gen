@@ -55,11 +55,18 @@ def make(out, names, size, loose):
         o.vertex_groups.new(name=names[n]).add(list(range(8)), 1.0, "REPLACE"); parts.append(o)
     for o in bpy.context.view_layer.objects: o.select_set(o in parts)
     bpy.context.view_layer.objects.active = parts[0]; bpy.ops.object.join()
-    body = bpy.context.active_object
+    body = bpy.context.active_object; body.name = "Skin"
+    if not loose:
+        body.shape_key_add(name="Basis"); smile = body.shape_key_add(name="Smile"); g = body.vertex_groups[names["head"]].index
+        for v in body.data.vertices:
+            if any(x.group == g for x in v.groups): smile.data[v.index].co.x *= 1.2
     body.parent = arm; body.modifiers.new("Armature", "ARMATURE").object = arm
     arm.scale = (size,) * 3
-    act = bpy.data.actions.new("Walk"); arm.animation_data_create().action = act
-    for f in range(0, 31, 3):
+    arm.animation_data_create()
+    for name in ("Walk", "Go"):  # the same steps on the spot, and going 1.2 m
+      arm.animation_data.action = bpy.data.actions.new(name)
+      for f in range(0, 31, 3):
+        root = arm.pose.bones[names["root"]]; root.location = (0, 0, 1.2 * k * f / 30 if name == "Go" else 0); root.keyframe_insert("location", frame=1 + f)
         a = 2 * math.pi * f / 30
         for s, o in (("L", 0), ("R", math.pi)):
             for n, v in (("thigh", 24 * math.sin(a + o)), ("shin", -max(0, 65 * math.cos(a + o))), ("foot", max(0, 30 * math.cos(a + o)))):
@@ -89,6 +96,62 @@ json handMade() {
 json walked() {
     return json::parse(R"({"seconds": 3, "why": "It goes to see.", "clips": [{"clip": "step", "pace": "path"}],
       "path": [{"at": 0}, {"at": 3, "forward": 1.8, "turn": 60}]})");
+}
+
+// The two of them, face to face, one hand of each on the same point; the one with a face smiles as they touch.
+json clapping() {
+    return json::parse(R"({"name": "clap", "place": {"plain": {"at": [0, 0]}, "odd": {"at": [0, 0.85], "heading": 180}},
+      "meets": {"clap": {"from": 1.0, "to": 1.2, "hands": ["plain.R", "odd.L"], "point": [-0.2, 1.6, 0.42], "normal": [0, 0, 1], "push": [0, 0, 0.03]}},
+      "cast": {"plain": {"seconds": 2, "why": "It has been waiting for this.", "poses": [
+                 {"at": 0, "look": "odd"}, {"at": 0.6, "hands": {"R": {"meet": "clap", "back": 0.4}}},
+                 {"at": 1.0, "look": "odd.hand.L", "face": {"Smile": 1}, "hands": {"R": {"meet": "clap"}}}, {"at": 1.2, "hands": {"R": {"meet": "clap"}}},
+                 {"at": 1.8, "hands": {"R": {"on": "side"}}, "face": {"Smile": 0.4}}]},
+               "odd": {"seconds": 2, "why": "It is not sure, and then it is.", "poses": [
+                 {"at": 0, "look": "plain"}, {"at": 0.8, "hands": {"L": {"meet": "clap", "back": 0.3}}},
+                 {"at": 1.0, "hands": {"L": {"meet": "clap"}}}, {"at": 1.2, "hands": {"L": {"meet": "clap"}}}, {"at": 1.9, "hands": {"L": {"on": "side"}}}]}}})");
+}
+
+// A capture of one second as a .bvh, in centimetres: a body that raises its right arm to the side. Its one motion is called after the file.
+std::string captured() {
+    struct Joint {
+        const char* name;
+        int depth;
+        const char* offset;
+    };
+    constexpr std::array kJoints{
+        Joint{"Hips", 0, "0 0 0"},          Joint{"Spine", 1, "0 20 0"},       Joint{"Neck", 2, "0 30 0"},        Joint{"Head", 3, "0 10 0"},
+        Joint{"LeftArm", 2, "18 26 0"},     Joint{"LeftForeArm", 3, "28 0 0"}, Joint{"LeftHand", 4, "25 0 0"},    Joint{"RightArm", 2, "-18 26 0"},
+        Joint{"RightForeArm", 3, "-28 0 0"}, Joint{"RightHand", 4, "-25 0 0"}, Joint{"LeftUpLeg", 1, "10 0 0"},   Joint{"LeftLeg", 2, "0 -42 0"},
+        Joint{"LeftFoot", 3, "0 -42 0"},    Joint{"RightUpLeg", 1, "-10 0 0"}, Joint{"RightLeg", 2, "0 -42 0"},   Joint{"RightFoot", 3, "0 -42 0"}};
+    std::string out = "HIERARCHY\n";
+    int open = 0;
+    const auto close = [&](int to) {
+        for (; open > to; --open) {
+            out += "}\n";
+        }
+    };
+    for (std::size_t i = 0; i < kJoints.size(); ++i) {
+        const Joint& j = kJoints[i];
+        close(j.depth);
+        out += fmt::format("{} {}\n{{\nOFFSET {}\nCHANNELS {}Zrotation Xrotation Yrotation\n", i == 0 ? "ROOT" : "JOINT", j.name, j.offset,
+                           i == 0 ? "6 Xposition Yposition Zposition " : "3 ");
+        ++open;
+        if (i + 1 == kJoints.size() || kJoints[i + 1].depth <= j.depth) {
+            out += "End Site\n{\nOFFSET 0 5 5\n}\n";
+        }
+    }
+    close(0);
+    out += "MOTION\nFrames: 31\nFrame Time: 0.0333333\n";
+    for (int f = 0; f <= 30; ++f) {
+        out += "0 90 0 0 0 0";
+        for (std::size_t i = 1; i < kJoints.size(); ++i) {
+            const std::string_view name = kJoints[i].name;
+            const int turn = name == "LeftArm" ? -80 : name == "RightArm" ? 80 - 3 * f : 0;
+            out += fmt::format(" {} 0 0", turn);
+        }
+        out += "\n";
+    }
+    return out;
 }
 
 } // namespace
@@ -121,13 +184,25 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
     call("blender.run", {{"code", kBody}});
     fs::rename(project / "art/out/plain.glb", project / "references/plain.glb");
     fs::rename(project / "art/out/odd.glb", project / "references/odd.glb");
-    call("motion.add", {{"file", "references/plain.glb"}, {"name", "step"}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
+    std::ofstream(project / "references/take 3.bvh") << captured();
+    call("motion.add", {{"file", "references/plain.glb"}, {"clip", "Walk"}, {"name", "step"}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
     for (const std::string who : {"plain", "odd"}) {
-        const json seen = call("character.inspect", {{"model", "references/" + who + ".glb"}, {"name", who}});
+        const json seen = call("character.inspect", {{"model", "references/" + who + ".glb"}, {"name", who}, {"skin", {"Skin"}}});
         CHECK(seen.at("lacks").empty());
         CHECK(seen.at("roles").at("joints").contains("toe.L"));
         CHECK(std::abs(seen.at("height").get<double>() - 1.8) < 0.1);
         CHECK(std::abs(seen.at("facing").get<double>()) < 1.0);
+        // The motion's file has a mesh of the same name as the character's `skin`: its own is still found.
+        const json known = call("motion.add", {{"file", "references/plain.glb"}, {"clip", "Walk"}, {"name", "step-" + who}, {"source", "made by this test"}, {"licence", "CC0 1.0"},
+                                               {"credit", "nobody"}, {"character", who}});
+        CHECK(known.at("paceMetresPerSecond").get<double>() > 0.3);
+        // A .bvh's motion is called after its file, and the project keeps the file under another name.
+        call("motion.add", {{"file", "references/take 3.bvh"}, {"name", "raise-" + who}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}, {"character", who}});
+        call("performance.build", {{"character", who}, {"name", "raise"}, {"performance", json{{"seconds", 1.0}, {"why", "It is asked who did it."}, {"poses", {{{"at", 0}}}},
+                                   {"clips", {{{"clip", "raise-" + who}, {"at", 0}, {"until", 1.0}}}}}}});
+        const json raised = json::parse(std::ifstream(project / "art/performances" / who / "raise/take-001/made.json"));
+        const std::string hand = seen.at("roles").at("joints").at("hand.R");
+        CHECK(raised.at("joints").at(hand).back().at(1).get<double>() - raised.at("joints").at(hand).front().at(1).get<double>() > 0.3); // up by more than 30 cm
         for (const auto& [name, spec] : {std::pair{"ill", handMade()}, std::pair{"goes", walked()}}) {
             const json take = call("performance.build", {{"character", who}, {"name", name}, {"performance", spec}});
             INFO(who << " " << name << " " << take.at("check").dump(1));
@@ -141,9 +216,36 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
             const json out = call("performance.publish", {{"character", who}, {"name", name}, {"accept", {"foot_slide", "foot_moves", "floor", "reach", "turn"}}});
             CHECK(out.at("travels") == (std::string(name) == "goes"));
         }
+        // A clip that goes somewhere goes on from where it is each time round, and the clip after it goes on from there.
+        const json far = call("performance.build", {{"character", who}, {"name", "far"}, {"performance", json::parse(R"({"seconds": 4, "why": "It keeps going.",
+            "poses": [{"at": 0}], "clips": [{"clip": "own:Go", "at": 0, "until": 3}, {"clip": "own:Walk", "at": 2.7, "until": 4}]})")}});
+        INFO(who << " far " << far.dump(1));
+        CHECK(std::abs(far.at("travels").get<double>() - 2.7 * 1.2) < 0.25);
         const json actor = call("performance.actor", {{"character", who}, {"name", "goes"}, {"node", who}, {"start", 1}});
         CHECK(actor.at("actor").at("keys").size() > 2);
     }
+    const json both = call("performance.build", clapping());
+    for (const json& one : both.at("takes")) {
+        INFO(one.dump(1));
+        for (const json& f : one.at("check").at("findings")) {
+            CHECK((f.at("code") == "turn" || f.at("code") == "reach")); // boxes with a T for a rest pose; not what is tested here
+        }
+        const json& measured = one.at("check").at("measured");
+        CHECK(measured.at("gazeOffDegrees").get<double>() < 25.0);
+        REQUIRE(measured.at("meets").size() == 1);
+        for (const json& m : measured.at("meets")[0].at("moments")) {
+            CHECK(m.at("apartMm").get<double>() < 5.0);
+            CHECK(m.at("insideMm").get<double>() < 5.0);
+        }
+        if (one.at("character") == "plain") {
+            CHECK(measured.at("faceOff").get<double>() < 0.01);
+        }
+        const json accept{"turn", "reach"};
+        call("performance.publish", {{"character", one.at("character")}, {"name", "clap"}, {"accept", accept}});
+    }
+    CHECK(fs::exists(project / call("performance.look", {{"character", "plain"}, {"name", "clap"}, {"together", true}, {"angle", 90}}).at("picture").get<std::string>()));
+    const json clap = call("performance.actor", {{"character", "plain"}, {"name", "clap"}, {"node", "plain"}});
+    CHECK(clap.at("actor").at("clips")[0].at("contacts").size() == 1);
     lane.stop();
     if (std::getenv("AVGEN_TEST_KEEP") == nullptr) {
         fs::remove_all(root);

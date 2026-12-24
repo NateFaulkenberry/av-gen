@@ -30,6 +30,7 @@ struct RigClip {
     std::string name;
     std::vector<float> times;
     std::vector<std::vector<scene::Transform>> poses; // [frame][joint], local
+    std::vector<float> smile;                         // [frame], or empty: the weight of the face's one shape
 };
 
 inline std::filesystem::path writeRigGlb(const std::string& name, const std::vector<RigJoint>& joints,
@@ -100,6 +101,19 @@ inline std::filesystem::path writeRigGlb(const std::string& name, const std::vec
     attributes["NORMAL"] = accessor(normals.data(), normals.size() * 12, normals.size(), 5126, "VEC3");
     attributes["JOINTS_0"] = accessor(on.data(), on.size(), positions.size(), 5121, "VEC4");
     attributes["WEIGHTS_0"] = accessor(weights.data(), weights.size() * 4, positions.size(), 5126, "VEC4");
+    // "Smile" spreads the head's box. Only there when a clip uses it.
+    json targets = json::array();
+    if (std::ranges::any_of(clips, [](const RigClip& c) { return !c.smile.empty(); })) {
+        std::vector<glm::vec3> offsets(positions.size(), glm::vec3(0.0f));
+        for (std::size_t v = 0; v < positions.size(); ++v) {
+            if (joints[on[4 * v]].name == "head") {
+                offsets[v].x = positions[v].x > 0.0f ? 0.02f : -0.02f;
+            }
+        }
+        targets.push_back({{"POSITION", accessor(offsets.data(), offsets.size() * 12, offsets.size(), 5126, "VEC3")}});
+        accessors.back()["min"] = {-0.02f, 0.0f, 0.0f};
+        accessors.back()["max"] = {0.02f, 0.0f, 0.0f};
+    }
     const auto index = accessor(indices.data(), indices.size() * 4, indices.size(), 5125, "SCALAR");
     const auto bind = accessor(binds.data(), binds.size() * 64, binds.size(), 5126, "MAT4");
     nodes.push_back({{"name", "body"}, {"mesh", 0}, {"skin", 0}});
@@ -129,6 +143,11 @@ inline std::filesystem::path writeRigGlb(const std::string& name, const std::vec
             put(accessor(t.data(), t.size() * 12, t.size(), 5126, "VEC3"), "translation");
             put(accessor(r.data(), r.size() * 4, t.size(), 5126, "VEC4"), "rotation");
         }
+        if (!clip.smile.empty()) {
+            samplers.push_back({{"input", times}, {"output", accessor(clip.smile.data(), clip.smile.size() * 4, clip.smile.size(), 5126, "SCALAR")},
+                                {"interpolation", "LINEAR"}});
+            channels.push_back({{"sampler", samplers.size() - 1}, {"target", {{"node", joints.size()}, {"path", "weights"}}}});
+        }
         animations.push_back({{"name", clip.name}, {"samplers", samplers}, {"channels", channels}});
     }
     json doc{{"asset", {{"version", "2.0"}}},
@@ -140,6 +159,11 @@ inline std::filesystem::path writeRigGlb(const std::string& name, const std::vec
              {"buffers", {{{"byteLength", bin.size()}}}},
              {"bufferViews", views},
              {"accessors", accessors}};
+    if (!targets.empty()) {
+        doc["meshes"][0]["primitives"][0]["targets"] = targets;
+        doc["meshes"][0]["weights"] = {0.0f};
+        doc["meshes"][0]["extras"]["targetNames"] = {"Smile"};
+    }
     if (!animations.empty()) {
         doc["animations"] = animations;
     }

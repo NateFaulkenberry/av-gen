@@ -370,6 +370,20 @@ enum class PoseAdjust : std::uint8_t { Fit, Height, Final };
 [[nodiscard]] const char* poseAdjustName(PoseAdjust adjust);
 [[nodiscard]] bool poseAdjustFromName(std::string_view name, PoseAdjust& out);
 
+// ADR-3284: a contact the clip was made to make. The seconds are the clip's own, so a cue that is moved, slowed or repeated
+// takes its contacts with it. Written by performance.actor on one of the two actors only.
+struct PlannedContact {
+    double from = 0.0;
+    double to = 0.0;
+    std::string joint;       // this actor's
+    glm::vec3 point{0.0f};   // in the joint's own space: where the palm is
+    std::string part;        // what contact answers call it; empty: from the joint's name
+    std::string withActor;   // the other's id
+    std::string withJoint;
+    glm::vec3 withPoint{0.0f};
+};
+[[nodiscard]] Result<std::vector<PlannedContact>> plannedContactsFromJson(const nlohmann::json& list);
+
 struct ClipCue {
     double timeSeconds = 0.0;
     std::string clip;          // animation state name; empty = leave the rig alone from here
@@ -386,6 +400,7 @@ struct ClipCue {
     // state name, entered with its own blend and played by the same rules. Ignored for a loop.
     std::string then;
     PoseAdjust adjust = PoseAdjust::Fit; // ADR-3280
+    std::vector<PlannedContact> contacts; // ADR-3284
 };
 inline constexpr std::string_view kThenGait = "gait";
 
