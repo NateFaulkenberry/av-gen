@@ -1109,8 +1109,7 @@ void CrowdWorld::stepOnce() {
     state_.step = k;
     if (feetFn_) {
         feetFn_(*this, state_.feet);
-        // A minute is longer than anything answers a footfall for; four a second is a run.
-        state_.feet.trim(std::max<std::size_t>(agents_.size() * 4 * 60, 1024));
+        state_.feet.trim(std::size_t{1} << 20); // two hundred people walking for three quarters of an hour
     }
     if (checkpointsOn_ && k % kStepsPerSecond == 0) {
         recordCheckpoint();

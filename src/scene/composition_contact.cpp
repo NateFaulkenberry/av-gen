@@ -951,8 +951,25 @@ void Composition::pressPlants(const FrameTime& time) {
 
 // ---- ADR-3238: the rules ----
 
+namespace {
+// They are in the order of the crowd's steps, and out of it only within one.
+std::size_t firstFrom(const crowd::Footfalls& feet, double at) {
+    std::size_t lo = 0, hi = feet.size();
+    while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        if (feet[mid].at < at) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+} // namespace
+
 void Composition::setContactRules(contact::RuleSet rules) {
     contactRules_ = std::move(rules);
+    contactRulesText_ = contactRules_.empty() ? std::string() : contact::rulesToJson(contactRules_).dump();
     responder_.set(contactRules_, contactShots_);
     contactsStale_ = true; // it may name the surfaces otherwise, or be the first thing here that answers anything
     sentFrom_ = 0;
@@ -964,6 +981,12 @@ void Composition::setContactShots(std::vector<contact::ShotSpan> shots) {
         return;
     }
     contactShots_ = std::move(shots);
+    contactShotsKey_ = 0;
+    for (const contact::ShotSpan& s : contactShots_) {
+        for (const std::uint64_t v : {std::uint64_t{std::hash<std::string>{}(s.name)}, std::bit_cast<std::uint64_t>(s.from), std::bit_cast<std::uint64_t>(s.to)}) {
+            contactShotsKey_ ^= v + 0x9e3779b97f4a7c15ull + (contactShotsKey_ << 6) + (contactShotsKey_ >> 2);
+        }
+    }
     responder_.set(contactRules_, contactShots_);
     sentFrom_ = 0;
 }
@@ -1039,11 +1062,8 @@ void Composition::contactCauses(double from, double to, std::vector<contact::Cau
         }
     }
     const crowd::Footfalls& feet = crowd_.state().feet;
-    for (std::size_t i = feet.size(); i-- > 0;) {
+    for (std::size_t i = firstFrom(feet, from - kStep); i < feet.size() && feet[i].at <= to + kStep; ++i) {
         const crowd::Footfall& f = feet[i];
-        if (f.at < from - kStep) {
-            break;
-        }
         if (f.at >= from && f.at <= to) {
             out.push_back(contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name,
                                            crowdSurfaces_[f.surface]));
@@ -1159,6 +1179,7 @@ const std::map<std::string, std::vector<Composition::ContactSignal>>& Compositio
         sentRecords_ = 0;
         sentTo_ = -1.0;
         sentFrom_ = from;
+        ++sentRevision_;
     }
     if (contacts_ == nullptr || !contactResponses_ || !responder_.wants(contact::Do::Signal)) {
         return sent_;
@@ -1171,7 +1192,7 @@ const std::map<std::string, std::vector<Composition::ContactSignal>>& Compositio
         }
     }
     const crowd::Footfalls& feet = crowd_.state().feet;
-    for (std::size_t i = feet.size(); i-- > 0 && feet[i].at > sentTo_ - 1.0;) {
+    for (std::size_t i = firstFrom(feet, sentTo_ - 1.0); i < feet.size() && feet[i].at <= to + 1.0; ++i) {
         if (const crowd::Footfall& f = feet[i]; f.at > sentTo_ && f.at <= to) {
             causes_.push_back(contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name,
                                                crowdSurfaces_[f.surface]));
@@ -1184,6 +1205,7 @@ const std::map<std::string, std::vector<Composition::ContactSignal>>& Compositio
             std::vector<ContactSignal>& list = sent_[a.what.text];
             const auto at = std::upper_bound(list.begin(), list.end(), a.cause.at, [](double t, const ContactSignal& s) { return t < s.at; });
             list.insert(at, {a.cause.at, a.cause.intensity});
+            ++sentRevision_;
         }
     }
     return sent_;

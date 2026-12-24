@@ -225,6 +225,8 @@ struct FrameUniforms {
     pulses: array<vec4<f32>, 48>, // 4 x world::kMaxPulseFronts
     contactMap: vec4<f32>, // ADR-3235: xy = the contact map's middle (world xz), z = 1 / its metres across, w = 1 when it was drawn
     contactBounds: vec4<f32>, // ADR-3235: the world xz (low, high) outside which nothing is pressed, now or a frame ago
+    contactGlow: vec4<f32>, // ADR-3238: xy = the glow map's middle (world xz), z = 1 / its wide layer's metres across, w = 1 when drawn
+    contactGlowBounds: vec4<f32>, // ADR-3238: the world xz (low, high) outside which nothing glows
     portalClip: vec4<f32>, // Gate C 2: n.p + w < 0 is behind a portal's exit wall (not drawn by camera passes)
 };
 
@@ -760,6 +762,9 @@ fn pulseCloud(p: vec3<f32>) -> vec4<f32> {
 // stages only, through `contactPush`, and only when `frame.contactMap.w` says it was drawn.
 @group(0) @binding(13) var contactMapTex: texture_2d_array<f32>;
 @group(0) @binding(14) var contactMapSampler: sampler;
+// ADR-3238: where the ground lights up from being touched, from above (contact_glow.wgsl): layer 0 near and fine, layer 1
+// four times as wide. Read through `contactGlow`, and only when `frame.contactGlow.w` says it was drawn.
+@group(0) @binding(20) var contactGlowTex: texture_2d_array<f32>;
 
 // ADR-055's wind field, and ADR-360's reason for hoisting it here from procedural.wgsl: the mesh
 // vertex stage below now deforms too, and wind.wgsl needs `frame`, so it has to come after the
@@ -917,6 +922,27 @@ fn contactPush(p: vec3<f32>, layer: i32) -> vec2<f32> {
     }
     let t = textureSampleLevel(contactMapTex, contactMapSampler, uv, layer, 0.0);
     return vec2<f32>(t.x - t.y, t.z - t.w);
+}
+
+// ADR-3238. The light of the glows lying at a place on a surface facing `n`: `albedo` tints it a little, so what is
+// under it still shows. It lies on the ground and what is on it, not on whoever stands there.
+fn contactGlow(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+    if (any(p.xz < frame.contactGlowBounds.xy) || any(p.xz > frame.contactGlowBounds.zw)) {
+        return vec3<f32>(0.0);
+    }
+    let rel = (p.xz - frame.contactGlow.xy) * frame.contactGlow.z;
+    let edge = max(abs(rel.x), abs(rel.y));
+    if (edge >= 0.5) {
+        return vec3<f32>(0.0);
+    }
+    var t = textureSampleLevel(contactGlowTex, contactMapSampler, rel + vec2<f32>(0.5), 1, 0.0);
+    let far = smoothstep(0.1, 0.12, edge); // the near layer reaches 0.125
+    if (far < 1.0) {
+        t = mix(textureSampleLevel(contactGlowTex, contactMapSampler, rel * 4.0 + vec2<f32>(0.5), 0, 0.0), t, far);
+    }
+    let above = abs(p.y - frame.cameraPos.y - t.a);
+    let lies = (1.0 - smoothstep(0.35, 0.9, above)) * (0.35 + 0.65 * max(n.y, 0.0));
+    return t.rgb * (vec3<f32>(0.2) + 0.8 * albedo) * lies;
 }
 
 const kPressOver: f32 = 1.35; // radians
