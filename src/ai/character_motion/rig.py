@@ -631,8 +631,8 @@ class Character:
             spans = [x for a, b in spans for x in self._shuffles(p, v, a, b)]
             for i, (a, b) in enumerate(spans):  # a foot already on its way is let go before it is quick, or it sets off with a jerk
                 for _ in range(4):
-                    b -= b - a > 5 and v[b] > 0.35 and b < n - 1
-                    a += b - a > 5 and v[min(a + 1, b)] > 0.35 and a > 0
+                    b -= b - a > 5 and v[b] > 0.35 and i < len(spans) - 1
+                    a += b - a > 5 and v[min(a + 1, b)] > 0.35 and i > 0
                 spans[i] = (int(a), int(b))
         hold = [np.median(p[a:b + 1, :2], axis=0) for a, b in spans]
         quick = set()

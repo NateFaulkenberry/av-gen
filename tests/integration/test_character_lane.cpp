@@ -127,8 +127,8 @@ json leapt() {
 }
 // A hand flat on a wall in front of it, while the body is carried past by its path.
 json leaning() {
-    return json::parse(R"({"name": "lean", "place": {"plain": {"at": [0, 0]}}, "things": {"wall": {"at": [0, 0.62], "size": [3, 2.4, 0.1]}},
-      "meets": {"flat": {"from": 0.8, "to": 1.8, "hands": ["plain.R", "wall"], "point": [-0.2, 1.4, 0.57], "normal": [0, 0, 1]}},
+    return json::parse(R"({"name": "lean", "place": {"plain": {"at": [0, 0]}}, "things": {"wall": {"at": [0, 0.56], "size": [3, 2.4, 0.1]}},
+      "meets": {"flat": {"from": 0.8, "to": 1.8, "hands": ["plain.R", "wall"], "point": [-0.2, 1.4, 0.51], "normal": [0, 0, 1]}},
       "cast": {"plain": {"seconds": 2.6, "why": "It listens along the wall.", "path": [{"at": 0}, {"at": 0.8}, {"at": 1.8, "left": 0.16}, {"at": 2.6, "left": 0.16}],
         "poses": [{"at": 0}, {"at": 0.8, "hands": {"R": {"meet": "flat"}}}, {"at": 1.8, "hands": {"R": {"meet": "flat"}}}, {"at": 2.5, "hands": {"R": {"on": "side"}}}]}}})");
 }
@@ -276,7 +276,7 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         INFO(who << " floats " << along(afloat.second.at(joint("foot.L")), 0, 30, 1) << " and grounded " << along(grounded.second.at(joint("foot.L")), 0, 30, 1));
         CHECK(along(afloat.second.at(joint("foot.L")), 0, 30, 1) > 0.02);
         CHECK(std::abs(along(grounded.second.at(joint("foot.L")), 0, 30, 1)) < 0.005);
-        const Fault through{.inward = 32.0};
+        const Fault through{.inward = 45.0};
         const auto inside = clipped("through", through, json::object());
         const auto outside = clipped("through", through, {{"clear", true}});
         INFO(inside.first.dump(1) << outside.first.dump(1));
