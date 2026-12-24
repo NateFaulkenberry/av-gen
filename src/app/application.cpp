@@ -11164,7 +11164,8 @@ void Application::serviceLiveFrameCheck() {
         return;
     }
     const gpu::LiveFrameCheck::Report report = liveFrameCheck_->poll();
-    if (report.notRun == 0 && !std::exchange(liveWorkStopped_, false)) {
+    const bool stopped = std::exchange(liveWorkStopped_, false); // taken whatever the report says: one drop per stop
+    if (report.notRun == 0 && !stopped) {
         return;
     }
     // A hang discards a buffer; the ladder goes to its lowest level at once, so if the GPU is still taking the process's

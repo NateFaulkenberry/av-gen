@@ -3776,6 +3776,7 @@ SceneRenderer::DrawCounters::DrawCounters(SceneRenderer& owner, bool first) : ow
     if (!first) {
         frame_ = std::make_unique<RenderStats>(owner.stats_);
         procedurals_ = std::make_unique<ProceduralStats>(owner.procedurals_->stats());
+        skinnedDraws_ = owner.skinning_->stats().draws;
     }
 }
 
@@ -3783,6 +3784,7 @@ SceneRenderer::DrawCounters::~DrawCounters() {
     if (frame_) {
         owner_.stats_ = *frame_;
         owner_.procedurals_->restoreStats(*procedurals_);
+        owner_.skinning_->restoreDraws(skinnedDraws_);
     }
 }
 
@@ -6363,6 +6365,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         depth.depthStoreOp = wgpu::StoreOp::Store;
         wgpu::RenderPassDescriptor pass{};
         pass.label = "particles-over-clouds";
+        pass.timestampWrites = timeline_->mark("particles.overclouds", gpu::FrameTimeline::PassKind::Render);
         pass.colorAttachmentCount = kSceneTargetCount;
         pass.colorAttachments = attachments.data();
         pass.depthStencilAttachment = &depth;
