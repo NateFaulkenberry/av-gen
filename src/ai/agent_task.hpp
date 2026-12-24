@@ -68,11 +68,12 @@ enum class TaskState : std::uint8_t {
 [[nodiscard]] const char* taskStateName(TaskState state);
 [[nodiscard]] bool taskStateIsTerminal(TaskState state);
 
-// Token counts, as Claude Code's `result` reports them.
+// Token counts of the whole request, its agents' included (ADR-3275).
 struct Usage {
     std::uint64_t inputTokens = 0;
     std::uint64_t outputTokens = 0;
-    std::uint64_t cachedInputTokens = 0;
+    std::uint64_t cachedInputTokens = 0; // read from the prompt cache
+    std::uint64_t cacheWriteTokens = 0;  // written to it
 
     Usage& operator+=(const Usage& other);
     [[nodiscard]] nlohmann::json toJson() const;
