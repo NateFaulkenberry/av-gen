@@ -579,6 +579,24 @@ class Character:
             turned[f] = True
         return turned, sides
 
+    def _shuffles(self, p, v, a, b, slow=0.3, near=0.05):
+        """A foot can be low and slow and still be on its way: one that is set down somewhere else without being picked up. The stands inside such a
+        stretch, or the stretch itself when it is one stand, or a foot that only slips evenly under a badly paced walk."""
+        q = p[a:b + 1, :2]
+        if np.linalg.norm(q - np.median(q, axis=0), axis=1).max() < near:
+            return [(a, b)]
+        still = np.concatenate([[0], v[a:b + 1] < slow, [0]])
+        edge = np.flatnonzero(np.diff(still))
+        parts = [[a + x, a + y - 1] for x, y in zip(edge[::2], edge[1::2]) if y - x >= 5]
+        at = lambda x: np.median(p[x[0]:x[1] + 1, :2], axis=0)
+        out = parts[:1]
+        for x in parts[1:]:
+            if np.linalg.norm(at(x) - at(out[-1])) < near:
+                out[-1][1] = x[1]
+            else:
+                out.append(x)
+        return [tuple(x) for x in out] if len(out) > 1 else [(a, b)]
+
     def _hold(self, s, p, ankle, speed=1.35, low=0.035, ease=4, fastest=3.2):
         """How far each frame's foot has to move so that a foot that is down and nearly still is held still: the slide that blending and pacing leave.
         `p` is the ball of the foot, `ankle` the ankle's height. A skid (fast and low) is left alone; a step too short in time to be made is given more frames."""
@@ -607,6 +625,7 @@ class Character:
                 while a > first and flat[a - 1]:
                     a -= 1
                 spans[i] = (a, b)
+            spans = [x for a, b in spans for x in self._shuffles(p, v, a, b)]
         hold = [np.median(p[a:b + 1, :2], axis=0) for a, b in spans]
         quick = set()
         for i in range(len(spans) - 1):
@@ -636,9 +655,10 @@ class Character:
             far = np.linalg.norm(hold[i + 1] - hold[i])
             if far < 0.03 or b - a < 2:
                 continue
-            if i in quick:
+            if i in quick or (self.stands is None and far < 0.4 and p[a:b + 1, 2].max() < z0 + 0.1):  # hardly picked up in the source: straight there
                 u = np.linspace(0, 1, b - a + 1)
-                e = (u * u * (3 - 2 * u))[:, None]
+                u = u * u * (3 - 2 * u)
+                e = u[:, None]
                 D[a:b + 1, :2] = hold[i] * (1 - e) + hold[i + 1] * e - p[a:b + 1, :2]
             else:
                 # onwards all the way, never past the place and back
@@ -646,7 +666,7 @@ class Character:
                 gone = xy @ along
                 u = np.maximum.accumulate(np.clip(gone / far, 0, 1))
                 D[a:b + 1, :2] += ((u * far) - gone)[:, None] * along
-            arc = z0 + min(0.11, 0.3 * far) * np.sqrt(np.clip(4 * u * (1 - u), 0, 1))
+            arc = z0 + min(0.11, 0.3 * far) * np.clip(4 * u * (1 - u), 0, 1) ** 0.75
             low_by = arc - p[a:b + 1, 2]
             low_by[[0, -1]] = 0
             D[a:b + 1, 2] = np.maximum(D[a:b + 1, 2], low_by)
