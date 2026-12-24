@@ -3862,6 +3862,11 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
                     it != cue.end() && (!it->is_string() || !seq::poseAdjustFromName(it->get<std::string>(), adjust))) {
                     return fail("project sequence: a clip cue's adjust must be \"fit\", \"height\" or \"final\"");
                 }
+                if (const auto it = cue.find("contacts"); it != cue.end()) { // ADR-3284
+                    if (auto parsed = seq::plannedContactsFromJson(*it); !parsed) {
+                        return fail("project sequence: {}", parsed.error().message);
+                    }
+                }
             }
         }
         return {};

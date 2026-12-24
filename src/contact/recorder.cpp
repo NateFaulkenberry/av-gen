@@ -58,7 +58,7 @@ float impactIntensity(float speed, float height) {
 }
 
 std::size_t Recorder::Snapshot::bytes() const {
-    std::size_t n = sizeof(Snapshot) + log.snapshotBytes() + bodies.size() * sizeof(BodyMemory);
+    std::size_t n = sizeof(Snapshot) + log.snapshotBytes() + bodies.size() * sizeof(BodyMemory) + plans.size() * sizeof(PlanMemory);
     for (const BodyMemory& b : bodies) {
         n += b.feet.size() * sizeof(FootMemory) + (b.plants.size() + b.bodies.size()) * sizeof(Touching);
     }
@@ -67,8 +67,9 @@ std::size_t Recorder::Snapshot::bytes() const {
 
 void Recorder::clear() { *this = Recorder{}; }
 
-void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids) {
+void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans) {
     bodies_ = std::move(bodies);
+    plans_ = std::move(plans);
     plants_ = std::move(plants);
     solids_ = std::move(solids);
     feet_.clear();
@@ -101,6 +102,7 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
 void Recorder::reset() {
     log_.clear();
     memory_.assign(bodies_.size(), BodyMemory{});
+    planned_.assign(plans_.size(), PlanMemory{});
     for (std::size_t i = 0; i < bodies_.size(); ++i) {
         memory_[i].feet.resize(bodies_[i].feet.size());
     }
@@ -110,6 +112,7 @@ void Recorder::reset() {
 void Recorder::restore(const Snapshot& s) {
     log_ = s.log;
     memory_ = s.bodies;
+    planned_ = s.plans;
     last_ = s.last;
 }
 
@@ -173,6 +176,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
         samplePath(i, now, shapes_[i]);
     }
     stepBodies(now, bodies);
+    stepPlans(now, bodies);
     for (std::size_t i = 0; i < n; ++i) {
         memory_[i].seen = bodies[i].active;
         memory_[i].world = bodies[i].world;
