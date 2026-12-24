@@ -308,7 +308,19 @@ void Composition::refreshContacts() {
         return -1;
     };
 
-    const bool something = !crowd.empty() || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
+    // Feet that are planted ask what models they stand on (ADR-3236), whether their owner goes anywhere or not.
+    const bool feet = std::any_of(nodes_.begin(), nodes_.end(), [&](const auto& node) {
+        return std::any_of(node->rigs.begin(), node->rigs.end(), [&](RigId id) {
+            if (id >= scene_.rigs.size()) {
+                return false;
+            }
+            const auto& layers = scene_.rigs[id].layers.layers();
+            return std::any_of(layers.begin(), layers.end(), [](const PoseLayer& l) {
+                return l.kind == PoseLayerKind::Foot && l.drive == PoseLayerDrive::Ground;
+            });
+        });
+    });
+    const bool something = !crowd.empty() || feet || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
     if (!something && !contactsWanted_) { // nobody to pass anything
         contactsRespond_ = false;
         contactsStale_ = false;
@@ -679,8 +691,21 @@ void Composition::refreshContacts() {
     contactBodies_.assign(bodies.size(), {});
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
-    contactsRespond_ = !plants.empty();
+    contactsRespond_ = !plants.empty() || (feet && solids.size() > 0);
     contacts_->configure(std::move(bodies), std::move(plants), std::move(solids));
+}
+
+void Composition::standOnModels(const glm::vec3& from, float reach, GroundSample& under) const {
+    if (contacts_ == nullptr) {
+        return;
+    }
+    const contact::GroundHit hit = contacts_->solids().below(from, reach);
+    if (!hit.found || (under.valid && under.point.y >= hit.point.y) || contacts_->solids().piece(hit.piece).water) {
+        return;
+    }
+    under.valid = true;
+    under.point = hit.point;
+    under.normal = hit.normal;
 }
 
 contact::Ground Composition::contactGround(const glm::vec3& from, float reach) const {

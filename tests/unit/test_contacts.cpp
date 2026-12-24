@@ -682,6 +682,63 @@ TEST_CASE("what a frame drives does not change what the world is set up from", "
     CHECK(driven.params.find("nodes/field/position")->finalComponent(0) == driven.params.find("nodes/field/position")->baseComponent(0));
 }
 
+// One who stands with a foot on a slab the ground's file has: imported ground, no terrain.
+json onASlab(float top) {
+    static_cast<void>(scratch());
+    test::writeTinyGltf(scratch() / ("slab" + std::to_string(static_cast<int>(100.0f * top)) + ".gltf"),
+                        {test::tinyQuad("Floor", "Stone", {-10.0f, 0.0f, -10.0f}, {10.0f, 0.0f, 10.0f}),
+                         test::tinyBox("Slab", "Stone", {0.0f, -0.1f, -5.0f}, {5.0f, top, 5.0f})}); // under one half of the body
+    json doc{{"format", "avgen-scene"}, {"version", 1}, {"name", "slab"}};
+    json who = test::contacts::walker("ash", {0.0f, 0.0f, 0.0f});
+    who["animation"]["layers"] = json::array();
+    for (const char* side : {"Left", "Right"}) {
+        const std::string leg = std::string("mixamorig:") + side;
+        who["animation"]["layers"].push_back({{"name", side}, {"kind", "foot"}, {"drive", "ground"}, {"footAlign", 0.0},
+                                              {"chain", {leg + "UpLeg", leg + "Leg", leg + "Foot"}}});
+    }
+    doc["nodes"] = {{{"name", "floor"}, {"kind", "gltf"},
+                     {"asset", (scratch() / ("slab" + std::to_string(static_cast<int>(100.0f * top)) + ".gltf")).string()}}, who};
+    doc["entities"] = json::array({test::contacts::mind("ash", 3)});
+    doc["entities"][0]["behaviors"] = json::array(); // stands
+    return doc;
+}
+
+std::pair<float, float> feetOf(Stage& s) { // left and right, metres above the floor
+    const scene::SkinnedRig& rig = s.comp->scene().rigs.front();
+    std::vector<glm::mat4> model;
+    scene::poseToModel(rig.skeleton, rig.pose, model);
+    const auto up = [&](const char* joint) { return 0.02f * model[static_cast<std::size_t>(rig.skeleton.find(joint))][3].y; };
+    return {up("mixamorig:LeftFoot"), up("mixamorig:RightFoot")};
+}
+
+TEST_CASE("a planted foot stands on the model under it", "[contact][feet][adr3236]") {
+    Stage flat(onASlab(0.0f));
+    Stage step(onASlab(0.2f));
+    flat.comp->setContactRecording(false);
+    step.comp->setContactRecording(false);
+    flat.playThrough(60);
+    step.playThrough(60);
+    const auto [flatLeft, flatRight] = feetOf(flat);
+    const auto [left, right] = feetOf(step);
+    INFO("flat " << flatLeft << ", " << flatRight << "; step " << left << ", " << right);
+    const float raised = std::max(left - flatLeft, right - flatRight);
+    const float other = std::min(left - flatLeft, right - flatRight);
+    CHECK(raised == Catch::Approx(0.2f).margin(0.03));
+    CHECK(std::abs(other) < 0.03f);
+    // The same however it is reached.
+    Stage sought(onASlab(0.2f));
+    sought.comp->setContactRecording(false);
+    sought.seekTo(60);
+    CHECK(std::abs(feetOf(sought).first - left) < 1e-4f);
+    CHECK(std::abs(feetOf(sought).second - right) < 1e-4f);
+    // Higher than its knee is a wall, not a step.
+    Stage wall(onASlab(1.5f));
+    wall.comp->setContactRecording(false);
+    wall.playThrough(60);
+    CHECK(std::abs(feetOf(wall).first - flatLeft) < 0.03f);
+    CHECK(std::abs(feetOf(wall).second - flatRight) < 0.03f);
+}
+
 TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {
     CHECK(contact::surfaceName("M_Moss.001", "Plane.003", "ground") == "moss");
     CHECK(contact::surfaceName("Mossy Rock", "", "ground") == "rock");

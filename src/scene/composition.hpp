@@ -2574,6 +2574,8 @@ private:
                                         const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
+    // `under` becomes the first surface of a model that stays, below `from`, when that is the higher of the two.
+    void standOnModels(const glm::vec3& from, float reach, GroundSample& under) const;
     [[nodiscard]] contact::Ground contactGround(const glm::vec3& from, float reach) const;
     [[nodiscard]] static Transform composed(const Transform& outer, const Transform& inner);
     std::vector<std::unique_ptr<AnimationSink>> animationSinks_;
