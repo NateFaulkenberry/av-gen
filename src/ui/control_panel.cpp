@@ -325,7 +325,7 @@ void ControlPanel::contributeCommands(shell::CommandRegistry& registry, app::Eng
                     return session::Gate{session::GateState::Hidden, "no edit system", {}};
                 }
                 // C1: while an agent task holds the writer, every action that writes says why it cannot.
-                if (app::EditSystem::writesProject(action)) {
+                if (edits->writesProjectNow(action)) {
                     if (std::string why = edits->writeRefusal(); !why.empty()) {
                         return session::Gate{session::GateState::Busy, std::move(why), "when the task ends or is stopped"};
                     }

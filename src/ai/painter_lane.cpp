@@ -2,6 +2,8 @@
 
 #include "ai/art_lane.hpp"
 #include "ai/designer_lane.hpp"
+#include "ai/run_files.hpp"
+#include "ai/run_processes.hpp"
 #include "core/log.hpp"
 
 #include <fmt/format.h>
@@ -40,6 +42,7 @@ namespace {
 
 constexpr std::string_view kLiveWhy = "Painter takes the GPU and opens a window, which a show cannot have";
 constexpr const char* kExecutableName = "Adobe Substance 3D Painter";
+constexpr std::size_t kResultCap = 4u << 20; // a job's result file, read at most this far
 constexpr int kMinSize = 128;
 constexpr int kMaxSize = 4096;
 constexpr int kDefaultSize = 2048;
@@ -245,7 +248,8 @@ bool otherPainterRunning(const fs::path& executable, pid_t ours) {
     return false;
 }
 
-Result<pid_t> spawnGroup(const std::vector<std::string>& argv, const fs::path& cwd, const fs::path& log) {
+Result<pid_t> spawnGroup(const std::vector<std::string>& argv, const fs::path& cwd, const fs::path& log,
+                         const std::string& mark) {
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
@@ -271,8 +275,17 @@ Result<pid_t> spawnGroup(const std::vector<std::string>& argv, const fs::path& c
     }
     ca.push_back(nullptr);
     pid_t pid = -1;
-    // A normal launch: the person's environment, as when they open Painter.
-    const int rc = ::posix_spawn(&pid, a[0].c_str(), &actions, &attr, ca.data(), environ);
+    // A normal launch: the person's environment, as when they open Painter, and the run's mark.
+    std::string marked = std::string(kRunMarkVariable) + "=" + mark;
+    std::vector<char*> ce;
+    for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+        if (!std::string_view(*e).starts_with(std::string(kRunMarkVariable) + "=")) {
+            ce.push_back(*e);
+        }
+    }
+    ce.push_back(marked.data());
+    ce.push_back(nullptr);
+    const int rc = ::posix_spawn(&pid, a[0].c_str(), &actions, &attr, ca.data(), ce.data());
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     if (rc != 0) {
@@ -283,8 +296,9 @@ Result<pid_t> spawnGroup(const std::vector<std::string>& argv, const fs::path& c
 
 bool groupAlive(pid_t group) { return group > 0 && ::killpg(group, 0) == 0; }
 
-// SIGTERM to Painter, a short wait, then the whole group killed (its aiserver child outlives it).
-void endGroup(pid_t pid, std::chrono::milliseconds grace) {
+// SIGTERM to Painter, a short wait, then the whole group killed (its aiserver child outlives it), and any of Painter's own
+// programs that left the group.
+void endGroup(pid_t pid, const RunProcesses& run, std::chrono::milliseconds grace) {
     if (pid <= 0) {
         return;
     }
@@ -304,6 +318,9 @@ void endGroup(pid_t pid, std::chrono::milliseconds grace) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         (void)::killpg(pid, SIGKILL);
         (void)::waitpid(pid, &status, WNOHANG);
+    }
+    if (!stopRunProcesses(run)) {
+        log::warn("ai: Painter: a process it started could not be stopped");
     }
 }
 
@@ -501,11 +518,9 @@ const char* doneKey(PainterStep s) {
 }
 
 json readResult(const fs::path& p) {
-    std::ifstream in(p);
-    if (!in) {
-        return json::object();
-    }
-    json j = json::parse(in, nullptr, false);
+    bool over = false;
+    const auto text = readRunFile(p, kResultCap, over);
+    const json j = text && !over ? json::parse(*text, nullptr, false) : json();
     return j.is_object() ? j : json::object();
 }
 
@@ -806,15 +821,17 @@ Result<void> PainterLane::ensureScratchLocked() {
 }
 
 bool PainterLane::cancelRunning() {
-    pid_t group = -1;
+    RunProcesses run;
     {
         const std::lock_guard lock(handleMutex_);
-        group = running_;
+        if (running_ <= 0) {
+            return false;
+        }
+        (void)::killpg(running_, SIGKILL);
+        run = runningRun_;
     }
-    if (group <= 0) {
-        return false;
-    }
-    (void)::killpg(group, SIGKILL);
+    // What left the group. A short look, as this may be the main thread: the job's own thread takes the time it needs.
+    (void)stopRunProcesses(run, std::chrono::milliseconds{100});
     return true;
 }
 
@@ -977,6 +994,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         ~Release() {
             const std::lock_guard lock(lane.handleMutex_);
             lane.running_ = -1;
+            lane.runningRun_ = {};
         }
     } release{*this};
     {
@@ -992,24 +1010,34 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     const fs::path result = runDir / "result.json";
     const fs::path outRel = fs::path("art") / "work" / asset / "maps";
     const fs::path srcRel = fs::path("art") / "src" / "painter" / (asset + ".spp");
-    fs::create_directories(project / outRel, ec);
-    fs::create_directories((project / srcRel).parent_path(), ec);
+    // Painter saves the project itself, by its path: no link may stand in for a folder on the way or for the file.
+    fs::create_directories(project / "art", ec);
+    if (auto to = openArtFolder(project / "art", outRel.lexically_relative("art")); !to) {
+        return refused(ToolErrorCode::Internal, to.error().message);
+    }
+    if (auto ok = clearArtTarget(project, project / srcRel); !ok) {
+        return refused(ToolErrorCode::Internal, ok.error().message);
+    }
     const ArtFolderState before = scanArtFolder(project);
     const auto began = std::chrono::steady_clock::now();
 
-    auto pid = spawnGroup(painterArgv(painterExecutable(c.app), c.vramBudgetMb), runDir, runDir / "painter.log");
+    // Painter runs as a normal launch, so its mark is in its environment, and only its own programs are stopped by it: what
+    // it asks of Creative Cloud's services is the person's.
+    const RunProcesses mine{.mark = newRunMark(), .byEnvironment = true, .within = c.app};
+    auto pid = spawnGroup(painterArgv(painterExecutable(c.app), c.vramBudgetMb), runDir, runDir / "painter.log", mine.mark);
     if (!pid) {
         return refused(ToolErrorCode::Internal, pid.error().message);
     }
     {
         const std::lock_guard lock(handleMutex_);
         running_ = *pid;
+        runningRun_ = mine;
     }
     json timings = json::object();
     const auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(); };
     // Whatever happens from here, Painter ends with the call and nothing half-written stays.
     const auto abandon = [&](ToolErrorCode code, const std::string& message, const std::string& recovery) {
-        endGroup(*pid, std::chrono::milliseconds{2000});
+        endGroup(*pid, mine, std::chrono::milliseconds{2000});
         std::vector<std::string> removed;
         for (const ProducedFile& f : producedFiles(project, before, scanArtFolder(project), &removed)) {
             std::error_code rm;
@@ -1112,7 +1140,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
     const std::string heightNote = done.contains("exported") && done.at("exported").is_object()
                                        ? done.at("exported").value("heightNote", std::string{})
                                        : std::string{};
-    endGroup(*pid, std::chrono::milliseconds{10000});
+    endGroup(*pid, mine, std::chrono::milliseconds{10000});
     timings["total"] = elapsed();
 
     // ---- the maps under the shared names ----
@@ -1140,9 +1168,14 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         const std::string stem = f.stem().string();
         const std::string set = stem.substr(0, stem.rfind('_'));
         const std::string out = sets.size() == 1 ? fmt::format("{}_{}.png", asset, map) : fmt::format("{}_{}_{}.png", asset, set, map);
-        fs::copy_file(f, project / outRel / out, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}': {}", out, ec.message()));
+        // Through no link on either side (ai/run_files).
+        auto from = openRunFolder(f.parent_path());
+        auto to = openArtFolder(project / "art", outRel.lexically_relative("art"));
+        const Result<void> kept = !from ? Result<void>(std::unexpected(from.error()))
+                                  : !to ? Result<void>(std::unexpected(to.error()))
+                                        : keepRunFile(*from, f.filename().string(), *to, out, "");
+        if (!kept) {
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}': {}", out, kept.error().message));
         }
         if (sets.size() == 1) {
             maps[map] = (outRel / out).generic_string();
@@ -1160,8 +1193,9 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
         if (!name.empty()) {
             handoff[kind == "smart" ? "smartMaterial" : "material"] = name;
         }
-        std::ofstream out(project / outRel / "handoff.json", std::ios::trunc);
-        out << handoff.dump(2) << "\n";
+        if (auto to = openArtFolder(project / "art", outRel.lexically_relative("art")); to) {
+            (void)keepText(*to, "handoff.json", handoff.dump(2) + "\n", "");
+        }
     }
     std::vector<std::string> removed;
     const std::vector<ProducedFile> produced = producedFiles(project, before, scanArtFolder(project), &removed);

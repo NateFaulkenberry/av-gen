@@ -140,12 +140,15 @@ public:
     // Tests: waits for the licence probe to finish; the scratch folder of this configuration.
     void waitForProbe();
     [[nodiscard]] std::filesystem::path scratch() const;
+    // The folder Studio's own files for the runs are in (the runner, the sandbox profiles, each call's script and request,
+    // the logs), which no run can write. Tests.
+    [[nodiscard]] std::filesystem::path controlFolder() const;
 
 private:
     enum class Licence : std::uint8_t { Unknown, Licensed, None };
     [[nodiscard]] Result<void> ensureScratchLocked();
-    [[nodiscard]] Result<std::filesystem::path> profileFor(const std::filesystem::path& project);
-    void probe(HoudiniConfig config, std::filesystem::path scratch);
+    [[nodiscard]] Result<std::filesystem::path> profileFor(const std::filesystem::path& project, const std::string& mark);
+    void probe(HoudiniConfig config, std::filesystem::path scratch, std::filesystem::path control);
     api::CallResult run(const nlohmann::json& arguments, const std::filesystem::path& project,
                         const std::function<bool()>& cancelled, const std::string& owner);
     void learnFromResult(const nlohmann::json& result);
@@ -156,6 +159,7 @@ private:
     // The session: one Houdini serving one art delegation's calls (under mutex_).
     struct Session {
         pid_t pid = -1;     // its process group
+        std::string mark;   // its run's mark (ai/run_processes)
         int input = -1;     // its request pipe (descriptor 3 in Houdini): one request path per line
         std::string owner;  // the art delegation it serves
         std::filesystem::path project;
@@ -172,6 +176,7 @@ private:
     mutable std::mutex mutex_;
     HoudiniConfig config_;
     std::filesystem::path scratch_;
+    std::filesystem::path control_; // Studio's files for the runs: the sandbox reads it, never writes it
     Licence licence_ = Licence::Unknown;
     std::string licenceProblem_;
     nlohmann::json capabilities_ = nlohmann::json::object();
@@ -184,6 +189,8 @@ private:
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // the run's process group
     pid_t probing_ = -1; // the probe's process group
+    std::string runningMark_; // their marks
+    std::string probingMark_;
 };
 
 } // namespace avgen::ai

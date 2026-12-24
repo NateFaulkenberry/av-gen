@@ -45,6 +45,8 @@ void DelegationLedger::reset() {
         parentOf_.clear();
         messages_.clear();
         calls_.clear();
+        list_.clear();
+        listed_.clear();
     }
     changed_.notify_all();
 }
@@ -53,6 +55,20 @@ Delegation* DelegationLedger::findLocked(const std::string& id) {
     for (Delegation& d : delegations_) {
         if (d.id == id) {
             return &d;
+        }
+    }
+    return nullptr;
+}
+
+Delegation* DelegationLedger::ofTaskLocked(const StreamEvent& e) {
+    if (!e.taskToolUseId.empty()) {
+        return findLocked(e.taskToolUseId);
+    }
+    if (!e.taskId.empty()) {
+        for (Delegation& d : delegations_) {
+            if (d.taskId == e.taskId) {
+                return &d;
+            }
         }
     }
     return nullptr;
@@ -85,6 +101,12 @@ void DelegationLedger::observe(const StreamEvent& e) {
             if (!e.messageId.empty()) {
                 messages_[e.messageId] = Message{role, e.messageUsage};
             }
+            if (e.error == "rate_limit" && !e.parentToolUseId.empty()) { // ADR-3272: how an agent in the background says it
+                if (Delegation* d = findLocked(e.parentToolUseId); d != nullptr) {
+                    d->rateLimited = true;
+                    d->endedByLimit = true;
+                }
+            }
             for (const StreamToolUse& use : e.toolUses) {
                 if (e.parentToolUseId.empty() && isAgentTool(use.name)) {
                     if (findLocked(use.id) == nullptr) {
@@ -102,15 +124,26 @@ void DelegationLedger::observe(const StreamEvent& e) {
             break;
         }
         case StreamKind::ToolResults:
-            // The Agent call's own result, on the main thread: the delegation is over, whatever else was said.
+            // The Agent call's own result, on the main thread: the delegation is over, whatever else was said, unless it says
+            // the agent was started in the background (ADR-3272).
             for (const StreamToolResult& r : e.toolResults) {
                 if (Delegation* d = findLocked(r.toolUseId); d != nullptr) {
+                    if (!r.isError && (e.asyncLaunched || d->background)) {
+                        d->background = true;
+                        if (d->taskId.empty()) {
+                            d->taskId = e.asyncAgentId;
+                        }
+                        continue;
+                    }
                     finish(*d, r.isError ? Delegation::State::Failed : Delegation::State::Completed, nowLocked());
                 }
             }
             break;
         case StreamKind::Task: {
             if (e.subtype == "task_started") {
+                if (!e.taskType.empty() && e.taskType != "local_agent") {
+                    break; // some other task of Claude Code's: no agent
+                }
                 Delegation* d = findLocked(e.taskToolUseId);
                 if (d == nullptr && !e.taskToolUseId.empty()) {
                     Delegation fresh;
@@ -126,9 +159,17 @@ void DelegationLedger::observe(const StreamEvent& e) {
                     if (!e.taskDescription.empty()) {
                         d->description = e.taskDescription;
                     }
+                    d->taskId = e.taskId;
+                    d->runId = e.taskRunId;
+                    d->background = d->background || e.taskBackground;
+                    if (std::find(list_.begin(), list_.end(), e.taskId) != list_.end()) {
+                        listed_.insert(d->id); // the list can come first
+                    }
                 }
             } else if (e.subtype == "task_notification") {
-                if (Delegation* d = findLocked(e.taskToolUseId); d != nullptr) {
+                // One that has ended keeps what it ended with; a notice for a run this ledger never started is not ours.
+                if (Delegation* d = ofTaskLocked(e); d != nullptr && d->state == Delegation::State::Running &&
+                                                     (d->runId.empty() || e.taskRunId.empty() || d->runId == e.taskRunId)) {
                     d->tokens = e.taskTotalTokens;
                     d->summary = e.taskSummary;
                     finish(*d,
@@ -144,6 +185,20 @@ void DelegationLedger::observe(const StreamEvent& e) {
             }
             break;
         }
+        case StreamKind::BackgroundTasks:
+            list_ = e.runningTasks;
+            // ADR-3272: an agent that was in the list of running ones and is not any more has ended, whatever became of its notice.
+            for (Delegation& d : delegations_) {
+                if (!d.background || d.taskId.empty() || d.state != Delegation::State::Running) {
+                    continue;
+                }
+                if (std::find(e.runningTasks.begin(), e.runningTasks.end(), d.taskId) != e.runningTasks.end()) {
+                    listed_.insert(d.id);
+                } else if (listed_.contains(d.id)) {
+                    finish(d, Delegation::State::Stopped, nowLocked());
+                }
+            }
+            break;
         default: break;
         }
     }
@@ -238,7 +293,7 @@ std::vector<std::string> DelegationLedger::stopAll() {
         const std::lock_guard lock(mutex_);
         for (Delegation& d : delegations_) {
             if (d.state == Delegation::State::Running) {
-                finish(d, Delegation::State::Stopped, nowLocked());
+                finish(d, d.endedByLimit ? Delegation::State::Failed : Delegation::State::Stopped, nowLocked());
                 ids.push_back(d.id);
             }
         }

@@ -42,10 +42,12 @@ inline constexpr std::string_view kScrubbedPrefix = "CLAUDE_CODE_";
 // component, refused otherwise) and `extra` variables after the scrub, each replacing an inherited one; an extra with
 // a scrubbed name is dropped, never passed. Also CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0 (U-4: a held tool call must not
 // be aborted for being quiet; see ADR-2391).
-// ADR-2413: with subagents on, `subagents` adds the three Claude Code settings the control plane relies on: no nesting
-// (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1), at most `maxConcurrent` agents at once, and no background tasks
-// (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, so a turn's `result` comes after the agents it started). They are typed
-// fields on purpose: `extra` cannot carry a CLAUDE_CODE_* name, so a test harness or a setting cannot set them.
+// ADR-2413: with subagents on, `subagents` adds two Claude Code settings the control plane relies on: no nesting
+// (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1) and at most `maxConcurrent` agents at once. They are typed fields on purpose:
+// `extra` cannot carry a CLAUDE_CODE_* name, so a test harness or a setting cannot set them.
+// ADR-3272: always CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 (it says when nothing is left to do),
+// CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0 (a tool call stays in its turn) and CLAUDE_CODE_FORK_SUBAGENT=0 (no agent has the
+// orchestrator's own tools).
 struct SubagentVariables {
     int maxConcurrent = 2;
 };

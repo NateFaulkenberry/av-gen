@@ -4,6 +4,7 @@
 
 #include "ai/director_tools.hpp"
 #include "ai/engine_tools.hpp"
+#include "ai/music_tools.hpp"
 #include "ai/persistent_changes.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
@@ -244,6 +245,7 @@ void LocalHost::installHooks(ai::ToolContext& ctx) {
 void registerAllTools(ai::ToolRegistry& registry) {
     ai::registerEngineTools(registry);
     ai::registerDirectorTools(registry);
+    ai::registerMusicTools(registry);
     registerSessionTools(registry);
     registerRenderTools(registry);
     registerAssetTools(registry);
@@ -308,7 +310,7 @@ Result<std::unique_ptr<Session>> Session::create(SessionOptions options, Host& h
     if (options.client.kind == ClientKind::StudioAgent) {
         options.permissions.liveControl = false;
     }
-    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots}) {
+    for (const auto* roots : {&options.permissions.readRoots, &options.permissions.writeRoots, &options.permissions.settingsReadRoots}) {
         for (const fs::path& root : *roots) {
             if (root.empty() || root.is_relative()) {
                 return fail("session root '{}' is not an absolute path: a root must not depend on the working "
@@ -401,21 +403,22 @@ Result<void> Session::narrow(SessionPermissions narrower) {
     return {};
 }
 
-void Session::setReadableFoldersSource(std::function<std::vector<fs::path>()> source) {
+void Session::setReadAccessSource(ReadAccessSource source) {
     const std::lock_guard lock(readableMutex_);
-    readableSource_ = std::move(source);
+    readAccessSource_ = std::move(source);
+}
+
+ReadAccessSource Session::readAccessSource() const {
+    const std::lock_guard lock(readableMutex_);
+    return readAccessSource_;
 }
 
 std::optional<std::vector<fs::path>> Session::readableFolders() const {
-    std::function<std::vector<fs::path>()> source;
-    {
-        const std::lock_guard lock(readableMutex_);
-        source = readableSource_;
-    }
+    const ReadAccessSource source = readAccessSource();
     if (!source) {
         return std::nullopt;
     }
-    return source();
+    return source().folders;
 }
 
 Result<void> Session::grantWriteRoot(const fs::path& folder) {
@@ -449,7 +452,7 @@ Result<void> Session::setTransactionSink(ai::TransactionSink* sink) {
     return {};
 }
 
-PathPolicy Session::pathsNow() const { return PathPolicy(permissions(), &host_->engine()); }
+PathPolicy Session::pathsNow() const { return PathPolicy(permissions(), &host_->engine(), readAccessSource()); }
 
 std::string Session::transactionKey(const std::string& id) const { return fmt::format("s{}/{}", id_, id); }
 
@@ -470,6 +473,14 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
                    fmt::format("'{}' is the person's: a {} session may not set performance mode", name,
                                clientKindName(client_.kind)),
                    "performance mode is set from Studio's Perform controls", json{{"field", "client"}});
+    }
+    // ADR-3203: the person's own writing of the creative direction is the person's session's alone.
+    if (name == kPersonCreativeDirectionTool && !mayWriteCreativeDirectionAsPerson(client_.kind)) {
+        return err(ai::ToolErrorCode::PermissionDenied,
+                   fmt::format("'{}' is the person's: a {} session may not write text as theirs", name,
+                               clientKindName(client_.kind)),
+                   "draft with project.set_creative_direction; the person keeps a draft as their own",
+                   json{{"field", "client"}});
     }
     // "read" and "write" are not refused here: whether a path is inside a root is the PathPolicy's answer,
     // given when the tool resolves the path it was handed (a group node needs no file at all). A session
@@ -1387,7 +1398,7 @@ ToolAvailability Session::availability(std::string_view name) {
 json Session::info(const json& toolNames) {
     app::Engine& engine = host_->engine();
     const PathPolicy paths = pathsNow();
-    json permissionsJson = paths.permissions().toJson();
+    json permissionsJson = paths.permissionsJson();
     const fs::path folder = paths.projectFolder();
     json project{{"state", engine.projectPath().empty() ? "none" : "open"},
                  {"file", engine.projectPath().empty() ? json(nullptr) : json(engine.projectPath().string())},

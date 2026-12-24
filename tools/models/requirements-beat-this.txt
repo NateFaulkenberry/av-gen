@@ -1,0 +1,9 @@
+# Conversion only: these never ship and are installed in a venv outside the repository (see fetch_beat_this.py).
+# The versions are the ones the converter was verified with (the conversion's --check compares it with PyTorch).
+torch==2.16.0
+torchaudio==2.11.1
+coremltools==9.0
+einops==0.8.2
+rotary-embedding-torch==0.9.2
+numpy==2.5.5
+soxr==1.2.0

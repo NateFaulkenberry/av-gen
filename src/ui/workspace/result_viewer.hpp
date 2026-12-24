@@ -8,6 +8,10 @@
 // the viewer or the Results panel has the keyboard; in Flip mode Space keeps flipping and the button plays. With two
 // clips shown, the second follows the first's frame.
 //
+// THE PENCIL (ADR-3271). With D held over the picture the left button draws: a freehand line, or with Shift a straight
+// arrow. The viewer only decides when a press is a stroke's (`ViewerPane::drawing`, `drawArrow`, a pencil cursor, no
+// panning); the drawing itself is the notes' (notes_panel.hpp), through the same `overlay`.
+//
 // THE NOTES' HOOK. Notes are pinned to what the viewer shows, drawn over each image it shows:
 //   - `overlay` is called once per pane, after the image and before the viewer's own captions, with a `ViewerPane`:
 //     the card (its job id, path, moment and manifest facts), the pane's screen rectangle (the clip) and the screen
@@ -49,6 +53,10 @@ struct ViewerPane {
     std::uint32_t sourceHeight = 0;
     bool ready = false;           // the image is drawn (false: loading, or it failed)
     bool marking = false;         // a left press on the picture this frame is the notes' (not the divider's)
+    // ADR-3271: a left press on the picture this frame is a pencil stroke's (D held, or a stroke begun with D still down),
+    // and `drawArrow`: it is a straight arrow (Shift was held when it began).
+    bool drawing = false;
+    bool drawArrow = false;
     // The pointer is on the viewer's stage. Asked of the stage item, not the window: the stage is a button, so it is the
     // ACTIVE item from the frame it is pressed, and `IsWindowHovered()` answers false then (ADR-2670).
     bool hovered = false;
@@ -78,6 +86,10 @@ public:
     // The transport row's Time note: a note on the moment shown (set by the host; the button shows only when it is).
     std::function<void()> timeNote;
     std::function<void(const std::filesystem::path& file)> reveal;
+    // ADR-3271: the right-click menu's "Erase drawings": whether result `job`'s picture (as shown now) has drawings, and
+    // taking them off it. Null: the item is disabled.
+    std::function<bool(const std::string& job)> hasDrawings;
+    std::function<void(const std::string& job)> eraseDrawings;
     // The notes' hook (see the top of this file).
     std::function<void(ImDrawList&, const ViewerPane&)> overlay;
 
@@ -86,6 +98,10 @@ public:
     [[nodiscard]] const std::vector<ViewerPane>& panes() const { return panes_; }
     // The pointer was over the viewer's stage in the last `draw` (the notes' keys, Delete and Esc, are the viewer's then).
     [[nodiscard]] bool hovered() const { return hovered_; }
+    // D is held over the viewer (the pencil is in hand): the app's own D shortcuts, if any, leave it.
+    [[nodiscard]] bool pencilHeld() const { return pencilHeld_; }
+    // The result in the first pane of the last `draw` ("" for none). A job, not a card: the cards are the caller's per frame.
+    [[nodiscard]] const std::string& shownJob() const { return shownJob_; }
     // A project switch: forget the pair, the view and the clips.
     void reset() {
         state_ = {};
@@ -131,6 +147,12 @@ private:
     bool scrubResume_ = false;
     bool hovered_ = false;
     bool marking_ = false;
+    SpaceGesture pencil_; // D held over the viewer: a stroke with a press, nothing on a tap (ADR-3271)
+    bool pencilHeld_ = false;
+    std::string shownJob_;
+    bool drawLatched_ = false; // a stroke began on a left press and the button is still down
+    bool drawing_ = false;
+    bool arrow_ = false;       // the stroke is an arrow (Shift at its press)
     SpaceGesture space_; // Space held over the viewer: a mark with a press, or a tap (flip, play) on release
     std::string menuJob_;                // the result the right-click menu is on, its file, and where it was opened
     std::filesystem::path menuFile_;

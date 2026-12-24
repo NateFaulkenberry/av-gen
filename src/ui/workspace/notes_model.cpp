@@ -103,7 +103,7 @@ std::size_t NotesModel::openCount() const { return open().size(); }
 int NotesModel::numberOf(std::string_view id) const {
     int k = 0;
     for (const Note& n : notes_) {
-        if (n.status == "deleted") {
+        if (n.status == "deleted" || n.kind == "drawing") {
             continue;
         }
         ++k;
@@ -112,6 +112,27 @@ int NotesModel::numberOf(std::string_view id) const {
         }
     }
     return 0;
+}
+
+std::vector<const Note*> NotesModel::openDrawings() const {
+    std::vector<const Note*> out;
+    for (const Note& n : notes_) {
+        if (n.status == "open" && n.kind == "drawing") {
+            out.push_back(&n);
+        }
+    }
+    return out;
+}
+
+std::optional<nlohmann::json> NotesModel::setMarked(std::string_view id, std::string marked) {
+    Note* n = mutableFind(id);
+    if (n == nullptr) {
+        return std::nullopt;
+    }
+    n->marked = std::move(marked);
+    nlohmann::json r = app::noteRecord(*n);
+    n->raw = r;
+    return r;
 }
 
 std::vector<const Note*> NotesModel::sentWith(std::string_view iteration) const {
@@ -144,6 +165,16 @@ std::optional<nlohmann::json> NotesModel::add(const NoteDraft& d, std::string_vi
     n.outputFrame = d.outputFrame;
     n.outputClipTime = d.outputClipTime;
     n.world = d.world;
+    if (d.kind == "drawing") {
+        n.shape = d.shape == "arrow" ? "arrow" : "line";
+        n.points = d.points;
+        for (float& v : n.points) {
+            v = static_cast<float>(clamp01(v));
+        }
+        if (n.points.size() < 2 || n.points.size() % 2 != 0) {
+            return std::nullopt;
+        }
+    }
     n.x = clamp01(d.x);
     n.y = clamp01(d.y);
     n.x2 = clamp01(d.x2);
@@ -182,23 +213,26 @@ std::optional<nlohmann::json> NotesModel::snap(std::string_view id, std::string 
     return r;
 }
 
-std::optional<nlohmann::json> NotesModel::setStatus(std::string_view id, std::string status, std::string sentIn) {
+std::optional<nlohmann::json> NotesModel::setStatus(std::string_view id, std::string status, std::string sentIn,
+                                                     std::string sentMessage) {
     Note* n = mutableFind(id);
     if (n == nullptr || !app::knownNoteStatus(status)) {
         return std::nullopt;
     }
     n->status = std::move(status);
     n->sentIn = std::move(sentIn);
+    n->sentMessage = std::move(sentMessage);
     nlohmann::json r = app::noteRecord(*n);
     n->raw = r;
     return r;
 }
 
-std::vector<nlohmann::json> NotesModel::markSent(const std::vector<std::string>& ids, const std::string& iteration) {
+std::vector<nlohmann::json> NotesModel::markSent(const std::vector<std::string>& ids, const std::string& iteration,
+                                                 const std::string& message) {
     std::vector<nlohmann::json> out;
     for (const std::string& id : ids) {
         if (const Note* n = find(id); n != nullptr && n->status == "open") {
-            if (auto r = setStatus(id, "sent", iteration)) {
+            if (auto r = setStatus(id, "sent", iteration, message)) {
                 out.push_back(std::move(*r));
             }
         }
@@ -215,6 +249,18 @@ std::vector<nlohmann::json> NotesModel::resolveSentWith(std::string_view iterati
     for (const std::string& id : ids) {
         if (auto r = setStatus(id, "resolved", {})) {
             out.push_back(std::move(*r));
+        }
+    }
+    return out;
+}
+
+std::vector<nlohmann::json> NotesModel::reopenSentWithMessage(std::string_view message) {
+    std::vector<nlohmann::json> out;
+    for (std::size_t i = 0; i < notes_.size(); ++i) {
+        if (notes_[i].status == "sent" && !message.empty() && notes_[i].sentMessage == message) {
+            if (auto r = setStatus(notes_[i].id, "open", {})) {
+                out.push_back(std::move(*r));
+            }
         }
     }
     return out;
@@ -256,6 +302,9 @@ std::string nodeLabel(const Note& n, const std::function<bool(const std::string&
 }
 
 const char* kindLabel(std::string_view kind) {
+    if (kind == "drawing") {
+        return "drawing";
+    }
     if (kind == "pin") {
         return "pin";
     }
@@ -380,7 +429,10 @@ std::string revisionBriefing(const std::vector<const Note*>& notes, const Briefi
     }
     std::string out = fmt::format(
         "Review notes from the person ({} open). Address each one and change only what it asks. A note names the node "
-        "it was made on, the moment, and the place in the frame (x, y from the top-left, 0..1).\n",
+        "it was made on, the moment, and the place in the frame (x, y from the top-left, 0..1). A [drawing] is the person's "
+        "own pencil mark (red, with a dark outline) drawn over a picture to point at something: those marks belong to the "
+        "person, not to the scene. Look at the marked picture to see what they point at, and at the clean original to see "
+        "the picture without them.\n",
         notes.size());
     if (!facts.parentSummary.empty()) {
         out += fmt::format("The previous iteration{} said: {}\n", facts.parentNumber > 0 ? fmt::format(" (#{})", facts.parentNumber) : "",
@@ -390,6 +442,27 @@ std::string revisionBriefing(const std::vector<const Note*>& notes, const Briefi
     int k = 0;
     for (const Note* n : notes) {
         ++k;
+        if (n->kind == "drawing") {
+            std::string line = fmt::format("{}. [drawing] {}", k, n->text.empty() ? std::string("no words") : "\"" + n->text + "\"");
+            line += fmt::format(" | the person drew {} in red on the picture", n->shape == "arrow" ? "an arrow" : "a line");
+            if (const std::string m = momentLabel(*n); !m.empty()) {
+                line += " | at " + m;
+            }
+            if (n->source == "result") {
+                line += " | on result " + whereLabel(*n);
+                if (!n->outputJob.empty()) {
+                    line += " (" + n->outputJob + ")";
+                }
+            }
+            if (const auto f = facts.drawingFiles.find(n->id); f != facts.drawingFiles.end()) {
+                line += " | marked picture " + f->second.marked + " | clean original " + f->second.original;
+            }
+            if (const auto it = facts.iterationNumbers.find(n->iteration); it != facts.iterationNumbers.end()) {
+                line += fmt::format(" | made on #{}", it->second);
+            }
+            out += line + "\n";
+            continue;
+        }
         std::string line = fmt::format("{}. [{}] \"{}\"", k, kindLabel(n->kind), n->text);
         line += " | node " + (n->node.empty()
                                   ? std::string("none")

@@ -251,7 +251,13 @@ void StudioShell::drawMenuBar(ShellHost& host) {
         }
         int section = std::numeric_limits<int>::min();
         bool any = false;
-        for (const Command* c : host.commands->inMenu(menu)) {
+        // A section's commands sit together whatever order they were registered in: Close Project and Import are added
+        // after the table, and in registration order the File menu met section 0 twice and drew its lists twice, so
+        // the hovered row's id was submitted twice ("2 visible items with conflicting ID!").
+        std::vector<const Command*> inOrder = host.commands->inMenu(menu);
+        std::stable_sort(inOrder.begin(), inOrder.end(),
+                         [](const Command* a, const Command* b) { return a->section < b->section; });
+        for (const Command* c : inOrder) {
             const session::Gate gate = host.commands->gateOf(*c, host.gates);
             if (!gate.visible()) {
                 continue;

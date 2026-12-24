@@ -181,7 +181,7 @@ struct AgentTask {
     // does not know is Held or Working, never Deciding.
     enum class Phase : std::uint8_t {
         Working,  // running: it holds the writer
-        Paused,   // a usage limit or a sign-in: its transaction is still open, so it still holds the writer
+        Paused,   // a usage limit, a sign-in or an error: its transaction is still open, so it still holds the writer
         Held,     // waiting on a decision about a call (U-4): its transaction is open, so it holds the writer
         Deciding, // a plan waits for the person: nothing has changed, nobody holds the writer
     };

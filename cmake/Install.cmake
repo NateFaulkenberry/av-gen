@@ -6,6 +6,8 @@
 #   share/avgen/schemas/*.json       the generated contracts (schemas/)
 #   share/avgen/docs/README.md       the package's entry point (docs/api/README.md)
 #   share/avgen/docs/api/*.md        the generated and hand-written API reference (docs/api/)
+#   share/avgen/models/beat_this/    the Beat This! model and its licence, when it has been fetched
+#                                    (cmake/BeatThisModel.cmake)
 #   VERSION.json                     `avgen --describe version`, run on the installed binary
 #   THIRD-PARTY.md                   CREDITS.md and the licences of everything linked into bin/avgen
 #
@@ -42,6 +44,13 @@ install(CODE [[
     endif()
 ]])
 
+# The Beat This! model, only when tools/models/fetch_beat_this.py has written it. It is third-party data (MIT, with the
+# training-data notes in docs/dependencies.md). The weights' checksum has one home, the header the app checks it with.
+set(AVGEN_BEAT_THIS_DIR "${CMAKE_SOURCE_DIR}/models/beat_this")
+file(STRINGS "${CMAKE_SOURCE_DIR}/src/music/providers/beat_this_model.hpp" _bt_pin REGEX "kShippedWeightsSha256")
+string(REGEX MATCH "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+" AVGEN_BEAT_THIS_WEIGHTS_SHA256 "${_bt_pin}")
+include(BeatThisModel)
+
 # ---- THIRD-PARTY.md ------------------------------------------------------------------------------
 # CREDITS.md says the libraries' licence texts must travel with a redistributed binary. Each statically
 # linked library's own licence file, read from its fetched sources at configure time; the three that
@@ -63,13 +72,18 @@ if(AVGEN_HAVE_OIDN)
 else()
     set(_avgen_oidn_sentence "Open Image Denoise is not in this build.")
 endif()
+if(AVGEN_HAVE_BEAT_THIS)
+    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (share/avgen/models/beat_this, MIT licence below). ")
+else()
+    set(_avgen_models_sentence "No third-party models are in this package. ")
+endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
     "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
     "into `bin/avgen`, and the notices for the components whose fetched sources carry no licence file.\n\n"
     "`bin/avgen` links every library below statically. It links no other third-party code: NDI and ffmpeg are "
     "loaded or started only if the user has installed them, and their licences stay the user's. "
-    "${_avgen_oidn_sentence} No third-party assets (models, textures, audio, motion data) are in this "
-    "package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
+    "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
+    "No third-party assets (textures, audio, motion data) are in this package. The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `bin/avgen`; their "
     "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir
@@ -95,6 +109,7 @@ _avgen_licence("GLM" "MIT (or the Happy Bunny Licence)" "1.0.3" "${glm_SOURCE_DI
 _avgen_licence("nlohmann/json" "MIT" "v3.12.0" "${nlohmann_json_SOURCE_DIR}" LICENSE.MIT)
 _avgen_licence("miniaudio" "MIT-0 or public domain" "0.11.25" "${miniaudio_SOURCE_DIR}" LICENSE)
 _avgen_licence("KissFFT" "BSD-3-Clause" "131.2.0" "${kissfft_SOURCE_DIR}" COPYING LICENSES/BSD-3-Clause)
+_avgen_licence("libebur128" "MIT" "v1.2.6" "${libebur128_SOURCE_DIR}" COPYING)
 _avgen_licence("fastgltf" "MIT" "v0.9.0" "${fastgltf_SOURCE_DIR}" LICENSE.md)
 _avgen_licence("meshoptimizer" "MIT" "v1.2" "${meshoptimizer_SOURCE_DIR}" LICENSE.md)
 _avgen_licence("stb" "MIT or public domain" "2c980bb" "${stb_SOURCE_DIR}" LICENSE)
@@ -114,6 +129,10 @@ _avgen_licence("Lucide (interface icons)" "ISC" "0.460.0" "${CMAKE_SOURCE_DIR}/s
 if(AVGEN_HAVE_OIDN)
     _avgen_licence("Open Image Denoise (prebuilt, dynamically linked)" "Apache-2.0" "2.3.3" "${oidn_prebuilt_SOURCE_DIR}"
                    doc/LICENSE.txt doc/third-party-programs-oneTBB.txt)
+endif()
+if(AVGEN_HAVE_BEAT_THIS)
+    _avgen_licence("Beat This! (model weights and the code they were converted with)" "MIT" "1.1.0 (final0)"
+                   "${AVGEN_BEAT_THIS_DIR}" LICENSE-beat_this.txt)
 endif()
 if(APPLE)
     _avgen_licence("Syphon-Framework" "BSD-2-Clause" "71351d4" "${syphon_SOURCE_DIR}" License.txt)

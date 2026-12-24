@@ -296,7 +296,7 @@ std::optional<JournalDelegation> parseDelegation(const nlohmann::json& j) {
     return d;
 }
 
-bool knownNoteKind(std::string_view kind) { return kind == "pin" || kind == "region" || kind == "time"; }
+bool knownNoteKind(std::string_view kind) { return kind == "pin" || kind == "region" || kind == "time" || kind == "drawing"; }
 bool knownNoteStatus(std::string_view s) { return s == "open" || s == "sent" || s == "resolved" || s == "deleted"; }
 
 namespace {
@@ -352,6 +352,14 @@ nlohmann::json noteRecord(const JournalNote& n) {
     }
     j["anchor"] = std::move(a);
     j["node"] = n.node;
+    if (n.kind == "drawing") {
+        j["stroke"] = {{"shape", n.shape}, {"points", n.points}};
+        if (!n.marked.empty()) {
+            j["marked"] = n.marked;
+        } else {
+            j.erase("marked");
+        }
+    }
     if (!n.iteration.empty()) {
         j["iteration"] = n.iteration;
     }
@@ -360,6 +368,11 @@ nlohmann::json noteRecord(const JournalNote& n) {
         j["sentIn"] = n.sentIn;
     } else {
         j.erase("sentIn");
+    }
+    if (!n.sentMessage.empty()) {
+        j["sentMessage"] = n.sentMessage;
+    } else {
+        j.erase("sentMessage");
     }
     j["at"] = n.at;
     return j;
@@ -406,12 +419,32 @@ std::optional<JournalNote> parseNote(const nlohmann::json& j) {
         }
     }
     n.node = stringOr(j, "node");
+    if (n.kind == "drawing") {
+        if (const auto s = j.find("stroke"); s != j.end() && s->is_object()) {
+            n.shape = stringOr(*s, "shape");
+            if (const auto pts = s->find("points"); pts != s->end() && pts->is_array()) {
+                for (const nlohmann::json& v : *pts) {
+                    if (v.is_number()) {
+                        n.points.push_back(v.get<float>());
+                    }
+                }
+            }
+        }
+        if (n.shape != "arrow") {
+            n.shape = "line";
+        }
+        if (n.points.size() < 2 || n.points.size() % 2 != 0) {
+            return std::nullopt;
+        }
+        n.marked = stringOr(j, "marked");
+    }
     n.iteration = stringOr(j, "iteration");
     n.status = stringOr(j, "status");
     if (!knownNoteStatus(n.status)) {
         n.status = "open";
     }
     n.sentIn = stringOr(j, "sentIn");
+    n.sentMessage = stringOr(j, "sentMessage");
     n.at = stringOr(j, "at");
     n.raw = j;
     return n;
