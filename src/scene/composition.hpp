@@ -49,6 +49,8 @@
 #include "scene/tree_rig.hpp"
 #include "scene/pose_layers.hpp"
 #include "scene/root_motion.hpp"
+#include "contact/crowd_tally.hpp"
+#include "contact/recorder.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "nav/grid_surface.hpp"
@@ -1042,6 +1044,17 @@ public:
         std::uint64_t key = 0;
     };
     class PoseReplay; // composition.cpp
+    // ADR-3231: what touches what, recorded at the end of every step -- a play's frame, and each step a seek
+    // replays -- and carried in the seek's checkpoints. Off until something reads contacts, and then a scene costs
+    // nothing for them.
+    void setContactRecording(bool on);
+    [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // Also work out, in a seek, how far each foot was drawn from the ground it was put on. It poses those characters
+    // at every step replayed, so only a scan asks for it. By record.
+    void setContactMeasuring(bool on);
+    [[nodiscard]] const std::vector<contact::DrawnFoot>& drawnFeet() const { return drawnFeet_; }
+    // What the navigated crowd touches up to `seconds`, counted by running a copy of it.
+    [[nodiscard]] contact::CrowdTally tallyCrowd(double seconds, const std::function<bool()>& cancelled = {});
     void setClipCueSource(ClipCueSource source) { clipCues_ = std::move(source); }
     void seekWithDirector(double seconds, params::ParameterSet& params, entity::SeekBudget budget,
                           double step = 1.0 / 60.0, entity::ReplaySignalSource* signals = nullptr);
@@ -2454,6 +2467,9 @@ private:
         [[nodiscard]] const std::string& nodeName() const { return node_; }
         [[nodiscard]] const std::string& entityName() const { return entity_.desc().name; }
         [[nodiscard]] const entity::Entity& entity() const { return entity_; }
+        // Which clip the body's motion provider has it in, and where in it. False when no provider poses it: the
+        // rig's own player does.
+        [[nodiscard]] bool playing(const SkinnedRig& rig, contact::Playing& out) const;
         // The joint's transform in the entity's own frame -- the rig's model space. False when
         // this node carries no rig, no rig of its carries the joint, or the rig has not been posed.
         [[nodiscard]] bool jointTransform(std::string_view joint, scene::Transform& out) const override;
@@ -2525,6 +2541,30 @@ private:
         entity::MotionChainResult chainResult_;
     };
     ClipCueSource clipCues_;
+    // ADR-3231, all of it in composition_contact.cpp.
+    struct ContactSlot { // one for each of the recorder's bodies
+        CompositionNode* node = nullptr;
+        const AnimationSink* sink = nullptr;
+        RigId rig = kInvalidRig; // kInvalidRig: a thing
+    };
+    std::unique_ptr<contact::Recorder> contacts_;
+    std::vector<ContactSlot> contactSlots_;
+    std::vector<contact::BodyStep> contactBodies_;
+    bool contactMeasuring_ = false;
+    std::vector<contact::DrawnFoot> drawnFeet_;
+    std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
+    bool contactsStale_ = true;    // the scene was flattened again
+    std::string contactTerrain_;   // the terrain node's name
+    std::vector<std::string> contactTerrainSurfaces_; // one for each biome
+    void refreshContacts();
+    // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
+    // With `within`, only the part below that node counts.
+    [[nodiscard]] bool shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
+                                        const CompositionNode* within = nullptr) const;
+    // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
+    void recordContacts(double now, const world::HistoryAutomation* automation);
+    [[nodiscard]] contact::Ground contactGround(const glm::vec3& from, float reach) const;
+    [[nodiscard]] static Transform composed(const Transform& outer, const Transform& inner);
     std::vector<std::unique_ptr<AnimationSink>> animationSinks_;
     // ADR-623/ADR-650: one motion database per (skeleton, feature config), shared by every body
     // that matches on it. Built on first use from the rig's own clips.

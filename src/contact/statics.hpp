@@ -1,0 +1,128 @@
+#pragma once
+
+// The things that do not move, as the detectors see them (ADR-3232): the surfaces a foot or a landing craft can come
+// down on, and the plants a body can brush. Built once from the flattened scene, whatever program the models came
+// from, and asked at every step. The terrain is not here: a height field answers for itself (scene::IGroundQuery).
+
+#include "scene/camera_route_mesh.hpp"
+#include "scene/scene_types.hpp"
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace avgen::contact {
+
+// Items by where they are on the ground. An item wide enough to be in very many cells is in every answer instead.
+class XzGrid {
+public:
+    void clear();
+    void add(glm::vec2 lo, glm::vec2 hi); // item n is the n-th added
+    void build(float cell);
+    // Calls `fn(item)` once for each item whose cells the box touches, in ascending item order.
+    void visit(glm::vec2 lo, glm::vec2 hi, const std::function<void(std::uint32_t)>& fn) const;
+    [[nodiscard]] std::size_t size() const { return boxes_.size(); }
+
+private:
+    struct Box {
+        glm::vec2 lo, hi;
+    };
+    [[nodiscard]] glm::ivec2 cellOf(glm::vec2 p) const;
+    std::vector<Box> boxes_;
+    std::vector<std::uint32_t> wide_;
+    std::vector<std::uint32_t> start_, items_; // per cell
+    glm::vec2 origin_{0.0f};
+    glm::ivec2 cells_{0};
+    float cell_ = 1.0f;
+    mutable std::vector<std::uint32_t> found_;
+};
+
+struct GroundHit {
+    bool found = false;
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    std::uint32_t piece = 0;
+};
+
+// Meshes to stand on. A model is indexed when something first comes over it, so a city costs nothing until walked.
+class SolidMeshes {
+public:
+    using MeshFn = std::function<std::shared_ptr<const scene::MeshData>()>;
+    struct Piece {
+        std::string node;    // what a contact says was touched
+        std::string surface; // what it is made of
+        std::int32_t instance = -1;
+        bool water = false;
+    };
+
+    void clear();
+    // `lo` and `hi` are the mesh's own box. Copies of one model pass the same `mesh` (what this returned before).
+    [[nodiscard]] std::uint32_t addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi);
+    void addPiece(std::uint32_t mesh, const glm::mat4& toWorld, Piece piece);
+    void build();
+
+    // The first surface met going straight down from `straight`, no further than `reach`. That is the rule for layered
+    // ground: a floor, a bridge or a rock ledge below it hides what is under it, and a ceiling above it is not
+    // ground at all.
+    [[nodiscard]] GroundHit below(const glm::vec3& straight, float reach) const;
+    [[nodiscard]] const Piece& piece(std::uint32_t i) const { return pieces_[i].piece; }
+    [[nodiscard]] std::size_t size() const { return pieces_.size(); }
+    [[nodiscard]] std::size_t indexed() const; // models indexed so far
+
+private:
+    struct Mesh {
+        MeshFn load;
+        glm::vec3 lo, hi;
+        mutable std::unique_ptr<scene::route::TriBvh> bvh;
+    };
+    struct Placed {
+        std::uint32_t mesh = 0;
+        glm::mat4 toWorld, toLocal;
+        float top = 0.0f, bottom = 0.0f;
+        Piece piece;
+    };
+    std::vector<Mesh> meshes_;
+    std::vector<Placed> pieces_;
+    XzGrid grid_;
+};
+
+struct Plant {
+    glm::vec3 root{0.0f};
+    float radius = 0.1f; // the part a body pushes against
+    float height = 0.5f;
+    std::uint32_t kind = 0;      // into PlantField::kind
+    std::int32_t instance = -1;
+};
+
+class PlantField {
+public:
+    struct Kind {
+        std::string node;
+        std::string surface;
+    };
+    void clear();
+    [[nodiscard]] std::uint32_t addKind(Kind kind);
+    void add(const Plant& plant);
+    void build();
+    [[nodiscard]] const Plant& operator[](std::uint32_t i) const { return plants_[i]; }
+    [[nodiscard]] const Kind& kind(const Plant& p) const { return kinds_[p.kind]; }
+    [[nodiscard]] const std::vector<Kind>& kinds() const { return kinds_; }
+    [[nodiscard]] std::size_t size() const { return plants_.size(); }
+    [[nodiscard]] bool empty() const { return plants_.empty(); }
+    void near(glm::vec2 lo, glm::vec2 hi, const std::function<void(std::uint32_t)>& fn) const { grid_.visit(lo, hi, fn); }
+
+private:
+    std::vector<Kind> kinds_;
+    std::vector<Plant> plants_;
+    XzGrid grid_;
+};
+
+// How much of a plant this tall and this wide a passing body pushes against: a tree's stem, a bush's leaves.
+[[nodiscard]] float plantReach(float height, float halfWidth);
+
+} // namespace avgen::contact
