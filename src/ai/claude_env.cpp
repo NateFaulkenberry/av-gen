@@ -83,8 +83,13 @@ Result<std::vector<std::string>> accountEnvironment(const std::filesystem::path&
     if (session.subagents) {
         env->push_back("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1");
         env->push_back("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=" + std::to_string(std::max(1, session.subagents->maxConcurrent)));
-        env->push_back("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1");
     }
+    // ADR-3272: agents work in the background, so the orchestrator can answer the person meanwhile. Three more settings go
+    // with that: it says when nothing is left to do; a long MCP call stays in the turn that made it (a decision or a hold
+    // keeps one open); and no agent is a copy of the orchestrator with the orchestrator's tools.
+    env->push_back("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1");
+    env->push_back("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0");
+    env->push_back("CLAUDE_CODE_FORK_SUBAGENT=0");
     for (const auto& [name, value] : session.extra) {
         if (name.empty() || name.find('=') != std::string::npos || isScrubbed(name)) {
             continue;

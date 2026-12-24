@@ -1,8 +1,11 @@
 #include "ai/art_sandbox.hpp"
 
+#include "ai/run_processes.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
 #include <system_error>
 
 #include <unistd.h>
@@ -183,6 +186,9 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
         }
         out += ")\n";
     }
+    out += ";; Starting: only by exec, above. An application opened through Launch Services, a launchd job or another\n";
+    out += ";; application asked by an Apple event is no child of this run: it would have no sandbox and outlive the run.\n";
+    out += "(deny lsopen)\n(deny job-creation)\n(deny appleevent-send)\n";
     out += ";; Signals: only to the run's own processes (the apps it started), never to the person's (ADR-3090).\n";
     out += "(deny signal)\n";
     out += "(allow signal (target same-sandbox))\n";
@@ -200,6 +206,15 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += ";; Preferences: an app saves them through the cfprefsd daemon, which writes ~/Library/Preferences itself, so no\n";
     out += ";; file rule above covers them. Closed here: a run's preference saves fail and nothing of the person's changes.\n";
     out += "(deny mach-lookup (global-name \"com.apple.cfprefsd.daemon\") (global-name \"com.apple.cfprefsd.agent\"))\n";
+    if (!sandbox.runMark.empty()) {
+        for (const char c : sandbox.runMark) {
+            if (std::isalnum(static_cast<unsigned char>(c)) == 0 && c != '.' && c != '-') {
+                return fail("art sandbox: the run's mark '{}' has a character the profile cannot quote", sandbox.runMark);
+            }
+        }
+        out += ";; This run's mark: a service nobody offers, denied here alone, by which Studio finds the run's processes.\n";
+        out += runMarkRule(sandbox.runMark);
+    }
     return out;
 }
 

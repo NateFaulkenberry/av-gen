@@ -80,6 +80,7 @@ void addOverlayTests(std::vector<TestDef>& out);
 void addInputTests(std::vector<TestDef>& out);
 void addLayoutTests(std::vector<TestDef>& out);
 void addProjectTests(std::vector<TestDef>& out);
+void addDirectionTests(std::vector<TestDef>& out); // ADR-3203
 void addSceneTests(std::vector<TestDef>& out);
 void addAssetTests(std::vector<TestDef>& out);
 void addRenderTests(std::vector<TestDef>& out);
@@ -100,6 +101,7 @@ void addUiBatchTransportTests(std::vector<TestDef>& out);
 void addUiBatchSpinnerTests(std::vector<TestDef>& out);
 void addUiBatchGotoTests(std::vector<TestDef>& out);
 void addUiBatchSentTests(std::vector<TestDef>& out);
+void addUiBatchPencilTests(std::vector<TestDef>& out); // ADR-3271
 void addUiBatchStopTests(std::vector<TestDef>& out);
 
 } // namespace avgen::app::e2e

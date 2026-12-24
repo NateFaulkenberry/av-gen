@@ -13,6 +13,8 @@
 //   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on), except the
 //            localhost ports a lane names (Houdini's licence server)
 //   signals  only to the run's own processes; never to Studio or any other process of the person's (ADR-3090)
+//   launch   nothing through Launch Services, launchd or an Apple event: what those start is no child of the run's and
+//            has no sandbox (ADR-3193)
 //   never    `<home>/.claude`, `<home>/Library/Keychains` and `/Library/Keychains` (no read, no write, whatever any rule
 //            above says), the Security server's Mach services (the Keychain's other door), the preferences daemon
 //            cfprefsd (preference saves go through it, not through a file the run opens, and it writes the person's
@@ -54,6 +56,8 @@ struct ArtSandbox {
     // Name prefixes no rule can open: every path that starts with one ("<home>/Library/Preferences/com.adobe." closes
     // each com.adobe.* file there, loose files a folder rule cannot name).
     std::vector<std::filesystem::path> neverOpenPrefixes;
+    // This run's mark (ai/run_processes), by which every process of it can be found and stopped. Empty: none.
+    std::string runMark;
 };
 
 // The locations no rule can open, for `home`: `<home>/.claude`, `<home>/Library/Keychains`, `/Library/Keychains`.

@@ -87,6 +87,12 @@ void uninstall(params::Timeline& timeline, params::ParameterSet& params, LayerSi
 // composition ignores a request identical to the one already in force.
 void applyAnimation(const Sequence& sequence, scene::Composition& composition, double seconds);
 
+// ADR-3230: those cues as a seek replays them, so a rig fading out of one clip into another fades out of the
+// clip a play would have had it in. Refers to `sequence`, `scheduled` and `composition`: for the seek being made.
+[[nodiscard]] scene::Composition::ClipCueSource replayedCues(const Sequence& sequence,
+                                                             std::span<const ScheduledClip> scheduled,
+                                                             scene::Composition& composition);
+
 // ADR-758: an actor that moves an entity's node, as the performance the composition applies to that
 // entity -- its span (first to last key or path time), and its pose at a time as a pure function of
 // the actor: position; speed from the path's own velocity, for the gait; heading from explicit

@@ -14,8 +14,9 @@
 //   art           avgen-art         asset.import, asset.get, render.capture, the reads and the   opus, high
 //                                   application tools of the art lane (Blender, Houdini: ADR-2419, ADR-3091)
 //
-// No nesting and no background tasks are Claude Code settings Studio passes through the environment
-// (claude_env::SessionVariables::subagents), so a turn's `result` comes after every agent it started has finished.
+// No nesting is a Claude Code setting Studio passes through the environment (claude_env::SessionVariables::subagents).
+// Every agent works in the background (its definition says so; ADR-3272), so the orchestrator can answer the person
+// meanwhile: a turn's `result` does not mean its agents have finished (ai/request_flow).
 //
 // Nothing here reads a file, the environment or a credential. The generated text is Studio's own, never the project's.
 

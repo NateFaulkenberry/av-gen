@@ -5,7 +5,7 @@
 // Everything the Create workspace and the project bar need from U-20 and its follow-ups goes through this file, as
 // plain values, so the views and their `*_logic` never name the control plane's own types for these:
 //
-//   pauseOf(task)          `TaskState::Paused` and its `TaskPause` (a usage limit, or a needed sign-in)
+//   pauseOf(task)          `TaskState::Paused` and its `TaskPause` (a usage limit, a needed sign-in, or an error)
 //   contextSummarised(t)   `AgentTask::contextSummarised()`: the conversation was restarted, briefed from the journal
 //   resume(plane)          `ControlPlane::resumeCurrentTask()`: continue on the account that is active now, one undo
 //   stop(plane, keep)      `ControlPlane::stopCurrentTask(keep)`: end it, keeping or undoing what it changed
@@ -30,7 +30,7 @@ namespace avgen::ui::workspace::claude {
 
 // Why a task is Paused, copied from the control plane.
 struct Pause {
-    enum class Reason : std::uint8_t { UsageLimit, SignIn };
+    enum class Reason : std::uint8_t { UsageLimit, SignIn, Error };
     Reason reason = Reason::UsageLimit;
     std::string account;             // the account that hit it (an id)
     std::string message;             // Claude Code's own words

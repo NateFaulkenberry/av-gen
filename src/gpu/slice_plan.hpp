@@ -17,8 +17,8 @@
 namespace avgen::gpu {
 
 // A band begins and ends on a multiple of this many rows. Screen derivatives (`fwidth`) came out unlike the whole pass's in
-// bands of 8, 16, 22 and 90 rows and equal to the bit in bands of 32, 64, 96 and 128 (measured). The likely reason, not proved, is
-// that the GPU draws in 32-pixel tiles.
+// bands of 8, 16, 22 and 90 rows and equal to the bit in bands of 32, 64, 96 and 128 (measured). The likely
+// reason, not proved, is that the GPU draws in 32-pixel tiles.
 inline constexpr std::uint32_t kBandRowStep = 32;
 
 struct SliceTuning {

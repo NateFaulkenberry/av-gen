@@ -73,7 +73,7 @@ enum class IterationStatus : std::uint8_t {
     Stopped,          // cancelled by the person; rolled back
     Declined,         // the person rejected the proposal; nothing changed
     NoOutcome,        // the journal started it but holds no outcome: the run that made it ended first
-    Paused,           // Claude Code stopped at a usage limit or a needed sign-in; its transaction is still open
+    Paused,           // Claude Code stopped at a usage limit, a needed sign-in or an error; its transaction is still open
     // U-4 (ADR-2391): the task is Held, which is the project's, not the account's. Nothing writes; its transaction is open.
     HeldDecision,     // the engine asks the person a question ("Waiting for you")
     HeldShow,         // a show is running ("Held while the show runs")
@@ -115,12 +115,23 @@ struct Iteration {
     // when it ended (this run); an earlier run's are read from the journal's outcome.
     std::optional<double> weeklyBefore;
     std::optional<double> weeklyAfter;
+    // ADR-3272: the conversation inside a running iteration, this run. The first messages are the ones it was started with.
+    struct Said {
+        std::size_t first = 0;   // messages it was started with
+        std::size_t persons = 0; // person's message ids given so far
+        std::map<std::string, std::string> ids; // the plane's message id -> the journal's
+        std::size_t messages = 0; // of the task's, already recorded or returned
+        std::size_t replies = 0;  // of the task's, already recorded
+        std::set<std::string> returned; // already handed back
+    } said;
     [[nodiscard]] bool live() const { return task != nullptr; }
 };
 
-// The journal's message ids: `<iteration>/p<k>` (the person's k-th, from 1) and `<iteration>/o` (the orchestrator's).
+// The journal's message ids: `<iteration>/p<k>` (the person's k-th, from 1), `<iteration>/o` (the orchestrator's closing
+// words) and `<iteration>/o<k>` (what it said before those, ADR-3272).
 [[nodiscard]] std::string personMessageId(std::string_view iteration, std::size_t k);
 [[nodiscard]] std::string orchestratorMessageId(std::string_view iteration);
+[[nodiscard]] std::string orchestratorReplyId(std::string_view iteration, std::size_t k);
 // An agent's closing message: `<iteration>/a/<tool_use id>` (ADR-2420).
 [[nodiscard]] std::string agentMessageId(std::string_view iteration, std::string_view toolUseId);
 // The prompt a turn sends for the person's messages: each verbatim, separated by a blank line.
@@ -179,6 +190,11 @@ public:
     // The person's messages a task was submitted with (verbatim, in order), written as `message` records when `sync`
     // first sees the task. A task with none (started elsewhere: the Director, `--ai-prompt`) gets its prompt as one.
     void expectMessages(std::string taskId, std::vector<std::string> messages);
+    // ADR-3272: the journal's id for a message delivered into a running task. `sync` writes the message once it was read, and
+    // each reply once it is known not to be the closing one, in the order of the conversation.
+    std::string messageId(std::string_view iteration, const std::string& deliveredId);
+    // The delivered messages that came back unread since the last call: (journal id, the person's words), oldest first.
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> takeReturned();
     // The Claude account `sync` stamps on the iterations it adopts from now on.
     void setAccount(std::string account) { account_ = std::move(account); }
     // ADR-2450: reads the account's weekly utilisation now (0..1; nothing when Claude Code reported no weekly figure).
@@ -204,6 +220,8 @@ public:
     [[nodiscard]] const std::string& runToken() const { return runToken_; }
 
 private:
+    void syncSaid(Iteration& it, std::string_view at, std::vector<nlohmann::json>& records);
+    [[nodiscard]] Iteration* mutableFind(std::string_view id);
     std::vector<Iteration> iterations_;
     std::vector<app::JournalMessage> messages_;
     std::map<std::string, std::vector<std::string>> expected_; // task id -> the person's messages
@@ -261,19 +279,17 @@ struct ComposerFacts {
     bool projectOpen = false;
     bool taskRunning = false; // a task is running, paused or waits for a decision (the plane runs one at a time)
     bool hasText = false;
-    std::size_t waiting = 0;  // messages kept for the orchestrator's next turn
+    bool takesMessages = false; // ADR-3272: the running request is this project's and reads a message now
+    std::size_t waiting = 0;  // messages Studio holds: the running request takes none, or gave them back unread
     std::size_t openNotes = 0; // notes that go with the next message (Send carries them)
     bool showActive = false;  // a show is running: nothing is sent on its own
 };
-// Send: while an iteration runs, Send keeps the message for the next turn ("N waiting"); otherwise it starts one with
-// the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
+// Send: while an iteration runs, Send delivers the message into it (ADR-3272), or keeps it ("N waiting") when it takes none
+// now; otherwise it starts one with the waiting messages and the draft. (During a show the registry holds Send: it is not live-safe.)
 [[nodiscard]] session::Gate sendGate(const ComposerFacts& f);
 [[nodiscard]] session::Gate stopGate(const ComposerFacts& f);
-// C1: sending with open notes starts the next iteration with them in its briefing. It needs notes, and it never queues: the
-// notes wait for the running iteration to end.
-[[nodiscard]] session::Gate revisionGate(const ComposerFacts& f, std::size_t openNotes);
 // What Send does now.
-enum class SendAction : std::uint8_t { Start, Queue };
+enum class SendAction : std::uint8_t { Start, Deliver, Queue };
 [[nodiscard]] SendAction sendAction(const ComposerFacts& f);
 // The waiting messages go on their own when the iteration they waited for ends Done or Failed. After a Stop, a
 // decline or a pause they stay until the person sends (they may no longer want them).
@@ -373,12 +389,27 @@ public:
         return submit(std::vector<std::string>{std::move(request)}, now);
     }
 
-    // Messages typed while an iteration runs: kept, listed as "N waiting", and sent as the orchestrator's next turn
-    // (`flushWaiting`). Cleared on a project switch.
+    // What only the workspace knows, asked at the moment something is sent, also when `update` sends what was held.
+    struct Host {
+        std::function<BriefingFacts()> facts; // for the open notes' briefing; asked only when notes go
+        std::function<bool()> typingNote;     // a note's words are being typed: what is held waits for them
+        std::function<void()> notesSent;      // notes went with a message
+    };
+    Host host;
+
+    // Whatever sends, the notes open at that moment go with it: with the first message when several go one by one. Notes
+    // stay open when it is refused.
+    // ADR-3272: a message into the running iteration; messages held go first. With no words and notes still open the notes'
+    // default request is sent. False when the iteration takes none now: nothing is lost, and the words are the caller's.
+    bool deliver(std::string words);
+    // Messages typed while an iteration runs that takes none (it is paused, a plan waits): kept, listed as "N waiting",
+    // and delivered when it goes on, or sent as the next request when it ends (`flushWaiting`). A message delivered and not
+    // read is here again. Cleared on a project switch.
     void queue(std::string text) { waiting_.push_back(std::move(text)); }
     [[nodiscard]] const std::vector<std::string>& waiting() const { return waiting_; }
     void clearWaiting() { waiting_.clear(); }
-    // Starts the next iteration with the waiting messages, then `draft` when it is not empty. False when refused.
+    // Starts the next iteration with the waiting messages, then `draft` when it is not empty, and the open notes (alone:
+    // their default request). False when refused: the messages are still held.
     bool sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now);
 
     // C1: the notes. The commands change the model and return the journal record; `record` appends it (to memory only
@@ -389,12 +420,8 @@ public:
     void record(const std::vector<nlohmann::json>& noteRecords);
     // A new note from a gesture, on the newest iteration (empty when none yet). Returns its id ("" when refused).
     std::string addNote(const NoteDraft& draft, std::chrono::system_clock::time_point now);
-    // The next iteration, carrying the open notes in its briefing (`revisionBriefing`): the prompt is `words`, or
-    // `kRevisionDefaultRequest` when the person typed none. The notes are marked sent with the new iteration. False when
-    // refused (no notes, a task running, no plane).
-    bool requestRevision(std::string words, const BriefingFacts& hostFacts, std::chrono::system_clock::time_point now);
-    // What `requestRevision` would send, for the card ("2 notes attached") and the gate.
-    [[nodiscard]] BriefingFacts briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const;
+    // What the open notes' briefing is made with: the host's facts, and the iterations' numbers.
+    [[nodiscard]] BriefingFacts briefingFacts() const;
     // Iterations whose notes the iteration addressed and the person has not settled: (iteration id, its number, notes).
     struct Addressed {
         std::string iteration;
@@ -417,6 +444,15 @@ public:
 
 private:
     void adoptProject(std::set<std::string> foreign);
+    [[nodiscard]] const Iteration* runningHere() const; // the plane's running task, when it is this project's
+    struct NotesToSend {
+        std::vector<std::string> ids;
+        std::string briefing; // empty without notes
+    };
+    [[nodiscard]] NotesToSend notesToSend() const;
+    void notesWent(const NotesToSend& notes, const std::string& iteration, const std::string& message = {});
+    bool deliverOne(std::string words); // with the open notes
+    bool deliverWaiting();
     // C1: notes sent with an iteration that did not finish are open again; ones whose iteration is Done wait for the
     // person (`addressed`).
     void settleNotes();

@@ -211,6 +211,11 @@ private:
         return model_.composerFacts(!draft_.empty() || !attached_.empty());
     }
     [[nodiscard]] std::string sendBody() const; // the draft with the attached files named
+    // ADR-3271: before Send, the open drawings' marked pictures are written and named in the briefing; false when a
+    // picture could not be made (the drawings still go, without it).
+    void prepareDrawings(BriefingFacts& facts);
+    // Undo steps for drawings that were sent, or whose result is gone, are taken out of the history (no dead steps).
+    void pruneDrawingUndo(const std::set<std::string>* presentJobs);
     void drawAttachments();
     void removeAttachment(std::size_t index);
     [[nodiscard]] const Iteration* selected() const;

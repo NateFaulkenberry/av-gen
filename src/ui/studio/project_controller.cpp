@@ -357,6 +357,53 @@ bool ProjectController::repair(const session::ToolId& toolId, json args, const c
     return true;
 }
 
+bool ProjectController::setDirection(const std::string& field, std::string text) {
+    return writeDirection(json{{"field", field}, {"text", std::move(text)}});
+}
+
+std::uint64_t ProjectController::documentId() {
+    const std::string file = store_->session.project.file;
+    if (file != documentFile_) {
+        const bool saving = running_ == "save" || running_ == "saveAs";
+        const bool renamed = !file.empty() && (saving || fs::path(file).lexically_normal().string() == savedTo_);
+        if (!renamed) {
+            ++documentId_;
+        }
+        documentFile_ = file;
+    }
+    return documentId_;
+}
+
+bool ProjectController::keepDirection(const std::string& field) {
+    return writeDirection(json{{"field", field}, {"keep", true}});
+}
+
+// Several of these can be in flight at once (the person leaves one box and goes straight into the next): the client runs
+// them in the order they were made.
+bool ProjectController::writeDirection(json args) {
+    if (!store_->session.projectOpen()) {
+        return false;
+    }
+    ++directionInFlight_;
+    std::weak_ptr<bool> alive = alive_;
+    session::CallSpec spec;
+    spec.onDone = [this, alive](const api::CallResult& r) {
+        if (!alive.lock()) {
+            return;
+        }
+        --directionInFlight_;
+        stateKey_ = 0; // project.get_state is read again: the boxes show what the engine now holds
+        if (!r.success) {
+            store_->notify({.severity = Severity::Error,
+                            .title = "Couldn't change the creative direction" + (r.error ? ": " + r.error->message : std::string{}),
+                            .source = "Project"},
+                           Clock::now());
+        }
+    };
+    (void)client_->call(tool::project_write_creative_direction, std::move(args), std::move(spec));
+    return true;
+}
+
 bool ProjectController::locate(const fs::path& from, const fs::path& to) {
     if (!recent_->relocate(from, to)) {
         return false;
@@ -503,6 +550,7 @@ void ProjectController::finished(const FlowStep& step) {
         } else if (what == "save" && hooks_.becameCurrent && !store_->session.project.file.empty()) {
             hooks_.becameCurrent(store_->session.project.file);
         }
+        savedTo_ = (what == "save" || what == "saveAs") ? d.file.lexically_normal().string() : std::string{};
         if (what == "save" || what == "saveAs") {
             store_->notify({.severity = Severity::Success, .title = "Saved", .source = "Project", .toast = true},
                            now);

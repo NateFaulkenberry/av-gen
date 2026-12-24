@@ -27,6 +27,7 @@ struct ChipDrawn {
     bool busy = false;
     float glyphAngle = 0.0f; // radians; only when busy
     std::size_t draws = 0;
+    std::string text; // the words it showed last
 };
 [[nodiscard]] ChipDrawn chipDrawn(const char* id);
 

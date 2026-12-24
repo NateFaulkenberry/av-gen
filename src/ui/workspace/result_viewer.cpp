@@ -42,6 +42,23 @@ void caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU3
     dl.AddText(toIm(x + padX, y + padY), colour, text.c_str());
 }
 
+// The pencil where the pointer is while D is held over the picture: its tip at the pointer, drawn over everything (a
+// slanted body in the pen's red with a dark outline); an arrow's pencil carries a small arrowhead at its foot.
+void drawPencilCursor(ImDrawList& dl, ImVec2 tip, bool arrow) {
+    const ImU32 dark = palette().penOutline;
+    const ImU32 red = palette().pen;
+    const ImVec2 a(tip.x + 2.0f, tip.y - 2.0f);
+    const ImVec2 b(tip.x + 15.0f, tip.y - 15.0f);
+    dl.AddLine(a, b, dark, 8.0f);
+    dl.AddLine(a, b, red, 5.0f);
+    dl.AddCircleFilled(tip, 2.5f, dark);
+    dl.AddCircleFilled(tip, 1.5f, red);
+    if (arrow) {
+        const ImVec2 c(tip.x + 7.0f, tip.y + 9.0f);
+        dl.AddTriangleFilled(ImVec2(c.x - 5.0f, c.y - 5.0f), ImVec2(c.x + 5.0f, c.y - 5.0f), ImVec2(c.x, c.y + 3.0f), dark);
+    }
+}
+
 bool isClipCard(const ResultCard& c) { return c.kind == ResultKind::Clip && !c.video.empty() && c.present; }
 
 // "0:03.20": minutes, then seconds to the hundredth.
@@ -214,6 +231,11 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     info.card = card;
     info.pane = visible;
     info.marking = marking_;
+    info.drawing = drawing_;
+    info.drawArrow = arrow_;
+    if (panes_.empty()) {
+        shownJob_ = card != nullptr ? card->job : std::string();
+    }
     info.hovered = hovered_;
     if (card == nullptr) {
         panes_.push_back(info);
@@ -363,6 +385,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     dl.AddRectFilled(toIm(stage.x, stage.y), toIm(stage.x + stage.w, stage.y + stage.h), p.ground, 4.0f);
 
     panes_.clear();
+    shownJob_.clear();
     if (a == nullptr) {
         const char* text = "No stills yet. Review frames and renders appear here as they finish.";
         const ImVec2 sz = ImGui::CalcTextSize(text);
@@ -421,6 +444,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const bool spaceScope = (hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) ||
                              ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
                             !io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
+    const bool pencilScope = spaceScope;
     const bool spaceTap = spaceStep(space_, spaceScope && ImGui::IsKeyDown(ImGuiKey_Space), spaceScope,
                                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
     if (spaceScope && ImGui::IsKeyDown(ImGuiKey_Space) &&
@@ -432,7 +456,18 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = 0;
     }
     const bool spaceNow = spaceHeld(space_);
-    const auto leftPress = [&]() { return viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false, spaceNow); };
+    // ADR-3271: D is the pencil, held the way Space is held for notes: only on the viewer, never while typing or with Cmd,
+    // Ctrl or Alt; a tap does nothing.
+    (void)spaceStep(pencil_, pencilScope && ImGui::IsKeyDown(ImGuiKey_D) && !spaceNow, pencilScope,
+                    ImGui::IsMouseDown(ImGuiMouseButton_Left));
+    const bool pencilNow = spaceHeld(pencil_);
+    pencilHeld_ = pencilNow;
+    if (!drawLatched_) {
+        arrow_ = io.KeyShift;
+    }
+    const auto leftPress = [&]() {
+        return viewerPress(PointerButton::Left, wipe, io.MousePos.x, divX, false, spaceNow, 8.0f, pencilNow);
+    };
     if (hovered) {
         if (leftPress() == ViewerPress::Pan) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -456,8 +491,10 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         }
     }
     bool markStarts = false;
+    bool drawStarts = false;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         const ViewerPress press = leftPress();
+        drawStarts = press == ViewerPress::Draw;
         drag_ = press == ViewerPress::Divider ? Drag::Divider : press == ViewerPress::Pan ? Drag::Pan : Drag::None;
         dragButton_ = ImGuiMouseButton_Left;
         markStarts = press == ViewerPress::Mark;
@@ -480,11 +517,22 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         if (ImGui::MenuItem("Actual size", "1")) {
             oneToOneAt(menuAt_.x, menuAt_.y);
         }
+        if (ImGui::MenuItem("Erase drawings", nullptr, false,
+                            !menuJob_.empty() && hasDrawings && eraseDrawings && hasDrawings(menuJob_))) {
+            eraseDrawings(menuJob_);
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Reveal in Finder", nullptr, false, !menuFile_.empty() && static_cast<bool>(reveal))) {
             reveal(menuFile_);
         }
         ImGui::EndPopup();
+    }
+    if (drawStarts) {
+        drawLatched_ = true; // a stroke that began with D stays a stroke to its end, even if D is let go first
+        arrow_ = io.KeyShift;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        drawLatched_ = false;
     }
     if (markStarts) {
         markLatched_ = true; // the mark belongs to the notes until the button comes up, even if Space is let go first
@@ -508,6 +556,13 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     }
     // The notes may take a left press this frame when it is a mark's: Space held, and not on the divider.
     marking_ = hovered && drag_ == Drag::None && (markLatched_ || leftPress() == ViewerPress::Mark);
+    // A stroke is the pencil's while it lasts: not the notes', not a pan. The pencil replaces the pointer over the picture.
+    drawing_ = hovered && drag_ == Drag::None && (drawLatched_ || leftPress() == ViewerPress::Draw);
+    if (drawing_ || drawLatched_) {
+        marking_ = false;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        drawPencilCursor(*ImGui::GetForegroundDrawList(), io.MousePos, arrow_);
+    }
     if (mode == ViewMode::Flip && spaceTap) {
         toggleFlip(state_);
     }

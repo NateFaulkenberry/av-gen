@@ -267,6 +267,7 @@ private:
     mutable std::mutex handleMutex_;
     std::shared_ptr<McpStdioClient> runningClient_; // the server a call is using (or starting)
     pid_t runningPid_ = -1;                         // blender.run's Blender (its group), while it runs
+    std::string runningMark_;                       // that run's mark (ai/run_processes)
     bool cancelRequested_ = false;                  // cancelRunning reached that run
     // painter.* (ADR-3130): a GLB is converted to OBJ by a fixed Blender script first, then the Painter lane runs.
     api::CallResult callPainter(const std::string& tool, const nlohmann::json& arguments,

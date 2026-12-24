@@ -255,6 +255,22 @@ void AnimationPlayer::clear() {
     blendDuration_ = 0.0f;
 }
 
+void AnimationPlayer::setClock(const Clock& clock) {
+    current_ = clock.current;
+    previous_ = clock.previous;
+    blendStart_ = clock.blendStart;
+    blendDuration_ = clock.blendDuration;
+}
+
+void AnimationPlayer::resetClock() {
+    Clock clock;
+    if (!states_.empty()) {
+        clock.current.state = 0;
+        clock.current.speed = states_.front().speed;
+    }
+    setClock(clock);
+}
+
 const AnimationState* AnimationPlayer::findState(std::string_view name) const {
     const int index = stateIndex(name);
     return index < 0 ? nullptr : &states_[static_cast<std::size_t>(index)];
@@ -714,9 +730,14 @@ bool SkinnedRig::evaluate(double now, float hz) {
         return o.first < pose.weights.size() && pose.weights[o.first] != o.second;
     });
     if (!palette.empty() && paletteTime >= 0.0 && t == paletteTime && !overrideMoved) {
+        if (posedByReplay) {
+            posedByReplay = false;
+            reseedPrevious = false;
+        }
         hold();
         return false; // the grid has not moved on: the same pose, and therefore no motion
     }
+    posedByReplay = false;
     const bool reseed = reseedPrevious;
     reseedPrevious = false;
     if (!reseed) {

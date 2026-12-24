@@ -24,6 +24,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | Texturing one specific model: worn, rusty, painted, dirty; wear and dirt that follow its edges and cavities | Substance 3D Painter (`painter.texture` with a smart material, chain 8) | Designer's wear route (chain 7), then Blender (bake AO, mix by hand) |
 | A material from a photo or scan of a real surface (a brick wall, bark, a stone floor) | Substance 3D Sampler (`sampler.image_to_material`) | Designer: a similar library material |
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
+| A model from another project of the person's | no application: `asset.import` by its full path (art-handoff), then as the rows around this one | |
 | The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
 
 Where a surface comes from, in this order, stopping at the first that fits:

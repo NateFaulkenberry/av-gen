@@ -24,6 +24,7 @@
 // Painter updates its own preferences and folders as it does when the person opens it. Nothing here reads a credential.
 
 #include "ai/art_apps.hpp"
+#include "ai/run_processes.hpp"
 #include "ai/tool_api.hpp"
 #include "api/session.hpp"
 #include "core/error.hpp"
@@ -147,6 +148,7 @@ private:
     int runs_ = 0;
     mutable std::mutex handleMutex_;
     pid_t running_ = -1; // Painter's process group while a job runs
+    RunProcesses runningRun_; // and what else is its
 };
 
 } // namespace avgen::ai

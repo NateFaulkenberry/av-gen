@@ -83,6 +83,11 @@ while IFS= read -r -d '' f; do
     case "$rel" in
         bin/avgen|VERSION.json|THIRD-PARTY.md|share/avgen/docs/README.md) ;;
         bin/shaders/*.wgsl) ;;
+        # ADR-3200 package K: the Apple music helper (a program) and, when fetched, the Beat This! model (its compiled
+        # folder holds .bin weights, which the asset check below must not flag).
+        bin/avgen_apple_music) ;;
+        share/avgen/models/beat_this/beat_this_model.json|share/avgen/models/beat_this/LICENSE-beat_this.txt) continue ;;
+        share/avgen/models/beat_this/BeatThis.mlmodelc/*) continue ;;
         share/avgen/schemas/*.json) [[ "$rel" == share/avgen/schemas/*/* ]] && { echo "  not in the layout: $rel"; bad=1; } ;;
         share/avgen/docs/api/*.md) [[ "$rel" == share/avgen/docs/api/*/* ]] && { echo "  not in the layout: $rel"; bad=1; } ;;
         *) echo "  not in the layout: $rel"; bad=1 ;;
@@ -106,6 +111,14 @@ for need in bin/avgen VERSION.json THIRD-PARTY.md share/avgen/docs/README.md sha
             share/avgen/schemas/avgen-project.schema.json share/avgen/schemas/avgen-scene.schema.json; do
     [ -s "$STAGE/$need" ] || die "missing from the package: $need"
 done
+if [ -d "$STAGE/share/avgen/models" ]; then
+    for need in beat_this_model.json LICENSE-beat_this.txt BeatThis.mlmodelc/weights/weight.bin; do
+        [ -s "$STAGE/share/avgen/models/beat_this/$need" ] || die "missing beside the Beat This! model: $need"
+    done
+    echo "  ok: the Beat This! model and its licence"
+else
+    echo "  note: no Beat This! model in this package (tools/models/fetch_beat_this.py); it uses the engine's own beats"
+fi
 nshaders="$(find "$STAGE/bin/shaders" -name '*.wgsl' | wc -l | tr -d ' ')"
 nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*" | wc -l | tr -d ' ')"
 [ "$nshaders" = "$nsrc" ] || die "bin/shaders has $nshaders .wgsl files; shaders/ has $nsrc"
@@ -124,6 +137,11 @@ done
 users="$(grep -F '/Users/' "$STRINGS" | grep -vF '/Users/runner/work/dawn/' || true)"
 echo "  /Users/ paths other than the Dawn prebuilt's CI paths: $(printf '%s' "$users" | grep -c . || true)"
 [ -z "$users" ] || { printf '%s\n' "$users" | head -5; die "bin/avgen contains a /Users/ path"; }
+# The Apple music helper ships beside it: no private path at all.
+HELPER="$STAGE/bin/avgen_apple_music"
+if [ -f "$HELPER" ] && strings -a "$HELPER" | grep -F '/Users/'; then
+    die "bin/avgen_apple_music contains a /Users/ path"
+fi
 libs="$(otool -L "$BIN" | tail -n +2 | awk '{print $1}')"
 nonsys="$(printf '%s\n' "$libs" | grep -v '^/System/' | grep -v '^/usr/lib/' || true)"
 [ -z "$nonsys" ] || die "bin/avgen links non-system libraries: $nonsys"

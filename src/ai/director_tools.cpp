@@ -129,8 +129,8 @@ void registerDirectorTools(ToolRegistry& registry) {
         "What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, "
         "effects) by kind and id, the song's sections as they come round (\"chorus 2\" is the second "
         "time the chorus comes back) with what each one sounds like -- its own energy, and the audio "
-        "measured under it: a level-free energy, onsets per second (kick, snare, hat), brightness in "
-        "Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the "
+        "measured under it: a level-free energy, onsets per second (every attack in the mix, not split "
+        "by instrument), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the "
         "piece's length, and the plans this project already holds (revise one by reusing its id). "
         "Prefer this over parameter-level inspection when directing.",
         schema::object({{"kinds", schema::array(schema::string("entity|hero|node|camera|effect"),
@@ -252,8 +252,8 @@ void registerDirectorTools(ToolRegistry& registry) {
 
     add(registry, "director.propose_reactivity", "The default audio-reactivity plan",
         "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue "
-        "(director.inspect_capabilities, \"reactive\"): routes at three levels -- hats and claps on small "
-        "things, the kick and the bar on the heroes (each hero its own layer, timing and amplitude), the "
+        "(director.inspect_capabilities, \"reactive\"): routes at three levels -- the mix's attacks on small "
+        "things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the "
         "section on the world's light, fog, wind and colour -- with staggered delays and depth that follows "
         "the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and "
         "what was left alone and why. Changes nothing: edit the plan if the request asks for something else, "

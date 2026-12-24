@@ -58,6 +58,7 @@ const char* activityKindName(ActivityKind kind) {
     case ActivityKind::TaskFinished: return "task-finished";
     case ActivityKind::Hold: return "hold";
     case ActivityKind::Decision: return "decision";
+    case ActivityKind::PersonMessage: return "person-message";
     case ActivityKind::DelegationStarted: return "delegation-started";
     case ActivityKind::DelegationFinished: return "delegation-finished";
     }
@@ -102,6 +103,52 @@ void AgentTask::append(Activity activity) {
     activity.timestamp = elapsedSeconds();
     const std::lock_guard lock(mutex_);
     activities_.push_back(std::move(activity));
+}
+
+const char* taskMessageStateName(TaskMessage::State state) {
+    switch (state) {
+    case TaskMessage::State::Sending: return "sending";
+    case TaskMessage::State::Delivered: return "delivered";
+    case TaskMessage::State::Read: return "read";
+    case TaskMessage::State::Returned: return "returned";
+    }
+    return "sending";
+}
+
+std::vector<TaskMessage> AgentTask::messages() const {
+    const std::lock_guard lock(mutex_);
+    return messages_;
+}
+
+std::vector<TaskReply> AgentTask::replies() const {
+    const std::lock_guard lock(mutex_);
+    return replies_;
+}
+
+void AgentTask::addMessage(std::string id, std::string text) {
+    Activity activity;
+    activity.kind = ActivityKind::PersonMessage;
+    activity.title = "Message";
+    activity.detail = text;
+    activity.data = nlohmann::json{{"message", id}};
+    activity.timestamp = elapsedSeconds();
+    const std::lock_guard lock(mutex_);
+    messages_.push_back(TaskMessage{std::move(id), std::move(text), TaskMessage::State::Sending});
+    activities_.push_back(std::move(activity));
+}
+
+void AgentTask::setMessageState(const std::string& id, TaskMessage::State state) {
+    const std::lock_guard lock(mutex_);
+    for (TaskMessage& m : messages_) {
+        if (m.id == id && m.state < state && m.state != TaskMessage::State::Read) {
+            m.state = state;
+        }
+    }
+}
+
+void AgentTask::addReply(std::string text) {
+    const std::lock_guard lock(mutex_);
+    replies_.push_back(TaskReply{std::move(text), messages_.size()});
 }
 
 std::optional<ToolContext::Proposal> AgentTask::proposal() const {
@@ -158,6 +205,7 @@ const char* taskPauseReasonName(TaskPause::Reason reason) {
     switch (reason) {
     case TaskPause::Reason::UsageLimit: return "usage-limit";
     case TaskPause::Reason::SignIn: return "sign-in";
+    case TaskPause::Reason::Error: return "error";
     }
     return "usage-limit";
 }
@@ -240,11 +288,13 @@ Usage& Usage::operator+=(const Usage& other) {
     inputTokens += other.inputTokens;
     outputTokens += other.outputTokens;
     cachedInputTokens += other.cachedInputTokens;
+    cacheWriteTokens += other.cacheWriteTokens;
     return *this;
 }
 
 nlohmann::json Usage::toJson() const {
-    return nlohmann::json{{"inputTokens", inputTokens}, {"outputTokens", outputTokens}, {"cachedInputTokens", cachedInputTokens}};
+    return nlohmann::json{{"inputTokens", inputTokens}, {"outputTokens", outputTokens}, {"cachedInputTokens", cachedInputTokens},
+                          {"cacheWriteTokens", cacheWriteTokens}};
 }
 
 } // namespace avgen::ai

@@ -222,12 +222,12 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
     const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt,
                                           fs::path("/run/agents.json"));
     // The orchestrator (session-wide: every agent runs under these rules).
-    CHECK(at(argv, "--tools") == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(at(argv, "--tools") == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch,TaskStop");
     CHECK(at(argv, "--allowedTools") ==
           "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//Users/someone/Desktop/**),"
           "Read(//Volumes/Work/refs/**),"
           "Read(//prefs/claude/accounts/acc-1/projects/p-1/11111111-1111-4111-8111-111111111111/tool-results/**),"
-          "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+          "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
     CHECK(at(argv, "--disallowedTools") ==
           "Read(//Users/someone/.claude/**),Read(//Users/someone/.ssh/**),Read(//private/var/folders/x/T/avgen-art-*/**)");
     CHECK(all(argv, "--add-dir") ==
@@ -260,7 +260,7 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         const auto bare = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
         CHECK(at(bare, "--allowedTools") ==
               "mcp__avgen__*,Read(//Users/someone/Projects/Tide/**),Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
-              "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+              "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
         CHECK(all(bare, "--add-dir") == std::vector<std::string>{"/Users/someone/Projects/Tide"});
         CHECK(at(bare, "--disallowedTools") != "<absent>");
     }
@@ -269,7 +269,7 @@ TEST_CASE("The launch: exact allow and deny rules for the orchestrator, the engi
         c.readableFolders.clear();
         const auto odd = ai::claudeArguments(c, "/run/mcp.json", "s", std::nullopt);
         CHECK(at(odd, "--allowedTools") == "mcp__avgen__*,Read(//prefs/claude/accounts/acc-1/projects/p-1/s/tool-results/**),"
-                                            "WebSearch,WebFetch,mcp__avgen-engine__*,mcp__avgen-art__*");
+                                            "WebSearch,WebFetch,TaskStop,mcp__avgen-engine__*,mcp__avgen-art__*");
         CHECK(all(odd, "--add-dir") == std::vector<std::string>{"/Users/someone/a,Glob"});
     }
 }

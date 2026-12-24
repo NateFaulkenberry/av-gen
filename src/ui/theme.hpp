@@ -77,6 +77,8 @@ struct Palette {
     ImU32 held = 0;
     ImU32 waiting = 0;
     ImU32 focus = 0;
+    ImU32 pen = 0;        // the review picture's pencil
+    ImU32 penOutline = 0; // the thin dark line that keeps it readable on a red or light picture
 };
 
 // ADR-2291: every value comes from `ui/kit/tokens.cpp` (ImGui-free and contrast-tested); this struct is those tokens
