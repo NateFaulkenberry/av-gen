@@ -4349,8 +4349,10 @@ public:
                 if (r.lagging) {
                     // The foot under the last pose is right to a millimetre after two; the rest is for a leg
                     // at full reach, whose foot also moves with the ground it was given. That error shrinks by
-                    // a factor a step: eight steps left some micrometres of it, sixteen none.
-                    tail_ = std::max<std::uint64_t>(tail_, 32);
+                    // a factor a step. At 32 steps a few poses in a thousand still differ by millionths, at 64 none did
+                    // (180 seconds of a 23-character piece). Twice the steps nearly doubles a short scrub, so only a
+                    // render, which seeks once, takes them.
+                    tail_ = std::max<std::uint64_t>(tail_, comp.seekForRender_ ? 64 : 32);
                 }
                 if (r.stance) {
                     tail_ = std::max<std::uint64_t>(tail_, 1); // the landing pose itself, solved in its stance

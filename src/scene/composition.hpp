@@ -1055,6 +1055,8 @@ public:
     // because the plants lean (ADR-3235); this asks for it whatever the scene has. A scene that needs neither pays
     // nothing.
     void setContactRecording(bool on);
+    // Whether seeks are a render's, which seeks once and then owns every frame, rather than somebody scrubbing.
+    void setSeekForRender(bool on) { seekForRender_ = on; }
     // Whether the scene answers what is touched. On, except where only the record is wanted.
     void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
@@ -2563,6 +2565,7 @@ private:
     std::vector<contact::BodyStep> contactBodies_;
     std::vector<contact::Plan> plannedContacts_;
     bool contactMeasuring_ = false;
+    bool seekForRender_ = false;
     bool contactsWanted_ = false;   // somebody asked for the record
     bool contactResponses_ = true;  // the scene may answer
     bool contactsRespond_ = false;  // and has something that does
