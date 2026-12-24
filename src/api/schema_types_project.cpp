@@ -116,6 +116,32 @@ void rootEntries(std::vector<TypingEntry>& e) {
                       "it. Every group is listed once (by `root` or one other group), a member appears once, and a "
                       "track not listed follows the listed members at the top level."));
     }
+    {
+        const json field = object({{"text", string("At most 1000 characters.")},
+                                   {"status", oneOfNames(std::vector<std::string>{"yours", "draft"})}},
+                                  "drop");
+        add(e, "/creativeDirection",
+            described(object({{"world", field}, {"mood", field}, {"look", field}, {"movement", field}, {"avoid", field}},
+                             "drop"),
+                      "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. "
+                      "Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some "
+                      "field has text. Not patchable: assistants use project.set_creative_direction."));
+    }
+    add(e, "/songAnalysis",
+        described(object({{"song", string("Hash of the song's decoded audio (32 hex characters). The block is read only "
+                                          "while the loaded song has this hash.")},
+                          {"durationSeconds", atLeast(number("Length of that song; every time below is inside it."), 0.0)},
+                          {"beats", untyped("{source, version, confidence, basis, times, downbeats, bpm, beatsPerBar?, "
+                                            "beatsPerBarNote} or {reason}.")},
+                          {"sections", untyped("{source, version, confidence, basis, list: [{function, label, start, end, "
+                                               "labelConfidence, startConfidence, group, occurrence, energy, density}]} "
+                                               "or {reason}.")},
+                          {"key", untyped("{source, version, confidence, basis, ranges: [{start, end, tonic, mode}], "
+                                          "alternatives} or {reason}.")}},
+                         "drop"),
+                  "ADR-3204: the answers audio.use_analysis chose for the song's beats, sections and key, each with its "
+                  "source and confidence. With this block the beat clock is the stored beats. Written only when present. "
+                  "Not patchable: audio.use_analysis writes it."));
     add(e, "/pathtrace", untyped("ADR-366."));
     add(e, "/transport", untyped());
     add(e, "/feeds", untyped("ADR-1580: which sources feed analysis."));

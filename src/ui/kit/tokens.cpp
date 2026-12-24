@@ -44,6 +44,8 @@ PaletteTokens darkTokens() {
     p.held = c(160, 150, 200);
     p.waiting = c(150, 165, 190);
     p.focus = c(120, 180, 255);
+    p.pen = c(255, 36, 36);
+    p.penOutline = c(14, 14, 14);
     return p;
 }
 
@@ -77,6 +79,8 @@ PaletteTokens lightTokens() {
     p.held = c(100, 88, 150);
     p.waiting = c(88, 100, 124);
     p.focus = c(30, 106, 200);
+    p.pen = c(255, 36, 36);
+    p.penOutline = c(14, 14, 14);
     return p;
 }
 

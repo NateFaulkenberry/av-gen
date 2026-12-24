@@ -7,7 +7,7 @@
 # CPU suite can check it.
 file(GLOB_RECURSE AVGEN_CORE_SOURCES CONFIGURE_DEPENDS
     core/*.cpp labs/*.cpp nav/*.cpp crowd/*.cpp audio/*.cpp analysis/*.cpp signals/*.cpp params/*.cpp scene/*.cpp spatial/*.cpp world/*.cpp graph/*.cpp shaders/*.cpp assets/*.cpp ai/*.cpp entity/*.cpp stage/*.cpp search/*.cpp organism/*.cpp directing/*.cpp api/*.cpp
-    control/*.cpp comp/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp)
+    control/*.cpp comp/*.cpp seq/*.cpp song/*.cpp help/*.cpp pathtrace/*.cpp sonic/*.cpp music/*.cpp)
 # The cinematic shot vocabulary (ADR-062) is pure geometry and JSON, and the sequencer (ADR-089)
 # holds an app::Shot by value in every shot it bakes. It lives in app/ for history's sake; it
 # belongs to the library, or seq/ could not be tested without linking the editor.
@@ -19,7 +19,7 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
-    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm)
+    file(GLOB_RECURSE AVGEN_CORE_OBJCXX_SOURCES CONFIGURE_DEPENDS assets/*.mm comp/*.mm music/providers/*.mm)
     list(APPEND AVGEN_CORE_SOURCES ${AVGEN_CORE_OBJCXX_SOURCES})
     list(REMOVE_ITEM AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_writer_native_stub.cpp"
                                         "${CMAKE_CURRENT_SOURCE_DIR}/assets/video_reader_native_stub.cpp")
@@ -55,7 +55,7 @@ target_include_directories(avgen_core PRIVATE "${AVGEN_BUILD_INFO_DIR}")
 target_include_directories(avgen_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(avgen_core
     PUBLIC fmt::fmt spdlog::spdlog glm::glm nlohmann_json::nlohmann_json Threads::Threads
-    PRIVATE miniaudio::miniaudio kissfft::kissfft fastgltf::fastgltf stb::stb tinyexr::tinyexr meshoptimizer embree Recast Detour
+    PRIVATE miniaudio::miniaudio kissfft::kissfft ebur128::ebur128 fastgltf::fastgltf stb::stb tinyexr::tinyexr meshoptimizer embree Recast Detour
             astcenc::astcenc)
 if(NOT MSVC)
     # The tinyexr implementation is third-party code compiled inside avgen_core: no warnings for it.
@@ -73,7 +73,9 @@ if(APPLE)
         "-framework CoreFoundation"
         # The Core Audio capture backend (ADR-1522: audio/capture_coreaudio.cpp). miniaudio loads these at run time;
         # the AUHAL backend calls them directly.
-        "-framework CoreAudio" "-framework AudioToolbox")
+        "-framework CoreAudio" "-framework AudioToolbox"
+        # ADR-3200 package K: the optional Beat This! provider runs its model on Core ML.
+        "-framework CoreML")
     # ADR-3088: attached archives are unpacked with the system's libarchive (/usr/lib/libarchive.2.dylib, its .tbd in
     # the SDK; no header ships, so assets/archive_extract.cpp declares the calls it makes). Nothing is downloaded.
     target_link_libraries(avgen_core PRIVATE archive)
@@ -199,3 +201,6 @@ if(APPLE AND AVGEN_CODESIGN_IDENTITY)
         COMMAND ${_avgen_sign_cmd} "$<TARGET_FILE:avgen>"
         COMMENT "Signing avgen as ${AVGEN_BUNDLE_ID}" VERBATIM)
 endif()
+
+# ADR-3200 package K: the optional Beat This! model and the Apple music helper (needs `avgen` above).
+add_subdirectory(music/providers)

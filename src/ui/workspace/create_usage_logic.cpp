@@ -70,7 +70,8 @@ std::vector<AgentUsage> agentUsage(const nlohmann::json& byAgent, std::string_vi
         u.label = agentLabel(role);
         u.model = modelOf(role, orchestratorModel, agentModels);
         if (const auto t = v.find("tokens"); t != v.end() && t->is_object()) {
-            u.in = u64(*t, "in");
+            u.in = u64(*t, "in") + u64(*t, "cacheWrite");
+            u.outShared = t->value("outShared", false);
             u.out = u64(*t, "out");
             u.cached = u64(*t, "cached");
         }
@@ -118,7 +119,7 @@ UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double s
         UsageRowText r;
         r.agent = u.label;
         r.model = u.model;
-        r.tokens = fmt::format("{} in \xc2\xb7 {} out", compactCount(u.in), compactCount(u.out));
+        r.tokens = fmt::format("{} in \xc2\xb7 {}{} out", compactCount(u.in), u.outShared ? "about " : "", compactCount(u.out));
         if (u.cached > 0) {
             r.cache = fmt::format("(cache {})", compactCount(u.cached));
         }

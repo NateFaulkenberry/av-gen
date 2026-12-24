@@ -199,6 +199,10 @@ private:
 [[nodiscard]] Hash128 analyzerFingerprint();
 [[nodiscard]] const AnalysisTrack& probeTrack();
 
+// ADR-3204: the song's identity for a project that stores answers about it: a hash of the decoded samples, the rate and
+// the channel count and nothing else (not the analyser's version or settings, which change between app versions).
+[[nodiscard]] Hash128 songContentHash(const audio::AudioFile& file);
+
 [[nodiscard]] Hash128 mixKey(const audio::AudioFile& file, const AnalyzerConfig& config,
                              const BeatTrackerConfig& beatConfig);
 // Errors: the file cannot be read.

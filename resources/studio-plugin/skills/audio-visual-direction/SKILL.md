@@ -1,0 +1,138 @@
+---
+name: audio-visual-direction
+description: How to decide what a scene should do about its music - read the project's creative direction, pick the few musical moments worth answering, choose what stays still, turn that into a short plan, wire it and check it in frames. Read before planning or making audio-driven motion, light, cuts or effects for a scene.
+---
+
+# Deciding what the picture does with the music
+
+Marker: AVGEN-SKILL audio-visual-direction
+
+The audio-analysis sheet finds out what the music does. This one is about what the scene should do with it. The scene
+has its own identity; music may bring it out and may not replace it. Most of what you find in the music gets no response
+at all, and that is the work going well.
+
+One small request ("make the lamp pulse with the kick") needs "Choose the signal", "Shape it" and "Check it" only.
+
+## 1. Know the scene before the song
+
+- `project.get_state`: the creative direction, when there is one. A text marked yours (the person's) is binding, and
+  *Avoid* outranks everything the music suggests. A text marked draft is an earlier proposal: use it, and say so.
+- If the direction is empty and the job is a whole scene, write a draft with `project.set_creative_direction` from what
+  the scene and the request already say: a sentence or two each, and nothing you had to invent. Leave a box empty rather
+  than fill it with something general. If a box is refused it is the person's: do not try another way.
+- `modulation.list` and `signal.list`: what already moves. Those responses are someone's choices. Build round them;
+  replace one only when asked or when it breaks the direction, and say which.
+- `render.capture` one frame of a quiet passage. Name what the eye goes to first and what should stay calm.
+
+If the direction and the music pull apart (a still, cold scene and a frantic track), the direction wins. Let the music
+in through something the scene already has, small and close, rather than making the scene frantic.
+
+## 2. Choose what to answer
+
+Take the short reading the audio-analysis sheet ends with. For each moment or part in it, choose one:
+
+- **answer it**: something changes with it, and a viewer would connect the two;
+- **let it change the state**: the scene is different after this point (a section, a drop, a layer that enters for good);
+- **answer it by holding still**: everything stops or thins while the music does something large. Often the strongest
+  choice before a drop or in a silence;
+- **leave it**: say so. Hats, fills, small swells and anything constant usually belong here.
+
+Good reasons to answer something: it carries the song, it happens at a moment that matters, it has a natural counterpart
+in the scene (a swell and a tide, a hit and a spark), or it returns, so that the viewer learns it. "The signal exists" is
+not a reason.
+
+Two limits keep a scene readable. They are starting points; break them on purpose, never by adding one more.
+
+- **One lead response at a time**, which a viewer could name. At most two or three quiet ones under it.
+- **One part, one job.** If the kick drives the light it does not also drive scale, fog and the camera. Five things on
+  one signal read as one big pump.
+
+Leave room to grow. If the first chorus uses everything, the last has nowhere to go. Decide what the biggest moment
+gets that nothing before it had, and keep that back.
+
+## 3. Match the scale of time
+
+| In the music | In the scene |
+|---|---|
+| A hit (under a second) | A flash, a spark, a ripple, a small jolt of one thing. Quick up, slower down |
+| A phrase or bar | A sway, a breath, one step in a cycle |
+| A section | Light, colour, weather, density, how the camera behaves. Change over a second or more, or on a cut |
+| The whole song | What has been revealed, how far the light has gone, where the camera has travelled |
+
+A plan with only hits looks like a meter. A plan with only sections looks as if the sound were off. Most scenes want one
+clear response at the section scale and one at the hit or phrase scale.
+
+Slow music with no beat has no use for hits. Drive slow things from level, brightness and entries, over seconds.
+
+## 4. Choose the signal
+
+- The most specific source that means what you mean: the stem's own signal for a part, the mix's bands when there are no
+  stems, a section for a state, a marker or a key on the timeline for one moment that happens once.
+- `signal.list {query}` for the exact name, `parameter.search {query, modulatableOnly}` for the exact target. Never
+  guess either.
+- One important moment is not a signal's job. Place it: `sequence.add_marker` names it, and the change is made there on the
+  timeline. A signal that happens to peak near the drop will also peak somewhere else.
+- Things that should move but not with the music (leaves, haze, water, a flicker) get a source of their own with
+  `signal.create_source`. Not every motion needs a sound; a scene that only moves when the music does looks dead between
+  notes.
+- `audio.set_feeds` changes what the whole project follows. The audio-analysis sheet says when that is right.
+
+## 5. Shape it
+
+A raw signal on a parameter nearly always looks nervous. In `modulation.create`'s `chain`:
+
+- **Hits**: attack close to nothing, a decay long enough to see (a few tenths of a second; longer in a slow song). Use an
+  event signal with an `envelope`, not a level, when each hit should look the same.
+- **Levels**: smooth in both directions until it stops trembling. If you can see it shake, it is too fast.
+- **Range**: decide the least and the most the target may be, by eye, then set gain, offset and clamp to stay inside.
+  The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
+- **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
+- Prefer `multiply` or a small `add` over `replace`, so the authored value is still in charge.
+- Camera and large geometry: slow and small, or on a cut. Shaking the frame on every kick tires people in seconds.
+  Brightness of the whole frame on every beat does too, and fast full-frame flashes can harm some viewers: keep them
+  rare, and never repeat them several times a second.
+
+## 6. Write the plan first
+
+For anything beyond one response, write this before you change the project, and keep it this short:
+
+1. **The idea**: one sentence that joins this song to this scene. If it would fit any song, find a better one.
+2. **The arc**: for each section, what the scene is like and what changed since the last.
+3. **The responses**, one line each: *what in the music* (with its source) -> *what in the scene* (with its parameter)
+   -> *how it moves* (time scale, smallest and largest) -> *why this one*.
+4. **The moments**: time, what happens in the picture, and how it is placed.
+5. **Left alone**: what you heard and chose not to answer, and what must stay still.
+
+Test it before building: cover the "music" column. Is each remaining picture idea something this scene would do anyway?
+If not, it belongs to a different scene. Then take away one response. If nothing is lost, leave it out.
+
+An example of the difference. For a slow song over a still harbour at night, "bass -> brightness, hats -> particles,
+snare -> camera shake" could go on any scene. "The lamp on the quay brightens a little with each piano phrase; when the
+strings enter at 1:40 the fog lifts and stays lifted; nothing answers the brushes" could not.
+
+## 7. Build it in small steps
+
+Wire the lead response, check it, then add the next. Give the engine work exact names, ranges and times, so that
+nothing has to be guessed again. When you remove an idea, remove its route and its source too. Leave nothing connected
+to nothing: `modulation.list` shows whether each route is bound.
+
+## 8. Check it
+
+You cannot watch it play. These checks catch most of what goes wrong.
+
+- `render.capture {history: "play"}` in the quietest passage, the loudest, and just before and just after each planned
+  moment. The before and after must differ in the way you planned; the quiet frame must be good on its own.
+- The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
+- For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
+  difference, a viewer cannot either. Make it larger or drop it.
+- Read a frame against *Avoid*, word by word.
+- Look for the usual failures: everything moves at once; the picture pumps; the drop looks like the verse; the palette
+  has left the direction; one part is answered three times.
+
+Say what you checked at which times, and what you could not: you judged stills and numbers, not motion, so ask the
+person to play the two or three places where motion matters most.
+
+## When you are done
+
+Tell the person the idea in one sentence, what answers what, what you left alone on purpose, and where to look first.
+Then stop: do not add responses to look thorough.

@@ -1,6 +1,8 @@
 #include "ai/engine_tools.hpp"
+#include "ai/creative_direction_tools.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "api/asset_root.hpp"
+#include "api/gltf_sidecars.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
@@ -1125,21 +1127,6 @@ std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::file
     return std::nullopt;
 }
 
-// A glTF URI is percent-encoded ("my%20tex.png" names "my tex.png"); the loader decodes it, and so must the copy.
-std::string percentDecode(const std::string& in) {
-    std::string out;
-    for (std::size_t i = 0; i < in.size(); ++i) {
-        if (in[i] == '%' && i + 2 < in.size() + 0 && std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
-            std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
-            out += static_cast<char>(std::stoi(in.substr(i + 1, 2), nullptr, 16));
-            i += 2;
-        } else {
-            out += in[i];
-        }
-    }
-    return out;
-}
-
 bool copyIntoProject(ToolContext& ctx, const std::filesystem::path& from, const std::filesystem::path& to,
                      std::error_code& ec);
 
@@ -1156,6 +1143,16 @@ std::expected<std::filesystem::path, ToolError> keepInProject(ToolContext& ctx, 
     const auto dirChecked = ctx.paths().forWrite((folder / "assets" / subdir).string());
     if (!dirChecked) {
         return std::unexpected(dirChecked.error());
+    }
+    // The files a model names come with it, and one that names a file it cannot bring is not copied (ADR-3192): its URI
+    // would point out of the project from inside it.
+    std::vector<api::GltfSidecar> sidecars;
+    if (importTypeFor(file) == "models") {
+        auto named = api::gltfSidecars(file, ctx.paths(), api::SidecarUse::Copy);
+        if (!named) {
+            return std::unexpected(named.error());
+        }
+        sidecars = std::move(*named);
     }
     std::error_code ec;
     std::filesystem::create_directories(*dirChecked, ec);
@@ -1176,16 +1173,17 @@ std::expected<std::filesystem::path, ToolError> keepInProject(ToolContext& ctx, 
                                          fmt::format("cannot copy '{}' into the project: {}", file.string(), ec.message()), "",
                                          nullptr});
     }
-    if (file.extension() == ".gltf") {
-        for (const auto& entry : std::filesystem::directory_iterator(file.parent_path(), ec)) {
-            std::string ext = entry.path().extension().string();
-            if (entry.is_regular_file(ec) && (ext == ".bin" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") &&
-                ctx.paths().forRead(entry.path().string())) {
-                const auto side = target.parent_path() / entry.path().filename();
-                if (!std::filesystem::exists(side, ec)) {
-                    (void)copyIntoProject(ctx, entry.path(), side, ec);
-                }
-            }
+    for (const api::GltfSidecar& sidecar : sidecars) {
+        const auto side = target.parent_path() / sidecar.uri;
+        if (std::filesystem::exists(side, ec)) {
+            continue;
+        }
+        std::filesystem::create_directories(side.parent_path(), ec);
+        if (!copyIntoProject(ctx, sidecar.file, side, ec)) {
+            return std::unexpected(ToolError{ToolErrorCode::Unavailable,
+                                             fmt::format("cannot copy '{}' into the project: {}", sidecar.file.string(),
+                                                         ec.message()),
+                                             "", nullptr});
         }
     }
     return target;
@@ -1622,6 +1620,17 @@ void registerProjectTools(ToolRegistry& registry) {
                                      {"target", f.target}, {"detail", f.detail}});
             }
             j["fixes"] = std::move(fixes);
+            // ADR-3203: the creative direction, every field with its status (Studio's Overview reads it here).
+            {
+                json direction = json::object();
+                for (std::size_t i = 0; i < params::kDirectionFields; ++i) {
+                    const auto field = static_cast<params::DirectionField>(i);
+                    direction[std::string(params::directionKey(field))] = {
+                        {"status", std::string(params::directionStatusName(engine.creativeDirection().status(field)))},
+                        {"text", engine.creativeDirection().entry(field).text}};
+                }
+                j["creativeDirection"] = std::move(direction);
+            }
             if (!engine.timeline().unboundTargets().empty()) {
                 j["unboundTimelineTargets"] = engine.timeline().unboundTargets();
             }
@@ -1679,7 +1688,8 @@ void registerProjectTools(ToolRegistry& registry) {
             }
             const std::string id = args.at("id").get<std::string>();
             const json before = SnapshotStore::captureDocument(ctx.engine());
-            if (auto r = ctx.snapshots()->restore(ctx.engine(), id); !r) {
+            std::vector<std::string> keptDirection;
+            if (auto r = ctx.snapshots()->restore(ctx.engine(), id, &keptDirection); !r) {
                 return ToolResult::failure(ToolErrorCode::NotFound, r.error().message,
                                            "call project.list_snapshots for valid ids");
             }
@@ -1690,6 +1700,10 @@ void registerProjectTools(ToolRegistry& registry) {
             out["parametersChanged"] = changed.size();
             if (changed.size() <= 20) {
                 out["paths"] = changed;
+            }
+            if (!keptDirection.empty()) {
+                // ADR-3203: the person's own text is never rolled back by an agent's restore.
+                out["creativeDirectionKept"] = keptDirection;
             }
             ctx.changes().note(id, fmt::format("restored, {} parameter(s) changed", changed.size()));
             return ToolResult::ok(std::move(out), "restored " + id);
@@ -1713,8 +1727,8 @@ void registerParameterTools(ToolRegistry& registry) {
     addContract(registry, "project.list", "List projects",
         "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents "
         "read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says "
-        "which may be written: a read-only project is one to look at (Read its files), not to open or save. Use this "
-        "before opening one rather than guessing a name.",
+        "which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import "
+        "a model from it), not to open or save. Use this before opening one rather than guessing a name.",
         noArgs(), needs(readOnly(), {"read"}),
         schema::object({{"root", anything("The first write root, where a bare name is created; null when there is none")},
                         {"roots", schema::array(schema::string("folder"), "Every write root listed")},
@@ -2444,7 +2458,13 @@ void registerParameterTools(ToolRegistry& registry) {
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
             roots.push_back(folder);
         }
-        return assets::catalogAssets(roots, folder);
+        auto found = assets::catalogAssets(roots, folder);
+        if (found && ctx.paths().hasReadableFolders()) {
+            std::erase_if(*found, [&](const assets::AssetRecord& a) {
+                return a.source != assets::AssetSource::Project && ctx.paths().closed(a.path);
+            });
+        }
+        return found;
     };
     const auto recordJson = [](const assets::AssetRecord& asset) {
         return json{{"id", asset.id}, {"name", asset.name}, {"type", asset.type},
@@ -2561,14 +2581,14 @@ void registerParameterTools(ToolRegistry& registry) {
             // ADR-2173: the id or path is resolved and that one file classified; the catalogue is never walked. The
             // walk stopped at its record cap, so a real file in a busy read root (or a copied project) was NOT_FOUND.
             const std::string given = args.at("id").get<std::string>();
-            const auto resolved = ctx.paths().forRead(given);
+            const auto resolved = ctx.paths().forImport(given);
             if (!resolved) return ToolResult::failure(resolved.error());
             const std::filesystem::path folder = ctx.paths().projectFolder();
             std::optional<assets::AssetManifest> manifest;
             if (!folder.empty()) {
                 if (auto read = assets::readManifest(folder)) manifest = std::move(*read);
             }
-            const auto record = assets::recordForFile(*resolved, folder, manifest ? &*manifest : nullptr);
+            auto record = assets::recordForFile(*resolved, folder, manifest ? &*manifest : nullptr);
             if (!record) {
                 std::error_code ec;
                 const bool exists = std::filesystem::is_regular_file(*resolved, ec);
@@ -2581,6 +2601,10 @@ void registerParameterTools(ToolRegistry& registry) {
                                   : assets::conversionAdvice(*resolved))
                            : std::string("asset.list reports the assets visible here"),
                     json{{"path", given}, {"resolved", resolved->string()}});
+            }
+            // A file only the import tools may look at (ADR-3192) is somebody else's, not one that came with the app.
+            if (record->source == assets::AssetSource::Builtin && !ctx.paths().forRead(resolved->string())) {
+                record->source = assets::AssetSource::External;
             }
             json out = recordJson(*record);
             out["manifest"] = nullptr;
@@ -2633,9 +2657,11 @@ void registerParameterTools(ToolRegistry& registry) {
     addContract(registry, "asset.import", "Import an asset into the project",
         "Copy a supported model, environment or texture into the open project's assets/<type>/ folder and "
         "record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves "
-        "against the open project's folder). The original is never modified. A .gltf goes into its own folder, "
+        "against the open project's folder), which in Studio includes the person's readable folders and so their other "
+        "projects: this is how to use a model from one. The original is never modified, moved or linked to. A .gltf goes into its own folder, "
         "assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the "
-        "glTF's folder is refused). A texture or environment is decoded first and refused if it does not decode; "
+        "glTF's folder is refused, and so is a file it names that this session may not read); a .glb that names files outside "
+        "itself is laid out the same way. A texture or environment is decoded first and refused if it does not decode; "
         "`import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, "
         "asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes "
         "again returns the existing file's id. Different bytes under a name the project already has are never "
@@ -2674,7 +2700,7 @@ void registerParameterTools(ToolRegistry& registry) {
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string given = args.value("file", std::string{});
             if (given.empty()) return ToolResult::failure(ToolErrorCode::InvalidArguments, "no file named");
-            const auto source = ctx.paths().forRead(given);
+            const auto source = ctx.paths().forImport(given);
             if (!source) return ToolResult::failure(source.error());
             if (auto refused = ctx.paths().projectWriteRefusal()) return ToolResult::failure(std::move(*refused));
             std::error_code ec;
@@ -2710,46 +2736,16 @@ void registerParameterTools(ToolRegistry& registry) {
             // share (or overwrite) a sidecar. `dependencies` holds the source file, `dependencyRel` its URI path.
             std::vector<std::filesystem::path> dependencies;
             std::vector<std::filesystem::path> dependencyRel;
-            const bool isGltf = source->extension() == ".gltf";
-            if (isGltf) {
-                std::ifstream in(*source);
-                json gltf = json::parse(in, nullptr, false);
-                if (gltf.is_discarded()) return ToolResult::failure(ToolErrorCode::Unsupported, "invalid glTF JSON");
-                for (const char* key : {"buffers", "images"}) {
-                    if (!gltf.contains(key) || !gltf.at(key).is_array()) continue;
-                    for (const auto& item : gltf.at(key)) {
-                        if (!item.is_object() || !item.contains("uri") || !item.at("uri").is_string()) continue;
-                        const std::string uri = item.at("uri").get<std::string>();
-                        if (uri.rfind("data:", 0) == 0) continue;
-                        const std::string decoded = percentDecode(uri.substr(0, uri.find_first_of("#?")));
-                        const std::filesystem::path rel = std::filesystem::path(decoded).lexically_normal();
-                        if (decoded.empty() || rel.is_absolute() || decoded.find(':') != std::string::npos ||
-                            decoded.find('\\') != std::string::npos || rel.empty() || *rel.begin() == "..") {
-                            return ToolResult::failure(
-                                ToolErrorCode::Unsupported,
-                                fmt::format("the glTF names a resource outside its own folder: {}", uri),
-                                "export with embedded or adjacent resources, or as GLB", json{{"uri", uri}});
-                        }
-                        // A dependency is a path the glTF names; it is read under the same rules as the file.
-                        const auto dependency = ctx.paths().forRead((source->parent_path() / rel).string());
-                        if (!dependency) {
-                            if (dependency.error().code == ToolErrorCode::NotFound) {
-                                return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri,
-                                                           "", json{{"uri", uri}});
-                            }
-                            return ToolResult::failure(dependency.error());
-                        }
-                        if (!std::filesystem::is_regular_file(*dependency, ec)) {
-                            return ToolResult::failure(ToolErrorCode::NotFound, "missing glTF dependency: " + uri, "",
-                                                       json{{"uri", uri}});
-                        }
-                        if (std::find(dependencyRel.begin(), dependencyRel.end(), rel) == dependencyRel.end()) {
-                            dependencies.push_back(*dependency);
-                            dependencyRel.push_back(rel);
-                        }
-                    }
+            if (isModel) {
+                auto sidecars = api::gltfSidecars(*source, ctx.paths(), api::SidecarUse::Copy);
+                if (!sidecars) return ToolResult::failure(sidecars.error());
+                for (api::GltfSidecar& sidecar : *sidecars) {
+                    dependencies.push_back(std::move(sidecar.file));
+                    dependencyRel.push_back(std::move(sidecar.uri));
                 }
             }
+            // A GLB that names files outside itself is laid out as a .gltf is.
+            const bool isGltf = source->extension() == ".gltf" || !dependencies.empty();
             // A texture or environment is decoded by the engine's own decoder before anything is written: a file
             // that does not decode is refused, never given an id.
             json mediaFacts = nullptr;
@@ -2949,12 +2945,18 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "asset.list_importable", "List importable media",
         "Audio, glTF scenes and HDR environments the session can reach, by path. Use this to find a "
         "file rather than guessing where it lives -- a path outside the folders this session was "
-        "given is refused, and guessing produces that refusal rather than a file.",
+        "given is refused, and guessing produces that refusal rather than a file. Without `folder` it looks in the open "
+        "project and the session's own read roots (`searched`). The person's readable folders can be large, so they are "
+        "named in `readableFolders` and looked through only when you pass one, or a folder inside one, as `folder`: "
+        "another project's folder, for example. `truncated` says there was more: name a folder further down.",
         schema::object({{"kind", schema::string("audio, scene or environment; omit for all")},
+                        {"folder", schema::string("Only this folder and what is under it: one in the project, a read root "
+                                                  "or a readable folder")},
                         {"limit", schema::integer("Maximum results (default 40)", 1, kMaxLimit)}}),
         needs(readOnly(), {"read"}),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string kind = args.value("kind", std::string{});
+            const std::string named = args.value("folder", std::string{});
             const std::size_t limit = limitOf(args);
             const auto wanted = [&kind](const std::string& ext) {
                 const bool audio = isAudioExtension(ext);
@@ -2968,17 +2970,45 @@ void registerParameterTools(ToolRegistry& registry) {
             };
             json found = json::array();
             std::error_code ec;
-            const std::vector<std::filesystem::path> searched = ctx.paths().searchRoots();
+            std::vector<std::filesystem::path> searched;
+            if (named.empty()) {
+                searched = ctx.paths().searchRoots();
+            } else {
+                const auto folder = ctx.paths().forImport(named);
+                if (!folder) {
+                    return ToolResult::failure(folder.error());
+                }
+                if (!std::filesystem::is_directory(*folder, ec)) {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a folder", named),
+                                               "pass a folder; asset.inspect describes one file", json{{"field", "folder"}});
+                }
+                searched.push_back(*folder);
+            }
+            // A named folder may be a whole disk of projects: the walk stops after this many entries and says so.
+            constexpr std::size_t kMaxVisited = 50'000;
+            std::size_t visited = 0;
+            bool truncated = false;
             for (const std::filesystem::path& root : searched) {
-                if (!std::filesystem::is_directory(root, ec) || found.size() >= limit) {
+                if (truncated || !std::filesystem::is_directory(root, ec)) {
                     continue;
                 }
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                         root, std::filesystem::directory_options::skip_permission_denied, ec)) {
-                    if (found.size() >= limit) {
-                        break;
+                auto it = std::filesystem::recursive_directory_iterator(
+                    root, std::filesystem::directory_options::skip_permission_denied, ec);
+                for (const auto end = std::filesystem::recursive_directory_iterator(); !ec && it != end; it.increment(ec)) {
+                    const auto& entry = *it;
+                    if (!named.empty()) {
+                        if (++visited > kMaxVisited) {
+                            truncated = true;
+                            break;
+                        }
+                        std::error_code dirEc;
+                        if (entry.is_directory(dirEc) && entry.path().filename().string().starts_with(".")) {
+                            it.disable_recursion_pending(); // caches and version control, never media
+                            continue;
+                        }
                     }
-                    if (!entry.is_regular_file(ec)) {
+                    std::error_code fileEc;
+                    if (!entry.is_regular_file(fileEc)) {
                         continue;
                     }
                     std::string ext = entry.path().extension().string();
@@ -2986,6 +3016,14 @@ void registerParameterTools(ToolRegistry& registry) {
                                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     if (!wanted(ext)) {
                         continue;
+                    }
+                    // In Studio only what could be imported is named: never a link out, or a file in a closed place.
+                    if (ctx.paths().hasReadableFolders() && !ctx.paths().forImport(entry.path().string())) {
+                        continue;
+                    }
+                    if (found.size() >= limit) {
+                        truncated = true;
+                        break;
                     }
                     found.push_back(json{{"file", entry.path().string()},
                                          {"name", entry.path().filename().string()},
@@ -2999,8 +3037,16 @@ void registerParameterTools(ToolRegistry& registry) {
             for (const auto& r : searched) {
                 roots.push_back(r.string());
             }
-            return ToolResult::ok(json{{"files", std::move(found)}, {"searched", std::move(roots)}},
-                                  fmt::format("{} file(s)", count));
+            json out{{"files", std::move(found)}, {"searched", std::move(roots)}, {"truncated", truncated}};
+            if (ctx.paths().hasReadableFolders()) {
+                json folders = json::array();
+                for (const auto& f : ctx.paths().readableFolders()) {
+                    folders.push_back(f.string());
+                }
+                out["readableFolders"] = std::move(folders);
+            }
+            return ToolResult::ok(std::move(out), truncated ? fmt::format("{} file(s), and more not listed", count)
+                                                            : fmt::format("{} file(s)", count));
         });
 
     add(registry, "asset.import_audio", "Import audio",
@@ -3020,7 +3066,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (given.empty()) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments, "no file named");
             }
-            const auto resolved = ctx.paths().forRead(given);
+            const auto resolved = ctx.paths().forImport(given);
             if (!resolved) {
                 return ToolResult::failure(resolved.error());
             }
@@ -6012,7 +6058,7 @@ void registerAudioTools(ToolRegistry& registry) {
                                                json{{"field", "key"}});
                 }
             }
-            const auto source = ctx.paths().forRead(given);
+            const auto source = ctx.paths().forImport(given);
             if (!source) return ToolResult::failure(source.error());
             std::error_code ec;
             if (!std::filesystem::is_regular_file(*source, ec)) {
@@ -6952,6 +6998,7 @@ void registerEngineTools(ToolRegistry& registry) {
     registerAudioTools(registry);
     registerModulationTools(registry);
     registerSignalSourceTools(registry);
+    registerCreativeDirectionTools(registry); // ADR-3203
     registerPerformanceTools(registry);
 }
 

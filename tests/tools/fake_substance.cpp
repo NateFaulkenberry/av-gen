@@ -10,6 +10,8 @@
 //                                               (blank: the output renders as transparent black, RGBA, as a lost one does)
 //    "normal": "directx" | "opengl" | "flat",   the convention of the normal map it writes (default directx)
 //    "sleepMs": 0,                              wait this long before writing anything (cancel tests)
+//    "detach": "setsid",                        first start a process that leaves the run's process group (detach.hpp),
+//                                               its pid in $TMPDIR/detached.pid
 //    "exit": 0,                                 exit with this code after the report (0: none)
 //    "ops": ["read <path>", "write <path>", "list <path>", "connect <port>", "exec <path>", "signal <pid>", "iokit"]}
 //
@@ -34,6 +36,8 @@
 //
 // Every call records what it was given and what its ops met in $TMPDIR/fake-substance.json (replaced each call):
 // {"tool", "args", "steps": [{op, path, ok, errno}]}. A `read` never reads a byte.
+
+#include "detach.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -378,6 +382,9 @@ int sbsrender(const std::vector<std::string>& args) {
     const json steps = runOps(material.value("ops", json::array()));
     record("sbsrender", args, steps);
     std::cout << "[WARNING][Substance] Failed to select a suitable GPU adapter\n";
+    if (const std::string how = material.value("detach", std::string{}); !how.empty()) {
+        detach(how, std::string(std::getenv("TMPDIR")) + "/detached.pid");
+    }
     if (const int ms = material.value("sleepMs", 0); ms > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     }

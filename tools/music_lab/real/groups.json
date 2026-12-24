@@ -1,0 +1,351 @@
+{
+ "note": "Stem grouping per song for songs with many stems. Roles: drums, bass, synth, vocal, other. Every original stem must be in exactly one group. Groups are by instrument name only; a stem whose function is unclear (r8 phase84) is placed with the nearest family.",
+ "songs": {
+  "r1": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "kick",
+     "hvy_kick",
+     "k_sn",
+     "slow_beat",
+     "clap",
+     "hh",
+     "fast_hats",
+     "alt_hats",
+     "glitch_hh",
+     "tops"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "sy_bass",
+     "bass_stab"
+    ]
+   },
+   "synth": {
+    "role": "synth",
+    "label": "Synths",
+    "members": [
+     "minilogue_synth",
+     "high_stabs",
+     "pluck"
+    ]
+   },
+   "vocal": {
+    "role": "vocal",
+    "label": "Vocals",
+    "members": [
+     "vox_lead",
+     "bgvox_outro",
+     "bgvox_build",
+     "bgvox_ooh"
+    ]
+   },
+   "build_fx": {
+    "role": "other",
+    "label": "Builds and risers",
+    "members": [
+     "sweeps",
+     "reverse_sweep",
+     "rise",
+     "slide",
+     "transistion",
+     "fill_build",
+     "hh_build",
+     "build_prc"
+    ]
+   },
+   "texture": {
+    "role": "other",
+    "label": "Texture",
+    "members": [
+     "microcosm_effect"
+    ]
+   }
+  },
+  "r2": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "hat_fill",
+     "kick_hats",
+     "trap_beat",
+     "end_drums",
+     "hats",
+     "outro_drum",
+     "kick",
+     "breakbeat",
+     "snare"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Pad and bass",
+    "members": [
+     "pad_bass"
+    ]
+   },
+   "synth": {
+    "role": "synth",
+    "label": "Synths",
+    "members": [
+     "keys",
+     "minilogue_synth",
+     "mallet"
+    ]
+   },
+   "vocal": {
+    "role": "vocal",
+    "label": "Vocals",
+    "members": [
+     "bgvox_alt",
+     "bgvox_echo",
+     "vox_lead"
+    ]
+   },
+   "build_fx": {
+    "role": "other",
+    "label": "Builds and risers",
+    "members": [
+     "build",
+     "sweep"
+    ]
+   },
+   "texture": {
+    "role": "other",
+    "label": "Texture",
+    "members": [
+     "microcosm_effect"
+    ]
+   }
+  },
+  "r3": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "slow_beat",
+     "break_beat",
+     "tom_break",
+     "kick",
+     "hats",
+     "glitch_hh",
+     "intro_drums",
+     "crush_break",
+     "hat_fill",
+     "off_kick",
+     "hh_glitch",
+     "toms",
+     "house_beat",
+     "alt_hh",
+     "crash_fade",
+     "crash_intro"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "sy_bass"
+    ]
+   },
+   "synth": {
+    "role": "synth",
+    "label": "Synths and pads",
+    "members": [
+     "melody_pad",
+     "fill_piano",
+     "arp_dist",
+     "minilogue_synth",
+     "echo_pad",
+     "pad_intro",
+     "pluck",
+     "beep"
+    ]
+   },
+   "vocal": {
+    "role": "vocal",
+    "label": "Vocals",
+    "members": [
+     "vox_lead",
+     "vox_echo",
+     "bgvox_main",
+     "bgvox_1",
+     "bgvox_2",
+     "bgvox_3",
+     "bgvox_ick_ick",
+     "bgvox_aaaaahhhh",
+     "bgvox_reverse",
+     "bgvox_harmony_glitch"
+    ]
+   },
+   "build_fx": {
+    "role": "other",
+    "label": "Builds and sweeps",
+    "members": [
+     "snare_build",
+     "edm_build",
+     "organ_sweep_effect"
+    ]
+   }
+  },
+  "ms_004": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "drums"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "bass1",
+     "bass2",
+     "bass3slap"
+    ]
+   },
+   "synth": {
+    "role": "synth",
+    "label": "Melodic synths",
+    "members": [
+     "mel1",
+     "mel2",
+     "mel3"
+    ]
+   },
+   "fx": {
+    "role": "other",
+    "label": "Effects",
+    "members": [
+     "melfx1",
+     "melfx2"
+    ]
+   },
+   "strings": {
+    "role": "other",
+    "label": "Strings",
+    "members": [
+     "strings1",
+     "strings2",
+     "strings3"
+    ]
+   }
+  },
+  "r6": {
+   "strings": {
+    "role": "other",
+    "label": "Strings and harp",
+    "members": [
+     "violin_1_1",
+     "violin_1_2",
+     "violin_2_1",
+     "violin_2_2",
+     "viola_1",
+     "viola_2",
+     "cello_1",
+     "cello_2",
+     "bass",
+     "harp"
+    ]
+   },
+   "winds": {
+    "role": "other",
+    "label": "Woodwinds",
+    "members": [
+     "flute_1",
+     "flute_2",
+     "piccolo",
+     "oboe_1",
+     "oboe_2",
+     "coranglais",
+     "clarinet_1",
+     "clarinet_2",
+     "bassoon_1",
+     "bassoon_2"
+    ]
+   },
+   "brass": {
+    "role": "other",
+    "label": "Brass",
+    "members": [
+     "horn_1",
+     "horn_2",
+     "horn_3",
+     "horn_4",
+     "trumpet_1",
+     "trumpet_2",
+     "trombone_1",
+     "trombone_2",
+     "trombone_3",
+     "tuba"
+    ]
+   },
+   "percussion": {
+    "role": "drums",
+    "label": "Percussion",
+    "members": [
+     "timpani",
+     "untunedpercussion_1",
+     "untunedpercussion_2"
+    ]
+   }
+  },
+  "r8": {
+   "drums": {
+    "role": "drums",
+    "label": "Drum machine",
+    "members": [
+     "dm1_processed"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "isem_bass"
+    ]
+   },
+   "guitars": {
+    "role": "other",
+    "label": "Guitars",
+    "members": [
+     "guitar1",
+     "guitar2",
+     "guitar3",
+     "stereoguitar"
+    ]
+   },
+   "keys": {
+    "role": "synth",
+    "label": "Keys",
+    "members": [
+     "rhodes",
+     "neosoulsuitcase",
+     "phase84"
+    ]
+   },
+   "leads": {
+    "role": "synth",
+    "label": "Violin and horns",
+    "members": [
+     "thumbjamviolin",
+     "ifretlesshorns"
+    ]
+   },
+   "vocal": {
+    "role": "vocal",
+    "label": "Vocals",
+    "members": [
+     "vocals_all"
+    ]
+   }
+  }
+ }
+}

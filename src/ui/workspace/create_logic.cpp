@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <iterator>
+#include <utility>
 
 namespace avgen::ui::workspace {
 
@@ -105,6 +107,8 @@ bool isHeld(IterationStatus status) {
 std::string personMessageId(std::string_view iteration, std::size_t k) { return fmt::format("{}/p{}", iteration, k); }
 
 std::string orchestratorMessageId(std::string_view iteration) { return fmt::format("{}/o", iteration); }
+
+std::string orchestratorReplyId(std::string_view iteration, std::size_t k) { return fmt::format("{}/o{}", iteration, k); }
 
 std::string agentMessageId(std::string_view iteration, std::string_view toolUseId) {
     return fmt::format("{}/a/{}", iteration, toolUseId);
@@ -282,8 +286,8 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
     j.changedTargets = o.changedTargets;
     j.affected = o.affected;
     j.byAgent = o.byAgent;
-    if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
-        j.tokensIn = o.usage.inputTokens;
+    if (const std::uint64_t in = o.usage.inputTokens + o.usage.cacheWriteTokens; in > 0 || o.usage.outputTokens > 0) {
+        j.tokensIn = in;
         j.tokensOut = o.usage.outputTokens;
     }
     j.at = std::move(at);
@@ -383,6 +387,7 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         if (texts.empty()) {
             texts.push_back(task->prompt());
         }
+        it.said.first = it.said.persons = texts.size();
         for (std::size_t k = 0; k < texts.size(); ++k) {
             app::JournalMessage m;
             m.id = personMessageId(it.id, k + 1);
@@ -399,11 +404,27 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         if (!it.task || it.outcome) {
             continue;
         }
+        if (!it.task->finished()) {
+            syncSaid(it, at, records);
+        }
         // `finished()` is an acquire load: a terminal state promises the outcome is already written.
         if (!it.task->finished()) {
             continue;
         }
+        syncSaid(it, at, records); // everything but the last reply
         const ai::TaskOutcome o = it.task->outcome();
+        const std::vector<ai::TaskReply> replies = it.task->replies();
+        const bool closingRecorded = !replies.empty() && it.said.replies == replies.size() && replies.back().text == o.summary;
+        if (it.said.replies < replies.size() && replies.back().text != o.summary) {
+            app::JournalMessage m;
+            m.id = orchestratorReplyId(it.id, ++it.said.replies);
+            m.iteration = it.id;
+            m.role = "orchestrator";
+            m.text = replies.back().text;
+            m.at = std::string(at);
+            records.push_back(app::messageRecord(m));
+            messages_.push_back(std::move(m));
+        }
         const IterationStatus status = statusOf(it.task->state(), o);
         app::JournalOutcome j = outcomeFrom(it.id, status, o, std::string(at));
         if (weeklyProbe_) {
@@ -434,7 +455,7 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         it.outcome = std::move(j);
         // What the session returned: the orchestrator's closing words, verbatim. A failure's reason is the outcome's
         // error (a system card), not a message, unless the orchestrator said something of its own.
-        if (!o.summary.empty() && (status == IterationStatus::Done || o.summary != o.error)) {
+        if (!closingRecorded && !o.summary.empty() && (status == IterationStatus::Done || o.summary != o.error)) {
             app::JournalMessage m;
             m.id = orchestratorMessageId(it.id);
             m.iteration = it.id;
@@ -446,6 +467,76 @@ std::vector<nlohmann::json> IterationLog::sync(const std::vector<std::shared_ptr
         }
     }
     return records;
+}
+
+void IterationLog::syncSaid(Iteration& it, std::string_view at, std::vector<nlohmann::json>& records) {
+    const std::vector<ai::TaskMessage> messages = it.task->messages();
+    const std::vector<ai::TaskReply> replies = it.task->replies();
+    const auto record = [&](std::string id, const char* role, const std::string& text) {
+        app::JournalMessage m;
+        m.id = std::move(id);
+        m.iteration = it.id;
+        m.role = role;
+        m.text = text;
+        m.at = std::string(at);
+        records.push_back(app::messageRecord(m));
+        messages_.push_back(std::move(m));
+    };
+    Iteration::Said& s = it.said;
+    for (;;) {
+        if (s.replies < replies.size() && replies[s.replies].after <= s.messages) {
+            const bool answered = std::any_of(messages.begin() + static_cast<std::ptrdiff_t>(s.messages), messages.end(),
+                                              [](const ai::TaskMessage& m) { return m.state == ai::TaskMessage::State::Read; });
+            if (s.replies + 1 == replies.size() && !answered) {
+                return; // it may be the closing one
+            }
+            record(orchestratorReplyId(it.id, s.replies + 1), "orchestrator", replies[s.replies].text);
+            ++s.replies;
+            continue;
+        }
+        if (s.messages == messages.size()) {
+            return;
+        }
+        const ai::TaskMessage& m = messages[s.messages];
+        if (m.state == ai::TaskMessage::State::Read) {
+            record(messageId(it.id, m.id), "person", m.text);
+        } else if (m.state != ai::TaskMessage::State::Returned) {
+            return; // what follows it is recorded after it
+        }
+        ++s.messages;
+    }
+}
+
+std::string IterationLog::messageId(std::string_view iteration, const std::string& deliveredId) {
+    Iteration* it = mutableFind(iteration);
+    if (it == nullptr) {
+        return {};
+    }
+    const auto [at, fresh] = it->said.ids.try_emplace(deliveredId);
+    if (fresh) {
+        at->second = personMessageId(it->id, ++it->said.persons);
+    }
+    return at->second;
+}
+
+std::vector<std::pair<std::string, std::string>> IterationLog::takeReturned() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (Iteration& it : iterations_) {
+        if (!it.task) {
+            continue;
+        }
+        for (const ai::TaskMessage& m : it.task->messages()) {
+            if (m.state == ai::TaskMessage::State::Returned && it.said.returned.insert(m.id).second) {
+                out.emplace_back(messageId(it.id, m.id), m.text);
+            }
+        }
+    }
+    return out;
+}
+
+Iteration* IterationLog::mutableFind(std::string_view id) {
+    const auto it = std::find_if(iterations_.begin(), iterations_.end(), [&](const Iteration& i) { return i.id == id; });
+    return it == iterations_.end() ? nullptr : &*it;
 }
 
 void IterationLog::expectMessages(std::string taskId, std::vector<std::string> messages) {
@@ -624,7 +715,7 @@ std::vector<studio::AgentLine> agentLines(const Iteration& it, const LiveAgents&
         l.role = ai::kOrchestratorRole;
         l.label = agentLabel(l.role);
         l.running = it.task != nullptr && !it.task->finished();
-        l.waiting = anyRunning;
+        l.waiting = anyRunning && !(it.task != nullptr && it.task->turnRunning()); // only between its own turns
         for (auto a = steps.rbegin(); a != steps.rend(); ++a) {
             if (a->kind == ai::ActivityKind::ToolStarted && !a->title.empty() && activityAgent(*a).empty()) {
                 l.step = a->title;
@@ -729,32 +820,16 @@ Gate sendGate(const ComposerFacts& f) {
     if (!f.projectOpen) {
         return {GateState::Disabled, "Open a project first", {}};
     }
-    if (!f.hasText && (f.taskRunning || (f.waiting == 0 && f.openNotes == 0))) {
+    const bool running = f.taskRunning && !(f.takesMessages && f.openNotes > 0); // notes alone can go to one that reads now
+    if (!f.hasText && (running || (f.waiting == 0 && f.openNotes == 0))) {
         return {GateState::Disabled, "Describe a change first", {}};
     }
     return Gate::ok();
 }
 
-Gate revisionGate(const ComposerFacts& f, std::size_t openNotes) {
-    if (!f.hasPlane) {
-        return {GateState::Hidden, "This build has no assistant", {}};
-    }
-    if (!f.configured) {
-        return {GateState::Disabled, "Sign in to a Claude account first", "Settings > Claude"};
-    }
-    if (!f.projectOpen) {
-        return {GateState::Disabled, "Open a project first", {}};
-    }
-    if (openNotes == 0) {
-        return {GateState::Disabled, "Add a note first", {}};
-    }
-    if (f.taskRunning) {
-        return {GateState::Disabled, "An iteration is running: request the revision when it ends", {}};
-    }
-    return Gate::ok();
+SendAction sendAction(const ComposerFacts& f) {
+    return !f.taskRunning ? SendAction::Start : f.takesMessages ? SendAction::Deliver : SendAction::Queue;
 }
-
-SendAction sendAction(const ComposerFacts& f) { return f.taskRunning ? SendAction::Queue : SendAction::Start; }
 
 bool flushWaiting(const ComposerFacts& f, std::optional<IterationStatus> last) {
     if (f.waiting == 0 || !f.hasPlane || !f.configured || !f.projectOpen || f.taskRunning || f.showActive || !last) {
@@ -958,7 +1033,8 @@ std::string withAttachments(std::string_view text, const std::vector<std::string
 std::vector<ai::Activity> visibleSteps(const std::vector<ai::Activity>& activities) {
     std::vector<ai::Activity> out;
     for (const ai::Activity& a : activities) {
-        if (a.kind == ai::ActivityKind::StateChanged || a.kind == ai::ActivityKind::TaskStarted) {
+        if (a.kind == ai::ActivityKind::StateChanged || a.kind == ai::ActivityKind::TaskStarted ||
+            a.kind == ai::ActivityKind::PersonMessage) { // a message is in the thread, not a step
             continue;
         }
         out.push_back(a);
@@ -1103,9 +1179,8 @@ std::string CreateModel::addNote(const NoteDraft& draft, std::chrono::system_clo
     return (*r)["id"].get<std::string>();
 }
 
-BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::string&)>& nodeExists) const {
-    BriefingFacts f;
-    f.nodeExists = nodeExists;
+BriefingFacts CreateModel::briefingFacts() const {
+    BriefingFacts f = host.facts ? host.facts() : BriefingFacts{};
     for (const Iteration& it : log_.iterations()) {
         f.iterationNumbers[it.id] = it.n;
     }
@@ -1121,35 +1196,72 @@ BriefingFacts CreateModel::briefingFacts(const std::function<bool(const std::str
     return f;
 }
 
-bool CreateModel::requestRevision(std::string words, const BriefingFacts& hostFacts,
-                                  std::chrono::system_clock::time_point now) {
-    if (plane == nullptr || !revisionGate(composerFacts(true), notes_.openCount()).enabled()) {
-        return false;
+CreateModel::NotesToSend CreateModel::notesToSend() const {
+    NotesToSend out;
+    if (notes_.openCount() == 0) {
+        return out;
     }
-    std::vector<std::string> ids;
+    const BriefingFacts facts = briefingFacts();
     const std::vector<const Note*> open = notes_.open();
     for (const Note* n : open) {
-        ids.push_back(n->id);
+        out.ids.push_back(n->id);
     }
-    BriefingFacts facts = briefingFacts(hostFacts.nodeExists);
-    const std::string briefing = revisionBriefing(open, facts);
-    // The messages kept for the next turn go first, then the typed words; with none of either, the default request.
-    std::vector<std::string> messages = waiting_;
-    if (!words.empty()) {
-        messages.push_back(std::move(words));
+    out.briefing = revisionBriefing(open, facts);
+    return out;
+}
+
+void CreateModel::notesWent(const NotesToSend& notes, const std::string& iteration, const std::string& message) {
+    if (notes.ids.empty()) {
+        return;
     }
-    if (messages.empty()) {
-        messages.push_back(kRevisionDefaultRequest);
+    record(notes_.markSent(notes.ids, iteration, message));
+    if (host.notesSent) {
+        host.notesSent();
     }
-    if (!submitWith(std::move(messages), briefing, now)) {
+}
+
+const Iteration* CreateModel::runningHere() const {
+    const std::shared_ptr<ai::AgentTask> task = plane != nullptr ? plane->currentTask() : nullptr;
+    return task != nullptr && !task->finished() ? log_.find(runToken_ + "/" + task->id()) : nullptr;
+}
+
+bool CreateModel::deliverOne(std::string words) {
+    const Iteration* it = runningHere();
+    if (it == nullptr) {
         return false;
     }
-    waiting_.clear();
-    // The new iteration is the newest now (submit adopted it); the notes go with it.
-    if (const Iteration* it = log_.newest()) {
-        record(notes_.markSent(ids, it->id));
+    NotesToSend notes = notesToSend();
+    const std::string id = plane->deliver(std::move(words), std::move(notes.briefing));
+    if (id.empty()) {
+        return false;
+    }
+    const std::string iteration = it->id;
+    notesWent(notes, iteration, log_.messageId(iteration, id));
+    return true;
+}
+
+bool CreateModel::deliverWaiting() {
+    while (!waiting_.empty()) {
+        if (!deliverOne(waiting_.front())) {
+            return false;
+        }
+        waiting_.erase(waiting_.begin());
     }
     return true;
+}
+
+bool CreateModel::deliver(std::string words) {
+    const bool held = !waiting_.empty();
+    if (runningHere() == nullptr || !deliverWaiting()) {
+        return false;
+    }
+    if (words.empty()) {
+        if (notes_.openCount() == 0) {
+            return held;
+        }
+        words = kRevisionDefaultRequest;
+    }
+    return deliverOne(std::move(words));
 }
 
 std::vector<CreateModel::Addressed> CreateModel::addressed() const {
@@ -1238,14 +1350,23 @@ void CreateModel::update(std::chrono::system_clock::time_point now) {
                       journalWritable_);
             }
         }
-        // The orchestrator's next turn: the messages that waited for it.
+        // Messages it had not read when it ended or paused are held again, before any typed since; their notes are open again.
+        std::vector<std::string> back;
+        for (auto& [id, text] : log_.takeReturned()) {
+            record(notes_.reopenSentWithMessage(id));
+            back.push_back(std::move(text));
+        }
+        waiting_.insert(waiting_.begin(), std::make_move_iterator(back.begin()), std::make_move_iterator(back.end()));
+        // What is held goes as soon as it can: into the running request, or as the next one.
         const Iteration* newest = log_.newest();
-        if (flushWaiting(composerFacts(false), newest ? std::optional(statusOf(*newest)) : std::nullopt)) {
-            std::vector<std::string> next = std::move(waiting_);
-            waiting_.clear();
-            if (!submit(next, now)) {
-                waiting_ = std::move(next);
-            }
+        const ComposerFacts facts = composerFacts(false);
+        // A note whose words are being typed belongs to it too: it waits for them.
+        const bool typing = !waiting_.empty() && host.typingNote && host.typingNote();
+        if (facts.takesMessages && !facts.showActive && !typing) {
+            (void)deliverWaiting();
+        }
+        if (!typing && flushWaiting(facts, newest ? std::optional(statusOf(*newest)) : std::nullopt)) {
+            (void)sendWithWaiting({}, now);
         }
     }
     for (auto p = pending_.begin(); p != pending_.end();) {
@@ -1330,14 +1451,23 @@ bool CreateModel::submitWith(std::vector<std::string> messages, std::string brie
 }
 
 bool CreateModel::sendWithWaiting(std::string draft, std::chrono::system_clock::time_point now) {
-    std::vector<std::string> messages = waiting_;
+    NotesToSend notes = notesToSend();
+    // `submitWith` updates the model: nothing may be held then, or it would go a second time.
+    std::vector<std::string> held = std::exchange(waiting_, {});
+    std::vector<std::string> messages = held;
     if (!draft.empty()) {
         messages.push_back(std::move(draft));
     }
-    if (!submit(std::move(messages), now)) {
+    if (messages.empty() && !notes.ids.empty()) {
+        messages.push_back(kRevisionDefaultRequest);
+    }
+    if (!submitWith(std::move(messages), std::move(notes.briefing), now)) {
+        waiting_ = std::move(held);
         return false;
     }
-    waiting_.clear();
+    if (const Iteration* it = log_.newest()) { // the new one: the submit adopted it
+        notesWent(notes, it->id);
+    }
     return true;
 }
 
@@ -1358,6 +1488,7 @@ ComposerFacts CreateModel::composerFacts(bool hasText) const {
     f.projectOpen = store != nullptr && store->session.projectOpen();
     const std::shared_ptr<ai::AgentTask> current = plane != nullptr ? plane->currentTask() : nullptr;
     f.taskRunning = current != nullptr && !current->finished();
+    f.takesMessages = f.taskRunning && runningHere() != nullptr && plane->takesMessages();
     f.hasText = hasText;
     f.waiting = waiting_.size();
     f.openNotes = notes_.openCount();

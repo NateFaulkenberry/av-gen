@@ -155,6 +155,35 @@ public:
         }
     }
     void clear();
+
+    // ---- the clock: everything this player remembers (ADR-3230) ------------------------------
+    // Which state is playing, since when and at what rate, and the same for the one it is fading out
+    // of. It is history -- a play arrives at it by being asked, one frame after another -- so a seek
+    // replays the asking and a simulation checkpoint carries this.
+    struct Playing {
+        int state = -1;
+        double start = 0.0; // timeline second this state was entered
+        float speed = 1.0f;
+        // ADR-987: the clip seconds a play at speed 0 holds -- where `setSpeed(0)` found it. A clock
+        // stored as (start, speed) cannot stand still anywhere but its first frame, and that is where
+        // every stop of a body whose idle freezes its walk used to put its legs. 0 on any other play.
+        double held = 0.0;
+        // ADR-821: this play's looping, when the request said (a sequencer cue with `playback`);
+        // -1 means the state's own `loop`. Per play, not per state, so one clip can be a loop for a
+        // behaviour and a one-shot for a cue on the same rig.
+        std::int8_t loop = -1;
+    };
+    struct Clock {
+        Playing current;
+        Playing previous;
+        double blendStart = 0.0;
+        float blendDuration = 0.0f;
+    };
+    [[nodiscard]] Clock clock() const { return {current_, previous_, blendStart_, blendDuration_}; }
+    void setClock(const Clock& clock);
+    // The clock a player has before anything has asked it for a state: the first state, from second 0.
+    void resetClock();
+
     [[nodiscard]] const std::vector<AnimationState>& states() const { return states_; }
     [[nodiscard]] const std::vector<AnimationTransition>& transitions() const { return transitions_; }
     [[nodiscard]] const AnimationState* findState(std::string_view name) const;
@@ -239,19 +268,6 @@ public:
                   Pose& scratch) const;
 
 private:
-    struct Playing {
-        int state = -1;
-        double start = 0.0; // timeline second this state was entered
-        float speed = 1.0f;
-        // ADR-987: the clip seconds a play at speed 0 holds -- where `setSpeed(0)` found it. A clock
-        // stored as (start, speed) cannot stand still anywhere but its first frame, and that is where
-        // every stop of a body whose idle freezes its walk used to put its legs. 0 on any other play.
-        double held = 0.0;
-        // ADR-821: this play's looping, when the request said (a sequencer cue with `playback`);
-        // -1 means the state's own `loop`. Per play, not per state, so one clip can be a loop for a
-        // behaviour and a one-shot for a cue on the same rig.
-        std::int8_t loop = -1;
-    };
     [[nodiscard]] bool looping(const Playing& playing) const;
     // Unwrapped clip seconds of a play at `now`: its held second at speed 0, else the clock.
     [[nodiscard]] static double elapsed(const Playing& playing, double now);
@@ -446,6 +462,9 @@ struct SkinnedRig {
     // would copy it forward and reintroduce exactly the jump. The next evaluate has to take its
     // "previous" from the pose it lands on rather than the one it left.
     bool reseedPrevious = false;
+    // ADR-3230: a seek's replay posed this rig at the second it landed on, so the landing frame has nothing
+    // to evaluate and is where `reseedPrevious` is spent -- otherwise the frame after it would lose its motion.
+    bool posedByReplay = false;
 
     // ---- an externally supplied base pose (Phase B) ---------------------------------------------
     //

@@ -39,8 +39,25 @@ struct SurfaceHost {
     kit::ModalPolicy* modals = nullptr;
 };
 
+// One of Overview's creative direction boxes between frames (ADR-3203). `buf` is what the person sees and types; the engine's
+// text arrives through project.get_state, so the box takes it only while the person is not in it (their typing wins over an
+// assistant's draft that lands meanwhile) and has nothing typed that is not committed yet. A change commits when the person
+// leaves the box.
+struct DirectionBox {
+    std::array<char, 4001> buf{}; // 1000 characters of up to four bytes, and the end
+    std::uint64_t project = 0;    // the project the buffer belongs to (`documentId`); another one reseeds it
+    bool seeded = false;
+    bool edited = false;          // typed into since the last commit
+    bool wasActive = false;
+    bool expecting = false;       // a commit is on its way: the old text must not come back over it
+    std::string expect;
+    double expectUntil = 0.0;
+    int drawnFrame = -100;
+};
+
 // The surfaces' own state between frames: sheet buffers, the Home filter.
 struct SurfaceState {
+    std::array<DirectionBox, 5> direction;
     ExampleFilter filter = ExampleFilter::All;
     bool newSheet = false;
     std::array<char, 128> name{};

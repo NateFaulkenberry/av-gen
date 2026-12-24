@@ -55,6 +55,26 @@ std::string textOf(const json& content) {
     return out;
 }
 
+void readOrigin(const json& j, StreamEvent& e) {
+    if (const auto o = j.find("origin"); o != j.end() && o->is_object()) {
+        e.originKind = str(*o, "kind");
+        e.originRunId = str(*o, "runId");
+    }
+}
+
+void readAnswered(const json& j, StreamEvent& e) {
+    if (const auto ids = j.find("user_message_uuids"); ids != j.end() && ids->is_array()) {
+        for (const json& id : *ids) {
+            if (id.is_string()) {
+                e.userMessageUuids.push_back(id.get<std::string>());
+            }
+        }
+    }
+}
+
+// "claude-opus-5-5[1m]" is claude-opus-5-5: only some lines carry the variant.
+std::string modelName(const std::string& model) { return model.substr(0, model.find('[')); }
+
 StreamUsage usageOf(const json& u) {
     StreamUsage out;
     if (!u.is_object()) {
@@ -63,6 +83,7 @@ StreamUsage usageOf(const json& u) {
     out.inputTokens = u.value("input_tokens", std::uint64_t{0});
     out.outputTokens = u.value("output_tokens", std::uint64_t{0});
     out.cachedInputTokens = u.value("cache_read_input_tokens", std::uint64_t{0});
+    out.cacheWriteTokens = u.value("cache_creation_input_tokens", std::uint64_t{0});
     return out;
 }
 
@@ -78,6 +99,10 @@ const char* streamKindName(StreamKind kind) {
     case StreamKind::ApiRetry: return "api-retry";
     case StreamKind::PermissionDenied: return "permission-denied";
     case StreamKind::Task: return "task";
+    case StreamKind::UserMessage: return "user-message";
+    case StreamKind::MessageState: return "message-state";
+    case StreamKind::SessionState: return "session-state";
+    case StreamKind::BackgroundTasks: return "background-tasks";
     case StreamKind::Other: return "other";
     case StreamKind::Invalid: return "invalid";
     }
@@ -125,9 +150,33 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.kind = StreamKind::ApiRetry;
         e.retryError = str(j, "error");
         e.attempt = j.value("attempt", 0);
+    } else if (e.type == "system" && e.subtype == "background_tasks_changed") {
+        e.kind = StreamKind::BackgroundTasks;
+        const auto tasks = j.find("tasks");
+        if (tasks == j.end() || !tasks->is_array()) {
+            e.kind = StreamKind::Other; // no list is not an empty one
+        } else {
+            for (const json& t : *tasks) {
+                if (t.is_object()) {
+                    e.runningTasks.push_back(str(t, "task_id"));
+                }
+            }
+        }
+    } else if (e.type == "system" && e.subtype == "session_state_changed") {
+        e.kind = StreamKind::SessionState;
+        e.idle = str(j, "state") == "idle";
+    } else if (e.type == "command_lifecycle") {
+        e.kind = StreamKind::MessageState;
+        e.uuid = str(j, "command_uuid");
+        e.messageState = str(j, "state");
     } else if (e.type == "system" && e.subtype.starts_with("task_")) {
         e.kind = StreamKind::Task;
         e.taskId = str(j, "task_id");
+        e.taskRunId = str(j, "run_id");
+        e.taskType = str(j, "task_type");
+        if (const auto b = j.find("is_backgrounded"); b != j.end() && b->is_boolean()) {
+            e.taskBackground = b->get<bool>();
+        }
         e.taskToolUseId = str(j, "tool_use_id");
         e.taskDescription = str(j, "description");
         e.taskAgent = str(j, "subagent_type");
@@ -155,9 +204,10 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.kind = StreamKind::Assistant;
         e.error = str(j, "error");
         e.parentToolUseId = str(j, "parent_tool_use_id");
+        readAnswered(j, e);
         if (const auto m = j.find("message"); m != j.end() && m->is_object()) {
             e.messageId = str(*m, "id");
-            e.messageModel = str(*m, "model");
+            e.messageModel = modelName(str(*m, "model"));
             if (const auto u = m->find("usage"); u != m->end()) {
                 e.messageUsage = usageOf(*u);
             }
@@ -187,12 +237,23 @@ StreamEvent parseStreamLine(std::string_view line) {
                 }
             }
         }
+        e.parentToolUseId = str(j, "parent_tool_use_id");
+        readOrigin(j, e);
+        if (const auto r = j.find("tool_use_result"); r != j.end() && r->is_object()) {
+            e.asyncLaunched = str(*r, "status") == "async_launched";
+            e.asyncAgentId = str(*r, "agentId");
+        }
         if (e.toolResults.empty()) {
-            e.kind = StreamKind::Other; // a replayed user message
+            const auto replay = j.find("isReplay");
+            const bool replayed = replay != j.end() && replay->is_boolean() && replay->get<bool>();
+            e.kind = replayed ? StreamKind::UserMessage : StreamKind::Other;
+            e.uuid = str(j, "uuid");
         }
     } else if (e.type == "result") {
         e.kind = StreamKind::Result;
         e.isError = j.value("is_error", false);
+        readOrigin(j, e);
+        readAnswered(j, e);
         if (const auto r = j.find("result"); r != j.end()) {
             e.resultText = textOf(*r);
         }
@@ -202,6 +263,17 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.numTurns = j.value("num_turns", 0);
         if (const auto u = j.find("usage"); u != j.end()) {
             e.usage = usageOf(*u);
+        }
+        if (const auto all = j.find("modelUsage"); all != j.end() && all->is_object()) {
+            for (const auto& [model, u] : all->items()) {
+                if (u.is_object()) {
+                    StreamUsage& spent = e.modelUsage[modelName(model)];
+                    spent.inputTokens += u.value("inputTokens", std::uint64_t{0});
+                    spent.outputTokens += u.value("outputTokens", std::uint64_t{0});
+                    spent.cachedInputTokens += u.value("cacheReadInputTokens", std::uint64_t{0});
+                    spent.cacheWriteTokens += u.value("cacheCreationInputTokens", std::uint64_t{0});
+                }
+            }
         }
         if (const auto d = j.find("permission_denials"); d != j.end() && d->is_array()) {
             e.permissionDenials.assign(d->begin(), d->end());
@@ -263,8 +335,12 @@ Interruption classifyInterruption(const StreamEvent& event) {
     }
 }
 
-std::string userMessageLine(std::string_view text) {
+std::string userMessageLine(std::string_view text, std::string_view uuid) {
     const json message{{"type", "user"},
+                       {"uuid", uuid},
+                       {"priority", "next"},
+                       {"origin", json{{"kind", "human"}}},
+                       {"client_composed", true},
                        {"message", json{{"role", "user"}, {"content", json::array({json{{"type", "text"}, {"text", text}}})}}}};
     return message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
 }

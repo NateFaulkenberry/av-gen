@@ -267,10 +267,11 @@ TEST_CASE("The launch: --agents and the agents' own servers only with delegation
     CHECK((*(allowed + 1)).find("mcp__avgen__*") != std::string::npos);
     CHECK((*(allowed + 1)).find("mcp__avgen-engine__*") != std::string::npos);
     CHECK((*(allowed + 1)).find("mcp__avgen-art__*") != std::string::npos);
-    // The main thread's tool set does not change: the agents' servers are theirs alone (inline), never `--mcp-config`.
+    // The main thread gains only the tool that stops an agent (ADR-3272): the agents' servers are theirs alone (inline), never
+    // `--mcp-config`.
     const auto tools = std::find(withAgents.begin(), withAgents.end(), "--tools");
     REQUIRE(tools != withAgents.end());
-    CHECK(*(tools + 1) == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch");
+    CHECK(*(tools + 1) == "Read,Glob,Grep,Task,ToolSearch,WebSearch,WebFetch,TaskStop");
     CHECK((*(allowed + 1)).find(",WebSearch,WebFetch,") != std::string::npos);
     const std::string mcp = ai::claudeMcpConfig(c, "/run/s", "tkt");
     CHECK(mcp.find("avgen-art") == std::string::npos);
@@ -292,7 +293,7 @@ TEST_CASE("Every Claude role may research on the web, and is told how (ADR-2880)
     }
 }
 
-TEST_CASE("The three subagent settings come from typed fields; a CLAUDE_CODE_* name in `extra` is dropped", "[ai][delegation][adr2413][security]") {
+TEST_CASE("The subagent settings come from typed fields; a CLAUDE_CODE_* name in `extra` is dropped", "[ai][delegation][adr2413][security]") {
     const std::vector<std::string> parent{"PATH=/bin", "HOME=/h", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=99",
                                           "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=0", "ANTHROPIC_API_KEY=sk-secret"};
     ai::claude_env::SessionVariables off;
@@ -312,12 +313,16 @@ TEST_CASE("The three subagent settings come from typed fields; a CLAUDE_CODE_* n
     REQUIRE(env.has_value());
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH") == "1");
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS") == "3");
-    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1");
+    // ADR-3272: agents run in the background, so the person can talk meanwhile; a long call of the orchestrator's own does not.
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS").empty());
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS") == "0");
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_FORK_SUBAGENT") == "0");
+    CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS") == "1");
     CHECK(ai::claude_env::environmentValue(*env, "ANTHROPIC_API_KEY").empty());
     CHECK(ai::claude_env::environmentValue(*env, "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT") == "0");
     // Each name exactly once.
     for (const char* name : {"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
-                             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"}) {
+                             "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "CLAUDE_CODE_FORK_SUBAGENT"}) {
         const std::string prefix = std::string(name) + "=";
         CHECK(std::count_if(env->begin(), env->end(), [&](const std::string& e) { return e.starts_with(prefix); }) == 1);
     }
@@ -353,4 +358,108 @@ TEST_CASE("a model or effort change reads as one short line, in Settings' own na
     const auto lines = configChangeNotices("opus", "high", before, "opus", "high", after);
     CHECK(lines.size() >= 1);
     CHECK(lines.front() == "Engine agent model: " + modelDisplayName(before.front().model) + " \xe2\x86\x92 Haiku");
+}
+
+// ---- what a request spent (ADR-3275) -----------------------------------------------------------------------------------
+
+namespace {
+
+// Claude Code 2.1.357's own lines (cut down to the fields read here), from two requests in one conversation, the second after a
+// resume; the Messages API was a stand-in that counted what it sent, which is what the numbers below are.
+std::vector<std::vector<json>> usageStream() {
+    std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / "tests" / "data" / "ai" / "claude-usage-stream.jsonl");
+    REQUIRE(in.good());
+    std::vector<std::vector<json>> requests(1);
+    for (std::string l; std::getline(in, l);) {
+        json j = json::parse(l);
+        if (j.at("type") == "avgen_test") {
+            requests.emplace_back();
+        } else {
+            requests.back().push_back(std::move(j));
+        }
+    }
+    REQUIRE(requests.size() == 2);
+    return requests;
+}
+
+void play(ai::DelegationLedger& ledger, const std::vector<json>& lines) {
+    ledger.reset();
+    for (const json& l : lines) {
+        ledger.observe(line(l));
+    }
+}
+
+} // namespace
+
+TEST_CASE("Each agent's tokens are what the model wrote, not the count a message began with", "[ai][delegation][usage][adr3275]") {
+    const auto requests = usageStream();
+    ai::DelegationLedger ledger;
+    play(ledger, requests[0]);
+    auto t = ledger.totals();
+    CHECK(t.at("avgen").outputTokens == 301 + 302 + 307);
+    CHECK(t.at("art").outputTokens == 403 + 405); // on the orchestrator's model
+    CHECK(t.at("engine").outputTokens == 504 + 506);
+    CHECK(t.at("avgen").inputTokens == 6);
+    CHECK(t.at("art").inputTokens == 4);
+    CHECK(t.at("engine").cachedInputTokens == 66000);
+    CHECK(t.at("engine").cacheWriteTokens == 6600);
+    CHECK_FALSE(t.at("art").outputShared);
+    // The next request, on a resumed child, counts only itself, though Claude Code's totals go on.
+    play(ledger, requests[1]);
+    t = ledger.totals();
+    CHECK(t.size() == 1);
+    CHECK(t.at("avgen").outputTokens == 301);
+}
+
+TEST_CASE("What was spent before Studio started, or before an agent's result, is not guessed at", "[ai][delegation][usage][adr3275]") {
+    const auto requests = usageStream();
+    SECTION("the conversation of an earlier Studio run goes on: its first request counts only itself") {
+        ai::DelegationLedger ledger;
+        play(ledger, requests[1]);
+        CHECK(ledger.totals().at("avgen").outputTokens == 301);
+        play(ledger, requests[1]); // Claude Code's total has not moved: nothing is counted for an agent that is not there
+        CHECK(ledger.totals().size() == 1);
+    }
+    SECTION("stopped before the agents' work was counted: what the messages said stands") {
+        ai::DelegationLedger ledger;
+        std::vector<json> cut;
+        for (const json& l : requests[0]) {
+            if (l.at("type") == "result" && !cut.empty() && l.at("num_turns") == 0) {
+                break;
+            }
+            cut.push_back(l);
+        }
+        play(ledger, cut);
+        const auto t = ledger.totals();
+        CHECK(t.at("avgen").outputTokens == 603);
+        CHECK(t.at("art").outputTokens == 2);
+        CHECK(t.at("art").cachedInputTokens == 44000);
+    }
+}
+
+TEST_CASE("Two agents on one model: together exact, each a marked share", "[ai][delegation][usage][adr3275]") {
+    auto lines = usageStream()[0];
+    for (json& l : lines) { // as if Settings had put the engine agent on the art agent's model
+        std::string text = l.dump();
+        if (l.at("type") == "assistant") {
+            for (std::size_t at = 0; (at = text.find("claude-sonnet-5-6", at)) != std::string::npos;) {
+                text.replace(at, 17, "claude-haiku-5-5[1m]"); // and some lines name the variant
+            }
+            l = json::parse(text);
+        } else if (l.contains("modelUsage") && l["modelUsage"].contains("claude-sonnet-5-6")) {
+            for (const auto& [k, v] : l["modelUsage"]["claude-sonnet-5-6"].items()) {
+                l["modelUsage"]["claude-haiku-5-5"][k] = l["modelUsage"]["claude-haiku-5-5"][k].get<int>() + v.get<int>();
+            }
+            l["modelUsage"].erase("claude-sonnet-5-6");
+        }
+    }
+    ai::DelegationLedger ledger;
+    play(ledger, lines);
+    const auto t = ledger.totals();
+    CHECK(t.at("avgen").outputTokens == 910);
+    CHECK_FALSE(t.at("avgen").outputShared);
+    CHECK(t.at("art").outputTokens + t.at("engine").outputTokens == 808 + 1010);
+    CHECK(t.at("art").outputShared);
+    CHECK(ai::tokensJson(t.at("engine")).at("outShared") == true);
+    CHECK_FALSE(ai::tokensJson(t.at("avgen")).contains("outShared"));
 }

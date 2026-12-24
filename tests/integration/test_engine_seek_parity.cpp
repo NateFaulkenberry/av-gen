@@ -196,7 +196,7 @@ TEST_CASE("an Engine scrub of the film with its audio that resumes from a checkp
     }
     // The film's song (the project's audio, assets/audio/rebuild.mp3) is the owner's: gitignored, on no CI runner.
     testsupport::skipUnlessProjectAssetsPresent(project());
-    constexpr long long kTarget = 2710; // 45.17 s: ten frames past the 45 s checkpoint
+    constexpr long long kTarget = 2710; // 45.17 s: ten frames past the 45 s checkpoint, seventy past the one before
     app::Engine played(app::EngineMode::Offline);
     load(played, true);
     for (long long frame = 0; frame <= kTarget + 1; ++frame) {
@@ -211,8 +211,9 @@ TEST_CASE("an Engine scrub of the film with its audio that resumes from a checkp
     scrubbed.seekSeconds(static_cast<double>(kTarget) / 60.0);
     const auto work = scrubbed.composition()->entityWorld().lastSeekWork();
     REQUIRE(work.exact);
-    REQUIRE(work.restoredFrom == 45.0); // from the checkpoint, not from zero
-    REQUIRE(work.steps == 10);
+    // From a checkpoint, not from zero -- and from the one that leaves the last 32 steps to replay (ADR-3230).
+    REQUIRE(work.restoredFrom == 44.0);
+    REQUIRE(work.steps == 70);
     frameAt(scrubbed, kTarget + 1);
 
     std::string who;
