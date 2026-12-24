@@ -309,13 +309,19 @@ PARTS = {"arms": ("shoulder", "upperarm", "forearm", "hand", "ik_hand", "pole_el
          "legs": ("thigh", "shin", "foot", "toe", "ik_foot", "pole_knee", "hips"), "head": ("neck", "head"), "torso": ("spine",)}
 
 
+def of_part(bone, part):
+    """Whether this control belongs to one of the parts; "arm.L" and "arm.R" are one of the "arms"."""
+    if part[:4] == "arm.":
+        return bone.startswith(PARTS["arms"]) and bone.endswith(part[3:])
+    return bone.startswith(PARTS[part])
+
+
 def only(char, action, parts):
     """A copy of a clip that keeps only some of the body, so a borrowed pair of arms can ride on an authored body."""
     a = action.copy()
     a.name = action.name + "." + "+".join(parts)
-    want = tuple(x for p in parts for x in PARTS[p])
     fcs = curves(a, a.slots[0])
-    for fc in [c for c in fcs if not c.data_path.split('"')[1].startswith(want)]:
+    for fc in [c for c in fcs if not any(of_part(c.data_path.split('"')[1], p) for p in parts)]:
         fcs.remove(fc)
     return a
 

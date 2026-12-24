@@ -81,11 +81,11 @@ def onward(char, action, name, source_frame, start):
 
 def exaggerate(char, action, name, amount):
     """Pushes each part further from its own average pose: `amount` = {part: factor}; hands are pushed in the chest's space."""
-    from acting import PARTS
+    from acting import of_part
     out = {}
     for p, v in table(action).items():
         b = p.split('"')[1]
-        k = next((f for part, f in amount.items() if b.startswith(PARTS[part])), 1.0)
+        k = next((f for part, f in amount.items() if of_part(b, part)), 1.0)
         if k == 1.0 or "weight" in p or "influence" in p:
             out[p] = v
         elif "quaternion" in p:
@@ -109,11 +109,11 @@ def exaggerate(char, action, name, amount):
 def smooth(char, action, name, hz):
     """Takes the shake off a filmed or captured clip and leaves its timing: what goes to and fro faster than `hz` times a second goes, forwards and
     back alike, so nothing arrives late. `hz` is one number or {part: number}. A place that is wild for a frame or two is mended first."""
-    from acting import PARTS
+    from acting import of_part
     out = {}
     for p, v in table(action).items():
         b = p.split('"')[1]
-        f = hz if not isinstance(hz, dict) else next((x for part, x in hz.items() if b.startswith(PARTS[part])), None)
+        f = hz if not isinstance(hz, dict) else next((x for part, x in hz.items() if of_part(b, part)), None)
         if f is None or "weight" in p or "influence" in p or len(v) < 8:
             out[p] = v
             continue
