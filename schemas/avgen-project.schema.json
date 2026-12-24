@@ -1923,6 +1923,75 @@
       "x-avgen-unknownKeys": "drop"
     },
     "sequence": {
+      "description": "The piece: shots, actors, overlays, markers and tracks (docs/sequencer.md). Only an actor's clips are described.",
+      "properties": {
+        "actors": {
+          "items": {
+            "properties": {
+              "clips": {
+                "items": {
+                  "description": "One clip on a moving body's track.",
+                  "properties": {
+                    "adjust": {
+                      "description": "What the scene may change in the clip's pose. fit (default): the node's pose layers all apply. height: only the feet move, up and down to the ground's height. final: nothing, the clip's joints are drawn as they are.",
+                      "enum": [
+                        "fit",
+                        "height",
+                        "final"
+                      ],
+                      "type": "string"
+                    },
+                    "blend": {
+                      "description": "Seconds to blend into the cue; 0 is a cut, negative the body's own blend.",
+                      "type": "number"
+                    },
+                    "clip": {
+                      "description": "A clip name on the node's model. Empty: the model is left alone from here.",
+                      "type": "string"
+                    },
+                    "offset": {
+                      "description": "Where in the clip it starts, in seconds.",
+                      "type": "number"
+                    },
+                    "playback": {
+                      "enum": [
+                        "auto",
+                        "loop",
+                        "once"
+                      ],
+                      "type": "string"
+                    },
+                    "speed": {
+                      "description": "Playback rate; 1 is the clip's own.",
+                      "type": "number"
+                    },
+                    "then": {
+                      "description": "After a clip played once: gait (back to what it was doing) or another clip's name.",
+                      "type": "string"
+                    },
+                    "time": {
+                      "description": "The timeline second the clip starts at.",
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "node": {
+                "description": "The scene node this track moves.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
       "x-avgen-untyped": true
     },
     "shaders": {

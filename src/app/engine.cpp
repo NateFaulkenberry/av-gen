@@ -849,7 +849,12 @@ Result<seq::InstallReport> Engine::installSequence() {
     // Which entity each performer actor holds, found before the bake (which must skip their tracks)
     // and turned into performers after it (ADR-820: the clip schedule the install resolves decides
     // where the sequencer owns the rig).
-    std::vector<std::pair<const seq::Actor*, std::string>> performing;
+    struct Performing {
+        const seq::Actor* actor = nullptr;
+        std::string entity;
+        float blend = 0.25f; // the body's own, for what a performance hands back (ADR-3280)
+    };
+    std::vector<Performing> performing;
     if (scene::Composition* comp = composition()) {
         for (const seq::Actor& actor : sequence_.actors) {
             const std::string node = actor.nodeName();
@@ -860,7 +865,7 @@ Result<seq::InstallReport> Engine::installSequence() {
                 continue;
             }
             options.performerNodes.push_back(node);
-            performing.emplace_back(&actor, desc->name);
+            performing.push_back({&actor, desc->name, desc->gait.blend});
         }
     }
     auto report = seq::install(sequence_, timeline_, params_, sink, sequenceTargets_, options);
@@ -873,10 +878,10 @@ Result<seq::InstallReport> Engine::installSequence() {
     if (scene::Composition* comp = composition()) {
         std::vector<scene::Composition::Performer> performers;
         if (report) {
-            for (const auto& [actor, entityName] : performing) {
+            for (const auto& [actor, entityName, blend] : performing) {
                 if (auto performer = seq::performerFor(*actor, entityName, options.groundHeightAt,
                                                        report->events.clips,
-                                                       seq::clipLookupFor(*comp, actor->nodeName()))) {
+                                                       seq::clipLookupFor(*comp, actor->nodeName()), blend)) {
                     performers.push_back(std::move(*performer));
                 }
             }

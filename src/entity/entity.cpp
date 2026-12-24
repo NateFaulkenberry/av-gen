@@ -1331,6 +1331,9 @@ void EntityWorld::reset() {
         // resets alongside this and re-issues whatever the scenario is doing at the new second.
         entity->director_ = DirectorMotion{};
         entity->performanceEntry_ = PerformanceEntry{}; // ADR-820: rebuilt by the replay
+        entity->motionShare_ = 1.0f;                    // ADR-3280: likewise
+        entity->heldTilt_ = glm::vec2(0.0f);
+        entity->heldAcceleration_ = glm::vec3(0.0f);
         entity->directorGoal_ = DirectorGoal{};         // ADR-824: likewise
         entity->placements_ = 0;                        // ADR-911: recounted by the replay
         entity->retired_ = false;                       // ADR-934: retired again by the replay
@@ -2487,6 +2490,10 @@ void EntityWorld::measureStepVelocity(Entity& entity, double dt) {
         entity.state_.velocity = glm::vec3(0.0f);
         entity.state_.acceleration = glm::vec3(0.0f);
     }
+    if (entity.director_.active && entity.director_.limited) {
+        // ADR-3280: a body put on its mark at full speed is not a push it should lean into while its lean fades out.
+        entity.state_.acceleration = entity.heldAcceleration_;
+    }
     entity.lastPosition_ = settled;
     entity.hasLastPosition_ = true;
 }
@@ -2592,6 +2599,12 @@ void EntityWorld::applyAllOffsets() {
     }
 }
 
+bool Entity::standsOnGround() const {
+    return std::any_of(behaviors_.begin(), behaviors_.end(), [](const std::unique_ptr<IBehavior>& b) {
+        return b->kind() == "ground" || b->kind() == "explore";
+    });
+}
+
 bool EntityWorld::performing(const Entity& entity) {
     return entity.director_.active && entity.director_.performance;
 }
@@ -2625,6 +2638,20 @@ void EntityWorld::directorAfter(Entity& entity) {
         if (entity.director_.hasYaw) {
             entity.state_.yaw = entity.director_.yaw;
         }
+        if (entity.director_.limited) {
+            entity.state_.setDownAt = entity.director_.position.y; // ADR-3280
+        }
+    }
+    if (entity.motionShare_ < 1.0f) { // ADR-3280: never on a body whose cues all say "fit"
+        const float share = std::max(entity.motionShare_, 0.0f);
+        entity.motion_.position *= share;
+        entity.motion_.rotation *= share;
+        entity.motion_.scale = glm::mix(glm::vec3(1.0f), entity.motion_.scale, share);
+    }
+    if (entity.director_.active && entity.director_.hasGroundPlane) {
+        entity.state_.groundPoint = entity.director_.groundPoint;
+        entity.state_.groundNormal = entity.director_.groundNormal;
+        entity.state_.hasGroundPlane = true;
     }
     if (entity.director_.active) {
         entity.motion_.rotation += entity.director_.rotation;

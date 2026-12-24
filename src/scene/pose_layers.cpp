@@ -660,7 +660,7 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
             // The same realized weight the apply loop will use. Reading `layer.weight` here
             // instead would let the body compensation see a foot the solve is still blending in,
             // which is one pipeline stage disagreeing with the next about whether a layer is on.
-            if (layer.kind != PoseLayerKind::Foot || layer.effectiveWeight() <= 0.0f) {
+            if (layer.kind != PoseLayerKind::Foot || layer.effectiveWeight() * fit_.forLayer(layer) <= 0.0f) {
                 continue;
             }
             const glm::ivec3 ids = chain_[i];
@@ -686,6 +686,9 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
             demands_.push_back(demand);
         }
         bodyResult_ = solveBodyCompensation(demands_, bodySpec_.limits);
+        if (const float share = std::max(fit_.ground, fit_.feet); share < 1.0f) {
+            bodyResult_.translation *= share; // ADR-3280: it serves the feet, and comes and goes with them
+        }
         if (glm::dot(bodyResult_.translation, bodyResult_.translation) > 0.0f) {
             // The translation is in MODEL space and a local position is in the parent's. On the
             // default body joint -- the parentless root -- those are the same thing, which is the
@@ -727,8 +730,15 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
         // §46: one read of the realized weight per layer per frame, derived from `now`. Every use
         // below is of this, not of `layerWeight`, so a blend cannot apply to some of a layer's
         // effects and not others -- which is the shape of `docs/testing.md` #25.
-        const float layerWeight = layer.effectiveWeight();
-        if (layerWeight <= 0.0f) {
+        // ADR-3280: times the share a performed clip leaves this layer. A stance lock left none still runs far enough
+        // to remember where its foot is, so what it holds later does not depend on when it was let back in.
+        const float ownWeight = layer.effectiveWeight();
+        const float share = fit_.forLayer(layer);
+        const float layerWeight = ownWeight * share;
+        if (share <= 0.0f) {
+            ikStatus_[i] = IkStatus::Solved; // it reached for nothing: not the answer of the last time it ran
+        }
+        if (ownWeight <= 0.0f || (layerWeight <= 0.0f && !layer.locksStance())) {
             result = LayerResolution::Inactive;
             continue;
         }
@@ -1046,6 +1056,10 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
                     memory.world = glm::vec3(layer.modelToWorld * glm::vec4(chain.tip, 1.0f));
                 }
                 layer.rememberStance(now);
+                if (layerWeight <= 0.0f) {
+                    result = LayerResolution::Inactive;
+                    continue;
+                }
                 const glm::vec3 held = glm::vec3(glm::inverse(layer.modelToWorld) * glm::vec4(memory.world, 1.0f));
                 const float duration = std::max(layer.contactElapsed + layer.contactRemaining, 1e-4f);
                 const float along = std::clamp(layer.contactElapsed / duration, 0.0f, 1.0f);
@@ -1071,6 +1085,11 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
                 continue;
             }
 
+            if (layerWeight <= 0.0f) {
+                result = LayerResolution::Inactive; // ADR-3280
+                continue;
+            }
+
             // ---- §14/§15: hold the foot where it landed, and let it go gracefully ---------------
             //
             // In the body's own frame a planted foot slides **backwards at the body's speed**.
@@ -1088,7 +1107,7 @@ PoseLayerStats PoseLayerStack::apply(const Skeleton& skeleton, const std::vector
                 const float rampOut = std::clamp(layer.contactRemaining / blend, 0.0f, 1.0f);
                 const auto smooth = [](float t) { return t * t * (3.0f - (2.0f * t)); };
                 const float hold = std::clamp(layer.footLock, 0.0f, 1.0f) *
-                                   smooth(std::min(rampIn, rampOut));
+                                   smooth(std::min(rampIn, rampOut)) * fit_.forLock(layer);
                 if (hold > 1e-4f) {
                     const glm::vec3 slid =
                         target - (layer.bodyVelocity * layer.contactElapsed * hold);

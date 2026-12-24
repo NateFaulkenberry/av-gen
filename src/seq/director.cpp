@@ -191,6 +191,27 @@ void applyAnimation(const Sequence& sequence, std::span<const ScheduledClip> sch
     if (sequence.actors.empty()) {
         return;
     }
+    // ADR-3280: before the clips, and outside a performance's span as well as in it, since what a cue took away comes
+    // back over the time after it.
+    for (const Actor& actor : sequence.actors) {
+        if (!adjusts(actor)) {
+            continue;
+        }
+        const scene::Composition::Performer* performing = nullptr;
+        for (const scene::Composition::Performer& p : composition.performers()) {
+            const entity::Entity* e = composition.entityWorld().find(p.entity);
+            if (e != nullptr && e->desc().driven() == actor.nodeName()) {
+                performing = &p;
+            }
+        }
+        if (performing != nullptr && !performing->fit) {
+            continue; // another actor has this body
+        }
+        composition.setNodeFit(actor.nodeName(),
+                               performing != nullptr
+                                   ? performing->fit(seconds)
+                                   : poseFitAt(actor, scheduled, seconds, clipLookupFor(composition, actor.nodeName()), nullptr));
+    }
     for (const AnimationCue& cue : sequence.animationAt(seconds, scheduled)) {
         // ADR-820: a performer's clips belong to its performance and last as long as it does. Past
         // the span the body is the entity's again, gait and all; before it, the actor has not taken
@@ -241,6 +262,7 @@ scene::Composition::ClipCueSource replayedCues(const Sequence& sequence, std::sp
             number(static_cast<double>(cue.blendSeconds));
             number(static_cast<double>(cue.offsetSeconds));
             number(static_cast<double>(static_cast<int>(cue.playback)));
+            number(static_cast<double>(static_cast<int>(cue.adjust))); // ADR-3280
         }
     }
     if (out.nodes.empty()) {
@@ -288,10 +310,123 @@ std::optional<AnimationCue> actorCueAt(const Actor& actor, std::span<const Sched
 
 } // namespace
 
+bool adjusts(const Actor& actor) {
+    return std::any_of(actor.clips.begin(), actor.clips.end(), [](const ClipCue& c) { return c.adjust != PoseAdjust::Fit; });
+}
+
+scene::PoseFit poseFitAt(const Actor& actor, std::span<const ScheduledClip> scheduled, double seconds,
+                         const ClipLookup& lookup, const FitSpan* performing) {
+    struct Step {
+        double at = 0.0;
+        PoseAdjust adjust = PoseAdjust::Fit;
+        double blend = 0.0;
+        bool performed = false;
+    };
+    const auto target = [](const Step& s) -> scene::PoseFit {
+        switch (s.adjust) {
+        case PoseAdjust::Final: return {.ground = 0.0f, .groundLock = 0.0f, .feet = 0.0f, .rest = 0.0f};
+        case PoseAdjust::Height: return {.ground = 1.0f, .groundLock = 0.0f, .feet = 1.0f, .rest = 0.0f};
+        case PoseAdjust::Fit: break;
+        }
+        // A performing body has no ground under it to its layers, as it never had: those come in for `Height` alone.
+        return s.performed ? scene::PoseFit{.ground = 0.0f, .groundLock = 0.0f} : scene::PoseFit{};
+    };
+    const double hand = performing != nullptr ? static_cast<double>(performing->handBlend) : 0.25;
+    // What the actor's cues ask, in order: each cue from its second, and "fit" again from where a clip hands the rig back.
+    std::vector<Step> steps;
+    std::size_t s = 0;
+    const auto put = [&](Step step) {
+        while (!steps.empty() && steps.back().at > step.at) {
+            steps.pop_back(); // a hand-back the next cue came before
+        }
+        steps.push_back(step);
+    };
+    std::vector<ScheduledClip> named;
+    for (const ScheduledClip& c : scheduled) {
+        if (c.actor == actor.id) {
+            named.push_back(c);
+        }
+    }
+    std::stable_sort(named.begin(), named.end(), [](const ScheduledClip& a, const ScheduledClip& b) { return a.timeSeconds < b.timeSeconds; });
+    const auto letGoBefore = [&](double at) {
+        for (; s < named.size() && named[s].timeSeconds < at; ++s) {
+            put({.at = named[s].timeSeconds, .blend = named[s].blendSeconds < 0.0f ? hand : named[s].blendSeconds});
+        }
+    };
+    for (const ClipCue& cue : actor.clips) {
+        letGoBefore(cue.timeSeconds);
+        put({.at = cue.timeSeconds, .adjust = cue.clip.empty() ? PoseAdjust::Fit : cue.adjust,
+             .blend = cue.blendSeconds < 0.0f ? hand : static_cast<double>(cue.blendSeconds)});
+        const scene::ClipSemantics* clip = lookup && !cue.clip.empty() ? lookup(cue.clip) : nullptr;
+        const bool once = cue.playback == ClipPlayback::Once || (cue.playback == ClipPlayback::Auto && clip != nullptr && !clip->loops);
+        if (performing != nullptr && once && cue.then == kThenGait && clip != nullptr && cue.speed > 0.0f) {
+            const double origin = cue.timeSeconds - static_cast<double>(cue.offsetSeconds / cue.speed);
+            put({.at = std::max(origin + static_cast<double>(clip->length / cue.speed), cue.timeSeconds), .blend = hand});
+        }
+    }
+    letGoBefore(std::numeric_limits<double>::infinity());
+    if (performing != nullptr) {
+        // Only inside the span, with whatever is in force at its start taken from there.
+        std::vector<Step> inside;
+        Step first{.at = performing->from, .performed = true};
+        for (Step step : steps) {
+            step.performed = true;
+            if (step.at <= performing->from) {
+                first.adjust = step.adjust;
+                first.blend = step.blend;
+            } else if (step.at < performing->to) {
+                inside.push_back(step);
+            }
+        }
+        inside.insert(inside.begin(), first);
+        inside.push_back({.at = performing->to, .blend = hand});
+        steps = std::move(inside);
+    }
+    // From one to the next, each starting at whatever the one before had reached.
+    scene::PoseFit from;
+    Step now{.at = -std::numeric_limits<double>::infinity()};
+    const auto value = [&](double at) {
+        const scene::PoseFit to = target(now);
+        const double x = now.blend > 0.0 ? std::clamp((at - now.at) / now.blend, 0.0, 1.0) : 1.0;
+        if (x >= 1.0) {
+            return to;
+        }
+        const auto w = static_cast<float>(x * x * (3.0 - (2.0 * x)));
+        return scene::PoseFit{.ground = std::lerp(from.ground, to.ground, w),
+                              .groundLock = std::lerp(from.groundLock, to.groundLock, w),
+                              .feet = std::lerp(from.feet, to.feet, w),
+                              .rest = std::lerp(from.rest, to.rest, w)};
+    };
+    for (Step step : steps) {
+        if (step.at > seconds) {
+            break;
+        }
+        if (step.adjust == PoseAdjust::Fit && now.adjust == PoseAdjust::Fit) {
+            // Between two "fit"s nothing was limited, and a performance takes and hands back the ground as it always did.
+            if (value(step.at) == target(now)) {
+                step.blend = 0.0;
+            }
+        }
+        from = value(step.at);
+        now = step;
+    }
+    scene::PoseFit out = value(seconds);
+    if (performing != nullptr && out.ground > 0.0f && seconds >= performing->from && seconds < performing->to) {
+        // Feet leave the ground with the body and come back with it (ADR-822).
+        constexpr double kLeave = 0.15;
+        for (const auto& [a, b] : actor.airborne) {
+            const double away = seconds < a ? a - seconds : (seconds > b ? seconds - b : 0.0);
+            const auto x = static_cast<float>(std::min(away / kLeave, 1.0));
+            out.ground *= x * x * (3.0f - (2.0f * x));
+        }
+    }
+    return out;
+}
+
 std::optional<scene::Composition::Performer> performerFor(const Actor& actor, std::string entity,
                                                           std::function<float(float x, float z)> groundAt,
                                                           std::span<const ScheduledClip> scheduled,
-                                                          ClipLookup lookup) {
+                                                          ClipLookup lookup, float handBlend) {
     double from = std::numeric_limits<double>::infinity();
     double to = -std::numeric_limits<double>::infinity();
     for (const ActorKey& k : actor.keys) {
@@ -332,6 +467,11 @@ std::optional<scene::Composition::Performer> performerFor(const Actor& actor, st
         if (c.actor == actor.id) {
             mine.push_back(c);
         }
+    }
+    if (adjusts(actor)) { // ADR-3280
+        out.fit = [actor, mine, lookup, span = FitSpan{.from = from, .to = to, .handBlend = handBlend}](double t) {
+            return poseFitAt(actor, mine, t, lookup, &span);
+        };
     }
     out.pose = [actor, from, to, groundAt, mine = std::move(mine), lookup = std::move(lookup)](double t) {
         constexpr double kH = 1.0 / 120.0;

@@ -4006,6 +4006,16 @@ void Composition::applyDirectives(double now, double dt) {
     }
 }
 
+void Composition::setNodeFit(const std::string& nodeName, const PoseFit& fit) {
+    if (const CompositionNode* node = findNode(nodeName)) {
+        for (const RigId id : node->rigs) {
+            if (id < scene_.rigs.size()) {
+                scene_.rigs[id].layers.setFit(fit);
+            }
+        }
+    }
+}
+
 void Composition::applyPerformers(double now, double dt) {
     for (const Performer& p : performers_) {
         if (!p.pose) {
@@ -4015,9 +4025,26 @@ void Composition::applyPerformers(double now, double dt) {
         if (e == nullptr) {
             continue;
         }
+        const PoseFit fit = p.fit ? p.fit(now) : PoseFit{};
+        if (p.fit) {
+            e->setMotionShare(fit.rest); // ADR-3280: on every step, so that the hand-back fades too
+        }
         if (now >= p.from && now < p.to) {
             const PerformerPose pose = p.pose(now);
             entity::DirectorMotion motion;
+            if (p.fit) {
+                if (!(e->directorMotion().active && e->directorMotion().performance)) {
+                    e->holdForPerformance();
+                }
+                motion.limited = true;
+                motion.rotation = glm::vec3(e->heldGroundTilt().x, 0.0f, e->heldGroundTilt().y) * fit.groundLock;
+                if (fit.ground > 0.0f && e->standsOnGround()) {
+                    const GroundSample under = groundQuery().sampleAt(pose.position);
+                    motion.hasGroundPlane = under.valid;
+                    motion.groundPoint = under.point;
+                    motion.groundNormal = under.normal;
+                }
+            }
             motion.active = true;
             motion.position = pose.position;
             if (pose.yawRadians) {
@@ -4075,6 +4102,9 @@ void Composition::updateBehaviour(const FrameTime& time, const signals::SignalBu
     // ADR-2225 (115): the navigated crowd is a pure function of the timeline second, so it runs here
     // on every path -- play, seek landing, render -- and reads no bus, no entity and no view mode.
     driveNavigatedCrowd(time.renderTime);
+    for (SkinnedRig& rig : scene_.rigs) {
+        rig.layers.setFit({}); // ADR-3280
+    }
     if (entityWorld_.empty() || params_ == nullptr) {
         return;
     }
@@ -4368,6 +4398,11 @@ public:
                 slot.sink->driveLayers(state);
             }
             slot.sink->requestClip(*slot.node, state);
+        }
+        for (Slot& slot : slots_) {
+            for (const RigSlot& r : slot.rigs) {
+                comp_.scene_.rigs[r.id].layers.setFit({}); // ADR-3280: as a frame does, before its cues
+            }
         }
         if (comp_.clipCues_.apply) {
             comp_.clipCues_.apply(now);

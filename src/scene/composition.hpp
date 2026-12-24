@@ -820,7 +820,13 @@ public:
         // ADR-820: 0 takes the body at the authored mark; > 0 blends onto the performance from
         // where the simulation had the body when the span began, over this many seconds.
         float entrySeconds = 0.0f;
+        // ADR-3280: how much of each adjustment the performance leaves at a second, before, during and after its span.
+        // Empty when every cue is played as it always was, and then nothing below runs for it.
+        std::function<PoseFit(double)> fit;
     };
+    // ADR-3280: this frame's share of every pose layer on a node's rigs. Taken back to all of it at the top of every
+    // frame and replayed step, so it has to be asked for each time.
+    void setNodeFit(const std::string& nodeName, const PoseFit& fit);
     void setPerformers(std::vector<Performer> performers);
 
     // ---- scheduled directions (ADR-824) ----------------------------------------------------------
