@@ -4224,6 +4224,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.portalClip = scene.portalClip; // Gate C 2
         contactMap_->update(qualitySettings_.plantsLean ? scene.presses : scene::Scene::Presses{}, scene.camera.position); // ADR-3235: before the bind groups name its view
         frame.contactMap = contactMap_->lane();
+        frame.contactBounds = contactMap_->bounds();
         stats_.contactPresses = contactMap_->stats().presses;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)

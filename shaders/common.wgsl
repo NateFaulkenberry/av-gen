@@ -224,6 +224,7 @@ struct FrameUniforms {
     pulseInfo: vec4<f32>,
     pulses: array<vec4<f32>, 48>, // 4 x world::kMaxPulseFronts
     contactMap: vec4<f32>, // ADR-3235: xy = the contact map's middle (world xz), z = 1 / its metres across, w = 1 when it was drawn
+    contactBounds: vec4<f32>, // ADR-3235: the world xz (low, high) outside which nothing is pressed, now or a frame ago
     portalClip: vec4<f32>, // Gate C 2: n.p + w < 0 is behind a portal's exit wall (not drawn by camera passes)
 };
 
@@ -921,13 +922,13 @@ fn contactPush(p: vec3<f32>, layer: i32) -> vec2<f32> {
 const kPressOver: f32 = 1.35; // radians
 
 // The lean of a point `y` up a plant standing where `p` is: about its own root, more the higher, and shorter as it
-// lies down. `scaleY` is a copy's own scale. contact::plantGive is the same as the first line.
+// lies down. `scaleY` is a copy's own scale. contact::plantGive is the same as `give`.
 fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
-    let give = object.press.x * 0.95 / (1.0 + pow(max(object.press.z * scaleY, 0.0) / 1.4, 2.2));
     let push = contactPush(p, layer);
     if (all(push == vec2<f32>(0.0))) {
         return vec3<f32>(0.0);
     }
+    let give = object.press.x * 0.95 / (1.0 + pow(max(object.press.z * scaleY, 0.0) / 1.4, 2.2));
     // An arc that keeps the plant's length: the tip goes over by up to `kPressOver`, the root not at all.
     let hard = length(push);
     let h = clamp((y - object.press.y) / max(object.press.z, 1e-4), 0.0, 1.0);
@@ -937,12 +938,15 @@ fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
     return vec3<f32>(out.x, (cos(angle) - 1.0) * up, out.y);
 }
 
-fn plantsPressed() -> bool {
-    return object.press.x > 0.0 && frame.contactMap.w > 0.0;
+// Whether something may press a plant that stands at `at` and is `wide` metres to a side. Most plants in most views are
+// near nothing that moves, and this is all they pay, in the shadow and depth passes too.
+fn plantsPressed(at: vec3<f32>, wide: f32) -> bool {
+    return object.press.x > 0.0 && frame.contactMap.w > 0.0 && all(at.xz + wide > frame.contactBounds.xy) &&
+           all(at.xz - wide < frame.contactBounds.zw);
 }
 
 fn meshPressOffset(worldPos: vec3<f32>, layer: i32) -> vec3<f32> {
-    if (!plantsPressed()) {
+    if (!plantsPressed(worldPos, 0.0)) {
         return vec3<f32>(0.0);
     }
     return pressLean(worldPos.y, worldPos, 1.0, layer);

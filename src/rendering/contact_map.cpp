@@ -99,6 +99,7 @@ Result<void> ContactMap::reload(gpu::ShaderLibrary& shaders) {
 
 void ContactMap::update(const scene::Scene::Presses& presses, const glm::vec3& camera) {
     lane_ = glm::vec4(0.0f);
+    bounds_ = glm::vec4(0.0f);
     counts_[0] = counts_[1] = 0;
     stats_.presses = 0;
     if (!presses.any()) {
@@ -106,10 +107,14 @@ void ContactMap::update(const scene::Scene::Presses& presses, const glm::vec3& c
     }
     const glm::vec2 centre = contactMapCentre(camera);
     staging_.clear();
+    glm::vec2 lo(1.0e9f);
+    glm::vec2 hi(-1.0e9f);
     for (int layer = 0; layer < 2; ++layer) {
         contactMapPresses(layer == 0 ? presses.now : presses.before, camera, near_);
         for (const contact::Press& p : near_) {
             staging_.push_back({p.at, p.along, p.radius, p.amount, {}});
+            lo = glm::min(lo, p.at - p.radius - kContactMapTexel); // the filter spreads a press by a texel
+            hi = glm::max(hi, p.at + p.radius + kContactMapTexel);
         }
         counts_[layer] = static_cast<std::uint32_t>(near_.size());
     }
@@ -154,6 +159,7 @@ void ContactMap::update(const scene::Scene::Presses& presses, const glm::vec3& c
     const glm::vec4 view(centre, 2.0f / kContactMapMetres, 0.0f);
     gpu::writeBuffer(context_->queue(), uniform_, 0, &view, sizeof(view));
     gpu::writeBuffer(context_->queue(), buffer_, 0, staging_.data(), bytes);
+    bounds_ = glm::vec4(lo, hi);
     lane_ = glm::vec4(centre, 1.0f / kContactMapMetres, 1.0f);
     stats_.presses = static_cast<std::uint32_t>(staging_.size());
 }

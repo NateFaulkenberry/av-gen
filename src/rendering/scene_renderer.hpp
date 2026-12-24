@@ -431,6 +431,7 @@ struct FrameUniforms {
     glm::vec4 pulseInfo{0.0f};
     std::array<glm::vec4, 4 * world::kMaxPulseFronts> pulses{};
     glm::vec4 contactMap{0.0f};  // ADR-3235: ContactMap::lane()
+    glm::vec4 contactBounds{0.0f}; // ADR-3235: ContactMap::bounds()
     glm::vec4 portalClip{0.0f};  // Gate C 2: scene::Scene::portalClip (last: the shadow views zero it)
 };
 // 192 matrices + 368 of vec4 blocks + 64 wind + 512 lights + 16 + 16x144 surface waves (ADR-981). The middle
@@ -459,7 +460,7 @@ static_assert(sizeof(FrameUniforms) == 192 + 384 + 64 + 512 + 16 + 224 * world::
                                        64 + 256 + // ADR-2008: the beach balls' impacts
                                        16 + // ADR-2103: the visible sky's tint
                                        16 + 64 * world::kMaxPulseFronts + // ADR-2124: the travelling fronts
-                                       16 + // ADR-3235: where the contact map lies
+                                       32 + // ADR-3235: where the contact map lies, and where anything is pressed in it
                                        16); // Gate C 2: the portal clip plane, last
 static_assert(offsetof(FrameUniforms, portalClip) == sizeof(FrameUniforms) - 16); // ShadowRenderer zeroes it
 static_assert(offsetof(FrameUniforms, viewProj) == 0);

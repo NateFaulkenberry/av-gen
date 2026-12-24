@@ -40,6 +40,7 @@ public:
     void encode(wgpu::CommandEncoder& encoder, gpu::FrameTimeline& timeline);
 
     [[nodiscard]] glm::vec4 lane() const { return lane_; } // FrameUniforms::contactMap
+    [[nodiscard]] glm::vec4 bounds() const { return bounds_; } // FrameUniforms::contactBounds
     [[nodiscard]] const wgpu::TextureView& view() const { return texture_ ? view_ : placeholder_; }
     [[nodiscard]] const wgpu::Texture& texture() const { return texture_; } // null until something was pressed
     [[nodiscard]] const wgpu::Sampler& sampler() const { return sampler_; }
@@ -67,6 +68,7 @@ private:
     std::vector<Gpu> staging_;
     std::uint32_t counts_[2] = {0, 0}; // now, a frame ago
     glm::vec4 lane_{0.0f};
+    glm::vec4 bounds_{0.0f};
     ContactMapStats stats_;
 };
 
