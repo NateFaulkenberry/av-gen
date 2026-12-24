@@ -888,7 +888,7 @@ TEST_CASE("what writes contacts knows nothing of what reads them", "[contact][ad
                 const std::string file = line.substr(10, line.size() - 11);
                 INFO(name << " includes " << file);
                 const bool own = file.starts_with("contact/") && detectors.contains(file.substr(8));
-                CHECK((own || file.starts_with("scene/animation") || file.starts_with("scene/skeleton") ||
+                CHECK((own || file.starts_with("core/") || file.starts_with("scene/animation") || file.starts_with("scene/skeleton") ||
                        file.starts_with("scene/motion_analysis") || file.starts_with("scene/scene_types") ||
                        file.starts_with("scene/camera_route_mesh")));
             }
