@@ -5,6 +5,7 @@
 // brightened by the layer are the pixels whose MIRRORED view ray the CPU twin says is under a streak.
 
 #include "support/water_bench.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include "scene/sky.hpp"
 
@@ -76,7 +77,7 @@ scene::Scene mirrorUnderCirrus(float amount) {
 
 TEST_CASE("water reflects the cirrus where the mirrored sky has it", "[water][sky][gpu][cirrus][adr1865]") {
     auto ctx = makeWaterContext();
-    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {waterShaderDir()});
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     renderer.setPassToggles(waterQuantitativeToggles());
@@ -143,7 +144,7 @@ TEST_CASE("a rippled water's cirrus does not flicker as the camera glides: the r
     const auto reversals = [&](const std::vector<std::filesystem::path>& dirs) {
         auto ctx = makeWaterContext();
         std::vector<std::filesystem::path> d = dirs;
-        d.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        d.push_back(waterShaderDir());
         gpu::ShaderLibrary shaders(*ctx, d);
         rendering::SceneRenderer renderer(*ctx, shaders);
         REQUIRE(renderer.init().has_value());
@@ -229,7 +230,7 @@ TEST_CASE("a bank's reflection keeps a clean edge in rippled water: the march re
     const auto measure = [&](const std::vector<std::filesystem::path>& dirs) {
         auto ctx = makeWaterContext();
         std::vector<std::filesystem::path> d = dirs;
-        d.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        d.push_back(waterShaderDir());
         gpu::ShaderLibrary shaders(*ctx, d);
         rendering::SceneRenderer renderer(*ctx, shaders);
         REQUIRE(renderer.init().has_value());

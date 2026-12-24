@@ -127,7 +127,7 @@ struct Synthetic {
         Synthetic s;
         s.size = size;
         s.ctx = makeWaterContext();
-        dirs.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        dirs.push_back(waterShaderDir());
         s.shaders = std::make_unique<gpu::ShaderLibrary>(*s.ctx, dirs);
         s.renderer = std::make_unique<rendering::SceneRenderer>(*s.ctx, *s.shaders);
         REQUIRE(s.renderer->init().has_value());
@@ -870,7 +870,7 @@ struct BandRatios {
 BandRatios bandRatios(const std::vector<fs::path>& dirs) {
     auto ctx = makeWaterContext();
     std::vector<fs::path> search = dirs;
-    search.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+    search.push_back(waterShaderDir());
     gpu::ShaderLibrary shaders(*ctx, search);
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
