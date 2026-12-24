@@ -4059,7 +4059,9 @@ void Composition::applyPerformers(double now, double dt) {
                 motion.limited = true;
                 motion.rotation = glm::vec3(e->heldGroundTilt().x, 0.0f, e->heldGroundTilt().y) * fit.groundLock;
                 if (fit.ground > 0.0f && e->standsOnGround()) {
-                    const GroundSample under = groundQuery().sampleAt(pose.position);
+                    GroundSample under = groundQuery().sampleAt(pose.position);
+                    const float knee = kneeOf(*e);
+                    standOnModels(pose.position + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under); // ADR-3236
                     motion.hasGroundPlane = under.valid;
                     motion.groundPoint = under.point;
                     motion.groundNormal = under.normal;

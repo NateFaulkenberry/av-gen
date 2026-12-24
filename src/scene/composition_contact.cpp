@@ -329,7 +329,7 @@ void Composition::refreshContacts() {
             });
         });
     });
-    const bool something = !crowd.empty() || feet || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
+    const bool something = !crowd.empty() || feet || !plannedContacts_.empty() || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
     if (!something && !contactsWanted_) { // nobody to pass anything
         contactsRespond_ = false;
         contactsStale_ = false;
@@ -733,6 +733,16 @@ void Composition::refreshContacts() {
     contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans));
 }
 
+float Composition::kneeOf(const entity::Entity& body) const {
+    for (std::size_t i = 0; contacts_ != nullptr && i < contactSlots_.size(); ++i) {
+        if (contactSlots_[i].sink != nullptr && &contactSlots_[i].sink->entity() == &body) {
+            const contact::Body& shape = contacts_->bodies()[i];
+            return 0.27f * (shape.hi.y - shape.lo.y) * nodeWorldTransform(*contactSlots_[i].node).scale.y;
+        }
+    }
+    return 0.0f;
+}
+
 void Composition::standOnModels(const glm::vec3& from, float reach, GroundSample& under) const {
     if (contacts_ == nullptr) {
         return;
@@ -827,7 +837,8 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
         if (slot.sink != nullptr && slot.sink->entity().locomotion().hasGroundPlane) {
             for (const PoseLayer& layer : rig.layers.layers()) {
                 body.feetPlanted = body.feetPlanted ||
-                                   (layer.kind == PoseLayerKind::Foot && layer.drive == PoseLayerDrive::Ground && layer.weight > 0.0f);
+                                   (layer.kind == PoseLayerKind::Foot && layer.drive == PoseLayerDrive::Ground &&
+                                    layer.weight * rig.layers.fit().forLayer(layer) > 0.0f); // none of it, where a cue plays its clip as it is
             }
         }
     }

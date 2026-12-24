@@ -739,6 +739,35 @@ TEST_CASE("a planted foot stands on the model under it", "[contact][feet][adr323
     CHECK(std::abs(feetOf(wall).second - flatRight) < 0.03f);
 }
 
+TEST_CASE("a performed body whose feet follow the ground stands on models too", "[contact][feet][adr3236][adr3280]") {
+    const auto performed = [](float top) {
+        json doc = onASlab(top);
+        doc["entities"][0]["behaviors"] = json::array({{{"kind", "ground"}}});
+        auto s = std::make_unique<Stage>(doc);
+        s->comp->setContactRecording(false);
+        scene::Composition::Performer p;
+        p.entity = "ash";
+        p.to = 100.0;
+        p.pose = [](double) { return scene::Composition::PerformerPose{}; };
+        p.fit = [](double) { return scene::PoseFit{1.0f, 0.0f, 0.0f, 0.0f}; }; // what the cue calls "height"
+        s->comp->setPerformers({p});
+        return s;
+    };
+    const auto flat = performed(0.0f);
+    const auto step = performed(0.2f);
+    flat->playThrough(60);
+    step->playThrough(60);
+    const auto [flatLeft, flatRight] = feetOf(*flat);
+    const auto [left, right] = feetOf(*step);
+    INFO("flat " << flatLeft << ", " << flatRight << "; step " << left << ", " << right);
+    CHECK(std::max(left - flatLeft, right - flatRight) == Catch::Approx(0.2f).margin(0.03));
+    CHECK(std::abs(std::min(left - flatLeft, right - flatRight)) < 0.03f);
+    const auto sought = performed(0.2f);
+    sought->seekTo(60);
+    CHECK(std::abs(feetOf(*sought).first - left) < 1e-4f);
+    CHECK(std::abs(feetOf(*sought).second - right) < 1e-4f);
+}
+
 TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {
     CHECK(contact::surfaceName("M_Moss.001", "Plane.003", "ground") == "moss");
     CHECK(contact::surfaceName("Mossy Rock", "", "ground") == "rock");
