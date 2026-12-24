@@ -198,7 +198,7 @@ def show(char, action):
 
 
 def source_action(clips, name, path):
-    if name:
+    if name and not path.lower().endswith(".bvh"):  # a .bvh holds one motion, called after its file; the project keeps the file under another name
         hit = [c for c in clips if clip_name(c) == name]
         if not hit:
             raise ValueError("%s has no clip %r; it has %s" % (os.path.basename(path), name, ", ".join(clip_name(c) for c in clips[:60]) or "none"))

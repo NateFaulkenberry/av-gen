@@ -121,7 +121,7 @@ def ground_speed(char, action):
     v = []
     for s, _ in SIDES:
         p = np.array(P[s])
-        low = p[:, 2] < p[:, 2].min() + 0.25 * np.ptp(p[:, 2])
+        low = p[:, 2] <= p[:, 2].min() + 0.25 * np.ptp(p[:, 2])
         k = low[1:] & low[:-1]
         v += list(np.diff(p[:, 1])[k] * char.fps)
-    return float(np.median(v))
+    return float(np.median(v)) if v else 0.0
