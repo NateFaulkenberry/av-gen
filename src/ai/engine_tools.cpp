@@ -3543,6 +3543,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 const double fps = args.value("fps", fresh->renderSettings().fps);
                 FixedStepClock clock(std::max(fps, 0.001));
                 clock.restartAt(*at);
+                fresh->setSeekFrameRate(fps); // ADR-2239: the replay steps as the render at this rate does
                 fresh->seekSeconds(*at);
                 const FrameTime t = fresh->tick(clock);
                 fresh->setViewport(pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : fresh->renderSettings().width,
