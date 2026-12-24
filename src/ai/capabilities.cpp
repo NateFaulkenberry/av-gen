@@ -74,8 +74,8 @@ const std::vector<DomainCapability> kDomains = {
     // ADR-2152 (C3): the old text said node creation and deletion were not exposed because a rollback
     // could not undo them. The scene domain has both now, and the rollback snapshot captures the
     // composition (ai::SnapshotStore::captureDocument), so what is left unexposed is the entities'.
-    {"entity", "Entities and their behaviour", {}, false,
-     "Entities can be read: what each drives, its behaviours and reactions, and its profile. "
+    {"entity", "Entities and their behaviour",
+     "Reading what each entity drives, its behaviours and reactions, and its profile.", true,
      "Adding, removing or re-profiling an entity is not exposed; scene nodes are created, deleted "
      "and parented in the scene domain."},
     {"terrain", "Terrain", {}, false,
@@ -100,9 +100,40 @@ const std::vector<DomainCapability> kDomains = {
      true,
      "Not exposed: shaders on a model's surfaces (materials), compute shaders, and reading the depth buffer. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
-    {"navigation", "Navigation and character behaviour", {}, false,
-     "Not exposed in this pass. The navigation and entity-behaviour surfaces are being reworked "
-     "concurrently."},
+    {"nav", "Where a crowd can walk",
+     "The surface a crowd walks on, its walls and doorways, and the route between two points.", true, {}},
+    {"crowd", "Crowds", "Groups of walkers: who is in them, how they move, and when and where they go.", true, {}},
+    {"contact", "What touches what",
+     "Footsteps, brushes and landings: when, where and on what, why one did or did not happen, and what the scene does "
+     "about them.",
+     true, {}},
+    {"director", "Direction", "Planning a piece: subjects and what they can do, reactivity, shots, events, and comparing results.", true, {}},
+    {"sequence", "Shots and sections", "The piece's shots, section and cue markers, and text over the picture.", true, {}},
+    {"timeline", "Track groups", "Finding the timeline's tracks and grouping, naming, colouring and folding them.", true, {}},
+    {"field", "Influence fields", "Places in the scene that change how strongly what is in them reacts to the music.", true, {}},
+    {"world", "Generated worlds", "Filling a terrain with plants and rocks from a named recipe.", true, {}},
+    {"asset", "Assets", "Finding, inspecting, previewing and importing models, textures and audio.", true, {}},
+    {"reference", "References from the web", "Downloading pictures, models and texture sets into the project to work from.", true, {}},
+    {"document", "The whole document", "Reading, checking and patching the scene file itself, for what no other tool sets.", true, {}},
+    {"view", "The viewport", "Whether the viewport draws the full picture or a fast draft.", true, {}},
+    {"job", "Jobs", "Following, waiting for and stopping renders and other long work.", true, {}},
+    {"output", "Finished renders", "Finding what earlier renders wrote.", true, {}},
+    // Studio has these when the person has connected the app. Elsewhere they have no tools and the last line says why.
+    {"blender", "Blender", "Looking into Blender files and Blender's manual, and changing a model there.", false,
+     "Only in Studio, and only with Blender connected in its settings."},
+    {"houdini", "Houdini", "Effects, simulations and models made with Houdini.", false,
+     "Only in Studio, and only with Houdini connected in its settings."},
+    {"designer", "Substance Designer", "Making and editing Substance materials, and baking a model's maps.", false,
+     "Only in Studio, and only with Substance Designer connected in its settings."},
+    {"painter", "Substance Painter", "Texturing a model with Painter's smart materials.", false,
+     "Only in Studio, and only with Substance Painter connected in its settings."},
+    {"sampler", "Substance Sampler", "Turning a photo into a material.", false,
+     "Only in Studio, and only with Substance Sampler connected in its settings."},
+    {"character", "Characters", "Getting to know a character: its skeleton, its parts and what it can do.", false,
+     "Only in Studio: it reads the project's own files."},
+    {"motion", "Motions", "Adding a motion to the project for its characters.", false,
+     "Only in Studio: it writes to the project's own files."},
+    {"capability", "What AV Gen can do", "This list, and every tool by name.", true, {}},
     // ADR-2152 (C3): the old text said per-light editing needed each light to register parameters.
     // Authored scene lights already do (Composition registers lights/<id>/*).
     {"light-editing", "Adding and removing lights", {}, false,
@@ -111,10 +142,8 @@ const std::vector<DomainCapability> kDomains = {
      "through the parameter domain like any other value. Adding or removing a light changes the "
      "scene document and is not exposed yet. Lights a rig drives are changed through lightrig/*; "
      "lights the ecology derives are rebuilt every frame and are not editable."},
-    {"render", "Rendering to a file", {}, false,
-     "What the camera sees can be measured. Writing a render to a file is not exposed: it is an "
-     "external side effect and, per the security model, needs a separately designed capability "
-     "with explicit consent rather than a tool."},
+    {"render", "Rendering",
+     "Measuring what the camera sees, capturing one frame, and rendering a range to files as a job.", true, {}},
     {"vision", "Looking at the rendered frame", {}, false,
      "Not exposed. The agent inspects structured renderer and performance state; it cannot see the "
      "image. Faking visual verification would be worse than not having it. The provider layer "
@@ -240,9 +269,11 @@ nlohmann::json capabilityAnswer(const ToolRegistry& registry, const app::Engine&
         if (!d.contains("operations")) {
             continue;
         }
-        for (nlohmann::json& op : d.at("operations")) {
-            op = nlohmann::json{{"name", op.at("name")}, {"readOnly", op.at("readOnly")}};
+        // Names only: with every operation an object of its own, the list outgrew one reply.
+        for (const nlohmann::json& op : d.at("operations")) {
+            d[op.at("readOnly").get<bool>() ? "reads" : "edits"].push_back(op.at("name"));
         }
+        d.erase("operations");
     }
     return doc;
 }
