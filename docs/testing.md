@@ -81,13 +81,13 @@ Synthetic signals live in `tests/support/synth.hpp` (sine, silence, seeded noise
 click track). Test WAV fixtures are generated at test time into the temp directory; no real
 recordings are needed.
 
-## Forty-five ways a green suite has lied
+## Forty-six ways a green suite has lied
 
 Every one of these has happened on this project, most of them on 2026-09-19/20 when several agents
 were building concurrently. They divide into **three** families, and the third is the one to read if
 you are short of time, because it is the only one the exit code cannot save you from.
 
-- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34, 44, 45).
+- **Family A — the run did not happen as you think** (entries 1-3, 12, 18, 31, 32, 34, 44, 45, 46).
 - **Family B — the run happened and you read it wrong** (entries 4-8, 11).
 - **Family C — the scan, the filter or the control was looking where the effect could not reach**
   (entries 13-17, 19, 33, 36, 37, 41, 42, 43; 9 and 10 are its older members, from before it had a name).
@@ -166,6 +166,15 @@ night from two agents who never spoke to each other.
    it is the interleaving of assertions and a single deferred write that is wrong.
 
    Related but distinct from 1 and 2: those are a stale *binary*, this is a stale *source*.
+
+46. **An edit to a shader during the run is in the rest of the run.** Render tests read `shaders/` when they make a
+   renderer, not when the run starts, and many make one per picture. On 2026-12-24 a shader saved between the two halves of a
+   play-against-seek test failed it once, and it then passed 44 times in a row: it looked like a rare fault in the renderer, and
+   a feature was held for it. Unlike entry 1, a rebuild is not needed: saving the file is enough.
+
+   Water tests take `AVGEN_SHADER_DIR=<a copy of shaders/>`, so a run can wait and the tree be worked in; a test holds them to
+   it. **The other render tests ignore it and read the tree**, so leave `shaders/` alone while they run, or run them from a
+   worktree nobody edits. For a failure that will not repeat, first compare the file times in `shaders/` with the time of the run.
 
 ### The run happened and you read it wrong
 
