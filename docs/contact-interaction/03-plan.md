@@ -142,12 +142,13 @@ Most characters stay within a frame. The far tail is characters who made another
 
 M1b on the graphics card, at 1920x1080 on the development machine: the whole frame with plants leaning, less the same frame without, three pairs each.
 
-| Scene | Live frame | Offline frame | Map alone, live |
-|---|---|---|---|
-| Contact meadow, 4,328 dense clumps close up | +1.18 ms of 29.5 | +1.41 ms of 46.5 | 0.03 ms |
-| Glowmere Valley 3, about 63,000 plants | +0.44 ms of 48.0, inside the noise | +0.15 ms of 71.2, void: the machine drifted | 0.06 ms or less |
+| Scene | Live frame | Offline frame |
+|---|---|---|
+| Contact meadow, first version, every plant asks the map | +1.18 ms of 29.5 | +1.41 ms of 46.5 |
+| Contact meadow as it is now, plants away from any press skip it | +0.61 ms of 25.8, void: the machine drifted | +0.73 ms of 37.3 (pairs 0.72 to 0.78) |
+| Glowmere Valley 3, about 63,000 plants | +0.70 ms of 48.5, inside the noise | -0.08 ms of 71.5, inside the noise |
 
-The map is far under its 0.8 ms. The plants' 0.3 ms was set for a scene of 26,000, which has not been measured; dense grass near the camera costs more than that.
+The map alone takes 0.03 to 0.08 ms, far under its 0.8 ms. The rest is work per vertex in the shadow, depth and colour passes. The two meadows have different cameras, so their rows do not say how much the skip saves; a like-for-like run was void. The plants' 0.3 ms was set for a scene of 26,000, which has not been measured; dense grass near the camera costs more than that.
 
 What it adds on the processor (10 s played three times at 60 a second; a seek to 20 s):
 
