@@ -123,6 +123,7 @@ public:
     [[nodiscard]] const SkinningStats& stats() const { return stats_; }
     void resetFrameStats() { stats_.draws = 0; }
     void countDraw() { ++stats_.draws; }
+    void restoreDraws(decltype(SkinningStats::draws) draws) { stats_.draws = draws; } // ADR-3274: another band of a pass
 
     // The vertex buffer layout of a skinned mesh's influence stream (slot 1), exposed so the mesh
     // upload and the pipelines cannot disagree about it.

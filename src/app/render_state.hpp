@@ -76,11 +76,9 @@ inline constexpr double kReducedDrawIntervalMs = 125.0;
 }
 
 // ADR-3060: the live editor's frames are split into command buffers at the pass boundaries, with the offline cloud
-// budget, as a render's are (ADR-2445, ADR-2710): one buffer holding a whole heavy frame is what macOS aborts. Not for a
-// headless run (its frames are a render's, verified one at a time), unless a `--capture-ui` asks (ADR-2463).
-// `abArmOff` is AVGEN_LIVE_SPLIT_OFF, the measurement arm.
-[[nodiscard]] constexpr bool liveSplitsSubmissions(bool headless, bool captureUi, bool abArmOff) {
-    return captureUi || (!headless && !abArmOff);
-}
+// budget, as a render's are (ADR-2445, ADR-2710): one buffer holding a whole heavy frame is what macOS aborts. ADR-3274: a
+// headless run's too -- a profile runs beside the live window, and its whole frames kept the window's from finishing.
+// `abArmOff` is AVGEN_LIVE_SPLIT_OFF, the measurement arm; a `--capture-ui` splits whatever it says (ADR-2463).
+[[nodiscard]] constexpr bool liveSplitsSubmissions(bool captureUi, bool abArmOff) { return captureUi || !abArmOff; }
 
 } // namespace avgen::app

@@ -11,6 +11,7 @@
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
 #include "gpu/readback.hpp"
+#include "gpu/work_slicer.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <unistd.h>
 
 namespace avgen::app {
 
@@ -130,6 +132,7 @@ void RenderJob::fail(std::string message) {
 }
 
 Result<void> RenderJob::start() {
+    const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (started_ || stage_ != StartStage::Setup) {
         return avgen::fail("render job already started");
     }
@@ -165,6 +168,9 @@ Result<void> RenderJob::start() {
                                                   engine_->barPhase()};
         for (int i = 0; i < 2; ++i) {
             if (auto img = warm.renderToImage(engine_->scene(), t, settings_.width, settings_.height, &inputs); !img) {
+                if (auto r = frameWentThrough(warm); !r) {
+                    return r;
+                }
                 return std::unexpected(img.error());
             }
         }
@@ -185,6 +191,7 @@ Result<void> RenderJob::start() {
 
 // The capture-freeze fix: the stages of `start()`, one per call, with the warm-up's frames submitted and polled.
 Result<bool> RenderJob::startSlice(double budgetSeconds) {
+    const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (!yielding_) {
         return avgen::fail("render job: startSlice is for a yielding job");
     }
@@ -238,6 +245,9 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                                          settings_.height};
             wgpu::CommandEncoder encoder = context_.device().CreateCommandEncoder();
             if (auto r = warm_->render(encoder, engine_->scene(), warmTime_, target, &inputs); !r) {
+                return std::unexpected(r.error());
+            }
+            if (auto r = frameWentThrough(*warm_); !r) {
                 return std::unexpected(r.error());
             }
             wgpu::CommandBuffer commands = context_.finishStamped(encoder, "warm-up frame tail");
@@ -357,7 +367,61 @@ bool RenderJob::outputSettled() {
     return !error_.empty() || (queue_.empty() && written_ >= handedToEncoders_);
 }
 
+// ADR-3274: the rule for starting a render in a process that has lost GPU work. The window's own lost frame ends nothing:
+// the render goes ahead in smaller pieces, once the GPU has shown it still runs this process's work. A render's own lost
+// piece ends rendering here: macOS ignores a process after a second one, and the window is this process's too. A fresh
+// process starts clean, which is how a supervised sequence goes on (ADR-2701).
+Result<void> RenderJob::mayStart() {
+    if (context_.underPressure() && (context_.renderAborts() > 0 || !context_.stillRuns())) {
+        refusal_ = RenderRefusal{RenderRefusal::Kind::NeedsRestart,
+                                 "macOS stopped GPU work of this AV Gen, so it cannot render until it is restarted",
+                                 "save the project and restart AV Gen, then render again; if the render before this one was "
+                                 "stopped, " + suggestLighterRender(settings_)};
+        return avgen::fail("{}", refusal_->message);
+    }
+    if (context_.underPressure()) {
+        log::warn("render: macOS stopped {} window frame(s) in this session; rendering in smaller pieces",
+                  context_.windowAborts());
+    }
+    std::uint64_t memory = 0;
+    if (const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE); pages > 0 && size > 0) {
+        memory = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(size);
+    }
+    refusal_ = refuseRenderSize(settings_, context_.capabilities().limits.maxTextureDimension2D, memory);
+    if (refusal_) {
+        return avgen::fail("{}; {}", refusal_->message, refusal_->hint);
+    }
+    return {};
+}
+
+void RenderJob::noteStopped() {
+    if (!refusal_) {
+        refusal_ = RenderRefusal{RenderRefusal::Kind::Stopped,
+                                 fmt::format("macOS stopped a piece of this render at {} because it held the GPU too long",
+                                             describeRenderSize(settings_)),
+                                 fmt::format("save the project and restart AV Gen before rendering again, then {}",
+                                             suggestLighterRender(settings_))};
+    }
+}
+
+Result<void> RenderJob::frameWentThrough(const rendering::SceneRenderer& renderer) {
+    if (renderer.stoppedWork().empty()) {
+        return {};
+    }
+    if (renderer.stoppedTooHeavy()) {
+        refusal_ = RenderRefusal{RenderRefusal::Kind::TooHeavy,
+                                 fmt::format("one step of this scene is too heavy to render at {}: {}", describeRenderSize(settings_),
+                                             renderer.stoppedWork()),
+                                 suggestLighterRender(settings_) + ", or lighten the scene"};
+        return avgen::fail("{}; {}", refusal_->message, refusal_->hint);
+    }
+    noteStopped();
+    return avgen::fail("the GPU did not run the frame's commands: {}", renderer.stoppedWork());
+}
+
 Result<void> RenderJob::startSetup() {
+    abortsBefore_ = context_.renderAborts();
+    errors_ = gpu::ErrorWindow(context_.errors()); // ADR-3274: this render's, whatever the process saw before it
     if (engine_ == nullptr || engine_->mode() != EngineMode::Offline) {
         return avgen::fail("render job needs an offline engine");
     }
@@ -368,6 +432,9 @@ Result<void> RenderJob::startSetup() {
     output_ = output_.lexically_normal();
     if (settings_.outputPath.empty()) {
         return avgen::fail("render output path is empty");
+    }
+    if (auto r = mayStart(); !r) {
+        return r;
     }
     end_ = settings_.resolvedEnd(engine_->durationSeconds(), engine_->timeline().durationSeconds());
     total_ = settings_.frameCount(end_);
@@ -1520,6 +1587,9 @@ Result<void> RenderJob::renderDiscarded(bool simulateOnly) {
     if (!rendered) {
         return rendered;
     }
+    if (auto r = frameWentThrough(*renderer_); !r) {
+        return r;
+    }
     wgpu::CommandBuffer commands = context_.finishStamped(encoder, "history frame tail"); // ADR-2700
     context_.submit(commands);
     discardedInFlight_.push_back(context_.queue().OnSubmittedWorkDone(
@@ -1634,6 +1704,9 @@ Result<bool> RenderJob::renderOne() {
         renderer_->post().armCapture();
     }
     if (auto r = renderer_->render(encoder, engine_->scene(), time, target, &shaderInputs); !r) {
+        return std::unexpected(r.error());
+    }
+    if (auto r = frameWentThrough(*renderer_); !r) {
         return std::unexpected(r.error());
     }
     const bool exr = settings_.output == RenderOutput::ExrSequence;
@@ -1756,7 +1829,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
                 // frames' (a frame the GPU only partly ran: 180-210 ms against about 480, Neon Dreams hybrid 2026-12-10),
                 // or the device reported an error since the frame before. Otherwise it is said and the render goes on.
                 const bool timeCollapsed = gpuWatch_.collapsed(frame.index);
-                const bool deviceError = context_.errorCount() > errorsSeen_;
+                const bool deviceError = errors_.raised() > errorsSeen_;
                 if (timeCollapsed || deviceError) {
                     log::error("render frame {}: the frame is entirely black after a lit one (previous mean {:.3f}); {}",
                                frame.index, static_cast<double>(lastMeanSample_),
@@ -1777,7 +1850,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
             gpuWatch_.noteLit(frame.index);
         }
         lastMeanSample_ = mean;
-        errorsSeen_ = context_.errorCount();
+        errorsSeen_ = errors_.raised();
     }
     frameHashes_.push_back(lastHash_);
     ++readBack_;
@@ -1981,6 +2054,7 @@ void RenderJob::sampleGpuTime() {
 }
 
 Result<void> RenderJob::finish() {
+    const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (ring_) {
         if (auto r = drain(true); !r) {
             fail(r.error().message);
@@ -2068,10 +2142,13 @@ Result<void> RenderJob::finish() {
         error = error_;
     }
     const auto p = progress();
+    if (context_.renderAborts() > abortsBefore_) {
+        noteStopped(); // a buffer the frame's own checks found missing after it was submitted
+    }
     if (error.empty()) {
         log::info("render complete: {} frames in {:.1f}s ({:.1f} fps), {} written, sequence hash {:016x}, GPU errors: {}",
                   p.framesReadBack, p.elapsedSeconds, p.renderFps, p.framesWritten, p.sequenceHash,
-                  context_.errorCount());
+                  errors_.raised());
         // The structural check on ADR-186's lift, reported whether or not it looks right. An
         // entity counted coarse or skipped in an offline render is a distant character that froze
         // or stuttered in the deliverable -- the artifact the lift exists to remove.
@@ -2096,8 +2173,8 @@ Result<void> RenderJob::finish() {
         log::info("render: the render thread waited {:.2f}s for the GPU (readback ring full) and {:.2f}s for the "
                   "encoders (queue full)",
                   ring_ ? ring_->blockedSeconds() : 0.0, encoderWaitSeconds_);
-        if (context_.errorCount() != 0) {
-            return avgen::fail("{} GPU validation error(s) during the render", context_.errorCount());
+        if (!errors_.clean()) {
+            return avgen::fail("{} GPU error(s) during the render: {}", errors_.raised(), context_.lastError());
         }
         return {};
     }
@@ -2105,6 +2182,7 @@ Result<void> RenderJob::finish() {
 }
 
 Result<void> RenderJob::settleGpu() {
+    const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (!started_ || ring_ == nullptr) {
         return {};
     }
@@ -2116,6 +2194,7 @@ Result<void> RenderJob::settleGpu() {
 }
 
 bool RenderJob::step(int maxFrames, double budgetSeconds) {
+    const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (!started_ || done_) {
         return true;
     }
@@ -2271,8 +2350,8 @@ Result<void> RenderJob::run() {
     if (!error.empty()) {
         return avgen::fail("{}", error);
     }
-    if (context_.errorCount() != 0) {
-        return avgen::fail("{} GPU validation error(s) during the render", context_.errorCount());
+    if (!errors_.clean()) {
+        return avgen::fail("{} GPU error(s) during the render: {}", errors_.raised(), context_.lastError());
     }
     return {};
 }

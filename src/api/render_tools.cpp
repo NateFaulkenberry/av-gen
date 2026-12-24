@@ -138,8 +138,9 @@ json jobRecordSchema(bool withTimedOut) {
                            "frame being traced (0-based). Null for a raster job")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
-        {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, "
-                            "gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
+        {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample "
+                            "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
+                            "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
                             "denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for "
                             "the first traced frame}; null for raster); null before")},

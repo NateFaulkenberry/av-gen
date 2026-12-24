@@ -9,6 +9,7 @@
 // map, so a scene with no HDR environment still lights metals correctly. It is built once and
 // cached by the sky's hash; the renderer only rebuilds when a parameter actually changes.
 
+#include "gpu/error_tally.hpp"
 #include "core/error.hpp"
 #include "gpu/texture.hpp"
 #include "rendering/scene_renderer.hpp"
@@ -60,6 +61,7 @@ struct SkyBuildJob {
     scene::SkyRuntime sky{};
     EnvironmentSettings settings{};
     double totalCost = 0.0;
+    gpu::ErrorWindow errors; // ADR-3274: what this build raised, not what the device had seen before it
     [[nodiscard]] bool active() const { return !passes.empty() && next < passes.size(); }
 };
 

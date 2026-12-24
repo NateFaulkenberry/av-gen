@@ -107,6 +107,7 @@ public:
         return g;
     }
     api::GpuJobOutcome outcome() const override;
+    std::optional<api::GpuJobRefusal> refusal() const override;
 
 private:
     GpuRenderBackend& backend_;
@@ -123,7 +124,7 @@ private:
     // After job_, so it is destroyed (its trace cancelled and joined) before the job and the engine it reads.
     std::unique_ptr<HybridFrameTracer> tracer_;
     std::uint64_t compiled_ = 0;
-    std::uint64_t errorsBefore_ = 0;
+    gpu::ErrorWindow errors_;
     bool yielding_ = false;
     // ADR-3187: the shader.check probe, run once before the RenderJob is made.
     std::string probeLayer_;
@@ -138,7 +139,7 @@ private:
 };
 
 void GpuJob::makeJob() {
-    errorsBefore_ = backend_.context().errorCount();
+    errors_ = gpu::ErrorWindow(backend_.context().errors());
     job_ = std::make_shared<RenderJob>(backend_.context(), backend_.shaders(), std::move(engine_), settings_, base_);
     job_->setDebugOptions(debug_);
     job_->setHistory(history_);
@@ -227,6 +228,25 @@ Result<bool> GpuJob::startSlice(const api::CompileWaitFn& onCompileWait, double 
     return r;
 }
 
+std::optional<api::GpuJobRefusal> GpuJob::refusal() const {
+    if (!job_ || !job_->refusal()) {
+        return std::nullopt;
+    }
+    const RenderRefusal& r = *job_->refusal();
+    const RenderSettings& s = job_->settings();
+    const DrawnSize drawn = drawnSize(s);
+    const bool size = r.kind == RenderRefusal::Kind::TooLarge || r.kind == RenderRefusal::Kind::TooHeavy;
+    api::GpuJobRefusal out;
+    out.code = size ? ai::ToolErrorCode::OutOfRange : ai::ToolErrorCode::FailedPrecondition;
+    out.message = r.message;
+    out.recovery = r.hint;
+    out.details = nlohmann::json{{"size", {{"width", s.width}, {"height", s.height}}},
+                                 {"drawnSize", {{"width", drawn.width}, {"height", drawn.height}}},
+                                 {"supersample", s.supersample},
+                                 {"restartNeeded", !size}};
+    return out;
+}
+
 api::GpuJobOutcome GpuJob::outcome() const {
     api::GpuJobOutcome o;
     o.shaderCheck = probe_;
@@ -238,20 +258,24 @@ api::GpuJobOutcome GpuJob::outcome() const {
         o.error = "the render never started";
         return o;
     }
+    const DrawnSize drawn = drawnSize(job_->settings());
+    o.supersample = job_->settings().supersample;
+    o.drawnWidth = drawn.width;
+    o.drawnHeight = drawn.height;
     const RenderProgress p = job_->progress();
     o.cancelled = p.cancelled;
     o.error = p.error;
     o.frameHashes = job_->frameHashes();
     o.sequenceHash = p.sequenceHash;
     o.framesWritten = p.framesWritten;
-    o.gpuErrors = backend_.context().errorCount() - errorsBefore_;
+    o.gpuErrors = errors_.raised();
     o.pipelinesCreated = compiled_;
     o.draftFeatures = job_->draftState(); // ADR-2206
     o.preRollFrames = p.preRollFrames;
     o.preRollSeconds = p.preRollSeconds;
     o.preRollSkipped = p.preRollSkipped;
     if (o.error.empty() && o.gpuErrors != 0) {
-        o.error = fmt::format("{} GPU validation error(s) during the render", o.gpuErrors);
+        o.error = fmt::format("{} GPU error(s) during the render: {}", o.gpuErrors, backend_.context().lastError());
     }
     if (tracer_) {
         const HybridTraceProgress t = tracer_->progress();

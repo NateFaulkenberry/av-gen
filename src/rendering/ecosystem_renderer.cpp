@@ -3,6 +3,7 @@
 
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/resource_stats.hpp"
 #include "gpu/shader_library.hpp"
 #include "scene/scene.hpp"
@@ -599,11 +600,11 @@ void EcosystemRenderer::encode(const EnvironmentFrame& f) {
                                                  : nullptr;
         rp.colorAttachmentCount = colour.size();
         rp.colorAttachments = colour.data();
-        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp);
-        pass.SetPipeline(resolve_);
-        pass.SetBindGroup(0, group);
-        pass.Draw(3);
-        pass.End();
+        gpu::encodePass(timeline, encoder, rp, width, height, [&](wgpu::RenderPassEncoder& pass, bool) {
+            pass.SetPipeline(resolve_);
+            pass.SetBindGroup(0, group);
+            pass.Draw(3);
+        });
     }
     {
         std::array<wgpu::BindGroupEntry, 2> e{};
@@ -630,11 +631,11 @@ void EcosystemRenderer::encode(const EnvironmentFrame& f) {
         rp.colorAttachmentCount = colour.size();
         rp.colorAttachments = colour.data();
         rp.depthStencilAttachment = &ds;
-        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp);
-        pass.SetPipeline(sprite_);
-        pass.SetBindGroup(0, group);
-        pass.DrawIndirect(spriteArgsBuffer_, 0);
-        pass.End();
+        gpu::encodePass(timeline, encoder, rp, width, height, [&](wgpu::RenderPassEncoder& pass, bool) {
+            pass.SetPipeline(sprite_);
+            pass.SetBindGroup(0, group);
+            pass.DrawIndirect(spriteArgsBuffer_, 0);
+        });
     }
 }
 

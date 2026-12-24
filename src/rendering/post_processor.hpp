@@ -211,10 +211,10 @@ private:
     Result<void> createPipelines(const wgpu::ShaderModule& module);
     Result<wgpu::RenderPipeline> makePipeline(const wgpu::ShaderModule& module, const char* entry,
                                              wgpu::TextureFormat format = kHdrFormat);
-    void runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline, const wgpu::TextureView& target,
+    void runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline, const gpu::TransientTexture& target,
                  const PassTextures& textures, const Uniforms& uniforms);
     // Convenience for the many passes that only bind `source` (and optionally `second`/`depth`).
-    void runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline, const wgpu::TextureView& target,
+    void runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline, const gpu::TransientTexture& target,
                  const wgpu::TextureView& source, const wgpu::TextureView& second, const wgpu::TextureView& depth,
                  const Uniforms& uniforms);
     // Reads back the 1x1 metering result the previous frame produced (blocking, deterministic).

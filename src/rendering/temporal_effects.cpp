@@ -4,6 +4,7 @@
 
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 #include "scene/scene_types.hpp"
 
@@ -551,11 +552,11 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
             if (im.timeline != nullptr) {
                 pass.timestampWrites = im.timeline->mark("temporal/echo", gpu::FrameTimeline::PassKind::Render);
             }
-            wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-            rp.SetPipeline(im.echo);
-            rp.SetBindGroup(0, group);
-            rp.Draw(3);
-            rp.End();
+            gpu::encodePass(im.timeline, encoder, pass, in.width, in.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+                rp.SetPipeline(im.echo);
+                rp.SetBindGroup(0, group);
+                rp.Draw(3);
+            });
             result = out.view;
             ++stats_.passes;
             im.passThisFrame = true;
@@ -589,11 +590,11 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
         if (im.timeline != nullptr) {
             pass.timestampWrites = im.timeline->mark(mark, gpu::FrameTimeline::PassKind::Render);
         }
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        rp.SetPipeline(pipeline);
-        rp.SetBindGroup(0, group);
-        rp.Draw(3);
-        rp.End();
+        gpu::encodePass(im.timeline, encoder, pass, in.width, in.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+            rp.SetPipeline(pipeline);
+            rp.SetBindGroup(0, group);
+            rp.Draw(3);
+        });
         result = out.view;
         ++stats_.passes;
         im.passThisFrame = true;
@@ -712,11 +713,11 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
         if (im.timeline != nullptr) {
             pass.timestampWrites = im.timeline->mark("temporal/gated", gpu::FrameTimeline::PassKind::Render);
         }
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        rp.SetPipeline(im.gated);
-        rp.SetBindGroup(0, group);
-        rp.Draw(3);
-        rp.End();
+        gpu::encodePass(im.timeline, encoder, pass, in.width, in.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+            rp.SetPipeline(im.gated);
+            rp.SetBindGroup(0, group);
+            rp.Draw(3);
+        });
         result = out.view;
         ++stats_.passes;
         stats_.gated = true;
@@ -789,11 +790,11 @@ wgpu::TextureView TemporalEffects::run(wgpu::CommandEncoder& encoder, const Temp
         if (im.timeline != nullptr) {
             pass.timestampWrites = im.timeline->mark("temporal/mosh", gpu::FrameTimeline::PassKind::Render);
         }
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        rp.SetPipeline(im.mosh);
-        rp.SetBindGroup(0, group);
-        rp.Draw(3);
-        rp.End();
+        gpu::encodePass(im.timeline, encoder, pass, in.width, in.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+            rp.SetPipeline(im.mosh);
+            rp.SetBindGroup(0, group);
+            rp.Draw(3);
+        });
         result = out.view;
         ++stats_.passes;
         im.passThisFrame = true;

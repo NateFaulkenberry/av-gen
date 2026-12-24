@@ -43,6 +43,7 @@
 namespace avgen::gpu {
 
 class Context;
+class WorkSlicer;
 
 class FrameTimeline {
 public:
@@ -74,6 +75,13 @@ public:
     // caller can assign straight to `timestampWrites`.
     [[nodiscard]] const wgpu::PassTimestampWrites* mark(std::string_view label,
                                                         PassKind kind = PassKind::Unknown);
+
+    // ADR-3274: the slicer the frame's passes go through (gpu/work_slicer.hpp), or null. It learns what a pass costs from
+    // this timeline: `tagLastMark` ties the mark just made to the pass's label and size, and `collect` hands the
+    // interval back when it lands.
+    void setSlicer(WorkSlicer* slicer) { slicer_ = slicer; }
+    [[nodiscard]] WorkSlicer* slicer() const { return slicer_; }
+    void tagLastMark(std::string_view label, double pixels);
 
     // Call after every pass is encoded and before Finish(): resolves the used range into a
     // staging slot. Cheap and does nothing when the frame marked nothing.
@@ -123,7 +131,12 @@ public:
     [[nodiscard]] std::uint32_t unclassifiedPasses() const { return unclassifiedPasses_; }
 
 private:
+    struct Tag {
+        std::string label; // empty: no pass of the slicer's, or one drawn in bands
+        double pixels = 0.0;
+    };
     struct Slot {
+        std::vector<Tag> tags; // beside `labels`
         wgpu::Buffer resolve;
         wgpu::Buffer read;
         wgpu::Future mapFuture{};
@@ -144,6 +157,8 @@ private:
     std::array<wgpu::PassTimestampWrites, kMaxMarks> writes_{};
     std::array<wgpu::PassTimestampWrites, kMaxMarks> spanWrites_{}; // ADR-2641: start and end of one pass
     std::array<std::string, kMaxMarks> labels_{};
+    std::array<Tag, kMaxMarks> tags_{};
+    WorkSlicer* slicer_ = nullptr;
     std::array<Slot, kSlots> slots_{};
     std::uint32_t count_ = 0;
     std::uint32_t overflow_ = 0;

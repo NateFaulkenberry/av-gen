@@ -17,6 +17,7 @@
 // emission and identifiers (ADR-035). The caller owns the command encoder so it can append passes
 // (UI) and submit; renderToImage() wraps that for tests and offline output.
 
+#include "gpu/error_tally.hpp"
 #include "core/error.hpp"
 #include "core/time.hpp"
 #include "core/wind.hpp"
@@ -1035,15 +1036,17 @@ public:
     void setOfflineDeliverable(bool on) { offlineDeliverable_ = on; }
     // ADR-2445: submit the frame as several command buffers, split at its heavy passes, so no one buffer runs past the
     // OS's GPU watchdog (Neon Dreams offline: 400-540 ms of GPU in one buffer, and a loaded GPU stretched it to the
-    // limit). Queue order is submission order, so the picture is the same; only offline jobs ask for it.
-    void setSplitSubmissions(bool on) {
-        splitSubmissions_ = on;
-        clouds_->setMarchUnitsPerSubmit(on ? kCloudMarchUnitsPerSubmitOffline : kCloudMarchUnitsPerSubmit);
-        clouds_->setMarchBandTargetMs(on && std::getenv("AVGEN_NO_BAND_TARGET") == nullptr ? kCloudMarchBandTargetMs : 0.0); // ADR-2710
-    }
-    // ADR-3064: the live editor's split (ADR-3060) times its cloud march without stalling a cheap frame.
-    void setLiveMarchTiming(bool on) { clouds_->setMarchLiveTiming(on); }
-    [[nodiscard]] std::uint32_t frameSubmissions() const { return frameSubmissions_; }
+    // limit). Queue order is submission order, so the picture is the same. ADR-3274: and any single pass predicted to run
+    // long is drawn in bands (gpu/work_slicer.hpp), whatever the size.
+    void setSplitSubmissions(bool on);
+    // ADR-3064: the live editor's split (ADR-3060) times its cloud march without stalling a cheap frame. ADR-3274: and
+    // its other passes are cut only when they would hold the display up.
+    void setLiveMarchTiming(bool on);
+    [[nodiscard]] gpu::WorkSlicer& slicer() { return *slicer_; }
+    // ADR-3274: why the frame just encoded stopped part way, or empty. Its picture is incomplete and must not be used.
+    [[nodiscard]] const std::string& stoppedWork() const;
+    [[nodiscard]] bool stoppedTooHeavy() const; // a pass could not be made small enough (the GPU is fine)
+    [[nodiscard]] std::uint32_t frameSubmissions() const { return frameSubmissions_; } // the fixed splits; slicer().stats() has the rest
     // ADR-2235 (sim-only pre-roll): `render` runs only what feeds the particle compute -- the field block (fields and the
     // audio ring), the spline table, the ADR-032 grid simulation's step, the particle frame context and the particle
     // emit / simulate / compact / glow passes -- and returns before the depth prepass, any raster, the clouds, the
@@ -1259,6 +1262,22 @@ private:
     gpu::Context& context_;
     gpu::ShaderLibrary& shaders_;
     std::unique_ptr<gpu::FrameTimeline> timeline_;
+    std::unique_ptr<gpu::WorkSlicer> slicer_; // ADR-3274: cuts the frame's passes; the timeline carries it to them
+    // ADR-3274: a pass drawn in bands encodes its draws once per band; only the first band's are counted.
+    class DrawCounters {
+    public:
+        DrawCounters(SceneRenderer& owner, bool first);
+        ~DrawCounters();
+        DrawCounters(const DrawCounters&) = delete;
+        DrawCounters& operator=(const DrawCounters&) = delete;
+
+    private:
+        SceneRenderer& owner_;
+        std::unique_ptr<RenderStats> frame_;
+        std::unique_ptr<ProceduralStats> procedurals_;
+        std::uint32_t skinnedDraws_ = 0;
+    };
+    [[nodiscard]] DrawCounters holdCounters(bool first) { return DrawCounters(*this, first); }
     std::unique_ptr<gpu::SamplerCache> samplers_;
     std::unique_ptr<EnvironmentProcessor> environment_;
     std::unique_ptr<ShaderStack> shaderStack_;
@@ -1397,6 +1416,7 @@ private:
     // Returns true when the live schedule owns this frame's sky (the blocking path is skipped).
     bool serviceLiveSky(const scene::SkyRuntime& sky, std::uint64_t hash, const EnvironmentSettings& settings);
     bool initialised_ = false;
+    gpu::ErrorWindow initErrors_; // ADR-3274: the GPU errors since this renderer's init began
 
     gpu::RenderTarget hdr_;
     // ADR-1286, ADR-1603: the refraction copy -- the lit opaque frame as it stood before the refraction phase (the

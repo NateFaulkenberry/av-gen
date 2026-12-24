@@ -157,6 +157,10 @@ struct FakeStats {
     std::string createWarning;
     // ADR-2341: a renderer "hybrid" frame traces (progress().tracing) until the test clears this.
     std::atomic<bool> traceHold{false};
+    // ADR-3274: the job answers with this refusal, from its start or once its frames are over.
+    std::optional<api::GpuJobRefusal> refuseAtStart;
+    std::optional<api::GpuJobRefusal> refuseAtEnd;
+    float supersample = 0.0f; // what outcome() reports; 0: nothing
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -171,9 +175,15 @@ public:
             onWait(api::CompileProgress{2, 1, "fake-pipeline"});
             onWait(api::CompileProgress{2, 2, {}});
         }
+        if (stats_.refuseAtStart) {
+            return fail("{}", stats_.refuseAtStart->message);
+        }
         std::error_code ec;
         fs::create_directories(q_.outputDir, ec);
         return {};
+    }
+    std::optional<api::GpuJobRefusal> refusal() const override {
+        return stats_.refuseAtStart ? stats_.refuseAtStart : stats_.refuseAtEnd;
     }
     bool step(double /*budget*/) override {
         if (cancelled_ || done_ >= total_) {
@@ -242,6 +252,14 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        if (stats_.refuseAtEnd) {
+            o.error = stats_.refuseAtEnd->message;
+        }
+        if (stats_.supersample > 0.0f) {
+            o.supersample = stats_.supersample;
+            o.drawnWidth = static_cast<std::uint32_t>(static_cast<float>(q_.width) * stats_.supersample);
+            o.drawnHeight = static_cast<std::uint32_t>(static_cast<float>(q_.height) * stats_.supersample);
+        }
         if (q_.renderer == api::Renderer::Hybrid) {
             o.trace = json{{"renderer", "hybrid"}, {"framesTraced", framesTraced_}, {"interruptions", interruptions_}};
         }
@@ -900,6 +918,52 @@ TEST_CASE("engine host jobs: a render right after parameter.set, unsaved, render
     CHECK(after != before);
     CHECK(*sha256File(file) == onDisk); // nothing was saved
     CHECK(fs::exists(rig.root / "proj" / "b.png"));
+}
+
+TEST_CASE("engine host jobs: a render refused for the GPU's sake says so in its own code, recovery and details",
+          "[api][jobs][adr3274]") {
+    Rig rig("refused");
+    const api::GpuJobRefusal tooLarge{ai::ToolErrorCode::OutOfRange, "that picture is too large", "render at 1920x1080",
+                                      json{{"supersample", 2.0}}};
+    const api::GpuJobRefusal stopped{ai::ToolErrorCode::FailedPrecondition, "macOS stopped the render",
+                                     "save the project and restart AV Gen", json{{"restartNeeded", true}}};
+    const auto check = [&](const std::string& path, const api::GpuJobRefusal& want) {
+        const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32},
+                                              {"output", "png"}, {"path", path}});
+        const json done = rig.wait(id);
+        INFO(done.dump());
+        REQUIRE(done.at("state") == "failed");
+        const json& error = done.at("error");
+        CHECK(error.at("code") == std::string(ai::toolErrorCodeName(want.code)));
+        CHECK(error.at("message") == want.message);
+        CHECK(error.at("recovery") == want.recovery);
+        CHECK(error.at("details") == want.details);
+        CHECK_FALSE(fs::exists(rig.lockDir)); // the machine lock went back
+    };
+    rig.stats.refuseAtStart = tooLarge;
+    check("renders/start", tooLarge);
+    rig.stats.refuseAtStart.reset();
+    rig.stats.refuseAtEnd = stopped;
+    check("renders/end", stopped);
+    rig.stats.refuseAtEnd.reset();
+    // and the next one, not refused, runs
+    const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"output", "png"}, {"path", "renders/ok"}});
+    CHECK(rig.wait(id).at("state") == "succeeded");
+}
+
+TEST_CASE("engine host jobs: the job record says the size a render was drawn at, and the supersample behind it",
+          "[api][jobs][adr3274]") {
+    Rig rig("drawn_size");
+    rig.stats.supersample = 2.0f;
+    const std::string id = rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32},
+                                          {"output", "png"}, {"path", "renders/ss"}});
+    const json done = rig.wait(id);
+    INFO(done.dump());
+    REQUIRE(done.at("state") == "succeeded");
+    const json& result = done.at("result");
+    CHECK(result.at("size") == json{{"width", 64}, {"height", 32}});
+    CHECK(result.at("drawnSize") == json{{"width", 128}, {"height", 64}});
+    CHECK(result.at("supersample") == 2.0);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
