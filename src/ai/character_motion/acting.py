@@ -81,6 +81,35 @@ def palm_offset(char, s):
     return hb.length * 0.7, min((skin(char, mid, pn, "hand." + s) - mid).length, 0.2 * char.arm_len)
 
 
+def sunk(char, s, wrist, f, n, give=0.015):
+    """How far the hand's own skin, laid flat there, is in the resting body along its palm: a big hand on a round body is more than one point. A tenth
+    of it may be further in, where fingers wrap."""
+    tree = surfaces(char).get("body")
+    if tree is None:
+        return 0.0
+    if not hasattr(char, "hand_points"):
+        char.hand_points = {}
+    if s not in char.hand_points:
+        P = []
+        for o in char.meshes:
+            mine = {g.index for g in o.vertex_groups if (r := char.role_of.get(g.name) or "").endswith("." + s) and
+                    (r.startswith("hand") or r[:-3] in ("thumb", "index", "middle", "ring", "pinky"))}
+            m = char.to @ o.matrix_world
+            P += [m @ v.co for v in o.data.vertices if v.groups and max(v.groups, key=lambda g: g.weight).group in mine]
+        char.hand_points[s] = P[:: max(1, len(P) // 200)]
+    hb = char.ctl.data.bones["hand." + s]
+    f0, n0 = (hb.tail_local - hb.head_local).normalized(), Vector(char.palm[s]).normalized()
+    f0 = (f0 - n0 * f0.dot(n0)).normalized()
+    turn = Matrix((f, n, f.cross(n))).transposed() @ Matrix((f0, n0, f0.cross(n0)))
+    far, deep = 0.5 * char.arm_len, []
+    for p in char.hand_points[s]:
+        q = wrist + turn @ (p - hb.head_local)
+        hit = tree.ray_cast(q - n * far, n, far)
+        deep.append(far - hit[3] if hit[0] else 0.0)
+    deep.sort()
+    return max(0.0, deep[int(0.9 * (len(deep) - 1))] - give / char.unit) if deep else 0.0
+
+
 def on(char, s, spot, **over):
     if spot in PLACES:
         return {**PLACES[spot], **over}
@@ -95,6 +124,7 @@ def on(char, s, spot, **over):
     f = (f - n * f.dot(n)).normalized()
     along, thick = palm_offset(char, s)
     wrist = hit - n * thick - f * along
+    wrist = wrist - n * sunk(char, s, wrist, f, n)
     place = (wrist - char.landmark("shoulder", s)) / A
     place = (place.x * k, -place.y, place.z)
     anchor = {"thigh": "thigh." + side, "spine0": char.spine[0], "chest": char.chest}.get(sp["anchor"], sp["anchor"])
@@ -274,11 +304,11 @@ def gaze(char, spans):
         if look == "ahead":
             continue
         # The last second belongs to a pose's own drift, which writes a key there too.
-        u, times = t, []
-        while u < end - 0.1:
-            times.append(u)
-            u += 0.2
-        times.append(max(end, t))
+        times = [t]  # always: a short stretch had its first key left to the pose, which knows nothing of what is looked at
+        while times[-1] + 0.15 < end:
+            times.append(times[-1] + 0.1)
+        if end > t + 1e-3:
+            times.append(end)
         for i, u in enumerate(times):
             at = max(0.0, u + char.HEAD_LAG - (lead if i == 0 else 0.0))
             pitch, turn = aim(char, look, at)
