@@ -68,7 +68,7 @@ fn speckAt(b: Burst, seed: u32, age: f32) -> vec3<f32> {
 @vertex
 fn vs_speck(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> SpeckOut {
     let b = bursts[index / kPerBurst];
-    let seed = (b.seed + (index % kPerBurst)) * 0x9E3779B1u ^ b.seed;
+    let seed = ((b.seed + (index % kPerBurst)) * 0x9E3779B1u) ^ b.seed;
     let lives = b.life * mix(0.55, 1.0, speckRandom(seed, 5u));
     let part = clamp(b.age / lives, 0.0, 1.0);
     let centre = speckAt(b, seed, b.age);
