@@ -382,8 +382,9 @@ TEST_CASE("The art lane offers blender-mcp's background tools under AV Gen names
           "[ai][art][adr2419]") {
     std::set<std::string> mapped;
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
-        if (s.app != "blender" || s.name == "blender.run") {
-            // Another application's tool, or blender.run (ADR-3155): Studio runs it itself, never through blender-mcp.
+        if (s.app != "blender" || s.name == "blender.run" || ai::isCharacterTool(s.name)) {
+            // Another application's tool, blender.run (ADR-3155) or a character tool on top of it (ADR-3283): Studio runs it
+            // itself, never through blender-mcp.
             CHECK(s.mcpName.empty());
             continue;
         }

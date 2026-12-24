@@ -133,7 +133,11 @@ AgentRole artRole(const ArtApps& apps) {
                   "unicorn, a creature that needs another clip, an FBX) is yours to change: change a copy in Blender, "
                   "export it as art/out/<name>_<variant>.glb and leave the person's file as it is. A rigged model keeps "
                   "its skeleton, weights and every clip only through the prelude's helpers; the rigged-models skill "
-                  "has them. A model that already fits is imported as it is.\n";
+                  "has them. A model that already fits is imported as it is.\n"
+                  "- To make a two-legged character act (a gesture, a reaction, an emotion, a walk, a library clip on it), use "
+                  "character_inspect, motion_add and the performance tools, never your own keyframe code: you write the "
+                  "acting as data and Studio's scripts do the rest. The character-performance skill has the steps and every "
+                  "field. Look at the outline pictures and judge the acting yourself; a clean measurement does not.\n";
     }
     if (houdini) {
         // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).
@@ -259,6 +263,10 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     // ADR-2419: the application tools (Blender's, Houdini's) are the art agent's alone; the orchestrator and the engine
     // agent never see them.
     if (isArtTool(tool)) {
+        // ADR-3283: performance.actor only reads, and what it answers is for whoever changes the scene.
+        if (tool == "performance.actor") {
+            return true;
+        }
         return role == "art";
     }
     // ADR-3157: the orchestrator may save the project when the person asks; the agents work inside its request and

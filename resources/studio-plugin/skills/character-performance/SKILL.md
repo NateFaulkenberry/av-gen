@@ -1,0 +1,161 @@
+---
+name: character-performance
+description: How the art agent makes a supplied two-legged character act - an original performance written as poses and beats, a clip from a motion library retargeted and changed, or both mixed - with character.inspect, motion.add, performance.build, performance.look, performance.check, performance.publish and performance.actor. Every field of a performance, how to plan the acting, how to judge the pictures. Read before giving any person-shaped character a gesture, a reaction, a walk or an emotion.
+---
+
+# Character performance
+
+Marker: AVGEN-SKILL character-performance
+
+You describe the acting; Studio's own Blender scripts do the controls, the solving, the retargeting and the export. You write a
+performance as data, never code. It works on any two-legged body with a skeleton, whatever its bones are called: robots,
+aliens and suits as well as people. Four legs, wings or no skeleton: use the clip helpers of the rigged-models skill.
+
+## The steps
+
+1. `character.inspect {model, name}` once per model (a GLB). Look at the picture it returns. Note what the hands can `touch`,
+   whether there are fingers, and the notes. A wrong or missing part: call it again with `roles`. A note that a joint does not bend cleanly: compare the
+   picture's elbows and knees; if they look right, go on.
+2. Plan the acting on paper (below) before you write a number.
+3. Only if a clip will help: find one, `motion.add` it with its source, licence and credit, and `character` to see it on yours. A
+   library file holds many clips: call without `clip` and the message lists them. The answer has the clip's length (`seconds`) and pace.
+4. `performance.build {character, name, performance}`. It makes a take and measures it.
+5. `performance.look` with kind `poses`, then `outline`. Judge them (below). Change the performance and build again. Three to six
+   takes is normal; the first take is a draft.
+6. `performance.publish`, then `asset.import` (one of Studio's own tools) of the file it names.
+7. `performance.actor {character, name, node, start, position, heading}` gives the exact sequence actor. The engine agent or the
+   assistant puts it in the scene with `document.patch`; put its answer, or the call to make, in your report.
+
+## Plan the acting first
+
+Answer in a line each, and put the first in `why`:
+
+- **What does the character want at this moment, and what changes?** "Happy" is not enough. "It has been holding the laugh in and
+  loses it" is.
+- **The beats**: two to five. Each is one clear change: notices, resists, gives in, recovers. Give each its own second.
+- **The key pose of each beat**, readable as a black shape with no face. Push it further than real life.
+- **What it does with its weight**: which foot carries it, when that changes, when it steps.
+
+What makes a body look alive:
+
+- **Prepare, do, settle.** Before a big move, a small one the other way (0.15 to 0.4 s). After it, let the head and hands arrive later
+  and come to rest.
+- **Uneven timing.** Fast changes and long holds. Moves of 0.2 to 0.5 s are sudden, 0.7 to 1.2 s are calm. Evenly spaced poses look
+  like a machine.
+- **Feet are part of the acting.** A character whose feet and hips never move looks bolted to the floor, however good its arms are.
+  Every few seconds shift the `weight`, bend the knees (`hips` down), or take a step; step back from a shock, step in to insist.
+- **Say what the feeling is about.** The same bent body can be tired, sad, afraid or ill. Fear looks at the thing and keeps away from it: eyes on it, weight on the
+  far foot, a step back, hands between. Grief and disappointment have nothing to look at: the head goes last and lowest, the arms do nothing,
+  everything is slow. Anger goes TOWARD it: chin and chest forward, weight on the near foot, fists, a stamp. Impatience is small and repeated:
+  foot, head, a look, again. Joy opens upwards and is quick. Before you go on, name the feeling a stranger would confuse yours with, and add the
+  one thing that rules it out.
+- **A long hold still changes level.** Someone bent over laughing sinks, comes half up for air and goes down again. Give a hold
+  over 1.5 s a second pose that is lower, higher or turned.
+- **Arms leave the outline.** A hand in front of the chest or belly disappears from the front, and an arm along the body
+  disappears in profile. On a bulky or furry body especially, take the elbows out, raise a hand beside the head, lean the
+  trunk so a gap opens.
+- **What it carries is in the outline too.** Bent double under a pack or a big suit reads as a load, not as a feeling: keep the back nearer upright
+  and let the head, the shoulders and the arms say it.
+- **Not mirrored.** Both arms doing the same thing is weak, except when it is the point. Put one hand higher, one foot ahead, tilt
+  the head.
+- **The spine carries the feeling.** Curled forward and low: fear, grief, pain, laughter. Arched and high: pride, shock, joy.
+  Twisted away: refusal. Start with `spine`, `hips` and `head`; add the hands after.
+
+A reference helps: name in `reference` what you are working from (a clip the person supplied, frames of it as pictures, a painting, a
+known piece of physical comedy). From a video, note the second and the body of each key pose and write those; do not copy every frame.
+
+## A performance
+
+Lengths are metres on a body with legs 0.9 m long and are scaled to the character; a hand's `place` is in arm lengths; angles are
+degrees. Left and right are the character's own. Three angles are always `[pitch, turn, lean]`: forward, to its left, to its left.
+
+```json
+{"seconds": 6, "why": "It hears its name called from behind and is not sure it wants to be found.",
+ "poses": [
+  {"at": 0, "say": "waiting, weight on one leg", "weight": 0.7, "spine": [4, 0, 0], "hands": {"L": {"on": "hip"}, "R": {"on": "side"}},
+   "feet": {"L": {"out": 0.03, "turn": 10}, "R": {"out": 0.07, "turn": -14}}},
+  {"at": 1.6, "say": "stops breathing", "takes": 0.2, "strike": true, "spine": [-4, 0, 0], "head": [-6, 0, 0], "shoulders": [10, 0]},
+  {"at": 2.3, "say": "the head first", "takes": 0.4, "head": [0, 55, -5]},
+  {"at": 3.0, "say": "then the body, a step round", "weight": -0.4, "hips": [0, 0, -0.05], "hips_turn": [0, 25, 0], "spine": [6, 20, 0],
+   "hands": {"L": {"on": "front"}}, "feet": {"L": {"out": 0.05, "forward": -0.25, "turn": 45}}},
+  {"at": 4.6, "say": "lets it go", "takes": 0.9, "weight": 0.5, "hips": [0, 0, 0], "spine": [10, 5, 0], "head": [12, 10, 0], "shoulders": [-4, 4],
+   "hands": {"L": {"on": "side"}}}],
+ "layers": [{"breath": [0, 6]}]}
+```
+
+`seconds` (up to 60) and `why` are needed. `reference`, `loop` (it repeats: end on the first pose) and `style` are optional.
+
+**`poses`**: the first is at 0. Each is ARRIVED AT on its second. **What a pose does not mention stays as the pose before left it.**
+
+| Field | |
+|---|---|
+| `at`, `say` | the second; your own words for the beat |
+| `takes` | how long the move into it lasts (default 0.7). Until the move starts the last pose is held |
+| `strike` | true for a sudden move that is meant (a shock, a slap): the measuring then allows a snap there |
+| `lead` | seconds by which the head goes before the body (0 to 0.5): it notices, then turns |
+| `weight` | -1 all on its right foot, 0 on both, 1 all on its left. The hips move over the foot by themselves |
+| `hips` | `[left, forward, up]` from there. `[0, 0, -0.1]` bends the knees; a deep crouch is about -0.35 |
+| `hips_turn`, `spine`, `head` | angles. The spine's are for the whole trunk; the head's are on top of the trunk's. Bending over is `hips_turn` 30 and `spine` 40 with the hips going back (`forward` -0.15) |
+| `shoulders` | `[up, forward]` degrees for both, or `{"L": [..], "R": [..]}` |
+| `hands` | `{"L": ..., "R": ...}`, below |
+| `curl` | 0 open hand, 1 fist; or per side |
+| `feet` | `{"L": {"out", "forward", "up", "turn", "pitch"}}` from where that foot rests. A foot steps to a new place by itself and lands on the pose's second. Give all of a foot's numbers each time: a foot is not added to. `turn` is to its left, so toes out is + for L and - for R |
+
+**A hand** goes `on` a named place:
+
+- on the body, found on this body's own skin: `knee`, `thigh`, `hip`, `belly`, `chest`, `chin`, `mouth`, `brow`, `head_side`, `head_back`. `"side": "R"` puts a
+  left hand on the right knee. Check `touch` from the inspection: knees need a bent body.
+- in the air: `side` (hanging), `front`, `offer` (palm up), `stop` (palm out), `point`, `wide`, `raised`.
+
+or anywhere: `{"at": "shoulder", "place": [out, forward, up], "fingers": [0, 1, 0.3], "palm": [0, 0, -1]}`. `out` is away from the body's
+middle on that hand's side, so both hands use the same signs. `at` is the landmark it is measured from: shoulder, hip, knee, head, chest, belly, root (add
+`*` for the other side's). `fingers` is where the fingers point and `palm` where the palm looks, both as directions `[out, forward, up]` and square to each other (fists over the head:
+`"fingers": [0, 0, 1], "palm": [0, 1, 0]`); give both or neither. A place longer than 1 is out of reach. `anchor` (root, hips, head,
+chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow points, also `[out, forward, up]`.
+
+**`clips`**: `{"clip": "<motion>", "at": 1, "until": 4}`: a clip from the project's motions, or `"own:<clip>"` for one the character came with. `at` and `until` are seconds of the performance, `from` is
+the second of the clip it begins on, `speed` how fast it runs. A clip shorter than its
+stretch starts again, as a walk or an idle should. Each clip you use from a library is its own `motion.add` with its own name. `parts` takes only some of the
+body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `time` bends its
+timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
+each other, later over earlier.
+
+**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts. With a walk clip put
+`"pace": "path"` in the CLIP's entry (`{"clip": "walk", "at": 0, "until": 4, "pace": "path"}`), so the feet match the ground covered; leave out its `speed`. Without a clip the character steps by itself, which is right for shuffles, turns
+and a few steps; for a real walk use a clip. A clip that travels needs no path: its own is used.
+
+**`layers`**, on top of everything: `{"breath": [from, to], "every": 3.4}` (nearly always; quicker when upset), `{"laugh": [from, to], "size": 1}` (several bursts of 0.6 to 1.8 s with gaps, never
+one long one; `"kind": "held"` for one that is held in), `{"tremble": [from, to], "hz": 7}` (fear, cold, strain). `size` scales each.
+
+**`style`**: `size` scales every angle of hips, spine and head (0.2 to 2). `spine_lag`, `head_lag`, `hand_lag` (seconds, 0 to 0.4) make a heavy or loose
+body arrive later. **`loose`**: `[{"bones": ["tail1", "tail2"], "hz": 2.5, "damping": 0.2}]` for antennae, tails, straps: they swing by themselves.
+
+## A clip from a library
+
+Look in the project first (`references/`), then for free packs whose own page states the licence (rigged-models says where and how to fetch).
+Then make it this character's: a raw clip is rarely the acting you planned. Cut it (`from`, `until`), bend its `time` so the
+beat lands where you want it, `exaggerate` what matters, replace the arms or the head with your own poses through `parts`, and begin and end
+on poses of your own. The motion's source, licence and credit go into your report.
+
+## Judge the pictures
+
+- `poses`: is each beat's idea clear from its one picture? Do elbows and knees bend the right way, do hands lie on the body and not
+  in it?
+- `outline` (the poses and the middle of long holds): say what the character feels from the black shapes alone, as if you had never seen the plan. If you cannot, the pose is
+  too small or hidden: push the spine, take the arms out of the body, or turn the character. Look from the side it will be
+  filmed from (`angle`). Then ask what ELSE it could be: tired for sad, cheering for frightened, dancing for angry. Mend the cell that says so.
+- `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
+- Compare with the last take before you change more. One change at a time.
+
+The measuring finds broken things: feet that slide, snaps, stretched limbs, skin in the floor, hands that miss. **A clean measurement
+does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
+that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
+(`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
+you publish.
+
+## In the scene
+
+The published file holds the character with the clips it came with and every performance published so far, each a clip named as the
+performance. The actor's cue draws the clip exactly as made (`"adjust": "final"`) and blends in; the path is in the actor's keys. Never
+edit those keys to move a performance: ask `performance.actor` again with another position or heading. Leave the character's node without
+other movement while it performs. Capture the scene at two or three of the beats.
