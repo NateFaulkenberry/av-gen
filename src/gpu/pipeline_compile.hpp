@@ -43,6 +43,12 @@ void notePipelineStart(const std::string& label);
 [[nodiscard]] std::vector<std::string> pipelineStartLog();
 void clearPipelineStartLog();
 
+// Diagnosis (AVGEN_PIPELINE_TIMING=1): each creation or wait is logged with the phase its caller named, how long it took
+// and whether it ran on the calling thread. `setPipelinePhase` takes a string literal.
+[[nodiscard]] bool pipelineTimingEnabled();
+void setPipelinePhase(const char* phase);
+void notePipelineWait(const char* kind, const std::string& what, double ms);
+
 // Called, on the thread that installed it only, about every 30 ms while that thread waits for a pipeline. Not called
 // re-entrantly. An empty function removes it.
 void setPipelineWaitHook(std::function<void(const PipelineCompileProgress&)> hook);

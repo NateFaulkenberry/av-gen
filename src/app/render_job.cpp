@@ -1,5 +1,8 @@
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
+#include "gpu/pipeline_compile.hpp"
+
+#include <iterator>
 
 #include <fstream>
 #include <sstream>
@@ -201,6 +204,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds;
     };
     for (;;) {
+        {
+            static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
+                                                "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
+                                                "start:renderer",      "start:renderer-setup", "start:outputs",
+                                                "start:position",      "start:started"};
+            const auto index = static_cast<std::size_t>(stage_);
+            gpu::setPipelinePhase(index < std::size(names) ? names[index] : "start:?");
+        }
         switch (stage_) {
         case StartStage::Setup:
             if (started_) {
@@ -223,6 +234,20 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             }
             if (++initPart_ < rendering::SceneRenderer::kInitParts) {
                 break;
+            }
+            // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
+            // asks for (and so which ones this renderer compiles for the job's) depends on the tier. Test switch
+            // AVGEN_TEST_WARM_MATCH=0 keeps the earlier behaviour for a before/after run.
+            if (const char* match = std::getenv("AVGEN_TEST_WARM_MATCH"); match == nullptr || match[0] != '0') {
+                rendering::QualityTier tier = rendering::QualityTier::Offline;
+                if (rendering::qualityTierFromName(settings_.tier, tier)) {
+                    warm_->setQuality(tier);
+                    if (settings_.supersample > 1.0f) {
+                        rendering::QualitySettings quality = warm_->qualitySettings();
+                        quality.renderScale = std::min(settings_.supersample, 2.0f);
+                        warm_->setQualitySettings(quality);
+                    }
+                }
             }
             if (auto r = warm_->resize(settings_.width, settings_.height); !r) {
                 return std::unexpected(r.error());
@@ -2218,6 +2243,7 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
     if (!started_ || done_) {
         return true;
     }
+    gpu::setPipelinePhase("step");
     const auto begin = std::chrono::steady_clock::now();
     // Yielding: the job's previous frame is still on the GPU. Within the slice, look again shortly (the slice is the
     // host's to spend: the GPU's finishing a cheap frame should not cost a whole UI frame), past it, end the step.
