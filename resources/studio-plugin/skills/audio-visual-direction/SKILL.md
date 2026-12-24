@@ -79,6 +79,8 @@ Slow music with no beat has no use for hits. Drive slow things from level, brigh
 - A signal that hardly changes over the song cannot show the song's shape. Many mixes stay at nearly one level from the
   first chorus to the last while the parts come and go: compare the sections before you drive anything slow from the
   mix's level, and use a part's level or the timeline when the mix is flat.
+- A stem's `level` adjusts to that stem's own loudness, so a faint passage drives the picture as hard as a full one.
+  Use the stem's `rms` when a louder part should look bigger, and `level` when it only has to stay visible.
 - One important moment is not a signal's job. Place it: `sequence.add_marker` names it, and the change is made there on the
   timeline. A signal that happens to peak near the drop will also peak somewhere else.
 - Things that should move but not with the music (leaves, haze, water, a flicker) get a source of their own with
@@ -97,6 +99,8 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
   Some parameters have a hard top (lights do): a larger gain past it changes nothing, so check that the loud end moves.
   The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
 - **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
+- A phase signal (the position within the beat) runs up and then jumps back to zero. On something that moves or shines steadily, that jump
+  shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
 - Prefer `multiply` or a small `add` over `replace`, so the authored value is still in charge.
 - Camera and large geometry: slow and small, or on a cut. Shaking the frame on every kick tires people in seconds.
   Brightness of the whole frame on every beat does too, and fast full-frame flashes can harm some viewers: keep them
@@ -137,6 +141,8 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
+- Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
+  another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
 - Read a frame against *Avoid*, word by word.
 - Look for the usual failures: everything moves at once; the picture pumps; the drop looks like the verse; the palette
   has left the direction; one part is answered three times.
