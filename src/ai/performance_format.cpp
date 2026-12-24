@@ -598,7 +598,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
         r.problem("the performance", fmt::format("is more than {} KB", kPerformanceMaxBytes >> 10));
         return result;
     }
-    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose"})) {
+    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose", "clear"})) {
         return result;
     }
     const auto seconds = given.contains("seconds") ? r.number(given["seconds"], "seconds", 0.3, kPerformanceMaxSeconds) : std::nullopt;
@@ -615,6 +615,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
     }
     r.textInto(out, given, "reference", "the performance");
     r.flagInto(out, given, "loop", "the performance");
+    r.flagInto(out, given, "clear", "the performance");
     if (const auto it = given.find("style");
         it != given.end() && r.object(*it, "style", {"size", "spine_lag", "head_lag", "hand_lag", "laugh"})) {
         json style = json::object();

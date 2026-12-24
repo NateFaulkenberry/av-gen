@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -133,7 +134,13 @@ json leaning() {
 }
 
 // A capture of one second as a .bvh, in centimetres: a body that raises its right arm to the side. Its one motion is called after the file.
-std::string captured(double wild = 0.0) { // `wild`: degrees every joint is off by, another amount each frame
+struct Fault {
+    double wild = 0.0;   // degrees every joint is off by, another amount each frame
+    double rises = 0.0;  // centimetres the capture's idea of the floor goes up over the second
+    double inward = 0.0; // degrees the left arm hangs past straight down, into the body
+    double shuffle = 0.0; // degrees the left leg goes forward from 0.33 s to 0.73 s, straight: a step that hardly lifts
+};
+std::string captured(const Fault& fault = {}) {
     struct Joint {
         const char* name;
         int depth;
@@ -164,12 +171,14 @@ std::string captured(double wild = 0.0) { // `wild`: degrees every joint is off 
     close(0);
     out += "MOTION\nFrames: 31\nFrame Time: 0.0333333\n";
     for (int f = 0; f <= 30; ++f) {
-        out += "0 90 0 0 0 0";
+        out += fmt::format("0 {:.3f} 0 0 0 0", 90.0 + (fault.rises * f / 30.0));
         for (std::size_t i = 1; i < kJoints.size(); ++i) {
             const std::string_view name = kJoints[i].name;
-            const int turn = name == "LeftArm" ? -80 : name == "RightArm" ? 80 - 3 * f : 0;
-            const double off = wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
-            out += fmt::format(" {:.3f} 0 0", turn + off);
+            const double turn = name == "LeftArm" ? -80.0 - fault.inward : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
+            const double gone = std::clamp((f - 10) / 12.0, 0.0, 1.0);
+            const double leg = name == "LeftUpLeg" ? -fault.shuffle * gone * gone * (3.0 - (2.0 * gone)) : 0.0;
+            const double off = fault.wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
+            out += fmt::format(" {:.3f} {:.3f} 0", turn + off, leg);
         }
         out += "\n";
     }
@@ -226,7 +235,7 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         const std::string hand = seen.at("roles").at("joints").at("hand.R");
         CHECK(raised.at("joints").at(hand).back().at(1).get<double>() - raised.at("joints").at(hand).front().at(1).get<double>() > 0.3); // up by more than 30 cm
         // The same capture with every joint wild: found, taken off by `smooth`, and the arm still arrives when it did (ADR-3289).
-        std::ofstream(project / ("references/wild-" + who + ".bvh")) << captured(1.5);
+        std::ofstream(project / ("references/wild-" + who + ".bvh")) << captured({.wild = 1.5});
         call("motion.add", {{"file", "references/wild-" + who + ".bvh"}, {"name", "wild-" + who}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
         const auto raise = [&](const json& clip) {
             const json take = call("performance.build", {{"character", who}, {"name", "wild"}, {"performance", json{{"seconds", 1.0}, {"why", "It is asked who did it."}, {"poses", {{{"at", 0}}}}, {"clips", {clip}}}}});
@@ -246,6 +255,48 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(rough.first);
         CHECK(!calm.first);
         CHECK(calm.second < 0.02);
+        // A capture's floor that rises, an arm that hangs through the body and a step that hardly lifts (ADR-3289).
+        const auto clipped = [&](const std::string& name, const Fault& fault, const json& options) {
+            const std::string motion = name + "-" + who;
+            if (!fs::exists(project / ("references/" + motion + ".bvh"))) {
+                std::ofstream(project / ("references/" + motion + ".bvh")) << captured(fault);
+                call("motion.add", {{"file", "references/" + motion + ".bvh"}, {"name", motion}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
+            }
+            json clip{{"clip", motion}, {"at", 0}, {"until", 1.0}};
+            clip.update(options);
+            const json take = call("performance.build", {{"character", who}, {"name", name}, {"performance", json{{"seconds", 1.0}, {"why", "It waits."}, {"poses", {{{"at", 0}}}}, {"clips", {clip}}}}});
+            return std::pair{take.at("check"), json::parse(std::ifstream(project / "art/performances" / who / name / fmt::format("take-{:03d}", take.at("take").get<int>()) / "made.json")).at("joints")};
+        };
+        const auto joint = [&](const char* role) { return seen.at("roles").at("joints").at(role).get<std::string>(); };
+        const auto has = [](const json& check, const char* code) { return std::ranges::any_of(check.at("findings"), [&](const json& f) { return f.at("code") == code; }); };
+        const auto along = [](const json& at, std::size_t a, std::size_t b, std::size_t axis) { return at[b][axis].get<double>() - at[a][axis].get<double>(); };
+        const Fault rising{.rises = 6.0};
+        const auto afloat = clipped("rises", rising, json::object());
+        const auto grounded = clipped("rises", rising, {{"ground", true}});
+        INFO(who << " floats " << along(afloat.second.at(joint("foot.L")), 0, 30, 1) << " and grounded " << along(grounded.second.at(joint("foot.L")), 0, 30, 1));
+        CHECK(along(afloat.second.at(joint("foot.L")), 0, 30, 1) > 0.02);
+        CHECK(std::abs(along(grounded.second.at(joint("foot.L")), 0, 30, 1)) < 0.005);
+        const Fault through{.inward = 32.0};
+        const auto inside = clipped("through", through, json::object());
+        const auto outside = clipped("through", through, {{"clear", true}});
+        INFO(inside.first.dump(1) << outside.first.dump(1));
+        CHECK(has(inside.first, "inside"));
+        CHECK(!has(outside.first, "inside"));
+        CHECK(!has(outside.first, "jump"));
+        const auto stepped = clipped("shuffle", {.shuffle = 9.0}, json::object());
+        double quickest = 0.0;
+        for (std::size_t f = 1; f <= 30; ++f) {
+            quickest = std::max(quickest, std::abs(along(stepped.second.at(joint("foot.L")), f - 1, f, 2)));
+        }
+        INFO(who << " shuffles, at most " << quickest << " in a frame\n" << stepped.first.dump(1));
+        CHECK(std::abs(along(stepped.second.at(joint("foot.L")), 0, 30, 2)) > 0.08);
+        CHECK(quickest < 0.035);
+        CHECK(!has(stepped.first, "foot_slide"));
+        // One arm of a clip: the other keeps to the poses.
+        const auto left = clipped("one", {}, {{"parts", {"arm.L"}}});
+        const auto right = clipped("one", {}, {{"parts", {"arm.R"}}});
+        CHECK(std::abs(along(left.second.at(hand), 0, 30, 1)) < 0.02);
+        CHECK(along(right.second.at(hand), 0, 30, 1) > 0.3);
         for (const auto& [name, spec] : {std::pair{"ill", handMade()}, std::pair{"goes", walked()}}) {
             const json take = call("performance.build", {{"character", who}, {"name", name}, {"performance", spec}});
             INFO(who << " " << name << " " << take.at("check").dump(1));
