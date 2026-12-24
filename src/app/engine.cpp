@@ -682,6 +682,7 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     // a load happened to take with the body on its clips. A live one does not wait.
     if (auto* comp = dynamic_cast<scene::Composition*>(controller_.get()); comp != nullptr) {
         comp->setBlockingMotionLoads(mode_ == EngineMode::Offline);
+        comp->setRunWrites(&runWrites_);
     }
     // Live only. An expensive procedural regeneration is allowed to wait for the slider driving it
     // to stop moving, rather than taking the frame away from the editor on every frame of a drag

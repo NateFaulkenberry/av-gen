@@ -227,11 +227,14 @@ TEST_CASE("a journey returns to its root: the root's look turns at the first cro
         {"format", "avgen-scene"}, {"version", 1}, {"name", "canyon"},
         {"camera", {{"mode", 1}, {"position", {0.0, 30.0, 100.0}}, {"target", {0.0, 30.0, 0.0}}}},
         {"environment", {{"intensity", 0.5}}},
+        {"lights", {{{"name", "sun"}, {"type", "directional"}, {"direction", {-0.35, -0.88, -0.31}}, {"intensity", 2.0}}}},
         {"nodes", {{{"name", "rock"}, {"kind", "grid"}}, {{"name", "camp"}, {"kind", "grid"}, {"visible", false}}}},
         {"corruption", {{"targets", {"rock"}}, {"focus", {0.0, 30.0, 0.0}}, {"axis", {0.0, 0.0, -1.0}}, {"amount", 1.0}}},
         {"portal", {{"world", "ret-moon.scene.json"}, {"exit", {0.0, 20.0, 100.0}}, {"exitYaw", 0.0},
                     {"flight", {{0.0, 20.0, 5.0, 4.0}, {0.0, 0.0, 0.0, 6.0}, {0.0, -30.0, -2.0, 7.0}}}}},
-        {"looks", {{{"name", "dusk"}, {"from", 1}, {"params", {{"env/intensity", 0.25}, {"nodes/camp/visible", true}}}}}}};
+        {"looks", {{{"name", "dusk"}, {"from", 1}, {"params", {{"env/intensity", 0.25}, {"nodes/camp/visible", true},
+                                                                       {"nodes/rock/emissiveBoost", 4.0}, {"nodes/rock/opacity", 0.5},
+                                                                       {"lights/sun/azimuth", 80.0}, {"lights/sun/intensity", 7.0}}}}}}};
     std::ofstream(dir / "ret-canyon.scene.json") << canyon.dump();
     assets::AssetRegistry registry{dir};
     auto c = scene::Composition::loadFile(dir / "ret-canyon.scene.json", registry);
@@ -258,13 +261,13 @@ TEST_CASE("a journey returns to its root: the root's look turns at the first cro
     // the return's exit plane must not clip the root while the camera is still in it (it cut the opening's
     // foreground away)
     CHECK_FALSE(rootClipped());
+    const nlohmann::json day = (*c)->toJson();
     at(3.0); // in the Moon: the root is the frame of the Moon's portal view, already at dusk
     CHECK((*c)->scene().portal.crossed);
     CHECK(envIntensity() == Approx(0.25f));
     CHECK(campVisible());
     // ADR-3276: a scene written at dusk is the scene as it was made
-    const nlohmann::json dusk = (*c)->toJson();
-    CHECK(dusk.at("environment").at("intensity") == 0.5);
+    CHECK(nlohmann::json::diff(day, (*c)->toJson()).dump() == "[]");
     CHECK((*c)->nodeToJson("camp").at("visible") == false);
     CHECK(params.find("nodes/camp/visible")->baseComponent(0) > 0.5f); // and the picture is still dusk
     scene::Composition* moonWorld = (*c)->portalWorld();

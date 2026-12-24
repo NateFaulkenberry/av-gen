@@ -226,6 +226,9 @@ struct Rig {
                                                             loose, member,
                                                             {{"name", "p"}, {"kind", "procedural"},
                                                              {"procedural", {{"source", {{"kind", "box"}}}}}}})}},
+                                    {{"op", "add"}, {"path", "/lights"},
+                                     {"value", json::array({{{"name", "sun"}, {"type", "directional"},
+                                                             {"direction", {-0.35f, -0.88f, -0.31f}}, {"intensity", 2.0}}})}},
                                     {{"op", "add"}, {"path", "/crowd"}, {"value", crowd}}})}}});
         save();
         REQUIRE_FALSE(engine.compositionPath().empty());
@@ -532,7 +535,8 @@ const std::vector<Run>& runs() {
         return [morphSeconds](Rig& rig) {
             params::Preset gone;
             gone.name = "gone";
-            gone.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}};
+            gone.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}, {"nodes/b/emissiveBoost", {5.0f}},
+                           {"nodes/b/opacity", {0.5f}}, {"lights/sun/azimuth", {80.0f}}, {"lights/sun/intensity", {7.0f}}};
             rig.engine.presets().add(gone);
             params::Cue cue;
             cue.time = 0.5;
@@ -549,7 +553,8 @@ const std::vector<Run>& runs() {
             day.name = "day";
             params::Preset night;
             night.name = "night";
-            night.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}};
+            night.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}, {"nodes/b/emissiveBoost", {5.0f}},
+                           {"nodes/b/opacity", {0.5f}}, {"lights/sun/azimuth", {80.0f}}, {"lights/sun/intensity", {7.0f}}};
             rig.engine.presets().add(day);
             rig.engine.presets().add(night);
             app::SceneState first;
@@ -662,6 +667,27 @@ TEST_CASE("A save in the middle of the piece writes the scene as it was made, no
                         {{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/crowd/walls"}}})}}});
                 rig.save();
                 expect(rig.project(), false);
+            }
+            SECTION("Save, of what somebody set after it played") {
+                const std::map<std::string, json> set = {{"nodes/b/visible", {1.0f}}, {"nodes/a/position", {1.0f, 2.0f, 3.0f}},
+                                                         {"nodes/b/emissiveBoost", {2.0f}}, {"nodes/b/roughnessScale", {0.25f}},
+                                                         {"nodes/b/opacity", {0.75f}}, {"lights/sun/azimuth", {40.0f}},
+                                                         {"lights/sun/intensity", {3.0f}}};
+                for (const auto& [path, value] : set) {
+                    rig.ok({"parameter.set", {{"path", path}, {"value", value.size() == 1 ? value[0] : value}}});
+                }
+                for (const double playedTo : {0.0, 3.0}) {
+                    if (playedTo > 0.0) {
+                        play(rig.engine, playedTo, 1.5 + kFrame);
+                        rig.ok({"nav.remove_wall", {{"index", 0}}}); // the second save writes the scene as well
+                    }
+                    rig.save();
+                    const json got = opened(rig.project());
+                    for (const auto& [path, value] : set) {
+                        INFO(path << ", played on to " << playedTo);
+                        CHECK(got.at("parameters").at(path) == value);
+                    }
+                }
             }
             SECTION("Save, after an edit that was rolled back") {
                 const auto begun = rig.s->call("transaction.begin", json{{"label", "try"}});
