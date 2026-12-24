@@ -1,9 +1,11 @@
 #include "scene/asset_parts.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <span>
 #include <unordered_map>
 
 namespace avgen::scene {
@@ -159,7 +161,18 @@ std::vector<AssetPart> assetMaterialParts(const assets::SceneAsset& asset) {
             const glm::mat3 normalMatrix = glm::mat3(glm::transpose(glm::inverse(model)));
             const auto base = static_cast<std::uint32_t>(merged->vertices.size());
             merged->vertices.reserve(merged->vertices.size() + src.vertices.size());
-            for (const Vertex& v : src.vertices) {
+            // A part is a still mesh, so a morphing one is cut in the shape its default weights give it (ADR-3196).
+            std::array<ActiveMorph, kMaxActiveMorphTargets> active{};
+            std::uint32_t morphs = 0;
+            if (src.morphed() && entity.morphFirst != Entity::kNoMorph && entity.rig < asset.scene.rigs.size()) {
+                const std::vector<float>& rest = asset.scene.rigs[entity.rig].skeleton.morphRest;
+                if (std::size_t{entity.morphFirst} + src.morph.count <= rest.size()) {
+                    morphs = activeMorphTargets(std::span(rest).subspan(entity.morphFirst, src.morph.count), active);
+                }
+            }
+            for (std::size_t i = 0; i < src.vertices.size(); ++i) {
+                Vertex v = src.vertices[i];
+                morphVertex(src, std::span(active).first(morphs), i, v.position, v.normal);
                 Vertex out = v;
                 out.position = glm::vec3(model * glm::vec4(v.position, 1.0f));
                 const glm::vec3 n = normalMatrix * v.normal;

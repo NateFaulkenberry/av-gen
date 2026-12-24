@@ -14646,6 +14646,506 @@
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "copies the project and works through the whole piece on another thread",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "The contacts in a shot or a range of seconds: each footfall, brush against a plant, bump and landing, with when, where, on what surface and how hard. The answer is worked out for the whole piece without rendering, and is the same whatever has been played. It is what a render has; a live show can differ, and 'live' says so. The first question about a changed project starts a job and returns {state: 'scanning', job}: job.wait it, then ask again. Needs nothing set up in the scene. An empty answer says why.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds; the end of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "entity": {
+            "description": "A character, an entity, or a model a timeline track moves",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Only contacts of this kind",
+            "enum": [
+              "foot",
+              "hand",
+              "body",
+              "object",
+              "landing"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "description": "Most contacts listed (default 40)",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Start here: nextOffset of the page before",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "other": {
+            "description": "Only contacts with this node or entity",
+            "type": "string"
+          },
+          "part": {
+            "description": "left_foot, right_foot, body, base: as contact.summary lists them",
+            "type": "string"
+          },
+          "shot": {
+            "description": "A shot of the sequence, by name: its whole length",
+            "type": "string"
+          },
+          "start": {
+            "description": "Seconds; the start of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "state": {
+            "description": "touched (the default), missed (should have touched and did not), or any",
+            "enum": [
+              "touched",
+              "missed",
+              "any"
+            ],
+            "type": "string"
+          },
+          "surface": {
+            "description": "Only contacts with this surface: moss, sand, water, ...",
+            "type": "string"
+          },
+          "with": {
+            "description": "Only contacts with this",
+            "enum": [
+              "ground",
+              "water",
+              "plant",
+              "character",
+              "object"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_query",
+      "name": "contact.query",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "[{id, kind, with, other, surface, begin, end, point, intensity}], in order"
+          },
+          "crowd": {
+            "description": "What the crowd touched, counted"
+          },
+          "detail": {
+            "description": "The answer in a sentence",
+            "type": "string"
+          },
+          "exact": {
+            "description": "The same contacts a render of the piece has",
+            "type": "boolean"
+          },
+          "job": {
+            "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
+          "nearMisses": {
+            "description": "Steps that should have touched and did not",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "description": "Pass as offset for the next page",
+            "type": "integer"
+          },
+          "plants": {
+            "description": "With with: 'plant': [{node, plants, instances}]"
+          },
+          "range": {
+            "description": "[start, end] in seconds"
+          },
+          "state": {
+            "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
+            "type": "string"
+          },
+          "summary": {
+            "description": "How many of each kind"
+          },
+          "total": {
+            "description": "Contacts that match",
+            "type": "integer"
+          },
+          "why": {
+            "description": "Why nothing matched",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "What touched what"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "copies the project and works through the whole piece on another thread",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "One question about one thing. With part and at: was this foot on the ground then, how far off was it drawn, and why. With target: did it touch that, and if not, how near it came and when. With at alone: everything it was touching. Starts a job on the first question about a changed project, as contact.query does.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "The second to look at",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "end": {
+            "description": "Seconds; the end of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "entity": {
+            "description": "A character, an entity, or a model a timeline track moves",
+            "type": "string"
+          },
+          "part": {
+            "description": "left_foot, right_hand, body: which part of it",
+            "type": "string"
+          },
+          "shot": {
+            "description": "A shot of the sequence, by name: its whole length",
+            "type": "string"
+          },
+          "start": {
+            "description": "Seconds; the start of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "target": {
+            "description": "A node or entity: did it touch this, and if not, how near did it come",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_explain",
+      "name": "contact.explain",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "answer": {
+            "description": "yes, no, touched, not touched or not attempted",
+            "type": "string"
+          },
+          "detail": {
+            "description": "The answer in a sentence",
+            "type": "string"
+          },
+          "exact": {
+            "description": "The same contacts a render of the piece has",
+            "type": "boolean"
+          },
+          "gap": {
+            "description": "Metres from the ground at its nearest",
+            "type": "number"
+          },
+          "job": {
+            "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "lastContact": {
+            "description": "The part's contact before"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
+          "nearest": {
+            "description": "{at, gap, point}: the closest it came to the target"
+          },
+          "nextContact": {
+            "description": "And after"
+          },
+          "range": {
+            "description": "[start, end] in seconds"
+          },
+          "reason": {
+            "description": "Why not",
+            "type": "string"
+          },
+          "state": {
+            "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
+            "type": "string"
+          },
+          "suggest": {
+            "description": "What would change it",
+            "type": "string"
+          },
+          "tolerance": {
+            "description": "Metres within which a foot counts as on the ground",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Why something touched, or did not"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "copies the project and works through the whole piece on another thread",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Contacts are recorded in every scene; an answer of none says how many there were and what they were with.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds; the end of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "shot": {
+            "description": "A shot of the sequence, by name: its whole length",
+            "type": "string"
+          },
+          "start": {
+            "description": "Seconds; the start of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "surface": {
+            "description": "Only contacts with this surface",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_responses",
+      "name": "contact.responses",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "Contacts that could have been answered",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "The answer in a sentence",
+            "type": "string"
+          },
+          "exact": {
+            "description": "The same contacts a render of the piece has",
+            "type": "boolean"
+          },
+          "fired": {
+            "description": "Responses that happened",
+            "type": "integer"
+          },
+          "job": {
+            "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
+          "nearest": {
+            "description": "The nearest miss, when nothing touched"
+          },
+          "range": {
+            "description": "[start, end] in seconds"
+          },
+          "responses": {
+            "description": "Each response, with its contact"
+          },
+          "state": {
+            "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
+            "type": "string"
+          },
+          "suppressed": {
+            "description": "Responses held back",
+            "type": "integer"
+          },
+          "surfaces": {
+            "description": "What was touched in the range, by surface"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "What answered the contacts"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "copies the project and works through the whole piece on another thread",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Everything that moves in a shot or a range with how often it touched things: footfalls, landings, plants brushed, bumps, near misses, the surfaces under it and the names of its parts. Start here.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "Seconds; the end of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "limit": {
+            "description": "Most entities listed (default 50)",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "shot": {
+            "description": "A shot of the sequence, by name: its whole length",
+            "type": "string"
+          },
+          "start": {
+            "description": "Seconds; the start of the piece when omitted",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_summary",
+      "name": "contact.summary",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "crowd": {
+            "description": "What the crowd touched, counted"
+          },
+          "detail": {
+            "description": "The answer in a sentence",
+            "type": "string"
+          },
+          "entities": {
+            "description": "[{entity, character, parts, footfalls, landings, plants, bumps, nearMisses, surfaces}]"
+          },
+          "entityCount": {
+            "description": "How many there are",
+            "type": "integer"
+          },
+          "exact": {
+            "description": "The same contacts a render of the piece has",
+            "type": "boolean"
+          },
+          "job": {
+            "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
+          "plantsInScene": {
+            "description": "Plants that can be brushed",
+            "type": "integer"
+          },
+          "range": {
+            "description": "[start, end] in seconds"
+          },
+          "state": {
+            "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Contacts at a glance"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
         "liveShow": "safe",
         "mutatesProject": false,
         "mutatesSession": false,

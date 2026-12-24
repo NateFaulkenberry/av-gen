@@ -18,12 +18,101 @@ namespace avgen::scene {
 
 namespace {
 
+// How a morphing mesh's shape can change (ADR-3195): the weights its rig's clips play, and the targets the scene sets by
+// name. A weight the scene sets is a parameter a cue or a route can move, so it is taken to be anywhere from 0 to 1 as
+// well as where it stands. Its weight in every sampled pose is the one it has now; `Set::range` is the rest.
+struct MorphState {
+    struct Set {
+        std::uint32_t target = 0;
+        float weight = 0.0f; // now
+        float range = 0.0f;  // the most it can move from there
+    };
+    std::uint32_t first = 0;
+    std::uint32_t count = 0; // 0: the mesh does not morph
+    std::vector<Set> set;
+
+    MorphState() = default;
+    MorphState(const MeshData& mesh, const SkinnedRig& rig, const Entity& entity) {
+        if (!mesh.morphed() || entity.morphFirst == Entity::kNoMorph || !mesh.morph.valid(mesh.vertices.size()) ||
+            std::size_t{entity.morphFirst} + mesh.morph.count > rig.pose.weights.size()) {
+            return;
+        }
+        first = entity.morphFirst;
+        count = mesh.morph.count;
+        for (const auto& [index, value] : rig.morphOverrides) {
+            if (index >= first && index - first < count) {
+                set.push_back({index - first, value, std::max(std::abs(value), std::abs(1.0f - value))});
+            }
+        }
+    }
+    [[nodiscard]] bool morphs() const { return count > 0; }
+    // The mesh's own positions with `pose`'s weights, blended as a draw blends them.
+    void positions(const MeshData& mesh, const Pose& pose, std::vector<glm::vec3>& out) const {
+        const std::size_t n = mesh.vertices.size();
+        out.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = mesh.vertices[i].position;
+        }
+        if (count == 0 || std::size_t{first} + count > pose.weights.size()) {
+            return;
+        }
+        std::vector<float> weights(pose.weights.begin() + first, pose.weights.begin() + first + count);
+        for (const Set& s : set) {
+            weights[s.target] = s.weight;
+        }
+        std::array<ActiveMorph, kMaxActiveMorphTargets> active{};
+        const std::uint32_t used = activeMorphTargets(weights, active);
+        for (std::uint32_t a = 0; a < used; ++a) {
+            const glm::vec3* offset = mesh.morph.positions.data() + std::size_t{active[a].target} * n;
+            for (std::size_t i = 0; i < n; ++i) {
+                out[i] += active[a].weight * offset[i];
+            }
+        }
+    }
+    // The furthest the weights the scene sets can take any vertex from a sampled pose, in the mesh's own space.
+    [[nodiscard]] float setReach(const MeshData& mesh) const {
+        float reach = 0.0f;
+        for (const Set& s : set) {
+            reach += s.range * mesh.morph.reach[s.target];
+        }
+        return reach;
+    }
+    // Every time a clip's weights turn: between two keys a vertex moves along a straight line, so its ends are enough.
+    void addKeyTimes(const AnimationClip& clip, std::vector<float>& times) const {
+        for (const MorphChannel& channel : clip.morph) {
+            if (channel.first < first + count && channel.first + channel.count > first) {
+                times.insert(times.end(), channel.times.begin(), channel.times.end());
+            }
+        }
+    }
+};
+
+// The longest a unit vector can become under `m`'s rotation and scale: the row-sum bound on the largest eigenvalue of
+// m^T m, which is exact for a rotation with a scale along the mesh's own axes.
+float stretch(const glm::mat4& m) {
+    const glm::mat3 a = glm::mat3(m);
+    const glm::mat3 g = glm::transpose(a) * a;
+    float most = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        most = std::max(most, std::abs(g[c].x) + std::abs(g[c].y) + std::abs(g[c].z));
+    }
+    return std::sqrt(most);
+}
+
+// A rig whose clips only play morph weights: the importer's clip player for an unskinned morphing mesh. Nothing moves it.
+bool onlyMorphs(const SkinnedRig& rig) {
+    return std::all_of(rig.clips.begin(), rig.clips.end(), [](const AnimationClip& c) { return c.channels.empty(); });
+}
+
 // ADR-3159: the box a mesh bound to one joint of a node-animation rig sweeps through over every clip the rig has, in the
 // mesh's own model space (the rig's joint matrices carry the file's scene space, which is where the entity's transform
-// puts it). Each clip is sampled at its own keys and on 128 even steps; the rest pose is included; the box is grown by a
-// hundredth of its size, which is more than the arc between two samples of a 128-step turn can stand proud of the
-// corners. A pose is a pure function of the clip, so the answer does not depend on the time of the check.
-std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene, MeshId meshId, RigId rigId) {
+// puts it). A mesh that also morphs is boxed in the shape it has at each of those times. Each clip is sampled at its own
+// keys and on 128 even steps; the rest pose is included; the box is grown by a hundredth of its size, which is more than
+// the arc between two samples of a 128-step turn can stand proud of the corners. A pose is a pure function of the clip,
+// so the answer does not depend on the time of the check.
+std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene, const Entity& entity) {
+    const MeshId meshId = entity.mesh;
+    const RigId rigId = entity.rig;
     if (meshId >= scene.meshes.size() || rigId >= scene.rigs.size()) {
         return std::nullopt;
     }
@@ -36,7 +125,10 @@ std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene,
     if (k >= rig.skeleton.paletteSize()) {
         return std::nullopt;
     }
-    const auto& [lo, hi] = scene.meshBounds(meshId);
+    const MorphState morph(mesh, rig, entity);
+    const float setReach = morph.setReach(mesh);
+    std::vector<glm::vec3> shape;
+    std::pair<glm::vec3, glm::vec3> local = scene.meshBounds(meshId);
     glm::vec3 sweepLo(std::numeric_limits<float>::max());
     glm::vec3 sweepHi(std::numeric_limits<float>::lowest());
     Pose pose;
@@ -44,6 +136,17 @@ std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene,
     std::vector<glm::mat4> palette;
     const auto take = [&] {
         skinningPalette(rig.skeleton, pose, scratch, palette);
+        if (morph.morphs()) {
+            morph.positions(mesh, pose, shape);
+            local = {shape.front(), shape.front()};
+            for (const glm::vec3& p : shape) {
+                local.first = glm::min(local.first, p);
+                local.second = glm::max(local.second, p);
+            }
+            local.first -= glm::vec3(setReach);
+            local.second += glm::vec3(setReach);
+        }
+        const auto& [lo, hi] = local;
         for (int c = 0; c < 8; ++c) {
             const glm::vec3 corner((c & 1) != 0 ? hi.x : lo.x, (c & 2) != 0 ? hi.y : lo.y, (c & 4) != 0 ? hi.z : lo.z);
             const glm::vec3 p = glm::vec3(palette[k] * glm::vec4(corner, 1.0f));
@@ -61,6 +164,7 @@ std::optional<std::pair<glm::vec3, glm::vec3>> nodeClipSweep(const Scene& scene,
         for (const AnimationChannel& channel : clip.channels) {
             times.insert(times.end(), channel.times.begin(), channel.times.end());
         }
+        morph.addKeyTimes(clip, times);
         for (const float t : times) {
             setRestPose(rig.skeleton, pose);
             sampleClip(clip, t, pose);
@@ -79,8 +183,7 @@ constexpr float kSwayPadFraction = 0.10f; // and a tenth of it again
 constexpr int kSwayBins = 16;
 constexpr std::size_t kSkinnedTriangleBudget = 3000000; // models past this are tested as one box, with a note
 
-glm::vec3 skinVertex(const MeshData& mesh, std::size_t i, std::span<const glm::mat4> palette) {
-    const glm::vec3 bind = mesh.vertices[i].position;
+glm::vec3 skinVertex(const MeshData& mesh, std::size_t i, const glm::vec3& bind, std::span<const glm::mat4> palette) {
     if (i >= mesh.skin.size() || palette.empty()) {
         return bind;
     }
@@ -110,9 +213,10 @@ struct SkinnedShape {
 // labelled by the joint that moves it most (the limb's name, in `set.parts`), and the travel the model can have from
 // that pose measured per vertex and kept by height:
 //   * from the clips the rig carries (rest pose and up to 128 poses spread over them), or
+//   * from the shapes a morphing mesh takes: its clips' weights at every key, and the weights the scene sets (ADR-3195), or
 //   * from a hero tree's limbs block: each joint on a vertex's chain can bend by the node's bend limit, and a bend of
 //     theta about a pivot at distance r moves a point by at most r * theta, so the chain's sum is a bound.
-// Both can apply; the larger wins. Neither: the model is where it is.
+// More than one can apply; the larger wins. Neither: the model is where it is.
 std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entity, route::ObstacleSet& set,
                                          const std::string& partBase, float limbBendRadians) {
     const MeshData& mesh = scene.meshes[entity.mesh];
@@ -122,16 +226,23 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
     }
     const std::span<const glm::mat4> palette(rig.palette);
     const std::size_t n = mesh.vertices.size();
+    const MorphState morph(mesh, rig, entity);
+    std::vector<glm::vec3> bind; // the mesh's own positions, in the shape its weights give it now
+    morph.positions(mesh, rig.pose, bind);
     std::vector<glm::vec3> pos(n);
     for (std::size_t i = 0; i < n; ++i) {
-        pos[i] = skinVertex(mesh, i, palette);
+        pos[i] = skinVertex(mesh, i, bind[i], palette);
     }
+    const glm::quat q = entity.transform.rotation;
+    const glm::vec3 scale = entity.transform.scale;
+    const auto worldHeight = [&](const glm::vec3& p) { return (entity.transform.position + q * (p * scale)).y; };
 
     // The limb of each triangle: the joint with the most weight over its three corners.
     std::unordered_map<std::uint32_t, std::uint32_t> partOfJoint;
     std::vector<std::uint32_t> labels;
     labels.reserve(mesh.indices.size() / 3);
-    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+    // A rig that is only a morphing mesh's clip player has no limb to name: the part's own name stands.
+    for (std::size_t t = 0; t + 2 < mesh.indices.size() && !rig.nodeAnimation; t += 3) {
         std::uint32_t joint = 0;
         float best = -1.0f;
         std::array<std::pair<std::uint32_t, float>, 3 * kJointInfluences> acc{};
@@ -194,6 +305,12 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
 
     // The most each vertex can move from the pose above, in model space.
     std::vector<float> travel(n, 0.0f);
+    // The heights each vertex passes through in the poses sampled below: its travel counts in every slice it visits, so a
+    // part that rises is reported where it rises to.
+    std::vector<glm::vec2> heights(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        heights[i] = glm::vec2(worldHeight(pos[i]));
+    }
     bool any = false;
     std::string how;
     if (limbBendRadians > 0.0f) {
@@ -203,7 +320,6 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
         poseToModel(rig.skeleton, rest, model);
         const float theta = limbBendRadians * kLimbBendSafety;
         for (std::size_t i = 0; i < n && i < mesh.skin.size(); ++i) {
-            const glm::vec3 bind = mesh.vertices[i].position;
             float worst = 0.0f;
             for (std::size_t j = 0; j < kJointInfluences; ++j) {
                 if (mesh.skin[i].weights[j] <= 0.0f || mesh.skin[i].joints[j] >= rig.skeleton.palette.size()) {
@@ -212,7 +328,7 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
                 float sum = 0.0f;
                 int joint = static_cast<int>(rig.skeleton.palette[mesh.skin[i].joints[j]]);
                 for (int guard = 0; joint >= 0 && guard < 512; ++guard) {
-                    sum += glm::length(bind - glm::vec3(model[static_cast<std::size_t>(joint)][3])) * theta;
+                    sum += glm::length(bind[i] - glm::vec3(model[static_cast<std::size_t>(joint)][3])) * theta;
                     joint = rig.skeleton.joints[static_cast<std::size_t>(joint)].parent;
                 }
                 worst = std::max(worst, sum);
@@ -222,7 +338,7 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
         any = true;
         how = fmt::format("its limbs bend up to {:.1f} degrees a joint", glm::degrees(limbBendRadians));
     }
-    if (!rig.clips.empty() && !rig.nodeAnimation) {
+    if (!rig.clips.empty() && (!rig.nodeAnimation || onlyMorphs(rig))) {
         const auto& clips = rig.clips.get();
         std::vector<std::pair<const AnimationClip*, float>> samples;
         const std::size_t budget = std::clamp<std::size_t>(200000000ull / std::max<std::size_t>(n, 1), 8, 128);
@@ -234,43 +350,73 @@ std::optional<SkinnedShape> skinnedShape(const Scene& scene, const Entity& entit
             for (std::size_t s = 0; s <= each; ++s) {
                 samples.emplace_back(&clip, clip.start + clip.length() * static_cast<float>(s) / static_cast<float>(each));
             }
+            std::vector<float> keys;
+            morph.addKeyTimes(clip, keys);
+            std::sort(keys.begin(), keys.end());
+            keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+            for (const float t : keys) {
+                samples.emplace_back(&clip, t);
+            }
         }
         if (!samples.empty()) {
             Pose pose;
             std::vector<glm::mat4> scratch, pal;
+            std::vector<glm::vec3> shaped = bind;
             for (const auto& [clip, time] : samples) {
                 setRestPose(rig.skeleton, pose);
                 sampleClip(*clip, time, pose);
                 skinningPalette(rig.skeleton, pose, scratch, pal);
+                if (morph.morphs()) {
+                    morph.positions(mesh, pose, shaped);
+                }
                 for (std::size_t i = 0; i < n; ++i) {
-                    travel[i] = std::max(travel[i], glm::length(skinVertex(mesh, i, pal) - pos[i]));
+                    const glm::vec3 p = skinVertex(mesh, i, shaped[i], pal);
+                    travel[i] = std::max(travel[i], glm::length(p - pos[i]));
+                    const float y = worldHeight(p);
+                    heights[i] = glm::vec2(std::min(heights[i].x, y), std::max(heights[i].y, y));
                 }
             }
             any = true;
-            how = how.empty() ? fmt::format("its {} clips", clips.size()) : how + " and its clips";
+            how = how.empty() ? fmt::format("its {} clip{}", clips.size(), clips.size() == 1 ? "" : "s") : how + " and its clips";
         }
+    }
+    // By world height, scaled by the entity's own scale (the largest axis never understates it).
+    const float maxScale = std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)});
+    if (!morph.set.empty()) {
+        float carried = 0.0f; // the most any joint stretches an offset
+        for (const glm::mat4& m : palette) {
+            carried = std::max(carried, stretch(m));
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            float extra = 0.0f;
+            for (const MorphState::Set& s : morph.set) {
+                extra += s.range * glm::length(mesh.morph.positions[std::size_t{s.target} * n + i]);
+            }
+            extra *= palette.empty() ? 1.0f : carried;
+            travel[i] += extra;
+            heights[i] += glm::vec2(-extra, extra) * maxScale;
+        }
+        any = true;
+        how += how.empty() ? "the shapes it can be set to" : " and the shapes it can be set to";
     }
     if (!any) {
         return shape;
     }
-    // By world height, scaled by the entity's own scale (the largest axis never understates it).
-    const glm::quat q = entity.transform.rotation;
-    const glm::vec3 scale = entity.transform.scale;
-    const float maxScale = std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)});
     float yLo = std::numeric_limits<float>::max(), yHi = std::numeric_limits<float>::lowest();
-    std::vector<float> worldY(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        worldY[i] = (entity.transform.position + q * (pos[i] * scale)).y;
-        yLo = std::min(yLo, worldY[i]);
-        yHi = std::max(yHi, worldY[i]);
+    for (const glm::vec2& h : heights) {
+        yLo = std::min(yLo, h.x);
+        yHi = std::max(yHi, h.y);
     }
     auto profile = std::make_shared<route::SwayProfile>();
     profile->y0 = yLo;
     profile->dy = std::max((yHi - yLo) / static_cast<float>(kSwayBins), 1e-3f);
     profile->bins.assign(kSwayBins, 0.0f);
     for (std::size_t i = 0; i < n; ++i) {
-        const auto b = std::clamp(static_cast<int>((worldY[i] - yLo) / profile->dy), 0, kSwayBins - 1);
-        profile->bins[static_cast<std::size_t>(b)] = std::max(profile->bins[static_cast<std::size_t>(b)], travel[i] * maxScale);
+        const auto slice = [&](float y) { return std::clamp(static_cast<int>((y - yLo) / profile->dy), 0, kSwayBins - 1); };
+        for (int b = slice(heights[i].x), last = slice(heights[i].y); b <= last; ++b) {
+            float& most = profile->bins[static_cast<std::size_t>(b)];
+            most = std::max(most, travel[i] * maxScale);
+        }
     }
     for (float& b : profile->bins) {
         b = b > 0.0f ? b * (1.0f + kSwayPadFraction) + kSwayPadMetres : 0.0f;
@@ -341,7 +487,10 @@ route::ObstacleSet collectRouteObstacles(const Composition& composition, const s
         }
         // ADR-3179: a skinned model (not plain node animation) is tested by its triangles in its pose now.
         std::optional<SkinnedShape> shape;
-        if (skinned && !moved && entity.rig < scene.rigs.size() && scene.meshValid(entity.mesh) &&
+        // ADR-3195: so is a mesh that only morphs, whose rig plays its weights and moves nothing.
+        const bool shapes = moved && scene.meshValid(entity.mesh) && onlyMorphs(scene.rigs[entity.rig]) &&
+                            MorphState(scene.meshes[entity.mesh], scene.rigs[entity.rig], entity).morphs();
+        if (skinned && (!moved || shapes) && entity.rig < scene.rigs.size() && scene.meshValid(entity.mesh) &&
             scene.meshes[entity.mesh].skinned() && skinnedTriangles < kSkinnedTriangleBudget) {
             float bend = 0.0f;
             if (node != nullptr && node->limbsAuthored) {
@@ -358,12 +507,25 @@ route::ObstacleSet collectRouteObstacles(const Composition& composition, const s
         if (shape) {
             box = {shape->lo, shape->hi};
         } else if (moved) {
-            if (const auto swept = nodeClipSweep(scene, entity.mesh, entity.rig)) {
+            if (const auto swept = nodeClipSweep(scene, entity)) {
                 box = *swept;
             }
         } else if (skinned) {
             if (const auto posed = scene.posedMeshBounds(entity.mesh, entity.rig)) {
                 box = {posed->min, posed->max};
+            }
+            if (entity.rig < scene.rigs.size()) {
+                // Past the triangle budget: by every target's longest offset times the largest weight it has now or can be
+                // set to.
+                const MeshData& mesh = scene.meshes[entity.mesh];
+                const SkinnedRig& rig = scene.rigs[entity.rig];
+                const MorphState morph(mesh, rig, entity);
+                float grow = morph.setReach(mesh);
+                for (std::uint32_t t = 0; t < morph.count; ++t) {
+                    grow += std::abs(rig.pose.weights[morph.first + t]) * mesh.morph.reach[t];
+                }
+                box.first -= glm::vec3(grow);
+                box.second += glm::vec3(grow);
             }
         }
         const auto& [lo, hi] = box;
