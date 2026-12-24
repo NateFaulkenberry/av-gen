@@ -41,6 +41,10 @@ inline StepResult renderClip(Driver& d, const std::string& path) {
                                       {"path", path},
                                       {"history", "seek"}},
                      &err);
+    // The app's own review renders after an iteration fill the queue for a moment: wait for a place, never fail on that.
+    if (err.find("queue is full") != std::string::npos) {
+        return StepResult::running("waiting for a place in the render queue");
+    }
     return err.empty() ? StepResult::done() : StepResult::fail("render.start refused: " + err);
 }
 
@@ -50,6 +54,10 @@ inline StepResult renderSequence(Driver& d, const std::string& folder) {
     (void)d.callTool("render.start", {{"range", "0:1"}, {"fps", 12}, {"width", 256}, {"height", 144}, {"output", "png"},
                                       {"path", "renders/" + folder}, {"history", "seek"}},
                      &err);
+    // The app's own review renders after an iteration fill the queue for a moment: wait for a place, never fail on that.
+    if (err.find("queue is full") != std::string::npos) {
+        return StepResult::running("waiting for a place in the render queue");
+    }
     return err.empty() ? StepResult::done() : StepResult::fail("render.start refused: " + err);
 }
 
