@@ -75,7 +75,7 @@ TEST_CASE("A dear pass is cut so no band runs long, from the first frame", "[gpu
     CHECK(even.covered == 4320);
     CHECK(even.contiguous);
     CHECK(even.aligned);
-    CHECK(even.longest < 100.0);
+    CHECK(even.longest < t.sliceAboveMs);
     CHECK(even.whole > 5000.0);
     CHECK(even.whole < 6500.0);
     // the second frame knows the rows
@@ -84,7 +84,7 @@ TEST_CASE("A dear pass is cut so no band runs long, from the first frame", "[gpu
     // rows that turn dear half way down: at most one band of the old size into them
     const auto cliff = draw(4320, 0.0, t, 0.3, [](std::uint32_t y) { return y < 2000 ? 0.05 : 1.5; });
     CHECK(cliff.covered == 4320);
-    CHECK(cliff.longest < 1000.0);
+    CHECK(cliff.longest < 400.0); // what has been stopped here
 }
 
 TEST_CASE("A cheap pass is not cut, and an unmeasured one costs a thin band to find out", "[gpu][slices][adr3274]") {
@@ -96,11 +96,11 @@ TEST_CASE("A cheap pass is not cut, and an unmeasured one costs a thin band to f
     SliceBook book;
     CHECK(book.decide("p", 1920, 1080, t) == SliceBook::How::Probe);
     CHECK(book.decide("p", 128, 128, t) == SliceBook::How::Whole); // too small to be worth a wait
-    book.learnWhole("p", 1920.0 * 1080.0, 9.0);
+    book.learnWhole("p", 1920.0 * 1080.0, 12.0);
     CHECK(book.decide("p", 1920, 1080, t) == SliceBook::How::Whole);
     // the same pass at sixteen times the pixels is not a pass that is known to be cheap
     CHECK(book.decide("p", 7680, 4320, t) == SliceBook::How::Bands);
-    CHECK(*book.predict("p", 7680.0 * 4320.0) == Catch::Approx(144.0));
+    CHECK(*book.predict("p", 7680.0 * 4320.0) == Catch::Approx(192.0));
 }
 
 TEST_CASE("A pass's cost rises at once and falls slowly", "[gpu][slices][adr3274]") {
@@ -121,12 +121,14 @@ TEST_CASE("A pass's cost rises at once and falls slowly", "[gpu][slices][adr3274
 }
 
 TEST_CASE("Work that is the same in every band is not paid many times over", "[gpu][slices][adr3274]") {
-    // 60 ms of vertex work under 200 ms of pixels: bands at the 25 ms target would redo the vertices without end
+    // 60 ms of vertex work under 200 ms of pixels: small bands would redo the vertices without end
     const SliceTuning t = SliceTuning::render();
     const auto d = draw(2160, 0.0, t, 60.0, [](std::uint32_t) { return 200.0 / 2160.0; });
     CHECK(d.covered == 2160);
-    CHECK(d.longest < 250.0);
-    CHECK(d.bands < 16);
+    CHECK(d.longest < t.sliceAboveMs);
+    CHECK(d.bands < 20);
+    // ... and fewer once its rows are known
+    CHECK(draw(2160, d.peakRow, t, 60.0, [](std::uint32_t) { return 200.0 / 2160.0; }).bands < 10);
 }
 
 TEST_CASE("A pass that cannot be cut is said to be so", "[gpu][slices][adr3274]") {
@@ -143,7 +145,11 @@ TEST_CASE("The live window cuts only what would hold the display up", "[gpu][sli
     book.learnWhole("scene", 2.0e6, 60.0);
     CHECK(book.decide("scene", 2000, 1000, live) == SliceBook::How::Whole);
     CHECK(book.decide("scene", 2000, 1000, live.underPressure()) == SliceBook::How::Bands);
-    CHECK(book.decide("scene", 2000, 1000, SliceTuning::render()) == SliceBook::How::Bands);
+    CHECK(book.decide("scene", 2000, 1000, SliceTuning::render()) == SliceBook::How::Whole);
+    book.learnWhole("scene", 2.0e6, 120.0);
+    CHECK(book.decide("scene", 2000, 1000, live) == SliceBook::How::Bands);
+    CHECK(book.decide("scene", 2000, 1000, SliceTuning::render()) == SliceBook::How::Whole);
+    CHECK(book.decide("scene", 2000, 1000, SliceTuning::render().underPressure()) == SliceBook::How::Bands);
     // a waited submission takes 11 ms there whatever it holds: that is not the pass's cost
     const auto d = draw(1200, 0.0, live, 11.0, [](std::uint32_t) { return 2.0 / 1200.0; });
     CHECK(d.bands == 1);

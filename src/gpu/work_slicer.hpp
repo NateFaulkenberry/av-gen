@@ -38,7 +38,7 @@ public:
     [[nodiscard]] const SliceTuning& baseTuning() const { return tuning_; }
     // The tuning now in force: halved once macOS has stopped a buffer of this process.
     [[nodiscard]] SliceTuning tuning() const { return context_.underPressure() ? tuning_.underPressure() : tuning_; }
-    // Tests: cut every pass, at this many rows a band, whatever it costs. 0 is off.
+    // Tests: cut every pass, at this many rows a band (a multiple of `kBandRowStep`), whatever it costs. 0 is off.
     void forceRows(std::uint32_t rows) { forcedRows_ = rows; }
 
     void beginFrame();
