@@ -438,6 +438,46 @@ TEST_CASE("whitewater gathers behind and before a post in the current, not in op
     CHECK(bench.ctx->errorCount() == 0);
 }
 
+TEST_CASE("a post at the bottom of the picture leaves no ruled edge of foam up the current",
+          "[gpu][renderer][water][water-flow][whitewater][frame-edge]") {
+    // The lip's two probes look down the current, here toward the eye and off the bottom of the frame. Cut off there,
+    // they drew the post's outline in foam twice, each copy ending on one straight row.
+    const std::string now = readWaterShaderSource();
+    const std::string cut = replaceOnce(replaceOnce(now, "let seen = smoothstep(0.0, kWakeFrame, inside);", "let seen = 1.0;"),
+                                        "const kLipReach: f32 = 0.45;", "const kLipReach: f32 = 1.5;");
+    const fs::path cutDir = writeWaterShaderVariant("cut-probes", cut);
+    Bench bench = makeBench();
+    Arm live = bench.arm();
+    Arm before = bench.arm({cutDir});
+    scene::WaterSettings w = streamSettings();
+    w.wakeLength = 3.0f;
+    const View low{{0.0f, 6.0f, 2.5f}, {0.0f, 0.0f, -5.0f}}; // the frame ends on the water half a metre behind the post
+    // The foam in the middle of the stream, behind the post, where nothing blocks the water and no foam belongs. (The
+    // banks have theirs, and are left out.)
+    const auto foamBehind = [&](Arm& a, const char* name) {
+        w.whitewater = 0.0f;
+        const gpu::ImageF base = bench.render(a, w, 14.0, {.post = true}, low);
+        w.whitewater = 1.5f;
+        const gpu::ImageF white = bench.render(a, w, 14.0, {.post = true}, low);
+        dumpWater(white, name);
+        const auto lb = luminance(base), lw = luminance(white);
+        int foam = 0;
+        for (std::uint32_t y = 0; y < kSize; ++y) {
+            for (std::uint32_t x = kSize * 3 / 8; x < kSize * 5 / 8; ++x) {
+                const std::size_t i = static_cast<std::size_t>(y) * kSize + x;
+                foam += lw[i] - lb[i] > 0.08f ? 1 : 0;
+            }
+        }
+        return foam;
+    };
+    const int fixed = foamBehind(live, "frame-edge"), cutOff = foamBehind(before, "frame-edge-cut");
+    INFO("foam behind the post: " << fixed << " px, with the probes cut off at the frame " << cutOff);
+    // Measured 2026-12-24: 381 px of the 25,600 there with the probes cut off, 7 now.
+    CHECK(cutOff > 200); // the control
+    CHECK(fixed < 50);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
 TEST_CASE("whitewater at 0 is the shader without it, and a river's lanes draw what they did",
           "[gpu][renderer][water][water-flow][whitewater][identity]") {
     const std::string live = readWaterShaderSource();
