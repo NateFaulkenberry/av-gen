@@ -80,6 +80,8 @@ public:
     [[nodiscard]] const PlantField& plants() const { return plants_; }
     [[nodiscard]] const SolidMeshes& solids() const { return solids_; }
     [[nodiscard]] FootLibrary& feet() { return feet_; }
+    // The bodies as the last step left them.
+    void present(std::vector<Present>& out) const;
 
     struct FootMemory {
         bool down = false;
@@ -103,6 +105,7 @@ public:
         float gap = 0.0f; // a thing's, last step
         glm::vec3 lastSample{0.0f};
         bool sampled = false;
+        float above = 0.0f; // from the ground, where the path was last sampled
         [[nodiscard]] bool operator==(const BodyMemory&) const = default;
     };
     // Everything the next step reads, and the log so far.
@@ -127,7 +130,7 @@ private:
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
-    void samplePath(std::size_t body, double now, const Shape& shape);
+    void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
 
     std::vector<Body> bodies_;
