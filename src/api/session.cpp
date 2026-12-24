@@ -793,7 +793,15 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     if (artifacts != nullptr) {
         ctx.setObservation(artifacts->observation);
     }
-    const ai::ToolResult r = ai::ToolRegistry::run(tool, args, ctx);
+    const ai::ToolResult r = [&] {
+        // ADR-3276: a tool that changes more of the scene than the project carries has the next save write the scene,
+        // without having to say so itself. An instant tool writes values only.
+        std::optional<app::Engine::SceneEditScope> sceneEdit;
+        if (a.mutatesProject && a.effectiveExecutionClass() != ai::ExecutionClass::Instant) {
+            sceneEdit.emplace(engine);
+        }
+        return ai::ToolRegistry::run(tool, args, ctx);
+    }();
 
     CompensationLog callFiles(key);
     for (const ai::ToolContext::FileEvent& event : ctx.files()) {

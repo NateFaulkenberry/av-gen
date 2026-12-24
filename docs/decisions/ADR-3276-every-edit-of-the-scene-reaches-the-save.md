@@ -1,0 +1,45 @@
+# ADR-3276: Every edit of the scene reaches the save
+
+Status: accepted. Extends ADR-2170.
+
+## Context
+
+A project names its scene file and records some of what the session changed in it: parameter values, nodes added and removed, lights, heroes,
+effects, cameras, staging. ADR-2170 has a save write the scene file for the rest, when the editor of the rest says so
+(`noteSceneDocumentEdited`). Only `document.patch` said so.
+
+Eleven tools changed the scene and did not: the walls, portals, groups, members and schedule of a crowd, `field.create` and
+`scene.set_parent`. Their work was there until the project was closed, and gone when it was opened. Autosave, a render's copy and the
+unsaved-changes question lost it in the same way. By hand it was the same for grouping, a deformer stack, a group's wind body, a lock and a
+generated world; and for an undo after a save, by either route.
+
+## Decision
+
+- **The edit is found by comparison, not declared.** `Engine::SceneEditScope` takes the scene before and compares it after. A difference the
+  project cannot carry marks the scene as edited, and ADR-2170's rule does the rest: the save, autosave and the render's copy.
+- **What the project carries is left out**, so an ordinary edit does not write a scene file: two projects may name one. A parameter lands in
+  the document under many keys, so its old value is put in for the length of the second write; that is exact whatever the key.
+- **The scope is at the shared points:** the session around every tool that is not instant, `SnapshotStore::applyDocument` (a rollback, a
+  restore), `applyEdit` (undo, redo) and `installWorld`. A panel that changes the scene directly opens one itself, and says the project is
+  unsaved.
+- **A node that takes a removed node's name** is an edit. The project records removal by name, so the file's node came back in its place.
+  Putting the same node back is not an edit. A delete records the node alone, not the whole scene: the eraser deletes many times a stroke.
+- **A value set back to the one its document opened with is written** once a scene file has been written with another. A project records the
+  values that differ from the opening ones (ADR-2132), and the new file no longer holds those.
+- **A surface's navmesh settings** are written while the grid is in use, instead of being dropped until the navmesh is chosen.
+
+## Consequences
+
+- A rolled-back or undone edit still leaves the scene unmarked: the mark compares with the scene as it was.
+- A structural tool call, a group and an undo of either cost about 45 to 110 ms more on a scene of 1,300 nodes and 75,000 parameters, and 3 to
+  7 ms on one of 80 nodes, until the first edit the project cannot carry; after it, nothing until the scene is written. A slider, a drag and
+  every instant tool are outside the scope and cost what they did. Deleting a node costs about 5 ms more on the larger scene.
+- `tests/unit/test_scene_edits_saved.cpp` holds the list. It saves and reopens after every tool that edits the scene, and fails for a tool
+  that edits the project and is not in its table.
+- A save that must write the scene and finds another file at that path is refused, as it was for `document.patch`.
+
+## Rejected
+
+- Each tool saying so: that is the rule that failed eleven times.
+- Comparing with the scene as it was opened, at save: whatever moves on its own in a session would write a scene file.
+- Writing the scene file on every save: a scene shared by projects would be copied by each of them.

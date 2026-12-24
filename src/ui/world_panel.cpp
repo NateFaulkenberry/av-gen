@@ -527,11 +527,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                     continue;
                 }
                 if (ImGui::Button("Give this group a wind body")) {
-                    // Structural: the parameters change shape, so the modulator and the timeline have to re-resolve
-                    // or every route pointing into this node is left dangling.
-                    if (comp->setNodeWindBody(node->name, true)) {
-                        engine.rebind();
-                    }
+                    static_cast<void>(giveWindBody(engine, node->name));
                 }
                 break;
             }
@@ -765,7 +761,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         if (composition == nullptr) {
             return;
         }
-        if (auto ok = composition->setNodeDeformers(object.name, std::move(next)); !ok) {
+        if (auto ok = setDeformers(engine, object.name, std::move(next)); !ok) {
             deformerStatus_ = ok.error().message;
         } else {
             deformerStatus_.clear();

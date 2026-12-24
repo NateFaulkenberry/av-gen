@@ -6,6 +6,7 @@
 #include "core/log.hpp"
 
 #include <algorithm>
+#include <optional>
 
 namespace avgen::ui {
 namespace {
@@ -200,6 +201,13 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         core::interactions().beginWithoutInput(core::Interaction::WorldEdit);
         core::interactions().markCommand();
         core::applyInjectedDelayForOpenInteraction();
+    }
+
+    // ADR-3276: what an undo or a redo changes in the scene beyond the project's own records is for the next save.
+    std::optional<app::Engine::SceneEditScope> sceneEdit;
+    if (!command.parents.empty() || !command.added.empty() || !command.removed.empty() ||
+        command.materialTextures != nullptr) {
+        sceneEdit.emplace(engine);
     }
 
     // The sequencer's half, first and on its own terms. It is settled before the composition is

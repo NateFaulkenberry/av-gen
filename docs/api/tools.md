@@ -1532,7 +1532,7 @@ Output schema: `{"additionalProperties":true,"properties":{"exists":{"descriptio
 
 MCP name `project_save`. Class `session`. Permissions: `write`. Requires: nothing. Since API 3. Flags: mutatesSession, idempotent.
 
-Write the open project back to its own file. Fails when the session has never been saved, which is when project.create or project.save_as is the tool you want. When the scene was edited as a document (document.patch) since its file was read or written, the save also writes the scene document to <project stem>.scene.json beside the project and the project names that file (`scene` says which); a different file already there is refused with CONFLICT. Reports the path and confirms it exists afterwards, because a save that silently wrote nothing is the failure worth catching.
+Write the open project back to its own file. Fails when the session has never been saved, which is when project.create or project.save_as is the tool you want. When the scene was edited since its file was read or written in a way the project file cannot hold (document.patch, a crowd, a wall, a field, a node's parent), the save also writes the scene document to <project stem>.scene.json beside the project and the project names that file (`scene` says which); a different file already there is refused with CONFLICT. Reports the path and confirms it exists afterwards, because a save that silently wrote nothing is the failure worth catching.
 
 Input: none.
 

@@ -2081,6 +2081,12 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         compositionPath_ = path;
         sceneEdit_ = SceneDocumentEdit{};
     }
+    // ADR-3276: the file now holds the values these parameters have, not the ones they opened with, so one set back to
+    // its opening value must be written or the file's would answer for it. A null origin equals no value.
+    const nlohmann::json written = params::overrideParameters(params_, parameterBasis_);
+    for (const auto& [parameter, value] : written.items()) {
+        parameterBasis_.origins[parameter] = nullptr;
+    }
     return {};
 }
 
