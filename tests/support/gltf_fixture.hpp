@@ -105,6 +105,7 @@ struct GlbMesh {
     std::vector<std::string> jointNames;
     float alpha = 1.0f;   // the base colour's alpha
     bool blend = false;   // alphaMode BLEND (otherwise OPAQUE)
+    bool mask = false;    // alphaMode MASK, a cutout, at the format's own cutoff of 0.5
     // ADR-2177. All optional: a mesh that sets none of them writes the same file as before they existed.
     std::vector<glm::vec2> uvs;  // TEXCOORD_0, written when it has one per position and the mesh has a texture
     std::vector<glm::vec2> uvs1; // TEXCOORD_1, likewise
@@ -253,6 +254,9 @@ inline std::filesystem::path writeMeshesGlb(const std::string& name, std::span<c
         if (m.blend) {
             materials.back()["alphaMode"] = "BLEND";
             materials.back()["doubleSided"] = true;
+        }
+        if (m.mask) {
+            materials.back()["alphaMode"] = "MASK";
         }
         if (m.emissive != glm::vec3(0.0f) || m.emissiveTexture.present()) {
             materials.back()["emissiveFactor"] = {m.emissive.r, m.emissive.g, m.emissive.b};
