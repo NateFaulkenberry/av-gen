@@ -9,8 +9,8 @@ processor and built up from frame to frame, so a scrub did not show what a play 
 
 ## Decision
 
-- **What presses is a function of the log and the time.** A body presses where it is; where it was up to 3.4 s ago still
-  shows: a plant stays down a moment, rises over two seconds and goes once a little past upright. A crowd's people are not in the log, so their trail is drawn
+- **What presses is a function of the log and the time.** A body presses where it is; where it was up to 5.2 s ago still
+  shows: a plant stays down a moment, rises over three and a half and goes once a little past upright. A crowd's people are not in the log, so their trail is drawn
   from where each is going. Nothing is accumulated, so a play, a scrub and a range render press alike.
 - **One map holds it.** 1024 texels over 160 m round the camera, half float, two layers: this frame's and the last one's,
   for motion vectors. Each texel keeps the largest push in each of four directions, so the order bodies are drawn in

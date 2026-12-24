@@ -130,12 +130,12 @@ def scene():
     nodes.append({"name": "craft", "kind": "gltf", "asset": a + "imported/ufo.gltf", "position": [5.5, 9.0, -5.0], "scale": [0.009, 0.009, 0.009]})
     return {
         "format": "avgen-scene", "version": 1, "name": "contact-meadow",
-        "camera": {"mode": 1, "position": [-2.4, 2.5, 7.6], "target": [-1.9, 0.3, 1.2], "fov": 42.0, "orbitSpeed": 0.0},
+        "camera": {"mode": 1, "position": [-2.6, 4.4, 6.9], "target": [-2.1, 0.1, 1.5], "fov": 44.0, "orbitSpeed": 0.0},
         "environment": {"intensity": 1.0, "skyIntensity": 1.0,
                         "sky": {"enabled": True, "background": True, "zenithColor": [0.10, 0.22, 0.42], "horizonColor": [0.55, 0.62, 0.62],
                                 "groundColor": [0.05, 0.07, 0.05], "haze": 0.4, "sunColor": [1.0, 0.86, 0.66], "sunIntensity": 12.0,
                                 "sunDirection": [-0.6, 0.42, -0.68]}},
-        "lights": [{"name": "sun", "type": "directional", "direction": [0.6, -0.42, 0.68], "color": [1.0, 0.84, 0.62], "intensity": 3.4}],
+        "lights": [{"name": "sun", "type": "directional", "direction": [0.6, -0.42, 0.68], "color": [1.0, 0.84, 0.62], "intensity": 3.4, "castsShadow": True}],
         "wind": {"enabled": True, "speed": 0.35},
         "nodes": nodes,
         "entities": [{"name": "visitor", "node": "visitor", "seed": 7,

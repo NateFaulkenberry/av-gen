@@ -21,7 +21,7 @@ struct Press {
 // How far a plant is still leaning `age` seconds after what leant on it went by: it swings upright, a little past it,
 // and rests.
 [[nodiscard]] float springBack(float age);
-inline constexpr float kSpringBackSeconds = 3.4f; // after which it is upright
+inline constexpr float kSpringBackSeconds = 5.2f; // after which it is upright
 
 // What a body pressed as it stood at one moment of its path.
 [[nodiscard]] Press pressFrom(const PathSample& sample);

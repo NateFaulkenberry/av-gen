@@ -66,7 +66,7 @@ TEST_CASE("a passing body presses aside what is beside it, and it swings back", 
     float least = 0.0f;
     glm::vec2 last(0.0f);
     float jump = 0.0f;
-    for (int f = 0; f <= 360; ++f) {
+    for (int f = 0; f <= 540; ++f) {
         const double t = f / 60.0;
         stepTo(r, t);
         const auto presses = after(r, t);
@@ -79,7 +79,7 @@ TEST_CASE("a passing body presses aside what is beside it, and it swings back", 
         least = std::min(least, a.y);
         jump = std::max(jump, glm::length(a - last));
         last = a;
-        if (t > 6.2) { // it went by at two seconds
+        if (t > 8.0) { // it went by at two seconds
             CHECK(glm::length(a) < 1e-3f);
         }
     }
