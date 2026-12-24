@@ -132,7 +132,8 @@ body round it, the least that does (`"clear": true` beside `seconds` does so for
 timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
 each other, later over earlier.
 
-**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts. With a walk clip put
+**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts, in the character's own lengths like
+everything else (above). `place` and `things` are in the scene's metres: to end at a place in the scene, divide the way there by the `unit` that `character.inspect` gives. With a walk clip put
 `"pace": "path"` in the CLIP's entry (`{"clip": "walk", "at": 0, "until": 4, "pace": "path"}`), so the feet match the ground covered; leave out its `speed`. Without a clip the character steps by itself, which is right for shuffles, turns
 and a few steps; for a real walk use a clip. A clip that travels needs no path: its own is used. Let the next clip begin 0.3 s before it ends (walk until 4.7, roar at 4.4): it takes over there. Poses alone would pull the body back to where it began.
 
