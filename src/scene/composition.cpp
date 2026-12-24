@@ -5754,6 +5754,73 @@ WorldBounds Composition::nodeBounds(const std::string& name) {
     return out;
 }
 
+namespace {
+// One part of a scattered model: its own material, unless the scene set one for the node (`authored`, the node's) or for
+// that part by name.
+Material resolvePartMaterial(const CompositionNode& node, const Material& authored, const AssetPart& part) {
+    Material resolved = part.material;
+    resolved.program = authored.program;
+    if (node.proceduralMaterialAuthored) {
+        // Textures come from the asset, factors from the author. That split is
+        // what lets one curated library become several biomes: the mesh and its
+        // maps stay put while base colour, emission and roughness are retuned
+        // per scene. An author who wants the asset's own colour simply omits
+        // the material block. An authored block speaks for every part -- the
+        // author wrote one material and gets one set of factors.
+        resolved.baseColor = authored.baseColor;
+        resolved.opacity = authored.opacity;
+        resolved.emissiveColor = authored.emissiveColor;
+        resolved.emissiveIntensity = authored.emissiveIntensity;
+        resolved.roughness = authored.roughness;
+        resolved.metallic = authored.metallic;
+        // ADR-1283: the author's switches too, where the author turned them on. Before this
+        // a mesh whose GLB carried any material silently dropped an authored cutout
+        // (alphaMode/alphaCutoff), its base-colour texture, doubleSided and unlit: a leaf card
+        // drew as an opaque rectangle and a frond as a one-sided sheet.
+        resolved.doubleSided = resolved.doubleSided || authored.doubleSided;
+        resolved.unlit = resolved.unlit || authored.unlit;
+        if (authored.alphaMode != AlphaMode::Opaque) {
+            resolved.alphaMode = authored.alphaMode;
+            resolved.alphaCutoff = authored.alphaCutoff;
+        }
+        if (authored.baseColorTexture.valid()) {
+            resolved.baseColorTexture = authored.baseColorTexture;
+        }
+        // ADR-1603: and the author's optics -- refraction, thin film, anisotropy -- which a GLB cannot
+        // carry; dropping them here made a refractive crystal mesh draw opaque.
+        if (authored.refraction.authored()) { // ADR-1996: at any opacity (it may be keyed below 1)
+            resolved.refraction = authored.refraction;
+        }
+        if (authored.thinFilm.enabled()) {
+            resolved.thinFilm = authored.thinFilm;
+        }
+        if (authored.anisotropy.enabled()) {
+            resolved.anisotropy = authored.anisotropy;
+        }
+    }
+    // ADR-2101: the scene's per-part override, by the glTF material's name
+    for (const auto& [name, override] : node.procedural.partMaterials) {
+        if (name != part.name) {
+            continue;
+        }
+        if (!override.program.empty()) {
+            resolved.program = override.program;
+        }
+        if (override.emissiveColor) {
+            resolved.emissiveColor = *override.emissiveColor;
+        }
+        if (override.emissiveIntensity) {
+            resolved.emissiveIntensity = *override.emissiveIntensity;
+        }
+        if (override.baseColor) { // ADR-2102
+            resolved.baseColor = *override.baseColor;
+        }
+    }
+    return resolved;
+}
+
+} // namespace
+
 Result<CompositionNode*> Composition::addNode(CompositionNode node) {
     const std::string base = node.name.empty() ? std::string(nodeKindName(node.kind)) : sanitise(node.name);
     node.name = uniqueName(base);
@@ -5909,6 +5976,18 @@ Result<CompositionNode*> Composition::addNode(CompositionNode node) {
     CompositionNode* added = nodes_.back().get();
     dirty_ = true;
     if (attached()) {
+        // The parameters start from the material that will be drawn. A node read with its scene is built first; this one
+        // is not, and would start from the engine's default and draw in it.
+        if (added->kind == NodeKind::Procedural && added->procedural.source.kind == PrimitiveKind::Mesh &&
+            !added->procedural.source.asset.empty()) {
+            if (const auto model = registry_.loadScene(added->procedural.source.asset)) {
+                const std::vector<AssetPart> parts = assetMaterialParts(**model);
+                if (parts[0].hasMaterial) {
+                    added->proceduralRest.material = resolvePartMaterial(*added, added->procedural.material, parts[0]);
+                }
+                added->proceduralSubRest.assign(parts.size() - 1, added->proceduralRest); // one set of controls a part
+            }
+        }
         registerNodeParameters(*added);
     }
     return added;
@@ -7743,9 +7822,9 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
         if (node.kind == NodeKind::Procedural) {
             unregisterProceduralParameters(*params_, node.proceduralParams);
             for (const auto& part : node.materialPartParams) {
-                for (const params::IParameter* parameter : std::array<const params::IParameter*, 4>{
+                for (const params::IParameter* parameter : std::array<const params::IParameter*, 5>{
                          part.tint, part.emissiveGain,
-                         part.roughnessScale, part.opacityScale}) {
+                         part.roughnessScale, part.opacityScale, part.emissiveColor}) {
                     if (parameter != nullptr) params_->remove(parameter->path());
                 }
             }
@@ -9447,6 +9526,9 @@ void Composition::rebuild() {
             break;
         }
         case NodeKind::Procedural: {
+            // The material starts from what the scene says each time. What is resolved below goes into the rest copy, and
+            // that is the first part's: read back as the author's, it gave the leaves' cutout and texture to the bark.
+            nodePtr->proceduralRest.material = node.procedural.material;
             ProceduralGeometry pg = node.proceduralRest;
             // ADR-044: a mesh source is an imported asset. Resolving it here rather than in the
             // renderer keeps makeSourceMesh a pure function of the spec, and reuses the same
@@ -9481,68 +9563,8 @@ void Composition::rebuild() {
                 // The asset's own material per part, unless the scene deliberately overrode it. An
                 // imported material with no textures is the same "flat grey blob" problem
                 // procedural geometry has, so its texture refs are remapped into this scene.
-                const auto resolveMaterial = [&](const AssetPart& part) {
-                    Material resolved = part.material;
-                    resolved.program = node.proceduralRest.material.program;
-                    if (node.proceduralMaterialAuthored) {
-                        // Textures come from the asset, factors from the author. That split is
-                        // what lets one curated library become several biomes: the mesh and its
-                        // maps stay put while base colour, emission and roughness are retuned
-                        // per scene. An author who wants the asset's own colour simply omits
-                        // the material block. An authored block speaks for every part -- the
-                        // author wrote one material and gets one set of factors.
-                        const Material& authored = node.proceduralRest.material;
-                        resolved.baseColor = authored.baseColor;
-                        resolved.opacity = authored.opacity;
-                        resolved.emissiveColor = authored.emissiveColor;
-                        resolved.emissiveIntensity = authored.emissiveIntensity;
-                        resolved.roughness = authored.roughness;
-                        resolved.metallic = authored.metallic;
-                        // ADR-1283: the author's switches too, where the author turned them on. Before this
-                        // a mesh whose GLB carried any material silently dropped an authored cutout
-                        // (alphaMode/alphaCutoff), its base-colour texture, doubleSided and unlit: a leaf card
-                        // drew as an opaque rectangle and a frond as a one-sided sheet.
-                        resolved.doubleSided = resolved.doubleSided || authored.doubleSided;
-                        resolved.unlit = resolved.unlit || authored.unlit;
-                        if (authored.alphaMode != AlphaMode::Opaque) {
-                            resolved.alphaMode = authored.alphaMode;
-                            resolved.alphaCutoff = authored.alphaCutoff;
-                        }
-                        if (authored.baseColorTexture.valid()) {
-                            resolved.baseColorTexture = authored.baseColorTexture;
-                        }
-                        // ADR-1603: and the author's optics -- refraction, thin film, anisotropy -- which a GLB cannot
-                        // carry; dropping them here made a refractive crystal mesh draw opaque.
-                        if (authored.refraction.authored()) { // ADR-1996: at any opacity (it may be keyed below 1)
-                            resolved.refraction = authored.refraction;
-                        }
-                        if (authored.thinFilm.enabled()) {
-                            resolved.thinFilm = authored.thinFilm;
-                        }
-                        if (authored.anisotropy.enabled()) {
-                            resolved.anisotropy = authored.anisotropy;
-                        }
-                    }
-                    // ADR-2101: the scene's per-part override, by the glTF material's name
-                    for (const auto& [name, override] : node.proceduralRest.partMaterials) {
-                        if (name != part.name) {
-                            continue;
-                        }
-                        if (!override.program.empty()) {
-                            resolved.program = override.program;
-                        }
-                        if (override.emissiveColor) {
-                            resolved.emissiveColor = *override.emissiveColor;
-                        }
-                        if (override.emissiveIntensity) {
-                            resolved.emissiveIntensity = *override.emissiveIntensity;
-                        }
-                        if (override.baseColor) { // ADR-2102
-                            resolved.baseColor = *override.baseColor;
-                        }
-                    }
-                    return resolved;
-                };
+                const Material authored = node.proceduralRest.material; // a copy: the rest copy becomes the first part's
+                const auto resolveMaterial = [&](const AssetPart& part) { return resolvePartMaterial(node, authored, part); };
                 // The node's `materialTextures` (material.set_textures): the same maps a model node takes, applied to a
                 // part's material, so every instance of a scatter shows them. A tiled uvScale swaps the part's mesh.
                 // The scatter's own maps, else those of a model node made from the same file (its source model).
@@ -14444,6 +14466,12 @@ nlohmann::json Composition::toJson() const {
         }
         if (node.kind == NodeKind::Procedural) {
             n["procedural"] = node.procedural.toJson();
+            // A model nobody gave a material draws in its own. Writing the engine's default for it would read back as
+            // somebody's choice, and repaint every part.
+            if (!node.proceduralMaterialAuthored && node.procedural.source.kind == PrimitiveKind::Mesh &&
+                n["procedural"]["material"] == ProceduralGeometry{}.toJson()["material"]) {
+                n["procedural"].erase("material");
+            }
             if (node.floats.has_value()) {
                 n["float"] = node.floats->toJson();
             }
