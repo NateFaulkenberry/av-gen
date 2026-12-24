@@ -45,6 +45,7 @@ struct ContactScan {
     ContactScanKey key;
     double seconds = 0.0; // from 0 to here
     bool exact = true;    // false: the piece was too heavy to replay from its start
+    bool steers = false;  // something in it finds its own way, so a live show's uneven frames can take it elsewhere
     double tookSeconds = 0.0;
     contact::ContactLog log;
     std::vector<contact::DrawnFoot> drawn; // by record; shorter than the log when the last feet were not measured

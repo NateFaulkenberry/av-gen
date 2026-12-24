@@ -110,6 +110,26 @@ TEST_CASE("a question about contacts has the same answer after a play, a scrub a
     CHECK(play.composition()->contacts()->log() == fresh.engine.contactScans()->latest()->log);
 }
 
+TEST_CASE("an answer says that a live show can differ where characters find their own way, and only there",
+          "[contact][api][tools][adr3233]") {
+    const json range{{"start", 1.0}, {"end", 3.0}};
+    json why = range;
+    why["entity"] = "ash";
+    why["target"] = "field";
+    json still = test::contacts::clearing();
+    still["entities"] = json::array(); // three who stand
+    const fs::path stillFile = test::contacts::scratch() / "still.scene.json";
+    std::ofstream(stillFile) << still.dump();
+    Rig steering(clearingFile());
+    Rig standing(stillFile);
+    for (const auto& [tool, args] : {std::pair{"contact.query", range}, std::pair{"contact.explain", why},
+                                     std::pair{"contact.responses", range}, std::pair{"contact.summary", range}}) {
+        INFO(tool);
+        CHECK(steering.ask(tool, args).at("live").get<std::string>().find("live show can differ") != std::string::npos);
+        CHECK_FALSE(standing.ask(tool, args).contains("live"));
+    }
+}
+
 TEST_CASE("a shorter question needs no new reading, an edit does", "[contact][api][tools][adr3233]") {
     Rig rig(clearingFile());
     (void)rig.ask("contact.summary", json{{"end", 6.0}});

@@ -14663,7 +14663,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "The contacts in a shot or a range of seconds: each footfall, brush against a plant, bump and landing, with when, where, on what surface and how hard. The answer is worked out for the whole piece without rendering, and is the same whatever has been played. The first question about a changed project starts a job and returns {state: 'scanning', job}: job.wait it, then ask again. Needs nothing set up in the scene. An empty answer says why.",
+      "description": "The contacts in a shot or a range of seconds: each footfall, brush against a plant, bump and landing, with when, where, on what surface and how hard. The answer is worked out for the whole piece without rendering, and is the same whatever has been played. It is what a render has; a live show can differ, and 'live' says so. The first question about a changed project starts a job and returns {state: 'scanning', job}: job.wait it, then ask again. Needs nothing set up in the scene. An empty answer says why.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -14764,6 +14764,10 @@
           },
           "job": {
             "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
             "type": "string"
           },
           "nearMisses": {
@@ -14895,6 +14899,10 @@
           "lastContact": {
             "description": "The part's contact before"
           },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
           "nearest": {
             "description": "{at, gap, point}: the closest it came to the target"
           },
@@ -15001,6 +15009,10 @@
             "description": "The job reading the piece, while scanning",
             "type": "string"
           },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
+            "type": "string"
+          },
           "nearest": {
             "description": "The nearest miss, when nothing touched"
           },
@@ -15104,6 +15116,10 @@
           },
           "job": {
             "description": "The job reading the piece, while scanning",
+            "type": "string"
+          },
+          "live": {
+            "description": "How a live show can differ, when characters find their own way",
             "type": "string"
           },
           "plantsInScene": {

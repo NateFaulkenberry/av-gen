@@ -213,6 +213,8 @@ landing. Ask instead of judging from a picture; nothing has to be set up first.
   there, and how near it came. Fix what the answer names (move the character, lower it, change its path), then ask again.
 - The first question after a change answers `{"state": "scanning", "job": ...}`. `job.wait` that job and ask the same
   thing again.
+- The answers are what a render has. When an answer has `live`, characters find their own way, and in a live show they can
+  step at other moments or end up somewhere else: tell the person, and do not rest a live show on an exact footfall.
 - Surfaces are named from materials. If an answer says "ground" where you expected moss, name the material "Moss". A
   model is a plant when its name or its material says so, or when its node has the tag `plant`; the tag `solid` says not.
 

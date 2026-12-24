@@ -376,6 +376,10 @@ json scanSummary(const ContactScan& scan) {
 
 json head(const ContactScan& scan, const Range& range) {
     json out{{"range", rangeJson(range)}, {"source", "scan"}, {"fps", scan.key.fps}, {"exact", scan.exact}};
+    if (scan.steers) {
+        out["live"] = "This is what a render has. A live show can differ, because characters here find their own way: one may "
+                      "touch something a moment earlier or later, or take another path and be metres away.";
+    }
     if (!scan.exact) {
         out["inexact"] = "the piece is too heavy to work through from its start, so times and places are close and not exact";
     }
@@ -914,6 +918,7 @@ json answerSchema(json properties) {
     properties["job"] = schema::string("The job reading the piece, while scanning");
     properties["range"] = anything("[start, end] in seconds");
     properties["exact"] = schema::boolean("The same contacts a render of the piece has");
+    properties["live"] = schema::string("How a live show can differ, when characters find their own way");
     properties["detail"] = schema::string("The answer in a sentence");
     return schema::object(properties, {}, true);
 }
@@ -935,7 +940,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     add(registry, "contact.query", "What touched what",
         "The contacts in a shot or a range of seconds: each footfall, brush against a plant, bump and landing, with when, "
         "where, on what surface and how hard. The answer is worked out for the whole piece without rendering, and is the "
-        "same whatever has been played. The first question about a changed project starts a job and returns {state: "
+        "same whatever has been played. It is what a render has; a live show can differ, and 'live' says so. The first question about a changed project starts a job and returns {state: "
         "'scanning', job}: job.wait it, then ask again. Needs nothing set up in the scene. An empty answer says why.",
         schema::object(queryArgs),
         answerSchema({{"total", schema::integer("Contacts that match")},

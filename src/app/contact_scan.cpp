@@ -92,6 +92,11 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         }
         const contact::Recorder& recorder = *composition->contacts();
         scan->log = recorder.log();
+        for (const auto& entity : composition->entityWorld().entities()) {
+            const auto& does = entity->behaviors();
+            scan->steers = scan->steers || entity->desc().motionMatching.enabled ||
+                           std::any_of(does.begin(), does.end(), [](const auto& b) { return b->historySteps() < 0; });
+        }
         scan->drawn = composition->drawnFeet();
         scan->plants = recorder.plants();
         for (std::size_t i = 0; i < recorder.bodies().size(); ++i) {
