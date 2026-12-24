@@ -14779,7 +14779,7 @@
             "type": "integer"
           },
           "plants": {
-            "description": "With with: 'plant': [{node, plants, instances}]"
+            "description": "With with: 'plant': [{node, plants, instances, bend, uprightAt}]: bend is the most any of them leant, 0 upright and 1 flat; uprightAt is the second the last of them stands straight again"
           },
           "range": {
             "description": "[start, end] in seconds"
@@ -14958,7 +14958,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Contacts are recorded in every scene; an answer of none says how many there were and what they were with.",
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. An answer of none says how many contacts there were and what they were with.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -14967,6 +14967,12 @@
             "description": "Seconds; the end of the piece when omitted",
             "minimum": 0.0,
             "type": "number"
+          },
+          "limit": {
+            "description": "Most responses listed (default 40)",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "type": "integer"
           },
           "shot": {
             "description": "A shot of the sequence, by name: its whole length",
@@ -15020,7 +15026,7 @@
             "description": "[start, end] in seconds"
           },
           "responses": {
-            "description": "Each response, with its contact"
+            "description": "[{contact, do, other, instance, at, fired, bend, uprightAt, reason, detail}], in order"
           },
           "state": {
             "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",

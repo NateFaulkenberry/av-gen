@@ -138,7 +138,25 @@ How far a live show drifts from the scan over 30 s, with frames up to 6% uneven 
 
 Most characters stay within a frame. The far tail is characters who made another choice and walked somewhere else. Motion matching drifts most, and its live run has a quarter fewer footfalls: it picks its clip pieces by the clock. That is the character's movement, not the recording of it.
 
-**M1b. Plants that move.** Wide contact map with push only; every plant, imported or not, single or scattered, bends and springs back; camera wake moved over and the old disturbance set removed. Its first step reads the device's texture limit; its GPU cost is measured before anything is built on it.
+**M1b. Plants that move** (built, ADR-3235). One wide contact map with push only; every plant, imported or not, single or scattered, bends and springs back; the camera wake is one more press and the old disturbance set is gone. `motion.givesWay` says how far a plant leans. The lab `examples/labs/contact/contact-meadow.json` has imported ground, ferns, grass and bushes, a walker and a landing craft.
+
+M1b on the graphics card, at 1920x1080 on the development machine: the whole frame with plants leaning, less the same frame without, three pairs each.
+
+| Scene | Live frame | Offline frame |
+|---|---|---|
+| Contact meadow, first version, every plant asks the map | +1.18 ms of 29.5 | +1.41 ms of 46.5 |
+| Contact meadow as it is now, plants away from any press skip it | +0.61 ms of 25.8, void: the machine drifted | +0.73 ms of 37.3 (pairs 0.72 to 0.78) |
+| Glowmere Valley 3, about 63,000 plants | +0.70 ms of 48.5, inside the noise | -0.08 ms of 71.5, inside the noise |
+
+The map alone takes 0.03 to 0.08 ms, far under its 0.8 ms. The rest is work per vertex in the shadow, depth and colour passes. The two meadows have different cameras, so their rows do not say how much the skip saves; a like-for-like run was void. The plants' 0.3 ms was set for a scene of 26,000, which has not been measured; dense grass near the camera costs more than that.
+
+What it adds on the processor (10 s played three times at 60 a second; a seek to 20 s):
+
+| Piece | Plants | Most presses in a frame | A played frame, without and with | The seek, without and with |
+|---|---|---|---|---|
+| Contact meadow | 4,328 | 12 | 0.014 and 0.051 ms | 0.2 and 7.5 ms |
+| Glowmere Valley 3 | 63,648 | 207 | 2.07 and 2.10 ms | 406 and 464 ms |
+| Glowmere Valley 2 | 62,436 | 159 | 1.21 and 1.25 ms | 674 and 714 ms |
 
 **Seen:** an alien walks through a meadow, a UFO lands, the grass parts and recovers, and the timeline shows every footfall.
 **Later milestones add consumers and do not change the log.** Hands arrive as a new producer in M4.
@@ -206,7 +224,7 @@ If M1's GPU numbers miss by more than double, reduce map size before M2.
 |---|---|
 | Fixing the walk clock changes scrubs and range renders of existing films. They will match the full render, but not range renders made before | Test that a full play is unchanged; tell the owner before merging |
 | Texture slots: by count the main surface pass already declares about 19 textures, above the WebGPU default of 16. The engine asks for all the adapter offers (`src/gpu/context.cpp`), and the real ceiling was not read | Read the limit first in M1; use one layered texture for the maps if tight |
-| Map cost is unmeasured | Measure in M1 before more channels are added |
+| Map cost with marks is unmeasured (push alone is 0.06 ms or less) | Measure again in M3, when the marks are added |
 | Moving nodes driven by live input cannot be scanned | Reply says "live log" |
 | Large casts exceed the live seek budget | Existing fallback, reported as inexact |
 | Existing `Stance` foot lock is not scrub exact | Near-miss gaps for those characters are marked approximate; fix with the clock if small |

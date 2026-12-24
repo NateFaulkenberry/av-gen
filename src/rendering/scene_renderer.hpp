@@ -31,6 +31,7 @@
 #include "rendering/ao_renderer.hpp"
 #include "rendering/shadow_mask_renderer.hpp"
 #include "rendering/water_renderer.hpp"
+#include "rendering/contact_map.hpp"
 #include "rendering/mesh_wire_renderer.hpp"
 #include "rendering/ribbon_renderer.hpp"
 #include "rendering/ecosystem_renderer.hpp"
@@ -211,6 +212,7 @@ struct RenderStats {
     PostStats post;
     TemporalStats temporal;     // ADR-410; ring occupancy, settling state, and what it costs
     std::uint32_t transientTextures = 0;
+    std::uint32_t contactPresses = 0; // ADR-3235: drawn into the contact map this frame, both layers
     std::uint32_t waves = 0; // ADR-207/702: surface-wave records in the frame block this frame
     std::uint32_t comets = 0;       // ADR-230: comets live in the frame block this frame
     std::uint32_t auroras = 0;      // ADR-230: auroras live in the frame block this frame
@@ -429,6 +431,8 @@ struct FrameUniforms {
     // ADR-2124: the travelling fronts (world::PulseFrame): x = count; then four vec4s a front (world_pulse.hpp)
     glm::vec4 pulseInfo{0.0f};
     std::array<glm::vec4, 4 * world::kMaxPulseFronts> pulses{};
+    glm::vec4 contactMap{0.0f};  // ADR-3235: ContactMap::lane()
+    glm::vec4 contactBounds{0.0f}; // ADR-3235: ContactMap::bounds()
     glm::vec4 portalClip{0.0f};  // Gate C 2: scene::Scene::portalClip (last: the shadow views zero it)
 };
 // 192 matrices + 368 of vec4 blocks + 64 wind + 512 lights + 16 + 16x144 surface waves (ADR-981). The middle
@@ -457,6 +461,7 @@ static_assert(sizeof(FrameUniforms) == 192 + 384 + 64 + 512 + 16 + 224 * world::
                                        64 + 256 + // ADR-2008: the beach balls' impacts
                                        16 + // ADR-2103: the visible sky's tint
                                        16 + 64 * world::kMaxPulseFronts + // ADR-2124: the travelling fronts
+                                       32 + // ADR-3235: where the contact map lies, and where anything is pressed in it
                                        16); // Gate C 2: the portal clip plane, last
 static_assert(offsetof(FrameUniforms, portalClip) == sizeof(FrameUniforms) - 16); // ShadowRenderer zeroes it
 static_assert(offsetof(FrameUniforms, viewProj) == 0);
@@ -565,8 +570,11 @@ struct ObjectUniforms {
     // buffer (vec4s), y = its vertex count, z = its active-target record in the rig's slice (mat4s; the next one is last
     // frame's), w = 1 when it morphs. w = 0 everywhere else, and the vertex stage takes no morph branch.
     glm::vec4 morph{0.0f};
+    // ADR-3235: a plant that leans when something passes: x = Entity::Press::give (0 = it does not), y = its root's height
+    // and z = its own: in the world for a mesh, in the source's space (as windPlant) for copies.
+    glm::vec4 press{0.0f};
 };
-static_assert(sizeof(ObjectUniforms) == 672);
+static_assert(sizeof(ObjectUniforms) == 688);
 static_assert(offsetof(ObjectUniforms, morph) == 656);
 static_assert(offsetof(ObjectUniforms, model) == 0);
 static_assert(offsetof(ObjectUniforms, normalMatrix) == 64);
@@ -709,6 +717,7 @@ public:
     // ADR-703: the camera-facing strips (Trail), and what they drew last frame.
     [[nodiscard]] const RibbonRenderer& ribbons() const { return *ribbons_; }
     [[nodiscard]] const MeshWireRenderer& meshWire() const { return *meshWire_; }
+    [[nodiscard]] const ContactMap& contactMap() const { return *contactMap_; }
     [[nodiscard]] const EcosystemRenderer& ecosystem() const { return *ecosystem_; } // ADR-1200
     // ADR-1200: the Environment seam. Every specialised environment renderer, in the order they run (after the lit
     // pass, before the medium).
@@ -1312,6 +1321,7 @@ private:
     std::unique_ptr<AstralRenderer> astral_;         // ADR-1221: the Astral Forge, the second Environment
     std::unique_ptr<CloudRenderer> clouds_; // ADR-1289
     std::vector<EnvironmentRenderer*> environments_; // ADR-1200: the seam, in run order (owned by SceneRenderer)
+    std::unique_ptr<ContactMap> contactMap_;         // ADR-3235: what bodies press aside, for the plants
     std::unique_ptr<MeshWireRenderer> meshWire_;     // ADR-1862: a mesh entity's triangle edges, pass 1's blended section
     // ADR-1879: a portal view. The destination world is drawn by a renderer of its own (its meshes, shadows, sky and
     // temporal state never churn), into its own target, and composited here. Portals nest (a world seen through a

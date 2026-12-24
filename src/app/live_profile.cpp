@@ -432,6 +432,7 @@ const std::vector<GpuCategoryRule>& gpuCategoryTable() {
         {"scene", "geometry/opaque"},
         {"depth", "geometry/opaque"},
         {"cull", "geometry/opaque"},
+        {"contactmap", "geometry/opaque"}, // ADR-3235
         {"effectors", "geometry/opaque"},
         {"water", "geometry/opaque"},
         {"shadow", "shadows"},
