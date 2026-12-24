@@ -840,6 +840,9 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                 1);
     unsupported(!scene.presses.now.empty(), "plants pressed aside", "a raster vertex term (ADR-3235): they stand upright",
                 static_cast<int>(scene.presses.now.size()));
+    unsupported(!scene.answers.glows.empty() || !scene.answers.bursts.empty() || !scene.answers.ripples.empty(), "responses to touch",
+                "the glows, specks and water rings where something is touched are left out",
+                static_cast<int>(scene.answers.glows.size() + scene.answers.bursts.size() + scene.answers.ripples.size()));
     unsupported(scene.waves.count > 0, "wave effect", "a surface term of the lit pass (ADR-207): absent",
                 static_cast<int>(scene.waves.count));
     rasterDrawn(scene.atmospherics.cometCount + scene.atmospherics.auroraCount + scene.atmospherics.mediumCount > 0,
