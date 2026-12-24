@@ -953,9 +953,23 @@ private:
         return data;
     }
 
+    // The file's own normal once the surface under it has turned from `rest` to `now`. A surface that has not turned keeps it exactly; one whose own
+    // normal is the smooth one gets the new smooth one; fur, or a hard edge, whose normals were made by hand turns them along (ADR-3290).
+    static glm::vec3 turned(const glm::vec3& own, const glm::vec3& rest, const glm::vec3& now) {
+        if (now == rest) {
+            return own;
+        }
+        const float c = glm::dot(rest, now);
+        if (glm::dot(own, rest) > 0.9999f || c < -0.999f) {
+            return now;
+        }
+        const glm::vec3 k = glm::cross(rest, now);
+        return own + glm::cross(k, own) + (glm::cross(k, glm::cross(k, own)) / (1.0f + c));
+    }
+
     // POSITION and NORMAL offsets per target (TANGENT is not read: this engine's vertex has no tangent to move). A
-    // target with no NORMAL offsets gets them from its own shape: its smooth normals less the rest normals, exact at
-    // weight 1, which is how a keyed simulation plays each key. A malformed target drops them all: a mesh that morphs
+    // target with no NORMAL offsets gets them from its own shape: how its smooth normals have turned, exact at weight 1,
+    // which is how a keyed simulation plays each key; what does not move keeps its shading (ADR-3290). A malformed target drops them all: a mesh that morphs
     // some of the way is worse than one that does not.
     void readMorphTargets(const fastgltf::Primitive& primitive, scene::MeshData& data, const std::string& where) {
         const std::size_t count = primitive.targets.size();
@@ -1001,12 +1015,15 @@ private:
                 scene::MeshData shape;
                 shape.vertices = data.vertices;
                 shape.indices = data.indices;
+                shape.computeNormals();
+                std::vector<glm::vec3> rest(vertices); // the smooth normals of the shape it rests in
                 for (std::size_t v = 0; v < vertices; ++v) {
+                    rest[v] = shape.vertices[v].normal;
                     shape.vertices[v].position += morph.positions[t * vertices + v];
                 }
                 shape.computeNormals();
                 for (std::size_t v = 0; v < vertices; ++v) {
-                    morph.normals[t * vertices + v] = shape.vertices[v].normal - data.vertices[v].normal;
+                    morph.normals[t * vertices + v] = turned(data.vertices[v].normal, rest[v], shape.vertices[v].normal) - data.vertices[v].normal;
                 }
                 ++derived;
             }

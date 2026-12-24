@@ -606,7 +606,8 @@ def poses(char, spec, name, P=None):
             if s in p.get("hands", {}):
                 h = hand(s, p["hands"][s], t)
                 late = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG  # two hands that meet are both there on the second
-                hold("hand", s, (h, late), lambda t_, x: char.hand(s, t_ + x[1], **x[0]))
+                # one that lies on a thing is still there when it sets off, though the body may have gone on since
+                hold("hand", s, (h, late, p["hands"][s]), lambda t_, x: char.hand(s, t_ + x[1], **(hand(s, x[2], t_) if "meet" in x[2] else x[0])))
                 m = char.meets[p["hands"][s]["meet"]] if "meet" in p["hands"][s] else None
                 if m and abs(t - m["from"]) < 1e-3:  # while two hands touch they go along one line: left to ease, each would do it in its own way
                     for f in range(int(math.floor(t * char.fps + 1e-3)) + 1, int(math.ceil(m["to"] * char.fps - 1e-3))):

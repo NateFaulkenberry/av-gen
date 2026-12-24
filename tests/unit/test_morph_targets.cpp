@@ -146,6 +146,34 @@ TEST_CASE("Morph targets import: offsets, names, defaults, and a rig that plays 
         CHECK(glm::length(exact) > 0.05f);
         CHECK(glm::length(derived - exact) < 0.25f * glm::length(exact));
     }
+    SECTION("derived offsets leave alone what a target does not move, and turn normals made by hand with the surface (ADR-3290)") {
+        testsupport::MorphSheet fur = sheet;
+        fur.normals = false;
+        fur.movesFrom = 1.0f;
+        const Loaded plain = load("half", fur);
+        fur.restNormal = {0.6f, 0.0f, 0.8f};
+        const Loaded l = load("fur", fur);
+        const scene::MeshData& m = l.scene.meshes.at(0);
+        const scene::MeshData& p = plain.scene.meshes.at(0);
+        REQUIRE(m.morph.count == 2);
+        std::size_t still = 0;
+        float furthest = 0.0f;
+        for (std::size_t v = 0; v < m.vertices.size(); ++v) {
+            if (m.vertices[v].position.x < 0.99f) { // no triangle here has a corner that moves
+                CHECK(m.morph.normals[v] == glm::vec3(0.0f));
+                ++still;
+                continue;
+            }
+            const glm::vec3 now = m.vertices[v].normal + m.morph.normals[v];
+            const glm::vec3 smooth = p.vertices[v].normal + p.morph.normals[v]; // the sheet's own way there
+            CHECK(glm::length(now) == Approx(1.0f).margin(1e-4));
+            // As far from the surface's own normal as it was at rest.
+            CHECK(glm::dot(now, smooth) == Approx(0.8f).margin(1e-3));
+            furthest = std::max(furthest, glm::length(m.morph.normals[v]));
+        }
+        CHECK(still == 20); // four columns of five
+        CHECK(furthest > 0.1f);
+    }
     SECTION("a mesh its node animation also moves morphs on the node rig, beside its joint") {
         testsupport::MorphSheet moving = sheet;
         moving.moveNode = true;
