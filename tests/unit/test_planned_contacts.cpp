@@ -34,7 +34,7 @@ fs::path model() {
     static const fs::path file = [] {
         const PoseAt lean = [](double t) {
             Stander s;
-            s.hips.z = -0.6f * static_cast<float>(std::abs(t - kMeet));
+            s.hips.z = static_cast<float>(t < kMeet ? 0.6 * (t - kMeet) : 0.3 * (kMeet - t)); // it ends somewhere else than it starts
             return stand(s);
         };
         return writeRigGlb("planned", biped::joints(), {clipOf("lean", lean, 61), clipOf("idle", [](double t) { return atEase(t); }, 61)});
@@ -52,6 +52,8 @@ struct Setup {
     double otherCutAt = 0.0;
     bool planned = true;
     bool other = true;
+    bool hidden = false; // the one who plans it
+    double meet = kMeet;
     bool entities = false;
     std::string playback = "once";
 };
@@ -68,14 +70,15 @@ json doc(const Setup& s) {
         }
     };
     add("one", {}, 0.0);
+    out["nodes"][0]["visible"] = !s.hidden;
     if (s.other) {
         add("two", {2.0f * hand.x, 0.0f, 2.0f * hand.z + static_cast<float>(s.apart)}, 180.0);
     }
     return out;
 }
 
-json contactsOf() {
-    return json::array({{{"from", kMeet}, {"to", kMeet + 0.2}, {"joint", "hand.r"}, {"with", {{"actor", "B"}, {"joint", "hand.r"}}}}});
+json contactsOf(double meet) {
+    return json::array({{{"from", meet}, {"to", meet + 0.2}, {"joint", "hand.r"}, {"with", {{"actor", "B"}, {"joint", "hand.r"}}}}});
 }
 
 seq::Sequence piece(const Setup& s) {
@@ -84,7 +87,7 @@ seq::Sequence piece(const Setup& s) {
         const bool first = id[0] == 'A';
         json cue{{"time", s.start}, {"clip", "lean"}, {"speed", s.speed}, {"blend", s.blend}, {"playback", s.playback}, {"adjust", s.adjust}};
         if (first && s.planned) {
-            cue["contacts"] = contactsOf();
+            cue["contacts"] = contactsOf(s.meet);
         }
         json clips = json::array({cue});
         if (const double cut = first ? s.cutAt : s.otherCutAt; cut > 0.0) {
@@ -216,12 +219,36 @@ TEST_CASE("a planned contact that did not happen says why", "[contact][seq][adr3
     Setup alone;
     alone.other = false;
     CHECK(only(alone).reason == contact::Reason::NotThere);
+    for (const bool there : {true, false}) { // the one who planned it is missing, or both are
+        Setup hidden;
+        hidden.hidden = true;
+        hidden.other = there;
+        const Record r = only(hidden);
+        CHECK(r.reason == contact::Reason::NotThere);
+        CHECK(r.begin == hidden.start + kMeet);
+        CHECK(r.end <= hidden.start + kMeet + 0.02);
+        CHECK((glm::length(r.point) > 0.1f) == there); // left with the partner
+    }
     Setup fitted;
     fitted.adjust = "fit"; // the scene may move the hand after the clip has placed it
     CHECK(only(fitted).reason == contact::Reason::NotMeasured);
     Setup blending;
     blending.blend = 1.5; // still half in what it was doing
     CHECK(only(blending).reason == contact::Reason::NotMeasured);
+}
+
+TEST_CASE("a contact in the first frame of a cue is not read from the clip's end", "[contact][seq][adr3284]") {
+    for (const char* playback : {"once", "loop"}) {
+        Setup s;
+        s.meet = 0.004;
+        s.blend = 0.0;
+        s.playback = playback;
+        Show show(s);
+        show.playTo(1.0);
+        REQUIRE(show.hands().size() == 1);
+        CHECK(show.hands().front().reason == contact::Reason::OutOfReach); // they start apart
+        CHECK(show.hands().front().speed < 1.0f);                          // and do not fly there from the last pose
+    }
 }
 
 TEST_CASE("a planned contact is read by a scan and explained by the tools", "[contact][api][tools][seq][adr3284]") {

@@ -143,6 +143,7 @@ bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing
     const auto provider = static_cast<std::size_t>(std::max(memory.provider, 0));
     const bool matched = matchAsset_ != nullptr && provider == 0;
     out.rate = std::max(entity_.motionChainResult().result.playbackRate, 1e-3f);
+    out.played = std::numeric_limits<float>::max(); // what a body walks and idles by goes round
     if (matched) {
         const MotionDatabase& db = matchAsset_->db;
         if (memory.selection >= db.sampleClip.size()) {
@@ -637,6 +638,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             body.playing.clip = rig.player.states()[static_cast<std::size_t>(state)].clip;
             body.playing.time = rig.player.stateTime(rig.clips, now);
             body.playing.rate = rig.player.currentSpeed();
+            body.playing.played = rig.player.stateTime(now);
             if (body.playing.clip < rig.clipContacts.size() && !rig.clipContacts[body.playing.clip].empty()) {
                 body.playing.contacts = &rig.clipContacts[body.playing.clip];
             }

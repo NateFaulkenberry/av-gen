@@ -47,7 +47,24 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
         const int with = bodyOf(plan.with.node);
         const bool here = who >= 0 && bodies[static_cast<std::size_t>(who)].active;
         const bool there = with >= 0 && bodies[static_cast<std::size_t>(with)].active;
-        if (begins && here) {
+        if (begins && !here) { // a planned touch leaves a record whoever is missing
+            Record r;
+            r.begin = plan.from;
+            r.entity = log_.intern(plan.who.node);
+            r.part = log_.intern(plan.part.empty() ? partName(plan.who.joint) : plan.part);
+            r.other = log_.intern(plan.with.node);
+            r.kind = Kind::Hand;
+            r.origin = Origin::Authored;
+            r.with = With::Character;
+            r.state = State::AttemptFailed;
+            r.reason = Reason::NotThere;
+            if (there) {
+                const Shape& s = shapes_[static_cast<std::size_t>(with)];
+                r.point = s.base + glm::vec3(0.0f, 0.5f * s.height, 0.0f);
+            }
+            m.record = log_.begin(r);
+            m.open = true;
+        } else if (begins) {
             const auto a = static_cast<std::size_t>(who);
             const double back = std::clamp(now - plan.from, 0.0, dt);
             // Where a planned point was `ago` seconds before this step, between the last step's places and this one's.
@@ -58,8 +75,8 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
                 }
                 const scene::AnimationClip& clip = (*play.clips)[play.clip];
                 float time = play.time - play.rate * static_cast<float>(ago);
-                if (time < clip.start && clip.length() > 0.0f) {
-                    time += clip.length(); // it began again within the step
+                if (time < clip.start) { // the turn before of a loop, or before the cue: then its first pose
+                    time = play.played >= play.rate * static_cast<float>(ago) && clip.length() > 0.0f ? time + clip.length() : clip.start;
                 }
                 const std::optional<glm::vec3> point = plannedPoint(*bodies_[i].skeleton, clip, time, side);
                 if (!point) {

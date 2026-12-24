@@ -19,6 +19,8 @@ the other actor, its joint and point.
   measured then, on both clips at that second and both bodies' places.
 - The record is `touched` when the gap is at most 5 mm or 0.5 % of the smaller body's height, whichever is more. Otherwise it is a failed attempt with a reason:
   `not_there`, `out_of_reach`, or `not_measured` when either body is not drawing its clip exactly as made (`adjust` other than final, still blending).
+- Whoever is missing, a planned touch leaves a record: `not_there` also covers a hidden or absent planner. When one of them leaves during the contact, the record ends
+  there and still says touched, because they did.
 - A contact is written on ONE of the two actors. A plan is part of the recorder's snapshot and the contact key, so play, scrub, a render from part-way and a scan
   leave the same log.
 - A file with a contact that makes no sense opens, with a warning and without it; a document edit with one is refused.
@@ -33,4 +35,4 @@ A contact that spans a point where a cue is split for a change of speed ends at 
 
 ## Tests
 
-`tests/unit/test_planned_contacts.cpp`: a made-up pair whose hands meet at one instant only; play = seek = part-way start = scan at 60, 30 and 24 frames a second; each reason; a cut cue.
+`tests/unit/test_planned_contacts.cpp`: a made-up pair whose hands meet at one instant only; play = seek = part-way start = scan at 60, 30 and 24 frames a second; each reason; a cut cue; one in the first frame of a cue.
