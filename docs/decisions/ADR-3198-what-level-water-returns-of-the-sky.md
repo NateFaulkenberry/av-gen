@@ -43,6 +43,33 @@ refines it, instead of only landing within a thickness. Two or more rays draw wh
 - A pale line along a bank stays. On a daylight brook it was traced to the shore foam (`foam`, `foamWidth`): with foam at 0
   it is gone, and with no reflection it stays. It is a look the scene chooses.
 
+## The ADR-2021 test's claim
+
+ADR-2021's three reflection controls had a test that said that at their defaults the picture was the older shader's, byte
+for byte. After the lone-ray change it failed on every run (8 of 8, and 81 of 81 with new renderers each time): one pixel,
+one channel, 0.30444 against 0.30420, one step of the half floats the frame is stored in.
+
+The claim was already slightly untrue. The test looked at one moment. Over 60 moments of the same view, with `skyMirror` 0:
+
+| Water shader | Moments that differ | Pixels in total (45,056 a frame) |
+|---|---|---|
+| before this decision | 1 of 60 | 1 |
+| the mirrored sky ray alone | 1 of 60 | 1 |
+| the lone ray's fixed start alone | 11 of 60 | 12 |
+| both | 11 of 60 | 12 |
+
+No difference was larger than one step, `skyMirror` 1 had none, and the same shader in two renderers always matched. At
+their defaults the controls only multiply by one. That the two shaders still round a few sums differently is measured.
+That the compiler groups the arithmetic differently in each is the likely reason, inferred and not checked in the
+compiled code.
+
+So the test now states what holds, over 20 moments at each `skyMirror` setting: no more than 3 pixels of a frame differ, and
+no channel by more than one step. Five deliberate mistakes have to break that rule, each at one of the settings at least:
+the march's tint 1% and 0.2% off, the mirror's tint 1% off, the blur 2% off, and an edge fade of 0.062 for 0.06. The controls
+off their defaults still have to reach the picture.
+
+This is not ADR-1563's rare noise, where the same shader draws a few pixels differently now and then.
+
 ## Rejected alternatives
 
 - **Clamping the ray to the horizon.** Everything below it would read one line of the sky, a flat band on each ripple.
