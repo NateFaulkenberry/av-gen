@@ -79,6 +79,42 @@ def onward(char, action, name, source_frame, start):
     return write(char, name, tab), (tab[GROUND[0]] @ np.array(char.rest["hips"].to_3x3()).T)[:, :2]
 
 
+def shortest(char, action, name, at, speed, influence, under):
+    """A turn is written two ways, q and -q, and a strip that fades mixes the numbers: from one way of writing it to the other a hand goes right round.
+    For each fade every turn is written the way of what lies `under` it there, [(action, first frame, last frame, speed)], the uppermost last."""
+    tab, first = table(action), char.f(at)
+    fades = [(p + q) / 2 for (p, v), (q, w) in zip(influence, influence[1:]) if q > p and v != w]
+    if not fades:
+        return action
+    for path, v in tab.items():
+        if "quaternion" not in path:
+            continue
+        seen = []
+        for t in fades:
+            f, i = char.f(t), int(round((char.f(t) - first) * speed))
+            for act, a, b, pace in reversed(under) if i < len(v) else ():
+                fc = [curves(act, act.slots[0]).find(path, index=k) for k in range(4)] if a <= f <= b else [None]
+                if None not in fc:
+                    q = np.array([c.evaluate(1 + (f - a) * pace) for c in fc])
+                    seen.append((i, 1.0 if q @ v[i] >= 0 else -1.0))
+                    break
+        if seen:
+            i = np.arange(len(v))[:, None] - np.array([s[0] for s in seen])[None]
+            tab[path] = v * np.array([s[1] for s in seen])[np.abs(i).argmin(1)][:, None]
+    out = write(char, name, tab)
+    for fc in curves(out, out.slots[0]):
+        if "quaternion" not in fc.data_path:
+            continue
+        v = tab[fc.data_path]
+        if v[:, 0].mean() < 0:  # `write` has turned it round
+            for k in fc.keyframe_points:
+                k.co[1] = -k.co[1]
+        for i in np.nonzero((v[1:] * v[:-1]).sum(1) < 0)[0]:  # between two fades, where nothing is mixed, the way of writing may change
+            fc.keyframe_points[int(i)].interpolation = "CONSTANT"
+        fc.update()
+    return out
+
+
 def exaggerate(char, action, name, amount):
     """Pushes each part further from its own average pose: `amount` = {part: factor}; hands are pushed in the chest's space."""
     from acting import of_part

@@ -654,10 +654,12 @@ def build(char, spec, name, clips=None):
         walk, P = path(char, spec)
         gone = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))])
     char.goes = P
-    char.layer(poses(char, spec, name + ".poses", P), 0, "REPLACE")
+    posed = poses(char, spec, name + ".poses", P)
+    char.layer(posed, 0, "REPLACE")
     if walk:
         char.layer(walk, 0, "REPLACE")
     sec = spec["seconds"]
+    under = [(x, 1.0, char.f(sec), 1.0) for x in (posed, walk) if x]
     went = 0, np.zeros((1, 2))  # from which frame on, and where, the last clip with legs has the hips
     for i, c in enumerate(spec.get("clips", [])):
         a, label = clips[c["clip"]], "%s.%d" % (c["clip"], i)
@@ -695,7 +697,10 @@ def build(char, spec, name, clips=None):
         over = any(d["at"] + 0.3 <= until + 1e-6 and d.get("until", sec) >= until and "influence" not in d and set(d.get("parts") or whole) >= set(c.get("parts") or whole)
                    for d in spec["clips"][i + 1:])
         ease = [[c["at"], 1.0 if c["at"] <= 0 else 0.0], [min(c["at"] + 0.3, until), 1.0], [max(until - 0.3, c["at"]), 1.0], [until, 1.0 if until >= sec or over else 0.0]]
-        char.layer(a, c["at"], "REPLACE", 1.0 if paced else speed, influence=c.get("influence") or ease, end=until, hold=c.get("hold", False))
+        speed, ease = 1.0 if paced else speed, c.get("influence") or ease
+        a = edits.shortest(char, a, label + ".short", c["at"], speed, ease, under)
+        under.append((a, char.f(c["at"]), char.f(until), speed))
+        char.layer(a, c["at"], "REPLACE", speed, influence=ease, end=until, hold=c.get("hold", False))
     laughs = [l for l in spec.get("layers", []) if "laugh" in l]
     if laughs:
         char.layer(laugh(char, sec, laughs, spec.get("style", {}).get("laugh")), 0, "COMBINE")
