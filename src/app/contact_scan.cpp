@@ -67,6 +67,7 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         engine.setDetailLimits(scene::DetailLimits::offlineDefault());
         engine.setSeekFrameRate(key.fps);
         composition->setContactRecording(true);
+        composition->setContactResponses(false); // nothing here is drawn
         composition->setContactMeasuring(true);
         FrameTime first;
         engine.update(first); // the first frame, which finishes setting the piece up

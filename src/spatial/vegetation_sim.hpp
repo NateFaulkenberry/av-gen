@@ -48,7 +48,6 @@ public:
         wind::WindUniforms wind{};
         wind::MotionResponse response{};
         wind::VegetationMotion motion{};
-        const wind::DisturbanceField* disturbances = nullptr;
     };
 
     // Rebuilt when the scatter changes, never per frame.

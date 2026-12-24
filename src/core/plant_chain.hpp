@@ -34,59 +34,6 @@
 
 namespace avgen::wind {
 
-// ---- localised disturbance (P5) ----------------------------------------------------------------
-
-// A push through the vegetation: a body moving through it, something landing, a downdraught. It
-// decays with distance from `position` and with time since it was raised, and it is deliberately a
-// small bounded set -- a disturbance costs every *active* plant a distance test, so an unbounded
-// list would turn the one cost that scales with the active set into one that does not.
-struct Disturbance {
-    glm::vec3 position{0.0f};
-    glm::vec3 direction{0.0f}; // the way it pushes; normalised on insertion (zero = radially out)
-    float radius = 1.0f;       // metres; beyond this it does nothing at all
-    float strength = 0.0f;     // metres per second squared at the centre, at age 0
-    float duration = 0.5f;     // seconds until it is spent
-    float age = 0.0f;          // seconds since it was raised
-
-    [[nodiscard]] bool spent() const { return age >= duration || strength <= 0.0f || radius <= 0.0f; }
-};
-
-inline constexpr int kMaxDisturbances = 16;
-
-// How a body moving through the vegetation raises one. The wake is a *persistent* slot rather than
-// an impulse per frame: a camera walking through a meadow is a continuous presence, and pushing a
-// new impulse every frame would evict every other disturbance in sixteen frames.
-using CameraWake = CameraWakeParams; // the authored form is the whole model; see core/wind.hpp
-
-// The live set. Cheap to copy; one of these is shared by every simulated layer.
-class DisturbanceField {
-public:
-    // Adds one, normalising `direction`. When the set is full the weakest live entry is replaced,
-    // and if every live entry is stronger the new one is dropped: the cost stays bounded either way.
-    void add(const Disturbance& d);
-    void clear();
-    // Ages every entry and retires the spent ones. Also decays the camera wake when the body stops.
-    void advance(float dt);
-    // Points the camera wake at a body moving at `velocity` (metres per second). Call once a frame.
-    void trackBody(const glm::vec3& position, const glm::vec3& velocity, const CameraWake& cfg);
-
-    [[nodiscard]] std::span<const Disturbance> items() const { return {items_.data(), count_}; }
-    [[nodiscard]] std::size_t count() const { return count_; }
-    [[nodiscard]] bool empty() const { return count_ == 0; }
-
-    // The acceleration a plant rooted at `p` feels, in metres per second squared. Spatial falloff
-    // is (1 - (d/r)^2)^2 -- smooth at the rim, so a plant never snaps as the radius passes it --
-    // and the temporal one is (1 - age/duration)^2.
-    [[nodiscard]] glm::vec3 accelerationAt(const glm::vec3& p) const;
-    // Whether anything reaches `p` at all: the wake test for a sleeping plant, which must be
-    // cheaper than the acceleration and must never miss a disturbance the acceleration would find.
-    [[nodiscard]] bool reaches(const glm::vec3& p) const;
-
-private:
-    std::array<Disturbance, kMaxDisturbances> items_{};
-    std::size_t count_ = 0;
-};
-
 // ---- the chain ---------------------------------------------------------------------------------
 
 // Four movable points and a pinned root. Fewer than three cannot show a whip (the tip needs to lag
@@ -159,7 +106,7 @@ static_assert(sizeof(PlantChain) == 8 * sizeof(glm::vec3) + 8);
 // species stays stable at any frame rate, and the count is capped so a hitch cannot turn into a
 // spiral. `driveBend` is the tip offset Tier 0 would ask for right now (plant heights) -- the chain
 // is driven *toward* it rather than set to it, and that difference is the whole of Tier 1.
-// `worldAccel` is any extra acceleration in metres per second squared (disturbances).
+// `worldAccel` is any extra acceleration in metres per second squared.
 void stepChain(PlantChain& chain, const ChainTuning& t, const glm::vec2& driveBend,
                const glm::vec3& worldAccel, float height, float maxLean, float dt);
 

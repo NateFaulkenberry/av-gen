@@ -1,0 +1,67 @@
+{
+ "format": "avgen-project",
+ "version": 4,
+ "app": {
+  "name": "avgen",
+  "version": "0.1.0"
+ },
+ "assets": {
+  "scene": {
+   "kind": "composition",
+   "path": {
+    "path": "contact-meadow.scene.json"
+   }
+  }
+ },
+ "parameters": {},
+ "timeline": {
+  "tracks": [
+   {
+    "target": "nodes/craft/position",
+    "component": -1,
+    "enabled": true,
+    "mode": "replace",
+    "timeBase": "seconds",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "interp": "easeInOut",
+      "time": 0.0,
+      "value": [
+       5.5,
+       9.0,
+       -5.0
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 6.0,
+      "value": [
+       5.5,
+       9.0,
+       -5.0
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 11.0,
+      "value": [
+       5.5,
+       0.32,
+       -5.0
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 30.0,
+      "value": [
+       5.5,
+       0.32,
+       -5.0
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

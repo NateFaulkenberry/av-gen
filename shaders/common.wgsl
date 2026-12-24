@@ -223,6 +223,8 @@ struct FrameUniforms {
     //   ADR-2126).
     pulseInfo: vec4<f32>,
     pulses: array<vec4<f32>, 48>, // 4 x world::kMaxPulseFronts
+    contactMap: vec4<f32>, // ADR-3235: xy = the contact map's middle (world xz), z = 1 / its metres across, w = 1 when it was drawn
+    contactBounds: vec4<f32>, // ADR-3235: the world xz (low, high) outside which nothing is pressed, now or a frame ago
     portalClip: vec4<f32>, // Gate C 2: n.p + w < 0 is behind a portal's exit wall (not drawn by camera passes)
 };
 
@@ -299,6 +301,9 @@ struct ObjectUniforms {
     // Morph targets (pbr_skinned.wgsl), skinned draws only: x = first offset in morphDeltas (vec4s), y = vertex count,
     // z = the active-target record in the rig's slice (mat4s; z + 1 is last frame's), w = 1 when it morphs (0 = off).
     morph: vec4<f32>,
+    // ADR-3235: a plant that leans when something passes. x = how much (0 = it does not), y = its root's height and z =
+    // its own height: in the world for a mesh, in the source's space (as windPlant) for copies.
+    press: vec4<f32>,
 };
 
 // ADR-703 (FXL): one owner's folded effect state, 16 lanes. Mirrors world::EntityFxRecord; the
@@ -751,6 +756,10 @@ fn pulseCloud(p: vec3<f32>) -> vec4<f32> {
 // by `applyFog`, and only when `frame.fogSky.x` is above zero.
 @group(0) @binding(16) var fogSkyTex: texture_2d<f32>;
 @group(0) @binding(17) var fogSkySampler: sampler;
+// ADR-3235: what bodies press aside, from above (contact_map.wgsl): layer 0 now, layer 1 a frame ago. Read by vertex
+// stages only, through `contactPush`, and only when `frame.contactMap.w` says it was drawn.
+@group(0) @binding(13) var contactMapTex: texture_2d_array<f32>;
+@group(0) @binding(14) var contactMapSampler: sampler;
 
 // ADR-055's wind field, and ADR-360's reason for hoisting it here from procedural.wgsl: the mesh
 // vertex stage below now deforms too, and wind.wgsl needs `frame`, so it has to come after the
@@ -900,9 +909,53 @@ fn meshSwayOffset(worldPos: vec3<f32>, t: f32) -> vec3<f32> {
     return bendDisplacement(worldPos.y, bend, object.swayTiming, plant, 1.0);
 }
 
+// ADR-3235. Which way, and how hard (0..1), the ground's plants are pressed at a place. `layer` 1 is a frame ago.
+fn contactPush(p: vec3<f32>, layer: i32) -> vec2<f32> {
+    let uv = (p.xz - frame.contactMap.xy) * frame.contactMap.z + vec2<f32>(0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return vec2<f32>(0.0);
+    }
+    let t = textureSampleLevel(contactMapTex, contactMapSampler, uv, layer, 0.0);
+    return vec2<f32>(t.x - t.y, t.z - t.w);
+}
+
+const kPressOver: f32 = 1.35; // radians
+
+// The lean of a point `y` up a plant standing where `p` is: about its own root, more the higher, and shorter as it
+// lies down. `scaleY` is a copy's own scale. contact::plantGive is the same as `give`.
+fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
+    let push = contactPush(p, layer);
+    if (all(push == vec2<f32>(0.0))) {
+        return vec3<f32>(0.0);
+    }
+    let give = object.press.x * 0.95 / (1.0 + pow(max(object.press.z * scaleY, 0.0) / 1.4, 2.2));
+    // An arc that keeps the plant's length: the tip goes over by up to `kPressOver`, the root not at all.
+    let hard = length(push);
+    let h = clamp((y - object.press.y) / max(object.press.z, 1e-4), 0.0, 1.0);
+    let angle = kPressOver * min(hard, 1.0) * give * pow(h, 0.4);
+    let up = h * object.press.z * scaleY;
+    let out = push / hard * (sin(angle) * up);
+    return vec3<f32>(out.x, (cos(angle) - 1.0) * up, out.y);
+}
+
+// Whether something may press a plant that stands at `at` and is `wide` metres to a side. Most plants in most views are
+// near nothing that moves, and this is all they pay, in the shadow and depth passes too.
+fn plantsPressed(at: vec3<f32>, wide: f32) -> bool {
+    return object.press.x > 0.0 && frame.contactMap.w > 0.0 && all(at.xz + wide > frame.contactBounds.xy) &&
+           all(at.xz - wide < frame.contactBounds.zw);
+}
+
+fn meshPressOffset(worldPos: vec3<f32>, layer: i32) -> vec3<f32> {
+    if (!plantsPressed(worldPos, 0.0)) {
+        return vec3<f32>(0.0);
+    }
+    return pressLean(worldPos.y, worldPos, 1.0, layer);
+}
+
 fn meshWorld(in: VertexIn) -> vec4<f32> {
     let world = object.model * vec4<f32>(in.position, 1.0);
-    return vec4<f32>(world.xyz + meshWindOffset(world.xyz, frame.params.x) + meshSwayOffset(world.xyz, frame.params.x),
+    return vec4<f32>(world.xyz + meshWindOffset(world.xyz, frame.params.x) + meshSwayOffset(world.xyz, frame.params.x) +
+                         meshPressOffset(world.xyz, 0),
                      world.w);
 }
 
@@ -911,7 +964,7 @@ fn meshWorld(in: VertexIn) -> vec4<f32> {
 fn meshPrevWorld(in: VertexIn) -> vec4<f32> {
     let prevWorld = object.prevModel * vec4<f32>(in.position, 1.0);
     return vec4<f32>(prevWorld.xyz + meshWindOffset(prevWorld.xyz, object.windTune.w) +
-                         meshSwayOffset(prevWorld.xyz, object.windTune.w),
+                         meshSwayOffset(prevWorld.xyz, object.windTune.w) + meshPressOffset(prevWorld.xyz, 1),
                      prevWorld.w);
 }
 

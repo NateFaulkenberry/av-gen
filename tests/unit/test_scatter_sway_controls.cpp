@@ -131,6 +131,7 @@ const std::vector<Reach> kReach{
     {"bendLimit", "bends at most (x its height)", true},
     {"bendCurve", "bends along (1 = the whole stem, 3 = the tip)", true},
     {"amplitudeVariance", "difference between plants (+- of its sway)", true},
+    {"givesWay", "gives way to what passes (0 = stands firm)", true},
 };
 
 } // namespace

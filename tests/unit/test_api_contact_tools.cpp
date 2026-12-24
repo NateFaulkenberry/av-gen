@@ -196,6 +196,31 @@ TEST_CASE("an explanation says yes, no and why not", "[contact][api][tools][adr3
     CHECK(rig.scans == 1);
 }
 
+TEST_CASE("an answer says which plants bent, how far and which stood firm", "[contact][api][tools][adr3235]") {
+    Rig rig(clearingFile());
+    const json q = rig.ask("contact.query", json{{"end", 6.0}, {"with", "plant"}});
+    INFO(q.dump());
+    REQUIRE_FALSE(q.at("plants").empty());
+    double most = 0.0;
+    for (const json& p : q.at("plants")) {
+        most = std::max(most, p.at("bend").get<double>());
+        if (p.at("bend").get<double>() >= 0.02) {
+            CHECK(p.at("uprightAt").get<double>() > 0.0);
+        }
+    }
+    CHECK(most > 0.05);
+    CHECK(most <= 1.0);
+    const json r = rig.ask("contact.responses", json{{"end", 6.0}});
+    INFO(r.dump());
+    CHECK(r.at("fired").get<int>() > 0);
+    CHECK(r.at("fired").get<int>() + r.at("suppressed").get<int>() == rig.ask("contact.query", json{{"end", 6.0}, {"with", "plant"}, {"limit", 0}}).at("total").get<int>());
+    for (const json& one : r.at("responses")) {
+        CHECK(one.at("do") == "bend");
+        CHECK(one.contains(one.at("fired").get<bool>() ? "bend" : "reason"));
+    }
+    CHECK(rig.scans == 1);
+}
+
 TEST_CASE("a refusal says what to ask instead", "[contact][api][tools][adr3233]") {
     Rig rig(clearingFile());
     CHECK(rig.refusal("contact.query", json::object()).recovery.find("end") != std::string::npos); // no sound, no shots

@@ -458,7 +458,7 @@ struct CompositionNode {
     // apart from "wrote the defaults".
     wind::VegetationMotion motion;
     bool motionAuthored = false;
-    std::array<params::Parameter<float>*, 9> swayParams{};
+    std::array<params::Parameter<float>*, 10> swayParams{};
     LimbWindSettings limbs;
     bool limbsAuthored = false;
     params::Parameter<float>* limbStrengthParam = nullptr;
@@ -695,7 +695,7 @@ struct CompositionNode {
         params::Parameter<float>* emissionGain = nullptr;
         params::Parameter<float>* hueOffset = nullptr;
         params::Parameter<float>* emissiveFieldAmount = nullptr;
-        std::array<params::Parameter<float>*, 9> sway{};
+        std::array<params::Parameter<float>*, 10> sway{};
     };
     std::vector<ScatterLayerParameters> scatterParams;
 };
@@ -1051,9 +1051,12 @@ public:
     };
     class PoseReplay; // composition.cpp
     // ADR-3231: what touches what, recorded at the end of every step -- a play's frame, and each step a seek
-    // replays -- and carried in the seek's checkpoints. Off until something reads contacts, and then a scene costs
-    // nothing for them.
+    // replays -- and carried in the seek's checkpoints. A scene records when it has plants and something that moves,
+    // because the plants lean (ADR-3235); this asks for it whatever the scene has. A scene that needs neither pays
+    // nothing.
     void setContactRecording(bool on);
+    // Whether the scene answers what is touched. On, except where only the record is wanted.
+    void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
@@ -2560,18 +2563,28 @@ private:
     std::vector<contact::BodyStep> contactBodies_;
     std::vector<contact::Plan> plannedContacts_;
     bool contactMeasuring_ = false;
+    bool contactsWanted_ = false;   // somebody asked for the record
+    bool contactResponses_ = true;  // the scene may answer
+    bool contactsRespond_ = false;  // and has something that does
+    bool contactsSettled_ = false;  // looked at in a drawn frame since the last flatten
+    std::vector<contact::Present> present_;
+    double pressedAt_ = -1.0; // the second scene_.presses.now is for
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
+    void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
+    void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.
     [[nodiscard]] bool shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
                                         const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
+    // `under` becomes the first surface of a model that stays, below `from`, when that is the higher of the two.
+    void standOnModels(const glm::vec3& from, float reach, GroundSample& under) const;
     [[nodiscard]] contact::Ground contactGround(const glm::vec3& from, float reach) const;
     [[nodiscard]] static Transform composed(const Transform& outer, const Transform& inner);
     std::vector<std::unique_ptr<AnimationSink>> animationSinks_;

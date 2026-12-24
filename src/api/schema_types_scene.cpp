@@ -415,6 +415,7 @@ json motionDef() {
                 {"bendLimit", atLeast(number("Most the tip may travel, as a fraction of its height."), 0)},
                 {"bendCurve", number("Where along its height it bends: 1 the whole stem, 3 mostly the tip.")},
                 {"amplitudeVariance", range(number("How much one copy's sway differs from the next (+- fraction)."), 0, 1)},
+                {"givesWay", atLeast(number("How far it leans from a body passing through it: 1 (the default) as far as a plant of its height would, 0 not at all."), 0)},
                 {"simulate", untyped("Scatters only: which plants near the camera are simulated rather than evaluated.")}},
                "drop"),
         "Sway in the scene wind: the whole model bends about its root, every mesh of it together; copies apart sway "
