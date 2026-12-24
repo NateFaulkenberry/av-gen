@@ -431,6 +431,7 @@ TEST_CASE("a cheap frame is drawn whole once its passes are known", "[gpu][rende
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     renderer.setSplitSubmissions(true);
+    renderer.slicer().forceRows(0); // this case is about the rule, so AVGEN_SLICE_ROWS does not apply to it
     const scene::Scene s = testing::denseEntityGrid(9);
     std::uint32_t last = 1000;
     for (std::uint64_t f = 0; f < 6; ++f) {
