@@ -5227,6 +5227,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     if (!scene.programTextures.empty()) {
         warnUntexturedPaths(scene); // ADR-1642
     }
+    // The tonemap pipeline is created on the frame's way out, and its creation waits for its compile. Metal compiles
+    // pipelines in the order they are asked for, so a first frame that started the compiled-materials variants below
+    // and only then asked for it made the frame loop wait for every one of them -- seconds, cold -- though they are
+    // meant to compile in the background. Asked for first, it is one short compile and the variants queue behind it.
+    if (const auto tonemap = tonemapPipelineFor(target.format); !tonemap) {
+        return std::unexpected(tonemap.error());
+    }
     // ADR-1493: the procedural lit pass's compiled-materials variant follows the programs' structure; ADR-1812: so do
     // the entity, skinned and SDF paths' variants.
     {

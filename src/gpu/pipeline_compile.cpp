@@ -115,6 +115,32 @@ void setPipelineWaitHook(std::function<void(const PipelineCompileProgress&)> hoo
     s.thread = std::this_thread::get_id();
 }
 
+namespace {
+std::mutex gStartLogMutex;
+std::vector<std::string>& startLog() {
+    static auto* log = new std::vector<std::string>(); // never destroyed: a late callback may still note
+    return *log;
+}
+} // namespace
+
+void notePipelineStart(const std::string& label) {
+    const std::lock_guard lock(gStartLogMutex);
+    auto& log = startLog();
+    if (log.size() < 4096) {
+        log.push_back(label);
+    }
+}
+
+std::vector<std::string> pipelineStartLog() {
+    const std::lock_guard lock(gStartLogMutex);
+    return startLog();
+}
+
+void clearPipelineStartLog() {
+    const std::lock_guard lock(gStartLogMutex);
+    startLog().clear();
+}
+
 void notePipelineTime(const char* kind, const std::string& label, double ms) {
     if (timingAll()) {
         log::info("pipeline-timing {} '{}' {:.1f} ms", kind, label, ms);
@@ -123,6 +149,7 @@ void notePipelineTime(const char* kind, const std::string& label, double ms) {
 
 wgpu::RenderPipeline compileRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc) {
     const std::string label = labelOf(desc->label);
+    notePipelineStart(label);
     const auto start = std::chrono::steady_clock::now();
     if (forceSync()) {
         wgpu::RenderPipeline p = device.CreateRenderPipeline(desc);
@@ -213,6 +240,7 @@ void releaseRetainedPipelines(const wgpu::Device& device) {
 void startBackgroundRenderPipeline(const wgpu::Device& device, const wgpu::RenderPipelineDescriptor* desc,
                                    std::shared_ptr<BackgroundPipeline> into) {
     const std::string label = labelOf(desc->label);
+    notePipelineStart(label);
     const auto start = std::chrono::steady_clock::now();
     gStarted.fetch_add(1, std::memory_order_relaxed);
     static_cast<void>(pipelineCountersNoteAsync());
