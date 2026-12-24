@@ -335,7 +335,14 @@ void Composition::refreshContacts() {
 
     // ---- has anything changed since the last time ----
     std::uint64_t h = 0x636F6E74616374ull;
-    const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+    // Counts and versions are small numbers, which a plain xor-and-shift can cancel: 256 copies growing to 320
+    // with their version one higher gave the key it had.
+    const auto mix = [&h](std::uint64_t v) {
+        h += v + 0x9e3779b97f4a7c15ull;
+        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+        h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+        h ^= h >> 31;
+    };
     const auto mixVec = [&](const glm::vec3& v) {
         mix((static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(v.x)) << 32) | std::bit_cast<std::uint32_t>(v.y));
         mix(std::bit_cast<std::uint32_t>(v.z));
