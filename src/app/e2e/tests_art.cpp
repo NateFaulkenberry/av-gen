@@ -74,7 +74,7 @@ void addArtTests(std::vector<TestDef>& out) {
                        for (const char* id : {"e2e_art_houdini_base", "e2e_art_houdini", "e2e_art_blender",
                                               "e2e_art_import", "e2e_place_scatter"}) {
                            const json r = resultOf(d, id);
-                           if (r.value("isError", true)) {
+                           if (!r.is_object() || r.value("isError", true)) {
                                return fmt::format("{} failed: {}", id, r.dump().substr(0, 600));
                            }
                        }
@@ -103,7 +103,7 @@ void addArtTests(std::vector<TestDef>& out) {
                        }
                        // ADR-3145: Houdini's dust volume is the fog's density: its grid loaded the file's 512 values.
                        const json volume = resultOf(d, "e2e_place_volume");
-                       if (volume.value("isError", true)) {
+                       if (!volume.is_object() || volume.value("isError", true)) {
                            return fmt::format("the volume was not placed: {}", volume.dump().substr(0, 600));
                        }
                        if (!fs::is_regular_file(p / "art" / "out" / "e2e_dust.density.f32")) {
