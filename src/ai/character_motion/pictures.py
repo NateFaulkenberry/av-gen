@@ -89,7 +89,7 @@ def aim(cam, lo, hi, degrees, height=0.08, lens=70):
     cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
 
 
-def sheet(path, frames, fps, columns=0, before=None):
+def sheet(path, frames, fps, columns=0, before=None, numbered=False):
     """One picture per frame, side by side, each with its second written on it."""
     sc = bpy.context.scene
     sc.render.use_stamp = True
@@ -102,7 +102,7 @@ def sheet(path, frames, fps, columns=0, before=None):
         sc.frame_set(int(f))
         if before:
             before(i, int(f))
-        sc.render.stamp_note_text = "%.2f s" % ((f - 1) / fps)
+        sc.render.stamp_note_text = ("%d:  " % (i + 1) if numbered else "") + "%.2f s" % ((f - 1) / fps)
         sc.render.filepath = tmp
         bpy.ops.render.render(write_still=True)
         im = bpy.data.images.load(tmp)

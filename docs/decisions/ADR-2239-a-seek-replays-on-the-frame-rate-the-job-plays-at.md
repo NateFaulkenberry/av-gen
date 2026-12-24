@@ -41,6 +41,6 @@ lands somewhere that play never was. ADR-1801's control replay already stepped o
   (about 60 Hz, variable), so a 60 Hz replay is the nearest grid to its own play and a scrub there was never bit-exact
   with a variable-rate play; live mode has no seek replay (its signals are not replayed). Their behaviour is unchanged.
 - Seeking at 24 fps steps fewer times than at 60 Hz, so a render job's seek is cheaper, not dearer.
-- **Not covered (113's review, a follow-up that predates this):** `director_stills`, `trace_sequence` and
-  `directing_record` seek a private engine without a `RenderJob`, so they still replay at 60 Hz; each should call
-  `setSeekFrameRate(fps)` if it ever needs a range to equal a render from 0 at another frame rate.
+- **A private engine that is given a frame rate sets it too** (added 2026-12-24): `render.probe`, `render.coverage` and
+  `trace_sequence`. `render.probe` said "exactly as a render's frame there is evaluated" and at 24 was not (`[probe][adr2239]`).
+- **Not covered:** `director_stills` and `directing_record` have no frame rate of their own; they step and seek at 60.

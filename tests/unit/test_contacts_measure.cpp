@@ -219,6 +219,149 @@ TEST_CASE("measure: what recording contacts costs, and a live run against the sc
                log.records().size(), contacts, unmatched, at(late, 0.5), at(late, 0.95), at(late, 1.0), at(apart, 0.5), at(apart, 0.95), at(apart, 1.0));
 }
 
+// Who sets a foot on a model rather than on terrain, and when. AVGEN_CONTACT_SCENE names the piece.
+TEST_CASE("measure: footfalls on models", "[.][contact-on-models]") {
+    const std::filesystem::path file = subject();
+    const auto engine = opened(file);
+    engine->composition()->setContactRecording(true);
+    engine->update(FrameTime{});
+    engine->seekSeconds(120.0);
+    const contact::ContactLog& log = engine->composition()->contacts()->log();
+    std::map<std::string, int> on;
+    fmt::print("ON MODELS {}\n", file.filename().string());
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        const contact::Record& r = log.records()[i];
+        const std::string name(log.name(r.other));
+        const scene::CompositionNode* node = engine->composition()->findNode(name);
+        if (r.kind != contact::Kind::Foot || name.empty() || (node != nullptr && node->kind == scene::NodeKind::Terrain) || name == "ground") {
+            continue;
+        }
+        if (on[std::string(log.name(r.entity)) + " on " + name]++ == 0) {
+            fmt::print("  {} on {} at {:.2f} s, height {:.2f}\n", log.name(r.entity), name, r.begin, r.point.y);
+        }
+    }
+    for (const auto& [who, n] : on) {
+        fmt::print("  {}: {}\n", who, n);
+    }
+}
+
+// What plants answering costs each frame of a play, and a seek, on the processor. AVGEN_CONTACT_SCENE names the piece.
+TEST_CASE("measure: what bending plants costs", "[.][contact-press-cost]") {
+    const std::filesystem::path file = subject();
+    std::vector<double> frame[2], seek[2];
+    std::size_t most = 0;
+    std::size_t plants = 0;
+    bool records = false;
+    for (int round = 0; round < 3; ++round) {
+        for (const int on : {0, 1}) {
+            auto engine = opened(file);
+            engine->composition()->setContactResponses(on != 0);
+            engine->setSeekFrameRate(60.0);
+            engine->seekSeconds(0.0);
+            FixedStepClock clock(60.0);
+            clock.restartAt(0.0);
+            for (double now = 0.0; now < 10.0;) {
+                const FrameTime t = engine->tick(clock);
+                engine->setViewport(640, 360);
+                const double ms = millisecondsOf([&] { engine->update(t); });
+                if (now > 1.0) {
+                    frame[on].push_back(ms);
+                }
+                now = t.renderTime;
+                most = std::max(most, engine->composition()->scene().presses.now.size());
+            }
+            if (on != 0) {
+                records = engine->composition()->contacts() != nullptr;
+                plants = records ? engine->composition()->contacts()->plants().size() : 0;
+            }
+            seek[on].push_back(millisecondsOf([&] { engine->seekSeconds(20.0); }));
+        }
+    }
+    for (auto& v : frame) {
+        std::sort(v.begin(), v.end());
+    }
+    const auto at = [](const std::vector<double>& v, double q) { return v[static_cast<std::size_t>(q * static_cast<double>(v.size() - 1))]; };
+    fmt::print("PRESSES {}\n  records {}, {} plants, at most {} presses in a frame\n", file.filename().string(), records, plants, most);
+    fmt::print("  a played frame: median {:.3f} ms without, {:.3f} ms with; 95% {:.3f} and {:.3f}\n", at(frame[0], 0.5), at(frame[1], 0.5),
+               at(frame[0], 0.95), at(frame[1], 0.95));
+    fmt::print("  a seek to 20 s: {:.1f} ms without, {:.1f} ms with\n", *std::min_element(seek[0].begin(), seek[0].end()),
+               *std::min_element(seek[1].begin(), seek[1].end()));
+}
+
+// Where every foot that the ground drives is drawn, once a second, for comparing two builds; and how far a scrub to a second
+// is from a play that reached it. AVGEN_CONTACT_SCENE names the piece, AVGEN_CONTACT_OUT the file, AVGEN_CONTACT_SECONDS how long.
+TEST_CASE("measure: where planted feet are drawn", "[.][contact-planted-feet]") {
+    const std::filesystem::path file = subject();
+    const char* given = std::getenv("AVGEN_CONTACT_SECONDS");
+    const int seconds = given != nullptr ? std::atoi(given) : 60;
+    using Feet = std::map<std::string, glm::vec3>;
+    const auto feetOf = [](app::Engine& engine) {
+        Feet out;
+        const scene::Composition& comp = *engine.composition();
+        for (const auto& node : comp.nodes()) {
+            for (const scene::RigId id : node->rigs) {
+                const scene::SkinnedRig& rig = comp.scene().rigs[id];
+                std::vector<glm::mat4> model;
+                for (const scene::PoseLayer& layer : rig.layers.layers()) {
+                    const int joint = layer.kind == scene::PoseLayerKind::Foot && layer.drive == scene::PoseLayerDrive::Ground ? rig.skeleton.find(layer.chainTip) : -1;
+                    if (joint < 0) {
+                        continue;
+                    }
+                    if (model.empty()) {
+                        scene::poseToModel(rig.skeleton, rig.pose, model);
+                    }
+                    out[node->name + "/" + layer.chainTip] = glm::vec3(comp.nodeWorldTransform(*node).matrix() * model[static_cast<std::size_t>(joint)][3]);
+                }
+            }
+        }
+        return out;
+    };
+    const auto start = [&] {
+        auto engine = opened(file);
+        engine->setDetailLimits(scene::DetailLimits::offlineDefault());
+        engine->setSeekFrameRate(60.0);
+        engine->setViewport(640, 360);
+        return engine;
+    };
+    std::vector<Feet> played;
+    {
+        auto engine = start();
+        engine->seekSeconds(0.0);
+        FixedStepClock clock(60.0);
+        clock.restartAt(0.0);
+        for (int f = 0; f <= seconds * 60; ++f) {
+            engine->update(engine->tick(clock));
+            if (f % 60 == 0) {
+                played.push_back(feetOf(*engine));
+            }
+        }
+    }
+    if (const char* out = std::getenv("AVGEN_CONTACT_OUT")) {
+        std::ofstream to(out);
+        for (std::size_t s = 0; s < played.size(); ++s) {
+            for (const auto& [who, at] : played[s]) {
+                to << fmt::format("{}\t{}\t{:.6f}\t{:.6f}\t{:.6f}\n", s, who, at.x, at.y, at.z);
+            }
+        }
+    }
+    float worst = 0.0f;
+    for (const int s : {seconds / 5, seconds / 2, seconds}) {
+        auto engine = start();
+        engine->seekSeconds(static_cast<double>(s));
+        FixedStepClock clock(60.0);
+        clock.restartAt(static_cast<double>(s));
+        engine->update(engine->tick(clock));
+        for (const auto& [who, at] : feetOf(*engine)) {
+            const float apart = glm::length(at - played[static_cast<std::size_t>(s)].at(who));
+            worst = std::max(worst, apart);
+            if (apart > 0.001f) {
+                fmt::print("  at {} s, {}: {:.4f} m\n", s, who, apart);
+            }
+        }
+    }
+    fmt::print("PLANTED {}: {} feet over {} s; a scrub is at most {:.6f} m from a play\n", file.filename().string(), played.front().size(), seconds, worst);
+}
+
 // Which way of getting to a second changes what touched what, and where everyone stands. AVGEN_CONTACT_SCENE names the piece.
 TEST_CASE("measure: contacts by every way of getting there", "[.][contact-ways]") {
     const std::filesystem::path file = subject();

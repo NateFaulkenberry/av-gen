@@ -32,7 +32,15 @@ enum class State : std::uint8_t {
 };
 enum class Origin : std::uint8_t { Detected, Interaction, Authored };
 enum class With : std::uint8_t { Ground, Water, Plant, Character, Object };
-enum class Reason : std::uint8_t { None, AboveGround, LegAtFullReach, NoGround };
+enum class Reason : std::uint8_t {
+    None,
+    AboveGround,
+    LegAtFullReach,
+    NoGround,
+    NotThere,    // a planned contact (ADR-3284): one of the two is not in the scene at that second
+    OutOfReach,  // planned, and the two were too far apart
+    NotMeasured, // planned, and the scene may have moved the hand after the clip placed it
+};
 
 [[nodiscard]] const char* kindName(Kind kind);
 [[nodiscard]] const char* stateName(State state);
@@ -87,7 +95,18 @@ struct PathSample {
     glm::vec3 direction{0.0f, 0.0f, 1.0f};
     float radius = 0.0f;
     float height = 0.0f;
+    float above = 0.0f; // metres from the ground to its lowest point; far when nothing is under it
+    bool went = false;  // it came here over the ground, along `direction`: not where it began, and not straight down
     [[nodiscard]] bool operator==(const PathSample&) const = default;
+};
+
+// A body as it is this instant.
+struct Present {
+    glm::vec3 base{0.0f}; // under its middle, at its lowest
+    glm::vec3 direction{0.0f, 0.0f, 1.0f};
+    float radius = 0.0f;
+    float above = 0.0f; // metres from the ground to its lowest point
+    float along = 0.0f; // 0..1: how much of what it presses goes along `direction`; the rest is outwards
 };
 
 // An append-only list whose snapshots share its chunks.

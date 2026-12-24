@@ -400,30 +400,20 @@ TEST_CASE("a performance that limits adjustment comes in and goes out without a 
 TEST_CASE("an adjusted performance is the same played, sought and rendered from part-way",
           "[seq][animation][seek][determinism][adr3280]") {
     for (const double fps : {60.0, 30.0, 24.0}) {
-        for (const std::string adjust : {"height", "final"}) {
+        for (const std::string adjust : {"fit", "height", "final"}) {
             const auto play = onStage(setting(), actors(adjust, everyBody()));
             const auto seek = onStage(setting(), actors(adjust, everyBody()));
             const auto range = onStage(setting(), actors(adjust, everyBody()));
             const long long start = std::llround((kFrom + 0.1) * fps); // inside the fade
+            // As a render job does (ADR-2239): a seek replays on the grid of the play it is compared with.
+            seek->setSeekFrameRate(fps);
+            range->setSeekFrameRate(fps);
             draw(*seek, 0, fps);
             range->seekSeconds(static_cast<double>(start) / fps);
             int landed = 0;
-            // To the bit where a replay steps as the play does, 60 a second. A play at 30 or 24 integrates a body in longer
-            // steps than a replay, which moves a joint by hundredths of a millimetre while the performance has the body. Once it
-            // is handed back, its gait after a seek is up to 30 mm from its gait in a play at those rates; so it is with "fit", with no
-            // cue changed at all, and it is not judged here.
             const auto near = [&](app::Engine& a, app::Engine& b, const std::string& body) {
-                if (fps == 60.0) {
-                    CHECK(rigOf(a, body).palette == rigOf(b, body).palette);
-                    CHECK(worldOf(a, body) == worldOf(b, body));
-                    return;
-                }
-                for (const std::string& name : kWatched) {
-                    const auto on = [&](app::Engine& e) {
-                        return glm::vec3(worldOf(e, body) * glm::vec4(joint(e, body, name) / 0.02f, 1.0f));
-                    };
-                    CHECK(glm::length(on(a) - on(b)) < 0.00005f);
-                }
+                CHECK(rigOf(a, body).palette == rigOf(b, body).palette);
+                CHECK(worldOf(a, body) == worldOf(b, body));
             };
             for (long long f = 0; f <= std::llround(6.0 * fps); ++f) {
                 draw(*play, f, fps);
@@ -439,7 +429,7 @@ TEST_CASE("an adjusted performance is the same played, sought and rendered from 
                 }
                 for (const std::string body : {"planted", "locked"}) {
                     INFO(body << ", " << adjust << " at " << now << " s, " << fps << " a second");
-                    if (land && (fps == 60.0 || now < kTo)) {
+                    if (land) {
                         near(*play, *seek, body);
                     }
                     if (f >= start) {

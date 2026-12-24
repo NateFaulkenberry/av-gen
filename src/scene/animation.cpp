@@ -856,6 +856,7 @@ RigStats updateRigs(Scene& scene, const FrameTime& time) {
         SkinnedRig& rig = scene.rigs[i];
         if (!rig.enabled || !rig.valid() || nearest[i] == std::numeric_limits<float>::max()) {
             rig.hold();
+            rig.reseedAfterDiscontinuity(); // shown again, it was nowhere the frame before (ADR-3237)
             ++stats.culled;
             continue;
         }

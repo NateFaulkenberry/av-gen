@@ -118,6 +118,7 @@ public:
         // sequence is the same picture as a single trace: one update at dt 0 and one at a frame's
         // worth, both at the start time. It is not a step -- it lets anything that reacts to being
         // placed somewhere settle before the first frame is measured.
+        engine_.setSeekFrameRate(range.fps); // ADR-2239: a range starts where a sequence from zero at this rate is
         engine_.seekSeconds(range.startSeconds);
         engine_.update(FrameTime{range.startSeconds, 0.0, 0});
         engine_.update(FrameTime{range.startSeconds, 1.0 / std::max(range.fps, 1e-6), 1});

@@ -679,6 +679,8 @@ struct ProceduralGeometry {
     // base and the crown cannot come off the trunk. Unset (one material, a primitive) is the mesh's own bounds.
     // Runtime only: set where the parts are made, never authored or saved.
     std::optional<std::pair<glm::vec3, glm::vec3>> windFrame;
+    // ADR-3235: its copies are plants that lean when something passes: Entity::Press::give. Runtime only, like windFrame.
+    float pressGive = 0.0f;
     // Spatial processing (ADR-024/025). Structural: `pointOps` run on the point cloud at rebuild
     // (after distribution + variation, before projection), in order. Per frame: `effectors`
     // (≤ kMaxEffectors) act on the instance records on the GPU (CPU reference:

@@ -3,14 +3,17 @@
 #include "ai/performance_format.hpp"
 
 #include "assets/gltf_loader.hpp"
+#include "contact/planned.hpp"
 #include "scene/animation.hpp"
 #include "scene/scene.hpp"
 #include "scene/skeleton.hpp"
 
 #include <fmt/format.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -38,6 +41,9 @@ constexpr float kReach = 0.010f;
 constexpr float kLoopPlace = 0.010f;
 constexpr float kLoopTurn = 3.0f;
 constexpr float kEngine = 0.0001f;
+constexpr float kGaze = 25.0f; // degrees between where a face points and what it was to look at
+constexpr float kEyes = 0.07f; // above the head's joint
+constexpr float kFace = 0.02f;
 
 struct Loaded {
     scene::Scene scene;
@@ -162,6 +168,17 @@ Result<MadeTake> readMadeTake(const json& doc) try {
     }
     for (const json& a : most(doc.at("asked"), 1000)) {
         m.reaches.push_back({name(a.at("joint")), name(a.at("side")), finite(a.at("at")), a.at("frame").get<int>(), place(a.at("point"))});
+    }
+    for (const json& l : most(doc.value("looks", json::array()), 1000)) { // absent in takes from before ADR-3286
+        m.looks.push_back({name(l.at("joint")), name(l.at("what")), finite(l.at("at")), l.at("frame").get<int>(), place(l.at("point"))});
+    }
+    for (const auto& [shape, weights] : most(doc.value("face", json::object()), 200).items()) {
+        if (weights.size() != static_cast<std::size_t>(m.frames)) {
+            return fail("the take has {} weights of the face's '{}' for {} frames", weights.size(), shortText(shape, 60), m.frames);
+        }
+        for (const json& w : weights) {
+            m.face[shape].push_back(static_cast<float>(finite(w)));
+        }
     }
     for (const auto& [side, joints] : most(doc.at("feet"), 2).items()) {
         for (const json& j : most(joints, 2)) {
@@ -426,6 +443,64 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
     }
     report.measured["reachMissMm"] = std::round(missWorst * 1000.0f);
 
+    // A head that was turned to somebody.
+    float gazeWorst = 0.0f;
+    for (const MadeTake::Look& l : made.looks) {
+        const auto j = joint(l.joint);
+        if (!j || l.frame < 0 || static_cast<std::size_t>(l.frame) >= frames) {
+            continue;
+        }
+        const glm::mat4& head = model[static_cast<std::size_t>(l.frame)][*j];
+        const float a = glm::radians(made.facing);
+        const glm::vec3 looks = turnOf(head) * glm::inverse(turnOf(rest[*j])) * glm::vec3(std::sin(a), 0.0f, std::cos(a));
+        const glm::vec3 to = l.point - (glm::vec3(head[3]) + glm::vec3(0.0f, kEyes * unit, 0.0f));
+        if (glm::length(to) < 1.0e-4f) {
+            continue;
+        }
+        const float off = glm::degrees(std::acos(std::clamp(glm::dot(looks, glm::normalize(to)), -1.0f, 1.0f)));
+        gazeWorst = std::max(gazeWorst, off);
+        if (off > kGaze) {
+            find("gaze", fmt::format("the face points {:.0f} degrees away from {} at {:.2f} s: a neck turns only so far, turn the trunk or the hips too", off, l.what, l.at),
+                 l.at, l.joint);
+        }
+    }
+    if (!made.looks.empty()) {
+        report.measured["gazeOffDegrees"] = std::round(gazeWorst);
+    }
+
+    // The face, as the engine will weigh its shapes.
+    if (!made.face.empty()) {
+        float off = 0.0f;
+        std::string shape;
+        double at = 0.0;
+        scene::Pose pose = scene::restPose(rig.skeleton);
+        for (std::size_t f = 0; f < frames; ++f) {
+            scene::setRestPose(rig.skeleton, pose);
+            scene::sampleClip(*clip, clip->start + static_cast<float>(static_cast<double>(f) / made.fps), pose);
+            for (const auto& [name, weights] : made.face) {
+                bool found = false;
+                for (std::size_t m = 0; m < rig.skeleton.morphNames.size() && m < pose.weights.size(); ++m) {
+                    if (rig.skeleton.morphNames[m] == name) {
+                        found = true;
+                        if (const float d = std::abs(pose.weights[m] - weights[f]); d > off) {
+                            off = d;
+                            shape = name;
+                            at = static_cast<double>(f) / made.fps;
+                        }
+                    }
+                }
+                if (!found && off < 1.0f) {
+                    off = 1.0f;
+                    shape = name;
+                }
+            }
+        }
+        report.measured["faceOff"] = std::round(off * 1000.0f) / 1000.0f;
+        if (off > kFace) {
+            find("face", fmt::format("the engine's '{}' is {:.2f} away from what was asked", shape, off), at);
+        }
+    }
+
     if (loop) {
         float place = 0.0f;
         float turn = 0.0f;
@@ -516,7 +591,378 @@ Result<double> compareClips(const fs::path& a, const fs::path& b, const std::str
             worst = std::max(worst, static_cast<double>(glm::length(glm::vec3(pa[f][j][3]) - glm::vec3(pb[f][it->second][3]))));
         }
     }
+    // A face that got lost or changed on the way is another performance, however well the joints agree.
+    const auto faces = [&](const scene::SkinnedRig& rig, const scene::AnimationClip& c) {
+        std::vector<std::multimap<std::string, float>> out; // by frame: two meshes may each have a "Smile"
+        scene::Pose pose = scene::restPose(rig.skeleton);
+        for (int f = 0; f < frames; ++f) {
+            scene::setRestPose(rig.skeleton, pose);
+            scene::sampleClip(c, c.start + static_cast<float>(f / fps), pose);
+            auto& now = out.emplace_back();
+            for (std::size_t m = 0; m < rig.skeleton.morphNames.size() && m < pose.weights.size(); ++m) {
+                now.emplace(rig.skeleton.morphNames[m], pose.weights[m]);
+            }
+        }
+        return out;
+    };
+    const auto fa = faces((*first)->rig(), *ca);
+    const auto fb = faces((*second)->rig(), *cb);
+    for (std::size_t f = 0; f < fa.size(); ++f) {
+        if (!std::ranges::equal(fa[f], fb[f], [](const auto& x, const auto& y) { return x.first == y.first; })) {
+            return fail("the face has other shapes in '{}'", b.filename().string());
+        }
+        for (auto x = fa[f].begin(); x != fa[f].end(); x = fa[f].upper_bound(x->first)) {
+            std::vector<float> wa;
+            std::vector<float> wb;
+            for (auto [i, end] = fa[f].equal_range(x->first); i != end; ++i) {
+                wa.push_back(i->second);
+            }
+            for (auto [i, end] = fb[f].equal_range(x->first); i != end; ++i) {
+                wb.push_back(i->second);
+            }
+            std::ranges::sort(wa); // the meshes may come in another order
+            std::ranges::sort(wb);
+            for (std::size_t k = 0; k < wa.size(); ++k) {
+                if (std::abs(wa[k] - wb[k]) > kFace) {
+                    return fail("the face's '{}' is {:.2f} in one file and {:.2f} in the other at {:.2f} s of '{}'", x->first, wa[k], wb[k], static_cast<double>(f) / fps, clip);
+                }
+            }
+        }
+    }
     return worst * 1000.0;
+}
+
+float palmReach(float height) { return contact::plannedReach(height); }
+
+namespace {
+
+struct HandSkin {
+    std::vector<glm::vec3> points;                     // on the stage
+    std::vector<std::array<std::uint32_t, 3>> faces;
+};
+
+// A take, ready to be asked where a hand is at any second.
+struct Posed {
+    std::unique_ptr<Loaded> loaded;
+    const scene::AnimationClip* clip = nullptr;
+    const Palm* palm = nullptr;
+    std::size_t joint = 0;
+    struct Part {
+        const scene::MeshData* mesh = nullptr;
+        std::vector<std::uint32_t> vertices;
+        std::vector<std::array<std::uint32_t, 3>> faces; // into `vertices`
+    };
+    std::vector<Part> parts;
+
+    // The model's space to the stage's at `t`, the performance's own path included.
+    [[nodiscard]] glm::mat4 stage(double t) const {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(palm->at.x, 0.0f, palm->at.y));
+        m = glm::rotate(m, glm::radians(palm->turn), glm::vec3(0.0f, 1.0f, 0.0f));
+        m = glm::scale(m, glm::vec3(palm->scale));
+        const auto& path = palm->made->path;
+        if (!path.empty()) {
+            const double f = std::clamp(t * palm->made->fps, 0.0, static_cast<double>(path.size() - 1));
+            const auto a = static_cast<std::size_t>(f);
+            const std::size_t b = std::min(a + 1, path.size() - 1);
+            const auto w = static_cast<float>(f - static_cast<double>(a));
+            const glm::vec2 at = glm::mix(path[a].at, path[b].at, w);
+            m = glm::translate(m, glm::vec3(at.x, 0.0f, at.y));
+            m = glm::rotate(m, glm::radians(glm::mix(path[a].turn, path[b].turn, w)), glm::vec3(0.0f, 1.0f, 0.0f));
+        }
+        return m;
+    }
+    [[nodiscard]] std::vector<glm::mat4> pose(double t) const {
+        const scene::Skeleton& skeleton = loaded->rig().skeleton;
+        scene::Pose p = scene::restPose(skeleton);
+        scene::sampleClip(*clip, clip->start + static_cast<float>(t), p);
+        std::vector<glm::mat4> model;
+        scene::poseToModel(skeleton, p, model);
+        return model;
+    }
+    [[nodiscard]] HandSkin skin(double t) const {
+        const scene::Skeleton& skeleton = loaded->rig().skeleton;
+        std::vector<glm::mat4> palette;
+        scene::jointPalette(skeleton, pose(t), palette);
+        const glm::mat4 to = stage(t);
+        HandSkin out;
+        for (const Part& part : parts) {
+            const auto base = static_cast<std::uint32_t>(out.points.size());
+            for (const std::uint32_t v : part.vertices) {
+                const scene::SkinInfluence& s = part.mesh->skin[v];
+                glm::vec4 p(0.0f);
+                for (std::size_t k = 0; k < scene::kJointInfluences; ++k) {
+                    if (s.weights[k] > 0.0f && s.joints[k] < palette.size()) {
+                        p += palette[s.joints[k]] * glm::vec4(part.mesh->vertices[v].position, 1.0f) * s.weights[k];
+                    }
+                }
+                out.points.emplace_back(to * glm::vec4(glm::vec3(p) / std::max(p.w, 1.0e-6f), 1.0f));
+            }
+            for (const auto& f : part.faces) {
+                out.faces.push_back({base + f[0], base + f[1], base + f[2]});
+            }
+        }
+        return out;
+    }
+};
+
+Result<Posed> posed(const Palm& palm, bool whole = false) {
+    auto loaded = load(palm.glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    Posed out;
+    out.loaded = std::move(*loaded);
+    out.palm = &palm;
+    const scene::SkinnedRig& rig = out.loaded->rig();
+    out.clip = findClip(rig, palm.made->clip);
+    const int joint = rig.skeleton.find(palm.joint);
+    if (out.clip == nullptr || joint < 0) {
+        return fail("'{}' has no clip '{}' or no joint '{}'", palm.glb.filename().string(), palm.made->clip, palm.joint);
+    }
+    out.joint = static_cast<std::size_t>(joint);
+    std::vector<std::uint8_t> hand(rig.skeleton.palette.size(), 0);
+    for (std::size_t k = 0; k < hand.size(); ++k) {
+        hand[k] = whole || std::ranges::find(palm.joints, rig.skeleton.joints[rig.skeleton.palette[k]].name) != palm.joints.end() ? 1 : 0;
+    }
+    std::set<scene::MeshId> seen;
+    for (const scene::Entity& e : out.loaded->scene.entities) {
+        const std::string own = e.name.substr(e.name.rfind('/') == std::string::npos ? 0 : e.name.rfind('/') + 1);
+        if (e.mesh >= out.loaded->scene.meshes.size() || !seen.insert(e.mesh).second ||
+            (!palm.skin.empty() && std::ranges::find(palm.skin, own) == palm.skin.end())) {
+            continue;
+        }
+        const scene::MeshData& mesh = out.loaded->scene.meshes[e.mesh];
+        Posed::Part part;
+        part.mesh = &mesh;
+        std::map<std::uint32_t, std::uint32_t> index;
+        for (std::uint32_t v = 0; v < mesh.vertices.size() && v < mesh.skin.size(); ++v) {
+            float w = 0.0f;
+            for (std::size_t k = 0; k < scene::kJointInfluences; ++k) {
+                w += mesh.skin[v].joints[k] < hand.size() && hand[mesh.skin[v].joints[k]] != 0 ? mesh.skin[v].weights[k] : 0.0f;
+            }
+            if (w > 0.5f) {
+                index.emplace(v, static_cast<std::uint32_t>(part.vertices.size()));
+                part.vertices.push_back(v);
+            }
+        }
+        for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const auto a = index.find(mesh.indices[i]);
+            const auto b = index.find(mesh.indices[i + 1]);
+            const auto c = index.find(mesh.indices[i + 2]);
+            if (a != index.end() && b != index.end() && c != index.end()) {
+                part.faces.push_back({a->second, b->second, c->second});
+            }
+        }
+        if (!part.faces.empty()) {
+            out.parts.push_back(std::move(part));
+        }
+    }
+    if (out.parts.empty()) {
+        return fail("no skin of '{}' belongs to '{}'", palm.glb.filename().string(), palm.joint);
+    }
+    return out;
+}
+
+glm::vec3 nearestOn(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    const glm::vec3 ab = b - a;
+    const glm::vec3 ac = c - a;
+    const glm::vec3 ap = p - a;
+    const float d1 = glm::dot(ab, ap);
+    const float d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) {
+        return a;
+    }
+    const glm::vec3 bp = p - b;
+    const float d3 = glm::dot(ab, bp);
+    const float d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) {
+        return b;
+    }
+    const float vc = (d1 * d4) - (d3 * d2);
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    const glm::vec3 cp = p - c;
+    const float d5 = glm::dot(ab, cp);
+    const float d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) {
+        return c;
+    }
+    const float vb = (d5 * d2) - (d1 * d6);
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    const float va = (d3 * d6) - (d5 * d4);
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    const float all = va + vb + vc;
+    return all > 1.0e-20f ? a + ab * (vb / all) + ac * (vc / all) : a;
+}
+
+// Whether `p` is in the skin. A hand's is open at the wrist, so this is how much of what is seen from `p` is the skin's inside, over a half (the winding
+// number), and not how often a line crosses it.
+bool within(const glm::vec3& p, const HandSkin& skin) {
+    double turned = 0.0;
+    for (const auto& f : skin.faces) {
+        const glm::dvec3 a = glm::dvec3(skin.points[f[0]] - p);
+        const glm::dvec3 b = glm::dvec3(skin.points[f[1]] - p);
+        const glm::dvec3 c = glm::dvec3(skin.points[f[2]] - p);
+        const double la = glm::length(a);
+        const double lb = glm::length(b);
+        const double lc = glm::length(c);
+        turned += 2.0 * std::atan2(glm::dot(a, glm::cross(b, c)), (la * lb * lc) + (glm::dot(a, b) * lc) + (glm::dot(b, c) * la) + (glm::dot(c, a) * lb));
+    }
+    return turned > 2.0 * glm::pi<double>();
+}
+
+struct Touch {
+    float apart = std::numeric_limits<float>::max();
+    float inside = 0.0f;
+    glm::vec3 a{0.0f}, b{0.0f};           // the nearest pair
+    glm::vec3 deepA{0.0f}, deepB{0.0f};   // the deepest
+};
+
+// The points of `a` against the skin of `b`.
+Touch against(const HandSkin& a, const HandSkin& b) {
+    Touch t;
+    for (const glm::vec3& p : a.points) {
+        float best = std::numeric_limits<float>::max();
+        glm::vec3 at(0.0f);
+        for (const auto& f : b.faces) {
+            const glm::vec3 q = nearestOn(p, b.points[f[0]], b.points[f[1]], b.points[f[2]]);
+            if (const float d = glm::dot(p - q, p - q); d < best) {
+                best = d;
+                at = q;
+            }
+        }
+        const float d = std::sqrt(best);
+        if (d < t.apart) {
+            t.apart = d;
+            t.a = p;
+            t.b = at;
+        }
+        if (d > t.inside && within(p, b)) {
+            t.inside = d;
+            t.deepA = p;
+            t.deepB = at;
+        }
+    }
+    return t;
+}
+
+HandSkin skinOf(const StageBox& box) {
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(box.at.x, box.up, box.at.y));
+    m = glm::rotate(m, glm::radians(box.turn), glm::vec3(0.0f, 1.0f, 0.0f));
+    HandSkin out;
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        const glm::vec3 corner((i & 1U) != 0 ? 0.5f : -0.5f, (i & 2U) != 0 ? 1.0f : 0.0f, (i & 4U) != 0 ? 0.5f : -0.5f);
+        out.points.emplace_back(m * glm::vec4(corner * box.size, 1.0f));
+    }
+    out.faces = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
+    return out;
+}
+
+std::vector<double> momentsBetween(double from, double to, double fps) {
+    std::vector<double> times{from};
+    for (auto f = static_cast<long>(std::floor((from * fps) + 1.0e-3)) + 1; static_cast<double>(f) / fps < to - 1.0e-4; ++f) {
+        times.push_back(static_cast<double>(f) / fps);
+    }
+    times.push_back(to);
+    return times;
+}
+
+// How deep a point is in the box; 0 or less outside.
+float depthIn(const StageBox& box, const glm::vec3& p) {
+    const float a = glm::radians(box.turn);
+    const glm::vec2 d(p.x - box.at.x, p.z - box.at.y);
+    const glm::vec3 local((std::cos(a) * d.x) - (std::sin(a) * d.y), p.y - box.up, (std::sin(a) * d.x) + (std::cos(a) * d.y));
+    return std::min({(0.5f * box.size.x) - std::abs(local.x), local.y, box.size.y - local.y, (0.5f * box.size.z) - std::abs(local.z)});
+}
+
+} // namespace
+
+Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double from, double to) {
+    auto a = posed(hand);
+    if (!a) {
+        return std::unexpected(a.error());
+    }
+    PalmMeeting out;
+    out.height = contact::plannedHeight(a->loaded->rig().skeleton) * hand.scale;
+    const HandSkin wall = skinOf(box);
+    glm::vec3 first(0.0f);
+    for (const double t : momentsBetween(from, to, hand.made->fps)) {
+        const HandSkin skin = a->skin(t);
+        const Touch one = against(skin, wall);
+        float inside = 0.0f;
+        for (const glm::vec3& p : skin.points) {
+            inside = std::max(inside, depthIn(box, p));
+        }
+        const glm::mat4 joint = a->stage(t) * a->pose(t)[a->joint];
+        const glm::vec3 at(joint[3]);
+        if (t == from) {
+            first = at;
+            out.first = glm::vec3(glm::inverse(joint) * glm::vec4(one.a, 1.0f));
+            out.second = one.b;
+        }
+        out.moments.push_back({t, inside > 0.0f ? 0.0f : one.apart, inside, glm::length(at - first)});
+    }
+    return out;
+}
+
+Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box) {
+    const auto a = posed(body, true);
+    if (!a) {
+        return std::unexpected(a.error());
+    }
+    PalmMeeting::Moment out;
+    for (const double t : momentsBetween(0.0, body.made->seconds, 0.5 * body.made->fps)) {
+        for (const glm::vec3& p : a->skin(t).points) {
+            if (const float d = depthIn(box, p); d > out.inside) {
+                out.inside = d;
+                out.at = t;
+            }
+        }
+    }
+    return out;
+}
+
+Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to) {
+    auto a = posed(first);
+    if (!a) {
+        return std::unexpected(a.error());
+    }
+    auto b = posed(second);
+    if (!b) {
+        return std::unexpected(b.error());
+    }
+    PalmMeeting out;
+    out.height = std::min(contact::plannedHeight(a->loaded->rig().skeleton) * first.scale, contact::plannedHeight(b->loaded->rig().skeleton) * second.scale);
+    for (const double t : momentsBetween(from, to, first.made->fps)) {
+        const HandSkin sa = a->skin(t);
+        const HandSkin sb = b->skin(t);
+        Touch one = against(sa, sb);
+        const Touch other = against(sb, sa);
+        if (other.apart < one.apart) {
+            one.apart = other.apart;
+            one.a = other.b;
+            one.b = other.a;
+        }
+        if (other.inside > one.inside) {
+            one.inside = other.inside;
+            one.deepA = other.deepB;
+            one.deepB = other.deepA;
+        }
+        out.moments.push_back({t, one.inside > 0.0f ? 0.0f : one.apart, one.inside});
+        if (t == from) {
+            const auto local = [t](const Posed& p, const glm::vec3& at) {
+                return glm::vec3(glm::inverse(p.stage(t) * p.pose(t)[p.joint]) * glm::vec4(at, 1.0f));
+            };
+            out.first = local(*a, one.inside > 0.0f ? one.deepA : one.a);
+            out.second = local(*b, one.inside > 0.0f ? one.deepB : one.b);
+        }
+    }
+    return out;
 }
 
 Result<std::map<std::string, double>> clipLengths(const fs::path& glb) {

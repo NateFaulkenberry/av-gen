@@ -83,6 +83,104 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("loose[0].bones", [](json& p) { p["loose"][0]["bones"] = {"tail1", "head"}; });
 }
 
+TEST_CASE("a look, a face and a meeting are checked against who and what is there", "[ai][performance][adr3282][adr3285][adr3286]") {
+    ai::PerformanceRules rules;
+    rules.shapes = {"Smile", "Sad"};
+    rules.others = {"friend"};
+    rules.meets["R"]["clap"] = {1.0, 1.2};
+    const json fine = json::parse(R"({"seconds": 3, "why": "They have not met for a year.", "poses": [
+        {"at": 0, "look": "ahead", "face": {"Sad": 0.3}}, {"at": 0.6, "look": "friend", "face": {"Smile": 1}, "face_takes": 0.4, "hands": {"R": {"meet": "clap", "back": 0.4}}},
+        {"at": 1, "look": "friend.hand.L", "hands": {"R": {"meet": "clap"}}}, {"at": 1.2, "hands": {"R": {"meet": "clap", "elbow": [1, 0, 0]}}},
+        {"at": 2, "look": [0.5, 2, 0.1], "face": {}}]})");
+    const auto r = ai::checkPerformance(fine, rules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    CHECK(r.value.at("poses") == fine.at("poses"));
+    const auto bad = [&](const std::string& where, const std::function<void(json&)>& change) {
+        json p = fine;
+        change(p["poses"]);
+        const auto now = ai::checkPerformance(p, rules);
+        INFO(where << " -> " << fmt::format("{}", fmt::join(now.problems, "\n")));
+        REQUIRE_FALSE(now.problems.empty());
+        CHECK(now.problems.front().find(where) != std::string::npos);
+    };
+    bad("poses[1].look", [](json& p) { p[1]["look"] = "stranger"; });
+    bad("poses[1].look", [](json& p) { p[1]["look"] = "friend.foot"; });
+    bad("poses[1].look", [](json& p) { p[1]["look"] = json::array({0, 1}); });
+    bad("poses[1].face", [](json& p) { p[1]["face"] = {{"Grin", 1}}; });
+    bad("poses[1].face.Smile", [](json& p) { p[1]["face"]["Smile"] = 1.5; });
+    bad("poses[1].face_takes", [](json& p) { p[1]["face_takes"] = 60; });
+    bad("poses[1].hands.R.meet", [](json& p) { p[1]["hands"]["R"]["meet"] = "hug"; });
+    bad("poses[1].hands.L.meet", [](json& p) { p[1]["hands"]["L"] = {{"meet", "clap"}}; });
+    bad("poses[1].hands.R", [](json& p) { p[1]["hands"]["R"]["place"] = {0, 0, 0}; });
+    bad("begins", [](json& p) { p[2]["hands"].erase("R"); });
+    bad("ends", [](json& p) { p[3]["hands"]["R"]["back"] = 0.1; });
+}
+
+TEST_CASE("a stage is where each of the cast stands and what their hands do together", "[ai][performance][adr3285]") {
+    const std::set<std::string> cast{"one", "two"};
+    const json place = json::parse(R"({"one": {"at": [-0.5, 0], "heading": 90}, "two": {"at": [0.8, 0], "heading": -90, "scale": 1.1}})");
+    const json meets = json::parse(R"({"clap": {"from": 1, "to": 1.2, "hands": ["one.R", "two.L"], "point": [0, 1.4, 0], "normal": [1, 0, 0]}})");
+    const ai::CheckedStage fine = ai::checkStage(place, meets, json(), cast, 3.0);
+    INFO(fmt::format("{}", fmt::join(fine.problems, "\n")));
+    REQUIRE(fine.problems.empty());
+    CHECK(fine.place.at("one").at("scale") == 1.0);
+    CHECK(fine.meets.at("clap").at("hands") == json::parse(R"([["one", "R"], ["two", "L"]])"));
+    const auto bad = [&](const std::string& where, const std::function<void(json&, json&)>& change) {
+        json p = place;
+        json m = meets;
+        change(p, m);
+        const auto now = ai::checkStage(p, m, json(), cast, 3.0);
+        INFO(where << " -> " << fmt::format("{}", fmt::join(now.problems, "\n")));
+        REQUIRE_FALSE(now.problems.empty());
+        CHECK(now.problems.front().find(where) != std::string::npos);
+    };
+    bad("place", [](json& p, json&) { p.erase("two"); });
+    bad("place", [](json& p, json&) { p["three"] = json::object(); });
+    bad("place", [](json& p, json&) { p = nullptr; });
+    bad("place.one.at", [](json& p, json&) { p["one"]["at"] = {0, 0, 0}; });
+    bad("place.two.scale", [](json& p, json&) { p["two"]["scale"] = 0; });
+    bad("meets", [](json&, json& m) { m = json::array(); });
+    bad("meets", [](json&, json& m) { m["../x"] = m["clap"]; });
+    bad("meets.clap.from", [](json&, json& m) { m["clap"]["from"] = -1; });
+    bad("meets.clap.to", [](json&, json& m) { m["clap"]["to"] = 9; });
+    bad("meets.clap", [](json&, json& m) { m["clap"]["to"] = 1.05; });
+    bad("meets.clap", [](json&, json& m) { m["clap"].erase("normal"); });
+    bad("meets.clap", [](json&, json& m) { m["clap"]["normal"] = {0, 1, 0}; });
+    bad("meets.clap.hands", [](json&, json& m) { m["clap"]["hands"] = {"one.R", "one.L"}; });
+    bad("meets.clap.hands", [](json&, json& m) { m["clap"]["hands"] = {"one.R", "nobody.L"}; });
+    bad("meets.clap.hands", [](json&, json& m) { m["clap"]["hands"] = {"one.R"}; });
+}
+
+TEST_CASE("the other side of a touch can be a thing", "[ai][performance][adr3287]") {
+    const std::set<std::string> cast{"one"};
+    const json place = json::parse(R"({"one": {"at": [0, -1]}})");
+    const json meets = json::parse(R"({"rest": {"from": 1, "to": 2, "hands": ["one.L", "wall"], "point": [0, 1.4, -0.1], "normal": [0, 0, 1]}})");
+    const json things = json::parse(R"({"wall": {"size": [2, 2.5, 0.2], "heading": 30}})");
+    const ai::CheckedStage fine = ai::checkStage(place, meets, things, cast, 3.0);
+    INFO(fmt::format("{}", fmt::join(fine.problems, "\n")));
+    REQUIRE(fine.problems.empty());
+    CHECK(fine.meets.at("rest").at("hands") == json::parse(R"([["one", "L"], ["wall", ""]])"));
+    CHECK(fine.things.at("wall") == json::parse(R"({"at": [0.0, 0.0], "up": 0.0, "heading": 30.0, "size": [2.0, 2.5, 0.2]})"));
+    const auto bad = [&](const std::string& where, const std::function<void(json&, json&)>& change) {
+        json m = meets;
+        json t = things;
+        change(m, t);
+        const auto now = ai::checkStage(place, m, t, cast, 3.0);
+        INFO(where << " -> " << fmt::format("{}", fmt::join(now.problems, "\n")));
+        REQUIRE_FALSE(now.problems.empty());
+        CHECK(now.problems.front().find(where) != std::string::npos);
+    };
+    bad("things", [](json&, json& t) { t = 3; });
+    bad("things", [](json&, json& t) { t["one"] = t["wall"]; });
+    bad("things", [](json&, json& t) { t["../w"] = t["wall"]; });
+    bad("things.wall", [](json&, json& t) { t["wall"].erase("size"); });
+    bad("things.wall.size", [](json&, json& t) { t["wall"]["size"] = {1, 0, 1}; });
+    bad("things.wall", [](json&, json& t) { t["wall"]["file"] = "x"; });
+    bad("meets.rest.hands", [](json& m, json&) { m["rest"]["hands"] = {"wall", "one.L"}; });
+    bad("meets.rest.hands", [](json& m, json&) { m["rest"]["hands"] = {"one.L", "door"}; });
+}
+
 TEST_CASE("many problems are told, but not without end", "[ai][performance][adr3282]") {
     json p = good();
     for (int i = 0; i < 500; ++i) {

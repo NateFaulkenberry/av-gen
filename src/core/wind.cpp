@@ -214,10 +214,6 @@ WindParams windFromJson(const nlohmann::json& j) {
             p.wake.enabled = w.at("enabled").get<bool>();
         }
         readFloat(w, "radius", p.wake.radius);
-        readFloat(w, "strength", p.wake.strength);
-        readFloat(w, "maxStrength", p.wake.maxStrength);
-        readFloat(w, "lead", p.wake.lead);
-        readFloat(w, "decay", p.wake.decay);
     }
     return p;
 }
@@ -240,11 +236,7 @@ nlohmann::json windToJson(const WindParams& p) {
                           {"simBudget", p.simBudget},
                           {"wake",
                            {{"enabled", p.wake.enabled},
-                            {"radius", p.wake.radius},
-                            {"strength", p.wake.strength},
-                            {"maxStrength", p.wake.maxStrength},
-                            {"lead", p.wake.lead},
-                            {"decay", p.wake.decay}}}};
+                            {"radius", p.wake.radius}}}};
 }
 
 VegetationMotion treeMotion() {
@@ -279,6 +271,7 @@ VegetationMotion motionFromJson(const nlohmann::json& j, const VegetationMotion&
     readFloat(j, "gustResponse", m.gustResponse);
     readFloat(j, "bendCurve", m.bendCurve);
     readFloat(j, "amplitudeVariance", m.amplitudeVariance);
+    readFloat(j, "givesWay", m.givesWay);
     if (j.contains("simulate") && j.at("simulate").is_object()) {
         const nlohmann::json& sim = j.at("simulate");
         SimLod& s = m.simulate;
@@ -309,6 +302,7 @@ nlohmann::json motionToJson(const VegetationMotion& m) {
                           {"gustResponse", m.gustResponse},
                           {"bendCurve", m.bendCurve},
                           {"amplitudeVariance", m.amplitudeVariance},
+                          {"givesWay", m.givesWay},
                           {"simulate",
                            {{"enabled", m.simulate.enabled},
                             {"maxDistance", m.simulate.maxDistance},

@@ -95,6 +95,7 @@ struct Plant {
     glm::vec3 root{0.0f};
     float radius = 0.1f; // the part a body pushes against
     float height = 0.5f;
+    float spread = 0.1f; // half as wide as its leaves reach
     std::uint32_t kind = 0;      // into PlantField::kind
     std::int32_t instance = -1;
 };
@@ -104,6 +105,7 @@ public:
     struct Kind {
         std::string node;
         std::string surface;
+        float givesWay = 1.0f; // as authored; a key on it moves the drawn plant and not this
     };
     void clear();
     [[nodiscard]] std::uint32_t addKind(Kind kind);
