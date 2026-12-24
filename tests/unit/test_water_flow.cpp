@@ -153,6 +153,34 @@ TEST_CASE("a step down stays a step, pours steeply, and churns below", "[water-f
     CHECK(far < 1.2f * above + 0.1f); // ...which the pool calms
 }
 
+TEST_CASE("the whole face of a falls carries its patterns one way, and a winding chute keeps its bends", "[water-flow][geometry][drop]") {
+    // A metre's fall on a line that is turning as it goes over (ADR-3199).
+    const auto falls = scene::buildWaterChannel(pts({{0.9f, 1, -9, 2.4f}, {0.4f, 1, -4, 2}, {0, 1, -1.6f, 1.8f}, {0, 0, -1.15f, 2}, {-0.1f, 0, 1.2f, 3.4f}}));
+    REQUIRE(falls.has_value());
+    const auto lane = [](const scene::WaterChannelMesh& m, std::size_t k) { return glm::vec2(m.normals[k * kLanes].x, m.normals[k * kLanes].z); };
+    const auto steep = [](const scene::WaterChannelMesh& m, std::size_t k) {
+        return m.samples[k].position.y - m.samples[k + 1].position.y > m.samples[k + 1].along - m.samples[k].along;
+    };
+    std::size_t steps = 0;
+    float turned = 1.0f; // the least agreement of the curve's own directions down the face: the control
+    for (std::size_t k = 0; k + 1 < falls->samples.size(); ++k) {
+        if (steep(*falls, k)) {
+            ++steps;
+            CHECK(glm::length(lane(*falls, k) - lane(*falls, k + 1)) < 1e-5f);
+            turned = std::min(turned, glm::dot(falls->samples[k].direction, falls->samples[k + 1].direction));
+        }
+    }
+    CHECK(steps >= 3);
+    CHECK(turned < 0.9999f);
+
+    // A steep chute that swings right round goes on following its line.
+    const auto chute = scene::buildWaterChannel(pts({{0, 40, 0, 1}, {10, 25, 0, 1}, {14, 12, 6, 1}, {14, 0, 14, 1}}));
+    REQUIRE(chute.has_value());
+    for (std::size_t k = 0; k < chute->samples.size(); ++k) {
+        CHECK(glm::length(lane(*chute, k) - chute->samples[k].direction) < 1e-5f);
+    }
+}
+
 TEST_CASE("a path that climbs is reported, and a fold is refused as before", "[water-flow][geometry]") {
     const auto up = scene::buildWaterChannel(pts({{0, 0, 0, 2}, {10, 0.5f, 0, 2}}));
     REQUIRE(up.has_value());
