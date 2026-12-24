@@ -453,6 +453,40 @@ TEST_CASE("A cancel mid-export kills Painter's process group: Cancelled, nothing
     CHECK(artFiles(r.project) == std::vector<std::string>{"art/work/crate/crate.obj"});
 }
 
+TEST_CASE("A helper of Painter's that left its process group ends with the job; the same program the person started does not",
+          "[ai][art][painter][adr3193]") {
+    Rig r("escape");
+    const fs::path mine = r.root / "escaped.pid";
+    const fs::path program = r.config.app / "Contents" / "MacOS" / "Adobe Substance 3D Painter";
+    ::setenv("AVGEN_FAKE_PAINTER_DETACH", mine.c_str(), 1);
+    // The person's own: the same program, outside the job, and one of another job's (its mark is another).
+    const fs::path theirs = r.root / "theirs.pid";
+    REQUIRE(std::system(fmt::format("AVGEN_RUN=avgen.run.other AVGEN_FAKE_PAINTER_LOG= AVGEN_FAKE_PAINTER_DETACH='{}' '{}' >/dev/null 2>&1",
+                                    theirs.string(), program.string())
+                            .c_str()) != -1);
+    ai::PainterLane lane;
+    lane.configure(r.config);
+    const api::CallResult res =
+        lane.call("painter.texture", json{{"mesh", "art/work/crate/crate.obj"}, {"asset", "crate"}}, r.project, kNever);
+    ::unsetenv("AVGEN_FAKE_PAINTER_DETACH");
+    INFO(res.toWire().dump());
+    CHECK(res.success);
+    pid_t escaped = -1;
+    pid_t person = -1;
+    std::ifstream(mine) >> escaped;
+    std::ifstream(theirs) >> person;
+    REQUIRE(escaped > 0);
+    REQUIRE(person > 0);
+    for (int i = 0; i < 100 && ::kill(escaped, 0) == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(::kill(escaped, 0) != 0);
+    CHECK(::kill(person, 0) == 0);
+    ::kill(escaped, SIGKILL);
+    ::kill(person, SIGKILL);
+    CHECK(r.nothingLeft());
+}
+
 TEST_CASE("painter.texture refuses before Painter starts: a model outside the project or not OBJ/FBX, an unknown "
           "material, the person's Painter open, the port taken",
           "[ai][art][painter][security]") {

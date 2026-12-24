@@ -253,6 +253,15 @@ struct ProjectBlocksChange {
     std::map<std::string, nlohmann::json> after;
 };
 
+// A change that lives outside the scene and the project's blocks, undone through the one history anyway (ADR-3271: a
+// pencil drawing on a review picture). `apply(true)` does it and `apply(false)` takes it back; it never touches the
+// engine, so a command that holds only this leaves the scene, the revisions and the saved flag alone. `owners` names what
+// it concerns (the drawings' note ids), for `EditHistory::dropExternal`: an entry whose subject is gone is no undo step.
+struct ExternalChange {
+    std::function<void(bool forward)> apply;
+    std::vector<std::string> owners;
+};
+
 // One reversible change. Move-only, because it owns nodes.
 struct EditCommand {
     // What the user did, in their words, for the status bar and the history list: "Place 12 x fern",
@@ -292,6 +301,8 @@ struct EditCommand {
     std::unique_ptr<StagingChange> staging;
     // The project blocks either side (ADR-2397, U-14), or null.
     std::unique_ptr<ProjectBlocksChange> blocks;
+    // A change outside the scene (ADR-3271), or null.
+    std::unique_ptr<ExternalChange> external;
     // The selection either side, so undoing a delete gives you back what you had selected rather
     // than leaving you staring at a scene with nothing chosen and no idea what came back.
     std::vector<std::string> selectionBefore;
@@ -306,6 +317,13 @@ struct EditCommand {
 
     [[nodiscard]] bool empty() const {
         return params.empty() && parents.empty() && heroes.empty() && added.empty() &&
+               removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
+               automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
+               materialTextures == nullptr && external == nullptr;
+    }
+    // The command holds an external change and nothing that reaches the scene.
+    [[nodiscard]] bool externalOnly() const {
+        return external != nullptr && params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
                automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
                materialTextures == nullptr;
@@ -378,6 +396,12 @@ public:
     void push(EditCommand command);
 
     [[nodiscard]] bool canUndo() const { return !undo_.empty(); }
+    // The next undo / redo is an external change only (a drawing): it writes nothing in the project.
+    [[nodiscard]] bool undoIsExternalOnly() const { return !undo_.empty() && undo_.back().externalOnly(); }
+    [[nodiscard]] bool redoIsExternalOnly() const { return !redo_.empty() && redo_.back().externalOnly(); }
+    // Takes out every entry of either stack that holds an external change for which `gone` answers true (a drawing that
+    // was sent, or whose result is gone: no dead undo steps). Changes no document state. How many were taken out.
+    std::size_t dropExternal(const std::function<bool(const ExternalChange&)>& gone);
     [[nodiscard]] bool canRedo() const { return !redo_.empty(); }
     // The label of what the next undo/redo would do, or an empty string.
     [[nodiscard]] const std::string& undoLabel() const;

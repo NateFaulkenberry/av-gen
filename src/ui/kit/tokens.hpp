@@ -42,6 +42,7 @@ struct PaletteTokens {
     Rgba playhead;
     // Added for the overhaul.
     Rgba live, draft, agent, dirty, held, waiting, focus;
+    Rgba pen, penOutline; // the review picture's pencil: bright red, and the dark line round it (the same in both themes)
 };
 
 [[nodiscard]] PaletteTokens darkTokens();

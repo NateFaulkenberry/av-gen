@@ -309,6 +309,28 @@ TEST_CASE("The virtualised list shows exactly the rows inside the view", "[ui][c
     CHECK(w.first == w.last);
 }
 
+TEST_CASE("After an error the banner always has Resume, keep and undo; during a show only keeping applies", "[ui][create][thread][adr3273]") {
+    claude::Pause pause;
+    pause.reason = claude::Pause::Reason::Error;
+    pause.account = "acc-a";
+    pause.message = "API Error: 529 overloaded\nmore";
+    const std::vector<AccountChoice> accounts{{"acc-a", "Studio", true, true}, {"acc-b", "Personal", true, false}};
+    for (const bool show : {false, true}) {
+        const LimitBanner b = limitBannerFor(pause, accounts, show, {});
+        CHECK(b.title == "Claude Code stopped with an error. The work so far is kept.");
+        CHECK(b.detail == "API Error: 529 overloaded");
+        CHECK(b.resume);
+        CHECK(b.stopKeep);
+        CHECK(b.stopUndo);
+        CHECK(b.resumeEnabled == !show);
+        CHECK(b.undoEnabled == !show);
+        CHECK_FALSE(b.stopOnly);
+        CHECK_FALSE(b.signIn);
+        CHECK(b.switchTo.empty()); // it goes on with the same account
+        CHECK(b.switchReason.empty());
+    }
+}
+
 TEST_CASE("The limit banner offers the plan's choices, and during a show only Stop", "[ui][create][thread]") {
     CHECK_FALSE(limitBannerFor(std::nullopt, {}, false, {}).shown);
     claude::Pause pause;

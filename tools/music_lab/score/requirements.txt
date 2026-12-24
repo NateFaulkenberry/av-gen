@@ -1,0 +1,4 @@
+# Python packages the scorer adds to the lab's venv (PyPI only). numpy and scipy come with the lab's other tools.
+# name==version   licence
+mir_eval==0.8.2   # MIT
+pytest            # MIT (already in the lab venv)

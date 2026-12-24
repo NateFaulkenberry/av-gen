@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 
 namespace avgen::analysis {
@@ -460,22 +461,312 @@ void groupByRepetition(std::vector<Segment>& segments, float threshold) {
     }
 }
 
+// Thresholds (ADR-3200 package G). A window is clearly periodic when its repeat strength is this far above the
+// shuffled onsets'; the music is steady when this share of its windows with sound are. Set on the generated songs and
+// the sets marked `tune`; sensitivity to each is in the package's report.
+constexpr double kWindowClear = 0.15;
+constexpr double kSteadyShare = 0.3;
+// The second kind of evidence: the onsets sit on a regular time lattice (a pattern of sixteenths in which each is played
+// or not, as chance has it, repeats at no lag but every onset is on the grid). `latticeStrength` is the length of the mean
+// of the onsets' phases at the best period between kLatticeMinPeriod and kLatticeMaxPeriod; it counts when it is at least
+// kLatticeMinStrength and twice what that many random onsets would give over as many periods.
+constexpr double kLatticeMinPeriod = 0.10;
+constexpr double kLatticeMaxPeriod = 2.0;
+constexpr double kLatticeMinStrength = 0.5;
+constexpr double kLatticeOverChance = 2.0;
+constexpr std::size_t kLatticeMinOnsets = 12;
+// The tracker's own grid counts as evidence in a window when its beats are evenly spaced (median deviation of the gaps
+// under kGridMaxSpread of their median), at least kGridMinHits of them carry a hit, and that share is kGridContrast times
+// the share a quarter, half and three quarters of a beat away. Hand-played music drifts and a swung beat has soft
+// onsets, so repetition of the onsets alone can miss it; an even grid that sits on the hits does not come from ambience.
+constexpr double kGridMaxSpread = 0.12;
+constexpr double kGridContrast = 2.0;
+constexpr double kGridHit = 0.2;
+constexpr double kGridMinHits = 0.6;
+constexpr std::size_t kGridMinBeats = 8;
+
+// ---- is there a steady beat ----------------------------------------------------------------------------------
+//
+// The beat tracker always draws a grid, so its grid cannot say whether there was a beat to draw. This asks the onsets
+// directly. The input is the beat trackers' own onset strength (`beatStrength`, level-free), cut into windows of
+// `kWindowSeconds`; in each, the strength of the onsets' repetition at one period is the best of the autocorrelation at a
+// lag of 0.25 to 1.5 s (40 to 240 BPM), averaged with the same at twice and three times the lag (a steady beat repeats at
+// its multiples; a coincidence rarely does). The same number is taken of the same onsets with their blocks of 0.15 s
+// reordered by a fixed permutation, which keeps how the onsets sound and destroys when they come: what is left in the
+// shuffle is the repetition that chance, or a steady hum, gives. The excess is the evidence.
+
+constexpr double kBeatWindowSeconds = 12.0;
+constexpr double kBeatStepSeconds = 6.0;
+constexpr double kBeatLagMin = 0.25;
+constexpr double kBeatLagMax = 1.5;
+constexpr double kShuffleBlockSeconds = 0.15;
+
+// The best, over the lags, of the mean of the normalised autocorrelation at lag, 2 lag and 3 lag.
+double repeatStrength(const std::vector<float>& x, std::size_t lagMin, std::size_t lagMax) {
+    const std::size_t n = x.size();
+    if (n < 4 * lagMax) {
+        return 0.0;
+    }
+    double energy = 0.0;
+    for (const float v : x) {
+        energy += static_cast<double>(v) * v;
+    }
+    if (energy < 1e-12) {
+        return 0.0;
+    }
+    std::vector<double> r(3 * lagMax + 1, 0.0);
+    for (std::size_t lag = lagMin; lag <= 3 * lagMax && lag < n; ++lag) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i + lag < n; ++i) {
+            sum += static_cast<double>(x[i]) * x[i + lag];
+        }
+        // Normalised by the overlap's share of the window, so a long lag is not penalised for having fewer pairs.
+        r[lag] = sum / energy * static_cast<double>(n) / static_cast<double>(n - lag);
+    }
+    double best = 0.0;
+    for (std::size_t lag = lagMin; lag <= lagMax; ++lag) {
+        best = std::max(best, (r[lag] + r[2 * lag] + r[3 * lag]) / 3.0);
+    }
+    return best;
+}
+
+// The strongest phase concentration of `times` (seconds) over periods from kLatticeMinPeriod to kLatticeMaxPeriod, and
+// what that many random times would be expected to reach over the periods scanned.
+struct Lattice {
+    double strength = 0.0;
+    double chance = 1.0;
+};
+Lattice latticeStrength(const std::vector<double>& times, double windowSeconds) {
+    Lattice out;
+    if (times.size() < kLatticeMinOnsets) {
+        return out;
+    }
+    const double n = static_cast<double>(times.size());
+    // Periods are scanned 0.1% apart: a drift of 0.1% over 12 s of a 0.10 s period is 0.12 s, so a lattice at one period is still
+    // more than half in step at its nearest neighbour.
+    for (double period = kLatticeMinPeriod; period <= kLatticeMaxPeriod; period *= 1.001) {
+        double c = 0.0, s = 0.0;
+        for (const double t : times) {
+            const double a = 2.0 * std::numbers::pi * t / period;
+            c += std::cos(a);
+            s += std::sin(a);
+        }
+        out.strength = std::max(out.strength, std::hypot(c, s) / n);
+    }
+    // The number of distinct periods: two periods are different when they drift apart by a period over the window.
+    const double distinct = windowSeconds * (1.0 / kLatticeMinPeriod - 1.0 / kLatticeMaxPeriod);
+    out.chance = std::sqrt(std::log(std::max(distinct, 2.0)) / n);
+    return out;
+}
+
+std::vector<float> shuffledBlocks(const std::vector<float>& x, std::size_t block) {
+    const std::size_t blocks = x.size() / block;
+    if (blocks < 5) {
+        return x;
+    }
+    // A stride near the golden ratio of the block count, made coprime with it, visits every block once and puts
+    // neighbours far apart.
+    std::size_t stride = static_cast<std::size_t>(static_cast<double>(blocks) * 0.6180339887);
+    const auto gcd = [](std::size_t a, std::size_t b) {
+        while (b != 0) {
+            const std::size_t t = a % b;
+            a = b;
+            b = t;
+        }
+        return a;
+    };
+    while (gcd(stride, blocks) != 1) {
+        ++stride;
+    }
+    std::vector<float> out(x.size(), 0.0f);
+    for (std::size_t i = 0; i < blocks; ++i) {
+        const std::size_t from = (i * stride) % blocks;
+        std::copy(x.begin() + static_cast<std::ptrdiff_t>(from * block), x.begin() + static_cast<std::ptrdiff_t>((from + 1) * block),
+                  out.begin() + static_cast<std::ptrdiff_t>(i * block));
+    }
+    return out;
+}
+
 } // namespace
+
+SteadyBeat judgeSteadyBeat(const AnalysisTrack& track) {
+    SteadyBeat out;
+    const auto& frames = track.frames();
+    if (frames.size() < 16) {
+        out.basis = "the track is too short to tell";
+        return out;
+    }
+    const double hop = (frames.back().timeSeconds - frames.front().timeSeconds) / static_cast<double>(frames.size() - 1);
+    if (!(hop > 0.0)) {
+        out.basis = "the track has no time axis";
+        return out;
+    }
+    const auto windowFrames = static_cast<std::size_t>(kBeatWindowSeconds / hop);
+    const auto stepFrames = static_cast<std::size_t>(kBeatStepSeconds / hop);
+    const auto lagMin = static_cast<std::size_t>(std::max(2.0, std::round(kBeatLagMin / hop)));
+    const auto lagMax = static_cast<std::size_t>(std::round(kBeatLagMax / hop));
+    const auto block = static_cast<std::size_t>(std::max(2.0, std::round(kShuffleBlockSeconds / hop)));
+    if (frames.size() < windowFrames) {
+        out.basis = "the track is shorter than one window of 12 seconds";
+        return out;
+    }
+
+    // Onset strength with its slow trend taken off (a half-second moving mean), so a swell does not read as repetition.
+    std::vector<float> strength(frames.size());
+    {
+        const std::size_t half = static_cast<std::size_t>(std::max(1.0, 0.25 / hop));
+        double sum = 0.0;
+        std::vector<double> cum(frames.size() + 1, 0.0);
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            cum[i + 1] = cum[i] + static_cast<double>(frames[i].beatStrength);
+        }
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            const std::size_t lo = i >= half ? i - half : 0;
+            const std::size_t hi = std::min(frames.size(), i + half + 1);
+            sum = (cum[hi] - cum[lo]) / static_cast<double>(hi - lo);
+            strength[i] = static_cast<float>(static_cast<double>(frames[i].beatStrength) - sum);
+        }
+    }
+
+    const std::vector<double>& tracked = track.beats().beatTimes;
+    const double t0 = frames.front().timeSeconds;
+    const auto strengthNear = [&](double t) {
+        const double f = (t - t0) / hop;
+        if (f < 1.0 || f > static_cast<double>(frames.size()) - 2.0) {
+            return 0.0;
+        }
+        const auto c = static_cast<std::size_t>(std::llround(f));
+        return static_cast<double>(std::max({strength[c - 1], strength[c], strength[c + 1], 0.0f}));
+    };
+    // The tracker's grid, judged on its own in one window [a, b) seconds: does it sit on the onsets, and is it even?
+    const auto gridFits = [&](double a, double b) {
+        const auto lo = std::lower_bound(tracked.begin(), tracked.end(), a);
+        const auto hi = std::lower_bound(tracked.begin(), tracked.end(), b);
+        if (static_cast<std::size_t>(hi - lo) < kGridMinBeats) {
+            return false;
+        }
+        std::vector<double> gaps;
+        for (auto it = lo + 1; it < hi; ++it) {
+            gaps.push_back(*it - *(it - 1));
+        }
+        std::vector<double> sortedGaps = gaps;
+        std::sort(sortedGaps.begin(), sortedGaps.end());
+        const double medGap = sortedGaps[sortedGaps.size() / 2];
+        std::vector<double> dev;
+        for (double g : gaps) {
+            dev.push_back(std::abs(g - medGap));
+        }
+        std::sort(dev.begin(), dev.end());
+        if (!(medGap > 0.0) || dev[dev.size() / 2] > kGridMaxSpread * medGap) {
+            return false;
+        }
+        // A hit is an onset strength of at least a fifth of the window's strongest. Sparse, random onsets rarely land on
+        // most beats of an even grid however it is laid, which a plain average would not show.
+        double top = 0.0;
+        for (std::size_t i = static_cast<std::size_t>(std::max(0.0, (a - t0) / hop)); i < std::min(strength.size(), static_cast<std::size_t>(std::max(0.0, (b - t0) / hop))); ++i) {
+            top = std::max(top, static_cast<double>(strength[i]));
+        }
+        if (!(top > 0.0)) {
+            return false;
+        }
+        const double bar = kGridHit * top;
+        double on = 0.0, off = 0.0;
+        std::size_t count = 0;
+        for (auto it = lo; it + 1 < hi; ++it) {
+            const double gap = *(it + 1) - *it;
+            on += strengthNear(*it) >= bar ? 1.0 : 0.0;
+            off += ((strengthNear(*it + 0.25 * gap) >= bar ? 1.0 : 0.0) + (strengthNear(*it + 0.5 * gap) >= bar ? 1.0 : 0.0) +
+                    (strengthNear(*it + 0.75 * gap) >= bar ? 1.0 : 0.0)) / 3.0;
+            ++count;
+        }
+        const double n = static_cast<double>(count);
+        return count > 0 && on / n >= kGridMinHits && on >= kGridContrast * off;
+    };
+
+    std::vector<double> excess;
+    std::size_t latticeWindows = 0, repeatWindows = 0, eitherWindows = 0, gridWindows = 0;
+    for (std::size_t from = 0; from + windowFrames <= frames.size(); from += stepFrames) {
+        double power = 0.0;
+        for (std::size_t i = from; i < from + windowFrames; ++i) {
+            power += static_cast<double>(frames[i].rms) * frames[i].rms;
+        }
+        if (10.0 * std::log10(power / static_cast<double>(windowFrames) + 1e-12) < -60.0) {
+            continue; // no sound in this window: it says nothing either way
+        }
+        const std::vector<float> x(strength.begin() + static_cast<std::ptrdiff_t>(from),
+                                   strength.begin() + static_cast<std::ptrdiff_t>(from + windowFrames));
+        const double real = repeatStrength(x, lagMin, lagMax);
+        const double null = repeatStrength(shuffledBlocks(x, block), lagMin, lagMax);
+        excess.push_back(real - null);
+
+        std::vector<double> onsets;
+        for (std::size_t i = from; i < from + windowFrames; ++i) {
+            if (frames[i].onset) {
+                onsets.push_back(frames[i].timeSeconds);
+            }
+        }
+        const Lattice lat = latticeStrength(onsets, kBeatWindowSeconds);
+        const bool onLattice = lat.strength >= kLatticeMinStrength && lat.strength >= kLatticeOverChance * lat.chance;
+        const bool repeats = real - null >= kWindowClear;
+        latticeWindows += onLattice ? 1u : 0u;
+        repeatWindows += repeats ? 1u : 0u;
+        const bool gridSits = gridFits(frames[from].timeSeconds, frames[from + windowFrames - 1].timeSeconds);
+        gridWindows += gridSits ? 1u : 0u;
+        eitherWindows += (onLattice || repeats || gridSits) ? 1u : 0u;
+    }
+    out.windows = excess.size();
+    if (excess.empty()) {
+        out.basis = "there is no sound to tell from";
+        return out;
+    }
+    std::vector<double> sorted = excess;
+    std::sort(sorted.begin(), sorted.end());
+    const double med = sorted[sorted.size() / 2];
+    out.periodicity = static_cast<float>(std::clamp(med, 0.0, 1.0));
+    out.consistency = static_cast<float>(static_cast<double>(eitherWindows) / static_cast<double>(excess.size()));
+    out.steady = out.consistency >= kSteadyShare;
+    out.confidence = static_cast<float>(std::clamp(std::abs(static_cast<double>(out.consistency) - kSteadyShare) / 0.4, 0.0, 1.0));
+    const auto percent = [&](std::size_t k) { return std::lround(100.0 * static_cast<double>(k) / static_cast<double>(excess.size())); };
+    out.basis = std::string("of ") + std::to_string(excess.size()) + " twelve-second windows with sound, the onsets repeat at one period in " +
+                std::to_string(percent(repeatWindows)) + "%, against the same onsets shuffled in time, and sit on a regular grid in " +
+                std::to_string(percent(latticeWindows)) + "%, and the tracker's beats are even and sit on the onsets in " + std::to_string(percent(gridWindows)) +
+                "%; " + (out.steady ? "that is a steady beat" : "that is not a steady beat");
+    return out;
+}
 
 Result<SongStructure> detectStructure(const AnalysisTrack& track, const StructureConfig& config) {
     const auto& frames = track.frames();
     if (frames.empty()) {
         return fail("song structure: the track has no analysis frames");
     }
-    const std::vector<double>& beatTimes = track.beats().beatTimes;
-    if (beatTimes.size() < 8) {
-        // Refused rather than quietly analyzed at hop resolution. Everything below is beat
-        // synchronous; running it on a grid that is not beats would be a different algorithm
-        // wearing this one's name, and its output would be indistinguishable from this one's.
-        return fail("song structure: needs a beat grid, and this track has {} beat(s). Run the "
-                    "offline beat tracker first",
-                    beatTimes.size());
+    // Package G: the tracker's grid is used whenever it has eight beats, exactly as before the steady-beat judgement
+    // existed; the judgement is reported and never removes beats. With fewer beats (or when forced) and a track long and
+    // loud enough to hold sections, they are found on a fixed time grid; else it is refused as before.
+    const std::vector<double>& trackedBeats = track.beats().beatTimes;
+    const double trackSeconds = frames.back().timeSeconds;
+    SteadyBeat steady = judgeSteadyBeat(track);
+    const bool useBeats = trackedBeats.size() >= 8 && !config.forceTimeGrid;
+    std::vector<double> timeGrid;
+    if (!useBeats) {
+        std::size_t audible = 0;
+        for (const AnalysisFrame& f : frames) {
+            audible += f.rms > 1e-4f ? 1u : 0u;
+        }
+        const bool longEnough = trackSeconds >= 3.0 * config.minSectionSeconds;
+        const bool loudEnough = static_cast<double>(audible) >= 0.5 * static_cast<double>(frames.size());
+        if (!(config.beatlessGridSeconds > 0.0) || !longEnough || !loudEnough) {
+            // Refused rather than quietly analyzed at hop resolution. Everything below is synchronous to a grid;
+            // running it on hop resolution would be a different algorithm wearing this one's name, and its output
+            // would be indistinguishable from this one's.
+            return fail("song structure: needs a beat grid, and this track has {} beat(s). Run the "
+                        "offline beat tracker first",
+                        trackedBeats.size());
+        }
+        for (double t = 0.0; t < trackSeconds; t += config.beatlessGridSeconds) {
+            timeGrid.push_back(t);
+        }
     }
+    const std::vector<double>& beatTimes = useBeats ? trackedBeats : timeGrid;
 
     std::vector<double> frameTimes;
     frameTimes.reserve(frames.size());
@@ -535,42 +826,74 @@ Result<SongStructure> detectStructure(const AnalysisTrack& track, const Structur
     }
     rescale(novelty);
 
-    const double trackSeconds = frames.back().timeSeconds;
     const double beatSeconds = (beatTimes.back() - beatTimes.front()) /
                                static_cast<double>(beatTimes.size() - 1);
     const int minSeparation = std::max(
         static_cast<int>(std::lround(config.minSectionSeconds / std::max(beatSeconds, 1e-3))), 2);
-    const auto peaks = pickBoundaries(novelty, config.peakThresholdMad, minSeparation,
-                                      std::max(config.maxSections - 1, 0));
+    // ADR-3204: given start times replace the novelty peaks. The beat index is only for the features and the novelty read
+    // at a start; the start itself stays the given time.
+    const bool givenStarts = !config.boundaries.empty();
+    const auto nearestBeat = [&](double t) {
+        const auto it = std::lower_bound(beatTimes.begin(), beatTimes.end(), t);
+        std::size_t i = static_cast<std::size_t>(it - beatTimes.begin());
+        if (i >= beatTimes.size() || (i > 0 && t - beatTimes[i - 1] < beatTimes[i] - t)) {
+            i = i > 0 ? i - 1 : 0;
+        }
+        return static_cast<int>(std::min<std::size_t>(i, static_cast<std::size_t>(beatCount) - 1));
+    };
+    std::vector<double> givenSeconds{0.0};
+    std::vector<int> edges{0};
+    if (givenStarts) {
+        std::vector<double> kept;
+        for (const double t : config.boundaries) {
+            if (std::isfinite(t) && t >= 1.0 && t < trackSeconds) {
+                kept.push_back(t);
+            }
+        }
+        std::sort(kept.begin(), kept.end());
+        kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+        for (const double t : kept) {
+            givenSeconds.push_back(t);
+            edges.push_back(nearestBeat(t));
+        }
+    } else {
+        const auto peaks = pickBoundaries(novelty, config.peakThresholdMad, minSeparation,
+                                          std::max(config.maxSections - 1, 0));
+        edges.insert(edges.end(), peaks.begin(), peaks.end());
+    }
+    edges.push_back(beatCount);
 
     // ---- segments -------------------------------------------------------------------------------
-
-    std::vector<int> edges{0};
-    edges.insert(edges.end(), peaks.begin(), peaks.end());
-    edges.push_back(beatCount);
 
     std::vector<Segment> segments;
     for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
         Segment seg;
         seg.firstBeat = edges[i];
         seg.lastBeat = edges[i + 1];
+        if (givenStarts && seg.lastBeat <= seg.firstBeat) {
+            seg.lastBeat = std::min(seg.firstBeat + 1, beatCount); // two starts near one beat: still one beat to hear
+        }
         // The *first* section starts at zero, not at the first beat the tracker found. A beat grid
         // begins at the first beat it is confident about -- 0.49 s into the fixture here -- and the
         // audio before that is music somebody wrote. Left at the beat time it orphaned half a second
         // of every track, which `validate()` could not catch because the structure was still
         // internally consistent: ordered, gapless, non-overlapping, and starting in the wrong place.
-        seg.startSeconds = i == 0 ? 0.0 : beatTimes[static_cast<std::size_t>(seg.firstBeat)];
+        seg.startSeconds = i == 0 ? 0.0
+                           : givenStarts ? givenSeconds[i]
+                                         : beatTimes[static_cast<std::size_t>(seg.firstBeat)];
         // The last segment runs to the end of the audio, not to the last beat: the beat tracker
         // stops at the last beat it is confident about and the music usually carries on past it.
-        seg.endSeconds = seg.lastBeat >= beatCount
-                             ? trackSeconds
-                             : beatTimes[static_cast<std::size_t>(seg.lastBeat)];
+        const bool lastSegment = i + 2 == edges.size();
+        seg.endSeconds = lastSegment            ? trackSeconds
+                         : givenStarts          ? givenSeconds[i + 1]
+                         : seg.lastBeat >= beatCount ? trackSeconds
+                                                     : beatTimes[static_cast<std::size_t>(seg.lastBeat)];
         // The boundary that opens this segment is the one the novelty curve found; the track's own
         // start and end are certain by construction and carry 1.
         seg.startConfidence = i == 0 ? 1.0f : novelty[static_cast<std::size_t>(seg.firstBeat)];
-        seg.endConfidence = seg.lastBeat >= beatCount
+        seg.endConfidence = lastSegment || (!givenStarts && seg.lastBeat >= beatCount)
                                 ? 1.0f
-                                : novelty[static_cast<std::size_t>(seg.lastBeat)];
+                                : novelty[static_cast<std::size_t>(givenStarts ? edges[i + 1] : seg.lastBeat)];
 
         const std::size_t dims = beatChroma.front().size() + beatTimbre.front().size();
         seg.signature.assign(dims, 0.0f);
@@ -665,10 +988,14 @@ Result<SongStructure> detectStructure(const AnalysisTrack& track, const Structur
 
     SongStructure out;
     out.durationSeconds = trackSeconds;
-    out.tempoBpm = track.beats().tempoBpm;
-    out.tempoConfidence = track.beats().confidence;
-    out.beatTimes = beatTimes;
+    out.tempoBpm = useBeats ? track.beats().tempoBpm : 0.0f;
+    out.tempoConfidence = useBeats ? track.beats().confidence : 0.0f;
+    if (useBeats) {
+        out.beatTimes = beatTimes;
+    }
     out.novelty = novelty;
+    out.foundWithoutBeat = !useBeats;
+    out.steadyBeat = steady;
 
     for (std::size_t i = 0; i < segments.size(); ++i) {
         const Segment& seg = segments[i];

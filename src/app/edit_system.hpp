@@ -186,6 +186,8 @@ public:
     // How many calls to `execute` the gate has refused (the host raises one notice when this moves).
     [[nodiscard]] std::uint64_t refusedWrites() const { return refusedWrites_; }
     [[nodiscard]] static bool writesProject(EditAction action);
+    // `writesProject`, except that an undo or redo of an external-only entry (a pencil drawing) writes nothing.
+    [[nodiscard]] bool writesProjectNow(EditAction action) const;
 
     // Would this do something? (About the history and the editors, not the write gate: see `writeRefusal`.) The menu greys an item on a false, and the keyboard ignores it, so
     // the two cannot disagree about what is available.

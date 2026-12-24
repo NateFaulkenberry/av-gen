@@ -575,6 +575,10 @@ analysis::Meter Engine::resolveMeter(MeterSource* source) const {
         from.downbeatDetected = true;
         from.downbeatConfidence = estimate->downbeatConfidence;
     }
+    // ADR-3204: the stored beats per bar. Not under a MIDI clock, whose beat 0 and bar length are its own.
+    if (grid_.beatsPerBar > 0 && !midiClockActive_) {
+        m.beatsPerBar = grid_.beatsPerBar;
+    }
     if (settings.phraseBars > 0) {
         m.phraseBars = settings.phraseBars;
     } else if (estimate != nullptr && estimate->phraseBars > 0) {
@@ -2621,6 +2625,34 @@ std::optional<MusicRuntime::BeatFields> Engine::liveGridBeat() const {
     return MusicRuntime::BeatFields{.beat = landed, .beatCount = liveBeat_.beatCount};
 }
 
+// ---- the stored song answers (ADR-3204) ----
+
+Hash128 Engine::songHash() const {
+    if (!audioFile_) {
+        return {};
+    }
+    if (songHashFile_ != audioFile_.get() || songHashRevision_ != audioRevision_) {
+        songHash_ = analysis::songContentHash(*audioFile_);
+        songHashFile_ = audioFile_.get();
+        songHashRevision_ = audioRevision_;
+    }
+    return songHash_;
+}
+
+const music::SongAnswers* Engine::songAnalysisForLoadedSong() const {
+    // The hash is worked out only for a project that holds the block: opening one without it costs nothing.
+    if (!songAnalysis_ || !audioFile_) {
+        return nullptr;
+    }
+    return songAnalysis_->song == songHash().hex() ? &*songAnalysis_ : nullptr;
+}
+
+void Engine::setSongAnalysis(std::optional<music::SongAnswers> answers) {
+    songAnalysis_ = std::move(answers);
+    rebuildFeeds(); // the beat clock reads the block (or goes back to the analysed grid)
+    refreshTransport();
+}
+
 void Engine::rebuildFeeds() {
     ++feedsRevision_;
     const auto stemOf = [&](const std::string& key) -> const StemState* { return feedStem(key); };
@@ -2637,9 +2669,30 @@ void Engine::rebuildFeeds() {
     // ---- the grid (ADR-1581) ----
     grid_ = analysis::TrackedGrid{};
     gridBeatCount_.clear();
+    // The mix's analysis frames' times, once, for the three grids that count beats on them.
+    const auto beatCountsOnMix = [&](const std::vector<double>& beatTimes) {
+        std::vector<double> mixTimes;
+        mixTimes.reserve(track_->frames().size());
+        for (const analysis::AnalysisFrame& f : track_->frames()) {
+            mixTimes.push_back(f.timeSeconds);
+        }
+        return beatCountsAt(mixTimes, beatTimes);
+    };
     if (track_ && !track_->empty()) {
         grid_.beats = track_->beats();
         grid_.meter = track_->meterEstimate();
+        // ADR-3204: the beats the project stored, when they are about this song; the beat feed's stem and the manual
+        // clock below still come first. Nothing is analysed or asked here: the answers are in the project.
+        if (const music::SongAnswers* stored = songAnalysisForLoadedSong(); stored != nullptr && stored->beats.value) {
+            const auto& cfg = track_->config();
+            const float binHz = static_cast<float>(cfg.sampleRate) / static_cast<float>(cfg.windowSize);
+            music::StoredGrid g = music::gridFromStoredBeats(*stored->beats.value, track_->frames(), binHz);
+            grid_.beats = std::move(g.beats);
+            grid_.meter = g.meter;
+            grid_.stored = stored->beats.value->from.source;
+            grid_.beatsPerBar = g.beatsPerBar;
+            gridBeatCount_ = beatCountsOnMix(grid_.beats.beatTimes);
+        }
     }
     if (!feeds_.beat.empty()) {
         const StemState* stem = stemOf(feeds_.beat);
@@ -2680,16 +2733,14 @@ void Engine::rebuildFeeds() {
                 grid_.beats = std::move(beats);
                 grid_.sourceKey = stem->source.key;
                 grid_.meter = {};
+                grid_.stored.clear(); // a stem's grid is not the stored one
+                grid_.beatsPerBar = 0;
+                gridBeatCount_.clear();
                 if (track_ && !track_->empty()) {
                     const auto& cfg = track_->config();
                     const float binHz = static_cast<float>(cfg.sampleRate) / static_cast<float>(cfg.windowSize);
                     grid_.meter = analysis::estimateMeter(track_->frames(), grid_.beats.beatTimes, binHz);
-                    std::vector<double> mixTimes;
-                    mixTimes.reserve(track_->frames().size());
-                    for (const analysis::AnalysisFrame& f : track_->frames()) {
-                        mixTimes.push_back(f.timeSeconds);
-                    }
-                    gridBeatCount_ = beatCountsAt(mixTimes, grid_.beats.beatTimes);
+                    gridBeatCount_ = beatCountsOnMix(grid_.beats.beatTimes);
                 }
                 log::info("feeds: the beat clock follows stem '{}': {:.2f} bpm, {} beats", feeds_.beat,
                           grid_.beats.tempoBpm, grid_.beats.beatTimes.size());
@@ -2719,12 +2770,7 @@ void Engine::rebuildFeeds() {
         grid_.meter.downbeatConfidence = 1.0f;
         gridBeatCount_.clear();
         if (track_ && !track_->empty()) {
-            std::vector<double> mixTimes;
-            mixTimes.reserve(track_->frames().size());
-            for (const analysis::AnalysisFrame& f : track_->frames()) {
-                mixTimes.push_back(f.timeSeconds);
-            }
-            gridBeatCount_ = beatCountsAt(mixTimes, grid_.beats.beatTimes);
+            gridBeatCount_ = beatCountsOnMix(grid_.beats.beatTimes);
         }
     }
 
@@ -3771,7 +3817,7 @@ std::pair<audio::TempoProvenance, double> Engine::resolvedTempo(const SignalCloc
     if (input_ != nullptr && liveBeatSource_ >= 0 && liveBeat_.tempoBpm > 0.0f) {
         return {audio::TempoProvenance::Detected, static_cast<double>(liveBeat_.tempoBpm)};
     }
-    if (input_ == nullptr && !grid_.sourceKey.empty() && grid_.beats.tempoBpm > 0.0f) {
+    if (input_ == nullptr && (!grid_.sourceKey.empty() || !grid_.stored.empty()) && grid_.beats.tempoBpm > 0.0f) {
         return {audio::TempoProvenance::Detected, static_cast<double>(grid_.beats.tempoBpm)};
     }
     if (clock.hasFrame && clock.latest.tempoBpm > 0.0f) {

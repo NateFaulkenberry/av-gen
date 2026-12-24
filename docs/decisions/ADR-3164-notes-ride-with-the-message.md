@@ -9,7 +9,7 @@ Status: accepted. Amends ADR-2671 (the Results panel's notes list and Request re
   Edit and Delete. The Results panel has no notes header any more: Time note is in the clip transport row, after the frame
   readout (and in the Results menu), and the Resolved checkbox and the Resolve buttons are gone.
 - Send carries the typed words and every open note as one request: the same briefing, the same `markSent` bookkeeping and the
-  same agent context Request revision always had (`CreateModel::requestRevision`; messages waiting for the next turn go first).
+  same agent context Request revision always had (`CreateModel::sendWithWaiting`; messages waiting for the next turn go first).
   With no words and open notes, Send sends the notes. While a request runs, Send queues the words as before and the notes wait
   for it to end. The Request revision button and the `create.request_revision` command are removed (it had no shortcut).
 - A sent note leaves the list, the viewer's marks and the clip slider's ticks; it stays stored with its request (journal status

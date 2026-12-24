@@ -596,6 +596,7 @@ public:
                 notices_.push_back("The music was not imported: " + errorOf(o).message);
             } else {
                 imported_ = true;
+                musicImported_ = true;
             }
             return nextStem();
         case Stage::ImportingStems:
@@ -606,6 +607,13 @@ public:
                 imported_ = true;
             }
             return nextStem();
+        case Stage::Analysing:
+            return analysed(o);
+        case Stage::Using:
+            if (!o.ok()) {
+                notices_.push_back(analysisNotice(errorOf(o).message));
+            }
+            return save();
         case Stage::SavingImports:
             if (!o.ok()) {
                 notices_.push_back("The music was added but the project was not saved: " + errorOf(o).message);
@@ -617,7 +625,7 @@ public:
     }
 
 private:
-    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, OpeningExample, SavingCopy, ImportingMusic, ImportingStems, SavingImports };
+    enum class Stage : std::uint8_t { Start, AskingExists, Gate, Creating, OpeningExample, SavingCopy, ImportingMusic, ImportingStems, Analysing, Using, SavingImports };
 
     FlowStep gateThenCreate() {
         stage_ = Stage::Gate;
@@ -665,16 +673,68 @@ private:
             stemKeys_ = stemKeysFor(request_.stems);
         }
         if (stemAt_ >= request_.stems.size()) {
-            // Importing marks the project edited; a project just created from the sheet is saved, not "unsaved".
-            if (stage_ != Stage::SavingImports && imported_) {
-                stage_ = Stage::SavingImports;
-                return callStep(tool::project_save, json::object());
+            // ADR-3204: a new song gets its tempo, bar lines, sections and key worked out once, before the first save.
+            if (musicImported_ && !analysisTried_) {
+                analysisTried_ = true;
+                stage_ = Stage::Analysing;
+                return callStep(tool::audio_analyze_song, json::object());
             }
-            return finish();
+            return save();
         }
         stage_ = Stage::ImportingStems;
         const std::size_t i = stemAt_++;
         return callStep(tool::audio_import_stem, json{{"file", request_.stems[i].string()}, {"key", stemKeys_[i]}});
+    }
+
+    static std::string analysisNotice(const std::string& why) {
+        return "The song was added but its tempo and sections were not worked out: " + why;
+    }
+
+    // audio.analyze_song answers at once with a job (poll it with job.status, a frame at a time) or, when everything
+    // is already known, with the finished answer. Whatever happens, the project is still created.
+    FlowStep analysed(const CallOutcome& o) {
+        if (!o.ok()) {
+            notices_.push_back(analysisNotice(errorOf(o).message));
+            return save();
+        }
+        // analyze_song answers "done" (cached: no job) or a job's state; job.status answers the job's own record, whose
+        // `error` is an object {code, message} once it failed.
+        std::string state = o.result.value("state", std::string{});
+        if (state == "done" || o.result.value("cached", false)) {
+            state = "succeeded";
+        }
+        if (state == "queued" || state == "preparing" || state == "running") {
+            stage_ = Stage::Analysing;
+            if (const auto j = o.result.find("job"); j != o.result.end() && j->is_string()) {
+                jobId_ = j->get<std::string>(); // analyze_song's answer; job.status's record has "id"
+            }
+            return callStep(tool::job_status, json{{"id", jobId_}});
+        }
+        if (state != "succeeded") {
+            std::string why;
+            if (const auto e = o.result.find("error"); e != o.result.end() && e->is_object()) {
+                if (const auto m = e->find("message"); m != e->end() && m->is_string()) {
+                    why = m->get<std::string>();
+                }
+            }
+            if (why.empty()) {
+                why = "the analysis " + (state.empty() ? std::string("did not finish") : state);
+            }
+            notices_.push_back(analysisNotice(why));
+            return save();
+        }
+        stage_ = Stage::Using;
+        return callStep(tool::audio_use_analysis, json::object());
+    }
+
+    // Saves what the imports changed; the flow ends after it.
+    FlowStep save() {
+        // Importing marks the project edited; a project just created from the sheet is saved, not "unsaved".
+        if (stage_ != Stage::SavingImports && imported_) {
+            stage_ = Stage::SavingImports;
+            return callStep(tool::project_save, json::object());
+        }
+        return finish();
     }
 
     FlowStep finish() {
@@ -699,6 +759,9 @@ private:
     std::vector<std::string> notices_;
     std::vector<std::string> stemKeys_;
     std::size_t stemAt_ = 0;
+    bool musicImported_ = false;
+    bool analysisTried_ = false;
+    std::string jobId_;
     bool imported_ = false; // something went in, so the project is edited and is saved before the flow ends
     std::unique_ptr<OpenFlow> open_;
 };

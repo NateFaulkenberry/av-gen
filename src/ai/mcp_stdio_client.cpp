@@ -1,5 +1,6 @@
 #include "ai/mcp_stdio_client.hpp"
 
+#include "ai/run_processes.hpp"
 #include "api/version.hpp"
 
 #include <fmt/format.h>
@@ -129,6 +130,7 @@ Result<void> McpStdioClient::start(const McpLaunch& launch, std::chrono::millise
     }
     {
         const std::lock_guard lock(procMutex_);
+        mark_ = launch.runMark;
         pid_ = pid;
     }
     stdin_ = in[1];
@@ -275,12 +277,19 @@ McpCallOutcome McpStdioClient::call(const std::string& name, const json& argumen
 }
 
 void McpStdioClient::kill() {
-    const std::lock_guard lock(procMutex_);
-    if (pid_ > 0) {
+    std::string mark;
+    {
+        const std::lock_guard lock(procMutex_);
+        if (pid_ <= 0) {
+            return;
+        }
         killed_.store(true);
         (void)::killpg(pid_, SIGKILL); // the server and every Blender it started
         (void)::kill(pid_, SIGKILL);   // in case it left its group
+        mark = mark_;
     }
+    // What left the group. A short look, as this may be the main thread: stop() takes the time it needs.
+    (void)stopRunProcesses(RunProcesses{.mark = mark}, std::chrono::milliseconds{100});
 }
 
 void McpStdioClient::stop(std::chrono::milliseconds grace) {
@@ -316,6 +325,8 @@ void McpStdioClient::stop(std::chrono::milliseconds grace) {
             }
             pid_ = -1;
         }
+        // Before the readers are joined: a process that left the group holds the server's output open.
+        (void)stopRunProcesses(RunProcesses{.mark = mark_});
     }
     if (stdoutThread_.joinable()) {
         stdoutThread_.join();

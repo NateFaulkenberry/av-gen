@@ -1,5 +1,6 @@
 #include "ai/context.hpp"
 
+#include "ai/creative_direction_tools.hpp"
 #include "app/engine.hpp"
 
 #include <algorithm>
@@ -27,6 +28,8 @@ The person talks to you in one ongoing conversation. Not every message is a requ
   or hand work to an agent for it. Studio shows such a turn as chat, not as an iteration.
 - A request to change something is work: do it, as below. Studio counts a turn that changes the
   project, renders or delegates as an iteration.
+- The person can write to you while you work, and you read it between two steps. Answer first, in a
+  few sentences, from what you know now; then carry on with the request, changed as they asked.
 - When you cannot tell, answer and ask whether they want the change made; do not start work on a
   guess.
 
@@ -130,6 +133,12 @@ when three nodes match; "shall I proceed?" is not.
 
 When you are done, say what you changed and why, in a few sentences, in the user's terms.
 
+**The creative direction** is five short texts the project keeps: world, mood (mood and story), look, movement and
+avoid. When it is in <current-project>, each field shows "yours" (the person's own words) or "draft" (an earlier draft
+of yours). Work to it and never against "avoid". Draft empty fields with project.set_creative_direction when the person
+asks for ideas, or when their request makes a direction plain; never rewrite a "yours" field (it is refused), say what you
+would change instead.
+
 **One-off outputs do not change the project.** A video, a still or a render the person asked for is an
 output, not an edit. Give render.start and render.capture what that one render needs -- the range,
 size, tier, and for a moving camera `camera: {move: {...}}` (an orbit around a pivot, or a keyed path)
@@ -205,6 +214,10 @@ nlohmann::json ambientContext(const app::Engine& engine) {
     // an agent that sees it can fix it instead of building on top of it.
     if (!engine.projectWarnings().empty()) {
         j["warnings"] = engine.projectWarnings();
+    }
+    // ADR-3203: the creative direction, by status, only the fields that have text (an empty one costs nothing here).
+    if (auto direction = creativeDirectionContext(engine); !direction.is_null()) {
+        j["creativeDirection"] = std::move(direction);
     }
     return j;
 }

@@ -44,6 +44,16 @@ if(NOT AVGEN_DEV_SOURCE_PATHS AND AVGEN_BUILD_TESTS)
     message(FATAL_ERROR "AVGEN_DEV_SOURCE_PATHS=OFF needs AVGEN_BUILD_TESTS=OFF: the suites read AVGEN_SOURCE_DIR")
 endif()
 
+# std::source_location and __FILE__ carry the path a file was compiled by. In a package they are relative to the
+# repository, so no home folder ships in it; tools/package_poc.sh checks. Set before the dependencies, which it also covers.
+if(NOT AVGEN_DEV_SOURCE_PATHS AND NOT MSVC)
+    set(_avgen_path_map "-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=")
+    if(CPM_SOURCE_CACHE)
+        list(PREPEND _avgen_path_map "-ffile-prefix-map=${CPM_SOURCE_CACHE}/=deps/")
+    endif()
+    add_compile_options(${_avgen_path_map})
+endif()
+
 if(APPLE)
     # The prebuilt Dawn archive is built against the macOS 26 SDK with a 26.0 deployment floor.
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)

@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -57,6 +58,8 @@ void NotesController::reset() {
     viewportTool_.active = false;
     paneOwner_ = 0;
     paneRects_.clear();
+    stroke_.reset();
+    shownFrame_.clear();
 }
 
 bool NotesController::snapPending() const {
@@ -246,6 +249,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     if (!field_ || model == nullptr || field_->surface != surface || field_->script) {
         return false;
     }
+    typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus; // the frame it opened: the click that opened it is not a click away
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -313,10 +317,16 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
     return onField;
 }
 
+bool NotesController::typing() const {
+    // Create updates before it draws, so the last frame is the newest answer.
+    return stroke_ || ((field_ || !editing_.empty()) && typingAt_ >= ImGui::GetFrameCount() - 1);
+}
+
 void NotesController::drawListField() {
     if (!field_ || field_->surface != Surface::List || field_->script) {
         return;
     }
+    typingAt_ = ImGui::GetFrameCount();
     Field& f = *field_;
     const bool opened = f.focus;
     NoteDraft& d = composer_.draft();
@@ -509,6 +519,7 @@ void NotesController::drawRow(const Note& n, float width) {
     ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
     ImGui::PushTextWrapPos(top.x + width - 8.0f);
     if (editing) {
+        typingAt_ = ImGui::GetFrameCount();
         // In place (ADR-2650): Enter or a click away saves, Esc cancels.
         if (editFocus_) {
             ImGui::SetKeyboardFocusHere();
@@ -709,12 +720,17 @@ float NotesController::listHeight(float cap) const {
         return 0.0f;
     }
     const bool listField = field_ && field_->surface == Surface::List && !field_->script;
-    const std::size_t rows = shown().size();
+    std::size_t rows = 0;
+    std::size_t drawings = 0;
+    for (const Note* n : shown()) {
+        ++rows;
+        drawings += isDrawing(*n) ? 1 : 0;
+    }
     if (rows == 0 && !listField) {
         return 0.0f;
     }
     const float fieldH = listField ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 8.0f : 0.0f;
-    return std::min(cap, fieldH + (rows > 0 ? 8.0f + 66.0f * static_cast<float>(rows) : 0.0f));
+    return std::min(cap, fieldH + (rows > 0 ? 8.0f + 66.0f * static_cast<float>(rows - drawings) + 50.0f * static_cast<float>(drawings) : 0.0f));
 }
 
 void NotesController::drawList(float height) {
@@ -727,7 +743,11 @@ void NotesController::drawList(float height) {
         drawListField();
         const float width = ImGui::GetContentRegionAvail().x;
         for (const Note* n : shown()) {
-            drawRow(*n, width - 4.0f);
+            if (isDrawing(*n)) {
+                drawDrawingRow(*n, width - 4.0f);
+            } else {
+                drawRow(*n, width - 4.0f);
+            }
         }
     }
     ImGui::EndChild();
@@ -741,7 +761,7 @@ void NotesController::drawMarks(ImDrawList* list, const CanvasRect& picture, con
     }
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
-        if (onResult(*n, job)) {
+        if (onResult(*n, job) && !isDrawing(*n)) {
             mine.push_back(n);
         }
     }
@@ -778,12 +798,32 @@ void NotesController::requestPin(const std::string& job, float x, float y) {
     pendingPin_ = PendingPin{job, ImVec2(x, y)};
 }
 
+NotesController::ResultView NotesController::paneTarget(const ViewerPane& pane) const {
+    const ResultCard& card = *pane.card;
+    ResultView target = viewFor(card);
+    if (pane.clip) {
+        // A clip: the frame under the playhead, and the project moment it shows (the clip's start plus its time).
+        target.file = card.video;
+        target.sha.clear();
+        target.frame = static_cast<std::int64_t>(pane.clipFrame);
+        target.clipTime = pane.clipFps > 0.0 ? static_cast<double>(pane.clipFrame) / pane.clipFps : 0.0;
+        if (target.time) {
+            *target.time += *target.clipTime;
+        }
+    }
+    if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
+        target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
+    }
+    return target;
+}
+
 void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     if (model == nullptr || pane.card == nullptr || !pane.ready) {
         return;
     }
     const ResultCard& card = *pane.card;
     paneRects_[card.job] = PaneRect{pane.image, pane.pane, ImGui::GetFrameCount()};
+    shownFrame_[card.job] = pane.clip ? std::optional<std::int64_t>(static_cast<std::int64_t>(pane.clipFrame)) : std::nullopt;
     const CanvasRect rect{pane.image.x, pane.image.y, pane.image.w, pane.image.h, false};
     const ImVec2 m = ImGui::GetIO().MousePos;
     // ADR-2670: the stage's own hover, never `IsWindowHovered()`: on the press frame the stage button is the active item
@@ -793,7 +833,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     // A clip's notes show while the playhead is on the frame they were made on (ADR-2730).
     std::vector<const Note*> mine;
     for (const Note* n : shown()) {
-        if (onResult(*n, card.job) &&
+        if (onResult(*n, card.job) && !isDrawing(*n) &&
             (!pane.clip || !n->outputFrame || static_cast<std::uint64_t>(*n->outputFrame) == pane.clipFrame)) {
             mine.push_back(n);
         }
@@ -802,7 +842,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     o.window = 1e12;
     o.selectedId = selected_;
     o.nodeExists = host.nodeExists;
-    o.interactive = !paneTool_.dragging() && pane.hovered;
+    o.interactive = !paneTool_.dragging() && pane.hovered && !pane.drawing && !stroke_;
     o.visibleX = pane.pane.x;
     o.visibleY = pane.pane.y;
     o.visibleW = pane.pane.w;
@@ -814,6 +854,27 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
             if (const Note* n = model->notes().find(r.clicked)) {
                 beginEdit(*n, Surface::Pane);
             }
+        }
+    }
+    // ADR-3271: the drawings on this picture (at this frame), and the stroke being made.
+    drawDrawings(dl, pane);
+    if (!stroke_ && pane.drawing && overPicture && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        LiveStroke live;
+        live.owner = pane.role;
+        live.target = paneTarget(pane);
+        live.arrow = pane.drawArrow;
+        live.points.push_back(DrawPt{std::clamp((m.x - pane.image.x) / std::max(1.0f, pane.image.w), 0.0f, 1.0f),
+                                     std::clamp((m.y - pane.image.y) / std::max(1.0f, pane.image.h), 0.0f, 1.0f)});
+        stroke_ = std::move(live);
+    } else if (stroke_ && stroke_->owner == pane.role && stroke_->target.job == card.job &&
+               ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const DrawPt next{std::clamp((m.x - pane.image.x) / std::max(1.0f, pane.image.w), 0.0f, 1.0f),
+                          std::clamp((m.y - pane.image.y) / std::max(1.0f, pane.image.h), 0.0f, 1.0f)};
+        const DrawPt last = stroke_->points.back();
+        const float dx = (next.x - last.x) * pane.image.w;
+        const float dy = (next.y - last.y) * pane.image.h;
+        if (dx * dx + dy * dy >= 0.5f * 0.5f) {
+            stroke_->points.push_back(next);
         }
     }
     // The mark of the note being written stays on the picture while its field is open (it is the saved note's own look, so
@@ -849,20 +910,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
     paneTool_.active = true;
     if (paneOwner_ == 0 || paneOwner_ == pane.role) {
         const bool over = pane.marking && overPicture && r.hovered.empty();
-        ResultView target = viewFor(card);
-        if (pane.clip) {
-            // A clip: the frame under the playhead, and the project moment it shows (the clip's start plus its time).
-            target.file = card.video;
-            target.sha.clear();
-            target.frame = static_cast<std::int64_t>(pane.clipFrame);
-            target.clipTime = pane.clipFps > 0.0 ? static_cast<double>(pane.clipFrame) / pane.clipFps : 0.0;
-            if (target.time) {
-                *target.time += *target.clipTime;
-            }
-        }
-        if (pane.sourceWidth > 0 && pane.sourceHeight > 0) {
-            target.aspect = static_cast<double>(pane.sourceWidth) / static_cast<double>(pane.sourceHeight);
-        }
+        ResultView target = paneTarget(pane);
         if (pane.clip && pane.role == 'A') {
             clipNow_ = ClipNow{target, ImGui::GetFrameCount()}; // what a time note made now would be on
         }
@@ -898,6 +946,15 @@ void NotesController::drawViewerField(const ResultViewer& viewer) {
     }
     const bool viewerHovered = viewer.hovered();
     const ImGuiIO& io = ImGui::GetIO();
+    // ADR-3271: a stroke ends when the left button comes up, wherever the pointer is; a stroke whose picture is gone ends
+    // with nothing kept.
+    if (stroke_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const auto it = paneRects_.find(stroke_->target.job);
+        if (it != paneRects_.end()) {
+            finishStroke(it->second.image);
+        }
+        stroke_.reset();
+    }
     if (viewerHovered && !field_) {
         const bool hasSelection = !selected_.empty() && model->notes().find(selected_) != nullptr;
         const auto key = [&](ImGuiKey k, NoteKey nk) {
@@ -980,6 +1037,256 @@ std::string NotesController::scriptTimeNote(double seconds, const std::string& t
     d.time = seconds >= 0.0 ? seconds : now();
     d.text = text;
     return model != nullptr ? model->addNote(d, std::chrono::system_clock::now()) : std::string{};
+}
+
+} // namespace avgen::ui::workspace
+
+// ---- the pencil (ADR-3271) ----------------------------------------------------------------------------------------------
+
+namespace avgen::ui::workspace {
+
+namespace {
+
+constexpr float kMinStrokePx = 4.0f;
+
+ImU32 penColour() { return palette().pen; }
+ImU32 outlineColour() { return palette().penOutline; }
+
+StrokeData strokeOf(const Note& n) {
+    StrokeData d;
+    d.shape = n.shape;
+    d.points = n.points;
+    return d;
+}
+
+// Draws strokes the way the marked copy paints them: every outline, then every colour.
+void paintOnScreen(ImDrawList& dl, const std::vector<StrokeData>& strokes, const ViewRect& image) {
+    std::vector<std::vector<std::vector<DrawPt>>> lines;
+    for (const StrokeData& s : strokes) {
+        lines.push_back(strokePolylines(s, DrawPt{image.x, image.y}, DrawPt{image.w, image.h}, kArrowHeadScreen));
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        const float width = pass == 0 ? kPenScreenWidth + kPenScreenOutline * 2.0f : kPenScreenWidth;
+        const ImU32 colour = pass == 0 ? outlineColour() : penColour();
+        for (const auto& stroke : lines) {
+            for (const auto& poly : stroke) {
+                std::vector<ImVec2> pts;
+                pts.reserve(poly.size());
+                for (const DrawPt& p : poly) {
+                    pts.emplace_back(p.x, p.y);
+                }
+                if (pts.size() >= 2) {
+                    dl.AddPolyline(pts.data(), static_cast<int>(pts.size()), colour, ImDrawFlags_RoundCornersAll, width);
+                }
+                if (!pts.empty()) {
+                    dl.AddCircleFilled(pts.front(), width * 0.5f, colour);
+                    dl.AddCircleFilled(pts.back(), width * 0.5f, colour);
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+
+std::vector<std::string> NotesController::drawingsOn(const std::string& job) const {
+    std::vector<std::string> ids;
+    if (model == nullptr) {
+        return ids;
+    }
+    std::optional<std::int64_t> frame;
+    if (const auto it = shownFrame_.find(job); it != shownFrame_.end()) {
+        frame = it->second;
+    }
+    for (const Note* n : model->notes().openDrawings()) {
+        if (onResult(*n, job) && (!frame || !n->outputFrame || *n->outputFrame == *frame)) {
+            ids.push_back(n->id);
+        }
+    }
+    return ids;
+}
+
+bool NotesController::hasDrawings(const std::string& job) const { return !drawingsOn(job).empty(); }
+
+void NotesController::drawDrawings(ImDrawList& dl, const ViewerPane& pane) {
+    if (model == nullptr || pane.card == nullptr) {
+        return;
+    }
+    std::vector<StrokeData> strokes;
+    for (const Note* n : shown()) {
+        if (isDrawing(*n) && onResult(*n, pane.card->job) &&
+            (!pane.clip || !n->outputFrame || static_cast<std::uint64_t>(*n->outputFrame) == pane.clipFrame)) {
+            strokes.push_back(strokeOf(*n));
+        }
+    }
+    if (stroke_ && stroke_->owner == pane.role && stroke_->target.job == pane.card->job && !stroke_->points.empty()) {
+        StrokeData live;
+        live.shape = stroke_->arrow ? "arrow" : "line";
+        live.points = flatten(stroke_->arrow ? std::vector<DrawPt>{stroke_->points.front(), stroke_->points.back()}
+                                             : stroke_->points);
+        strokes.push_back(std::move(live));
+    }
+    if (!strokes.empty()) {
+        paintOnScreen(dl, strokes, pane.image);
+    }
+}
+
+void NotesController::finishStroke(const ViewRect& image) {
+    if (!stroke_ || model == nullptr) {
+        return;
+    }
+    LiveStroke s = std::move(*stroke_);
+    stroke_.reset();
+    StrokeData data;
+    data.shape = s.arrow ? "arrow" : "line";
+    data.points = flatten(s.arrow ? std::vector<DrawPt>{s.points.front(), s.points.back()} : tidyStroke(s.points));
+    if (!strokeWorthKeeping(data, kMinStrokePx / std::max(1.0f, std::min(image.w, image.h)))) {
+        return; // a click, not a stroke
+    }
+    NoteDraft draft;
+    draft.kind = "drawing";
+    draft.shape = data.shape;
+    draft.points = data.points;
+    draft.source = "result";
+    draft.x = data.points[0];
+    draft.y = data.points[1];
+    draft.time = s.target.time;
+    draft.outputJob = s.target.job;
+    draft.outputFile = s.target.file;
+    draft.outputSha = s.target.sha;
+    draft.outputCurrent = s.target.current;
+    draft.outputFrame = s.target.frame;
+    draft.outputClipTime = s.target.clipTime;
+    const std::string id = model->addNote(draft, std::chrono::system_clock::now());
+    if (id.empty() || !host.recordEdit) {
+        return;
+    }
+    CreateModel* m = model;
+    const std::uint64_t resets = m->resets();
+    host.recordEdit(s.arrow ? "Draw Arrow" : "Draw", {id}, [m, resets, id](bool forward) {
+        if (m->resets() != resets) {
+            return;
+        }
+        const Note* n = m->notes().find(id);
+        if (n == nullptr) {
+            return;
+        }
+        if (forward && n->status == "deleted") {
+            m->record(m->notes().reopen(id));
+        } else if (!forward && n->status == "open") {
+            m->record(m->notes().remove(id));
+        }
+    });
+}
+
+void NotesController::eraseDrawings(const std::string& job) {
+    if (model == nullptr) {
+        return;
+    }
+    const std::vector<std::string> ids = drawingsOn(job);
+    if (ids.empty()) {
+        return;
+    }
+    for (const std::string& id : ids) {
+        model->record(model->notes().remove(id));
+    }
+    if (!host.recordEdit) {
+        return;
+    }
+    CreateModel* m = model;
+    const std::uint64_t resets = m->resets();
+    host.recordEdit("Erase Drawings", ids, [m, resets, ids](bool forward) {
+        if (m->resets() != resets) {
+            return;
+        }
+        for (const std::string& id : ids) {
+            const Note* n = m->notes().find(id);
+            if (n == nullptr) {
+                continue;
+            }
+            if (!forward && n->status == "deleted") {
+                m->record(m->notes().reopen(id)); // taking back the erase brings the drawing back
+            } else if (forward && n->status == "open") {
+                m->record(m->notes().remove(id));
+            }
+        }
+    });
+}
+
+void NotesController::drawDrawingRow(const Note& n, float width) {
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float discR = 10.0f;
+    const float textX = top.x + discR * 2.0f + 10.0f;
+    const bool selected = n.id == selected_;
+    ImGui::PushID(n.id.c_str());
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y));
+    ImGui::TextUnformatted("Drawing");
+    ImGui::SameLine();
+    {
+        std::string meta;
+        if (const std::string m = momentLabel(n); !m.empty()) {
+            meta += "\xc2\xb7 " + m + " ";
+        }
+        meta += "\xc2\xb7 " + whereLabel(n);
+        muted(meta);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y + 2.0f));
+    if (n.outputFrame) {
+        if (ImGui::SmallButton("Go to frame") && host.seekClip) {
+            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+            selected_ = n.id;
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::SmallButton("Delete")) {
+        const std::string id = n.id;
+        model->record(model->notes().remove(id));
+        if (host.recordEdit) {
+            CreateModel* m = model;
+            const std::uint64_t resets = m->resets();
+            host.recordEdit("Erase Drawing", {id}, [m, resets, id](bool forward) {
+                if (m->resets() != resets) {
+                    return;
+                }
+                const Note* note = m->notes().find(id);
+                if (note == nullptr) {
+                    return;
+                }
+                if (!forward && note->status == "deleted") {
+                    m->record(m->notes().reopen(id));
+                } else if (forward && note->status == "open") {
+                    m->record(m->notes().remove(id));
+                }
+            });
+        }
+    }
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    ImGui::EndGroup();
+    const ImVec2 bottom = ImGui::GetItemRectMax();
+    dl->ChannelsSetCurrent(0);
+    const ImVec2 a(top.x, top.y);
+    const ImVec2 b(top.x + width, bottom.y);
+    if (selected) {
+        dl->AddRectFilled(a, b, p.selected, 4.0f);
+    }
+    dl->AddLine(ImVec2(a.x, b.y), ImVec2(b.x, b.y), p.border);
+    const ImVec2 c(top.x + discR + 4.0f, top.y + discR + 6.0f);
+    dl->AddCircleFilled(c, discR, outlineColour());
+    dl->AddCircleFilled(c, discR - 2.0f, penColour());
+    dl->ChannelsMerge();
+    if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
+        selected_ = n.id;
+        if (n.outputFrame && host.seekClip) {
+            host.seekClip(n.outputJob, static_cast<std::uint64_t>(std::max<std::int64_t>(0, *n.outputFrame)));
+        }
+    }
+    ImGui::PopID();
 }
 
 } // namespace avgen::ui::workspace

@@ -276,6 +276,9 @@ a run that had any.
 | `AVGEN_LIVE_MARCH_WAIT` | any value: Studio times every live cloud march to the band target, the light ones included, as ADR-3060 first shipped (a measurement arm for ADR-3064) |
 | `AVGEN_SAFE_RUNG_OFF` | any value: a project opens at the Ultra live level instead of where it last settled on this machine or Medium (a measurement arm for ADR-3062) |
 | `AVGEN_UNWATCHED_DRAW` | any value: Studio draws the world even when nothing shows it (Overview, Home), as before ADR-3063 (a measurement arm) |
+| `AVGEN_BEAT_THIS_DIR` | the only folder searched for the Beat This! beat model (ADR-3204). The model must still be the one the app accepts; any other counts as not installed, and the engine's own beats are used |
+| `AVGEN_BEAT_THIS_COMPUTE` | `cpu`: the beat model runs on the processor alone, not the Neural Engine. The results are kept separately from the normal ones |
+| `AVGEN_MUSIC_PROVIDERS` | `off`: song analysis uses the engine's own beats, sections and key, never the beat model or Apple's music analysis (ADR-3204) |
 | `AVGEN_SEGMENT_TIMING` | an offline render waits for each split command buffer and each cloud pass and prints `[segment] name ms` to stderr (set to any value; ADR-2445). A diagnostic: it adds a wait per segment |
 
 ## Signing the build (optional)
