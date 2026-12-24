@@ -1275,6 +1275,7 @@ private:
         SceneRenderer& owner_;
         std::unique_ptr<RenderStats> frame_;
         std::unique_ptr<ProceduralStats> procedurals_;
+        std::uint32_t skinnedDraws_ = 0;
     };
     [[nodiscard]] DrawCounters holdCounters(bool first) { return DrawCounters(*this, first); }
     std::unique_ptr<gpu::SamplerCache> samplers_;

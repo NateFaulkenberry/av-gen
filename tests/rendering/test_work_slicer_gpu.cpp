@@ -14,7 +14,12 @@
 #include "gpu/work_slicer.hpp"
 #include "rendering/render_quality.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
+#include "world/effects/effect_registry.hpp"
+#include "world/effects/effect_stack.hpp"
+#include "world/effects/ribbon_frame.hpp"
+#include "world/effects/shell_frame.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -22,6 +27,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 namespace fs = std::filesystem;
@@ -63,7 +69,198 @@ scene::Scene busyScene() {
     return s;
 }
 
+// Everything that uploads, builds a resource or counts inside the scene pass's own draws, which bands encode again: a
+// ribbon, a shield, mesh wire, particles in the pass and over the clouds, a refractive and a wired procedural, a glass
+// entity, a glossy floor with screen-space reflections, cinematic water, a traced and a meshed shape, a blended box.
+scene::Scene drawKindsScene() {
+    scene::Scene s;
+    s.environment.backgroundColor = {0.02f, 0.02f, 0.03f};
+    s.environment.glossyReflections = true;
+    s.camera.position = {0.0f, 2.0f, 9.0f};
+    s.camera.target = {0.0f, 1.0f, 0.0f};
+    scene::PunctualLight sun;
+    sun.type = scene::PunctualLight::Type::Directional;
+    sun.direction = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.6f));
+    sun.intensity = 2.5f;
+    sun.castsShadow = true;
+    s.addLight(sun);
+    const scene::MeshId plane = s.addMesh(scene::makePlane(8.0f, 6));
+    const scene::MeshId cube = s.addMesh(scene::makeCube(0.5f));
+    {
+        scene::Entity& floor = s.addEntity("floor", plane);
+        floor.material.baseColor = {0.05f, 0.06f, 0.08f};
+        floor.material.roughness = 0.05f;
+    }
+    const auto box = [&](const char* name, glm::vec3 at, glm::vec3 colour) -> scene::Entity& {
+        scene::Entity& e = s.addEntity(name, cube);
+        e.transform.position = at;
+        e.material.baseColor = colour;
+        return e;
+    };
+    box("block", {-3.0f, 0.5f, -1.0f}, {0.8f, 0.3f, 0.1f}).material.emissiveColor = {1.0f, 0.4f, 0.1f};
+    {
+        scene::Entity& glass = box("glass", {-1.2f, 0.8f, 2.0f}, {0.9f, 0.95f, 1.0f});
+        glass.material.refraction.strength = 0.05f;
+        glass.material.refraction.opacity = 0.1f;
+        glass.material.refraction.thickness = 1.0f;
+    }
+    {
+        scene::Entity& veil = box("veil", {1.6f, 0.9f, 2.5f}, {0.2f, 0.7f, 0.9f});
+        veil.material.alphaMode = scene::AlphaMode::Blend;
+        veil.material.opacity = 0.4f;
+    }
+    {
+        scene::Entity& lake = s.addEntity("lake", cube);
+        lake.transform.position = {3.2f, -0.15f, 1.0f};
+        lake.transform.scale = {4.0f, 0.5f, 4.0f};
+        lake.style = scene::MeshStyle::Water;
+        lake.material.program = "lake";
+        scene::WaterSurface w;
+        w.program = "lake";
+        w.settings.ssr = 0.8f;
+        w.settings.reflectBlended = true;
+        s.waters.push_back(w);
+    }
+    const auto cylinder = [&](const char* name, glm::vec3 at, std::uint64_t hash) {
+        scene::ProceduralGeometry g;
+        g.name = name;
+        g.source.kind = scene::PrimitiveKind::Cylinder;
+        g.source.radius = 0.5f;
+        g.source.height = 2.0f;
+        g.source.radialSegments = 20;
+        g.source.heightSegments = 3;
+        scene::InstanceRecord rec{};
+        rec.position = {at.x, at.y, at.z, 1.0f};
+        rec.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+        rec.scale = {1.0f, 1.0f, 1.0f, 0.0f};
+        rec.random = {0.5f, 0.5f, 0.5f, 0.5f};
+        rec.color = {1.0f, 1.0f, 1.0f, 0.0f};
+        rec.emissive = {1.0f, 1.0f, 1.0f, 0.0f};
+        g.instances = {rec};
+        g.structureVersion = 1;
+        g.meshHash = hash;
+        return g;
+    };
+    auto crystal = cylinder("crystal", {0.3f, 0.2f, 1.5f}, 12);
+    crystal.material.baseColor = {0.1f, 0.2f, 0.9f};
+    crystal.material.refraction.strength = 0.03f;
+    crystal.material.refraction.opacity = 0.1f;
+    crystal.material.refraction.thickness = 2.0f;
+    s.procedurals.push_back(crystal);
+    auto wired = cylinder("wired", {-2.0f, 0.4f, -2.0f}, 13);
+    wired.material.wire.mode = 2.0f;
+    s.procedurals.push_back(wired);
+    s.meshWire.targets = {"floor"};
+    s.meshWire.intensity = 2.0f;
+    s.meshWire.reveal = 1.0f;
+    s.meshWire.minPixels = 0.0f;
+    for (const bool meshed : {false, true}) {
+        scene::SdfObject o;
+        o.name = meshed ? "meshed" : "traced";
+        o.tree.root.kind = spatial::SdfNodeKind::Sphere;
+        o.tree.root.radius = 0.6f;
+        o.transform.position = {meshed ? 2.6f : 0.8f, 2.2f, -1.5f};
+        o.boundsMin = glm::vec3(-0.9f);
+        o.boundsMax = glm::vec3(0.9f);
+        if (meshed) {
+            o.renderMode = scene::SdfRenderMode::Mesh;
+            o.resolution = 16;
+            REQUIRE(o.rebuild());
+        }
+        s.sdfs.push_back(o);
+    }
+    for (const bool over : {false, true}) {
+        scene::ParticleSystem p;
+        p.name = over ? "over" : "in";
+        p.capacity = 4096;
+        p.spawnRate = 3000.0f;
+        p.position = {over ? 2.0f : -2.0f, 1.5f, 0.0f};
+        p.sizeStart = 0.08f;
+        p.overClouds = over;
+        s.particles.push_back(p);
+    }
+    std::vector<world::RibbonPoint> points;
+    for (int i = 0; i <= 8; ++i) {
+        world::RibbonPoint p;
+        p.position = glm::vec3(-4.0f + static_cast<float>(i), 2.8f, -2.0f);
+        p.width = 0.4f;
+        p.color = glm::vec3(0.3f, 1.0f, 0.6f);
+        p.opacity = 1.0f;
+        points.push_back(p);
+    }
+    std::vector<world::RibbonPoint> filtered, dense;
+    world::RibbonSink sink(s.ribbons, filtered, dense);
+    REQUIRE(sink.appendStrip(points, 1, world::RibbonStyle{}) == world::RibbonFit::Written);
+
+    world::EffectInstance shield = world::makeEffect(world::EffectKind::EnergyShield, "shield");
+    shield.id = "shield";
+    shield.owner = world::EffectOwner::world();
+    shield.activation = world::Activation::Always;
+    shield.timing = world::Timing{};
+    shield.values.setFloat("energyShield/radius", 2.0f);
+    const std::vector<world::EffectInstance> effects{shield};
+    world::EffectContext ec;
+    ec.seconds = 2.0;
+    ec.cameraPosition = s.camera.position;
+    std::vector<world::EffectStatus> status(1, world::EffectStatus::Dormant);
+    std::vector<std::string> said(1);
+    world::EffectLightFrame lights;
+    world::buildShellFrame(effects, ec, s.shells, lights, {}, status, said);
+    REQUIRE_FALSE(s.shells.empty());
+    return s;
+}
+
 } // namespace
+
+TEST_CASE("draws that upload or count for themselves are the same in bands", "[gpu][renderer][slices][adr3274]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    constexpr std::uint32_t W = 320, H = 180;
+    scene::Scene s = drawKindsScene();
+    rendering::SceneRenderer whole(*ctx, shaders);
+    rendering::SceneRenderer banded(*ctx, shaders);
+    REQUIRE(whole.init().has_value());
+    REQUIRE(banded.init().has_value());
+    for (rendering::SceneRenderer* r : {&whole, &banded}) {
+        r->setQuality(rendering::QualityTier::Offline);
+        rendering::QualitySettings q = r->qualitySettings();
+        q.refraction = true;
+        q.glossySsr = true;
+        q.waterBlendedReflection = true;
+        r->setQualitySettings(q);
+    }
+    banded.setSplitSubmissions(true);
+    banded.slicer().forceRows(22);
+    for (std::uint64_t f = 0; f < 6; ++f) {
+        FrameTime t{};
+        t.renderTime = 1.0 + static_cast<double>(f) / 30.0;
+        t.deltaTime = 1.0 / 30.0;
+        t.frameIndex = 30 + f;
+        auto a = whole.renderToImage(s, t, W, H);
+        auto b = banded.renderToImage(s, t, W, H);
+        REQUIRE(a.has_value());
+        REQUIRE(b.has_value());
+        const auto diff = testing::byteDiff(a->rgba, b->rgba);
+        INFO("frame " << f << ": " << diff.describe());
+        CHECK(diff.identical());
+        CHECK(banded.slicer().stats().slicedPasses > 8);
+        const auto& x = whole.stats();
+        const auto& y = banded.stats();
+        CHECK(y.drawCalls == x.drawCalls);
+        CHECK(y.triangles == x.triangles);
+        CHECK(y.geometry.camera.draws == x.geometry.camera.draws);
+        CHECK(y.geometry.depth.draws == x.geometry.depth.draws);
+        CHECK(y.geometry.shadow.draws == x.geometry.shadow.draws);
+        CHECK(y.waterBlendedCopyDraws == x.waterBlendedCopyDraws);
+        // and every kind was in the frame
+        CHECK(x.waterBlendedCopyDraws > 0);
+        CHECK(x.sdf.raymarchObjects == 1);
+        CHECK(x.sdf.meshObjects == 1);
+        CHECK(whole.ribbons().stats().draws > 0);
+        CHECK(whole.shells().stats().draws > 0);
+    }
+    CHECK(ctx->errorCount() == 0);
+}
 
 TEST_CASE("a frame drawn in bands is the frame drawn whole", "[gpu][renderer][slices][adr3274]") {
     auto ctx = makeContext();
