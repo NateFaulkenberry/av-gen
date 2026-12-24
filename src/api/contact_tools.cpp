@@ -1197,7 +1197,6 @@ json responseSchema() {
     }
     json out = schema::object(kinds);
     out["description"] = "One of these, with only the settings to change from the usual: {\"glow\": {\"color\": [0.2, 1, 0.8]}}";
-    out["minProperties"] = out["maxProperties"] = 1;
     return out;
 }
 

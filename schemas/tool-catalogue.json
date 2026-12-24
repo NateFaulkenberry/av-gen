@@ -15092,8 +15092,6 @@
             "items": {
               "additionalProperties": false,
               "description": "One of these, with only the settings to change from the usual: {\"glow\": {\"color\": [0.2, 1, 0.8]}}",
-              "maxProperties": 1,
-              "minProperties": 1,
               "properties": {
                 "burst": {
                   "additionalProperties": false,

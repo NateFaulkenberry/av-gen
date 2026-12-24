@@ -7,6 +7,7 @@
 #include "core/time.hpp"
 #include "scene/composition.hpp"
 #include "support/contact_answers.hpp"
+#include "world/effects/effect_trigger.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -116,11 +117,16 @@ TEST_CASE("what answers a contact is the same after a play, a scrub and a render
         std::string drawn;
         float key = 0.0f, fill = 0.0f;
         std::map<std::string, std::vector<double>> sent;
+        std::vector<double> triggers; // the last four an effect started by the signal has
     };
     std::map<long long, Seen> played;
     std::size_t glows = 0, bursts = 0, ripples = 0, pulsed = 0, routed = 0;
     const auto look = [](Show& show) {
-        Seen s{show.drawn(), show.value("lights/key/intensity"), show.value("lights/fill/intensity"), {}};
+        Seen s{show.drawn(), show.value("lights/key/intensity"), show.value("lights/fill/intensity"), {}, std::vector<double>(4, -1.0)};
+        world::Trigger onStep;
+        onStep.source = world::TriggerSource::Signal;
+        onStep.name = "contact.step";
+        s.triggers.resize(show.engine.triggerClock().lastTriggers(onStep, {}, static_cast<double>(show.frame - 1) / 60.0, s.triggers));
         for (const auto& [name, list] : show.comp().contactSignals(static_cast<double>(show.frame - 1) / 60.0, 1.0 / 60.0)) {
             for (const auto& e : list) {
                 s.sent[name].push_back(e.at);
@@ -143,6 +149,7 @@ TEST_CASE("what answers a contact is the same after a play, a scrub and a render
     CHECK(ripples > 50);
     CHECK(pulsed > 50);
     CHECK(routed > 50);
+    CHECK(played[600].triggers.size() == 4);
     CHECK(played[600].sent.at("contact.step").size() > 10);
 
     Show scrub(file);
@@ -156,6 +163,7 @@ TEST_CASE("what answers a contact is the same after a play, a scrub and a render
         CHECK(now.fill == then.fill);
         CHECK(now.key == then.key);
         CHECK(now.sent == then.sent);
+        CHECK(now.triggers == then.triggers);
     };
     for (const long long to : {400LL, 90LL, 91LL, 599LL, 0LL, 317LL}) {
         scrub.seekTo(to);
