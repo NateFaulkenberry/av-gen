@@ -22,6 +22,9 @@ One small request ("make the lamp pulse with the kick") needs "Choose the signal
   than fill it with something general. If a box is refused it is the person's: do not try another way.
 - `modulation.list` and `signal.list`: what already moves. Those responses are someone's choices. Build round them;
   replace one only when asked or when it breaks the direction, and say which.
+- Before you remove a response, write down the activity it gives the picture: what appears, how many, how large, where
+  in the frame, how often. Flicker in the light may go. The things that move and appear are the scene's richness, and
+  each one you take away needs something in its place.
 - `render.capture` one frame of a quiet passage. Name what the eye goes to first and what should stay calm.
 - Capture the camera's view at the few biggest moments of the song too. A looping or drifting camera may be looking at
   nothing, or be inside something, exactly then.
@@ -51,10 +54,20 @@ Two limits keep a scene readable. They are starting points; break them on purpos
 
 A few slow responses, each tied to one part of the music, and one big change at the song's biggest moment do more for a
 picture than many responses to the whole mix. Those all rise and fall together, look the same from start to end, and
-turn the scene into a meter. Calm is not a fault: do not add movement or energy because a passage looks quiet.
+turn the scene into a meter. Calm is not a fault: do not make the light busier because a passage looks quiet.
+
+Calm light is not an empty picture. Keep the brightness of the whole frame steady and let many small things live in it:
+things that appear, travel, overlap and fade, some of them near the camera. If the largest part of the frame has nothing
+happening in it for half a minute, the plan is too thin.
+
+- **Every main part can be seen.** Its response is clear at normal viewing size, where the eye already rests. A faint
+  or distant one counts as missing.
+- **When one part rests, another carries the picture.** Go through the song section by section and name what is moving
+  in each. No section may answer "nothing", unless holding still is the point there.
 
 Leave room to grow. If the first chorus uses everything, the last has nowhere to go. Decide what the biggest moment
-gets that nothing before it had, and keep that back.
+gets that nothing before it had, and keep that back. It must be unseen until then: more of something the viewer has
+already watched does not feel bigger.
 
 ## 3. Match the scale of time
 
@@ -99,8 +112,8 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
   Some parameters have a hard top (lights do): a larger gain past it changes nothing, so check that the loud end moves.
   The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
 - **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
-- A phase signal (the position within the beat) runs up and then jumps back to zero. On something that moves or shines steadily, that jump
-  shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
+- A phase signal (the position within the beat) runs up and then jumps back to zero. On something that moves or shines
+  steadily, that jump shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
 - Prefer `multiply` or a small `add` over `replace`, so the authored value is still in charge.
 - Camera and large geometry: slow and small, or on a cut. Shaking the frame on every kick tires people in seconds.
   Brightness of the whole frame on every beat does too, and fast full-frame flashes can harm some viewers: keep them
@@ -141,10 +154,15 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
+- Find each main part's response in a rendered clip at its final size, without zooming in. Thin shapes far away, or seen
+  at a low angle, break into dots: bring them nearer, or make them thicker or larger.
+- Compare with the scene as it was, the same moments side by side and moving. Flicker should be lower. The amount
+  happening should not be: count what moves in each, in every section. If yours is emptier, go back to the list of what
+  you removed.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
   another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
 - Read a frame against *Avoid*, word by word.
-- Look for the usual failures: everything moves at once; the picture pumps; the drop looks like the verse; the palette
+- Look for the usual failures: everything moves at once; the frame is empty; the picture pumps; the drop looks like the verse; the palette
   has left the direction; one part is answered three times.
 
 Say what you checked at which times, and what you could not: you judged stills and numbers, not motion, so ask the
