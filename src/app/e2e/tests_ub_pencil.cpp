@@ -19,6 +19,7 @@ using namespace ub;
 namespace {
 
 constexpr const char* kThread = "###create.thread";
+constexpr const char* kHeader = "###create.header"; // the paused banner (Resume, Stop and keep changes, Stop and undo) is in the header
 
 StepResult drawFrom(Driver& d, const char* chord, float u0, float v0, float u1, float v1) {
     const auto& panes = d.create()->viewer().panes();
@@ -67,7 +68,7 @@ void addHeldDrawingTest(std::vector<TestDef>& out) {
                               ? std::nullopt
                               : std::optional<std::string>("the message is not held, or the drawing is gone");
                })
-        .click("Resume", exactly(kThread, "Resume"))
+        .click("Resume", exactly(kHeader, "Resume"))
         .waitFor("the message went and the work ends",
                  [](Driver& d) { return !d.create()->model().composerFacts(false).taskRunning && d.create()->model().waiting().empty(); },
                  "nothing held and nothing running", 40.0)

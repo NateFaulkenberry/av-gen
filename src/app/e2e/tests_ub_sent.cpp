@@ -19,6 +19,7 @@ using namespace ub;
 namespace {
 
 constexpr const char* kThread = "###create.thread";
+constexpr const char* kHeader = "###create.header"; // the paused banner (Resume, Stop and keep changes, Stop and undo) is in the header
 
 StepResult pinAt(Driver& d, float u, float v) {
     const auto& panes = d.create()->viewer().panes();
@@ -248,7 +249,7 @@ void addUiBatchSentTests(std::vector<TestDef>& out) {
                                                                               : std::nullopt;
                    })
             .capture("held-with-its-notes")
-            .click("Resume", exactly(kThread, "Resume"))
+            .click("Resume", exactly(kHeader, "Resume"))
             .waitFor("the message went and the work ends", nothingHeldOrRunning, "nothing held and nothing running", 40.0)
             .frames("settle", 15)
             .check("it was given once, with both notes",
