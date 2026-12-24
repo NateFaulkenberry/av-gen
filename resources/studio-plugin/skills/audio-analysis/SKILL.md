@@ -35,7 +35,9 @@ Start from the request, not from the tools.
    yourself and say so. One very long section among short ones usually hides several. Silences are listed in the
    overview and by `audio.find_events`; sections do not mark them.
 4. **Stems.** Who plays when (`activeShare`), who is busy, who is bright. `firstEntry` and `lastExit` hide the rests
-   between them: `audio.find_events {stem, types}` gives every entrance and exit of one stem. A stem noted as silent may
+   between them: `audio.find_events {stem, types}` gives every entrance and exit of one stem.
+   A part with a gap in every bar floods that list and pushes the rest off it: ask for `build`, `drop` and `break` on
+   their own, then for each other stem. A stem noted as silent may
    still hold short, sparse hits: check its `rms` in the coarse pass before you leave it out. If it matters which parts
    move together, use `audio.compare_stems {stems, start, end}` on those parts.
 5. **Ranges.** `audio.get_timeline {sources, features, start, end, step}` on the few places the answer turns on, with a
@@ -59,7 +61,7 @@ If your interpretation disagrees with a measurement, the measurement stands, or 
 ## Where the numbers are weak
 
 - **Beats** are good on steady 4/4. They are weak where half or double the tempo also fits, where the tempo changes, and
-  in odd metre.
+  in odd metre. The speed can also double for part of a song, and the bar counts of those sections are then wrong.
 - **A beat is reported even when the music has none.** Low confidence and `steadyBeat` in the overview are the warnings,
   and both are advice, not proof. Do not build on a beat you have not checked.
 - **Beats per bar is assumed unless the overview says a model found it.** If assumed, in 5/4 or 7/8 every bar line is

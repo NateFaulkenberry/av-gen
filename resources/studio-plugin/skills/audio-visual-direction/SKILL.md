@@ -23,6 +23,8 @@ One small request ("make the lamp pulse with the kick") needs "Choose the signal
 - `modulation.list` and `signal.list`: what already moves. Those responses are someone's choices. Build round them;
   replace one only when asked or when it breaks the direction, and say which.
 - `render.capture` one frame of a quiet passage. Name what the eye goes to first and what should stay calm.
+- Capture the camera's view at the few biggest moments of the song too. A looping or drifting camera may be looking at
+  nothing, or be inside something, exactly then.
 
 If the direction and the music pull apart (a still, cold scene and a frantic track), the direction wins. Let the music
 in through something the scene already has, small and close, rather than making the scene frantic.
@@ -70,6 +72,9 @@ Slow music with no beat has no use for hits. Drive slow things from level, brigh
   stems, a section for a state, a marker or a key on the timeline for one moment that happens once.
 - `signal.list {query}` for the exact name, `parameter.search {query, modulatableOnly}` for the exact target. Never
   guess either.
+- A signal that hardly changes over the song cannot show the song's shape. Many mixes stay at nearly one level from the
+  first chorus to the last while the parts come and go: compare the sections before you drive anything slow from the
+  mix's level, and use a part's level or the timeline when the mix is flat.
 - One important moment is not a signal's job. Place it: `sequence.add_marker` names it, and the change is made there on the
   timeline. A signal that happens to peak near the drop will also peak somewhere else.
 - Things that should move but not with the music (leaves, haze, water, a flicker) get a source of their own with
@@ -85,6 +90,7 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
   event signal with an `envelope`, not a level, when each hit should look the same.
 - **Levels**: smooth in both directions until it stops trembling. If you can see it shake, it is too fast.
 - **Range**: decide the least and the most the target may be, by eye, then set gain, offset and clamp to stay inside.
+  Some parameters have a hard top (lights do): a larger gain past it changes nothing, so check that the loud end moves.
   The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
 - **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
 - Prefer `multiply` or a small `add` over `replace`, so the authored value is still in charge.
@@ -122,6 +128,8 @@ You cannot watch it play. These checks catch most of what goes wrong.
 
 - `render.capture {history: "play"}` in the quietest passage, the loudest, and just before and just after each planned
   moment. The before and after must differ in the way you planned; the quiet frame must be good on its own.
+- If you moved the camera or changed its path: a frame every few seconds along the whole path. A small sideways change
+  can take it through a column, and the picture is then black for seconds between two good moments.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
