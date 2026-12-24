@@ -308,8 +308,9 @@ def look(helpers, a):
     else:
         frames = sorted({first + int(round(i * (last - first) / max(1, a["count"] - 1))) for i in range(a["count"])})
     lo, hi = pictures.bounds(arm, frames[::max(1, len(frames) // 40)], meshes)
-    outline = a["kind"] == "outline"
-    cam = pictures.stage(meshes, outline)
+    outline = a["kind"] in ("outline", "sequence")
+    small = dict(width=200, height=260) if a["kind"] == "sequence" else {}
+    cam = pictures.stage(meshes, outline, **small)
     pictures.aim(cam, lo, hi, a["facing"] + a["angle"])
     path = at_project(helpers, a["picture"])
     if a["kind"] == "film":
@@ -325,7 +326,7 @@ def look(helpers, a):
             mid = (each[f][0] + each[f][1]) / 2
             mid[2] = floor + big[2] / 2
             pictures.aim(cam, mid - big / 2, mid + big / 2, a["facing"] + a["angle"])
-    size = pictures.sheet(path, frames, FPS, a.get("columns", 0), before=follow)
+    size = pictures.sheet(path, frames, FPS, a.get("columns", 0), before=follow, numbered=a["kind"] == "sequence")
     return {"frames": len(frames), "times": [round((f - 1) / FPS, 2) for f in frames], "size": size}
 
 

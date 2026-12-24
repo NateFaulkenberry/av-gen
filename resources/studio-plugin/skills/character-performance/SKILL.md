@@ -144,6 +144,10 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `outline` (the poses and the middle of long holds): say what the character feels from the black shapes alone, as if you had never seen the plan. If you cannot, the pose is
   too small or hidden: push the spine, take the arms out of the body, or turn the character. Look from the side it will be
   filmed from (`angle`). Then ask what ELSE it could be: tired for sad, cheering for frightened, dancing for angry. Mend the cell that says so.
+- `sequence` (outlines, eight a second, numbered, 4 seconds a picture; ask again `from` the answer's `next`): the timing. Read it like a flick book. Does
+  something hurry, stop, hesitate or shake where you meant it to? A feeling often lives here and not in any pose: a sad body starts late,
+  moves slowly and gives up halfway; a frightened one is still, then too quick, then still again, and trembles. If every cell differs from
+  the last by the same amount, the timing is flat.
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 

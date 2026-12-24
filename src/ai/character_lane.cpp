@@ -705,8 +705,8 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
     const std::string name = plainName(args, "name");
     const Take take = readTake(project, who, name, takeArgument(args));
     const std::string kind = args.contains("kind") ? text(args, "kind", 20, true) : "poses";
-    if (kind != "poses" && kind != "motion" && kind != "outline" && kind != "film") {
-        bad("`kind` is not poses, motion, outline or film");
+    if (kind != "poses" && kind != "motion" && kind != "outline" && kind != "sequence" && kind != "film") {
+        bad("`kind` is not poses, motion, outline, sequence or film");
     }
     const double from = asked(args, "from", 0.0, take.made.seconds, 0.0);
     const double to = asked(args, "to", 0.0, take.made.seconds, take.made.seconds);
@@ -726,15 +726,35 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
             job["times"] = times;
         }
     }
+    std::optional<double> next; // a sequence goes on in another picture
+    if (kind == "sequence") {
+        // The timing itself, as black shapes: a shake, a hesitation or a sudden stop is not in any single pose.
+        constexpr double kEvery = 0.125;
+        constexpr std::size_t kCells = 32;
+        json times = json::array();
+        for (double t = from; t <= to + 1.0e-6; t = from + (kEvery * static_cast<double>(times.size()))) {
+            if (times.size() == kCells) {
+                next = t;
+                break;
+            }
+            times.push_back(t);
+        }
+        job["times"] = times;
+        job["columns"] = 8;
+    }
     const RunFolder folder(project, "preview");
     job["picture"] = (folder.path() / ("look" + ext)).string();
     json got = runJob(run, "look", job, folder, kind == "film" ? 1200 : 600);
     // Another angle is another picture, so two can be compared.
     const double angle = job.at("angle").get<double>();
     const std::string side = args.contains("angle") ? fmt::format("_{:.0f}deg", angle) : std::string();
-    const std::string file = fmt::format("{}_{}_take{:03d}_{}{}{}", who, name, take.number, kind, side, ext);
+    const std::string file = fmt::format("{}_{}_take{:03d}_{}{}{}{}", who, name, take.number, kind,
+                                         kind == "sequence" && from > 0.0 ? fmt::format("_from{:.0f}ms", from * 1000.0) : std::string(), side, ext);
     keepPicture(project, folder, "look" + ext, file);
     json out{{"picture", "art/preview/" + file}, {"take", take.number}, {"kind", kind}};
+    if (next) {
+        out["next"] = *next;
+    }
     if (got.contains("times") && got.at("times").is_array() && got.at("times").size() <= 400) {
         out["times"] = got.at("times");
     }
@@ -957,7 +977,8 @@ const std::vector<CharacterToolSpec>& characterToolSpecs() {
          false, true},
         {"performance.look", "Look at a take",
          "Pictures of a take in art/preview/: `poses` (one per pose, the default), `motion` (evenly through it), `outline` (the body as a black shape, the test of "
-         "whether the acting can be read) or `film`.",
+         "whether the acting can be read), `sequence` (outlines, eight a second, up to 4 seconds in one picture, to judge the timing; `next` in the answer is where to "
+         "go on) or `film`.",
          false, true},
         {"performance.check", "Measure a take",
          "Measure a take as the engine plays it: feet that slide, joints that snap, limbs that stretch, a body in the floor, hands that miss, a loop that jumps. It does "
@@ -1003,7 +1024,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"performance", json{{"type", "object"}, {"description", "The performance: seconds, why, poses, clips, path, layers, style, loop, loose"}}}},
                                              {"character", "name", "performance"})},
         {"performance.look", schema::object({{"character", who}, {"name", what}, {"take", take},
-                                             {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "film"})},
+                                             {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "sequence", "film"})},
                                              {"angle", schema::number("Degrees round the character from its front (default 30; 90 is its left side)", -180.0, 180.0)},
                                              {"from", schema::number("From this second", 0.0)},
                                              {"to", schema::number("To this second", 0.0)}},
