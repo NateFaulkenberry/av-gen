@@ -14,7 +14,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [audio](#audio) (14)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
-- [contact](#contact) (4)
+- [contact](#contact) (8)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
 - [document](#document) (4)
@@ -560,7 +560,7 @@ Output schema: `{"additionalProperties":true,"properties":{"answer":{"descriptio
 
 MCP name `contact_responses`. Class `read`. Permissions: none. Requires: `composition`. Since API 4. Flags: readOnly, idempotent, supportsCancellation, supportsProgress.
 
-What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. An answer of none says how many contacts there were and what they were with.
+What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there were and what they were with.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -570,7 +570,69 @@ What the scene did because of its contacts in a shot or a range: what fired, wha
 | `start` | number |  | >= 0.0 | Seconds; the start of the piece when omitted |
 | `surface` | string |  |  | Only contacts with this surface |
 
-Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"Contacts that could have been answered","type":"integer"},"detail":{"description":"The answer in a sentence","type":"string"},"exact":{"description":"The same contacts a render of the piece has","type":"boolean"},"fired":{"description":"Responses that happened","type":"integer"},"job":{"description":"The job reading the piece, while scanning","type":"string"},"live":{"description":"How a live show can differ, when characters find their own way","type":"string"},"nearest":{"description":"The nearest miss, when nothing touched"},"range":{"description":"[start, end] in seconds"},"responses":{"description":"[{contact, do, other, instance, at, fired, bend, uprightAt, reason, detail}], in order"},"state":{"description":"'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood","type":"string"},"suppressed":{"description":"Responses held back","type":"integer"},"surfaces":{"description":"What was touched in the range, by surface"}},"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"Contacts that could have been answered","type":"integer"},"crowd":{"description":"What a crowd's feet set off, counted"},"detail":{"description":"The answer in a sentence","type":"string"},"exact":{"description":"The same contacts a render of the piece has","type":"boolean"},"fired":{"description":"Responses that happened","type":"integer"},"job":{"description":"The job reading the piece, while scanning","type":"string"},"live":{"description":"How a live show can differ, when characters find their own way","type":"string"},"nearest":{"description":"The nearest miss, when nothing touched"},"range":{"description":"[start, end] in seconds"},"responses":{"description":"[{contact, do, rule, entity, other, surface, instance, at, until, fired, bend, uprightAt, signal, parameter, reason, detail}]: plants first, then the rules' in order"},"rules":{"description":"[{rule, fired, suppressed}]: every rule of the scene"},"signals":{"description":"{name: [seconds]}: what the rules sent"},"sound":{"description":"What contacts do for sound","type":"string"},"state":{"description":"'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood","type":"string"},"suppressed":{"description":"Responses held back","type":"integer"},"surfaces":{"description":"What was touched in the range, by surface"}},"type":"object"}`
+
+### `contact.set_rule`: Say what answers a contact
+
+MCP name `contact_set_rule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `do` | array of object |  |  | What to do, one response each |
+| `enabled` | boolean |  |  | false keeps the rule and stops it |
+| `name` | string | yes |  | The rule's name |
+| `remove` | boolean |  |  | Take it away instead |
+| `when` | object |  |  |  |
+
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
+
+### `contact.set_surface`: Name a surface
+
+MCP name `contact_set_surface`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Name what is touched, for rules and answers: everything whose material or node has one of these words in its name, or whose node has the tag. Surfaces are named from materials by themselves; use this where that name is wrong or too general.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `match` | object |  |  |  |
+| `name` | string | yes |  | The surface, as rules use it: moss, sand, metal |
+| `remove` | boolean |  |  | Take it away instead |
+
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
+
+### `contact.set_override`: Change a rule for one shot
+
+MCP name `contact_set_override`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Change a rule for one shot, or for seconds from and to, and for one character if named: turn it on or off, or set any of its settings, as {"glow.radius": 2, "burst.count": 80}. The same rule, shot and entity again replaces it.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `enabled` | boolean |  |  | On or off there |
+| `entity` | string |  |  | Only for this one |
+| `from` | number |  | >= 0.0 | Seconds, without a shot |
+| `remove` | boolean |  |  | Take it away instead |
+| `rule` | string | yes |  | The rule it changes |
+| `set` | object |  |  | {"response.setting": value} |
+| `shot` | string |  |  | A shot of the sequence |
+| `to` | number |  | >= 0.0 | Seconds, without a shot |
+
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
+
+### `contact.set_tier`: Share out the detail
+
+MCP name `contact_set_tier`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `budgets` | object |  |  |  |
+| `crowd` | any |  |  | Characters that count as a crowd; 'extra*' is every name that begins so. [] is none |
+
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
 
 ### `contact.summary`: Contacts at a glance
 

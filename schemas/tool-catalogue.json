@@ -14958,7 +14958,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. An answer of none says how many contacts there were and what they were with.",
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there were and what they were with.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -14999,6 +14999,9 @@
             "description": "Contacts that could have been answered",
             "type": "integer"
           },
+          "crowd": {
+            "description": "What a crowd's feet set off, counted"
+          },
           "detail": {
             "description": "The answer in a sentence",
             "type": "string"
@@ -15026,7 +15029,17 @@
             "description": "[start, end] in seconds"
           },
           "responses": {
-            "description": "[{contact, do, other, instance, at, fired, bend, uprightAt, reason, detail}], in order"
+            "description": "[{contact, do, rule, entity, other, surface, instance, at, until, fired, bend, uprightAt, signal, parameter, reason, detail}]: plants first, then the rules' in order"
+          },
+          "rules": {
+            "description": "[{rule, fired, suppressed}]: every rule of the scene"
+          },
+          "signals": {
+            "description": "{name: [seconds]}: what the rules sent"
+          },
+          "sound": {
+            "description": "What contacts do for sound",
+            "type": "string"
           },
           "state": {
             "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
@@ -15044,6 +15057,687 @@
       },
       "since": 4,
       "title": "What answered the contacts"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "do": {
+            "description": "What to do, one response each",
+            "items": {
+              "additionalProperties": false,
+              "description": "One of these, with only the settings to change from the usual: {\"glow\": {\"color\": [0.2, 1, 0.8]}}",
+              "maxProperties": 1,
+              "minProperties": 1,
+              "properties": {
+                "burst": {
+                  "additionalProperties": false,
+                  "description": "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
+                  "properties": {
+                    "color": {
+                      "description": "Their colour, red green blue, 0 to 1",
+                      "items": {
+                        "description": "",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "count": {
+                      "description": "Specks for a hard contact; a light one throws fewer",
+                      "maximum": 200.0,
+                      "minimum": 1.0,
+                      "type": "number"
+                    },
+                    "fall": {
+                      "description": "Of a stone's weight: 1 falls, 0 hangs, under 0 rises",
+                      "maximum": 2.0,
+                      "minimum": -1.0,
+                      "type": "number"
+                    },
+                    "glow": {
+                      "description": "Light of their own; 0 is lit by the scene",
+                      "maximum": 50.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "life": {
+                      "description": "Seconds",
+                      "maximum": 12.0,
+                      "minimum": 0.10000000149011612,
+                      "type": "number"
+                    },
+                    "look": {
+                      "description": "What they are",
+                      "enum": [
+                        "spores",
+                        "dust",
+                        "splash",
+                        "sparks",
+                        "petals"
+                      ],
+                      "type": "string"
+                    },
+                    "size": {
+                      "description": "Metres across",
+                      "maximum": 1.0,
+                      "minimum": 0.0020000000949949026,
+                      "type": "number"
+                    },
+                    "speed": {
+                      "description": "Metres a second as they leave",
+                      "maximum": 20.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "spread": {
+                      "description": "0 straight up, 1 every way",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "glow": {
+                  "additionalProperties": false,
+                  "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                  "properties": {
+                    "color": {
+                      "description": "Its colour, red green blue, 0 to 1",
+                      "items": {
+                        "description": "",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "fade": {
+                      "description": "Seconds until it is dark again",
+                      "maximum": 30.0,
+                      "minimum": 0.10000000149011612,
+                      "type": "number"
+                    },
+                    "grow": {
+                      "description": "Metres it spreads by as it fades",
+                      "maximum": 10.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "intensity": {
+                      "description": "How bright: 1 is about as bright as a lit surface",
+                      "maximum": 50.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "radius": {
+                      "description": "Metres",
+                      "maximum": 10.0,
+                      "minimum": 0.05000000074505806,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "pulse": {
+                  "additionalProperties": false,
+                  "description": "Adds to a parameter for a moment, as a route does. {entity} and {other} in the path are the names of what touched and what was touched.",
+                  "properties": {
+                    "amount": {
+                      "description": "Added at its height",
+                      "maximum": 1000.0,
+                      "minimum": -1000.0,
+                      "type": "number"
+                    },
+                    "fade": {
+                      "description": "Seconds",
+                      "maximum": 30.0,
+                      "minimum": 0.05000000074505806,
+                      "type": "number"
+                    },
+                    "parameter": {
+                      "description": "The parameter's path",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ripple": {
+                  "additionalProperties": false,
+                  "description": "Rings spread over the water from where it was touched. Only contacts with water make them.",
+                  "properties": {
+                    "life": {
+                      "description": "Seconds",
+                      "maximum": 12.0,
+                      "minimum": 0.20000000298023224,
+                      "type": "number"
+                    },
+                    "radius": {
+                      "description": "Metres they reach",
+                      "maximum": 20.0,
+                      "minimum": 0.20000000298023224,
+                      "type": "number"
+                    },
+                    "strength": {
+                      "description": "How high they stand",
+                      "maximum": 3.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "signal": {
+                  "additionalProperties": false,
+                  "description": "Sends a signal that effects, routes and triggers can use, as they use a beat.",
+                  "properties": {
+                    "name": {
+                      "description": "Its name, which begins with 'contact.': contact.moss",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "false keeps the rule and stops it",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The rule's name",
+            "type": "string"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          },
+          "when": {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Who touches: a character, an entity or a crowd's group. 'visitor*' is every name that begins so"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "foot, hand, body, object, landing"
+              },
+              "minIntensity": {
+                "description": "Only as hard as this: a step is about 0.2 to 0.5, a landing up to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "other": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "What is touched, by node"
+              },
+              "surface": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "moss, sand, water, ...: as contact.summary lists them, or contact.set_surface names them"
+              },
+              "with": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "ground, water, plant, character, object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_rule",
+      "name": "contact.set_rule",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Say what answers a contact"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Name what is touched, for rules and answers: everything whose material or node has one of these words in its name, or whose node has the tag. Surfaces are named from materials by themselves; use this where that name is wrong or too general.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "match": {
+            "additionalProperties": false,
+            "properties": {
+              "material": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A word of the material's name"
+              },
+              "node": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A word of the node's name"
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A tag of the node"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "The surface, as rules use it: moss, sand, metal",
+            "type": "string"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_surface",
+      "name": "contact.set_surface",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Name a surface"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Change a rule for one shot, or for seconds from and to, and for one character if named: turn it on or off, or set any of its settings, as {\"glow.radius\": 2, \"burst.count\": 80}. The same rule, shot and entity again replaces it.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "On or off there",
+            "type": "boolean"
+          },
+          "entity": {
+            "description": "Only for this one",
+            "type": "string"
+          },
+          "from": {
+            "description": "Seconds, without a shot",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          },
+          "rule": {
+            "description": "The rule it changes",
+            "type": "string"
+          },
+          "set": {
+            "description": "{\"response.setting\": value}",
+            "type": "object"
+          },
+          "shot": {
+            "description": "A shot of the sequence",
+            "type": "string"
+          },
+          "to": {
+            "description": "Seconds, without a shot",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_override",
+      "name": "contact.set_override",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Change a rule for one shot"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "budgets": {
+            "additionalProperties": false,
+            "properties": {
+              "burst": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 256.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 256.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "glow": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 4096.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 4096.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "ripple": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 32.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 32.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "crowd": {
+            "anyOf": [
+              {
+                "description": "One name",
+                "type": "string"
+              },
+              {
+                "description": "Any of these",
+                "items": {
+                  "description": "A name",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Characters that count as a crowd; 'extra*' is every name that begins so. [] is none"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_set_tier",
+      "name": "contact.set_tier",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Share out the detail"
     },
     {
       "annotations": {
