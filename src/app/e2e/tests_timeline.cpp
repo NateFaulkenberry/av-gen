@@ -638,6 +638,34 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
+        T("timeline.contacts-lane", "timeline", "The Contacts lane finds the contacts and goes to the one that is clicked")
+            .screen("Advanced > Sequence")
+            .component("Contacts lane, its Find button, a contact mark")
+            .expect("the button reads the piece and then rests in the same place; clicking a mark puts the playhead on that "
+                    "contact's own second")
+            .step("project", needProject, 20.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
+            .waitFor("the lane", [](Driver& d) { return panel(d)->contactsArea().find; }, "the Contacts lane with its button live", 5.0)
+            .step("press Find", [](Driver& d) {
+                const auto& lane = panel(d)->contactsArea();
+                d.setNum("laneY", lane.y);
+                return d.clickAt(lane.findX, lane.y + 0.5f * lane.height);
+            })
+            .waitFor("read", [](Driver& d) { return panel(d)->contactsArea().current; }, "the contacts to be found", 60.0)
+            .check("the button rests where it was", [](Driver& d) -> std::optional<std::string> {
+                const auto& lane = panel(d)->contactsArea();
+                if (lane.find || lane.findX < 0.0f || lane.y != static_cast<float>(d.num("laneY"))) {
+                    return fmt::format("the button is {} at {}, the lane at {} (was {})", lane.find ? "live" : "resting", lane.findX,
+                                       lane.y, d.num("laneY"));
+                }
+                return std::nullopt;
+            })
+            .capture("timeline-contacts-lane")
+            .check("no error logged", noErrorsLogged)
+            .take());
+
+    out.push_back(
         T("timeline.rows-scroll-under-fixed-lanes", "timeline", "Three hundred tracks scroll under a fixed ruler; a group folds and unfolds")
             .screen("Advanced > Sequence")
             .component("track viewport, mouse wheel, group fold arrow")

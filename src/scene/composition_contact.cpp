@@ -1,0 +1,654 @@
+// ADR-3231/3232: what the contact detectors are told about a Composition (scene/composition.hpp) -- what moves, what
+// stays, where the ground is -- and the one place a step of it is recorded, for a play and for a seek alike.
+
+#include "contact/recorder.hpp"
+#include "contact/surface_name.hpp"
+#include "core/log.hpp"
+#include "entity/obstacles.hpp"
+#include "scene/composition.hpp"
+#include "scene/procedural_detail.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <set>
+
+namespace avgen::scene {
+
+namespace {
+
+using contact::Growth;
+
+std::string stemOf(const std::filesystem::path& path) { return path.stem().string(); }
+
+struct Box {
+    glm::vec3 lo{std::numeric_limits<float>::max()};
+    glm::vec3 hi{std::numeric_limits<float>::lowest()};
+    [[nodiscard]] bool valid() const { return hi.x >= lo.x; }
+    void grow(const glm::mat4& m, const glm::vec3& a, const glm::vec3& b) {
+        for (int k = 0; k < 8; ++k) {
+            const glm::vec3 p(m * glm::vec4((k & 1) != 0 ? b.x : a.x, (k & 2) != 0 ? b.y : a.y, (k & 4) != 0 ? b.z : a.z, 1.0f));
+            lo = glm::min(lo, p);
+            hi = glm::max(hi, p);
+        }
+    }
+    [[nodiscard]] glm::vec3 size() const { return hi - lo; }
+};
+
+// A field of grass modelled as one sheet is ground, whatever it is called.
+bool isSheet(const Box& box) {
+    const glm::vec3 s = box.size();
+    const float across = std::max(s.x, s.z);
+    return across > 6.0f && s.y < 0.3f * across;
+}
+
+contact::Plant plantIn(const Box& box, std::uint32_t kind, std::int32_t instance) {
+    const glm::vec3 s = box.size();
+    contact::Plant p;
+    p.root = glm::vec3(0.5f * (box.lo.x + box.hi.x), box.lo.y, 0.5f * (box.lo.z + box.hi.z));
+    p.height = s.y;
+    p.radius = contact::plantReach(s.y, 0.25f * (s.x + s.z));
+    p.kind = kind;
+    p.instance = instance;
+    return p;
+}
+
+// "node/fern_012" -> "fern_012": what the model calls this part of itself.
+std::string_view partOfModel(const std::string& name) {
+    const std::size_t slash = name.rfind('/');
+    return slash == std::string::npos ? std::string_view(name) : std::string_view(name).substr(slash + 1);
+}
+
+Growth growthFromTags(const CompositionNode& node) {
+    for (const std::string& tag : node.tags) {
+        if (tag == "plant") {
+            return Growth::Plant;
+        }
+        if (tag == "solid") {
+            return Growth::Solid;
+        }
+    }
+    return Growth::Unknown;
+}
+
+Growth growthOf(const CompositionNode& node, const std::filesystem::path& asset) {
+    if (const Growth tagged = growthFromTags(node); tagged != Growth::Unknown) {
+        return tagged;
+    }
+    if (const Growth named = contact::growthFromName(node.name); named != Growth::Unknown) {
+        return named;
+    }
+    return contact::growthFromName(stemOf(asset));
+}
+
+} // namespace
+
+void Composition::setContactRecording(bool on) {
+    if (on == (contacts_ != nullptr)) {
+        return;
+    }
+    contacts_ = on ? std::make_unique<contact::Recorder>() : nullptr;
+    contactSlots_.clear();
+    contactKey_ = 0;
+    contactsStale_ = true;
+}
+
+const contact::Recorder* Composition::contacts() const { return contacts_.get(); }
+
+void Composition::setContactMeasuring(bool on) {
+    contactMeasuring_ = on;
+    drawnFeet_.clear();
+}
+
+contact::CrowdTally Composition::tallyCrowd(double seconds, const std::function<bool()>& cancelled) {
+    if (crowd_.empty()) {
+        return {};
+    }
+    refreshContacts(); // the plants
+    syncCrowdInputs();
+    std::vector<contact::CrowdMember> members;
+    members.reserve(crowd_.size());
+    for (const crowd::AgentInit& a : crowd_.agents()) {
+        contact::CrowdMember& m = members.emplace_back();
+        const CompositionNode* const node = findNode(a.node);
+        if (node == nullptr) {
+            continue;
+        }
+        m.scale = std::abs(nodeWorldTransform(*node).scale.y);
+        if (!node->rigs.empty() && node->rigs.front() < scene_.rigs.size() && scene_.rigs[node->rigs.front()].skeleton.valid()) {
+            const SkinnedRig& rig = scene_.rigs[node->rigs.front()];
+            m.skeleton = &rig.skeleton;
+            m.clips = &rig.clips.get();
+            m.contacts = &rig.clipContacts;
+        }
+    }
+    static const contact::PlantField none;
+    return contact::tallyCrowd(crowd_, members, contacts_ != nullptr ? contacts_->plants() : none, seconds, cancelled);
+}
+
+bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing& out) const {
+    if (!entity_.desc().proceduralMotion || !chainBuilt_ || entity_.motionMemory().generation == 0) {
+        return false;
+    }
+    const entity::MotionMemory& memory = entity_.motionMemory();
+    const auto provider = static_cast<std::size_t>(std::max(memory.provider, 0));
+    const bool matched = matchAsset_ != nullptr && provider == 0;
+    out.rate = std::max(entity_.motionChainResult().result.playbackRate, 1e-3f);
+    if (matched) {
+        const MotionDatabase& db = matchAsset_->db;
+        if (memory.selection >= db.sampleClip.size()) {
+            return false;
+        }
+        out.clips = &matchAsset_->pack.animation;
+        out.clip = db.sampleClip[memory.selection];
+        out.time = memory.localTime;
+        out.contacts = nullptr;
+        return out.clip < out.clips->size();
+    }
+    if (memory.selection >= rig.clips.size()) {
+        return false;
+    }
+    out.clips = &rig.clips.get();
+    out.clip = memory.selection;
+    out.time = rig.clips[out.clip].start + memory.localTime;
+    return true;
+}
+
+// What moves: every body the simulation drives, every rigged node, and every model a timeline track moves. A crowd's
+// people are not among them: they are counted where they are asked about (contact/crowd_tally.hpp).
+bool Composition::shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
+                                   const CompositionNode* within) const {
+    const CompositionNode* n = &node;
+    for (std::size_t guard = 0; n != nullptr && n != within && guard <= nodes_.size(); ++guard) {
+        float own = (n->visibleParam != nullptr ? n->visibleParam->value() : n->visible) ? 1.0f : 0.0f;
+        glm::vec3 delta(0.0f);
+        if (automation != nullptr && n->visibleParam != nullptr && automation->transformDelta(*n->visibleParam, now, delta)) {
+            own += delta.x;
+        }
+        if (own < 0.5f) {
+            return false;
+        }
+        n = n->parent.empty() ? nullptr : findNode(n->parent);
+    }
+    return true;
+}
+
+void Composition::refreshContacts() {
+    if (contacts_ == nullptr) {
+        return;
+    }
+    const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    std::set<std::string_view> crowd;
+    for (const crowd::AgentInit& a : crowd_.agents()) {
+        crowd.insert(a.node);
+    }
+    std::set<std::string_view> staged;
+    for (const stage::ActorDesc& a : stagingDesc_.actors) {
+        staged.insert(a.driven());
+    }
+    for (const Performer& p : performers_) {
+        staged.insert(p.entity);
+    }
+    const Transform root = rootFold();
+
+    // ---- which nodes move ----
+    std::vector<const AnimationSink*> sinkOf(nodes_.size(), nullptr);
+    std::vector<std::uint8_t> moves(nodes_.size(), 0);
+    std::vector<int> parentOf(nodes_.size(), -1);
+    const auto indexOf = [&](std::string_view name) {
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            if (nodes_[i]->name == name) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        const CompositionNode& node = *nodes_[i];
+        parentOf[i] = node.parent.empty() ? -1 : indexOf(node.parent);
+        for (const auto& sink : animationSinks_) {
+            if (sink->nodeName() == node.name) {
+                sinkOf[i] = sink.get();
+                const entity::EntityDesc& d = sink->entity().desc();
+                moves[i] = !d.behaviors.empty() || !d.actions.empty() || !d.schedule.entries.empty() ||
+                                   staged.contains(d.name) || !directives_.empty()
+                               ? 1
+                               : 0;
+                break;
+            }
+        }
+        glm::vec3 delta(0.0f);
+        if (automation != nullptr &&
+            ((node.positionParam != nullptr && automation->transformDelta(*node.positionParam, 0.0, delta)) ||
+             (node.rotationParam != nullptr && automation->transformDelta(*node.rotationParam, 0.0, delta)) ||
+             (node.scaleParam != nullptr && automation->transformDelta(*node.scaleParam, 0.0, delta)))) {
+            moves[i] = 1;
+        }
+    }
+    const auto movingRoot = [&](std::size_t i) { // the nearest of itself and its ancestors that moves, or -1
+        int at = static_cast<int>(i);
+        for (std::size_t guard = 0; at >= 0 && guard <= nodes_.size(); ++guard) {
+            if (moves[static_cast<std::size_t>(at)] != 0) {
+                return at;
+            }
+            at = parentOf[static_cast<std::size_t>(at)];
+        }
+        return -1;
+    };
+
+    // What moves may come and go, and is asked again at every step; the parts it is made of and what stays are as they start.
+    const auto shown = [&](std::size_t i) {
+        const int mover = movingRoot(i);
+        return shownForContacts(*nodes_[i], automation, 0.0, mover >= 0 ? nodes_[static_cast<std::size_t>(mover)].get() : nullptr);
+    };
+
+    // ---- has anything changed since the last time ----
+    std::uint64_t h = 0x636F6E74616374ull;
+    const auto mix = [&h](std::uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+    const auto mixVec = [&](const glm::vec3& v) {
+        mix((static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(v.x)) << 32) | std::bit_cast<std::uint32_t>(v.y));
+        mix(std::bit_cast<std::uint32_t>(v.z));
+    };
+    mix(nodes_.size());
+    mix(scene_.meshVersion);
+    mix(scene_.identity);
+    for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        const CompositionNode& node = *nodes_[i];
+        mix((static_cast<std::uint64_t>(moves[i]) << 1) | (shown(i) ? 1u : 0u));
+        for (const std::string& tag : node.tags) {
+            mix(std::hash<std::string>{}(tag));
+        }
+        if (movingRoot(i) < 0) {
+            const Transform t = nodeWorldTransform(node);
+            mixVec(t.position);
+            mixVec(t.scale);
+            mixVec({t.rotation.x, t.rotation.y, t.rotation.z});
+        }
+    }
+    for (const ProceduralGeometry& pg : scene_.procedurals) {
+        mix(pg.structureVersion);
+        mix(pg.instances.size());
+    }
+    if (!contactsStale_ && h == contactKey_) {
+        return;
+    }
+    contactKey_ = h;
+    contactsStale_ = false;
+
+    // ---- the bodies ----
+    std::vector<contact::Body> bodies;
+    contactSlots_.clear();
+    std::vector<Box> boxes(nodes_.size()); // a moving thing's, in its own space, its children's included
+    std::vector<glm::mat4> inverseOf(nodes_.size(), glm::mat4(1.0f));
+    contact::PlantField plants;
+    contact::SolidMeshes solids;
+    std::map<MeshId, std::uint32_t> meshOf;
+    const Scene* const scene = &scene_;
+    const auto solidMesh = [&](MeshId id) {
+        if (const auto it = meshOf.find(id); it != meshOf.end()) {
+            return it->second;
+        }
+        const auto [lo, hi] = scene_.meshBounds(id);
+        const std::uint32_t made = solids.addMesh(
+            [scene, id] {
+                return id < scene->meshes.size() ? std::shared_ptr<const MeshData>(std::shared_ptr<const MeshData>{}, &scene->meshes[id])
+                                                 : std::shared_ptr<const MeshData>{};
+            },
+            lo, hi);
+        meshOf.emplace(id, made);
+        return made;
+    };
+
+    for (std::size_t i = 0; i < nodes_.size() && i < ranges_.size(); ++i) {
+        CompositionNode& node = *nodes_[i];
+        if (crowd.contains(node.name) || !node.animation.crowd.empty() || !shown(i)) {
+            continue;
+        }
+        const RigId rig = node.rigs.empty() ? kInvalidRig : node.rigs.front();
+        if (rig != kInvalidRig && rig < scene_.rigs.size() && scene_.rigs[rig].skeleton.valid()) {
+            const SkinnedRig& r = scene_.rigs[rig];
+            contact::Body body;
+            body.name = sinkOf[i] != nullptr ? sinkOf[i]->entityName() : node.name;
+            body.skeleton = &r.skeleton;
+            for (const ContactJoint& j : r.contactJoints) {
+                if (r.skeleton.find(j.joint) >= 0) {
+                    body.feet.push_back(j.joint);
+                }
+            }
+            if (body.feet.empty()) {
+                body.feet = contact::footJoints(r.skeleton);
+            }
+            bodies.push_back(std::move(body));
+            contactSlots_.push_back({&node, sinkOf[i], rig});
+            continue;
+        }
+        const NodeRange& range = ranges_[i];
+        const int mover = movingRoot(i);
+        const Growth nodeGrowth = growthOf(node, node.asset);
+        if (mover >= 0 && nodeGrowth != Growth::Plant) {
+            // Part of a moving thing: its box, in the space of whatever moves.
+            const auto m = static_cast<std::size_t>(mover);
+            // Worked out from what each node is to its parent, so that it is the same wherever the thing is just now.
+            glm::mat4 local(1.0f);
+            for (int at = static_cast<int>(i); at >= 0 && at != mover; at = parentOf[static_cast<std::size_t>(at)]) {
+                local = nodeTransform(*nodes_[static_cast<std::size_t>(at)]).matrix() * local;
+            }
+            for (std::size_t e = 0; e < range.entityCount; ++e) {
+                const Entity& entity = scene_.entities[range.firstEntity + e];
+                if (entity.mesh < scene_.meshes.size() && entity.style != MeshStyle::Water) {
+                    const auto [lo, hi] = scene_.meshBounds(entity.mesh);
+                    boxes[m].grow(local * (e < range.restTransforms.size() ? range.restTransforms[e].matrix() : glm::mat4(1.0f)), lo, hi);
+                }
+            }
+            if (range.proceduralIndex >= 0) {
+                const ProceduralGeometry& pg = scene_.procedurals[static_cast<std::size_t>(range.proceduralIndex)];
+                constexpr std::size_t kMostParts = 20'000;
+                if (!pg.instances.empty() && pg.instances.size() <= kMostParts) {
+                    const GenerationContext ctx{&scene_.procedurals, &scene_.splines, 0};
+                    glm::vec3 c(0.0f);
+                    glm::vec3 half(0.0f);
+                    detail::sourceBox(pg, ctx, c, half);
+                    std::vector<Transform> places;
+                    static_cast<void>(pg.generateCloud(ctx, &places));
+                    const glm::mat4 own = local * node.procedural.distributionTransform.matrix();
+                    for (const Transform& at : places) {
+                        boxes[m].grow(own * at.matrix() * pg.sourceTransform.matrix(), c - half, c + half);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // ---- what stays: models ----
+        const Transform world = composed(root, nodeWorldTransform(node));
+        if (node.kind == NodeKind::Gltf || node.kind == NodeKind::Scene || node.kind == NodeKind::City) {
+            Box whole;
+            std::string plantMaterial;
+            std::map<std::string, std::pair<Box, std::string>, std::less<>> parts; // plants the model names itself
+            for (std::size_t e = 0; e < range.entityCount; ++e) {
+                const Entity& entity = scene_.entities[range.firstEntity + e];
+                if (entity.mesh >= scene_.meshes.size() || entity.rig != kInvalidRig || entity.corruptEcho != 0 ||
+                    scene_.meshes[entity.mesh].indices.empty()) {
+                    continue;
+                }
+                const glm::mat4 m =
+                    (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix();
+                const auto [lo, hi] = scene_.meshBounds(entity.mesh);
+                Box box;
+                box.grow(m, lo, hi);
+                const std::string_view own = partOfModel(entity.name);
+                if (nodeGrowth == Growth::Plant) {
+                    whole.grow(glm::mat4(1.0f), box.lo, box.hi);
+                    plantMaterial = plantMaterial.empty() ? entity.materialName : plantMaterial;
+                    continue;
+                }
+                Growth growth = growthFromTags(node) == Growth::Solid ? Growth::Solid : contact::growthFromName(own);
+                if (growth == Growth::Unknown && nodeGrowth == Growth::Unknown) {
+                    growth = contact::growthFromName(entity.materialName);
+                }
+                if (growth == Growth::Plant && !isSheet(box)) {
+                    // One plant for all the pieces the model gives one name.
+                    auto& part = parts[std::string(own)];
+                    part.first.grow(glm::mat4(1.0f), box.lo, box.hi);
+                    part.second = entity.materialName;
+                    continue;
+                }
+                const bool water = entity.style == MeshStyle::Water;
+                solids.addPiece(solidMesh(entity.mesh), m,
+                                {range.entityCount > 1 ? entity.name : node.name,
+                                 water ? "water" : contact::surfaceName(entity.materialName, node.name + " " + std::string(own), "ground"),
+                                 -1, water});
+            }
+            if (whole.valid()) {
+                if (isSheet(whole)) {
+                    for (std::size_t e = 0; e < range.entityCount; ++e) {
+                        const Entity& entity = scene_.entities[range.firstEntity + e];
+                        if (entity.mesh < scene_.meshes.size() && entity.rig == kInvalidRig) {
+                            solids.addPiece(solidMesh(entity.mesh),
+                                            (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix(),
+                                            {node.name, contact::surfaceName(entity.materialName, node.name, "ground"), -1, false});
+                        }
+                    }
+                } else {
+                    plants.add(plantIn(whole, plants.addKind({node.name, contact::surfaceName(plantMaterial, node.name, "plant")}), -1));
+                }
+            }
+            for (const auto& [name, part] : parts) {
+                plants.add(plantIn(part.first, plants.addKind({node.name + "/" + name, contact::surfaceName(part.second, name, "plant")}), -1));
+            }
+            continue;
+        }
+        if (node.kind == NodeKind::Grid) {
+            for (std::size_t e = 0; e < range.entityCount; ++e) {
+                const Entity& entity = scene_.entities[range.firstEntity + e];
+                if (entity.mesh < scene_.meshes.size()) {
+                    solids.addPiece(solidMesh(entity.mesh), entity.transform.matrix(), {node.name, "ground", -1, false});
+                }
+            }
+            continue;
+        }
+
+        // ---- what stays: copies of a model ----
+        const auto copies = [&](std::size_t first, std::size_t count, const std::string& what, const std::string& surfaceFrom,
+                                bool plant) {
+            const ProceduralGeometry& lead = scene_.procedurals[first];
+            constexpr std::size_t kMost = 400'000;
+            if (!lead.visible || lead.instances.empty() || lead.instances.size() > kMost ||
+                lead.source.kind == PrimitiveKind::Point || lead.source.kind == PrimitiveKind::Text) {
+                return;
+            }
+            const GenerationContext ctx{&scene_.procedurals, &scene_.splines, 0};
+            Box local; // the whole model's: a tree's bark and its leaves are two objects
+            for (std::size_t k = first; k < first + count; ++k) {
+                glm::vec3 c(0.0f);
+                glm::vec3 half(0.0f);
+                detail::sourceBox(scene_.procedurals[k], ctx, c, half);
+                local.grow(scene_.procedurals[k].sourceTransform.matrix(), c - half, c + half);
+            }
+            const auto placeOf = [](const spatial::InstanceRecord& r) {
+                Transform t;
+                t.position = glm::vec3(r.position);
+                t.rotation = glm::quat(r.rotation.w, r.rotation.x, r.rotation.y, r.rotation.z);
+                t.scale = glm::vec3(r.scale);
+                return t.matrix();
+            };
+            if (plant) {
+                const std::uint32_t kind = plants.addKind({what, contact::surfaceName({}, surfaceFrom, "plant")});
+                for (std::size_t k = 0; k < lead.instances.size(); ++k) {
+                    Box box;
+                    box.grow(placeOf(lead.instances[k]), local.lo, local.hi);
+                    plants.add(plantIn(box, kind, static_cast<std::int32_t>(k)));
+                }
+                return;
+            }
+            for (std::size_t k = first; k < first + count; ++k) {
+                const ProceduralGeometry& part = scene_.procedurals[k];
+                if (part.source.kind == PrimitiveKind::Fiber || part.source.kind == PrimitiveKind::Procedural) {
+                    continue;
+                }
+                glm::vec3 c(0.0f);
+                glm::vec3 half(0.0f);
+                detail::sourceBox(part, ctx, c, half);
+                const std::uint32_t mesh = solids.addMesh(
+                    [spec = part.source]() -> std::shared_ptr<const MeshData> {
+                        if (spec.assetMesh != nullptr) {
+                            return spec.assetMesh;
+                        }
+                        auto made = makeSourceMesh(spec);
+                        return made ? std::make_shared<const MeshData>(std::move(*made)) : nullptr;
+                    },
+                    c - half, c + half);
+                const std::string surface = contact::surfaceName({}, surfaceFrom, "ground");
+                for (std::size_t n = 0; n < lead.instances.size(); ++n) {
+                    solids.addPiece(mesh, placeOf(lead.instances[n]) * part.sourceTransform.matrix(),
+                                    {what, surface, static_cast<std::int32_t>(n), false});
+                }
+            }
+        };
+        if (range.proceduralIndex >= 0) {
+            const auto first = static_cast<std::size_t>(range.proceduralIndex);
+            const std::string stem = stemOf(node.procedural.source.asset);
+            Growth growth = growthOf(node, node.procedural.source.asset);
+            if (growth == Growth::Unknown && (node.procedural.motion.active() || node.procedural.source.kind == PrimitiveKind::Fiber)) {
+                growth = Growth::Plant; // it sways in the wind
+            }
+            copies(first, 1 + range.proceduralSubCount, node.name, node.name + " " + stem, growth == Growth::Plant);
+        }
+        for (const NodeRange::EcologyLayerRun& run : range.ecologyLayers) {
+            const world::ScatterLayer& layer = node.ecology.layers[run.layer];
+            const spatial::ObstacleType type = entity::classifyScatterLayer(layer);
+            const bool plant = type == spatial::ObstacleType::Vegetation || type == spatial::ObstacleType::Trunk;
+            copies(run.first, run.count, layer.name, layer.name + " " + stemOf(layer.asset), plant);
+        }
+    }
+    for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        if (!boxes[i].valid()) {
+            continue;
+        }
+        contact::Body body;
+        body.name = sinkOf[i] != nullptr ? sinkOf[i]->entityName() : nodes_[i]->name;
+        body.lo = boxes[i].lo;
+        body.hi = boxes[i].hi;
+        bodies.push_back(std::move(body));
+        contactSlots_.push_back({nodes_[i].get(), sinkOf[i], kInvalidRig});
+    }
+    plants.build();
+    solids.build();
+
+    // ---- what the terrain is made of ----
+    contactTerrain_.clear();
+    contactTerrainSurfaces_.clear();
+    for (const auto& node : nodes_) {
+        if (node->kind == NodeKind::Terrain) {
+            contactTerrain_ = node->name;
+            for (const world::Biome& biome : node->worldMap.biomes.biomes) {
+                contactTerrainSurfaces_.push_back(contact::surfaceName({}, biome.name, "ground"));
+            }
+            break;
+        }
+    }
+    contactBodies_.assign(bodies.size(), {});
+    log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
+    drawnFeet_.clear();
+    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids));
+}
+
+contact::Ground Composition::contactGround(const glm::vec3& from, float reach) const {
+    contact::Ground out;
+    float down = reach;
+    const auto stand = [&](const glm::vec3& point, const glm::vec3& normal, bool water) {
+        down = from.y - point.y;
+        out.found = true;
+        out.point = point;
+        out.normal = normal;
+        out.node = contactTerrain_.empty() ? std::string_view("ground") : std::string_view(contactTerrain_);
+        out.water = water;
+        out.surface = water ? "water" : "ground";
+    };
+    const auto within = [&](float height) { return height <= from.y && from.y - height <= down; };
+    if (groundQuery_ != nullptr || tileGround_.valid()) { // ground that is not the terrain's
+        if (const GroundSample at = groundQuery().sampleAt(from); at.valid && within(at.point.y)) {
+            stand(at.point, at.normal, at.category == GroundCategory::Water);
+        }
+    } else if (const world::TerrainQuery query = terrainQuery(); query.valid()) {
+        // The height alone first: a full sample is several heights, and most of what asks is above the ground.
+        const glm::vec2 p(from.x, from.z);
+        if (within(query.map->height(p))) {
+            const world::TerrainPoint at = query.at(p);
+            if (at.reject != world::TerrainReject::OutOfBounds) {
+                stand(glm::vec3(p.x, at.height, p.y), at.normal, at.water);
+                if (!at.water && !contactTerrainSurfaces_.empty()) {
+                    const world::BiomeWeights w = query.map->biomes.at(at.altitude, at.slope, at.moisture, p);
+                    std::size_t best = 0;
+                    for (std::size_t b = 1; b < contactTerrainSurfaces_.size(); ++b) {
+                        best = w.weights[b] > w.weights[best] ? b : best;
+                    }
+                    out.surface = contactTerrainSurfaces_[best];
+                }
+            }
+        }
+    }
+    if (const contact::GroundHit hit = contacts_->solids().below(from, down); hit.found) {
+        const contact::SolidMeshes::Piece& piece = contacts_->solids().piece(hit.piece);
+        out = contact::Ground{true, hit.point, hit.normal, piece.node, piece.surface, piece.instance, piece.water};
+    }
+    return out;
+}
+
+void Composition::recordContacts(double now, const world::HistoryAutomation* automation) {
+    if (contacts_ == nullptr) {
+        return;
+    }
+    const Transform root = rootFold();
+    for (std::size_t i = 0; i < contactSlots_.size(); ++i) {
+        const ContactSlot& slot = contactSlots_[i];
+        contact::BodyStep& body = contactBodies_[i];
+        body.world = composed(root, automation != nullptr ? automatedWorldTransform(*slot.node, *automation, now)
+                                                         : nodeWorldTransform(*slot.node))
+                         .matrix();
+        body.active = shownForContacts(*slot.node, automation, now) &&
+                      (slot.sink == nullptr || (slot.sink->entity().active() && !slot.sink->entity().retired()));
+        body.playing = {};
+        body.feetPlanted = false;
+        if (slot.rig == kInvalidRig) {
+            continue;
+        }
+        const SkinnedRig& rig = scene_.rigs[slot.rig];
+        if (slot.sink == nullptr) {
+            pushAnimation(*slot.node, now, /*warn=*/false); // asks once; a seek has nobody else to ask for it
+        }
+        if (slot.sink == nullptr || !slot.sink->playing(rig, body.playing)) {
+            const int state = rig.player.currentStateIndex();
+            if (state < 0) {
+                continue; // nothing is playing: it stands in its rest pose, and nothing is known of its feet
+            }
+            body.playing.clips = &rig.clips.get();
+            body.playing.clip = rig.player.states()[static_cast<std::size_t>(state)].clip;
+            body.playing.time = rig.player.stateTime(rig.clips, now);
+            body.playing.rate = rig.player.currentSpeed();
+            if (body.playing.clip < rig.clipContacts.size() && !rig.clipContacts[body.playing.clip].empty()) {
+                body.playing.contacts = &rig.clipContacts[body.playing.clip];
+            }
+        }
+        if (slot.sink != nullptr && slot.sink->entity().locomotion().hasGroundPlane) {
+            for (const PoseLayer& layer : rig.layers.layers()) {
+                body.feetPlanted = body.feetPlanted ||
+                                   (layer.kind == PoseLayerKind::Foot && layer.drive == PoseLayerDrive::Ground && layer.weight > 0.0f);
+            }
+        }
+    }
+    const contact::GroundFn ground = [this](const glm::vec3& from, float reach) { return contactGround(from, reach); };
+    contacts_->step(now, contactBodies_, ground);
+    if (!contactMeasuring_) {
+        return;
+    }
+    std::vector<glm::mat4> model;
+    std::vector<glm::vec3> joints;
+    std::vector<std::uint8_t> straight;
+    for (std::size_t i = 0; i < contactSlots_.size(); ++i) {
+        const ContactSlot& slot = contactSlots_[i];
+        if (!contactBodies_[i].active || !contactBodies_[i].feetPlanted || !scene_.rigs[slot.rig].posedByReplay) {
+            continue;
+        }
+        const SkinnedRig& rig = scene_.rigs[slot.rig];
+        poseToModel(rig.skeleton, rig.pose, model);
+        joints.clear();
+        straight.clear();
+        for (const std::string& foot : contacts_->bodies()[i].feet) {
+            const int joint = rig.skeleton.find(foot);
+            joints.emplace_back(contactBodies_[i].world * (joint >= 0 ? model[static_cast<std::size_t>(joint)][3] : glm::vec4(0, 0, 0, 1)));
+            std::uint8_t reached = 0;
+            const std::vector<PoseLayer>& layers = rig.layers.layers();
+            for (std::size_t l = 0; l < layers.size() && l < rig.layers.ikStatuses().size(); ++l) {
+                if (layers[l].kind == PoseLayerKind::Foot && layers[l].chainTip == foot && rig.layers.ikStatuses()[l] == IkStatus::Clamped) {
+                    reached = 1;
+                }
+            }
+            straight.push_back(reached);
+        }
+        contacts_->measure(i, contactBodies_[i], joints, straight, drawnFeet_);
+    }
+}
+
+} // namespace avgen::scene

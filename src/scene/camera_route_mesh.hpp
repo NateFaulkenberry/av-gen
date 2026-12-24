@@ -58,6 +58,12 @@ public:
     };
     [[nodiscard]] Hit ray(const glm::vec3& origin, const glm::vec3& dir, float tMax, TriFilter filter) const;
 
+    // The unit normal of a triangle a query answered with, as its corners wind.
+    [[nodiscard]] glm::vec3 normal(std::uint32_t triangle) const {
+        const Tri& t = tris_[triangle];
+        return glm::normalize(glm::cross(t.b - t.a, t.c - t.a));
+    }
+
 private:
     struct Tri {
         glm::vec3 a, b, c;

@@ -162,6 +162,10 @@ inline constexpr ToolId crowd_remove_group{.name = "crowd.remove_group", .domain
 inline constexpr ToolId crowd_assign_nodes{.name = "crowd.assign_nodes", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId crowd_schedule{.name = "crowd.schedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
 inline constexpr ToolId crowd_unschedule{.name = "crowd.unschedule", .domain = "crowd", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "edits the crowd block, which installs the crowd and its navigation mesh again"};
+inline constexpr ToolId contact_query{.name = "contact.query", .domain = "contact", .execClass = ExecClass::Read, .readOnly = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "copies the project and works through the whole piece on another thread"};
+inline constexpr ToolId contact_explain{.name = "contact.explain", .domain = "contact", .execClass = ExecClass::Read, .readOnly = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "copies the project and works through the whole piece on another thread"};
+inline constexpr ToolId contact_responses{.name = "contact.responses", .domain = "contact", .execClass = ExecClass::Read, .readOnly = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "copies the project and works through the whole piece on another thread"};
+inline constexpr ToolId contact_summary{.name = "contact.summary", .domain = "contact", .execClass = ExecClass::Read, .readOnly = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "copies the project and works through the whole piece on another thread"};
 inline constexpr ToolId timeline_list_groups{.name = "timeline.list_groups", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_find_tracks{.name = "timeline.find_tracks", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_group_activity{.name = "timeline.group_activity", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -190,7 +194,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 176> kAll{
+inline constexpr std::array<ToolId, 180> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -341,6 +345,10 @@ inline constexpr std::array<ToolId, 176> kAll{
     crowd_assign_nodes,
     crowd_schedule,
     crowd_unschedule,
+    contact_query,
+    contact_explain,
+    contact_responses,
+    contact_summary,
     timeline_list_groups,
     timeline_find_tracks,
     timeline_group_activity,
