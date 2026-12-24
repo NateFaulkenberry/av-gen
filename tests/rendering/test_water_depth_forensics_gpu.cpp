@@ -185,7 +185,7 @@ struct Shore {
     static Shore make(std::vector<fs::path> shaderDirs = {}) {
         Shore s;
         s.ctx = makeContext();
-        shaderDirs.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        shaderDirs.push_back(testsupport::waterShaderDir());
         s.shaders = std::make_unique<gpu::ShaderLibrary>(*s.ctx, shaderDirs);
         s.renderer = std::make_unique<rendering::SceneRenderer>(*s.ctx, *s.shaders);
         REQUIRE(s.renderer->init().has_value());
@@ -304,7 +304,7 @@ scene::MeshData quad(float half, float y) {
 TEST_CASE("the linear depth target holds distance along the forward axis and not to the eye",
           "[gpu][renderer][forensics][water6_2]") {
     auto ctx = makeContext();
-    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {testsupport::waterShaderDir()});
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
 
@@ -910,7 +910,7 @@ TEST_CASE("overlapping water surfaces composite by view depth and not by list or
         SKIP("the water QA scene is not present");
     }
     auto ctx = makeContext();
-    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(*ctx, {testsupport::waterShaderDir()});
 
     // ---- the synthetic pair ----
     {
@@ -1259,7 +1259,7 @@ TEST_CASE("the linear depth stays exact with the camera kilometres from the orig
     // The control: the same pass unprojecting through invViewProj, as it did before, derived from the live file.
     std::string live;
     {
-        std::ifstream in(fs::path(AVGEN_SHADER_SOURCE_DIR) / "linear_depth.wgsl");
+        std::ifstream in(testsupport::waterShaderDir() / "linear_depth.wgsl");
         REQUIRE(in.good());
         std::stringstream b;
         b << in.rdbuf();
@@ -1290,7 +1290,7 @@ TEST_CASE("the linear depth stays exact with the camera kilometres from the orig
     };
     const auto measure = [&](std::vector<fs::path> dirs) {
         auto ctx = makeContext();
-        dirs.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        dirs.push_back(testsupport::waterShaderDir());
         gpu::ShaderLibrary shaders(*ctx, dirs);
         rendering::SceneRenderer renderer(*ctx, shaders);
         renderer.setPassToggles(quantitativeToggles());

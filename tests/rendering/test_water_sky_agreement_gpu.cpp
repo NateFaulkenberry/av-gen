@@ -27,6 +27,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -118,7 +119,7 @@ TEST_CASE("the sky and the water across a day", "[water][sky][gpu][.probe]") {
     if (!ctx) {
         SKIP("no GPU adapter available: " << ctx.error().message);
     }
-    gpu::ShaderLibrary shaders(**ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::ShaderLibrary shaders(**ctx, {testsupport::waterShaderDir()});
     rendering::SceneRenderer renderer(**ctx, shaders);
     REQUIRE(renderer.init().has_value());
 
