@@ -219,6 +219,32 @@ TEST_CASE("measure: what recording contacts costs, and a live run against the sc
                log.records().size(), contacts, unmatched, at(late, 0.5), at(late, 0.95), at(late, 1.0), at(apart, 0.5), at(apart, 0.95), at(apart, 1.0));
 }
 
+// Who sets a foot on a model rather than on terrain, and when. AVGEN_CONTACT_SCENE names the piece.
+TEST_CASE("measure: footfalls on models", "[.][contact-on-models]") {
+    const std::filesystem::path file = subject();
+    const auto engine = opened(file);
+    engine->composition()->setContactRecording(true);
+    engine->update(FrameTime{});
+    engine->seekSeconds(120.0);
+    const contact::ContactLog& log = engine->composition()->contacts()->log();
+    std::map<std::string, int> on;
+    fmt::print("ON MODELS {}\n", file.filename().string());
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        const contact::Record& r = log.records()[i];
+        const std::string name(log.name(r.other));
+        const scene::CompositionNode* node = engine->composition()->findNode(name);
+        if (r.kind != contact::Kind::Foot || name.empty() || (node != nullptr && node->kind == scene::NodeKind::Terrain) || name == "ground") {
+            continue;
+        }
+        if (on[std::string(log.name(r.entity)) + " on " + name]++ == 0) {
+            fmt::print("  {} on {} at {:.2f} s, height {:.2f}\n", log.name(r.entity), name, r.begin, r.point.y);
+        }
+    }
+    for (const auto& [who, n] : on) {
+        fmt::print("  {}: {}\n", who, n);
+    }
+}
+
 // What plants answering costs each frame of a play, and a seek, on the processor. AVGEN_CONTACT_SCENE names the piece.
 TEST_CASE("measure: what bending plants costs", "[.][contact-press-cost]") {
     const std::filesystem::path file = subject();

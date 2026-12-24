@@ -134,7 +134,9 @@ TEST_CASE("the contact map holds what is pressed, in any order and from any came
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
-    REQUIRE(renderer.init().has_value());
+    const auto ready = renderer.init();
+    INFO((ready ? std::string{} : ready.error().message));
+    REQUIRE(ready.has_value());
     scene::Scene scene;
     for (int i = 0; i < 40; ++i) {
         const auto f = static_cast<float>(i);
@@ -173,7 +175,9 @@ TEST_CASE("plants lean where people pass, the same after a play and a seek", "[g
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
-    REQUIRE(renderer.init().has_value());
+    const auto ready = renderer.init();
+    INFO((ready ? std::string{} : ready.error().message));
+    REQUIRE(ready.has_value());
     constexpr long long kAt = 260;
     Stage play;
     FrameTime time;
