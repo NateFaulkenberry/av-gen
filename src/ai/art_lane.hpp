@@ -34,6 +34,7 @@
 // variable of Studio's own environment reaches it.
 
 #include "ai/art_apps.hpp"
+#include "ai/character_lane.hpp"
 #include "ai/houdini_lane.hpp"
 #include "ai/designer_lane.hpp"
 #include "ai/painter_lane.hpp"
@@ -272,6 +273,9 @@ private:
     // painter.* (ADR-3130): a GLB is converted to OBJ by a fixed Blender script first, then the Painter lane runs.
     api::CallResult callPainter(const std::string& tool, const nlohmann::json& arguments,
                                 const std::function<bool()>& cancelled, const std::string& owner);
+    // character.*, motion.*, performance.* (ADR-3283): fixed scripts through blender.run.
+    api::CallResult callCharacter(const std::string& tool, const nlohmann::json& arguments,
+                                  const std::function<bool()>& cancelled, const std::string& owner);
     DesignerLane designer_; // its own locks: a Designer call never takes mutex_
     PainterLane painter_;   // its own locks too
     SamplerLane sampler_;   // and this
