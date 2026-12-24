@@ -19,7 +19,8 @@ processor and built up from frame to frame, so a scrub did not show what a play 
   or cuts changes neither where plants lean nor how fast they seem to. The push fades out from 58 m to 72 m.
 - **Every plant answers**, imported or not, alone, inside another model's file or scattered. Its root and height come from
   its mesh. How far it leans follows its height: grass lies down, a bush gives, a tree hardly moves. `givesWay` in its
-  `motion` block scales that.
+  `motion` block scales that. A plant outside the box that holds every press does no more than find that out, in the
+  shadow and depth passes too.
 - **A scene records contacts by itself** when it has plants and something that moves. With no plant, or nothing that
   moves, the recorder is put away, no map is allocated, and the frame is the one drawn before.
 - **The camera is one more thing that presses** (`wind.wake`), from where it is and with no memory. Its former strength,

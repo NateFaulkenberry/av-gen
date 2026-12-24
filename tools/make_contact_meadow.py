@@ -114,11 +114,11 @@ def scene():
         {"name": "ground", "kind": "gltf", "asset": a + "contact-lab/meadow.glb"},
         {"name": "grass", "kind": "procedural",
          "procedural": {"source": {"kind": "mesh", "asset": a + "kenney/grass_large.glb"},
-                        "distribution": {"kind": "grid", "gridCount": [72, 1, 60], "gridSpacing": [0.27, 1.0, 0.27]},
+                        "distribution": {"kind": "grid", "gridCount": [72, 1, 44], "gridSpacing": [0.27, 1.0, 0.27]},
                         "variation": {"seed": 5, "position": [0.13, 0.0, 0.13], "rotation": [0.0, 3.14, 0.0], "uniformScale": 0.35},
-                        "sourceTransform": {"scale": [2.3, 2.0, 2.3]},
+                        "sourceTransform": {"scale": [2.0, 2.0, 2.0]},
                         "motion": {"windSensitivity": 0.5, "tipAmplitude": 0.12}},
-         "position": [-3.5, 0.0, 1.5]},
+         "position": [-3.5, 0.0, -0.4]},
     ]
     for i, (model, x, z, s) in enumerate([("plant_bushLarge", -1.2, 1.1, 2.4), ("plant_bushDetailed", 2.6, 2.7, 2.2), ("plant_bushLarge", -6.5, 3.2, 2.8),
                                           ("plant_bushSmall", 4.9, 1.0, 2.4), ("plant_bushDetailed", -4.2, -1.6, 2.4)]):
@@ -130,10 +130,12 @@ def scene():
     nodes.append({"name": "craft", "kind": "gltf", "asset": a + "imported/ufo.gltf", "position": [5.5, 9.0, -5.0], "scale": [0.009, 0.009, 0.009]})
     return {
         "format": "avgen-scene", "version": 1, "name": "contact-meadow",
-        "camera": {"mode": 1, "position": [-2.0, 4.6, 9.6], "target": [-0.8, 0.1, 0.4], "fov": 42.0, "orbitSpeed": 0.0},
+        "camera": {"mode": 1, "position": [-2.4, 2.5, 7.6], "target": [-1.9, 0.3, 1.2], "fov": 42.0, "orbitSpeed": 0.0},
         "environment": {"intensity": 1.0, "skyIntensity": 1.0,
                         "sky": {"enabled": True, "background": True, "zenithColor": [0.10, 0.22, 0.42], "horizonColor": [0.55, 0.62, 0.62],
-                                "groundColor": [0.05, 0.07, 0.05], "haze": 0.4, "sunColor": [1.0, 0.86, 0.66], "sunIntensity": 12.0}},
+                                "groundColor": [0.05, 0.07, 0.05], "haze": 0.4, "sunColor": [1.0, 0.86, 0.66], "sunIntensity": 12.0,
+                                "sunDirection": [-0.6, 0.42, -0.68]}},
+        "lights": [{"name": "sun", "type": "directional", "direction": [0.6, -0.42, 0.68], "color": [1.0, 0.84, 0.62], "intensity": 3.4}],
         "wind": {"enabled": True, "speed": 0.35},
         "nodes": nodes,
         "entities": [{"name": "visitor", "node": "visitor", "seed": 7,

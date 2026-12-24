@@ -864,10 +864,12 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     // ADR-1591: and the finite-difference normal is needed only when something can bend the surface -- an enabled deformer, the
     // wind bend or an FXL displacement. Without them the chain is the instance and the object matrix, an affine map
     // whose finite-difference normal is nRef (J^-T n) up to rounding, so the two neighbour evaluations are skipped
-    // and nRef is the normal. All three tests are uniform per draw.
+    // and nRef is the normal. All three tests are uniform per draw; the
+    // fourth, whether something presses this copy, is not.
     // ADR-3235: read here with the rest, before the chain (see the handedness note above).
-    let pressed = plantsPressed() && !isFiber && !isPoint;
     let pressScale = inst.scale.y * length(object.model[1].xyz);
+    let pressed = !isFiber && !isPoint &&
+                  plantsPressed((object.model * vec4<f32>(inst.position.xyz, 1.0)).xyz, max(1.0, object.press.z * abs(pressScale)));
     let bends = deforms || proc.windSway.w > 0.5 || pressed ||
                 (object.fxA.z != 0.0 && (u32(object.fxA.z + 0.5) & FX_DISPLACE) != 0u);
     let needNormal = (!depthOnly || proc.timeInfo.w > 0.5) && bends;
@@ -1511,7 +1513,7 @@ fn wireSurfacePoint(pIn: vec3<f32>, nIn: vec3<f32>, inst: InstanceRecord, record
     let nRef = normalize((object.normalMatrix * vec4<f32>(nInst, 0.0)).xyz);
     let now = proc.timeInfo.x;
     var p = deformChain(srcPos, n, nRef, inst, now, object.model);
-    if (plantsPressed()) {
+    if (plantsPressed(p, 0.0)) {
         p = p + pressLean(srcPos.y, p, inst.scale.y * length(object.model[1].xyz), 0);
     }
     if (proc.windSway.w > 0.5) {
