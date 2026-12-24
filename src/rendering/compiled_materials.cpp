@@ -108,6 +108,7 @@ void CompiledMaterialVariants::build(std::span<const scene::MaterialProgramGpu> 
     // pipelines, so the slot can grow as each one starts.
     const std::string label = label_ + " (lit features: " + litFeatureNames(litFeatures) + ")";
     const bool ok = builder_(*module, programs, litFeatures, [&](const wgpu::RenderPipelineDescriptor& d) {
+        gpu::notePipelineStart(label);
         const std::size_t i = slot->pipelines.size();
         slot->pipelines.emplace_back();
         ++slot->pending;

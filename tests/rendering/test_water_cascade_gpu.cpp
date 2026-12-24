@@ -145,7 +145,7 @@ struct Bench {
     std::uint32_t size = 256;
 
     Arm arm(std::vector<fs::path> dirs = {}) {
-        dirs.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        dirs.push_back(waterShaderDir());
         Arm a;
         a.shaders = std::make_unique<gpu::ShaderLibrary>(*ctx, dirs);
         a.renderer = std::make_unique<rendering::SceneRenderer>(*ctx, *a.shaders);

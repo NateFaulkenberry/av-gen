@@ -763,38 +763,40 @@ const kWhiteGrain: f32 = 0.12;   // metres: the foam's grain across the flow
 const kWhiteLace: f32 = 2.7;     // the lace octave's frequency over the grain's
 const kWakeClear: f32 = 0.9;     // metres to either side across the flow an obstacle must have water at (a bank has not)
 
-// The water's vertical depth at the world point `q` on the surface, from the scene's depth: 0 where something stands
-// in the water there, and -1 where it cannot be told (off the frame, behind the camera, hidden behind the foreground).
-fn whitewaterDepthAt(q: vec3<f32>) -> f32 {
+const kLipReach: f32 = 0.45;     // ...and for the lip on an obstacle's upstream face, which is looked for close by
+const kWakeFrame: f32 = 0.08;    // the share of the frame at its border over which the probes lose sight of things
+
+// How blocked the water at the world point `q` on the surface is, 0..1, from the scene's depth: 1 where something stands
+// in the water there, no more than `reach` in front of it. What cannot be told (off the frame, behind the camera, hidden
+// behind the foreground) counts as open water. It gives out gradually toward the frame's border and toward `reach`: cut
+// off at either, a rock at the bottom of the picture left its own outline in foam up the current, with a ruled edge.
+fn whitewaterBlockedWithin(q: vec3<f32>, reach: f32) -> f32 {
     let clip = frame.viewProj * vec4<f32>(q, 1.0);
     if (clip.w <= 1e-4) {
-        return -1.0;
+        return 0.0;
     }
     let ndc = clip.xy / clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-        return -1.0;
+    let inside = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    if (inside <= 0.0) {
+        return 0.0;
     }
+    let seen = smoothstep(0.0, kWakeFrame, inside);
     let toEye = frame.cameraPos.xyz - q;
     let dist = max(length(toEye), 1e-4);
     let vq = toEye / dist;
     let viewDepth = max(dot(q - frame.cameraPos.xyz, frame.cameraForward.xyz), 1e-4);
     let bed = bedDepthAt(uv);
     let inFront = viewDepth - bed;
-    if (inFront > kWakeReach) {
-        return -1.0;  // the foreground, not the water
-    }
-    if (inFront > 0.0) {
-        return 0.0;   // something stands in the water here
+    if (inFront > 0.0) { // something stands in the water here, or, further in front, it is the foreground
+        return seen * (1.0 - smoothstep(0.6 * reach, reach, inFront));
     }
     let cosAxis = max(dot(frame.cameraForward.xyz, -vq), 1e-3);
-    return (bed - viewDepth) / cosAxis * abs(vq.y);
+    return seen * (1.0 - smoothstep(0.0, kWakeThin, (bed - viewDepth) / cosAxis * abs(vq.y)));
 }
 
-// How blocked the water at `q` is, 0..1 (unknown counts as open water).
 fn whitewaterBlocked(q: vec3<f32>) -> f32 {
-    let d = whitewaterDepthAt(q);
-    return select(1.0 - smoothstep(0.0, kWakeThin, d), 0.0, d < 0.0);
+    return whitewaterBlockedWithin(q, kWakeReach);
 }
 
 // How white the moving water is here, 0..1. `p` is the surface point, `dir` the flow, `laneSpeed` the lane's multiple
@@ -820,7 +822,8 @@ fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f
     // The lip: blocked water just down the current, so this pixel is on the obstacle's upstream face.
     let lipA = vec3<f32>(p.x + dir.x * 0.3, p.y, p.z + dir.y * 0.3);
     let lipB = vec3<f32>(p.x + dir.x * 0.7, p.y, p.z + dir.y * 0.7);
-    let lip = max(whitewaterBlocked(lipA), 0.6 * whitewaterBlocked(lipB));
+    let lipNear = whitewaterBlockedWithin(lipA, kLipReach);
+    let lip = max(lipNear, 0.6 * whitewaterBlockedWithin(lipB, kLipReach));
     // A bank is blocked water too, but the current runs ALONG it, not into it: what stands in the stream has water on
     // both sides of it across the flow. So the wake's source, and the lip's, must be open a little way to each side.
     let reach = across * kWakeClear;
@@ -828,7 +831,7 @@ fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f
         wake = wake * (1.0 - whitewaterBlocked(source + vec3<f32>(reach.x, 0.0, reach.y))) *
                (1.0 - whitewaterBlocked(source - vec3<f32>(reach.x, 0.0, reach.y)));
     }
-    let lipAt = select(lipB, lipA, whitewaterBlocked(lipA) > 0.0);
+    let lipAt = select(lipB, lipA, lipNear > 0.0);
     let lipOpen = (1.0 - whitewaterBlocked(lipAt + vec3<f32>(reach.x, 0.0, reach.y))) *
                   (1.0 - whitewaterBlocked(lipAt - vec3<f32>(reach.x, 0.0, reach.y)));
     // The froth: fast water, by its own speed and by how far above the stream's ordinary speed it runs.
