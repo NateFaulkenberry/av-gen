@@ -26,6 +26,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "support/generated_input.hpp"
 #include "support/temp_dir.hpp"
 
@@ -372,6 +373,10 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     }
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {shaderDir});
+    // Studio's own renderer is alive when a job starts, and its base pipelines (everything that is not a material
+    // program) are compiled; only the material programs are new to a job. Made here, outside the timed part.
+    rendering::SceneRenderer live(*ctx, shaders);
+    REQUIRE(live.init().has_value());
     const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "cold-start");
     auto engine = app::makeOfflineRenderEngine(project);
     REQUIRE(engine.has_value());
