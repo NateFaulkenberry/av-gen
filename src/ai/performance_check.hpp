@@ -38,6 +38,13 @@ struct MadeTake {
         int frame = 0;
         glm::vec3 point{0.0f};
     };
+    struct Look { // what the head was turned to: a place in the body's own space on that frame
+        std::string joint;
+        std::string what;
+        double at = 0.0;
+        int frame = 0;
+        glm::vec3 point{0.0f};
+    };
     std::string clip;
     double fps = 30.0;
     int frames = 0;
@@ -47,6 +54,8 @@ struct MadeTake {
     std::vector<PathPoint> path; // empty: it stays where it is
     std::vector<Stand> stands;
     std::vector<Reach> reaches;
+    std::vector<Look> looks;
+    std::map<std::string, std::vector<float>> face; // by shape, a weight a frame
     std::map<std::string, std::vector<std::string>> feet; // "L" and "R": the ankle, and the ball where there is one
     std::map<std::string, std::vector<glm::vec3>> joints; // by name, a place a frame
     std::vector<std::pair<std::string, std::string>> limbs;
@@ -54,7 +63,7 @@ struct MadeTake {
 [[nodiscard]] Result<MadeTake> readMadeTake(const nlohmann::json& doc);
 
 struct PerformanceFinding {
-    std::string code;   // foot_slide, foot_moves, turn, stretch, floor, reach, loop, length, engine
+    std::string code;   // foot_slide, foot_moves, turn, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
     std::string what;   // for a person, with the numbers
     double at = 0.0;    // the second of the worst of it
     std::string joint;
@@ -73,8 +82,47 @@ struct PerformanceReport {
                                                   bool loop);
 
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
-// Joints are matched by name; one only one file has is an error.
+// Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.
 [[nodiscard]] Result<double> compareClips(const std::filesystem::path& a, const std::filesystem::path& b, const std::string& clip, double fps);
+
+// Two hands that were to meet, on the skins the engine draws (ADR-3285).
+struct Palm {
+    std::filesystem::path glb;
+    const MadeTake* made = nullptr;
+    std::string joint;               // the hand
+    std::vector<std::string> joints; // the hand and its fingers
+    std::vector<std::string> skin;   // the meshes that are skin, not fur; empty: all
+    glm::vec2 at{0.0f};              // where the model stands: x, z
+    float turn = 0.0f;               // the node's, degrees about +Y
+    float scale = 1.0f;
+};
+struct PalmMeeting {
+    struct Moment {
+        double at = 0.0;
+        float apart = 0.0f;  // metres between the nearest places of the two skins
+        float inside = 0.0f; // how deep one is in the other
+        float moved = 0.0f;  // on a box: the hand, from where it was as the meeting began
+    };
+    std::vector<Moment> moments;
+    glm::vec3 first{0.0f};  // where the first hand touches as it begins, in its joint's own space
+    glm::vec3 second{0.0f};
+    float height = 1.0f;    // the smaller body's
+};
+[[nodiscard]] Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to);
+
+// A box on the stage (ADR-3287): what a hand can rest on.
+struct StageBox {
+    glm::vec2 at{0.0f};   // its middle: x, z
+    glm::vec3 size{1.0f}; // wide (x), high, deep (z)
+    float up = 0.0f;      // its underside over the floor
+    float turn = 0.0f;    // degrees about +Y
+};
+// The same for a hand and a box, and how far the hand moves from where it first lay. `second` is a place on the stage.
+[[nodiscard]] Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double from, double to);
+// How deep the whole skin goes into the box, over the clip (`body.joints` is not looked at).
+[[nodiscard]] Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box);
+// How far apart, or into each other, two palms may be and still look as if they touch: the same as the scene's own contact log uses.
+[[nodiscard]] float palmReach(float height);
 
 // The clips of a file and their lengths, as the engine reads them.
 [[nodiscard]] Result<std::map<std::string, double>> clipLengths(const std::filesystem::path& glb);

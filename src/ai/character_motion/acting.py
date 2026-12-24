@@ -186,6 +186,114 @@ def tremble(char, seconds, b):
     return layer_action(char, "tremble", seconds, tr)
 
 
+# ---- two or more on one stage ----
+
+def place(char, at, heading, scale):
+    """Where a character stands on the shared stage: metres, the engine's axes laid down for Blender. Kept outside the controls, so its own movement
+    does not care where on the stage it happens."""
+    node = Matrix.Translation((at[0], -at[1], 0)) @ Matrix.Rotation(math.radians(heading - char.facing), 4, "Z") @ Matrix.Scale(scale, 4)
+    char.stage = node @ char.to.inverted()
+
+
+def on_stage(v):
+    """The engine's (x, y up, z) as Blender's."""
+    return Vector((v[0], -v[2], v[1]))
+
+
+def meet(char, s, m, t, back=0.0):
+    """This hand's palm at the point the meeting has at second `t`: every hand in it is given the same point, and the palm's own thickness is taken off,
+    so palms meet rather than wrists. A thing it lies on does not give way: then the hand alone is moved. `back` pulls the hand away from it (arm lengths)."""
+    inv = char.stage.inverted()
+    u = min(max((t - m["from"]) / (m["to"] - m["from"]), 0.0), 1.0)
+    p = inv @ (on_stage(m["point"]) + on_stage(m.get("push", (0, 0, 0))) * u)
+    first = [char.name, s] == m["hands"][0]
+    n = (inv.to_3x3() @ (on_stage(m["normal"]) * (1 if first else -1))).normalized()
+    f = (inv.to_3x3() @ on_stage(m.get("fingers", (0, 1, 0)))).normalized()
+    f = (f - n * f.dot(n)).normalized()
+    along, thick = palm_offset(char, s)
+    size = inv.to_scale()[0]
+    w = p - n * (thick + back * char.arm_len + m.get("clear", 0.0) / (2 if m["hands"][1][1] else 1) * size) - f * along
+    k = 1.0 if s == "L" else -1.0
+    out = lambda v: (v.x * k, -v.y, v.z)
+    return dict(at="shoulder", place=out((w - char.landmark("shoulder", s)) / char.arm_len), fingers=out(f), palm=out(n), anchor="root")
+
+
+# ---- looking at something ----
+
+def seen(char, look, t):
+    """What the character looks at, at second `t`, in its own controls' space; None for straight ahead."""
+    if look == "ahead":
+        return None
+    if not isinstance(look, str):
+        return Vector((look[0], -look[1], look[2]))
+    who, _, part = look.partition(".")
+    o = char.others[who]
+    role = {"": "head", "hand.L": "hand.L", "hand.R": "hand.R"}[part]
+    if hasattr(o, "S"):
+        p = Vector(o.S[role][min(int(round(t * o.fps)), len(o.S[role]) - 1)][:3, 3])
+    else:
+        p = o.J[role].copy()
+    if role == "head":
+        p.z += 0.12 * o.arm_len  # the eyes, not the joint
+    return char.stage.inverted() @ o.stage @ p
+
+
+def aim(char, look, t):
+    """(pitch, turn) of the head on top of the trunk that points the face there, inside what a neck does. The trunk is where the last pass had it."""
+    p = seen(char, look, t)
+    if p is None:
+        return 0.0, 0.0
+    if hasattr(char, "S"):
+        f = min(int(round(t * char.fps)), len(char.S["head"]) - 1)
+        eye = Vector(char.S["head"][f][:3, 3])
+        trunk = Matrix(char.S[char.chest][f][:3, :3]).normalized() @ char.rest[char.chest].to_3x3().normalized().inverted()
+    else:
+        eye, trunk = char.J["head"].copy(), Matrix.Identity(3)
+    eye.z += 0.12 * char.arm_len
+    d = (trunk.inverted() @ (p - eye)).normalized()
+    turn, pitch = math.degrees(math.atan2(d.x, -d.y)), -math.degrees(math.asin(max(-1.0, min(1.0, d.z))))
+    return max(-50.0, min(50.0, pitch)), max(-75.0, min(75.0, turn))
+
+
+def gaze(char, spans):
+    """Head keys for the stretches that look at something, over what the poses wrote there: at the pose, and on through the hold, because what is
+    looked at moves and so does the trunk."""
+    char.looks = []
+    for t, lead, end, look, head in spans:
+        if look == "ahead":
+            continue
+        # The last second belongs to a pose's own drift, which writes a key there too.
+        u, times = t, []
+        while u < end - 0.1:
+            times.append(u)
+            u += 0.2
+        times.append(max(end, t))
+        for i, u in enumerate(times):
+            at = max(0.0, u + char.HEAD_LAG - (lead if i == 0 else 0.0))
+            pitch, turn = aim(char, look, at)
+            for b, w in (("neck", 0.4), ("head", 0.6)):
+                char.turn(b, at, (head[0] + pitch) * w, (head[1] + turn) * w, head[2] * w)
+        char.looks.append((max(0.0, t + char.HEAD_LAG), max(end, t), look))
+
+
+# ---- the face ----
+
+def face(char, spec):
+    """{shape: its weight on every frame}: a face moves on the poses' own seconds, and keeps what no pose changes."""
+    n = int(round(spec["seconds"] * char.fps)) + 1
+    t = np.arange(n) / char.fps
+    out, was, before = {}, {}, 0.0
+    for p in spec.get("poses", []):
+        for shape, v in (p.get("face") or {}).items():
+            w = out.setdefault(shape, np.zeros(n))
+            took = min(p.get("face_takes", min(p.get("takes", 0.7), 0.25)), p["at"] - before) if p["at"] > 0 else 0.0
+            u = np.clip((t - (p["at"] - took)) / took, 0, 1) if took > 0 else np.ones(n)
+            w[:] = np.where(t >= p["at"] - took, was.get(shape, 0.0) + (v - was.get(shape, 0.0)) * u * u * (3 - 2 * u), w)
+            was[shape] = v
+        before = p["at"]
+    return out
+
+
 PARTS = {"arms": ("shoulder", "upperarm", "forearm", "hand", "ik_hand", "pole_elbow", "thumb", "index", "middle", "ring", "pinky"),
          "legs": ("thigh", "shin", "foot", "toe", "ik_foot", "pole_knee", "hips"), "head": ("neck", "head"), "torso": ("spine",)}
 
@@ -353,11 +461,14 @@ def poses(char, spec, name, P=None):
         ground = walked(char, spec, P)
     else:
         ground = feet(char, spec)
-    keep = {"hips": [0, 0, 0], "hips_turn": [0, 0, 0], "spine": [0, 0, 0], "head": [0, 0, 0], "shoulders": [0, 0], "weight": 0.0}
+    keep = {"hips": [0, 0, 0], "hips_turn": [0, 0, 0], "spine": [0, 0, 0], "head": [0, 0, 0], "shoulders": [0, 0], "weight": 0.0, "look": "ahead"}
+    spans = []
     standing = char.J["foot.L"].x - char.J["foot.R"].x
 
-    def hand(s, h):
+    def hand(s, h, t):
         h = dict(h)
+        if "meet" in h:
+            return {**meet(char, s, char.meets[h.pop("meet")], t, h.pop("back", 0.0)), **h}
         if "on" in h:
             return on(char, s, h.pop("on"), **h)
         if "anchor" in h:
@@ -399,14 +510,23 @@ def poses(char, spec, name, P=None):
         old_body = new
         for s, _ in SIDES:
             if s in p.get("hands", {}):
-                h = hand(s, p["hands"][s])
-                hold("hand", s, h, lambda t_, h: char.hand(s, t_ + char.HAND_LAG, **h))
-                char.asked.append((t + char.HAND_LAG, s, p["hands"][s].get("on") in SPOTS))
+                h = hand(s, p["hands"][s], t)
+                late = 0.0 if "meet" in p["hands"][s] else char.HAND_LAG  # two hands that meet are both there on the second
+                hold("hand", s, (h, late), lambda t_, x: char.hand(s, t_ + x[1], **x[0]))
+                m = char.meets[p["hands"][s]["meet"]] if "meet" in p["hands"][s] else None
+                if m and abs(t - m["from"]) < 1e-3:  # while two hands touch they go along one line: left to ease, each would do it in its own way
+                    for f in range(int(math.floor(t * char.fps + 1e-3)) + 1, int(math.ceil(m["to"] * char.fps - 1e-3))):
+                        char.hand(s, f / char.fps, **hand(s, p["hands"][s], f / char.fps))
+                char.asked.append((t + late, s, p["hands"][s].get("on") in SPOTS))
             c = p.get("curl")
             c = c.get(s) if isinstance(c, dict) else c
             if c is not None:
                 hold("curl", s, c, lambda t_, c_: char.curl(s, t_ + char.HAND_LAG + 0.04, c_))
+        if spans:
+            spans[-1][2] = leaves(t, p, before)
+        spans.append([t, p.get("lead", 0.0), spec["seconds"], keep["look"], mul(keep["head"])])
         before = t
+    gaze(char, spans)
     return a
 
 
@@ -441,6 +561,7 @@ def build(char, spec, name, clips=None):
     if walk:
         char.layer(walk, 0, "REPLACE")
     sec = spec["seconds"]
+    went = 0, np.zeros((1, 2))  # from which frame on, and where, the last clip with legs has the hips
     for i, c in enumerate(spec.get("clips", [])):
         a, label = clips[c["clip"]], "%s.%d" % (c["clip"], i)
         until = min(c.get("until", sec), sec)
@@ -452,16 +573,28 @@ def build(char, spec, name, clips=None):
             i0, i1 = int(c["at"] * char.fps), int(until * char.fps)
             if v > 0.05:
                 a = edits.retime(char, a, label + ".paced", (c.get("from", 0) + (gone[i0:i1 + 1] - gone[i0]) / v) * char.fps)
-        elif c.get("time"):  # [[seconds in the performance, seconds in the clip], ...]
+        else:
             t = np.arange(int((until - c["at"]) * char.fps) + 1) / char.fps
-            tt, ss = zip(*c["time"])
-            a = edits.retime(char, a, label + ".retimed", np.interp(t + c["at"], tt, ss) * char.fps)
-        elif c.get("from"):
-            n = int((until - c["at"]) * char.fps) + 1
-            a = edits.retime(char, a, label + ".from", c["from"] * char.fps + np.arange(n))
+            speed = c.get("speed", 1.0)
+            source = (c.get("from", 0) + t * speed) * char.fps
+            if c.get("time"):  # [[seconds in the performance, seconds in the clip], ...]
+                source = np.interp(t + c["at"], *zip(*c["time"])) * char.fps
+            if c.get("hold"):
+                source = np.minimum(source, a.frame_range[1] - 1.001)
+            if gone is None and "legs" in (c.get("parts") or ["legs"]) and edits.GROUND[0] in edits.table(a):
+                k = min(int(c["at"] * char.fps) - went[0], len(went[1]) - 1)
+                a, places = edits.onward(char, a, label + ".on", source, went[1][max(k, 0)])
+                went = int(c["at"] * char.fps), places
+                speed = 1.0
+            elif c.get("time") or c.get("from"):
+                a = edits.retime(char, a, label + ".cut", source)
+                speed = 1.0
         a = only(char, a, c["parts"]) if c.get("parts") else a
-        ease = [[c["at"], 1.0 if c["at"] <= 0 else 0.0], [min(c["at"] + 0.3, until), 1.0], [max(until - 0.3, c["at"]), 1.0], [until, 1.0 if until >= sec else 0.0]]
-        char.layer(a, c["at"], "REPLACE", 1.0 if paced else c.get("speed", 1.0), influence=c.get("influence") or ease, end=until, hold=c.get("hold", False))
+        whole = set(PARTS)  # one that a later clip takes over stays until that one is there: fading, it would let the poses through
+        over = any(d["at"] + 0.3 <= until + 1e-6 and d.get("until", sec) >= until and "influence" not in d and set(d.get("parts") or whole) >= set(c.get("parts") or whole)
+                   for d in spec["clips"][i + 1:])
+        ease = [[c["at"], 1.0 if c["at"] <= 0 else 0.0], [min(c["at"] + 0.3, until), 1.0], [max(until - 0.3, c["at"]), 1.0], [until, 1.0 if until >= sec or over else 0.0]]
+        char.layer(a, c["at"], "REPLACE", 1.0 if paced else speed, influence=c.get("influence") or ease, end=until, hold=c.get("hold", False))
     laughs = [l for l in spec.get("layers", []) if "laugh" in l]
     if laughs:
         char.layer(laugh(char, sec, laughs, spec.get("style", {}).get("laugh")), 0, "COMBINE")
