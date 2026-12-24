@@ -9,6 +9,7 @@
 #include "scene/composition.hpp"
 #include "support/gltf_fixture.hpp"
 #include "support/height_png.hpp"
+#include "support/morph_fixture.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -371,4 +372,103 @@ TEST_CASE("a hero tree's limbs block grows its limbs by how far they can bend", 
     const auto beside = rig.call("camera.check_route", json{});
     REQUIRE(beside.success);
     CHECK(beside.result.at("clear") == true);
+}
+
+namespace {
+
+// A sheet 4 m wide standing 1.2 m to 2.2 m up in the plane z = 0. Its second shape swings the free edge (x = 4) about
+// 2.6 m towards +z at the height of the eye.
+testsupport::MorphSheet flag() {
+    testsupport::MorphSheet s;
+    s.width = 4.0f;
+    s.depth = 1.5f;
+    s.translation = {0.0f, 1.2f, 0.0f};
+    return s;
+}
+
+void addSheet(Rig& rig, const testsupport::MorphSheet& sheet, const json& more = json::object()) {
+    testsupport::writeMorphGlb(rig.folder / "assets/models/sheet.glb", sheet);
+    json node{{"name", "flag"}, {"kind", "gltf"}, {"asset", "asset://project/models/sheet.glb"}};
+    node.update(more);
+    const auto made = rig.call("document.patch", json{{"document", "scene"},
+                                                      {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/-"}, {"value", node}}})}});
+    INFO(code(made));
+    REQUIRE(made.success);
+    rig.settle();
+}
+
+json along(Rig& rig, glm::vec3 a, glm::vec3 b) {
+    REQUIRE(rig.run(a, b).success);
+    const auto r = rig.call("camera.check_route", json{});
+    REQUIRE(r.success);
+    return r.result;
+}
+
+} // namespace
+
+TEST_CASE("a shape a clip plays is allowed for: a path the sheet swings into is reported, one past its reach is clear",
+          "[api][camera][route][parts][morph]") {
+    Rig rig("morph_clip");
+    addSheet(rig, flag());
+    const json hit = along(rig, {-4.0f, 1.7f, 2.4f}, {8.0f, 1.7f, 2.4f});
+    INFO(hit.dump(1));
+    CHECK(hit.at("clear") == false);
+    REQUIRE(hit.at("problemCount").get<int>() >= 1);
+    CHECK(hit.at("problems")[0].at("what") == "flag");
+    CHECK(along(rig, {-4.0f, 1.7f, 6.0f}, {8.0f, 1.7f, 6.0f}).at("clear") == true);
+    // The same sheet with no shapes: the first path is clear, so the allowance is what changed it.
+    Rig plain("morph_none");
+    testsupport::MorphSheet still = flag();
+    still.noTargets = true;
+    addSheet(plain, still);
+    CHECK(along(plain, {-4.0f, 1.7f, 2.4f}, {8.0f, 1.7f, 2.4f}).at("clear") == true);
+}
+
+TEST_CASE("a model is tested in the shape its default weights give it", "[api][camera][route][parts][morph]") {
+    Rig rig("morph_default");
+    testsupport::MorphSheet sheet = flag();
+    sheet.clip = false;
+    sheet.nodeDefaults = {0.0f, 1.0f};
+    addSheet(rig, sheet);
+    // Across the plane of the free edge, 0.1 m inside it: at z = 0 there is nothing there, at z = 2.6 there is.
+    CHECK(along(rig, {3.9f, 1.7f, 1.2f}, {3.9f, 1.7f, -4.0f}).at("clear") == true);
+    CHECK(along(rig, {3.9f, 1.7f, 6.0f}, {3.9f, 1.7f, 1.2f}).at("clear") == false);
+}
+
+TEST_CASE("a shape the scene sets by name is allowed for from nought to one", "[api][camera][route][parts][morph]") {
+    testsupport::MorphSheet sheet = flag();
+    sheet.clip = false;
+    Rig rig("morph_set");
+    addSheet(rig, sheet, json{{"morph", {{"Billow", 0.0}}}});
+    const json r = along(rig, {-4.0f, 1.7f, 2.4f}, {8.0f, 1.7f, 2.4f});
+    INFO(r.dump(1));
+    CHECK(r.at("clear") == false);
+    Rig unset("morph_unset"); // nothing can change this one's shape
+    addSheet(unset, sheet);
+    CHECK(along(unset, {-4.0f, 1.7f, 2.4f}, {8.0f, 1.7f, 2.4f}).at("clear") == true);
+}
+
+TEST_CASE("a mesh its file's animation moves and bends is boxed in every shape it takes",
+          "[api][camera][route][parts][morph]") {
+    Rig rig("morph_moving");
+    testsupport::MorphSheet sheet = flag();
+    sheet.moveNode = true;
+    addSheet(rig, sheet);
+    CHECK(along(rig, {-4.0f, 1.7f, 2.4f}, {8.0f, 1.7f, 2.4f}).at("clear") == false);
+    CHECK(along(rig, {-4.0f, 1.7f, 8.0f}, {8.0f, 1.7f, 8.0f}).at("clear") == true);
+}
+
+TEST_CASE("a part that rises is reported at the height it rises to", "[api][camera][route][parts][morph]") {
+    Rig rig("morph_rise");
+    testsupport::MorphSheet sheet;
+    sheet.width = 4.0f;
+    sheet.targets = 1;
+    sheet.liftFoot = true; // the bottom row goes from 0 to 4 m; the rest of the sheet, up to 1 m, stands still
+    sheet.depth = 4.0f;
+    sheet.keys = {{0.0f}, {1.0f}, {0.0f}};
+    addSheet(rig, sheet);
+    const json r = along(rig, {2.0f, 3.6f, -6.0f}, {2.0f, 3.6f, 6.0f});
+    INFO(r.dump(1));
+    CHECK(r.at("clear") == false);
+    CHECK(along(rig, {2.0f, 9.0f, -6.0f}, {2.0f, 9.0f, 6.0f}).at("clear") == true);
 }
