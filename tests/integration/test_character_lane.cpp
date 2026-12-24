@@ -29,7 +29,7 @@ namespace {
 constexpr const char* kBody = R"PY(
 import bpy, math
 from mathutils import Vector
-def make(out, names, size, loose):
+def make(out, names, size, loose, aside=0.0):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
     D = bpy.data.armatures.new("rig"); arm = bpy.data.objects.new("rig", D)
@@ -65,7 +65,7 @@ def make(out, names, size, loose):
         for v in body.data.vertices:
             if any(x.group == g for x in v.groups): smile.data[v.index].co.x *= 1.2
     body.parent = arm; body.modifiers.new("Armature", "ARMATURE").object = arm
-    arm.scale = (size,) * 3
+    arm.scale = (size,) * 3; arm.location.y = aside
     arm.animation_data_create()
     for name in ("Walk", "Go"):  # the same steps on the spot, and going 1.2 m
       arm.animation_data.action = bpy.data.actions.new(name)
@@ -86,6 +86,7 @@ for s, w, l in (("L", "Left", "l"), ("R", "Right", "r")):
         plain[n + s] = w + a; odd[n + s] = b + "_" + l
 make(AVGEN_OUT + "/plain.glb", plain, 1.0, False)
 make(AVGEN_OUT + "/odd.glb", odd, 0.01, True)
+make(AVGEN_OUT + "/aside.glb", plain, 1.0, False, 0.3)
 result = {}
 )PY";
 
@@ -133,6 +134,17 @@ json turnedOver() {
         {"at": 1.6, "takes": 0.6, "hands": {"L": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, -1, 0]}, "R": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, -1, 0]}}},
         {"at": 2.2, "takes": 0.5, "hands": {"L": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}, "R": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}}},
         {"at": 2.8, "takes": 0.5, "hands": {"R": {"at": "shoulder", "place": [0.42, -0.32, 0.42], "fingers": [0.1, -0.45, 1], "palm": [-0.1, 1, 0.3]}}}]}})");
+}
+
+// Nods with quick stamps, first to one side and then to the other: some poses say where it looks, and those between them say nothing (ADR-3292).
+json nodding() {
+    json poses = json::array({{{"at", 0}, {"look", {1.3, 1.6, 1.3}}}});
+    for (int i = 0; i < 5; ++i) {
+        const double way = i % 2 == 0 ? 1.0 : -1.0;
+        poses.push_back({{"at", 0.8 + (0.45 * i)}, {"takes", 0.2}, {"strike", true}, {"hips", {0.05 * way, 0, -0.03}}, {"head", {-12, 0, 10 * way}}, {"look", {i < 2 ? 1.3 : -1.3, 1.6, 1.3}}});
+        poses.push_back({{"at", 1.02 + (0.45 * i)}, {"takes", 0.2}, {"hips", {0, 0, 0}}, {"head", {-6, 0, 4 * way}}});
+    }
+    return {{"character", "plain"}, {"name", "nods"}, {"performance", {{"seconds", 3.2}, {"why", "Its song is on."}, {"poses", poses}}}};
 }
 
 // A hand flat on a wall in front of it, while the body is carried past by its path.
@@ -328,6 +340,12 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         const json actor = call("performance.actor", {{"character", who}, {"name", "goes"}, {"node", who}, {"start", 1}});
         CHECK(actor.at("actor").at("keys").size() > 2);
     }
+    // A body whose file has its origin beside the feet: they stay where they stand as it turns (ADR-3293).
+    fs::rename(project / "art/out/aside.glb", project / "references/aside.glb");
+    call("character.inspect", {{"model", "references/aside.glb"}, {"name", "aside"}, {"skin", {"Skin"}}});
+    const json aside = call("performance.build", {{"character", "aside"}, {"name", "goes"}, {"performance", walked()}});
+    INFO(aside.at("check").dump(1));
+    CHECK(aside.at("check").at("measured").at("footSlideMm").get<double>() < 20.0);
     // A leap is one for a body on a path, and a hand on the belly stays on it as it bends.
     const json leap = call("performance.build", {{"character", "plain"}, {"name", "leap"}, {"performance", leapt()}});
     INFO(leap.at("check").dump(1));
@@ -372,6 +390,10 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(arms.at(side).at("turnDegrees").at(0).get<double>() < -60.0); // it did turn over
         CHECK(arms.at(side).at("turnDegrees").at(1).get<double>() > 60.0);
     }
+    const json nods = call("performance.build", nodding());
+    INFO(nods.at("check").dump(1));
+    CHECK(nods.at("check").at("measured").at("headStepDegrees").get<double>() < 12.0);
+    CHECK(nods.at("check").at("measured").at("headStepDegrees").get<double>() > 0.5); // it does nod
     const json both = call("performance.build", clapping());
     for (const json& one : both.at("takes")) {
         INFO(one.dump(1));

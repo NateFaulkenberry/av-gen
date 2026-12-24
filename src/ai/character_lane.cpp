@@ -749,6 +749,13 @@ Measured measureTake(const Project& project, const Take& take, const std::string
     } else {
         out.report.notes.push_back(fmt::format("how the arms turn cannot be measured: {}", moves.error().message));
     }
+    const json& joints = body.roles.at("joints");
+    const json& spine = body.roles.at("spine");
+    if (const std::string head = joints.value("head", std::string{}); !head.empty() && !spine.empty()) {
+        if (const auto held = findHead(out.report, take.glb, take.made, head, spine.back().get<std::string>()); !held) {
+            out.report.notes.push_back(fmt::format("how the head moves cannot be measured: {}", held.error().message));
+        }
+    }
     if (!take.stage.is_object()) {
         return out;
     }

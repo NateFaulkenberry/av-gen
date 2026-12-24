@@ -63,8 +63,10 @@ constexpr float kPalmUp = 130.0f;
 constexpr float kWrist = 95.0f;
 constexpr float kElbowBack = -15.0f;
 constexpr float kElbowRound = 130.0f; // degrees round the line from shoulder to wrist ...
-constexpr double kElbowSeconds = 0.4; // ... in this time
+constexpr double kElbowSeconds = 0.4; // ... in this time, ...
+constexpr float kElbowOwn = 90.0f;    // ... and degrees for each arm's length the hand goes: a big fast stroke takes the elbow with it, a fling is the elbow's own
 constexpr float kElbowBent = 0.12f;   // of the arm's length off that line: a straighter arm has no side to its elbow
+constexpr float kHeadStep = 12.0f;    // degrees in 1/30 s: how much a head's turning on the chest may change in 1/30 s (ADR-3292)
 constexpr float kAlike = 15.0f;       // two arms this alike, degrees, and with the hands this near to mirrored, of the arm's length ...
 constexpr float kAlikePlace = 0.12f;
 constexpr float kPart = 45.0f;        // ... that are this far apart between
@@ -1326,20 +1328,24 @@ void findArms(PerformanceReport& report, const MadeTake& made, std::span<const A
         }
         const auto span = static_cast<std::size_t>(std::max(1L, std::lround(kElbowSeconds * made.fps)));
         float round = 0.0f;
+        float flung = 0.0f;
         std::size_t roundAt = 0;
         for (std::size_t f = 0; f < arm.swing.size(); ++f) {
             float sum = 0.0f;
+            float went = 0.0f; // the hand's own way, in arm's lengths
             for (std::size_t g = f; g < std::min(arm.swing.size(), f + span); ++g) {
                 sum += arm.swing[g];
-                if (std::abs(sum) > round) {
-                    round = std::abs(sum);
+                went += g > 0 ? glm::length(arm.reach[g] - arm.reach[g - 1]) / std::max(arm.length, 1.0e-4f) : 0.0f;
+                round = std::max(round, std::abs(sum));
+                if (std::abs(sum) > kElbowRound && std::abs(sum) > kElbowOwn * went && std::abs(sum) > flung) {
+                    flung = std::abs(sum);
                     roundAt = (f + g) / 2;
                 }
             }
         }
         m["elbowRoundDegrees"] = std::round(round);
-        if (round > kElbowRound) {
-            say("elbow_round", fmt::format("the {} elbow is flung {:.0f} degrees round in {:.1f} s: take the hand there by another way, or give the elbow a side", name, round,
+        if (flung > 0.0f) {
+            say("elbow_round", fmt::format("the {} elbow is flung {:.0f} degrees round in {:.1f} s: take the hand there by another way, or give the elbow a side", name, flung,
                                            kElbowSeconds),
                 roundAt, arm.joint);
         }
@@ -1355,7 +1361,8 @@ void findArms(PerformanceReport& report, const MadeTake& made, std::span<const A
                 continue;
             }
             for (std::size_t g = last.value_or(f) + 1; g < f && second(f - *last) <= kPartSeconds; ++g) {
-                if (apart(g) > most) {
+                // Hands that also go to different places are at different things, as in a march or a rolling of the hands: no fault.
+                if (apart(g) > most && glm::length(arms[0].reach[g] - arms[1].reach[g]) <= 2.0f * kAlikePlace * arms[0].length) {
                     most = apart(g);
                     mostAt = g;
                 }
@@ -1369,6 +1376,52 @@ void findArms(PerformanceReport& report, const MadeTake& made, std::span<const A
         }
     }
     report.measured["arms"] = std::move(measured);
+}
+
+Result<void> findHead(PerformanceReport& report, const fs::path& glb, const MadeTake& made, const std::string& head, const std::string& chest) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    const auto find = [&](const std::string& name) {
+        return static_cast<std::size_t>(std::ranges::find(rig.skeleton.joints, name, &scene::Joint::name) - rig.skeleton.joints.begin());
+    };
+    const std::size_t h = find(head);
+    const std::size_t c = find(chest);
+    if (h == rig.skeleton.joints.size() || c == rig.skeleton.joints.size()) {
+        return fail("the file has no joint '{}'", h == rig.skeleton.joints.size() ? head : chest);
+    }
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    const auto on = [&](std::size_t f) { return glm::inverse(turnOf(model[f][c])) * turnOf(model[f][h]); };
+    const float tick = static_cast<float>(30.0 / made.fps);
+    float most = 0.0f;
+    std::size_t at = 0;
+    glm::vec3 before{0.0f};
+    for (std::size_t f = 1; f < model.size(); ++f) {
+        glm::quat d = on(f) * glm::inverse(on(f - 1));
+        d = d.w < 0.0f ? -d : d;
+        const glm::vec3 v(d.x, d.y, d.z);
+        const glm::vec3 turn = glm::length(v) > 1.0e-9f ? glm::normalize(v) * glm::degrees(2.0f * std::atan2(glm::length(v), d.w)) / tick : glm::vec3(0.0f);
+        if (const float change = glm::length(turn - before) / tick; f > 1 && change > most) {
+            most = change;
+            at = f;
+        }
+        before = turn;
+    }
+    report.measured["headStepDegrees"] = std::round(most * 10.0f) / 10.0f;
+    if (most > kHeadStep) {
+        report.findings.push_back({"head_step",
+                                   fmt::format("the head's turning on the body changes by {:.0f} degrees in one frame: it jitters. Give the move longer (`takes`), or "
+                                               "look from one place to the other in one move",
+                                               most),
+                                   static_cast<double>(at) / made.fps, head});
+    }
+    return {};
 }
 
 Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to) {

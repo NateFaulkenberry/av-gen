@@ -128,6 +128,10 @@ struct ArmMotion {
 // Adds what no arm can do: a turn or a bend past where they end, an elbow flung round, and two arms that part between two poses they share.
 void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms);
 
+// How much a head's turning on its chest changes from one frame to the next, and adds it when no neck does that (ADR-3292). A strike excuses nothing:
+// a head that nods with stamps is where a one-frame step hides.
+[[nodiscard]] Result<void> findHead(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, const std::string& head, const std::string& chest);
+
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
 // Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.
 [[nodiscard]] Result<double> compareClips(const std::filesystem::path& a, const std::filesystem::path& b, const std::string& clip, double fps);
