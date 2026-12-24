@@ -34,9 +34,9 @@ float springBack(float age) {
     if (age >= kSpringBackSeconds) {
         return 0.0f;
     }
-    // Down for a moment, up over two seconds, then once past upright. Each part starts and ends without a jump.
-    constexpr float kPast = 2.2f;
-    const float rise = 1.0f - glm::smoothstep(0.15f, 2.5f, age);
+    // Down for a moment, up over three and a half seconds, then once past upright. Each part starts and ends without a jump.
+    constexpr float kPast = 3.9f;
+    const float rise = 1.0f - glm::smoothstep(0.6f, 4.2f, age);
     const float swing = std::sin(3.14159265f * glm::clamp((age - kPast) / (kSpringBackSeconds - kPast), 0.0f, 1.0f));
     return rise - 0.12f * swing * swing;
 }
@@ -87,7 +87,7 @@ glm::vec2 pushAt(std::span<const Press> presses, const glm::vec2& at) {
         if (d >= 1.0f) {
             continue;
         }
-        const float fall = 1.0f - glm::smoothstep(0.4f, 1.0f, d); // flat under the body, and nothing at the rim
+        const float fall = 1.0f - glm::smoothstep(0.55f, 1.0f, d); // flat under the body, and nothing at the rim
         // Outwards, and with the body: under its very middle there is no outwards.
         const glm::vec2 way = from / std::max(glm::length(from), 0.15f * p.radius) + p.along;
         const glm::vec2 push = way / std::max(1.0f, glm::length(way)) * (fall * p.amount);
