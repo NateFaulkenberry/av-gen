@@ -49,6 +49,10 @@ Two limits keep a scene readable. They are starting points; break them on purpos
 - **One part, one job.** If the kick drives the light it does not also drive scale, fog and the camera. Five things on
   one signal read as one big pump.
 
+A few slow responses, each tied to one part of the music, and one big change at the song's biggest moment do more for a
+picture than many responses to the whole mix. Those all rise and fall together, look the same from start to end, and
+turn the scene into a meter. Calm is not a fault: do not add movement or energy because a passage looks quiet.
+
 Leave room to grow. If the first chorus uses everything, the last has nowhere to go. Decide what the biggest moment
 gets that nothing before it had, and keep that back.
 
