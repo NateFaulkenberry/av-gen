@@ -24,7 +24,7 @@ struct MorphSheet {
     int rows = 4;          // quads down (y)
     float width = 2.0f;    // metres, x from 0 (the pole) to width
     float height = 1.0f;   // metres, y from 0 to height
-    int targets = 2;       // shapes: target t pushes the sheet along +z by (t + 1) * 0.5 * x / width, waved
+    int targets = 2;       // shapes: target t pushes the sheet along +z by (t + 1) * depth * x / width, waved
     bool normals = true;   // write NORMAL offsets (false: the importer derives them)
     bool names = true;     // write extras.targetNames ("Wave", "Billow", "Shape2", ...)
     bool clip = true;      // one clip, "Play": `times` and `keys` (one weight per target per key)
@@ -34,6 +34,10 @@ struct MorphSheet {
     std::vector<float> times = {0.0f, 1.0f, 2.0f};
     std::vector<std::vector<float>> keys = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
     std::vector<float> defaults;     // mesh.weights (empty: none written)
+    std::vector<float> nodeDefaults; // the sheet node's own weights, which win over the mesh's (empty: none written)
+    bool twin = false;               // a second node, "twin", 5 m along +x, with the same mesh and no weights of its own
+    float depth = 0.5f;              // metres: how far a target pushes the sheet (target t by (t + 1) * depth)
+    bool liftFoot = false;           // the targets raise the bottom row by (t + 1) * depth along +y, and nothing else
     glm::vec3 translation{0.0f};     // the mesh node's own translation
     int positionCountOverride = -1;  // >= 0: target 0's POSITION accessor claims this many (a malformed file)
     int weightsWidthOverride = -1;   // >= 0: the weights channel carries this many values per key (malformed)
@@ -47,9 +51,12 @@ struct MorphSheet {
 
 // Target t's offset for a rest vertex at (x, y, 0).
 [[nodiscard]] inline glm::vec3 morphOffset(const MorphSheet& s, int t, float x, float y) {
+    if (s.liftFoot) {
+        return glm::vec3(0.0f, y < 1e-4f ? (static_cast<float>(t) + 1.0f) * s.depth : 0.0f, 0.0f);
+    }
     const float along = x / s.width;
     return glm::vec3(0.0f, 0.0f,
-                     (static_cast<float>(t) + 1.0f) * 0.5f * along *
+                     (static_cast<float>(t) + 1.0f) * s.depth * along *
                          std::cos(3.14159265f * along * static_cast<float>(t + 1) + y));
 }
 
@@ -151,6 +158,9 @@ inline std::filesystem::path writeMorphGlb(const std::filesystem::path& file, co
     if (s.translation != glm::vec3(0.0f)) {
         sheetNode["translation"] = {s.translation.x, s.translation.y, s.translation.z};
     }
+    if (!s.nodeDefaults.empty()) {
+        sheetNode["weights"] = s.nodeDefaults;
+    }
     nlohmann::json nodes = nlohmann::json::array();
     nlohmann::json sceneNodes = nlohmann::json::array();
     nlohmann::json skins = nlohmann::json::array();
@@ -167,6 +177,10 @@ inline std::filesystem::path writeMorphGlb(const std::filesystem::path& file, co
     const auto sheetIndex = nodes.size();
     nodes.push_back(sheetNode);
     sceneNodes.push_back(sheetIndex);
+    if (s.twin) {
+        sceneNodes.push_back(nodes.size());
+        nodes.push_back({{"name", "twin"}, {"mesh", 0}, {"translation", {5.0, 0.0, 0.0}}});
+    }
     std::size_t plainIndex = 0;
     if (s.weightsOnPlainNode) {
         // A second, ordinary mesh with no targets: a box-free copy of the sheet's mesh would carry targets, so a mesh
