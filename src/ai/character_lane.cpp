@@ -917,7 +917,8 @@ api::CallResult actor(const json& args, const Project& project) {
     cue.timeSeconds = place.startSeconds;
     cue.clip = name;
     cue.speed = place.speed;
-    cue.blendSeconds = static_cast<float>(asked(args, "blend", 0.0, 5.0, 0.3));
+    // At the very start there is nothing to come out of but the model's own first clip, which nobody asked to see.
+    cue.blendSeconds = static_cast<float>(asked(args, "blend", 0.0, 5.0, place.startSeconds > 0.0 ? 0.3 : 0.0));
     cue.playback = take.spec.value("loop", false) ? seq::ClipPlayback::Loop : seq::ClipPlayback::Once;
     cue.adjust = seq::PoseAdjust::Final;
     a.clips.push_back(cue);
@@ -1019,7 +1020,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"heading", schema::number("Which way the character looks as it begins: degrees about the vertical, 0 along +Z, 90 along +X", -360.0, 360.0)},
                                               {"scale", schema::number("The node's scale (default 1)", 0.001)},
                                               {"speed", schema::number("How fast it plays (default 1)", 0.25, 4.0)},
-                                              {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3)", 0.0, 5.0)},
+                                              {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3; 0 for one that begins at second 0)", 0.0, 5.0)},
                                               {"id", schema::string("The actor's name in the sequence")}},
                                              {"character", "name", "node"})},
     };
