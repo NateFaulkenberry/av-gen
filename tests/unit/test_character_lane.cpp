@@ -164,6 +164,11 @@ TEST_CASE("a character, a motion, takes, a published file and its actor", "[ai][
     REQUIRE(piece->actors[0].keys.size() == 2);
     CHECK(piece->actors[0].keys[1].timeSeconds == 5.0);
     CHECK(piece->actors[0].keys[0].position == glm::vec3(1.0f, 0.0f, 2.0f));
+    CHECK(piece->actors[0].clips[0].blendSeconds == 0.3f);
+    // One that begins the show has nothing to come out of.
+    const auto first0 = d.call("performance.actor", {{"character", "body"}, {"name", "wait"}, {"node", "hero"}});
+    OK(first0);
+    CHECK(first0.result.at("actor").at("clips").at(0).value("blend", 0.0) == 0.0);
     d.tidy();
 }
 
