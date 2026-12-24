@@ -87,6 +87,24 @@ face steep (60 degrees for 1 m over 0.8 m) without a lip or a dip, ADR-985's cas
 20 degrees down its flow (`cascade`, which the stream look sets to 1.2), and the churn below froths. The ground must
 step too.
 
+**A steep face** (ADR-3199). Past 50 degrees the patterns are read in the drop's plane (`xz - flow * y`) instead of in plan,
+so they run down the face at the size they have on level water; before that a falls drew long rings, like wood grain,
+and arrows at its lip. The cascade there is strands of two widths with dark water between them.
+
+**Splash** (`splash`, 0..4, on the sheet that falls; the stream look sets 1). `scene::WaterPlungeFinder`
+(`scene/water_plunge.hpp`) finds each falls' foot from the sheet's triangles: a connected part steeper than 45 degrees and
+at least 0.15 m tall. Whatever water lies there takes a boil of foam, lace thrown outward and rings, and
+`water_spray.wgsl` draws drops and mist over it, in the falling sheet's foam colour. The size goes with the square root
+of the drop. At most 16 feet in a scene, the tallest first. All of it is a function of the timeline second. Rocks in the pool
+do not break the boil, and spray does not show in reflections.
+
+### Water in an imported model (ADR-2020, ADR-3199)
+
+A model's own water is an ordinary material until the scene names it. `scene.set_water` with `material` (the model's
+material name) does that: it writes the node's `waterMaterials` entry from a look, with the model's own colour,
+roughness and glass absorption where the material states them. A sheet modelled with slopes and given a `flow` runs
+downhill at that speed; an upright curtain falls and can `splash`.
+
 ### The four knobs that decide whether it reads as water
 
 Everything else is trim. These are the ones to reach for first.
@@ -126,6 +144,7 @@ for a brook.
 | `glow` / `glowColor` / `glowCoverage` / `glowScale` / `glowDepth` | bioluminescence under the surface |
 | `sparkle` / `sparkleColor` | glints riding the finest ripples |
 | `swell` | metres of whole-surface rise; 0 unless a signal is driving it |
+| `splash` | foam, rings and spray where a falls lands; 0 = none |
 | `cascade` | whitewater on steep water (a falls), in the foam's colour; 0 = none. See [Steep water](#steep-water) |
 
 `glowCoverage` is a *threshold*, not a multiplier: turning it down removes patches instead of dimming

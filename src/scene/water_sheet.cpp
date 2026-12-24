@@ -144,6 +144,7 @@ constexpr float kSlopeFloor = 0.003f;  // a flat channel still has the drop that
 constexpr float kSlowest = 0.3f;       // a pool keeps some current
 constexpr float kChurnCarry = 2.5f;    // the most of a falls' speed the water below it carries on
 constexpr float kChurnWidths = 3.0f;   // ...decaying over this many channel widths
+constexpr float kFallsStraight = 0.9f; // a falls whose line stays within 25 degrees of straight falls one way
 
 } // namespace
 
@@ -225,6 +226,35 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
     }
     mesh.runsUphill = line.back().position.y > line.front().position.y + 1e-4f;
 
+    // Which way the surface's patterns are carried: along the channel, but one way down the whole of a falls (ADR-3199).
+    // The curve is still turning a little between the lip and the foot, and a face a metre tall is a few samples long:
+    // carried each its own way, strands that should hang straight bent into arrows.
+    std::vector<glm::vec2> carried(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        carried[k] = samples[k].direction;
+    }
+    const auto steep = [&](std::size_t k) { // the step from sample k to the next is past 45 degrees
+        return samples[k].position.y - samples[k + 1].position.y > samples[k + 1].along - samples[k].along;
+    };
+    for (std::size_t k = 0; k + 1 < n; ++k) {
+        if (!steep(k)) {
+            continue;
+        }
+        std::size_t end = k + 1;
+        while (end + 1 < n && steep(end)) {
+            ++end;
+        }
+        const glm::vec2 chord = glm::vec2(samples[end].position.x - samples[k].position.x, samples[end].position.z - samples[k].position.z);
+        const glm::vec2 way = chord / std::max(glm::length(chord), 1e-6f);
+        // A long chute that winds keeps its bends: one way would carry the water into its banks.
+        const bool straight = std::all_of(samples.begin() + static_cast<std::ptrdiff_t>(k), samples.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                                          [&](const WaterChannelSample& s) { return glm::dot(s.direction, way) > kFallsStraight; });
+        if (straight) {
+            std::fill(carried.begin() + static_cast<std::ptrdiff_t>(k), carried.begin() + static_cast<std::ptrdiff_t>(end) + 1, way);
+        }
+        k = end;
+    }
+
     // Speed: the root of the slope (Manning, at a fixed depth and roughness) and the inverse of the width (the same
     // water through a narrower gap), each against the channel's own typical value, so an even stream runs at 1
     // everywhere and only its steps, riffles and narrows depart from it.
@@ -266,7 +296,7 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
             const float offset = 0.5f * s.width * r;
             const glm::vec3 p(s.position.x + side.x * offset, s.position.y, s.position.z + side.y * offset);
             mesh.positions.push_back(p);
-            mesh.normals.emplace_back(s.direction.x, s.speed * waterChannelShear(r), s.direction.y);
+            mesh.normals.emplace_back(carried[k].x, s.speed * waterChannelShear(r), carried[k].y);
             // uv.x is the bed depth the shader uses only where it has no depth of the scene; uv.y is the across
             // coordinate the river's glow and streaks read (1 at the centreline, 0 at the bank).
             mesh.uvs.emplace_back(0.4f * (1.0f - r * r), 1.0f - std::abs(r));
@@ -518,6 +548,27 @@ Result<std::vector<std::uint8_t>> buildWaterMeshGlb(std::span<const glm::vec3> p
     u32(0x004E4942u); // BIN
     glb.insert(glb.end(), bin.begin(), bin.end());
     return glb;
+}
+
+bool laneModelledSheet(MeshData& mesh) {
+    bool sloping = false;
+    for (const Vertex& v : mesh.vertices) {
+        if (!(std::abs(glm::length(v.normal) - 1.0f) < 1e-3f)) {
+            return false; // lanes, or nothing to go by
+        }
+        sloping = sloping || std::abs(v.normal.y) < 0.99f;
+    }
+    if (!sloping) {
+        return false;
+    }
+    for (Vertex& v : mesh.vertices) {
+        const glm::vec2 lean(v.normal.x, v.normal.z);
+        const float length = glm::length(lean);
+        // Turned to face up first, so that a sheet modelled inside out still runs down.
+        const glm::vec2 way = length > 1e-3f ? lean * ((v.normal.y < -1e-3f ? -1.0f : 1.0f) / length) : glm::vec2(0.0f);
+        v.normal = glm::vec3(way.x, 1.0f, way.y);
+    }
+    return true;
 }
 
 } // namespace avgen::scene

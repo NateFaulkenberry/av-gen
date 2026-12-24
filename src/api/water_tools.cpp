@@ -60,7 +60,7 @@ const std::set<std::string>& waterKeys() {
         "glowScale",     "glowCoverage",  "glowDepth",      "sparkle",      "sparkleColor",    "swell",
         "ssr",           "ssrDistance",   "ssrSteps",       "ssrGain",      "transmission",    "absorption",
         "undulation",    "undulationScale", "roughnessVariation", "reflectionRays", "skyMirror", "ssrTint",
-        "ssrBlur",       "ssrEdgeFade",   "reflectBlended", "flow", "whitewater", "wakeLength", "cascade"};
+        "ssrBlur",       "ssrEdgeFade",   "reflectBlended", "flow", "whitewater", "wakeLength", "cascade", "splash"};
     return keys;
 }
 
@@ -113,7 +113,8 @@ json lookJson(const std::string& look) {
                     {"edgeFade", 0.12}, {"maxOpacity", 0.9}, {"fresnel", 0.08}, {"reflection", 1.0},
                     {"reflectionTint", {0.8, 0.9, 1.0}}, {"specular", 2.0}, {"roughness", 0.06}, {"ripple", 0.3},
                     {"rippleScale", 1.4}, {"rippleSpeed", 1.0}, {"chop", 0.3}, {"foam", 0.45}, {"foamWidth", 0.12},
-                    {"refraction", 0.1}, {"whitewater", 1.0}, {"wakeLength", 2.5}, {"cascade", 1.2}};
+                    {"refraction", 0.1}, {"whitewater", 1.0}, {"wakeLength", 2.5}, {"cascade", 1.2},
+                    {"splash", 1.0}};
     }
     // pond
     return json{{"shallowColor", {0.07, 0.17, 0.13}}, {"deepColor", {0.012, 0.045, 0.045}}, {"shallow", 1.2}, {"clarity", 1.0},
@@ -162,6 +163,64 @@ std::optional<ai::ToolResult> mergeWater(json& into, const json& given) {
         into[key] = value;
     }
     return std::nullopt;
+}
+
+// The materials of a model that can be drawn as water (a posed mesh cannot), in the order the file has them.
+std::vector<std::string> modelMaterials(const scene::CompositionNode& node) {
+    std::vector<std::string> out;
+    if (node.kind != scene::NodeKind::Gltf || !node.sceneAsset) {
+        return out;
+    }
+    const scene::Scene& model = node.sceneAsset->scene;
+    for (const scene::Entity& e : model.entities) {
+        const bool posed = e.rig != scene::kInvalidRig || (e.mesh < model.meshes.size() && model.meshes[e.mesh].skinned());
+        if (!e.materialName.empty() && !posed && std::find(out.begin(), out.end(), e.materialName) == out.end()) {
+            out.push_back(e.materialName);
+        }
+    }
+    return out;
+}
+
+std::string quotedList(const std::vector<std::string>& names) {
+    std::string out;
+    for (std::size_t i = 0; i < names.size() && i < 12; ++i) {
+        out += (out.empty() ? "'" : ", '") + names[i] + "'";
+    }
+    return names.size() > 12 ? out + fmt::format(" and {} more", names.size() - 12) : out;
+}
+
+// What a model's own material says about its water, laid over a look: its colour, its roughness, and what its glass
+// absorbs. Returns the settings it gave. A colour that comes from a picture, or plain white, says nothing.
+json laysModelMaterial(json& water, const scene::CompositionNode& node, const std::string& material) {
+    json took = json::array();
+    const scene::Material* m = nullptr;
+    for (const scene::Entity& e : node.sceneAsset->scene.entities) {
+        if (e.materialName == material) {
+            m = &e.material;
+            break;
+        }
+    }
+    if (m == nullptr) {
+        return took;
+    }
+    const auto rgb = [](const glm::vec3& c) { return json::array({c.r, c.g, c.b}); };
+    if (!m->baseColorTexture.valid() && std::min({m->baseColor.r, m->baseColor.g, m->baseColor.b}) < 0.9f) {
+        water["shallowColor"] = rgb(m->baseColor);
+        water["deepColor"] = rgb(m->baseColor * 0.3f);
+        took.insert(took.end(), {"shallowColor", "deepColor"});
+    }
+    if (!m->metallicRoughnessTexture.valid()) {
+        water["roughness"] = std::clamp(m->roughness, 0.02f, 0.4f);
+        took.push_back("roughness");
+    }
+    const glm::vec3 absorbed = m->refraction.absorption;
+    const float mean = (absorbed.r + absorbed.g + absorbed.b) / 3.0f;
+    if (mean > 1e-4f) {
+        water["absorption"] = rgb(absorbed);
+        water["clarity"] = std::clamp(1.0f / mean, 0.2f, 20.0f);
+        took.insert(took.end(), {"absorption", "clarity"});
+    }
+    return took;
 }
 
 std::string fileStem(const std::string& name) {
@@ -261,9 +320,10 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             "Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up "
             "to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for "
             "`wakeLength` metres, and the froth on fast water; `cascade` whitens any reach steeper than about 20 "
-            "degrees. For a small falls, give the path two points close together (half a metre to a metre apart) "
+            "degrees; `splash` (0 none, 1 the stream look, up to 4) is what a falls does where it lands: foam and rings "
+            "spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a metre to a metre apart) "
             "with the second lower by the drop, over ground that steps down there too: the water pours down the "
-            "face white and churns at its foot. Still water has no whitewater whatever it is set to. A scene "
+            "face white, boils at its foot and throws up spray. Still water has no whitewater whatever it is set to. A scene "
             "draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a "
             "model and adds a node for it at the surface's centre; change it later with scene.set_water, move it "
             "with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one "
@@ -589,9 +649,13 @@ void registerWaterTools(ai::ToolRegistry& registry) {
         tool.definition.title = "Change a body of water";
         tool.definition.description =
             "Change the look of water made by scene.create_water, or of any glTF node's water material "
-            "(scene.get_node shows a `water` entry on a material that is drawn as water). Only what you give changes: "
+            "(scene.get_node shows a `water` entry on a material that is drawn as water). To turn an imported model's own "
+            "water into the engine's, pass the node and `material`, the name of the model's water material: it starts "
+            "from `look` (pond by default) in the model's own colour, roughness and clearness where the material states "
+            "them (`fromModel` in the answer lists which), and anything you give goes over that. Then, only what you give changes: "
             "`flow` sets how fast the current runs, metres per second (0 still; a stream made from a path keeps its "
-            "direction and its faster and slower reaches, all scaled together; water with no path drifts one way), "
+            "direction and its faster and slower reaches, all scaled together; a model's sheet runs downhill where it slopes; "
+            "level water with no path drifts one way), "
             "`water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from "
             "pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves "
             "the whole surface to a new world height; the shape does not change (to reshape it, delete the node and "
@@ -599,8 +663,9 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             "water made by scene.create_water has one, \"Water\"). The edit is one undo step and saves with the project. "
             "`dryRun` checks and changes nothing.";
         tool.definition.inputSchema = schema::object(
-            {{"name", schema::string("The water node")},
-             {"material", schema::string("The glTF material, when the node has several water materials")},
+            {{"name", schema::string("The water node, or a model with water in it")},
+             {"material", schema::string("The glTF material: which one, when the node has several water materials, or the "
+                                         "one to turn into water")},
              {"look", schema::string("Start over from this look", {"pond", "lake", "stream"})},
              {"reflections", schema::string("scene or sky", {"scene", "sky"})},
              {"water", anything("Water settings to change (the keys scene.create_water lists)")},
@@ -612,6 +677,8 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             {{"name", schema::string("The node")},
              {"material", schema::string("The material changed")},
              {"water", anything("The material's water settings now")},
+             {"fromModel", schema::array(schema::string("setting"), "Settings taken from the model's material, when this "
+                                                                    "call turned it into water")},
              {"level", schema::number("The node's y, when this call moved it")},
              {"warnings", schema::array(schema::string("warning"), "Things worth a look")},
              {"dryRun", schema::boolean("Nothing was changed")},
@@ -634,34 +701,58 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                 return refuse(ToolErrorCode::NotFound, fmt::format("no node named '{}'", name),
                               "scene.find_nodes {kind: gltf} lists the nodes");
             }
-            if (node->kind != scene::NodeKind::Gltf || node->waterMaterialsJson.is_null() || !node->waterMaterialsJson.is_object() ||
-                node->waterMaterialsJson.empty()) {
+            const json existing = node->waterMaterialsJson.is_object() ? node->waterMaterialsJson : json::object();
+            const std::vector<std::string> inModel = modelMaterials(*node);
+            std::string material = args.value("material", std::string{});
+            if (existing.empty() && inModel.empty()) {
                 return refuse(ToolErrorCode::InvalidArguments,
                               fmt::format("'{}' has no water material; scene.create_water makes one", name),
                               "a terrain's own water is edited through its node parameters (parameter.search water)");
             }
-            std::string material = args.value("material", std::string{});
+            const bool turns = !material.empty() && !existing.contains(material); // a model's own material, made water now
             if (material.empty()) {
-                if (node->waterMaterialsJson.size() != 1) {
+                if (existing.empty()) {
+                    return refuse(ToolErrorCode::InvalidArguments, fmt::format("nothing in '{}' is drawn as water yet", name),
+                                  "pass `material`, the one that should be: " + quotedList(inModel),
+                                  json{{"field", "material"}, {"materials", inModel}});
+                }
+                if (existing.size() != 1) {
                     std::string names;
-                    for (const auto& [k, v] : node->waterMaterialsJson.items()) {
+                    for (const auto& [k, v] : existing.items()) {
                         names += (names.empty() ? "'" : ", '") + k + "'";
                     }
                     return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' has several water materials: {}", name, names),
                                   "pass `material`", json{{"field", "material"}});
                 }
-                material = node->waterMaterialsJson.begin().key();
-            } else if (!node->waterMaterialsJson.contains(material)) {
-                return refuse(ToolErrorCode::NotFound, fmt::format("'{}' has no water material '{}'", name, material),
-                              "scene.get_node lists the materials; one with a `water` entry is water", json{{"field", "material"}});
+                material = existing.begin().key();
+            } else if (turns && std::find(inModel.begin(), inModel.end(), material) == inModel.end()) {
+                return refuse(ToolErrorCode::NotFound, fmt::format("'{}' has no material '{}'", name, material),
+                              inModel.empty() ? "scene.get_node lists the materials; one with a `water` entry is water"
+                                              : "its materials: " + quotedList(inModel),
+                              json{{"field", "material"}, {"materials", inModel}});
             }
-            if (!args.contains("water") && !args.contains("look") && !args.contains("reflections") && !args.contains("level") &&
+            if (turns) {
+                std::size_t drawn = waterSurfacesInScene(*comp, name);
+                for (const auto& wm : node->waterMaterials) {
+                    drawn += wm.settings.enabled ? 1 : 0;
+                }
+                if (drawn + 1 > scene::kMaxWaterSurfaces) {
+                    return refuse(ToolErrorCode::OutOfRange,
+                                  fmt::format("the scene already draws {} water surfaces and at most {} are allowed", drawn,
+                                              scene::kMaxWaterSurfaces),
+                                  "delete one with scene.delete_node first");
+                }
+            }
+            if (!turns && !args.contains("water") && !args.contains("look") && !args.contains("reflections") && !args.contains("level") &&
                 !args.contains("flow")) {
                 return refuse(ToolErrorCode::InvalidArguments, "nothing to change: no water, look, reflections, flow or level given",
                               "pass `water` {clarity: 2}, `look`, `reflections`, `flow` or `level`");
             }
-            json water = node->waterMaterialsJson.at(material);
-            if (args.contains("look")) {
+            json water = turns ? lookJson(args.value("look", std::string("pond"))) : existing.at(material);
+            json fromModel = json::array();
+            if (turns) {
+                fromModel = laysModelMaterial(water, *node, material);
+            } else if (args.contains("look")) {
                 const std::string look = args.at("look").get<std::string>();
                 const json keep = water.value("flow", json());
                 water = lookJson(look);
@@ -685,7 +776,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                                   json{{"field", "reflections"}});
                 }
                 applyReflections(water, mode, bounds.valid ? std::max(bounds.size().x, bounds.size().z) : 50.0f);
-            } else if (args.contains("look")) {
+            } else if (turns || args.contains("look")) {
                 applyReflections(water, "scene", bounds.valid ? std::max(bounds.size().x, bounds.size().z) : 50.0f);
             }
             if (args.contains("water")) {
@@ -698,10 +789,13 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             if (index == before.at("nodes").size()) {
                 return refuse(ToolErrorCode::Internal, "the node is in the scene but not in its document", "report this");
             }
-            json block = node->waterMaterialsJson;
+            json block = existing;
             block[material] = water;
-            json ops = json::array({json{{"op", "replace"}, {"path", fmt::format("/nodes/{}/waterMaterials", index)}, {"value", block}}});
+            json ops = json::array({json{{"op", "add"}, {"path", fmt::format("/nodes/{}/waterMaterials", index)}, {"value", block}}});
             json out{{"name", name}, {"material", material}, {"water", water}, {"dryRun", dryRun}, {"changed", false}};
+            if (turns) {
+                out["fromModel"] = fromModel;
+            }
             if (args.contains("level")) {
                 if (!args.at("level").is_number()) {
                     return refuse(ToolErrorCode::InvalidArguments, "level must be a number (world y, metres)", "e.g. -0.5", json{{"field", "level"}});
