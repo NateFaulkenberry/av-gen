@@ -581,7 +581,7 @@ def poses(char, spec, name, P=None):
             write_(leaves(t, p, old[0]), old[1])
         was[(what, s)] = (t, value)
         write_(t, value)
-    char.asked, old_body = [], None
+    char.asked, char.told, old_body = [], {}, None
     for p in spec.get("poses", []):
         t = p["at"]
         for k in keep:
@@ -707,5 +707,6 @@ def build(char, spec, name, clips=None):
     char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear")]
     if spec.get("clear"):
         char.clear = [(0.0, sec)]
+    char.lent = [(c["at"], min(c.get("until", sec), sec)) for c in spec.get("clips", []) if "arms" in (c.get("parts") or ["arms"])]
     char.lead_root = not spec.get("path") and legs_from_clips(spec)
     return char.bake(name, sec, spring=[(x["bones"], x.get("hz", 3.0), x.get("damping", 0.2)) for x in spec.get("loose", [])])

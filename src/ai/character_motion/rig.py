@@ -315,11 +315,19 @@ class Character:
         pb.keyframe_insert("location", frame=self.f(t), group=b)
         self._key_q(b, t, basis.to_quaternion())
         self._weights(b, t, anchor)
+        self.told.setdefault(s, {})[round(self.f(t) - 1.0, 3)] = (anchor, tuple(basis.to_translation()), tuple(basis.to_quaternion()), elbow is not None)
         e = "pole_elbow." + s
-        ep = conv(elbow or (0.7, -0.1, -0.9)) * self.arm_len + self.landmark("shoulder", s)
+        if elbow is None:  # out and down; behind for an arm that hangs, as one does: out there would be an arm wrung round, with a long way back
+            down = min(max((-(p - self.landmark("shoulder", s)).normalized().z - 0.75) / 0.2, 0.0), 1.0)
+            down = down * down * (3 - 2 * down)
+            elbow = [a + (b - a) * down for a, b in zip((0.7, -0.1, -0.9), (0.3, -1.0, -0.1))]
+        ep = conv(elbow) * self.arm_len + self.landmark("shoulder", s)
         self.ctl.pose.bones[e].location = self.rest[e].to_3x3().inverted() @ (ep - self.rest[e].to_translation())
         self.ctl.pose.bones[e].keyframe_insert("location", frame=self.f(t), group=e)
         self.ik("arm", s, t, 1.0)
+
+    told = {}  # {side: {frame: where the hand was asked to be}}, of the performance being built
+    lent = ()  # [(first second, last)]: where a clip has the arms
 
     def _weights(self, b, t, anchor):
         k = self.ctl.pose.bones[b].constraints["anchors"]
@@ -825,6 +833,64 @@ class Character:
         self.swung = {**self.swung, s: np.radians(go[:, 0])}
         return True
 
+    def _moves(self, s, n):
+        """The hand's keys as frames, and which of the spans between them are moves: between two keys that ask for the same the hand is held."""
+        keys = sorted((f, v) for f, v in self.told.get(s, {}).items() if f <= n - 1)
+        at = [int(round(f)) for f, _ in keys]
+        out = []
+        for i in range(len(keys) - 1):
+            (_, (a0, p0, q0, _)), (_, (a1, p1, q1, _)) = keys[i], keys[i + 1]
+            same = a0 == a1 and (Vector(p1) - Vector(p0)).length < 0.01 * self.arm_len and abs(Quaternion(q0).dot(Quaternion(q1))) > math.cos(math.radians(1.5))
+            clip = any(a * self.fps < at[i + 1] and b * self.fps > at[i] for a, b in self.lent)
+            if at[i + 1] - at[i] > 1 and not same and not clip:
+                out.append(i)
+        sure = [v[3] or any(a * self.fps <= f <= b * self.fps for a, b in self.lent) for f, (_, v) in zip(at, keys)]
+        return at, out, sure
+
+    def _between(self, at, values, moves):
+        """Frames and values from key to key along each move: eased, straight through a key on the way and never past one."""
+        t, y = np.array(at, float), np.array(values, float).reshape(len(at), -1)
+        h, m = np.maximum(np.diff(t), 1e-6)[:, None], np.zeros_like(y)
+        d = np.diff(y, axis=0) / h
+        if len(d) > 1:
+            both = d[:-1] * d[1:] > 0
+            m[1:-1][both] = (2 * d[:-1] * d[1:] / np.where(both, d[:-1] + d[1:], 1.0))[both]
+        for i in range(len(at) - 1):  # a held key stands still
+            if i not in moves:
+                m[i] = m[i + 1] = 0.0
+        for i in moves:
+            f = np.arange(at[i], at[i + 1] + 1)
+            u = ((f - t[i]) / h[i, 0])[:, None]
+            yield i, f, ((1 + 2 * u) * (1 - u) ** 2 * y[i] + u * (1 - u) ** 2 * h[i] * m[i] + u * u * (3 - 2 * u) * y[i + 1] + u * u * (u - 1) * h[i] * m[i + 1])
+
+    def _round(self, s, C, sh, wr):
+        """A hand goes round its shoulder and not through it: a straight way from the hip to above the shoulder folds the arm up on itself, and the
+        forearm swings back past the head. Such a move is turned into an arc about the shoulder, a little to the front."""
+        at, moves, _ = self._moves(s, len(wr))
+        rest = np.array((self.ctl.matrix_world @ self.rest[self.chest]).to_3x3())
+        v = np.einsum("fji,fj->fi", C @ np.linalg.inv(rest), wr - sh)  # from the shoulder, as the chest sees it
+        out = v.copy()
+        for i in moves:
+            a, b = at[i], at[i + 1]
+            A, B = v[a], v[b]
+            la, lb, way = np.linalg.norm(A), np.linalg.norm(B), B - A
+            if way @ way < (0.15 * self.arm_len) ** 2:
+                continue
+            u = np.clip((v[a:b + 1] - A) @ way / (way @ way), 0, 1)[:, None]
+            most = float(np.max((la + (lb - la) * u[:, 0]) - np.linalg.norm(v[a:b + 1], axis=1))) / self.arm_len
+            much = min(max((most - 0.06) / 0.12, 0.0), 1.0)
+            if much <= 0:
+                continue
+            da, db = A / la, B / lb
+            angle = math.acos(min(max(float(da @ db), -1.0), 1.0))
+            mid = da + db + np.array([0.0, -1.3, 0.0]) * angle / math.pi  # the front is -y
+            mid /= np.linalg.norm(mid)
+            e = (1 - u) ** 2 * da + 2 * u * (1 - u) * mid + u ** 2 * db
+            e /= np.linalg.norm(e, axis=1, keepdims=True)
+            arc = e * (la + (lb - la) * u)
+            out[a:b + 1] += much * (arc - v[a:b + 1])
+        return sh + np.einsum("fij,fj->fi", C @ np.linalg.inv(rest), out)
+
     def _steady_arm(self, s, limit=25.0, again=False):
         """An elbow has one free turn (about the shoulder-wrist line) and a solver can spin it in a frame when the hand crosses the
         line to the pole. The elbow's side is smoothed in the chest's own frame, trusting frames where the arm is clearly bent; the
@@ -832,7 +898,13 @@ class Character:
         S = self.S
         U, Fo, H = (S[r + "." + s] for r in ("upperarm", "forearm", "hand"))
         C = S[self.chest][:, :3, :3]
-        sh, el, wr = U[:, :3, 3], Fo[:, :3, 3].copy(), H[:, :3, 3].copy()
+        sh, wr = U[:, :3, 3], H[:, :3, 3].copy()
+        at, moves, sure = self._moves(s, len(wr))
+        if not again:  # the solver leaves an almost straight arm a little short, by another amount on every frame: the place itself does not shake
+            goal = S["ik_hand." + s][:, :3, 3]
+            short = np.linalg.norm(goal - wr, axis=1) / self.arm_len
+            wr += (goal - wr) * np.clip((0.06 - short) / 0.03, 0, 1)[:, None]
+            wr = self._round(s, C, sh, wr)
         # a hand that passes too near its own shoulder whips the arm round: pass in front instead
         k2 = np.exp(-0.5 * (np.arange(-9, 10) / 2.0) ** 2)
         least = np.full(len(wr), 0.5)  # of the arm; a hand put on its own body is let nearer
@@ -846,6 +918,7 @@ class Character:
                 f = np.arange(len(wr)) / self.fps
                 held = np.maximum(held, np.clip(1 - np.maximum(m["from"] - f, f - m["to"]) / 0.2, 0, 1))
                 least[(f > m["from"] - 0.2) & (f < m["to"] + 0.2)] = 0.25
+        loose = np.convolve(np.pad((least > 0.45).astype(float), 9, mode="edge"), k2 / k2.sum(), "valid")
         wr[:, 2] += self.drop * held * (not again)
         near = np.maximum(0, least * self.arm_len - np.linalg.norm(wr - sh, axis=1))
         near = np.convolve(np.pad(near, 9, mode="edge"), k2 / k2.sum(), "valid")
@@ -870,42 +943,110 @@ class Character:
                 phi[i] = phi[i - 1]
             else:
                 phi[i] = math.atan2(ref.cross(v).dot(x), ref.dot(v))
-        phi = np.unwrap(phi)
-        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid") + self.swung.get(s, 0.0)
-        la, lb = (self.J["forearm." + s] - self.J["upperarm." + s]).length, (self.J["hand." + s] - self.J["forearm." + s]).length
-        before = np.linalg.inv(H)
-        rolls = []
+        phi, k1 = np.unwrap(phi), 1.0 if s == "L" else -1.0
         refs, r0 = [], Vector(d[0]).normalized()
         for i in range(n):
             if i:
                 r0 = Vector(ax[i - 1]).rotation_difference(Vector(ax[i])) @ r0
             refs.append(r0.copy())
-        for i in range(n):
-            side = Quaternion(Vector(ax[i]), smooth[i]) @ refs[i]
+        la, lb = (self.J["forearm." + s] - self.J["upperarm." + s]).length, (self.J["hand." + s] - self.J["forearm." + s]).length
+        # the forearm's turn is counted as an arm counts it: 0 with the thumb up and the elbow bent, above 0 the palm turned up, below 0 turned down.
+        # Neither goes much past 90 degrees, so a turn between two poses always has one way to go, and it is not the short one when that is the wrong one
+        o0 = self.rest["forearm." + s].to_3x3().col[1].normalized()
+        u0 = self.rest["pole_elbow." + s].to_translation() - self.J["forearm." + s]
+        h0 = o0.cross(u0).normalized()
+        n0 = (self.rest["hand." + s].to_3x3().col[1].normalized().rotation_difference(o0) @ Vector(self.palm[s])).normalized()
+        turned0 = math.atan2(-n0.dot(h0.cross(o0)), -k1 * n0.dot(h0))
+
+        def placed(i, phi_i):
+            """Elbow, wrist, and how the upper arm and the forearm are turned from rest, with the elbow on that side."""
+            side = Quaternion(Vector(ax[i]), phi_i) @ refs[i]
             v = Vector(wr2[i] - sh[i])
-            D = min(max(v.length, abs(la - lb) + 1e-3), (la + lb) * 0.9995)
+            D, full = v.length, la + lb
+            if D > 0.96 * full:  # an arm that hangs almost straight throws its elbow out at every breath: a hand on nothing gives a little instead
+                D += loose[i] * (0.96 * full + 0.04 * full * (1 - math.exp(-(D / full - 0.96) / 0.04)) - D)
+            D = min(max(D, abs(la - lb) + 1e-3), full * 0.9995)
             x = v.normalized()
             side = (side - x * side.dot(x)).normalized()
             p = (la * la - lb * lb + D * D) / (2 * D)
             e = Vector(sh[i]) + x * p + side * math.sqrt(max(0.0, la * la - p * p))
             w_ = Vector(sh[i]) + x * D
-            # each bone from its rest line and hinge to the new line and hinge, so nothing depends on how the solver got there
-            for r, M, b0, b1 in (("upperarm.", U, Vector(sh[i]), e), ("forearm.", Fo, e, w_)):
-                R0 = self.rest[r + s].to_3x3()
-                o, t = R0.col[1].normalized(), (b1 - b0).normalized()
-                u0 = self.rest["pole_elbow." + s].to_translation() - self.J["forearm." + s]
-                n0, n1 = o.cross(u0), x.cross(side)
-                n0, n1 = (n0 - o * n0.dot(o)).normalized(), (n1 - t * n1.dot(t)).normalized()
-                F0, F1 = (Matrix((f, h, f.cross(h))).transposed() for f, h in ((o, n0), (t, n1)))
-                R = F1 @ F0.transposed()
-                if r == "forearm.":  # half of the wrist's roll belongs to the forearm
-                    g = (Matrix(H[i, :3, :3]) @ self.rest["hand." + s].to_3x3().inverted() @ R.inverted()).to_quaternion()
-                    tw = 2 * math.atan2(Vector(g[1:]).dot(t), g[0])
-                    rolls.append((tw + math.pi) % (2 * math.pi) - math.pi)
-                M[i, :3, :3] = np.array(R @ R0)
+            turns = []  # each bone from its rest line and hinge to the new line and hinge, so nothing depends on how the solver got there
+            for r, b0, b1 in (("upperarm.", Vector(sh[i]), e), ("forearm.", e, w_)):
+                o, t = self.rest[r + s].to_3x3().col[1].normalized(), (b1 - b0).normalized()
+                a0, a1 = o.cross(u0), x.cross(side)
+                a0, a1 = (a0 - o * a0.dot(o)).normalized(), (a1 - t * a1.dot(t)).normalized()
+                F0, F1 = (Matrix((f, h, f.cross(h))).transposed() for f, h in ((o, a0), (t, a1)))
+                turns.append(F1 @ F0.transposed())
+            return e, w_, turns
+
+        def turned(i, R):
+            """How far the hand is turned on a forearm turned from rest by R, and how it is bent."""
+            g = (R.inverted() @ Matrix(H[i, :3, :3]) @ self.rest["hand." + s].to_3x3().inverted()).to_quaternion()
+            tw = 2 * math.atan2(Vector(g[1:]).dot(o0), g[0])
+            w = Quaternion(o0, tw).inverted() @ g
+            return (turned0 - k1 * tw + math.pi) % (2 * math.pi) - math.pi, (-w if w.w < 0 else w).to_exponential_map()
+
+        # a hand asked to lie further round than a forearm turns is helped by its elbow, as a shoulder does
+        eased = np.zeros(len(at))
+        for j, f in enumerate(at):
+            if sure[j]:
+                continue
+            for go in sorted(range(-70, 71, 5), key=abs):
+                if -80 <= math.degrees(turned(f, placed(f, phi[f] + math.radians(go))[2][1])[0]) <= 115:
+                    eased[j] = math.radians(go)
+                    break
+        if eased.any():
+            phi += np.interp(np.arange(n), at, eased)
+        # from one key to the next the elbow swings from the side it is on to the side it goes to, whatever the line to the pole does on the way
+        rest_c = np.array((self.ctl.matrix_world @ self.rest[self.chest]).to_3x3())
+        for i in moves:
+            a, b = at[i], at[i + 1]
+            to = (phi[b] - phi[a] + math.pi) % (2 * math.pi) - math.pi
+            if abs(to) > math.radians(100):  # both ways round are long: the one that keeps the elbow low and outside
+                def bad(way):
+                    worst = 0.0
+                    for w in (0.25, 0.5, 0.75):
+                        f = int(round(a + (b - a) * w))
+                        v = rest_c @ np.linalg.inv(C[f]) @ np.array(Quaternion(Vector(ax[f]), phi[a] + way * w) @ refs[f])
+                        worst = max(worst, max(v[2], 0.0) + max(-k1 * v[0], 0.0) + 0.3 * max(v[1], 0.0))
+                    return worst
+                other = to - math.copysign(2 * math.pi, to)
+                to = other if bad(other) + 0.05 < bad(to) else to
+            phi[b:] += phi[a] + to - phi[b]
+        # where an elbow is on the way through a big move: low, and outside
+        for i, f, y in self._between(at, phi[at], moves) if moves else ():
+            much = min(max((abs(math.degrees(phi[at[i + 1]] - phi[at[i]])) - 45) / 45, 0.0), 1.0)
+            for g, v, u in zip(f, y[:, 0], np.linspace(0, 1, len(f))):
+                e = Vector(C[g] @ np.linalg.inv(rest_c) @ np.array((0.7 * k1, 0.1, -0.9)))
+                x = Vector(ax[g])
+                e = e - x * e.dot(x)
+                to = math.atan2(refs[g].cross(e).dot(x), refs[g].dot(e)) - v
+                to = (to + math.pi) % (2 * math.pi) - math.pi
+                phi[g] = v + much * math.sin(math.pi * u) ** 2 * min(1.0, e.length / 0.5) * max(0.0, math.cos(to / 2)) * to
+        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid") + self.swung.get(s, 0.0)
+        before = np.linalg.inv(H)
+        rolls, bends = [], []
+        for i in range(n):
+            e, w_, turns = placed(i, smooth[i])
+            for r, M, b0, R in (("upperarm.", U, Vector(sh[i]), turns[0]), ("forearm.", Fo, e, turns[1])):
+                M[i, :3, :3] = np.array(R @ self.rest[r + s].to_3x3())
                 M[i, :3, 3] = b0
+            turn, bend = turned(i, turns[1])
+            rolls.append(turn)
+            bends.append(bend)
             H[i, :3, 3] = w_
-        roll = np.convolve(np.pad(np.unwrap(rolls), 9, mode="edge"), k / k.sum(), "valid") * 0.5
+        ways = np.concatenate([np.array(rolls)[:, None], np.array(bends)], 1)
+        for i, f, y in self._between(at, ways[at], moves) if moves else ():
+            ways[f] = y
+            for g, row in zip(f[1:-1], y[1:-1]):  # the wrist goes from pose to pose with the arm it is on
+                R = Matrix(Fo[g, :3, :3]) @ self.rest["forearm." + s].to_3x3().inverted()
+                q = Quaternion(o0, -k1 * (row[0] - turned0)) @ Quaternion(Vector(row[1:]))
+                H[g, :3, :3] = np.array(R @ q.to_matrix() @ self.rest["hand." + s].to_3x3())
+        turns = np.unwrap(ways[:, 0])
+        turns -= 2 * math.pi * round(float(np.median(turns)) / (2 * math.pi))
+        # half of it belongs to the forearm
+        roll = np.convolve(np.pad(-k1 * (turns - turned0), 9, mode="edge"), k / k.sum(), "valid") * 0.5
         for i in range(n):
             Fo[i, :3, :3] = np.array(Quaternion(Vector(H[i, :3, 3] - Fo[i, :3, 3]), roll[i]).to_matrix()) @ Fo[i, :3, :3]
         mv = H @ before

@@ -102,6 +102,32 @@ struct Inside {
 // Adds what of it a person would see.
 void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found);
 
+// How each arm turns and bends, counted as an arm counts it (ADR-3291): the forearm's turn is 0 with the thumb up and the elbow bent, above 0 with
+// the palm turned up, below 0 turned down.
+struct ArmJoints {
+    std::string side; // "L" or "R"
+    std::string upper;
+    std::string lower;
+    std::string hand;
+    std::string index; // the first joints of the fingers; empty: the palm is read from how the arm hangs at rest
+    std::string middle;
+    std::string pinky;
+    std::string chest;
+};
+struct ArmMotion {
+    std::string side;
+    std::string joint;             // the forearm's
+    std::vector<float> turn;       // degrees, a value a frame; empty: it cannot be read
+    std::vector<float> wrist;      // between the hand and the forearm
+    std::vector<float> bend;       // of the elbow; below 0 it bends the wrong way
+    std::vector<float> swing;      // the elbow round the line from shoulder to wrist, since the frame before, as the chest sees it
+    std::vector<glm::vec3> reach;  // the wrist from the shoulder, as the chest sees it: out, up, forward
+    float length = 0.0f;           // of the arm, metres
+};
+[[nodiscard]] Result<std::vector<ArmMotion>> measureArms(const std::filesystem::path& glb, const MadeTake& made, std::span<const ArmJoints> arms);
+// Adds what no arm can do: a turn or a bend past where they end, an elbow flung round, and two arms that part between two poses they share.
+void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms);
+
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
 // Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.
 [[nodiscard]] Result<double> compareClips(const std::filesystem::path& a, const std::filesystem::path& b, const std::string& clip, double fps);
