@@ -18,6 +18,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -83,9 +84,9 @@ struct WaterBench {
         return b;
     }
 
-    // A renderer over `dirs`, searched in order; the live source tree is always last.
+    // A renderer over `dirs`, searched in order; the live shaders (`waterShaderDir()`) are always last.
     Arm arm(std::vector<std::filesystem::path> dirs = {}) {
-        dirs.emplace_back(AVGEN_SHADER_SOURCE_DIR);
+        dirs.push_back(waterShaderDir());
         Arm a;
         a.shaders = std::make_unique<gpu::ShaderLibrary>(*ctx, dirs);
         a.renderer = std::make_unique<rendering::SceneRenderer>(*ctx, *a.shaders);

@@ -7,6 +7,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -42,7 +43,7 @@ std::unique_ptr<gpu::Context> makeContext() {
 }
 
 gpu::ShaderLibrary makeShaders(gpu::Context& ctx) {
-    return gpu::ShaderLibrary(ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    return gpu::ShaderLibrary(ctx, {testsupport::waterShaderDir()});
 }
 
 // A unit cube built inline so this test does not depend on the scene generators.
