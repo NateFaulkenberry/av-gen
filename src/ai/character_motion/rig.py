@@ -273,6 +273,25 @@ class Character:
         r = self.rest[bone].to_quaternion()
         self._key_q(bone, t, r.inverted() @ rot(pitch, turn, lean) @ r)
 
+    def ease(self, bones, seconds, weights=(1, 2, 3, 2, 1)):
+        """These bones' turns as they are now, a key a frame, with the corners taken off: a weight on a neck does not change its speed in one frame."""
+        fcs, n = curves(self.action, self.slot), int(round(seconds * self.fps)) + 1
+        k, m = np.array(weights) / sum(weights), len(weights) // 2
+        for b in bones:
+            path = 'pose.bones["%s"].rotation_quaternion' % b
+            fc = [fcs.find(path, index=i) for i in range(4)]
+            if any(c is None for c in fc):
+                continue
+            q = np.array([[c.evaluate(1 + f) for c in fc] for f in range(n)])
+            q /= np.linalg.norm(q, axis=1, keepdims=True)
+            for f in range(1, n):
+                if q[f] @ q[f - 1] < 0:
+                    q[f] *= -1
+            q = np.stack([np.convolve(np.pad(q[:, i], m, mode="edge"), k, "valid") for i in range(4)], 1)
+            q /= np.linalg.norm(q, axis=1, keepdims=True)
+            for i in range(4):
+                write_curve(fcs, path, i, np.arange(1, n + 1, dtype=float), q[:, i], group=b)
+
     def move(self, bone, t, x=0.0, y=0.0, z=0.0):
         pb = self.ctl.pose.bones[bone]
         pb.location = self.rest[bone].to_3x3().inverted() @ Vector((x, y, z))

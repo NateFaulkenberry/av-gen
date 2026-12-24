@@ -471,6 +471,7 @@ struct Arms {
     float wrist = 0.0f; // degrees
     float bend = 90.0f; // of the elbow
     float round = 0.0f; // the elbow about the line from shoulder to wrist
+    float lift = 0.0f;  // the whole arm, degrees up
 };
 std::vector<RigJoint> armed() {
     std::vector<RigJoint> out{{"chest", -1, {0.0f, 1.4f, 0.0f}}};
@@ -500,7 +501,7 @@ ai::PerformanceReport armsOf(const std::string& name, const std::function<std::p
             const glm::vec3 up(0.0f, 1.0f, 0.0f);
             const glm::quat elbow = glm::angleAxis(glm::radians(-k * a.bend), up);
             const glm::vec3 line = glm::normalize(joints[u + 1].offset + (elbow * joints[u + 2].offset));
-            p[u].rotation = glm::angleAxis(glm::radians(k * a.round), line);
+            p[u].rotation = glm::angleAxis(glm::radians(k * a.lift), glm::vec3(0.0f, 0.0f, 1.0f)) * glm::angleAxis(glm::radians(k * a.round), line);
             p[u + 1].rotation = elbow;
             p[u + 2].rotation = glm::angleAxis(glm::radians(-a.turn), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(k * a.wrist), glm::vec3(0.0f, 0.0f, 1.0f));
         }
@@ -575,10 +576,52 @@ TEST_CASE("an arm that does what no arm can is found", "[ai][performance][adr329
         CHECK(codes(armsOf("flung", [&](double t) { return both({.round = 175.0f * eased(t, 0.8, 1.1)}); })) == Codes{"elbow_round"});
         CHECK(armsOf("swung", [&](double t) { return both({.round = 175.0f * eased(t, 0.1, 1.9)}); }).findings.empty()); // the same way, in its own time
     }
+    SECTION("a big fast stroke takes the elbow with it, and two arms that go to different places part") {
+        const auto stroke = armsOf("stroke", [&](double t) { return both({.bend = 50.0f, .round = 75.0f * eased(t, 0.8, 1.1), .lift = -75.0f + (150.0f * eased(t, 0.8, 1.1))}); });
+        INFO((stroke.findings.empty() ? std::string{} : stroke.findings.front().what));
+        CHECK(stroke.findings.empty());
+        CHECK(stroke.measured.at("arms").at("L").at("elbowRoundDegrees").get<float>() > 130.0f);
+        CHECK(armsOf("rolling", [](double t) {
+            const float u = eased(t, 0.5, 0.9) * (1.0f - eased(t, 0.9, 1.3));
+            return std::pair{Arms{}, Arms{.turn = 70.0f * u, .lift = 40.0f * u}};
+        }).findings.empty());
+    }
     SECTION("an elbow that bends backwards") {
         CHECK(codes(armsOf("backwards", [&](double t) { return both({.bend = 90.0f - (130.0f * eased(t, 1.4, 1.9))}); })) == Codes{"elbow"});
     }
     SECTION("a hand folded back on its forearm") {
         CHECK(codes(armsOf("folded", [&](double t) { return both({.wrist = 120.0f * eased(t, 0.5, 1.5)}); })) == Codes{"wrist"});
     }
+}
+
+TEST_CASE("a head that steps from one way of looking to another in one frame is found, near a strike too", "[ai][performance][adr3292]") {
+    const std::vector<RigJoint> joints{{"chest", -1, {0.0f, 1.4f, 0.0f}}, {"head", 0, {0.0f, 0.3f, 0.0f}}};
+    const auto check = [&](const std::string& name, const std::function<float(double)>& looks) {
+        const auto pose = [&](double t) {
+            std::vector<scene::Transform> p(joints.size());
+            p[0].position = joints[0].offset;
+            p[1].position = joints[1].offset;
+            p[0].rotation = glm::angleAxis(glm::radians(60.0f * eased(t, 0.2, 0.4)), glm::vec3(0.0f, 1.0f, 0.0f)); // the body's own turn is not the head's
+            p[1].rotation = glm::angleAxis(glm::radians(looks(t)), glm::vec3(0.0f, 1.0f, 0.0f));
+            return p;
+        };
+        const auto glb = writeRigGlb("head_" + name, joints, {clipOf("act", pose, 61)});
+        ai::MadeTake made;
+        made.clip = "act";
+        made.frames = 61;
+        made.seconds = 2.0;
+        ai::PerformanceReport report;
+        const auto done = ai::findHead(report, glb, made, "head", "chest");
+        const auto unknown = ai::findHead(report, glb, made, "head", "trunk");
+        std::filesystem::remove(glb);
+        CHECK(done.has_value());
+        CHECK_FALSE(unknown.has_value());
+        return report;
+    };
+    CHECK(check("over", [](double t) { return 60.0f * eased(t, 0.8, 1.2); }).findings.empty());
+    CHECK(check("nods", [](double t) { return 6.0f * static_cast<float>(std::sin(t * 14.0)); }).findings.empty());
+    const auto steps = check("steps", [](double t) { return t > 1.0 && t < 1.2 ? 20.0f : 0.0f; });
+    CHECK(codes(steps) == std::set<std::string>{"head_step"});
+    CHECK(steps.findings.front().joint == "head");
+    CHECK(std::abs(steps.findings.front().at - 1.0) < 0.3);
 }

@@ -458,12 +458,12 @@ def write_take(helpers, a, char, done, face):
     names_ = {r: b for r, b in list(a["roles"]["joints"].items()) + [("spine%d" % (i + 1), b) for i, b in enumerate(a["roles"]["spine"])]}
     keep = [r for r in names_ if r[:-3] not in bones.FINGERS]
     joints = {names_[r]: [[round(float(x), 6) for x in to_engine((back @ char.world[names_[r]][f])[:3, 3])] for f in range(n)] for r in keep}
-    turn = np.array(Matrix.Rotation(math.radians(char.facing), 3, "Z"))
-    path = []
+    # The body turns about the middle of its feet, and the scene turns the file about the file's own origin, which may lie beside them: the place that goes
+    # with a turn is the file's, or the feet swing round it.
+    path, to = [], np.array(char.to)
     for f in range(n):
-        x, fwd, yaw = char.path[f]
-        v = turn @ np.array([x, -fwd, 0.0]) * char.unit
-        path.append([round(f / FPS, 6), round(float(v[0]), 6), round(float(-v[1]), 6), round(float(yaw), 4)])
+        v = (back @ np.linalg.inv(char.home[f]) @ to)[:3, 3]
+        path.append([round(f / FPS, 6), round(float(v[0]), 6), round(float(-v[1]), 6), round(float(char.path[f][2]), 4)])
     contacts = []
     for s, _ in rig.SIDES:
         for x, y in char.planted.get(s, []):

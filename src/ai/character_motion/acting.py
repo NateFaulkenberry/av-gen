@@ -622,6 +622,7 @@ def poses(char, spec, name, P=None):
         spans.append([t, p.get("lead", 0.0), spec["seconds"], keep["look"], mul(keep["head"])])
         before = t
     gaze(char, spans)
+    char.ease(("neck", "head"), spec["seconds"])
     return a
 
 
