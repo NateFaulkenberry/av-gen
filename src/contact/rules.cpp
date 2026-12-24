@@ -187,6 +187,13 @@ Result<void> checkText(const Response& r, const std::string& where) {
         if (r.text.empty()) {
             return fail("contacts: {}: a pulse needs a parameter", where);
         }
+        for (const char* begin : {"entities/", "crowds/"}) {
+            if (r.text.starts_with(begin)) {
+                return fail("contacts: {}: a pulse cannot change how characters behave ('{}'), because what they touch follows from "
+                            "it. Pulse a colour, a light or a material",
+                            where, r.text);
+            }
+        }
         for (const char* end : {"/position", "/rotation", "/scale"}) {
             if (r.text.ends_with(end)) {
                 return fail("contacts: {}: a pulse cannot move, turn or resize things, because contacts are worked out from where "
@@ -722,6 +729,31 @@ Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules)
     c.surface = log.name(r.surface);
     c.crowd = !rules.crowd.empty() && anyOf(rules.crowd, c.entity);
     return c;
+}
+
+Cause causeOf(const crowd::Footfall& f, std::string_view group, std::string_view surface) {
+    Cause c;
+    c.at = f.at;
+    c.intensity = f.intensity;
+    c.with = f.water ? With::Water : With::Ground;
+    c.crowd = true;
+    c.index = f.agent;
+    c.point = f.point;
+    c.direction = glm::vec3(std::sin(f.yaw), 0.0f, std::cos(f.yaw));
+    c.entity = group;
+    c.other = "ground";
+    c.surface = surface;
+    return c;
+}
+
+std::string pulsePath(const std::string& path, const Cause& cause) {
+    std::string out = path;
+    for (const auto& [word, name] : {std::pair{std::string_view("{entity}"), cause.entity}, std::pair{std::string_view("{other}"), cause.other}}) {
+        for (std::size_t at = out.find(word); at != std::string::npos; at = out.find(word, at + name.size())) {
+            out.replace(at, word.size(), name);
+        }
+    }
+    return out;
 }
 
 const char* heldName(Held held) {

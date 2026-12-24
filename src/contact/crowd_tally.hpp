@@ -7,15 +7,12 @@
 // A crowd is a function of the second alone (crowd/crowd_world.hpp), so this runs a copy of it from the start and
 // reads its people as it goes. It costs nothing until it is asked for.
 
+#include "contact/crowd_feet.hpp"
 #include "contact/statics.hpp"
 #include "crowd/crowd_world.hpp"
-#include "scene/animation.hpp"
-#include "scene/motion_analysis.hpp"
-#include "scene/skeleton.hpp"
 
 #include <cstdint>
 #include <functional>
-#include <span>
 #include <vector>
 
 namespace avgen::contact {
@@ -35,20 +32,13 @@ struct CrowdTotals {
 struct CrowdTally {
     std::uint32_t people = 0;
     std::vector<CrowdSecond> seconds;
+    std::vector<crowd::Footfall> feet; // each of them, when the crowd notes its feet
     // Whole seconds: the ones `from` and `to` fall in, and those between.
     [[nodiscard]] CrowdTotals between(double from, double to) const;
 };
 
-// How one person in the crowd is drawn. The order is the crowd's own.
-struct CrowdMember {
-    const scene::Skeleton* skeleton = nullptr; // null: nothing with feet
-    const std::vector<scene::AnimationClip>* clips = nullptr;
-    const std::vector<std::vector<scene::ContactTrack>>* contacts = nullptr; // a clip's own, when it has them
-    float scale = 1.0f;
-};
-
 // `cancelled` is asked once a second of the piece; a tally that was stopped is empty.
-[[nodiscard]] CrowdTally tallyCrowd(crowd::CrowdWorld crowd, std::span<const CrowdMember> members, const PlantField& plants,
+[[nodiscard]] CrowdTally tallyCrowd(crowd::CrowdWorld crowd, std::vector<CrowdMember> members, const PlantField& plants,
                                     double seconds, const std::function<bool()>& cancelled = {});
 
 } // namespace avgen::contact

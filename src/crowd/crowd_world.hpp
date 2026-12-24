@@ -22,6 +22,7 @@
 // is extrapolated from the earlier one and never fed back.
 //
 // The simulation never reads the view mode (115 rule: Draft never changes simulation).
+#include "core/chunked_list.hpp"
 #include "crowd/crowd_desc.hpp"
 #include "crowd/orca.hpp"
 #include "entity/gait.hpp"
@@ -59,6 +60,19 @@ struct AgentInit {
     float yaw = 0.0f;         // radians about +Y, forward = (sin, cos)
 };
 
+// One of the crowd put a foot down (ADR-3239).
+struct Footfall {
+    double at = 0.0;
+    glm::vec3 point{0.0f};
+    float yaw = 0.0f; // the way its owner faced
+    float intensity = 0.0f; // 0..1, as a contact's
+    std::uint32_t agent = 0;
+    std::uint16_t surface = 0; // into whatever names surfaces for the one who notes these
+    bool water = false;
+    [[nodiscard]] bool operator==(const Footfall&) const = default;
+};
+using Footfalls = core::ChunkedList<Footfall>;
+
 // Everything that changes. A checkpoint is a copy of this and nothing else.
 struct CrowdState {
     std::int64_t step = 0;
@@ -93,6 +107,7 @@ struct CrowdState {
     std::size_t scheduleCursor = 0;
     std::size_t pathCursor = 0;
     std::uint64_t replans = 0;
+    Footfalls feet; // the last minute's and a little more, when somebody asked for them
 };
 
 // What the composition draws for one agent at a timeline second.
@@ -165,6 +180,13 @@ public:
     void setInputs(InputFn fn, std::uint64_t key);
     [[nodiscard]] std::uint64_t inputsKey() const { return inputsKey_; }
 
+    // Notes the footfalls of the step just taken (ADR-3239). Like the inputs, `key` says what it is a function of: another
+    // key starts the crowd again from step 0. Null (the default): nobody asks, and nothing is kept.
+    using FeetFn = std::function<void(const CrowdWorld&, Footfalls& out)>;
+    void setFeet(FeetFn fn, std::uint64_t key);
+    [[nodiscard]] std::uint64_t feetKey() const { return feetKey_; }
+    [[nodiscard]] const FeetFn& feet() const { return feetFn_; }
+
     [[nodiscard]] const StepStats& lastStep() const { return lastStep_; }
     [[nodiscard]] std::size_t checkpointCount() const { return checkpoints_.size(); }
     [[nodiscard]] std::size_t checkpointBytes() const;
@@ -211,6 +233,8 @@ private:
     std::uint64_t inputKey_ = 0;
     InputFn inputFn_;
     std::uint64_t inputsKey_ = 0;
+    FeetFn feetFn_;
+    std::uint64_t feetKey_ = 0;
     std::vector<float> gather_, density_; // per group, this step's (clamped); transient like speedScale_
     std::vector<float> speedScale_; // per group, this step's (quantised) scale; transient, derived from the step
     bool checkpointsOn_ = true;
