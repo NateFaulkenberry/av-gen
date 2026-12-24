@@ -435,6 +435,18 @@ class Character:
                     got[f], ref = w, min(max(f, a), b)
                     D[f, :2] = (hold - p[ref, :2]) * w
         D[:, 2] = np.maximum(0, z0 - 0.004 - p[:, 2])
+        # between two places it stands, a foot steps: it never slides across, however little the source lifted it
+        for (_, a), (b, _) in zip(spans, spans[1:]):
+            xy = p[a:b + 1, :2] + D[a:b + 1, :2]
+            step = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+            far = np.linalg.norm(xy[-1] - xy[0])
+            if far < 0.03 or b - a < 2:
+                continue
+            u = np.concatenate([[0], np.cumsum(step)]) / step.sum()
+            arc = z0 + min(0.11, 0.3 * far) * self.leg_len / 0.9 * np.sqrt(np.clip(4 * u * (1 - u), 0, 1))
+            low_by = arc - p[a:b + 1, 2]
+            low_by[[0, -1]] = 0
+            D[a:b + 1, 2] = np.maximum(D[a:b + 1, 2], low_by)
         self.planted = getattr(self, "planted", {})
         self.planted[s] = [(a + 1, b + 1) for a, b in spans]
         for f in np.nonzero(np.abs(D).max(1) > 1e-5)[0]:
