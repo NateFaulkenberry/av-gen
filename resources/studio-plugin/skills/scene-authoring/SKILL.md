@@ -241,7 +241,7 @@ crowd and shot; do not key lights or particles to single steps by hand.
   "set": {"glow.radius": 1.5, "burst.count": 80}}`, or `"enabled": false`.
 - Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
   asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
-- Look at the result in motion, over a few steps, and not only at one frame.
+- One frame does not show motion: capture several close together, over a few steps, and compare them in order.
 
 ## Route audio to ideas, not to everything
 
