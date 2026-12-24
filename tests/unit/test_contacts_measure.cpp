@@ -352,7 +352,11 @@ TEST_CASE("measure: where planted feet are drawn", "[.][contact-planted-feet]") 
         clock.restartAt(static_cast<double>(s));
         engine->update(engine->tick(clock));
         for (const auto& [who, at] : feetOf(*engine)) {
-            worst = std::max(worst, glm::length(at - played[static_cast<std::size_t>(s)].at(who)));
+            const float apart = glm::length(at - played[static_cast<std::size_t>(s)].at(who));
+            worst = std::max(worst, apart);
+            if (apart > 0.001f) {
+                fmt::print("  at {} s, {}: {:.4f} m\n", s, who, apart);
+            }
         }
     }
     fmt::print("PLANTED {}: {} feet over {} s; a scrub is at most {:.6f} m from a play\n", file.filename().string(), played.front().size(), seconds, worst);
