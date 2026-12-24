@@ -170,7 +170,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
             stepThing(i, now, bodies[i], shapes_[i], ground);
         }
         stepPlants(i, now, before_[i], shapes_[i]);
-        samplePath(i, now, shapes_[i]);
+        samplePath(i, now, shapes_[i], ground);
     }
     stepBodies(now, bodies);
     for (std::size_t i = 0; i < n; ++i) {
@@ -502,7 +502,26 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
     m.gap = gap;
 }
 
-void Recorder::samplePath(std::size_t i, double now, const Shape& shape) {
+void Recorder::present(std::vector<Present>& out) const {
+    out.clear();
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        const BodyMemory& m = memory_[i];
+        if (!m.seen || !m.sampled) {
+            continue;
+        }
+        const Shape s = shapeOf(i, m.world);
+        const glm::vec3 since = s.base - m.lastSample;
+        Present p;
+        p.base = s.base;
+        p.moving = glm::length(xz(since)) > 1e-4f;
+        p.direction = p.moving ? level(since) : s.facing;
+        p.radius = s.radius;
+        p.above = m.above + since.y;
+        out.push_back(p);
+    }
+}
+
+void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const GroundFn& ground) {
     BodyMemory& m = memory_[i];
     if (m.sampled && glm::length(shape.base - m.lastSample) < kSampleEvery) {
         return;
@@ -514,6 +533,15 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape) {
     s.direction = m.sampled ? level(shape.base - m.lastSample) : shape.facing;
     s.radius = shape.radius;
     s.height = shape.height;
+    constexpr float kFar = 1.0e6f;
+    if (bodies_[i].skeleton == nullptr) {
+        s.above = std::min(m.gap, kFar);
+    } else {
+        const float knee = 0.3f * shape.height;
+        const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
+        s.above = g.found ? shape.base.y - g.point.y : kFar;
+    }
+    m.above = s.above;
     log_.path(s);
     m.lastSample = shape.base;
     m.sampled = true;
