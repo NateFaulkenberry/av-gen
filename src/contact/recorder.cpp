@@ -65,6 +65,10 @@ std::size_t Recorder::Snapshot::bytes() const {
     return n;
 }
 
+// `ago` before `now`, inside the step that ends there: the instant it begins at was the step before's to note, and what
+// is answered a frame later must find each contact in one step and not between two.
+static double within(double now, double dt, double ago) { return now - std::clamp(ago, 0.0, 0.999 * dt); }
+
 void Recorder::clear() {
     const std::uint64_t generation = generation_ + 1;
     *this = Recorder{};
@@ -224,7 +228,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
     // The instant, inside this step, that was `clipSeconds` of the clip ago.
     const auto ago = [&](float clipSeconds) {
         const double back = rate > 0.0f ? static_cast<double>(clipSeconds / rate) : 0.0;
-        return now - std::clamp(back, 0.0, dt);
+        return within(now, dt, back);
     };
     for (std::size_t k = 0; k < tracks.size(); ++k) {
         const FootTrack& track = tracks[k];
@@ -368,7 +372,7 @@ void Recorder::stepPlants(std::size_t i, double now, const Shape& from, const Sh
         }
         const float part = entersAt(a, b, c, reach);
         Record r;
-        r.begin = now - dt * static_cast<double>(1.0f - part);
+        r.begin = within(now, dt, dt * static_cast<double>(1.0f - part));
         r.entity = log_.intern(bodies_[i].name);
         r.part = log_.intern("body");
         r.other = log_.intern(plants_.kind(plant).node);
@@ -432,7 +436,7 @@ void Recorder::stepBodies(double now, std::span<const BodyStep> bodies) {
             const glm::vec2 from = to - xz(closing);
             const float part = dt > 0.0 && memory_[i].seen && memory_[j].seen ? entersAt(from, to, glm::vec2(0.0f), reach) : 1.0f;
             Record r;
-            r.begin = now - dt * static_cast<double>(1.0f - part);
+            r.begin = within(now, dt, dt * static_cast<double>(1.0f - part));
             r.entity = log_.intern(bodies_[i].name);
             r.part = log_.intern("body");
             r.other = log_.intern(bodies_[j].name);
@@ -489,7 +493,7 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
         // Where in the step it came within reach of the ground.
         const float part = fell && m.gap > touch && m.gap < 1.0e6f ? std::clamp((m.gap - touch) / (m.gap - gap), 0.0f, 1.0f) : 1.0f;
         Record r;
-        r.begin = now - dt * static_cast<double>(1.0f - part);
+        r.begin = within(now, dt, dt * static_cast<double>(1.0f - part));
         r.entity = log_.intern(bodies_[i].name);
         r.part = log_.intern("base");
         r.other = log_.intern(best.node);
