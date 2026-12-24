@@ -18,13 +18,23 @@
 #include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 #include "support/image_diff.hpp"
+#include "support/temp_dir.hpp"
+#include "support/water_bench.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <string>
+#include <vector>
 
 using namespace avgen;
+namespace fs = std::filesystem;
 
 // ADR-362: never compare two frames with CHECK(a == b); Catch2 stringifies both and the process
 // dies inside the assertion handler, printing a FAILED with no `with expansion:`.
@@ -276,6 +286,123 @@ TEST_CASE("ADR-520 a splash response turns a drop into a ground ring", "[gpu][pa
     REQUIRE(litPixels(a, 20) > 100); // the premise: the drops themselves are on screen in both
     CHECK(sumSplash > sumKill);
     CHECK(static_cast<double>(sumSplash) > 1.10 * static_cast<double>(sumKill));
+}
+
+TEST_CASE("a splash ring far off and seen low is an unbroken line that grows without a shimmer",
+          "[gpu][particles][weather][splash][far-ring]") {
+    // ADR-520's note on far rings. At 40 m from 1.5 m up, a ring 6 m across is less than a pixel tall: read at the pixels'
+    // centres, it was broken into pieces that jumped as it grew.
+    auto ctx = makeContext();
+    const fs::path live = testsupport::waterShaderDir();
+    std::ifstream in(live / "particles.wgsl");
+    std::string source{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string known = "params.collide2.w > 0.0";
+    int cut = 0;
+    for (std::size_t at = source.find(known); at != std::string::npos; at = source.find(known, at)) {
+        source.replace(at, known.size(), "false");
+        ++cut;
+    }
+    REQUIRE(cut == 2); // the quad and the wall
+    const fs::path oldDir = testsupport::processTempDir() / "far-ring-old";
+    fs::create_directories(oldDir);
+    std::ofstream(oldDir / "particles.wgsl", std::ios::trunc) << source;
+    gpu::ShaderLibrary shaders(*ctx, {live});
+    gpu::ShaderLibrary oldShaders(*ctx, {oldDir, live});
+
+    // One drop, which lands within two frames and leaves one ring for two seconds.
+    scene::Scene s = cloudScene();
+    s.post.bloomEnabled = false;
+    s.camera.lens.useExplicitFov = true;
+    scene::ParticleSystem& p = s.particles[0];
+    p.capacity = 1;
+    p.shape = scene::EmitterShape::Point;
+    p.position = {0.0f, 0.02f, 0.0f};
+    p.direction = {0.0f, -1.0f, 0.0f};
+    p.speedMin = p.speedMax = 3.0f;
+    p.sizeStart = p.sizeEnd = 0.1f;
+    p.emissive = 8.0f;
+    p.collision = scene::CollisionResponse::Splash;
+    p.collisionHeight = 0.0f;
+    p.splashLifetime = 2.0f;
+    p.splashSize = 30.0f; // 3 m at the end
+    p.ringThickness = 0.22f;
+
+    constexpr std::uint32_t kWidth = 256, kHeight = 128;
+    constexpr int kFrames = 100;
+    const auto film = [&](gpu::ShaderLibrary& library) {
+        rendering::SceneRenderer renderer(*ctx, library);
+        REQUIRE(renderer.init().has_value());
+        FixedStepClock clock(60.0);
+        std::vector<gpu::ImageF> frames;
+        for (int i = 0; i < kFrames; ++i) {
+            auto img = renderer.renderToImageFloat(s, clock.tick(), kWidth, kHeight);
+            REQUIRE(img.has_value());
+            frames.push_back(std::move(*img));
+        }
+        return frames;
+    };
+    struct Measure {
+        std::size_t broken = 0;  // columns of the ring with under half of the frame's usual light, over all frames
+        std::size_t columns = 0; // columns looked at
+        double jump = 0.0;       // the largest departure of a frame's light from the mean of its neighbours', of the film's
+    };
+    const auto measure = [&](const std::vector<gpu::ImageF>& frames) {
+        Measure m;
+        std::vector<double> total;
+        for (int i = 20; i < kFrames; ++i) {
+            std::vector<double> column(kWidth, 0.0);
+            for (std::uint32_t y = 0; y < kHeight; ++y) {
+                for (std::uint32_t x = 0; x < kWidth; ++x) {
+                    column[x] += frames[static_cast<std::size_t>(i)].rgba[(static_cast<std::size_t>(y) * kWidth + x) * 4];
+                }
+            }
+            double sum = 0.0;
+            for (const double c : column) {
+                sum += c;
+            }
+            total.push_back(sum);
+            const double radius = 3.0 * std::sqrt(static_cast<double>(i) / 120.0);
+            const double pixel = 2.0 * std::tan(0.5 * s.camera.fovYRadians) / kHeight * 40.0;
+            const int reach = static_cast<int>(0.8 * radius / pixel);
+            std::vector<double> inside(column.begin() + kWidth / 2 - reach, column.begin() + kWidth / 2 + reach);
+            const double usual = sum / (2.0 * radius / pixel);
+            m.columns += inside.size();
+            m.broken += static_cast<std::size_t>(std::count_if(inside.begin(), inside.end(), [&](double c) { return c < 0.5 * usual; }));
+        }
+        double mean = 0.0;
+        for (const double t : total) {
+            mean += t / static_cast<double>(total.size());
+        }
+        REQUIRE(mean > 0.0);
+        for (std::size_t i = 1; i + 1 < total.size(); ++i) {
+            m.jump = std::max(m.jump, std::fabs(total[i] - 0.5 * (total[i - 1] + total[i + 1])) / mean);
+        }
+        return m;
+    };
+
+    s.camera.position = {0.0f, 1.5f, 40.0f};
+    s.camera.target = {0.0f, 0.15f, 0.0f}; // the ring's middle off the line between two rows of pixels, where it was not drawn at all
+    const std::vector<gpu::ImageF> farNow = film(shaders), farOld = film(oldShaders);
+    for (const int i : {30, 60, 90}) {
+        testsupport::dumpWater(farNow[static_cast<std::size_t>(i)], "ring-now-" + std::to_string(i), 4.0f);
+        testsupport::dumpWater(farOld[static_cast<std::size_t>(i)], "ring-old-" + std::to_string(i), 4.0f);
+    }
+    const Measure now = measure(farNow), old = measure(farOld);
+    INFO("broken columns: " << now.broken << " of " << now.columns << ", before " << old.broken << "; largest jump in light: "
+                            << now.jump << ", before " << old.jump);
+    // Measured: no column broken and a jump of 0.003; before, 678 of 832 broken and a jump of 0.047.
+    CHECK(now.broken == 0);
+    CHECK(old.broken > old.columns / 2);
+    CHECK(now.jump < 0.01);
+    CHECK(old.jump > 0.03);
+
+    // Near, where the wall is over three pixels even on the ring's far side, nothing changes.
+    s.camera.position = {0.0f, 2.5f, 4.0f};
+    s.camera.target = {0.0f, 0.0f, 0.0f};
+    const std::vector<gpu::ImageF> nearNow = film(shaders), nearOld = film(oldShaders);
+    CHECK(gpu::hashImage(nearNow[60]) == gpu::hashImage(nearOld[60]));
+    CHECK(gpu::hashImage(nearNow[99]) == gpu::hashImage(nearOld[99]));
+    CHECK(ctx->errorCount() == 0);
 }
 
 TEST_CASE("ADR-520 CollisionResponse::None is byte-identical to no collision code at all",
