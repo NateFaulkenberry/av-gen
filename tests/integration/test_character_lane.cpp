@@ -155,6 +155,16 @@ json leaning() {
         "poses": [{"at": 0}, {"at": 0.8, "hands": {"R": {"meet": "flat"}}}, {"at": 1.8, "hands": {"R": {"meet": "flat"}}}, {"at": 2.5, "hands": {"R": {"on": "side"}}}]}}})");
 }
 
+// Turned well away from where it starts, its hands before its chest; for a while a clip has its arms, and gives them back.
+json givenBack(bool clip) {
+    json out = json::parse(R"({"seconds": 3, "why": "It was called, and goes back to what it held.", "path": [{"at": 0}, {"at": 0.4, "turn": 120}, {"at": 3, "turn": 120}], "poses": [{"at": 0, "hands": {
+        "L": {"at": "shoulder", "place": [0.0, 0.5, -0.35], "fingers": [-0.3, 1, 0.2], "palm": [-1, 0, 0]}, "R": {"at": "shoulder", "place": [0.0, 0.5, -0.35], "fingers": [-0.3, 1, 0.2], "palm": [-1, 0, 0]}}}]})");
+    if (clip) {
+        out["clips"] = json::parse(R"([{"clip": "step", "at": 0.8, "until": 2.1, "parts": ["arms"], "influence": [[0.8, 0], [1.2, 1], [1.4, 1], [2.0, 0]]}])");
+    }
+    return out;
+}
+
 // A capture of one second as a .bvh, in centimetres: a body that raises its right arm to the side. Its one motion is called after the file.
 struct Fault {
     double wild = 0.0;   // degrees every joint is off by, another amount each frame
@@ -389,6 +399,20 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
     for (const char* side : {"L", "R"}) {
         CHECK(arms.at(side).at("turnDegrees").at(0).get<double>() < -60.0); // it did turn over
         CHECK(arms.at(side).at("turnDegrees").at(1).get<double>() > 60.0);
+    }
+    // An arm a clip gives back to the poses is where they have it, elbow and all, and gets there without a jump (ADR-3294).
+    json held[2];
+    for (const bool clip : {false, true}) {
+        const json take = call("performance.build", {{"character", "plain"}, {"name", clip ? "back" : "holds"}, {"performance", givenBack(clip)}});
+        INFO(take.at("check").dump(1));
+        CHECK(std::ranges::none_of(take.at("check").at("findings"), [](const json& f) { return f.at("code") == "jump"; }));
+        held[clip ? 1 : 0] = json::parse(std::ifstream(project / (clip ? "art/performances/plain/back/take-001/made.json" : "art/performances/plain/holds/take-001/made.json"))).at("joints");
+    }
+    for (const char* elbow : {"LeftForeArm", "RightForeArm"}) {
+        const auto place = [&](const json& of, std::size_t f) { return glm::vec3(of.at(elbow)[f][0].get<float>(), of.at(elbow)[f][1].get<float>(), of.at(elbow)[f][2].get<float>()); };
+        INFO(elbow);
+        CHECK(glm::length(place(held[1], 80) - place(held[0], 80)) < 0.005F);
+        CHECK(glm::length(place(held[1], 80) - place(held[1], 40)) > 0.1F); // the clip did have it somewhere else
     }
     const json nods = call("performance.build", nodding());
     INFO(nods.at("check").dump(1));

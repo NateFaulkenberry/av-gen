@@ -576,6 +576,15 @@ TEST_CASE("an arm that does what no arm can is found", "[ai][performance][adr329
         CHECK(codes(armsOf("flung", [&](double t) { return both({.round = 175.0f * eased(t, 0.8, 1.1)}); })) == Codes{"elbow_round"});
         CHECK(armsOf("swung", [&](double t) { return both({.round = 175.0f * eased(t, 0.1, 1.9)}); }).findings.empty()); // the same way, in its own time
     }
+    SECTION("the same fling hidden in a stroke, as in a real high five that went wrong: 165 degrees while the hand went a little more than an arm's length") {
+        const auto r = armsOf("hidden", [&](double t) {
+            const float u = eased(t, 0.8, 1.2);
+            return std::pair{Arms{}, Arms{.round = 165.0f * u, .lift = -45.0f + (90.0f * u)}};
+        });
+        INFO(r.toJson().dump(1));
+        CHECK(codes(r) == Codes{"elbow_round"});
+        CHECK(r.findings.front().joint == "fore.r");
+    }
     SECTION("a big fast stroke takes the elbow with it, and two arms that go to different places part") {
         const auto stroke = armsOf("stroke", [&](double t) { return both({.bend = 50.0f, .round = 75.0f * eased(t, 0.8, 1.1), .lift = -75.0f + (150.0f * eased(t, 0.8, 1.1))}); });
         INFO((stroke.findings.empty() ? std::string{} : stroke.findings.front().what));
