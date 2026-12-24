@@ -700,7 +700,7 @@ std::vector<double> momentsOf(const json& spec, double from, double to, bool bet
 }
 
 api::CallResult look(const json& args, const Project& project, const CharacterRun& run) {
-    onlyKeys(args, {"character", "name", "take", "kind", "angle", "from", "to"});
+    onlyKeys(args, {"character", "name", "take", "kind", "angle", "from", "to", "every"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     const Take take = readTake(project, who, name, takeArgument(args));
@@ -729,10 +729,10 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
     std::optional<double> next; // a sequence goes on in another picture
     if (kind == "sequence") {
         // The timing itself, as black shapes: a shake, a hesitation or a sudden stop is not in any single pose.
-        constexpr double kEvery = 0.125;
+        const double every = asked(args, "every", 0.033, 1.0, 0.125);
         constexpr std::size_t kCells = 32;
         json times = json::array();
-        for (double t = from; t <= to + 1.0e-6; t = from + (kEvery * static_cast<double>(times.size()))) {
+        for (double t = from; t <= to + 1.0e-6; t = from + (every * static_cast<double>(times.size()))) {
             if (times.size() == kCells) {
                 next = t;
                 break;
@@ -977,8 +977,8 @@ const std::vector<CharacterToolSpec>& characterToolSpecs() {
          false, true},
         {"performance.look", "Look at a take",
          "Pictures of a take in art/preview/: `poses` (one per pose, the default), `motion` (evenly through it), `outline` (the body as a black shape, the test of "
-         "whether the acting can be read), `sequence` (outlines, eight a second, up to 4 seconds in one picture, to judge the timing; `next` in the answer is where to "
-         "go on) or `film`.",
+         "whether the acting can be read), `sequence` (outlines, 32 to a picture, one `every` 0.125 s, to judge the timing; `next` in the answer is where to go on) or "
+         "`film`.",
          false, true},
         {"performance.check", "Measure a take",
          "Measure a take as the engine plays it: feet that slide, joints that snap, limbs that stretch, a body in the floor, hands that miss, a loop that jumps. It does "
@@ -1027,7 +1027,8 @@ std::vector<Tool> characterToolDefinitions() {
                                              {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "sequence", "film"})},
                                              {"angle", schema::number("Degrees round the character from its front (default 30; 90 is its left side)", -180.0, 180.0)},
                                              {"from", schema::number("From this second", 0.0)},
-                                             {"to", schema::number("To this second", 0.0)}},
+                                             {"to", schema::number("To this second", 0.0)},
+                                             {"every", schema::number("For `sequence`: seconds from one outline to the next (default 0.125; 0.0667 or less to see a tremble)", 0.033, 1.0)}},
                                             {"character", "name"})},
         {"performance.check", schema::object({{"character", who}, {"name", what}, {"take", take}}, {"character", "name"})},
         {"performance.publish", schema::object({{"character", who}, {"name", what}, {"take", take},
