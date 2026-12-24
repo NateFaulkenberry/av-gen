@@ -128,6 +128,8 @@ You cannot watch it play. These checks catch most of what goes wrong.
 
 - `render.capture {history: "play"}` in the quietest passage, the loudest, and just before and just after each planned
   moment. The before and after must differ in the way you planned; the quiet frame must be good on its own.
+- If you moved the camera or changed its path: a frame every few seconds along the whole path. A small sideways change
+  can take it through a column, and the picture is then black for seconds between two good moments.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
