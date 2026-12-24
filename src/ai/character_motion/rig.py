@@ -147,6 +147,8 @@ class Character:
             pb.rotation_mode = "QUATERNION"
         self.leg_len = (J["thigh.L"] - J["shin.L"]).length + (J["shin.L"] - J["foot.L"]).length
         self.anchors = ["root", "hips", self.chest, "head", "shin.L", "shin.R", "thigh.L", "thigh.R"]
+        if self.spine[0] != self.chest:  # what a hand on the belly rides on
+            self.anchors.append(self.spine[0])
         for s, _ in SIDES:
             for limb, a, b, tgt, pole in (("arm", "upperarm", "forearm", "ik_hand", "pole_elbow"), ("leg", "thigh", "shin", "ik_foot", "pole_knee")):
                 pb = ctl.pose.bones[b + "." + s]
