@@ -131,7 +131,12 @@ fn waterLinearDepthAt(uv: vec2<f32>) -> f32 {
 // Screen-space reflection, marched in world space against the opaque frame's linear depth. Returns the
 // reflected radiance and, in w, how much of it to trust: 0 where the ray leaves the frame, goes behind the
 // camera, or finds nothing within its reach (the environment reflection stands there instead).
-fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) -> vec4<f32> {
+//
+// `exact` (ADR-3198) is for a pixel's only ray. Many rays hide the march's steps behind a per-pixel start (`jitter`) and
+// average it away; one ray cannot, and drew it as a dither over the whole reflection. So the caller gives a lone ray a
+// fixed start, and here a step that carried it from in front of the scene to behind it is a crossing to refine however
+// deep it landed: without that, whether a thin thing was hit depended on where the steps happened to fall.
+fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32, exact: bool) -> vec4<f32> {
     if (water.params.z < 0.5) {
         return vec4<f32>(0.0);
     }
@@ -139,6 +144,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
     let steps = clamp(u32(water.cineB.z + 0.5), 8u, 160u);
     var prevS = 0.0;
     var hitS = -1.0;
+    var inFront = true; // the last step was in front of the scene
     for (var i = 0u; i < steps; i = i + 1u) {
         let k = (f32(i) + jitter) / f32(steps);
         let sDist = reach * k * k + 0.03;              // dense near the surface, where contact is
@@ -155,7 +161,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
         let qd = dot(q - frame.cameraPos.xyz, frame.cameraForward.xyz);
         let sd = waterLinearDepthAt(uv);
         let thick = max(0.35, sDist * 0.1);
-        if (qd > sd && qd - sd < thick) {
+        if (qd > sd && (qd - sd < thick || (exact && inFront))) {
             // refine between the last miss and this hit
             var lo = prevS;
             var hi = sDist;
@@ -172,9 +178,23 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
                     lo = mid;
                 }
             }
+            if (exact && qd - sd >= thick) {
+                // Where the crossing really is: on a surface the ray meets the scene's depth; past an edge it only
+                // slips behind something nearer, and goes on.
+                let qe = p + r * hi;
+                let ce = frame.viewProj * vec4<f32>(qe, 1.0);
+                let ne = ce.xy / max(ce.w, 1e-4);
+                let de = waterLinearDepthAt(vec2<f32>(ne.x * 0.5 + 0.5, 0.5 - ne.y * 0.5));
+                if (dot(qe - frame.cameraPos.xyz, frame.cameraForward.xyz) - de >= max(0.1, hi * 0.03)) {
+                    inFront = false;
+                    prevS = sDist;
+                    continue;
+                }
+            }
             hitS = hi;
             break;
         }
+        inFront = qd <= sd;
         prevS = sDist;
     }
     if (hitS < 0.0) {
@@ -1249,10 +1269,12 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         var wsum = 0.0;
         var peak = 0.0;
         for (var k = 0u; k < rays; k = k + 1u) {
-            let u = (f32(k) + fract(jitter * 7.13 + f32(k) * 0.618)) / f32(rays) - 0.5;
+            let lone = rays == 1u; // ADR-3198
+            let u = select((f32(k) + fract(jitter * 7.13 + f32(k) * 0.618)) / f32(rays) - 0.5, 0.0, lone);
             let nk = normalize(nScreen + along * (u * water.cineC.x));
             let rr = reflect(-v, nk);
-            let ssr = waterSsr(in.worldPos, rr, cineRough, fract(jitter + f32(k) * 0.37), reflectSpread);
+            let ssr = waterSsr(in.worldPos, rr, cineRough, select(fract(jitter + f32(k) * 0.37), 0.5, lone),
+                               reflectSpread, lone);
             acc = acc + ssr.rgb * ssr.w;
             wsum = wsum + ssr.w;
             peak = max(peak, dot(ssr.rgb * ssr.w, vec3<f32>(0.2126, 0.7152, 0.0722)));

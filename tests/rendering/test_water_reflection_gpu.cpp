@@ -36,6 +36,7 @@ struct Look {
     float depth = 0.8f; // metres of water over the bed
     glm::vec3 eye{0.0f, 1.6f, 6.0f};
     glm::vec3 target{0.0f, 0.0f, 0.0f};
+    bool posts = false; // three lit posts standing beyond the middle of the sheet
 };
 
 scene::WaterSettings mirror() {
@@ -95,6 +96,17 @@ struct Bench {
         sheet.material.program = "sheet";
         sheet.material.doubleSided = true;
         s.waters.push_back({"sheet", look.water, 0.5f});
+        if (look.posts) {
+            const scene::MeshId post = s.addMesh(scene::makeCube(0.5f));
+            for (int i = 0; i < 3; ++i) {
+                scene::Entity& e = s.addEntity("post" + std::to_string(i), post);
+                e.transform.position = {static_cast<float>(i - 1) * 2.2f, 1.2f, -3.0f};
+                e.transform.scale = {0.5f, 2.0f, 0.5f};
+                e.material.baseColor = glm::vec3(0.0f);
+                e.material.emissiveColor = glm::vec3(1.0f);
+                e.material.emissiveIntensity = 1.0f;
+            }
+        }
         FrameTime time{};
         time.renderTime = seconds;
         time.deltaTime = 1.0 / 60.0;
@@ -159,4 +171,44 @@ TEST_CASE("the mirrored ray leaves flat water, the eye under it and the march al
     CHECK(waterDifference(bench.render(live, look, 2.0), bench.render(before, look, 2.0)) > 1e-4); // the control
     // The march is handed the true ray, whichever way the sky is looked up.
     CHECK(readWaterShaderSource().find("let rr = reflect(-v, nk);") != std::string::npos);
+}
+
+TEST_CASE("one reflected ray per pixel draws no dither", "[gpu][renderer][water][water-reflection][dither]") {
+    const fs::path oldDir = writeWaterShaderVariant(
+        "one-ray-dither", replaceOnce(readWaterShaderSource(), "let lone = rays == 1u;", "let lone = false;"));
+    Bench bench;
+    Arm live = bench.arm();
+    Arm before = bench.arm({oldDir});
+    // Three lit posts beyond a flat sheet that spreads its reflections along the view, so a pixel's ray matters.
+    Look look;
+    look.water = mirror();
+    look.water.ripple = 0.0f;
+    look.water.reflection = 0.0f; // the sky says nothing; the posts are all there is
+    look.water.ssr = 1.0f;
+    look.water.ssrDistance = 40.0f;
+    look.water.ssrBlur = 0.0f;
+    look.water.streak = 0.5f;
+    look.posts = true;
+    // How far each pixel is from the mean of its four neighbours, over the water, per unit of light there.
+    const auto speckle = [&](Arm& a, float rays) {
+        look.water.reflectionRays = rays;
+        const std::vector<float> l = luminance(bench.render(a, look, 2.0));
+        double rough = 0.0;
+        double light = 0.0;
+        for (std::uint32_t y = kHigh * 6 / 10; y + 1 < kHigh; ++y) {
+            for (std::uint32_t x = 1; x + 1 < kWide; ++x) {
+                const std::size_t i = static_cast<std::size_t>(y) * kWide + x;
+                rough += std::abs(l[i] - 0.25 * (static_cast<double>(l[i - 1]) + l[i + 1] + l[i - kWide] + l[i + kWide]));
+                light += l[i];
+            }
+        }
+        REQUIRE(light > 1.0); // the posts are in the water
+        return rough / light;
+    };
+    const double now = speckle(live, 1.0f), then = speckle(before, 1.0f);
+    INFO("speckle " << now << ", with a start of its own per pixel " << then);
+    CHECK(then > 0.05); // the control: the pattern is there to be removed
+    CHECK(now < 0.5 * then);
+    // Several rays still share the work out between pixels, as before.
+    CHECK(speckle(live, 8.0f) == speckle(before, 8.0f));
 }
