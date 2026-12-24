@@ -1,6 +1,7 @@
 // What a passing body presses aside (ADR-3235): the same after any scrub, whatever order it is taken in, and smooth.
 #include "contact/press.hpp"
 #include "contact/recorder.hpp"
+#include "rendering/contact_map_view.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -121,4 +122,48 @@ TEST_CASE("a craft presses the grass when it is down, not when it is overhead", 
     stepTo(r, 3.0, 0.0f);
     REQUIRE_FALSE(after(r, 3.0).empty());
     CHECK(glm::length(contact::pushAt(after(r, 3.0), {barrowAt(3.0)[3].x + 1.0f, 0.0f})) > 0.3f);
+}
+
+TEST_CASE("the contact map stays on the ground as the camera moves", "[contact][press][adr3235]") {
+    using namespace rendering;
+    for (int i = 0; i < 400; ++i) {
+        const glm::vec3 camera(-31.0f + 0.137f * static_cast<float>(i), 5.0f, 900.0f - 0.291f * static_cast<float>(i));
+        const glm::vec2 centre = contactMapCentre(camera);
+        // On a whole texel: a texel is the same piece of ground in every frame, so nothing shimmers.
+        const glm::vec2 texels = centre / kContactMapTexel;
+        CHECK(texels == glm::round(texels));
+        CHECK(std::abs(centre.x - camera.x) <= 0.5f * kContactMapTexel);
+        CHECK(std::abs(centre.y - camera.z) <= 0.5f * kContactMapTexel);
+    }
+}
+
+TEST_CASE("presses fade before the map's edge, and a camera cut moves no plant", "[contact][press][adr3235]") {
+    using namespace rendering;
+    std::vector<Press> all;
+    for (int i = 0; i < 200; ++i) {
+        all.push_back({{static_cast<float>(i), 0.0f}, {0.0f, 0.0f}, 2.0f, 1.0f});
+    }
+    std::vector<Press> now;
+    contactMapPresses(all, glm::vec3(0.0f), now);
+    REQUIRE(now.size() == 72);
+    CHECK(now.front().amount == 1.0f);
+    CHECK(now.back().amount < 0.02f);
+    for (const Press& p : now) { // whole, with room for its width: none is cut off by the map's edge
+        CHECK(p.at.x + p.radius + kContactMapTexel < 0.5f * kContactMapMetres);
+    }
+    // A step of the camera changes a press by next to nothing.
+    std::vector<Press> later;
+    contactMapPresses(all, glm::vec3(0.01f, 0.0f, 0.0f), later);
+    for (std::size_t i = 0; i < std::min(now.size(), later.size()); ++i) {
+        CHECK(std::abs(now[i].amount - later[i].amount) < 0.002f);
+    }
+    // Both frames' presses are seen from this frame's camera: when the bodies have not moved the two layers are equal,
+    // wherever the camera was a frame ago, and equal layers are no motion.
+    std::vector<Press> before;
+    contactMapPresses(all, glm::vec3(120.0f, 0.0f, 3.0f), now);
+    contactMapPresses(all, glm::vec3(120.0f, 0.0f, 3.0f), before);
+    REQUIRE(now.size() == before.size());
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        CHECK(now[i].amount == before[i].amount);
+    }
 }

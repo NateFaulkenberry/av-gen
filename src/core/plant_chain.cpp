@@ -477,7 +477,7 @@ void stepChain(PlantChain& chain, const ChainTuning& t, const glm::vec2& driveBe
     // The wind enters as a uniform acceleration whose size is set so the chain *settles* at exactly
     // the lean Tier 0 would have drawn. Everything Tier 1 adds is therefore transient: the tip
     // arrives late, goes past, and rings back, and it does that around a mean the other tier agrees
-    // with. Disturbances arrive in metres per second squared and the chain thinks in plant heights.
+    // with. `worldAccel` arrives in metres per second squared and the chain thinks in plant heights.
     const glm::vec3 accel = glm::vec3(driveBend.x, 0.0f, driveBend.y) * t.drive +
                             worldAccel / std::max(height, 1e-3f) + glm::vec3(0.0f, -t.gravity, 0.0f);
     int steps = static_cast<int>(std::ceil(dt / t.substep));
@@ -488,117 +488,9 @@ void stepChain(PlantChain& chain, const ChainTuning& t, const glm::vec2& driveBe
     }
     // A stalk may not lie down flat: past `maxLean` the whole chain is scaled back horizontally.
     // The shader's soft ceiling is what a viewer sees; this one only keeps the integrator inside the
-    // small-angle regime the spring was calibrated in, and is the reason a disturbance ten times too
+    // small-angle regime the spring was calibrated in, and is the reason a push ten times too
     // strong bends a plant over instead of turning it into a NaN.
     clampLean(chain.pos, chain.vel, maxLean);
-}
-
-// ---- disturbances ------------------------------------------------------------------------------
-
-void DisturbanceField::add(const Disturbance& d) {
-    if (d.spent()) {
-        return;
-    }
-    Disturbance e = d;
-    const float len = glm::length(e.direction);
-    e.direction = len > 1e-6f ? e.direction / len : glm::vec3(0.0f);
-    if (count_ < items_.size()) {
-        items_[count_++] = e;
-        return;
-    }
-    // Full: the weakest live entry gives way, and if none is weaker the newcomer is dropped. Either
-    // way the set stays bounded, which is what keeps the per-active-plant cost bounded.
-    std::size_t weakest = 0;
-    for (std::size_t i = 1; i < count_; ++i) {
-        if (items_[i].strength < items_[weakest].strength) {
-            weakest = i;
-        }
-    }
-    if (items_[weakest].strength < e.strength) {
-        items_[weakest] = e;
-    }
-}
-
-void DisturbanceField::clear() {
-    count_ = 0;
-}
-
-void DisturbanceField::advance(float dt) {
-    std::size_t out = 0;
-    for (std::size_t i = 0; i < count_; ++i) {
-        items_[i].age += dt;
-        if (!items_[i].spent()) {
-            items_[out++] = items_[i];
-        }
-    }
-    count_ = out;
-}
-
-void DisturbanceField::trackBody(const glm::vec3& position, const glm::vec3& velocity, const CameraWake& cfg) {
-    if (!cfg.enabled) {
-        return;
-    }
-    const float speed = glm::length(velocity);
-    const glm::vec3 dir = speed > 1e-4f ? velocity / speed : glm::vec3(0.0f);
-    const float strength = std::min(speed * cfg.strength, cfg.maxStrength);
-    // Refresh a reserved slot rather than pushing a new impulse: a body moving through vegetation
-    // is a continuous presence, and an impulse a frame would evict every other disturbance in as
-    // many frames as the set is long.
-    if (strength <= 0.0f && count_ == 0) {
-        return; // a body standing still in an empty set raises nothing at all
-    }
-    Disturbance& wake = items_[0];
-    if (count_ == 0) {
-        count_ = 1;
-        wake = Disturbance{};
-    }
-    wake.position = position + dir * cfg.lead;
-    wake.direction = dir;
-    wake.radius = cfg.radius;
-    wake.strength = std::max(strength, 0.0f);
-    wake.duration = std::max(cfg.decay, 1e-3f);
-    // Held at zero while the body is moving, so the slot never retires under it; once it stops the
-    // ageing in advance() runs the wake out over `decaySeconds`.
-    if (strength > 0.0f) {
-        wake.age = 0.0f;
-    }
-}
-
-glm::vec3 DisturbanceField::accelerationAt(const glm::vec3& p) const {
-    glm::vec3 sum(0.0f);
-    for (std::size_t i = 0; i < count_; ++i) {
-        const Disturbance& d = items_[i];
-        const glm::vec3 delta = p - d.position;
-        const float r2 = glm::dot(delta, delta);
-        const float rr = d.radius * d.radius;
-        if (r2 >= rr) {
-            continue;
-        }
-        const float space = 1.0f - r2 / rr;
-        const float time = std::max(1.0f - d.age / std::max(d.duration, 1e-4f), 0.0f);
-        const float amount = d.strength * space * space * time * time;
-        // A disturbance with no direction pushes radially out from its centre, which is what a
-        // landing body or a downdraught does; one with a direction shoves that way.
-        const glm::vec3 dir = glm::dot(d.direction, d.direction) > 0.5f
-                                  ? d.direction
-                                  : (r2 > 1e-8f ? delta / std::sqrt(r2) : glm::vec3(0.0f));
-        sum += dir * amount;
-    }
-    return sum;
-}
-
-bool DisturbanceField::reaches(const glm::vec3& p) const {
-    for (std::size_t i = 0; i < count_; ++i) {
-        const Disturbance& d = items_[i];
-        if (d.strength <= 0.0f || d.age >= d.duration) {
-            continue;
-        }
-        const glm::vec3 delta = p - d.position;
-        if (glm::dot(delta, delta) < d.radius * d.radius) {
-            return true;
-        }
-    }
-    return false;
 }
 
 } // namespace avgen::wind

@@ -838,6 +838,8 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                 "another world through an opening, and its clip plane (ADR-1879): absent", 1);
     rasterDrawn(scene.temporal.anyEnabled(), "temporal effects", "frame echo and the temporal family are raster post",
                 1);
+    unsupported(!scene.presses.now.empty(), "plants pressed aside", "a raster vertex term (ADR-3235): they stand upright",
+                static_cast<int>(scene.presses.now.size()));
     unsupported(scene.waves.count > 0, "wave effect", "a surface term of the lit pass (ADR-207): absent",
                 static_cast<int>(scene.waves.count));
     rasterDrawn(scene.atmospherics.cometCount + scene.atmospherics.auroraCount + scene.atmospherics.mediumCount > 0,

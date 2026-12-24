@@ -18,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -219,6 +220,7 @@ TEST_CASE("a moving thing has one shape, wherever it is when somebody first asks
     Stage late(doc);
     early.playThrough(600);
     late.comp->setContactRecording(false);
+    late.comp->setContactResponses(false);
     late.playThrough(400); // it has gone somewhere and turned
     late.comp->setContactRecording(true);
     late.seekTo(600);
@@ -308,6 +310,7 @@ TEST_CASE("recording what touches what changes nothing that is drawn", "[contact
             Stage on(doc);
             Stage measuring(doc);
             off.comp->setContactRecording(false);
+            off.comp->setContactResponses(false);
             measuring.comp->setContactMeasuring(true);
             bool hidden = false;
             const auto same = [&](const char* when) {
@@ -476,8 +479,8 @@ TEST_CASE("a craft lands once, between two frames, and leaves", "[contact][adr32
     craft.hi = {3.0f, 2.0f, 3.0f};
     contact::PlantField plants;
     const std::uint32_t grass = plants.addKind({"grass", "grass"});
-    plants.add({{1.0f, 0.0f, 0.0f}, 0.2f, 0.4f, grass, 0});
-    plants.add({{9.0f, 0.0f, 0.0f}, 0.2f, 0.4f, grass, 1});
+    plants.add({{1.0f, 0.0f, 0.0f}, 0.2f, 0.4f, 0.2f, grass, 0});
+    plants.add({{9.0f, 0.0f, 0.0f}, 0.2f, 0.4f, 0.2f, grass, 1});
     plants.build();
     recorder.configure({craft}, std::move(plants), {});
     const contact::GroundFn flat = [](const glm::vec3& from, float reach) {
@@ -518,6 +521,128 @@ TEST_CASE("a craft lands once, between two frames, and leaves", "[contact][adr32
         recorder.restore(kept[f]);
         CHECK(recorder.log() == played[f]);
     }
+}
+
+bool samePresses(const std::vector<contact::Press>& a, const std::vector<contact::Press>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const contact::Press& p, const contact::Press& q) {
+        return p.at == q.at && p.along == q.along && p.radius == q.radius && p.amount == q.amount;
+    });
+}
+
+TEST_CASE("a scene with plants and people presses the plants, the same however a frame is reached",
+          "[contact][press][seek][determinism][adr3235]") {
+    for (const bool terrain : {false, true}) {
+        INFO((terrain ? "terrain" : "imported ground"));
+        const json doc = clearing(terrain);
+        const auto fresh = [&] {
+            auto s = std::make_unique<Stage>(doc);
+            s->comp->setContactRecording(false); // nobody asks: the plants are reason enough
+            return s;
+        };
+        auto play = fresh();
+        std::vector<scene::Scene::Presses> frames;
+        while (play->frame <= 420) {
+            play->tick();
+            frames.push_back(play->comp->scene().presses);
+        }
+        REQUIRE(play->comp->contacts() != nullptr);
+        CHECK(std::count_if(frames.begin(), frames.end(), [](const auto& p) { return p.now.size() > 3; }) > 60);
+
+        // Scrubs, forwards and back.
+        auto scrub = fresh();
+        for (const long long to : {150LL, 400LL, 90LL, 91LL, 333LL, 0LL, 420LL}) {
+            scrub->comp->seekWithDirector(static_cast<double>(to) / 60.0, scrub->params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+            scrub->frame = to;
+            scrub->tick(/*landing=*/true);
+            INFO("frame " << to << ": " << scrub->comp->scene().presses.now.size() << " and " << frames[static_cast<std::size_t>(to)].now.size());
+            CHECK(samePresses(scrub->comp->scene().presses.now, frames[static_cast<std::size_t>(to)].now));
+            CHECK(samePresses(scrub->comp->scene().presses.before, scrub->comp->scene().presses.now)); // a landing has no motion
+        }
+        // A render of a part: seek, then on.
+        auto part = fresh();
+        part->comp->seekWithDirector(4.0, part->params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+        part->frame = 240;
+        part->tick(true);
+        while (part->frame <= 420) {
+            const auto f = static_cast<std::size_t>(part->frame);
+            part->tick();
+            INFO("frame " << f);
+            CHECK(samePresses(part->comp->scene().presses.now, frames[f].now));
+            CHECK(samePresses(part->comp->scene().presses.before, frames[f].before));
+        }
+    }
+}
+
+TEST_CASE("imported plants lean from their own roots, alone, in another file or in a field", "[contact][press][adr3235]") {
+    Stage stage(clearing());
+    stage.tick();
+    const scene::Scene& scene = stage.comp->scene();
+    std::map<std::string, scene::Entity::Press> leaning;
+    for (const scene::Entity& e : scene.entities) {
+        if (e.press.give > 0.0f) {
+            leaning[e.name] = e.press;
+        }
+    }
+    INFO(leaning.size());
+    REQUIRE(leaning.size() == 2); // the bush and the fern in the ground's own file; not the ground, the deck or the people
+    for (const auto& [name, press] : leaning) {
+        const auto e = std::find_if(scene.entities.begin(), scene.entities.end(), [&](const auto& x) { return x.name == name; });
+        INFO(name);
+        CHECK(e->transform.matrix()[3].y + press.rootAbove == Catch::Approx(name.find("Fern") != std::string::npos ? 0.0f : -0.1f).margin(0.02));
+        CHECK(press.height == Catch::Approx(name.find("Fern") != std::string::npos ? 0.7f : 0.486f).margin(0.02));
+    }
+    REQUIRE(scene.procedurals.size() == 1);
+    CHECK(scene.procedurals[0].pressGive == 1.0f);
+}
+
+TEST_CASE("a scene where nothing can lean records nothing", "[contact][press][adr3235]") {
+    json bare = clearing();
+    json still = clearing();
+    std::erase_if(bare["nodes"].get_ref<json::array_t&>(),
+                  [](const json& n) { return n["name"] == "clearing" || n["name"] == "bush" || n["name"] == "field"; });
+    still["entities"] = json::array();
+    for (const json& doc : {bare, still}) {
+        Stage stage(doc);
+        stage.comp->setContactRecording(false);
+        stage.playThrough(90);
+        CHECK(stage.comp->contacts() == nullptr);
+        CHECK_FALSE(stage.comp->scene().presses.any());
+    }
+}
+
+TEST_CASE("a low camera presses the plants it passes among, and a high one does not", "[contact][press][seek][adr3235]") {
+    json doc = clearing();
+    doc["entities"] = json::array(); // nobody but the camera
+    std::erase_if(doc["nodes"].get_ref<json::array_t&>(),
+                  [](const json& n) { return n["name"] == "ash" || n["name"] == "birch" || n["name"] == "cedar"; });
+    doc["wind"] = {{"wake", {{"enabled", true}, {"radius", 2.0}}}};
+    const auto shoot = [](Stage& s, long long frame, float height, bool landing) {
+        scene::Camera camera = s.comp->scene().camera;
+        camera.position = {static_cast<float>(frame) / 30.0f, height, 0.3f}; // over the bush at (2, 0, 0) in a second
+        camera.target = camera.position + glm::vec3(1.0f, 0.0f, 0.0f);
+        s.comp->setCameraOverride(camera);
+        s.frame = frame;
+        s.tick(landing);
+        return s.comp->scene().presses;
+    };
+    Stage low(doc);
+    Stage high(doc);
+    low.comp->setContactRecording(false);
+    high.comp->setContactRecording(false);
+    std::vector<scene::Scene::Presses> frames;
+    for (long long f = 0; f <= 90; ++f) {
+        frames.push_back(shoot(low, f, 1.0f, false));
+        CHECK_FALSE(shoot(high, f, 12.0f, false).any());
+    }
+    REQUIRE(frames[60].now.size() == 1);
+    CHECK(glm::distance(frames[60].now[0].at, glm::vec2(2.0f, 0.3f)) < 1e-5f);
+    CHECK(frames[60].now[0].amount > 0.9f);
+    CHECK(glm::length(contact::pushAt(frames[60].now, {2.0f, 0.0f})) > 0.5f);
+    CHECK(samePresses(frames[60].before, frames[59].now));
+    Stage jumped(doc);
+    jumped.comp->setContactRecording(false);
+    jumped.comp->seekWithDirector(1.0, jumped.params, entity::SeekBudget{.rate = 60.0}, 1.0 / 60.0);
+    CHECK(samePresses(shoot(jumped, 60, 1.0f, true).now, frames[60].now));
 }
 
 TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {

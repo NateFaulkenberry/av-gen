@@ -4763,9 +4763,11 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     poses.reset();
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
-    if (contacts_ != nullptr) {
+    if (contacts_ != nullptr || contactsStale_) {
         params.resetFinals(); // as authored, not as the last frame shown left it
-        refreshContacts();
+        prepareContacts();
+    }
+    if (contacts_ != nullptr) {
         contacts_->reset();
     }
     const auto contactsNow = [&]() -> std::shared_ptr<const contact::Recorder::Snapshot> {
@@ -7668,6 +7670,8 @@ constexpr ScatterSwayControl kScatterSway[] = {
      8.0f, 1.0f, 4.0f, true},
     {"amplitudeVariance", "difference between plants (+- of its sway)",
      &wind::VegetationMotion::amplitudeVariance, 0.0f, 1.0f, 0.0f, 1.0f, true},
+    {"givesWay", "gives way to what passes (0 = stands firm)", &wind::VegetationMotion::givesWay, 0.0f, 4.0f, 0.0f,
+     1.5f, true},
 };
 static_assert(std::size(kScatterSway) ==
               std::tuple_size_v<decltype(CompositionNode::ScatterLayerParameters::sway)>);
@@ -8357,6 +8361,7 @@ Importance Composition::importanceOfNode(const CompositionNode& node) const {
 
 void Composition::rebuild() {
     contactsStale_ = true;
+    contactsSettled_ = false;
     ++flattens_;
     // Captured before anything clears the table, because `Scene::addTexture` moves the counter on
     // its own and the decision below is about the whole of this rebuild, not about the last writer.
@@ -10148,6 +10153,7 @@ void Composition::update(const FrameTime& time) {
         if (node.kind != NodeKind::Scene || !node.child) {
             continue;
         }
+        node.child->setContactResponses(false); // the world the bodies are in answers for all of it
         node.child->update(time);
         const Scene& cs = node.child->scene();
         if (i >= ranges_.size() || cs.meshVersion != ranges_[i].childMeshVersion ||
@@ -10194,10 +10200,12 @@ void Composition::update(const FrameTime& time) {
     // frame's -- a raft that has moved out of frame must be culled on where it is now.
     updateFloaters(time.renderTime);
     updateCharacters(time);
-    if (contacts_ != nullptr) { // ADR-3231: once every body and clip is where this frame has it
-        if (contactsStale_ || !contacts_->begun()) { // the first frame finishes building the scene
-            refreshContacts();
-        }
+    // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+        prepareContacts();
+        contactsSettled_ = true;
+    }
+    if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);
     }
     groundCharactersOnTiles(); // ADR-1991: after the rigs are posed, before anything culls or draws them
@@ -10208,6 +10216,7 @@ void Composition::update(const FrameTime& time) {
     // ADR-1879: a portal's destination is placed by its source (its own camera logic ran above), before anything culls
     // against the camera; the destination world updates after this one's camera is final
     applyCameraOverride();
+    pressPlants(time);        // ADR-3235: the camera is one of what presses
     updateTileDynamics(time); // ADR-1953: after the camera is final (a ring can land ahead of it)
     cullEntityNodes();
     if (legs_.size() > 1) activateLeg(std::min(legForTime(currentTime_), static_cast<int>(legs_.size()) - 1)); // ADR-1895
