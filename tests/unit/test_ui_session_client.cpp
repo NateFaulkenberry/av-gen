@@ -264,7 +264,10 @@ TEST_CASE("The read cache reads once per revision, debounces values, and drops e
     app::Engine engine(app::EngineMode::Offline);
     api::LocalHost host(engine);
     auto s = makeSession(host);
-    us::SessionClient client(*s);
+    // Reads here must land in the frame that asks, so the clock stands still: a slow machine would carry the later ones.
+    us::SessionClient::Options o;
+    o.now = [] { return std::chrono::steady_clock::time_point{}; };
+    us::SessionClient client(*s, o);
     us::ReadCache cache(client);
     using ms = std::chrono::milliseconds;
     auto t = std::chrono::steady_clock::time_point{} + std::chrono::hours{3};
