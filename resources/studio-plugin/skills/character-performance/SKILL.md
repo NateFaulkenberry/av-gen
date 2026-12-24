@@ -124,7 +124,9 @@ chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow
 **`clips`**: `{"clip": "<motion>", "at": 1, "until": 4}`: a clip from the project's motions, or `"own:<clip>"` for one the character came with. `at` and `until` are seconds of the performance, `from` is
 the second of the clip it begins on, `speed` how fast it runs. A clip shorter than its
 stretch starts again, as a walk or an idle should; one that travels goes on from where it is, and so does the clip after it. Each clip you use from a library is its own `motion.add` with its own name. `parts` takes only some of the
-body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `time` bends its
+body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `smooth` takes the
+shake off a filmed or captured clip without moving a beat: what goes to and fro faster than this many times a second goes (`"smooth": 6`, or by part, `{"legs": 4, "arms": 6}`; under 4 it
+starts to eat the acting; a clip made by hand needs none). `time` bends its
 timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
 each other, later over earlier.
 
@@ -193,11 +195,12 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 
-The measuring finds broken things: feet that slide, snaps, stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
+The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
 does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
-you publish.
+you publish. A foot that jumps took a step in one frame: the source shuffled there, give the feet poses of their own or cut round it. A filmed clip that shakes wants
+`smooth`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
 
 ## In the scene
 

@@ -44,7 +44,7 @@ constexpr std::size_t kMostNames = 1000;
 constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
-const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "turn", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -488,13 +488,19 @@ int takeArgument(const json& args) {
 }
 
 PerformanceReport measure(const fs::path& glb, const MadeTake& made, const json& spec) {
-    std::vector<double> strikes;
+    Meant meant;
     for (const json& p : spec.value("poses", json::array())) {
         if (p.is_object() && p.value("strike", false)) {
-            strikes.push_back(p.value("at", 0.0));
+            meant.strikes.push_back(p.value("at", 0.0));
         }
     }
-    auto r = checkTake(glb, made, strikes, spec.value("loop", false));
+    for (const json& l : spec.value("layers", json::array())) {
+        if (l.is_object() && l.contains("tremble")) {
+            meant.trembles.emplace_back(numberIn(l.at("tremble").at(0), 0.0, kPerformanceMaxSeconds), numberIn(l.at("tremble").at(1), 0.0, kPerformanceMaxSeconds));
+        }
+    }
+    meant.loop = spec.value("loop", false);
+    auto r = checkTake(glb, made, meant);
     if (!r) {
         refuse(ToolErrorCode::Internal, "the take cannot be read by the engine: " + r.error().message);
     }
@@ -665,6 +671,44 @@ Palm palmOf(const Take& take, const Character& who, const std::string& side, con
     return p;
 }
 
+// The arms, and what of the body they could go into.
+std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& who) {
+    std::map<std::string, BodyPart> arms;
+    std::map<std::string, BodyPart> body;
+    const auto put = [](std::map<std::string, BodyPart>& to, const std::string& name, const json& bone, bool first) {
+        BodyPart& p = to[name];
+        p.name = name;
+        p.joints.insert(first ? p.joints.begin() : p.joints.end(), bone.get<std::string>());
+    };
+    for (const auto& [part, bone] : who.roles.at("joints").items()) {
+        const bool sided = part.ends_with(".L") || part.ends_with(".R");
+        const std::string limb = sided ? part.substr(0, part.size() - 2) : part;
+        const std::string side = part.ends_with(".L") ? "left" : "right";
+        if (limb == "hand" || std::isdigit(static_cast<unsigned char>(limb.back())) != 0) {
+            put(arms, fmt::format("the {} hand", side), bone, limb == "hand");
+        } else if (limb == "forearm") {
+            put(arms, fmt::format("the {} forearm", side), bone, true);
+        } else if (limb == "thigh" || limb == "shin") {
+            put(body, fmt::format("the {} leg", side), bone, limb == "thigh");
+        } else if (limb == "head") {
+            put(body, "the head", bone, true);
+        } else if (limb == "hips") {
+            put(body, "the trunk", bone, true);
+        }
+    }
+    for (const json& bone : who.roles.at("spine")) {
+        put(body, "the trunk", bone, false);
+    }
+    std::pair<std::vector<BodyPart>, std::vector<BodyPart>> out;
+    for (auto& [name, p] : arms) {
+        out.first.push_back(std::move(p));
+    }
+    for (auto& [name, p] : body) {
+        out.second.push_back(std::move(p));
+    }
+    return out;
+}
+
 StageBox boxOf(const json& t) {
     const auto n = [](const json& v) { return static_cast<float>(numberIn(v, -1.0e5, 1.0e5)); };
     return {.at = {n(t.at("at").at(0)), n(t.at("at").at(1))}, .size = {n(t.at("size").at(0)), n(t.at("size").at(1)), n(t.at("size").at(2))}, .up = n(t.at("up")),
@@ -680,6 +724,13 @@ struct Measured {
 Measured measureTake(const Project& project, const Take& take, const std::string& who, const std::string& name) {
     Measured out;
     out.report = measure(take.glb, take.made, take.spec);
+    const Character body = character(project, who);
+    const auto [arms, rest] = bodyOf(body);
+    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest)) {
+        findInside(out.report, take.made, *inside);
+    } else {
+        out.report.notes.push_back(fmt::format("whether the arms go into the body cannot be measured: {}", inside.error().message));
+    }
     if (!take.stage.is_object()) {
         return out;
     }
