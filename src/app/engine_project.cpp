@@ -3854,6 +3854,16 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         if (auto parsed = seq::Sequence::fromJson(value); !parsed) {
             return fail("project sequence: {}", parsed.error().message);
         }
+        // ADR-3280: a load plays an unknown value as "fit" and says so; an edit is refused, so its writer hears of it.
+        for (const auto& actor : value.value("actors", nlohmann::json::array())) {
+            for (const auto& cue : actor.value("clips", nlohmann::json::array())) {
+                seq::PoseAdjust adjust{};
+                if (const auto it = cue.find("adjust");
+                    it != cue.end() && (!it->is_string() || !seq::poseAdjustFromName(it->get<std::string>(), adjust))) {
+                    return fail("project sequence: a clip cue's adjust must be \"fit\", \"height\" or \"final\"");
+                }
+            }
+        }
         return {};
     }
     return fail("'{}' is not a block of the project document that can be written here", key);

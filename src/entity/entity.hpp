@@ -391,6 +391,13 @@ struct DirectorMotion {
     // `speed / timeScale` -- the speed the performance was authored at -- and plays it at
     // `timeScale`, so a slowed run stays a run, slowed, rather than becoming a walk.
     float timeScale = 1.0f;
+    // ADR-3280, performances only: some cue of it limits adjustment, so the body comes in and goes out without a jump.
+    bool limited = false;
+    // ... and the surface under the performer, for feet a cue lets the ground set the height of.
+    // A performing body is airborne to its `ground` behaviour, which therefore reports none.
+    bool hasGroundPlane = false;
+    glm::vec3 groundPoint{0.0f};
+    glm::vec3 groundNormal{0.0f, 1.0f, 0.0f};
 };
 
 // ADR-824 (Phase D §35): a goal a director gives a character at runtime -- "investigate the Umbra
@@ -624,6 +631,19 @@ public:
     // ADR-820: set by the composition's performers when a blended entry begins, cleared at release.
     void setPerformanceEntry(const PerformanceEntry& entry) { performanceEntry_ = entry; }
     [[nodiscard]] const PerformanceEntry& performanceEntry() const { return performanceEntry_; }
+    // ADR-3280: how much of what the behaviours add to the body (a tilt to the ground, a bob, a bank) reaches it, 0 to 1,
+    // written every step by a performance whose cues limit adjustment, before, during and after its span; and the tilt the
+    // ground had given the body when the performance took it, which that share fades from.
+    void setMotionShare(float share) { motionShare_ = share; }
+    [[nodiscard]] float motionShare() const { return motionShare_; }
+    // Kept as the performance takes the body, for what fades out from there: the tilt, and what leans it.
+    void holdForPerformance() {
+        heldTilt_ = state_.groundTilt;
+        heldAcceleration_ = state_.acceleration;
+    }
+    [[nodiscard]] const glm::vec2& heldGroundTilt() const { return heldTilt_; }
+    // Whether this body stands on the ground when nothing performs it.
+    [[nodiscard]] bool standsOnGround() const;
     [[nodiscard]] const DirectorGoal& directorGoal() const { return directorGoal_; }
 
     // ---- placements (ADR-911, amended 2026-09-27) --------------------------------------------
@@ -729,6 +749,9 @@ private:
     MotionOffset motion_{};
     DirectorMotion director_{};
     PerformanceEntry performanceEntry_{}; // ADR-820
+    float motionShare_ = 1.0f;            // ADR-3280
+    glm::vec2 heldTilt_{0.0f};            // ADR-3280
+    glm::vec3 heldAcceleration_{0.0f};    // ADR-3280
     DirectorGoal directorGoal_{};         // ADR-824
     std::uint32_t placements_ = 0;        // ADR-911: see `placements`
     bool retired_ = false;                // ADR-934: see `retire`

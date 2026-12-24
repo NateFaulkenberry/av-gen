@@ -362,6 +362,14 @@ enum class ClipPlayback : std::uint8_t { Auto, Loop, Once };
 [[nodiscard]] const char* clipPlaybackName(ClipPlayback playback);
 [[nodiscard]] bool clipPlaybackFromName(std::string_view name, ClipPlayback& out);
 
+// ADR-3280: how far the scene may adjust the clip's pose while the cue plays, for the pose layers its node authors.
+// `Fit`, the default, is every layer as it always was. `Height` keeps one thing: feet a ground layer drives go up and down
+// to the ground's height (and the hips with them, where the rig compensates). Nothing slides, shortens, leans, sways or looks.
+// `Final` is the clip's own joints: every layer is off.
+enum class PoseAdjust : std::uint8_t { Fit, Height, Final };
+[[nodiscard]] const char* poseAdjustName(PoseAdjust adjust);
+[[nodiscard]] bool poseAdjustFromName(std::string_view name, PoseAdjust& out);
+
 struct ClipCue {
     double timeSeconds = 0.0;
     std::string clip;          // animation state name; empty = leave the rig alone from here
@@ -377,6 +385,7 @@ struct ClipCue {
     // entity (ADR-758); to nothing, for any other actor, which then holds as if empty. Otherwise a
     // state name, entered with its own blend and played by the same rules. Ignored for a loop.
     std::string then;
+    PoseAdjust adjust = PoseAdjust::Fit; // ADR-3280
 };
 inline constexpr std::string_view kThenGait = "gait";
 

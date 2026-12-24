@@ -2065,6 +2065,7 @@ private:
         // reads this every frame and a stale `true` is a body planting its feet on ground it has
         // left -- the same defect `airborne` exists to stop, one field along.
         state.hasGroundPlane = false;
+        state.groundTilt = glm::vec2(0.0f);
         if (ctx.nav == nullptr) {
             return;
         }
@@ -2074,6 +2075,10 @@ private:
         // A body reads the ground over its own width. A ten-metre creature bridges what a person
         // trips on, and grounding it on a half-metre disc makes it follow detail it would not feel.
         settings.footprint = std::max(param(footprint_, footprintDefault_), 0.0f);
+        if (state.setDownAt) {
+            ground_.setDown(*state.setDownAt);
+            state.setDownAt.reset();
+        }
         const glm::vec3 here = state.position();
         const GroundResult ground = ground_.update(*nav(ctx), glm::vec2(here.x, here.z), state.yaw,
                                                    speed, ctx.dt, settings);
@@ -2086,6 +2091,7 @@ private:
         // of it, and an author's authored rotation has to survive both.
         motion.rotation.x += ground.pitch;
         motion.rotation.z += ground.roll;
+        state.groundTilt = glm::vec2(ground.pitch, ground.roll);
     }
 
     void remember(const glm::vec3& place) {
@@ -2350,6 +2356,7 @@ public:
         // names -- "a cow standing in a beam looking startled" -- arriving by a second route. Set
         // true again only when a surface has actually been read.
         state.hasGroundPlane = false;
+        state.groundTilt = glm::vec2(0.0f);
         if (ctx.nav == nullptr) {
             return;
         }
@@ -2372,12 +2379,17 @@ public:
         // and grounding both on the same disc makes one of them follow detail it would not feel.
         settings.footprint =
             std::max(footprint_ != nullptr ? footprint_->value() : footprintDefault_, 0.0f);
+        if (state.setDownAt) {
+            follower_.setDown(*state.setDownAt);
+            state.setDownAt.reset();
+        }
         const glm::vec3 here = state.position();
         const GroundResult ground = follower_.update(*ctx.nav, glm::vec2(here.x, here.z), state.yaw,
                                                      state.speed, ctx.dt, settings);
         state.travel.y = ground.height - state.anchor.y;
         motion.rotation.x += ground.pitch;
         motion.rotation.z += ground.roll;
+        state.groundTilt = glm::vec2(ground.pitch, ground.roll);
         // ADR-359: the surface itself, for a foot IK layer. Not `ground.height` -- that is the
         // *body's* height, clamped into a band and short of the surface on purpose, and a hoof
         // planted on it would be planted on the compromise.

@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -92,6 +93,9 @@ struct EntityState {
     glm::vec3 groundPoint{0.0f};
     glm::vec3 groundNormal{0.0f, 1.0f, 0.0f};
     bool hasGroundPlane = false;
+    // ADR-3280: the height a performance that limits adjustment last had the body at, until the ground has taken it from there.
+    std::optional<float> setDownAt;
+    glm::vec2 groundTilt{0.0f}; // ADR-3280: the pitch and roll, degrees, grounding gave the body on its last step
     // How much of a full update this entity is getting. 1 = every frame. Behaviours that integrate
     // must scale by the real dt, which the context carries; this is for behaviours that want to
     // know they are being run coarsely and simplify.

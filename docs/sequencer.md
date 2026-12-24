@@ -130,6 +130,17 @@ that happens to name a rig.
   sequence does **not** bake, because a clip's phase needs a *time origin* and a track carries
   numbers. `seq::applyAnimation` pushes the active cue — its clip and the cue's own absolute second
   — into the composition every frame, so the pose is a pure function of the playhead.
+- **`adjust`** on a clip cue says how far the scene may change the clip's pose while it plays (ADR-3280).
+  The changes are the pose layers its node authors, if it has any.
+
+  | value | feet to the ground's height | feet held or swung, lean, sway, look, reach, stride | ground tilt of the body |
+  |---|---|---|---|
+  | `"fit"`, or no field | as authored | as authored | as authored |
+  | `"height"` | yes, up and down only, the hips with them | off | off |
+  | `"final"` | off | off | off |
+
+  `"final"` is for a performance made for this body: its joints are drawn as they are in the file. Going into and out of
+  a performance, the change is spread over the cue's own `blend` (a cue with `"blend": 0` is a cut, and cuts this too).
 - A key with `"interp": "step"` is how you move a character across a cut without smearing it across
   one frame.
 

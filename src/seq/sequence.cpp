@@ -1,5 +1,6 @@
 #include "seq/sequence.hpp"
 
+#include "core/log.hpp"
 #include "song/from_analysis.hpp"
 
 #include "seq/song_structure.hpp"
@@ -734,6 +735,25 @@ const char* clipPlaybackName(ClipPlayback playback) {
     case ClipPlayback::Once: return "once";
     }
     return "auto";
+}
+
+const char* poseAdjustName(PoseAdjust adjust) {
+    switch (adjust) {
+    case PoseAdjust::Fit: return "fit";
+    case PoseAdjust::Height: return "height";
+    case PoseAdjust::Final: return "final";
+    }
+    return "fit";
+}
+
+bool poseAdjustFromName(std::string_view name, PoseAdjust& out) {
+    for (const PoseAdjust adjust : {PoseAdjust::Fit, PoseAdjust::Height, PoseAdjust::Final}) {
+        if (name == poseAdjustName(adjust)) {
+            out = adjust;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool clipPlaybackFromName(std::string_view name, ClipPlayback& out) {
@@ -2000,6 +2020,9 @@ json actorToJson(const Actor& a) {
         if (c.offsetSeconds != 0.0f) {
             e["offset"] = c.offsetSeconds; // ADR-823
         }
+        if (c.adjust != PoseAdjust::Fit) {
+            e["adjust"] = poseAdjustName(c.adjust); // ADR-3280: absent is "fit"
+        }
         clips.push_back(std::move(e));
     }
     json j{{"id", a.id},
@@ -2093,6 +2116,14 @@ Result<Actor> actorFromJson(const json& j) {
             }
             c.then = readString(e, "then");
             c.offsetSeconds = static_cast<float>(readNumber(e, "offset", 0.0));
+            if (const auto fit = e.find("adjust"); fit != e.end()) {
+                // ADR-3280: a value nobody knows is said and played as the default, not a scene that will not open.
+                if (!fit->is_string() || !poseAdjustFromName(fit->get<std::string>(), c.adjust)) {
+                    log::warn("actor '{}': clip cue at {:.2f} s: adjust must be \"fit\", \"height\" or \"final\"; "
+                              "\"fit\" is used",
+                              a.id, c.timeSeconds);
+                }
+            }
             a.clips.push_back(c);
         }
         std::stable_sort(a.clips.begin(), a.clips.end(),
