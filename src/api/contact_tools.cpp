@@ -1443,7 +1443,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
         responses);
 
     // ---- the rules (ADR-3238) ----
-    const json names = json{{"anyOf", json::array({schema::string(), schema::array(schema::string(), "Any of these")})}};
+    const json names = json{{"anyOf", json::array({schema::string("One name"), schema::array(schema::string("A name"), "Any of these")})}};
     const auto namesWith = [&](const char* docs) {
         json n = names;
         n["description"] = docs;
