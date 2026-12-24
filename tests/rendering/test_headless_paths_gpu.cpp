@@ -33,8 +33,11 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -341,4 +344,64 @@ TEST_CASE("headless paths: a seek capture records its pre-roll, and an opted-out
     REQUIRE(rolled.at("preRoll").is_object());
     CHECK(rolled.at("preRoll").contains("frames")); // 0 here: the lighting lab has no clouds and no particles
     CHECK(rolled.at("preRoll").contains("seconds"));
+}
+
+// A render job's renderer used to compile the scene's material programs on the thread that stepped the job, in one
+// wait of seconds when the programs were new to the machine (a first render after an update). A job a window steps
+// must keep every call short: the warm-up asks for the programs and the start polls until they are ready. The shaders
+// are copied with a constant changed, so no machine cache holds the programs and the compile really is cold.
+TEST_CASE("render job: starting on programs the machine has never compiled never holds a call for the compile",
+          "[gpu][render-job][yielding][first-render]") {
+    const fs::path shaderDir = freshDir("cold-shaders");
+    fs::copy(fs::path(AVGEN_SHADER_SOURCE_DIR), shaderDir, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    {
+        const fs::path common = shaderDir / "common.wgsl";
+        std::ifstream in(common);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const auto at = text.find("const PI: f32 = 3.14159265;");
+        REQUIRE(at != std::string::npos);
+        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
+        text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
+        std::ofstream(common) << text;
+    }
+    auto ctx = makeCtx();
+    gpu::ShaderLibrary shaders(*ctx, {shaderDir});
+    const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "cold-start");
+    auto engine = app::makeOfflineRenderEngine(project);
+    REQUIRE(engine.has_value());
+    app::RenderSettings s = (*engine)->renderSettings();
+    s.width = kW;
+    s.height = kH;
+    s.fps = kFps;
+    s.startSeconds = 0.0;
+    s.endSeconds = 0.2;
+    s.outputPath = freshDir("cold-start-out");
+    s.encoderThreads = 1;
+    app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
+    job.setYielding(true);
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    double longest = 0.0;
+    const auto began = Clock::now();
+    bool started = false;
+    while (!started) {
+        const auto t0 = Clock::now();
+        auto r = job.startSlice(0.01);
+        longest = std::max(longest, ms(t0));
+        REQUIRE(r.has_value());
+        started = *r;
+    }
+    const double startMs = ms(began);
+    bool done = false;
+    while (!done) {
+        const auto t0 = Clock::now();
+        done = job.step(1, 0.01);
+        longest = std::max(longest, ms(t0));
+    }
+    INFO("start " << startMs << " ms, longest call " << longest << " ms");
+    WARN("start " << startMs << " ms, longest call " << longest << " ms");
+    CHECK(startMs > 500.0); // the compile was cold: if this fails the test proves nothing
+    CHECK(longest < 250.0);
+    CHECK(ctx->errorCount() == 0);
 }

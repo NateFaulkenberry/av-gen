@@ -227,6 +227,10 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (auto r = warm_->resize(settings_.width, settings_.height); !r) {
                 return std::unexpected(r.error());
             }
+            // The material programs the job's renderer will draw with are compiled in the background by this
+            // throwaway renderer, which draws the same first frame; `WarmCompile` waits for them, a step at a time,
+            // so the window goes on drawing instead of the job's first frame waiting for them on this thread.
+            warm_->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
@@ -266,10 +270,26 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 stage_ = StartStage::WarmSubmit;
                 break;
             }
+            warmCompileBegan_ = std::chrono::steady_clock::now();
+            stage_ = StartStage::WarmCompile;
+            break;
+        case StartStage::WarmCompile: {
+            // The variants the warm-up frame asked for, polled. They are retained by Dawn when they land, so the
+            // job's own renderer (Blocking, as ever) finds them built and its wait returns at once.
+            context_.processEvents();
+            const bool timedOut = std::chrono::steady_clock::now() - warmCompileBegan_ > std::chrono::minutes(10);
+            if (warm_->compiledMaterialsPending() > 0 && !timedOut) {
+                return false; // the window's frame goes next
+            }
+            if (timedOut) {
+                log::warn("render: the material programs were not compiled after 10 minutes; the job's renderer "
+                          "waits for them itself");
+            }
             warm_.reset();
             warmTarget_ = nullptr;
             stage_ = StartStage::Renderer;
             break;
+        }
         case StartStage::Renderer:
             // startRenderer(), its renderer's init a part per step
             if (!renderer_) {

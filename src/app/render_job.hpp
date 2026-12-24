@@ -316,13 +316,14 @@ private:
     [[nodiscard]] bool outputSettled();
     bool yielding_ = false;
     enum class StartStage : std::uint8_t {
-        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, Renderer, RendererSetup, Outputs, Position, Started
+        Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Started
     };
     int initPart_ = 0; // yielding: the next SceneRenderer::initPart of the renderer being made
     StartStage stage_ = StartStage::Setup;
     std::unique_ptr<rendering::SceneRenderer> warm_; // the warm-up's throwaway renderer, between yielding stages
     FrameTime warmTime_{};
     int warmFrames_ = 0;
+    std::chrono::steady_clock::time_point warmCompileBegan_{}; // yielding: when the warm-up's variants were first waited on
     wgpu::Texture warmTarget_;
     std::optional<wgpu::Future> gpuIdle_; // yielding: the newest submission's queue-done future
     std::optional<std::chrono::steady_clock::time_point> baselineIdleAt_; // yielding: the ADR-2343 baseline's idle
