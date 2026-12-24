@@ -36,6 +36,10 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
   (`params::RunWrites`, `Staging`). A document is written with the first wherever a parameter still holds the second, component by component,
   and the picture gets the moment back. A value that is no longer what the piece left was set by somebody: it is saved, and a scenario that
   stops leaves it. A state somebody picks is theirs; one a trigger recalls, or the opening one, is the piece's.
+- **The scene's own writer does this**, so the save, a render's copy, a patch and a snapshot all get it. It reads a light's settings and a
+  node's glow, roughness, fade and morphs from their parameters; it used to write the copy the last frame had left.
+- **The rule to hold: a save after playing writes what a save without playing writes.** Checked on the example projects and on every scene no
+  project names, 20 s of each and past the last cue or portal where there is one: no difference in either file.
 - **A project keeps the visibility and transform of a staged body** like any other node's, since they are now the author's.
 
 ## Consequences
