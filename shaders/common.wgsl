@@ -918,6 +918,8 @@ fn contactPush(p: vec3<f32>, layer: i32) -> vec2<f32> {
     return vec2<f32>(t.x - t.y, t.z - t.w);
 }
 
+const kPressOver: f32 = 1.35; // radians
+
 // The lean of a point `y` up a plant standing where `p` is: about its own root, more the higher, and shorter as it
 // lies down. `scaleY` is a copy's own scale. contact::plantGive is the same as the first line.
 fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
@@ -926,8 +928,13 @@ fn pressLean(y: f32, p: vec3<f32>, scaleY: f32, layer: i32) -> vec3<f32> {
     if (all(push == vec2<f32>(0.0))) {
         return vec3<f32>(0.0);
     }
-    let plant = vec4<f32>(object.press.y, 1.0 / max(object.press.z, 1e-4), object.press.z, 0.0);
-    return bendDisplacement(y, push * give, vec4<f32>(0.0, 0.0, 1.4, 2.5), plant, scaleY);
+    // An arc that keeps the plant's length: the tip goes over by up to `kPressOver`, the root not at all.
+    let hard = length(push);
+    let h = clamp((y - object.press.y) / max(object.press.z, 1e-4), 0.0, 1.0);
+    let angle = kPressOver * min(hard, 1.0) * give * pow(h, 0.4);
+    let up = h * object.press.z * scaleY;
+    let out = push / hard * (sin(angle) * up);
+    return vec3<f32>(out.x, (cos(angle) - 1.0) * up, out.y);
 }
 
 fn plantsPressed() -> bool {

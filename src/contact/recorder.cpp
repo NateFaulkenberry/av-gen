@@ -513,8 +513,10 @@ void Recorder::present(std::vector<Present>& out) const {
         const glm::vec3 since = s.base - m.lastSample;
         Present p;
         p.base = s.base;
-        p.moving = glm::length(xz(since)) > 1e-4f;
-        p.direction = p.moving ? level(since) : s.facing;
+        // Setting off grows over the first quarter of a metre, and stopping changes nothing, so no plant snaps over.
+        const float gone = glm::length(xz(since));
+        p.along = m.went ? 1.0f : glm::smoothstep(0.0f, kSampleEvery, gone);
+        p.direction = gone > 0.1f * kSampleEvery || !m.went ? (gone > 1e-4f ? level(since) : s.facing) : m.way;
         p.radius = s.radius;
         p.above = m.above + since.y;
         out.push_back(p);
@@ -530,7 +532,8 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const G
     s.at = now;
     s.entity = log_.intern(bodies_[i].name);
     s.position = shape.base;
-    s.direction = m.sampled ? level(shape.base - m.lastSample) : shape.facing;
+    s.went = m.sampled && glm::length(xz(shape.base - m.lastSample)) > 0.25f * kSampleEvery;
+    s.direction = s.went ? level(shape.base - m.lastSample) : shape.facing;
     s.radius = shape.radius;
     s.height = shape.height;
     constexpr float kFar = 1.0e6f;
@@ -542,6 +545,8 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const G
         s.above = g.found ? shape.base.y - g.point.y : kFar;
     }
     m.above = s.above;
+    m.went = s.went;
+    m.way = s.direction;
     log_.path(s);
     m.lastSample = shape.base;
     m.sampled = true;

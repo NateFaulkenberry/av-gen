@@ -8,8 +8,8 @@ namespace avgen::contact {
 namespace {
 
 // Legs and leaves meet a little outside the body itself.
-constexpr float kWider = 1.35f;
-constexpr float kLeast = 0.4f; // metres: anything narrower falls between the texels of the map it is drawn into
+constexpr float kWider = 1.7f;
+constexpr float kLeast = 0.5f; // metres: anything narrower falls between the texels of the map it is drawn into
 
 // A body off the ground passes over what grows there.
 float reachDown(float above) { return 1.0f - glm::smoothstep(0.1f, 0.8f, above); }
@@ -25,7 +25,7 @@ Press pressOf(const glm::vec3& base, const glm::vec3& direction, float radius, f
 
 } // namespace
 
-Press pressFrom(const PathSample& s) { return pressOf(s.position, s.direction, s.radius, s.above, 0.5f); }
+Press pressFrom(const PathSample& s) { return pressOf(s.position, s.direction, s.radius, s.above, s.went ? 1.0f : 0.0f); }
 
 float springBack(float age) {
     if (age <= 0.0f) {
@@ -34,17 +34,17 @@ float springBack(float age) {
     if (age >= kSpringBackSeconds) {
         return 0.0f;
     }
-    constexpr float kOmega = 6.9f; // rad/s: about once a second
-    constexpr float kDamp = 1.5f;  // a second
-    // The last part eases to nothing, so that a plant does not stop with a jump where the window ends.
-    const float ease = 1.0f - glm::smoothstep(0.6f * kSpringBackSeconds, kSpringBackSeconds, age);
-    return std::exp(-kDamp * age) * std::cos(kOmega * age) * ease;
+    // Down for a moment, up over two seconds, then once past upright. Each part starts and ends without a jump.
+    constexpr float kPast = 2.2f;
+    const float rise = 1.0f - glm::smoothstep(0.15f, 2.5f, age);
+    const float swing = std::sin(3.14159265f * glm::clamp((age - kPast) / (kSpringBackSeconds - kPast), 0.0f, 1.0f));
+    return rise - 0.12f * swing * swing;
 }
 
 void pressesAt(const ContactLog& log, std::span<const Present> present, double now, std::vector<Press>& out) {
     out.clear();
     for (const Present& b : present) {
-        const Press p = pressOf(b.base, b.direction, b.radius, b.above, b.moving ? 0.5f : 0.0f);
+        const Press p = pressOf(b.base, b.direction, b.radius, b.above, b.along);
         if (p.amount > 0.0f) {
             out.push_back(p);
         }
@@ -68,10 +68,10 @@ void pressesAt(const ContactLog& log, std::span<const Present> present, double n
 }
 
 void trailOf(const Present& body, float speed, float length, std::vector<Press>& out) {
-    out.push_back(pressOf(body.base, body.direction, body.radius, body.above, body.moving ? 0.5f : 0.0f));
-    constexpr float kEvery = 0.25f;
+    out.push_back(pressOf(body.base, body.direction, body.radius, body.above, body.along));
+    constexpr float kEvery = 0.35f;
     for (float back = kEvery; back <= length && speed > 0.0f; back += kEvery) {
-        Press p = pressOf(body.base - body.direction * back, body.direction, body.radius, body.above, 0.5f);
+        Press p = pressOf(body.base - body.direction * back, body.direction, body.radius, body.above, 1.0f);
         p.amount *= springBack(back / speed);
         out.push_back(p);
     }
@@ -87,7 +87,7 @@ glm::vec2 pushAt(std::span<const Press> presses, const glm::vec2& at) {
         if (d >= 1.0f) {
             continue;
         }
-        const float fall = (1.0f - d * d) * (1.0f - d * d);
+        const float fall = 1.0f - glm::smoothstep(0.4f, 1.0f, d); // flat under the body, and nothing at the rim
         // Outwards, and with the body: under its very middle there is no outwards.
         const glm::vec2 way = from / std::max(glm::length(from), 0.15f * p.radius) + p.along;
         const glm::vec2 push = way / std::max(1.0f, glm::length(way)) * (fall * p.amount);

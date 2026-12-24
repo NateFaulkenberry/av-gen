@@ -47,7 +47,7 @@ fn fs_press(in: PressOut) -> @location(0) vec4<f32> {
     if (d >= 1.0) {
         discard;
     }
-    let fall = (1.0 - d * d) * (1.0 - d * d);
+    let fall = 1.0 - smoothstep(0.4, 1.0, d);
     let way = in.offset / max(away, 0.15 * p.radius) + p.along;
     let push = way / max(1.0, length(way)) * (fall * p.amount);
     return vec4<f32>(push.x, -push.x, push.y, -push.y);

@@ -21,7 +21,7 @@ struct Press {
 // How far a plant is still leaning `age` seconds after what leant on it went by: it swings upright, a little past it,
 // and rests.
 [[nodiscard]] float springBack(float age);
-inline constexpr float kSpringBackSeconds = 2.6f; // after which it is upright
+inline constexpr float kSpringBackSeconds = 3.4f; // after which it is upright
 
 // What a body pressed as it stood at one moment of its path.
 [[nodiscard]] Press pressFrom(const PathSample& sample);
@@ -32,8 +32,8 @@ void pressesAt(const ContactLog& log, std::span<const Present> present, double n
 // One of a crowd, whose path is not in the log: itself, and what it left behind `length` metres back at `speed`.
 void trailOf(const Present& body, float speed, float length, std::vector<Press>& out);
 
-// How far a plant `height` metres tall leans for a push of 1, as a part of its height: grass lies down, a bush gives, a
-// tree does not. shaders/common.wgsl `pressGive` is the same.
+// How far a plant `height` metres tall goes over for a push of 1, as a part of lying down: grass does, a bush gives, a
+// tree does not. shaders/common.wgsl `pressLean` is the same.
 [[nodiscard]] float plantGive(float height);
 
 // The push at a place: xz, a length of 0..1. Four one-sided amounts, the most of each from any press, so that two

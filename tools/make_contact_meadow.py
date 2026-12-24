@@ -116,7 +116,7 @@ def scene():
          "procedural": {"source": {"kind": "mesh", "asset": a + "kenney/grass_large.glb"},
                         "distribution": {"kind": "grid", "gridCount": [72, 1, 60], "gridSpacing": [0.27, 1.0, 0.27]},
                         "variation": {"seed": 5, "position": [0.13, 0.0, 0.13], "rotation": [0.0, 3.14, 0.0], "uniformScale": 0.35},
-                        "sourceTransform": {"scale": [2.6, 3.4, 2.6]},
+                        "sourceTransform": {"scale": [2.3, 2.0, 2.3]},
                         "motion": {"windSensitivity": 0.5, "tipAmplitude": 0.12}},
          "position": [-3.5, 0.0, 1.5]},
     ]
@@ -130,7 +130,7 @@ def scene():
     nodes.append({"name": "craft", "kind": "gltf", "asset": a + "imported/ufo.gltf", "position": [5.5, 9.0, -5.0], "scale": [0.009, 0.009, 0.009]})
     return {
         "format": "avgen-scene", "version": 1, "name": "contact-meadow",
-        "camera": {"mode": 1, "position": [-2.5, 2.1, 9.5], "target": [-1.5, 0.8, 0.0], "fov": 42.0, "orbitSpeed": 0.0},
+        "camera": {"mode": 1, "position": [-2.0, 4.6, 9.6], "target": [-0.8, 0.1, 0.4], "fov": 42.0, "orbitSpeed": 0.0},
         "environment": {"intensity": 1.0, "skyIntensity": 1.0,
                         "sky": {"enabled": True, "background": True, "zenithColor": [0.10, 0.22, 0.42], "horizonColor": [0.55, 0.62, 0.62],
                                 "groundColor": [0.05, 0.07, 0.05], "haze": 0.4, "sunColor": [1.0, 0.86, 0.66], "sunIntensity": 12.0}},
