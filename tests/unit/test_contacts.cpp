@@ -645,6 +645,43 @@ TEST_CASE("a low camera presses the plants it passes among, and a high one does 
     CHECK(samePresses(shoot(jumped, 60, 1.0f, true).now, frames[60].now));
 }
 
+TEST_CASE("what a frame drives does not change what the world is set up from", "[contact][seek][determinism][adr3231]") {
+    // The field is turned and swollen as a route or a track would, on every frame a play shows.
+    const auto drive = [](Stage& s) {
+        for (const char* path : {"nodes/field/position", "nodes/field/scale"}) {
+            params::IParameter* p = s.params.find(path);
+            REQUIRE(p != nullptr);
+            p->setFinalComponent(0, p->baseComponent(0) + 0.4f + 0.01f * static_cast<float>(s.frame % 40));
+        }
+    };
+    const auto playDriven = [&](Stage& s, long long last) {
+        while (s.frame <= last) {
+            FrameTime time;
+            time.renderTime = static_cast<double>(s.frame) / s.fps;
+            time.deltaTime = s.frame == 0 ? 0.0 : 1.0 / s.fps;
+            time.frameIndex = static_cast<std::uint64_t>(s.frame);
+            s.params.resetFinals();
+            drive(s);
+            s.comp->updateBehaviour(time, s.bus);
+            s.comp->update(time);
+            ++s.frame;
+        }
+    };
+    Stage plain(clearing());
+    plain.playThrough(300);
+    Stage driven(clearing());
+    playDriven(driven, 300);
+    REQUIRE(plain.log().records().size() > 10);
+    INFO(firstDifference(plain.log(), driven.log()));
+    CHECK(plain.log() == driven.log());
+    // And a scrub after such frames goes on from its checkpoints.
+    driven.seekTo(280);
+    playDriven(driven, 290);
+    driven.seekTo(270);
+    CHECK(driven.comp->entityWorld().lastSeekWork().restoredFrom > 0.0);
+    CHECK(driven.params.find("nodes/field/position")->finalComponent(0) == driven.params.find("nodes/field/position")->baseComponent(0));
+}
+
 TEST_CASE("names from other programs become surfaces and parts people would say", "[contact][adr3232]") {
     CHECK(contact::surfaceName("M_Moss.001", "Plane.003", "ground") == "moss");
     CHECK(contact::surfaceName("Mossy Rock", "", "ground") == "rock");
