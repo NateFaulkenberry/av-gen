@@ -1502,7 +1502,7 @@ void registerCapabilityTools(ToolRegistry& registry) {
         "exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs "
         "and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them "
         "render jobs take, and whether this build can denoise a trace (render.renderers has their "
-        "settings). Each domain lists its operations by name; pass `domain` for one domain with every "
+        "settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every "
         "operation described. Call this before planning anything ambitious; it will save "
         "you from trying to do something this build cannot do.",
         schema::object({{"domain", schema::string("Only this domain, with each operation's description, e.g. 'asset'")}}),

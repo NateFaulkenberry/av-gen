@@ -19,7 +19,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 2. `parameter.search` finds a parameter by a fragment of its path or label. **Never guess a path.** `parameter.get`
    returns the current value, the default, and the hard and soft range a set is clamped to.
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
-   engine supports.
+   engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
 
 ## Build
 
