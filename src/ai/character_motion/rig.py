@@ -416,6 +416,7 @@ class Character:
         for pb in self.ctl.pose.bones:  # what no key speaks for rests, and does not stay as the last clip looked at left it
             pb.matrix_basis = Matrix()
         self.prebend()
+        self.cleared = {}
         n = int(round(seconds * self.fps)) + 1
         out = {r: [] for r in self.roles + ["root"] + [x + s for s in "LR" for x in ("pole_elbow.", "pole_knee.", "ik_foot.", "ik_hand.")]}
         for i in range(n):
@@ -427,13 +428,15 @@ class Character:
         self._toes()
         for s, _ in SIDES:
             self._steady_arm(s)
-            for free in (self._free_hand, self._free_elbow) if self.clear else ():
+            for free in (self._free_hand, self._free_elbow) if self.clear and not self.rough else ():
                 if free(s):
                     self._steady_arm(s, again=True)
         if self.lead_root:
             self._carry()
         return n
 
+    cleared = {}  # {side: how far its hand was moved on each frame}
+    rough = False  # a pass that only looks where everybody is: `clear` waits for the last
     clear = ()  # [(first second, last)]: a clip's hands and forearms are kept out of the body there
     lead_root = False  # a clip that goes somewhere with no path beside it: its own hips say where the body goes
 
@@ -794,8 +797,13 @@ class Character:
             return False
         at = np.array([m[:] for m in moved])
         go = self._easiest(frames, inside, at, 0.3 * (np.linalg.norm(at, axis=1) * self.unit / 0.08) ** 2, 0.03 / self.unit)
+        t = np.arange(len(go)) / self.fps
+        for m in getattr(self, "meets", {}).values():  # a hand that is on something is where it should be
+            if [self.name, s] in [list(h) for h in m["hands"]]:
+                go = go * np.clip(np.maximum(m["from"] - t, t - m["to"]) / 0.3, 0, 1)[:, None]
         for b in ["hand." + s] + [x for x, _, _, side in self.finger_bones if side == s]:
             self.S[b][:, :3, 3] += go
+        self.cleared = {**self.cleared, s: go}
         return True
 
     def _free_elbow(self, s):

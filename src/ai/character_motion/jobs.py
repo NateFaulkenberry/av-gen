@@ -367,9 +367,10 @@ def take(helpers, a):
         char.meets, char.others = meets, {n: o for n, o in chars.items() if o is not char}
     done = {}
 
-    def perform():
+    def perform(rough=True):
         for c in cast:
             char = chars[c["character"]]
+            char.rough = rough
             old = done.get(char.name)
             done[char.name] = acting.build(char, c["performance"], c["name"], clips[char.name])
             show(char, done[char.name])
@@ -400,6 +401,8 @@ def take(helpers, a):
             perform()
         for char in chars.values():
             quiet(char.skin, True)
+    if any(char.clear for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
+        perform(False)
     faces = {}
     for c in cast:
         char = chars[c["character"]]
@@ -472,6 +475,8 @@ def write_take(helpers, a, char, done, face):
         if f >= n or not touch or (later - t) < 0.12:
             continue
         p = char.S["ik_hand." + s][f].copy()
+        if s in char.cleared:  # taken out of the body on purpose: where it was led to is where it should be
+            p[:3, 3] += char.cleared[s][f]
         p = back @ (char.home[f] @ p)
         asked.append({"joint": names_["hand." + s], "side": s, "at": round(t, 3), "frame": f, "point": [round(float(x), 6) for x in to_engine(p[:3, 3])]})
     looks = []
