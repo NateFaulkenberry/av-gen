@@ -9,7 +9,7 @@ namespace {
 
 // Legs and leaves meet a little outside the body itself.
 constexpr float kWider = 1.35f;
-constexpr float kLeast = 0.2f; // metres
+constexpr float kLeast = 0.4f; // metres: anything narrower falls between the texels of the map it is drawn into
 
 // A body off the ground passes over what grows there.
 float reachDown(float above) { return 1.0f - glm::smoothstep(0.1f, 0.8f, above); }
@@ -24,6 +24,8 @@ Press pressOf(const glm::vec3& base, const glm::vec3& direction, float radius, f
 }
 
 } // namespace
+
+Press pressFrom(const PathSample& s) { return pressOf(s.position, s.direction, s.radius, s.above, 0.5f); }
 
 float springBack(float age) {
     if (age <= 0.0f) {
@@ -57,13 +59,25 @@ void pressesAt(const ContactLog& log, std::span<const Present> present, double n
         if (age < 0.0f) {
             continue;
         }
-        Press p = pressOf(s.position, s.direction, s.radius, s.above, 0.5f);
+        Press p = pressFrom(s);
         p.amount *= springBack(age);
         if (std::abs(p.amount) > 1e-3f) {
             out.push_back(p);
         }
     }
 }
+
+void trailOf(const Present& body, float speed, float length, std::vector<Press>& out) {
+    out.push_back(pressOf(body.base, body.direction, body.radius, body.above, body.moving ? 0.5f : 0.0f));
+    constexpr float kEvery = 0.25f;
+    for (float back = kEvery; back <= length && speed > 0.0f; back += kEvery) {
+        Press p = pressOf(body.base - body.direction * back, body.direction, body.radius, body.above, 0.5f);
+        p.amount *= springBack(back / speed);
+        out.push_back(p);
+    }
+}
+
+float plantGive(float height) { return 0.95f / (1.0f + std::pow(std::max(height, 0.0f) / 1.4f, 2.2f)); }
 
 glm::vec2 pushAt(std::span<const Press> presses, const glm::vec2& at) {
     glm::vec4 most(0.0f); // towards +x, -x, +z, -z

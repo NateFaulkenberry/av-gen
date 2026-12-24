@@ -865,7 +865,10 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     // wind bend or an FXL displacement. Without them the chain is the instance and the object matrix, an affine map
     // whose finite-difference normal is nRef (J^-T n) up to rounding, so the two neighbour evaluations are skipped
     // and nRef is the normal. All three tests are uniform per draw.
-    let bends = deforms || proc.windSway.w > 0.5 ||
+    // ADR-3235: read here with the rest, before the chain (see the handedness note above).
+    let pressed = plantsPressed() && !isFiber && !isPoint;
+    let pressScale = inst.scale.y * length(object.model[1].xyz);
+    let bends = deforms || proc.windSway.w > 0.5 || pressed ||
                 (object.fxA.z != 0.0 && (u32(object.fxA.z + 0.5) & FX_DISPLACE) != 0u);
     let needNormal = (!depthOnly || proc.timeInfo.w > 0.5) && bends;
     // The chain's evaluations. A mesh: the point (0), the two finite-difference neighbours when the normal is
@@ -931,6 +934,21 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     if (!needNormal) {
         p1 = p0;
         p2 = p0;
+    }
+
+    // ---- ADR-3235: what passes leans on it ----
+    // Read where this vertex stands, so a wide clump is pressed on the side that was touched.
+    var pressPrev = vec3<f32>(0.0);
+    if (pressed) {
+        let stands = p0;
+        p0 = p0 + pressLean(srcPos.y, stands, pressScale, 0);
+        if (needNormal) {
+            p1 = p1 + pressLean(srcPos.y + t1.y * eps, stands, pressScale, 0);
+            p2 = p2 + pressLean(srcPos.y + t2.y * eps, stands, pressScale, 0);
+        }
+        if (!skipVelocity) {
+            pressPrev = pressLean(srcPos.y, pPrevChain, pressScale, 1);
+        }
     }
 
     // ---- ADR-055 Tier 0 wind ----
@@ -1022,7 +1040,7 @@ fn procVertex(in: VertexIn, instanceIndex: u32, depthOnly: bool) -> ProcVertexOu
     }
     // Velocity covers camera, object, instance and deformation motion: the same chain evaluated
     // with last frame's time and last frame's object matrix (ADR-035).
-    var pPrev = pPrevChain;
+    var pPrev = pPrevChain + pressPrev;
     if (proc.windSway.w > 0.5) {
         pPrev = pPrev + bendDisplacement(srcPos.y, bendPrev, proc.windTiming, proc.windPlant, inst.scale.y);
     }
@@ -1493,6 +1511,9 @@ fn wireSurfacePoint(pIn: vec3<f32>, nIn: vec3<f32>, inst: InstanceRecord, record
     let nRef = normalize((object.normalMatrix * vec4<f32>(nInst, 0.0)).xyz);
     let now = proc.timeInfo.x;
     var p = deformChain(srcPos, n, nRef, inst, now, object.model);
+    if (plantsPressed()) {
+        p = p + pressLean(srcPos.y, p, inst.scale.y * length(object.model[1].xyz), 0);
+    }
     if (proc.windSway.w > 0.5) {
         let root = (object.model * vec4<f32>(inst.position.xyz, 1.0)).xyz;
         let w = windSampleAt(root, now - proc.windTiming.x);

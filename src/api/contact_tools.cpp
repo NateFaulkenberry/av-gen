@@ -11,6 +11,7 @@
 #include "api/version.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "contact/press.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -293,6 +294,61 @@ json contactJson(const ContactScan& scan, std::size_t index) {
     return out;
 }
 
+// How a brushed plant leant: the most of it while it was touched, 0 upright and 1 flat, and when it stood again.
+struct Lean {
+    float most = 0.0f;
+    double upright = 0.0;
+    float height = 0.0f;
+    float givesWay = 1.0f;
+};
+
+class Leans {
+public:
+    explicit Leans(const ContactScan& scan) : scan_(scan) {
+        for (std::uint32_t p = 0; p < scan.plants.size(); ++p) {
+            const contact::Plant& plant = scan.plants[p];
+            byName_[{scan.plants.kind(plant).node, plant.instance}] = p;
+        }
+    }
+    [[nodiscard]] Lean of(const Record& r) {
+        Lean out;
+        const auto it = byName_.find({scan_.log.name(r.other), r.instance});
+        if (it == byName_.end()) {
+            return out;
+        }
+        const contact::Plant& plant = scan_.plants[it->second];
+        out.height = plant.height;
+        out.givesWay = scan_.plants.kind(plant).givesWay;
+        const float gives = contact::plantGive(plant.height) * out.givesWay;
+        const double end = std::min(r.end, scan_.seconds);
+        const auto& path = scan_.log.path();
+        // The body's own samples, each at the moment it was there: the nearest of them leant on the plant the hardest.
+        for (std::size_t i = firstAt(r.begin - 1.0); i < path.size() && path[i].at <= end; ++i) {
+            if (path[i].entity == r.entity) {
+                const contact::Press p = contact::pressFrom(path[i]);
+                out.most = std::max(out.most, glm::length(contact::pushAt({&p, 1}, {plant.root.x, plant.root.z})) * gives);
+            }
+        }
+        out.most = std::min(out.most, 1.0f);
+        out.upright = end + contact::kSpringBackSeconds;
+        return out;
+    }
+
+private:
+    [[nodiscard]] std::size_t firstAt(double t) const {
+        std::size_t lo = 0;
+        std::size_t hi = scan_.log.path().size();
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            scan_.log.path()[mid].at < t ? lo = mid + 1 : hi = mid;
+        }
+        return lo;
+    }
+    const ContactScan& scan_;
+    std::map<std::pair<std::string, std::int32_t>, std::uint32_t> byName_;
+};
+constexpr float kLeantAtAll = 0.02f; // under this nobody sees it
+
 json crowdJson(const ContactScan& scan, const Range& range) {
     const contact::CrowdTotals totals = scan.crowd.between(range.from, range.to);
     std::map<std::string, std::size_t> kinds;
@@ -463,13 +519,24 @@ ToolResult query(const json& args, ai::ToolContext& ctx) {
     }
     if (with == With::Plant) {
         std::map<std::string, std::set<std::int32_t>> plants;
+        std::map<std::string, Lean> leant;
+        Leans leans(scan);
         for (const std::size_t i : found) {
             const Record& r = scan.log.records()[i];
             plants[scan.log.name(r.other)].insert(r.instance);
+            if (r.state == State::Touched) {
+                const Lean lean = leans.of(r);
+                Lean& most = leant[scan.log.name(r.other)];
+                most.most = std::max(most.most, lean.most);
+                most.upright = std::max(most.upright, lean.upright);
+            }
         }
         json byName = json::array();
         for (const auto& [name, instances] : plants) {
-            json row{{"node", name}, {"plants", instances.size()}};
+            json row{{"node", name}, {"plants", instances.size()}, {"bend", rounded(leant[name].most, 100.0)}};
+            if (leant[name].most >= kLeantAtAll) {
+                row["uprightAt"] = rounded(leant[name].upright);
+            }
             if (*instances.begin() >= 0) {
                 std::vector<std::int32_t> some(instances.begin(), instances.end());
                 some.resize(std::min<std::size_t>(some.size(), 100));
@@ -846,7 +913,12 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
     }
     const ContactScan& scan = *asked.scan;
     const std::string surface = args.value("surface", std::string{});
+    const auto limit = static_cast<std::size_t>(args.value("limit", std::int64_t{40}));
     std::size_t touched = 0;
+    std::size_t fired = 0;
+    std::size_t held = 0;
+    json answers = json::array();
+    Leans leans(scan);
     std::optional<std::size_t> nearest;
     std::map<std::string, std::size_t> surfaces;
     for (std::size_t i = 0; i < scan.log.records().size(); ++i) {
@@ -862,17 +934,43 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             continue;
         }
         touched += r.state == State::Touched ? 1u : 0u;
+        if (r.state == State::Touched && r.with == With::Plant) {
+            const Lean lean = leans.of(r);
+            const bool did = lean.most >= kLeantAtAll;
+            ++(did ? fired : held);
+            if (answers.size() < limit) {
+                json one{{"contact", scan.log.idOf(r)}, {"do", "bend"}, {"other", scan.log.name(r.other)}, {"at", rounded(r.begin)}, {"fired", did}};
+                if (r.instance >= 0) {
+                    one["instance"] = r.instance;
+                }
+                if (did) {
+                    one["bend"] = rounded(lean.most, 100.0);
+                    one["uprightAt"] = rounded(lean.upright);
+                } else if (lean.givesWay <= 0.0f) {
+                    one["reason"] = "stands_firm";
+                    one["detail"] = "Its motion says givesWay 0.";
+                } else if (contact::plantGive(lean.height) * lean.givesWay < 2.0f * kLeantAtAll) {
+                    one["reason"] = "too_tall";
+                    one["detail"] = fmt::format("A plant {:.1f} m tall hardly gives way to a body. A motion block with a higher givesWay makes it.", lean.height);
+                } else {
+                    one["reason"] = "too_light";
+                    one["detail"] = "The body only grazed its edge.";
+                }
+                answers.push_back(std::move(one));
+            }
+        }
         if (r.state != State::Touched && r.reason != contact::Reason::NoGround &&
             (!nearest || r.gap < scan.log.records()[*nearest].gap)) {
             nearest = i;
         }
     }
     json out = head(scan, range);
-    out["fired"] = 0;
-    out["suppressed"] = 0;
-    out["responses"] = json::array();
+    out["fired"] = fired;
+    out["suppressed"] = held;
+    out["responses"] = std::move(answers);
     out["contacts"] = touched;
-    std::string detail = "Contacts are recorded, and nothing answers them yet: no plant bends, no mark is left and no sound plays because of one.";
+    std::string detail = fmt::format("{} plant(s) bent aside{}. Plants are what answers a contact: no mark is left and no sound plays because of one.",
+                                     fired, held > 0 ? fmt::format(", and {} brushed did not", held) : "");
     if (touched == 0) {
         detail = surface.empty() ? "Nothing was touched in this range, so there was nothing to answer."
                                  : fmt::format("Nothing made of {} was touched in this range, so there was nothing to answer.", surface);
@@ -948,7 +1046,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"nearMisses", schema::integer("Steps that should have touched and did not")},
                       {"contacts", anything("[{id, kind, with, other, surface, begin, end, point, intensity}], in order")},
                       {"nextOffset", schema::integer("Pass as offset for the next page")},
-                      {"plants", anything("With with: 'plant': [{node, plants, instances}]")},
+                      {"plants", anything("With with: 'plant': [{node, plants, instances, bend, uprightAt}]: bend is the most any of them leant, 0 upright and 1 flat; uprightAt is the second the last of them stands straight again")},
                       {"crowd", anything("What the crowd touched, counted")},
                       {"why", schema::string("Why nothing matched")}}),
         query);
@@ -975,13 +1073,15 @@ void registerContactTools(ai::ToolRegistry& registry) {
 
     json responseArgs = rangeSchema();
     responseArgs["surface"] = schema::string("Only contacts with this surface");
+    responseArgs["limit"] = schema::integer("Most responses listed (default 40)", 0, 500);
     add(registry, "contact.responses", "What answered the contacts",
         "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. "
-        "Contacts are recorded in every scene; an answer of none says how many there were and what they were with.",
+        "Plants bend aside by themselves, imported ones too, and spring back; each says how far. An answer of none says how "
+        "many contacts there were and what they were with.",
         schema::object(responseArgs),
         answerSchema({{"fired", schema::integer("Responses that happened")},
                       {"suppressed", schema::integer("Responses held back")},
-                      {"responses", anything("Each response, with its contact")},
+                      {"responses", anything("[{contact, do, other, instance, at, fired, bend, uprightAt, reason, detail}], in order")},
                       {"contacts", schema::integer("Contacts that could have been answered")},
                       {"nearest", anything("The nearest miss, when nothing touched")},
                       {"surfaces", anything("What was touched in the range, by surface")}}),

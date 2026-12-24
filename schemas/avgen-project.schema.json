@@ -384,6 +384,11 @@
           "minimum": 0.0,
           "type": "number"
         },
+        "givesWay": {
+          "description": "How far it leans from a body passing through it: 1 (the default) as far as a plant of its height would, 0 not at all.",
+          "minimum": 0.0,
+          "type": "number"
+        },
         "gustResponse": {
           "description": "How much of a gust it takes on top of the steady flow.",
           "minimum": 0.0,

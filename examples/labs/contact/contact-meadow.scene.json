@@ -1,0 +1,319 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "contact-meadow",
+ "camera": {
+  "mode": 1,
+  "position": [
+   -2.5,
+   2.1,
+   9.5
+  ],
+  "target": [
+   -1.5,
+   0.8,
+   0.0
+  ],
+  "fov": 42.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "intensity": 1.0,
+  "skyIntensity": 1.0,
+  "sky": {
+   "enabled": true,
+   "background": true,
+   "zenithColor": [
+    0.1,
+    0.22,
+    0.42
+   ],
+   "horizonColor": [
+    0.55,
+    0.62,
+    0.62
+   ],
+   "groundColor": [
+    0.05,
+    0.07,
+    0.05
+   ],
+   "haze": 0.4,
+   "sunColor": [
+    1.0,
+    0.86,
+    0.66
+   ],
+   "sunIntensity": 12.0
+  }
+ },
+ "wind": {
+  "enabled": true,
+  "speed": 0.35
+ },
+ "nodes": [
+  {
+   "name": "ground",
+   "kind": "gltf",
+   "asset": "../../../assets/contact-lab/meadow.glb"
+  },
+  {
+   "name": "grass",
+   "kind": "procedural",
+   "procedural": {
+    "source": {
+     "kind": "mesh",
+     "asset": "../../../assets/kenney/grass_large.glb"
+    },
+    "distribution": {
+     "kind": "grid",
+     "gridCount": [
+      72,
+      1,
+      60
+     ],
+     "gridSpacing": [
+      0.27,
+      1.0,
+      0.27
+     ]
+    },
+    "variation": {
+     "seed": 5,
+     "position": [
+      0.13,
+      0.0,
+      0.13
+     ],
+     "rotation": [
+      0.0,
+      3.14,
+      0.0
+     ],
+     "uniformScale": 0.35
+    },
+    "sourceTransform": {
+     "scale": [
+      2.6,
+      3.4,
+      2.6
+     ]
+    },
+    "motion": {
+     "windSensitivity": 0.5,
+     "tipAmplitude": 0.12
+    }
+   },
+   "position": [
+    -3.5,
+    0.0,
+    1.5
+   ]
+  },
+  {
+   "name": "bush 1",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/plant_bushLarge.glb",
+   "position": [
+    -1.2,
+    0.0,
+    1.1
+   ],
+   "scale": [
+    2.4,
+    2.4,
+    2.4
+   ]
+  },
+  {
+   "name": "bush 2",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/plant_bushDetailed.glb",
+   "position": [
+    2.6,
+    0.0,
+    2.7
+   ],
+   "scale": [
+    2.2,
+    2.2,
+    2.2
+   ]
+  },
+  {
+   "name": "bush 3",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/plant_bushLarge.glb",
+   "position": [
+    -6.5,
+    0.0,
+    3.2
+   ],
+   "scale": [
+    2.8,
+    2.8,
+    2.8
+   ]
+  },
+  {
+   "name": "bush 4",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/plant_bushSmall.glb",
+   "position": [
+    4.9,
+    0.0,
+    1.0
+   ],
+   "scale": [
+    2.4,
+    2.4,
+    2.4
+   ]
+  },
+  {
+   "name": "bush 5",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/plant_bushDetailed.glb",
+   "position": [
+    -4.2,
+    0.0,
+    -1.6
+   ],
+   "scale": [
+    2.4,
+    2.4,
+    2.4
+   ]
+  },
+  {
+   "name": "rock 1",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/rock_largeA.glb",
+   "position": [
+    -11.0,
+    -0.09997494415226552,
+    -7.0
+   ],
+   "scale": [
+    4.0,
+    4.0,
+    4.0
+   ]
+  },
+  {
+   "name": "rock 2",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/rock_tallB.glb",
+   "position": [
+    11.5,
+    -0.1,
+    5.0
+   ],
+   "scale": [
+    4.0,
+    4.0,
+    4.0
+   ]
+  },
+  {
+   "name": "rock 3",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/rock_largeC.glb",
+   "position": [
+    1.5,
+    -0.09981701508225452,
+    -13.0
+   ],
+   "scale": [
+    5.0,
+    5.0,
+    5.0
+   ]
+  },
+  {
+   "name": "visitor",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -9.0,
+    0.0,
+    1.9
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.25,
+    "cullDistance": 0.0
+   }
+  },
+  {
+   "name": "craft",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/ufo.gltf",
+   "position": [
+    5.5,
+    9.0,
+    -5.0
+   ],
+   "scale": [
+    0.009,
+    0.009,
+    0.009
+   ]
+  }
+ ],
+ "entities": [
+  {
+   "name": "visitor",
+   "node": "visitor",
+   "seed": 7,
+   "clips": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "turn": "Idle"
+   },
+   "gait": {
+    "walkSpeed": 1.06,
+    "runSpeed": 2.3,
+    "accel": 2.0,
+    "decel": 3.0,
+    "matchRate": true,
+    "rateMin": 0.5,
+    "rateMax": 1.6,
+    "blend": 0.25
+   },
+   "behaviors": [
+    {
+     "kind": "motionScript",
+     "segments": [
+      {
+       "seconds": 1.0
+      },
+      {
+       "seconds": 11.0,
+       "speed": 1.1
+      },
+      {
+       "seconds": 1.5,
+       "turn": 1.0
+      },
+      {
+       "seconds": 4.0,
+       "speed": 1.1
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

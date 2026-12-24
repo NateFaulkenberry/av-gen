@@ -219,6 +219,49 @@ TEST_CASE("measure: what recording contacts costs, and a live run against the sc
                log.records().size(), contacts, unmatched, at(late, 0.5), at(late, 0.95), at(late, 1.0), at(apart, 0.5), at(apart, 0.95), at(apart, 1.0));
 }
 
+// What plants answering costs each frame of a play, and a seek, on the processor. AVGEN_CONTACT_SCENE names the piece.
+TEST_CASE("measure: what bending plants costs", "[.][contact-press-cost]") {
+    const std::filesystem::path file = subject();
+    std::vector<double> frame[2], seek[2];
+    std::size_t most = 0;
+    std::size_t plants = 0;
+    bool records = false;
+    for (int round = 0; round < 3; ++round) {
+        for (const int on : {0, 1}) {
+            auto engine = opened(file);
+            engine->composition()->setContactResponses(on != 0);
+            engine->setSeekFrameRate(60.0);
+            engine->seekSeconds(0.0);
+            FixedStepClock clock(60.0);
+            clock.restartAt(0.0);
+            for (double now = 0.0; now < 10.0;) {
+                const FrameTime t = engine->tick(clock);
+                engine->setViewport(640, 360);
+                const double ms = millisecondsOf([&] { engine->update(t); });
+                if (now > 1.0) {
+                    frame[on].push_back(ms);
+                }
+                now = t.renderTime;
+                most = std::max(most, engine->composition()->scene().presses.now.size());
+            }
+            if (on != 0) {
+                records = engine->composition()->contacts() != nullptr;
+                plants = records ? engine->composition()->contacts()->plants().size() : 0;
+            }
+            seek[on].push_back(millisecondsOf([&] { engine->seekSeconds(20.0); }));
+        }
+    }
+    for (auto& v : frame) {
+        std::sort(v.begin(), v.end());
+    }
+    const auto at = [](const std::vector<double>& v, double q) { return v[static_cast<std::size_t>(q * static_cast<double>(v.size() - 1))]; };
+    fmt::print("PRESSES {}\n  records {}, {} plants, at most {} presses in a frame\n", file.filename().string(), records, plants, most);
+    fmt::print("  a played frame: median {:.3f} ms without, {:.3f} ms with; 95% {:.3f} and {:.3f}\n", at(frame[0], 0.5), at(frame[1], 0.5),
+               at(frame[0], 0.95), at(frame[1], 0.95));
+    fmt::print("  a seek to 20 s: {:.1f} ms without, {:.1f} ms with\n", *std::min_element(seek[0].begin(), seek[0].end()),
+               *std::min_element(seek[1].begin(), seek[1].end()));
+}
+
 // Which way of getting to a second changes what touched what, and where everyone stands. AVGEN_CONTACT_SCENE names the piece.
 TEST_CASE("measure: contacts by every way of getting there", "[.][contact-ways]") {
     const std::filesystem::path file = subject();

@@ -183,6 +183,8 @@ test is two subtractions and a compare.
 
 ### Disturbance
 
+*(Replaced by ADR-3235: the camera now presses plants through the contact map, and the disturbance set is gone.)*
+
 `Disturbance{position, direction, radius, strength, duration}` decays as `(1 - (d/r)^2)^2` in space
 — smooth at the rim, so a plant never snaps as the radius passes it — and as `(1 - age/duration)^2`
 in time. One with no direction pushes radially out from its centre, which is what a landing body or

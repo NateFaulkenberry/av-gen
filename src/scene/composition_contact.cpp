@@ -49,6 +49,7 @@ contact::Plant plantIn(const Box& box, std::uint32_t kind, std::int32_t instance
     p.root = glm::vec3(0.5f * (box.lo.x + box.hi.x), box.lo.y, 0.5f * (box.lo.z + box.hi.z));
     p.height = s.y;
     p.radius = contact::plantReach(s.y, 0.25f * (s.x + s.z));
+    p.spread = 0.25f * (s.x + s.z);
     p.kind = kind;
     p.instance = instance;
     return p;
@@ -85,13 +86,40 @@ Growth growthOf(const CompositionNode& node, const std::filesystem::path& asset)
 } // namespace
 
 void Composition::setContactRecording(bool on) {
-    if (on == (contacts_ != nullptr)) {
+    if (on == contactsWanted_) {
         return;
     }
+    contactsWanted_ = on;
     contacts_ = on ? std::make_unique<contact::Recorder>() : nullptr;
     contactSlots_.clear();
     contactKey_ = 0;
     contactsStale_ = true;
+}
+
+void Composition::setContactResponses(bool on) {
+    if (on == contactResponses_) {
+        return;
+    }
+    contactResponses_ = on;
+    contactsStale_ = true;
+}
+
+void Composition::prepareContacts() {
+    if (contacts_ == nullptr) {
+        if (!contactsWanted_ && !contactResponses_) {
+            contactsStale_ = false;
+            return;
+        }
+        contacts_ = std::make_unique<contact::Recorder>();
+        contactKey_ = 0;
+        contactsStale_ = true;
+    }
+    refreshContacts();
+    if (!contactsWanted_ && !(contactResponses_ && contactsRespond_)) {
+        contacts_.reset();
+        contactSlots_.clear();
+        contactBodies_.clear();
+    }
 }
 
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }
@@ -237,6 +265,13 @@ void Composition::refreshContacts() {
         return -1;
     };
 
+    const bool something = !crowd.empty() || windSetting_.wake.enabled || std::any_of(moves.begin(), moves.end(), [](std::uint8_t m) { return m != 0; });
+    if (!something && !contactsWanted_) { // nobody to pass anything
+        contactsRespond_ = false;
+        contactsStale_ = false;
+        return;
+    }
+
     // What moves may come and go, and is asked again at every step; the parts it is made of and what stays are as they start.
     const auto shown = [&](std::size_t i) {
         const int mover = movingRoot(i);
@@ -275,6 +310,13 @@ void Composition::refreshContacts() {
     }
     contactKey_ = h;
     contactsStale_ = false;
+
+    for (Entity& entity : scene_.entities) {
+        entity.press = {};
+    }
+    for (ProceduralGeometry& pg : scene_.procedurals) {
+        pg.pressGive = 0.0f;
+    }
 
     // ---- the bodies ----
     std::vector<contact::Body> bodies;
@@ -365,7 +407,19 @@ void Composition::refreshContacts() {
         if (node.kind == NodeKind::Gltf || node.kind == NodeKind::Scene || node.kind == NodeKind::City) {
             Box whole;
             std::string plantMaterial;
-            std::map<std::string, std::pair<Box, std::string>, std::less<>> parts; // plants the model names itself
+            struct Part {
+                Box box;
+                std::string material;
+                std::vector<std::size_t> meshes;
+            };
+            std::map<std::string, Part, std::less<>> parts; // plants the model names itself
+            std::vector<std::size_t> wholeMeshes;
+            const auto leans = [&](const Box& box, const std::vector<std::size_t>& meshes) {
+                for (const std::size_t e : meshes) {
+                    Entity& entity = scene_.entities[e];
+                    entity.press = {1.0f, box.lo.y - entity.transform.matrix()[3].y, std::max(box.size().y, 1e-3f)};
+                }
+            };
             for (std::size_t e = 0; e < range.entityCount; ++e) {
                 const Entity& entity = scene_.entities[range.firstEntity + e];
                 if (entity.mesh >= scene_.meshes.size() || entity.rig != kInvalidRig || entity.corruptEcho != 0 ||
@@ -381,6 +435,7 @@ void Composition::refreshContacts() {
                 if (nodeGrowth == Growth::Plant) {
                     whole.grow(glm::mat4(1.0f), box.lo, box.hi);
                     plantMaterial = plantMaterial.empty() ? entity.materialName : plantMaterial;
+                    wholeMeshes.push_back(range.firstEntity + e);
                     continue;
                 }
                 Growth growth = growthFromTags(node) == Growth::Solid ? Growth::Solid : contact::growthFromName(own);
@@ -389,9 +444,10 @@ void Composition::refreshContacts() {
                 }
                 if (growth == Growth::Plant && !isSheet(box)) {
                     // One plant for all the pieces the model gives one name.
-                    auto& part = parts[std::string(own)];
-                    part.first.grow(glm::mat4(1.0f), box.lo, box.hi);
-                    part.second = entity.materialName;
+                    Part& part = parts[std::string(own)];
+                    part.box.grow(glm::mat4(1.0f), box.lo, box.hi);
+                    part.material = entity.materialName;
+                    part.meshes.push_back(range.firstEntity + e);
                     continue;
                 }
                 const bool water = entity.style == MeshStyle::Water;
@@ -411,11 +467,13 @@ void Composition::refreshContacts() {
                         }
                     }
                 } else {
-                    plants.add(plantIn(whole, plants.addKind({node.name, contact::surfaceName(plantMaterial, node.name, "plant")}), -1));
+                    plants.add(plantIn(whole, plants.addKind({node.name, contact::surfaceName(plantMaterial, node.name, "plant"), scene_.entities[wholeMeshes.front()].sway.motion.givesWay}), -1));
+                    leans(whole, wholeMeshes);
                 }
             }
             for (const auto& [name, part] : parts) {
-                plants.add(plantIn(part.first, plants.addKind({node.name + "/" + name, contact::surfaceName(part.second, name, "plant")}), -1));
+                plants.add(plantIn(part.box, plants.addKind({node.name + "/" + name, contact::surfaceName(part.material, name, "plant"), scene_.entities[part.meshes.front()].sway.motion.givesWay}), -1));
+                leans(part.box, part.meshes);
             }
             continue;
         }
@@ -454,11 +512,14 @@ void Composition::refreshContacts() {
                 return t.matrix();
             };
             if (plant) {
-                const std::uint32_t kind = plants.addKind({what, contact::surfaceName({}, surfaceFrom, "plant")});
+                const std::uint32_t kind = plants.addKind({what, contact::surfaceName({}, surfaceFrom, "plant"), lead.motion.givesWay});
                 for (std::size_t k = 0; k < lead.instances.size(); ++k) {
                     Box box;
                     box.grow(placeOf(lead.instances[k]), local.lo, local.hi);
                     plants.add(plantIn(box, kind, static_cast<std::int32_t>(k)));
+                }
+                for (std::size_t k = first; k < first + count; ++k) {
+                    scene_.procedurals[k].pressGive = 1.0f;
                 }
                 return;
             }
@@ -531,6 +592,7 @@ void Composition::refreshContacts() {
     contactBodies_.assign(bodies.size(), {});
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
+    contactsRespond_ = !plants.empty();
     contacts_->configure(std::move(bodies), std::move(plants), std::move(solids));
 }
 
@@ -648,6 +710,66 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             straight.push_back(reached);
         }
         contacts_->measure(i, contactBodies_[i], joints, straight, drawnFeet_);
+    }
+}
+
+// ADR-3235. From the log and this instant alone, so a frame has the same presses however it was reached.
+void Composition::pressPlants(const FrameTime& time) {
+    Scene::Presses& out = scene_.presses;
+    if (contacts_ == nullptr || !contactResponses_ || !contactsRespond_) {
+        out.now.clear();
+        out.before.clear();
+        return;
+    }
+    if (time.renderTime != pressedAt_) { // a frame can be worked out twice: a look or a leg changed in it
+        std::swap(out.now, out.before);
+        pressedAt_ = time.renderTime;
+    }
+    contacts_->present(present_);
+    contact::pressesAt(contacts_->log(), present_, time.renderTime, out.now);
+
+    if (const wind::CameraWakeParams& wake = scene_.environment.wind.wake; wake.enabled) {
+        const Camera& camera = scene_.camera;
+        const contact::Ground ground = contactGround(camera.position, 2.0f * wake.radius);
+        const float above = ground.found ? camera.position.y - ground.point.y : 1.0e6f;
+        contact::Press p;
+        p.at = glm::vec2(camera.position.x, camera.position.z);
+        const glm::vec2 ahead = glm::vec2(camera.target.x, camera.target.z) - p.at;
+        p.along = glm::length(ahead) > 1e-4f ? 0.5f * glm::normalize(ahead) : glm::vec2(0.0f);
+        p.radius = std::max(wake.radius, 0.1f);
+        p.amount = 1.0f - glm::smoothstep(0.8f * p.radius, 1.6f * p.radius, above);
+        if (p.amount > 0.0f) {
+            out.now.push_back(p);
+        }
+    }
+
+    const auto nearPlants = [&](const glm::vec2& lo, const glm::vec2& hi) {
+        bool any = false;
+        contacts_->plants().near(lo, hi, [&](std::uint32_t) { any = true; });
+        return any;
+    };
+    std::erase_if(out.now, [&](const contact::Press& p) { return !nearPlants(p.at - p.radius, p.at + p.radius); });
+
+    // A crowd's people are not in the log: where each is going says where it was.
+    const crowd::CrowdState& state = crowd_.state();
+    for (std::size_t i = 0; i < crowd_.size(); ++i) {
+        contact::Present body;
+        body.base = crowd_.pose(i, time.renderTime).position;
+        body.radius = crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[i].group)].radius;
+        const float speed = glm::length(state.vel[i]);
+        const glm::vec2 way = speed > 0.05f ? state.vel[i] / speed : glm::vec2(0.0f);
+        body.direction = glm::vec3(way.x, 0.0f, way.y);
+        body.moving = speed > 0.05f;
+        const glm::vec2 at(body.base.x, body.base.z);
+        const float trail = std::min(speed * 0.6f, 2.0f); // as long as it takes them to be upright the first time
+        const glm::vec2 far = at - way * trail;
+        const glm::vec2 pad(2.0f * body.radius + 0.2f);
+        if (nearPlants(glm::min(at, far) - pad, glm::max(at, far) + pad)) {
+            contact::trailOf(body, speed, trail, out.now);
+        }
+    }
+    if (time.deltaTime <= 0.0) {
+        out.before = out.now;
     }
 }
 

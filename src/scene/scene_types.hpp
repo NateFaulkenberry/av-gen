@@ -594,6 +594,15 @@ struct Entity {
         wind::VegetationMotion motion;
     };
     Sway sway;
+    // ADR-3235: a plant that leans when something passes (scene::Scene::presses). Set where contacts are set up, never
+    // saved. `rootAbove` and `height` are the whole plant's, the same on every mesh of it, so it bends as one.
+    struct Press {
+        float give = 0.0f;      // 0 does not lean; 1 leans as far as a plant of its height does
+        float rootAbove = 0.0f; // metres from the entity's origin up to the root, in the world
+        float height = 1.0f;    // metres
+        [[nodiscard]] bool operator==(const Press&) const = default;
+    };
+    Press press;
     // ADR-376: what the tree does when it is not moving. Shares `wind`'s origin/height/radius --
     // one body, one frame, so the two cannot disagree about where the tree is. Both intensities
     // default to 0, which is the state of every entity in every scene that has not asked.

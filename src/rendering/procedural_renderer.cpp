@@ -735,12 +735,8 @@ struct ProceduralRenderer::Impl {
     double lastGeneratorMs = -1.0;  // ADR-1117: the latest completed generator-pass measurement
     bool passThisFrame = false;      // an effector pass was encoded in the current update()
     bool cullPassThisFrame = false;  // a cull pass was encoded in the current update()
-    // ADR-056: the disturbance set is frame-global -- a body pushing through the valley pushes
-    // through every layer of it -- and so is the ceiling on how many plants may be simulated at
-    // once, because what has to stay bounded is the frame and not the meadow.
-    wind::DisturbanceField disturbances;
-    glm::vec3 lastCameraPosition{0.0f};
-    bool hasLastCamera = false;
+    // ADR-056: the ceiling on how many plants may be simulated at once is frame-global, because what has to stay
+    // bounded is the frame and not the meadow.
     int simRemaining = 0;
     std::uint32_t viewportWidth = 1920;
     std::uint32_t viewportHeight = 1080;
@@ -2987,20 +2983,8 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         gpu::writeBuffer(queue, im.shadowVolumes, 0, &volumes, sizeof(volumes));
     }
 
-    // ---- ADR-056: the wind field, the disturbance set and the frame's simulation budget ----
+    // ---- ADR-056: the wind field and the frame's simulation budget ----
     const wind::WindUniforms frameWind = wind::packWind(scene.environment.wind);
-    const float simDt = std::clamp(static_cast<float>(time.deltaTime), 1e-5f, 0.25f);
-    im.disturbances.advance(simDt);
-    if (scene.environment.wind.wake.enabled) {
-        // The first use case: the camera walking through the vegetation. Its velocity is taken from
-        // where it was last frame rather than from any camera rig, so it works for a keyframed
-        // camera, a live one and a scripted flythrough alike.
-        const glm::vec3 velocity =
-            im.hasLastCamera ? (scene.camera.position - im.lastCameraPosition) / simDt : glm::vec3(0.0f);
-        im.disturbances.trackBody(scene.camera.position, velocity, scene.environment.wind.wake);
-    }
-    im.lastCameraPosition = scene.camera.position;
-    im.hasLastCamera = true;
     im.simRemaining = std::max(scene.environment.wind.simBudget, 0);
 
     // ---- ADR-108: the material parts of one asset are ONE spatial instance set ----------------
@@ -3184,8 +3168,12 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         wind::MotionResponse windResponse;
         float windBaseY = 0.0f;
         float windExtent = 1.0f;
-        if (windActive) {
-            windResponse = wind::motionResponse(scene.environment.wind, object.motion);
+        const float givesWay = object.pressGive * object.motion.givesWay;
+        const bool leans = givesWay > 0.0f && scene.presses.any(); // ADR-3235
+        if (windActive || leans) {
+            if (windActive) {
+                windResponse = wind::motionResponse(scene.environment.wind, object.motion);
+            }
             // The height profile is measured in the space the deformer stack sees, which is after
             // the source transform (the layer's "make this thing 0.45 m tall" scale), so the bounds
             // have to travel through the same matrix.
@@ -3455,7 +3443,6 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             sf.wind = frameWind;
             sf.response = windResponse;
             sf.motion = object.motion;
-            sf.disturbances = &im.disturbances;
             state.sim.update(sf);
 
             // Clamped rather than assumed: the budget a layer is given varies with what the
@@ -3668,7 +3655,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         // further LOD level keeps its own mesh and the general path.
         bool slabDraw = false;
         if (object.slabs && object.source.kind == scene::PrimitiveKind::Box && object.source.bevel <= 0.0f &&
-            enabled == 0 && !windActive && scene.entityFx.recordForProcedural(i) == 0 &&
+            enabled == 0 && !windActive && !leans && scene.entityFx.recordForProcedural(i) == 0 &&
             !object.material.refraction.enabled() && im.pipelineSlab && im.pipelineSlabDepth &&
             im.pipelineSlabShadow) {
             if (const Impl::CachedMesh* slabMesh = im.ensureSlabMesh(object); slabMesh != nullptr) {
@@ -3810,6 +3797,9 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
             obj.toon0 = toon[0];
             obj.toon1 = toon[1];
             obj.toon2 = toon[2];
+        }
+        if (leans) {
+            obj.press = glm::vec4(givesWay, windBaseY, windExtent, 0.0f);
         }
         obj.optics = packOptics(m); // ADR-1143
         const PackedRefraction refraction = packRefraction(m, refractionDispersion_); // ADR-1603, ADR-1640

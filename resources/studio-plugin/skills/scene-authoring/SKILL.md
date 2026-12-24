@@ -217,6 +217,10 @@ landing. Ask instead of judging from a picture; nothing has to be set up first.
   step at other moments or end up somewhere else: tell the person, and do not rest a live show on an exact footfall.
 - Surfaces are named from materials. If an answer says "ground" where you expected moss, name the material "Moss". A
   model is a plant when its name or its material says so, or when its node has the tag `plant`; the tag `solid` says not.
+- Plants bend aside when something passes through them and spring back within three seconds, imported and scattered ones
+  alike; a tall tree hardly moves. `contact.responses` says which bent and how far. To change one, give its `motion` block
+  `givesWay`: 0 stands firm, 1 is what its height says, more bends further. A low camera pushes them aside too when the
+  scene's `wind` block has `"wake": {}`.
 
 ## Route audio to ideas, not to everything
 
