@@ -106,6 +106,8 @@ public:
         glm::vec3 lastSample{0.0f};
         bool sampled = false;
         float above = 0.0f; // from the ground, where the path was last sampled
+        bool went = false;  // and how it had come there
+        glm::vec3 way{0.0f, 0.0f, 1.0f};
         [[nodiscard]] bool operator==(const BodyMemory&) const = default;
     };
     // Everything the next step reads, and the log so far.

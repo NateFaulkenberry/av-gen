@@ -88,6 +88,7 @@ struct PathSample {
     float radius = 0.0f;
     float height = 0.0f;
     float above = 0.0f; // metres from the ground to its lowest point; far when nothing is under it
+    bool went = false;  // it came here over the ground, along `direction`: not where it began, and not straight down
     [[nodiscard]] bool operator==(const PathSample&) const = default;
 };
 
@@ -97,7 +98,7 @@ struct Present {
     glm::vec3 direction{0.0f, 0.0f, 1.0f};
     float radius = 0.0f;
     float above = 0.0f; // metres from the ground to its lowest point
-    bool moving = false;
+    float along = 0.0f; // 0..1: how much of what it presses goes along `direction`; the rest is outwards
 };
 
 // An append-only list whose snapshots share its chunks.

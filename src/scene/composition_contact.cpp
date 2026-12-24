@@ -846,11 +846,11 @@ void Composition::pressPlants(const FrameTime& time) {
         const float speed = glm::length(state.vel[i]);
         const glm::vec2 way = speed > 0.05f ? state.vel[i] / speed : glm::vec2(0.0f);
         body.direction = glm::vec3(way.x, 0.0f, way.y);
-        body.moving = speed > 0.05f;
+        body.along = glm::smoothstep(0.05f, 0.4f, speed);
         const glm::vec2 at(body.base.x, body.base.z);
-        const float trail = std::min(speed * 0.6f, 2.0f); // as long as it takes them to be upright the first time
+        const float trail = std::min(speed * 2.2f, 3.5f); // until they are upright
         const glm::vec2 far = at - way * trail;
-        const glm::vec2 pad(2.0f * body.radius + 0.2f);
+        const glm::vec2 pad(2.0f * body.radius + 0.5f);
         if (nearPlants(glm::min(at, far) - pad, glm::max(at, far) + pad)) {
             contact::trailOf(body, speed, trail, out.now);
         }

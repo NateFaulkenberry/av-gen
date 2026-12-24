@@ -79,13 +79,19 @@ TEST_CASE("a passing body presses aside what is beside it, and it swings back", 
         least = std::min(least, a.y);
         jump = std::max(jump, glm::length(a - last));
         last = a;
-        if (t > 5.4) { // it went by at two seconds
+        if (t > 6.2) { // it went by at two seconds
             CHECK(glm::length(a) < 1e-3f);
         }
     }
     CHECK(mostLeft > 0.3f);
     CHECK(least < -0.02f); // a little past upright
     CHECK(jump < 0.2f);    // a frame apart, nothing snaps
+    // A second after, the way it went can still be seen, right under it as well as beside it.
+    contact::Recorder w = pusher(0.4f);
+    for (int f = 0; f <= 180; ++f) {
+        stepTo(w, f / 60.0);
+    }
+    CHECK(glm::length(contact::pushAt(after(w, 3.0), {3.0f, 0.0f})) > 0.5f);
 }
 
 TEST_CASE("what is pressed is the same after a scrub, in any order", "[contact][press][seek][determinism][adr3235]") {
