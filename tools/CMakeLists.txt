@@ -137,6 +137,10 @@ target_link_libraries(avgen_charai_probe PRIVATE avgen_core)
 add_executable(avgen_motion motion_build.cpp)
 target_link_libraries(avgen_motion PRIVATE avgen_core)
 
+# PROOF (character animation research): the engine's joint positions for a clip, to compare with Blender's.
+add_executable(avgen_clip_joints clip_joints.cpp)
+target_link_libraries(avgen_clip_joints PRIVATE avgen_core)
+
 # TEMPORARY (docs/design/autonomous-character-animation.md, Phase A). The alien-leg IK probe:
 # can the analytic solver reach and hold a target on a chain whose joints are not each other's
 # ancestors? Delete it with the architecture it informs.
