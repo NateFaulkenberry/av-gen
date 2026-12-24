@@ -131,7 +131,12 @@ fn waterLinearDepthAt(uv: vec2<f32>) -> f32 {
 // Screen-space reflection, marched in world space against the opaque frame's linear depth. Returns the
 // reflected radiance and, in w, how much of it to trust: 0 where the ray leaves the frame, goes behind the
 // camera, or finds nothing within its reach (the environment reflection stands there instead).
-fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) -> vec4<f32> {
+//
+// `exact` (ADR-3198) is for a pixel's only ray. Many rays hide the march's steps behind a per-pixel start (`jitter`) and
+// average it away; one ray cannot, and drew it as a dither over the whole reflection. So the caller gives a lone ray a
+// fixed start, and here a step that carried it from in front of the scene to behind it is a crossing to refine however
+// deep it landed: without that, whether a thin thing was hit depended on where the steps happened to fall.
+fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32, exact: bool) -> vec4<f32> {
     if (water.params.z < 0.5) {
         return vec4<f32>(0.0);
     }
@@ -139,6 +144,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
     let steps = clamp(u32(water.cineB.z + 0.5), 8u, 160u);
     var prevS = 0.0;
     var hitS = -1.0;
+    var inFront = true; // the last step was in front of the scene
     for (var i = 0u; i < steps; i = i + 1u) {
         let k = (f32(i) + jitter) / f32(steps);
         let sDist = reach * k * k + 0.03;              // dense near the surface, where contact is
@@ -155,7 +161,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
         let qd = dot(q - frame.cameraPos.xyz, frame.cameraForward.xyz);
         let sd = waterLinearDepthAt(uv);
         let thick = max(0.35, sDist * 0.1);
-        if (qd > sd && qd - sd < thick) {
+        if (qd > sd && (qd - sd < thick || (exact && inFront))) {
             // refine between the last miss and this hit
             var lo = prevS;
             var hi = sDist;
@@ -172,9 +178,23 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32) ->
                     lo = mid;
                 }
             }
+            if (exact && qd - sd >= thick) {
+                // Where the crossing really is: on a surface the ray meets the scene's depth; past an edge it only
+                // slips behind something nearer, and goes on.
+                let qe = p + r * hi;
+                let ce = frame.viewProj * vec4<f32>(qe, 1.0);
+                let ne = ce.xy / max(ce.w, 1e-4);
+                let de = waterLinearDepthAt(vec2<f32>(ne.x * 0.5 + 0.5, 0.5 - ne.y * 0.5));
+                if (dot(qe - frame.cameraPos.xyz, frame.cameraForward.xyz) - de >= max(0.1, hi * 0.03)) {
+                    inFront = false;
+                    prevS = sDist;
+                    continue;
+                }
+            }
             hitS = hi;
             break;
         }
+        inFront = qd <= sd;
         prevS = sDist;
     }
     if (hitS < 0.0) {
@@ -225,6 +245,17 @@ fn vs_water(in: VertexIn) -> WaterOut {
     out.uv = in.uv;
     out.prevClip = frame.prevViewProj * (object.prevModel * vec4<f32>(local, 1.0));
     return out;
+}
+
+// The direction the sky is looked up in (ADR-3198). On level water (`level` 1) a ripple that would send the eye's ray
+// down sends it up again: it would only have met the water once more. Left pointing down it reads the half of the
+// environment that is ground, and drew the ground's colour as hard-edged brown patches on the far side of every ripple.
+// Mirrored in the horizon, the direction is continuous where a ripple crosses it. A falls' face (`level` 0) does look
+// down at the ground, and so does an eye under the water. The march against the scene keeps the true ray: what it hits
+// is there.
+fn waterSkyRay(v: vec3<f32>, n: vec3<f32>, level: f32) -> vec3<f32> {
+    let r = reflect(-v, n);
+    return vec3<f32>(r.x, mix(r.y, abs(r.y), level), r.z);
 }
 
 // ---- ripples -------------------------------------------------------------------------------
@@ -1118,9 +1149,13 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     screenUp = cascadeUp;
     // ---- cascade (ADR-985) end ----
     let nScreen = normalize(mix(screenUp, n, rippleKeep));
+    var level = select(1.0, 0.0, underwater); // 1 on water lying flat with the eye above it
+    // ---- cascade (ADR-985) begin ----
+    level = level * (1.0 - steep);
+    // ---- cascade (ADR-985) end ----
     var reflected = water.reflectTint.rgb * frame.styledSky.rgb;
     if (frame.envParams.w > 0.5) {
-        let r = reflect(-v, n);
+        let r = waterSkyRay(v, n, level);
         // Deliberately a mid mip rather than mip 0: a stylized surface wants the *shape* of the sky
         // and the moon in it, not a sharp second copy of the star field, and the roughness the
         // water carries is the right amount of blur to ask for.
@@ -1164,7 +1199,7 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     // reach: the sky or a distant range; a near bank there is not what this ray sees). The march's hits still win
     // over it below. Independent of the SSR switch: with `ssr` 0 (the ladder's Emergency) the sky stays in the river.
     if (water.mirror.x > 0.0 && !underwater) {
-        let rm = reflect(-v, nScreen);
+        let rm = waterSkyRay(v, nScreen, level);
         let cm = frame.viewProj * vec4<f32>(rm, 0.0);
         if (cm.w > 1e-4 && rm.y > 0.0) {
             let nm = cm.xy / cm.w;
@@ -1234,10 +1269,12 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         var wsum = 0.0;
         var peak = 0.0;
         for (var k = 0u; k < rays; k = k + 1u) {
-            let u = (f32(k) + fract(jitter * 7.13 + f32(k) * 0.618)) / f32(rays) - 0.5;
+            let lone = rays == 1u; // ADR-3198
+            let u = select((f32(k) + fract(jitter * 7.13 + f32(k) * 0.618)) / f32(rays) - 0.5, 0.0, lone);
             let nk = normalize(nScreen + along * (u * water.cineC.x));
             let rr = reflect(-v, nk);
-            let ssr = waterSsr(in.worldPos, rr, cineRough, fract(jitter + f32(k) * 0.37), reflectSpread);
+            let ssr = waterSsr(in.worldPos, rr, cineRough, select(fract(jitter + f32(k) * 0.37), 0.5, lone),
+                               reflectSpread, lone);
             acc = acc + ssr.rgb * ssr.w;
             wsum = wsum + ssr.w;
             peak = max(peak, dot(ssr.rgb * ssr.w, vec3<f32>(0.2126, 0.7152, 0.0722)));
