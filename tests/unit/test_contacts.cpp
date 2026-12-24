@@ -554,7 +554,7 @@ TEST_CASE("what writes contacts knows nothing of what reads them", "[contact][ad
         return out.str();
     };
     const std::set<std::string> detectors{"recorder.hpp", "recorder.cpp", "feet.hpp", "feet.cpp", "statics.hpp", "statics.cpp",
-                                          "contact_log.hpp", "contact_log.cpp"};
+                                          "planned.hpp", "planned.cpp", "contact_log.hpp", "contact_log.cpp"};
     for (const std::string& name : detectors) {
         std::istringstream lines(text(src / "contact" / name));
         for (std::string line; std::getline(lines, line);) {

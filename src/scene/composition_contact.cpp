@@ -94,6 +94,14 @@ void Composition::setContactRecording(bool on) {
     contactsStale_ = true;
 }
 
+void Composition::setPlannedContacts(std::vector<contact::Plan> plans) {
+    if (plans == plannedContacts_) {
+        return;
+    }
+    plannedContacts_ = std::move(plans);
+    contactsStale_ = true; // another list is another log, and no checkpoint of the old one fits it
+}
+
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }
 
 void Composition::setContactMeasuring(bool on) {
@@ -135,6 +143,7 @@ bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing
     const auto provider = static_cast<std::size_t>(std::max(memory.provider, 0));
     const bool matched = matchAsset_ != nullptr && provider == 0;
     out.rate = std::max(entity_.motionChainResult().result.playbackRate, 1e-3f);
+    out.played = std::numeric_limits<float>::max(); // what a body walks and idles by goes round
     if (matched) {
         const MotionDatabase& db = matchAsset_->db;
         if (memory.selection >= db.sampleClip.size()) {
@@ -269,6 +278,17 @@ void Composition::refreshContacts() {
     for (const ProceduralGeometry& pg : scene_.procedurals) {
         mix(pg.structureVersion);
         mix(pg.instances.size());
+    }
+    for (const contact::Plan& p : plannedContacts_) {
+        for (const contact::PlannedSide* side : {&p.who, &p.with}) {
+            mix(std::hash<std::string>{}(side->node));
+            mix(std::hash<std::string>{}(side->joint));
+            mixVec(side->point);
+        }
+        mix(std::hash<std::string>{}(p.part));
+        mix(std::bit_cast<std::uint64_t>(p.from));
+        mix(std::bit_cast<std::uint64_t>(p.to));
+        mix(p.exact ? 1u : 0u);
     }
     if (!contactsStale_ && h == contactKey_) {
         return;
@@ -531,7 +551,18 @@ void Composition::refreshContacts() {
     contactBodies_.assign(bodies.size(), {});
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
-    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids));
+    std::vector<contact::Plan> plans = plannedContacts_; // by node; the recorder knows a driven one by its entity
+    for (contact::Plan& p : plans) {
+        for (contact::PlannedSide* side : {&p.who, &p.with}) {
+            for (std::size_t i = 0; i < bodies.size(); ++i) {
+                if (contactSlots_[i].node->name == side->node) {
+                    side->node = bodies[i].name;
+                    break;
+                }
+            }
+        }
+    }
+    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans));
 }
 
 contact::Ground Composition::contactGround(const glm::vec3& from, float reach) const {
@@ -607,6 +638,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             body.playing.clip = rig.player.states()[static_cast<std::size_t>(state)].clip;
             body.playing.time = rig.player.stateTime(rig.clips, now);
             body.playing.rate = rig.player.currentSpeed();
+            body.playing.played = rig.player.stateTime(now);
             if (body.playing.clip < rig.clipContacts.size() && !rig.clipContacts[body.playing.clip].empty()) {
                 body.playing.contacts = &rig.clipContacts[body.playing.clip];
             }

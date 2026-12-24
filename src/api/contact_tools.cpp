@@ -695,6 +695,33 @@ std::optional<Nearest> nearestTo(const ContactScan& scan, const Range& range, Na
     return any ? std::optional<Nearest>(best) : std::nullopt;
 }
 
+// A hand somebody planned a contact for (ADR-3284), in a sentence.
+std::string plannedSentence(const ContactScan& scan, const Record& r) {
+    const std::string& other = scan.log.name(r.other);
+    const std::string& part = scan.log.name(r.part);
+    switch (r.reason) {
+    case contact::Reason::NotThere:
+        return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not in the scene then.", part, other, r.begin);
+    case contact::Reason::OutOfReach:
+        return fmt::format("Its {} was to meet {} at {:.2f} s and stopped {} away.", part, other, r.begin, centimetres(r.gap));
+    case contact::Reason::NotMeasured:
+        return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not drawing its performance exactly as made then, so whether "
+                           "they met is not known.", part, other, r.begin);
+    default:
+        return fmt::format("Its {} meets {} from {:.2f} s, {} apart.", part, other, r.begin, centimetres(r.gap));
+    }
+}
+
+// What to do about one that failed.
+std::string plannedAdvice(const Record& r) {
+    switch (r.reason) {
+    case contact::Reason::NotThere: return "show both characters at that second, and check that the contact names the other by the id of its sequence actor";
+    case contact::Reason::OutOfReach: return "place both with performance.actor from the same position, heading, start and speed";
+    case contact::Reason::NotMeasured: return "let both cues play with adjust final, blended in before the contact";
+    default: return {};
+    }
+}
+
 ToolResult explainTarget(const ContactScan& scan, const Range& range, const std::string& entity, const std::string& part,
                          const std::string& target) {
     json out = head(scan, range);
@@ -726,6 +753,19 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         const std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
         out["detail"] = detail;
         return ToolResult::ok(std::move(out), detail);
+    }
+    for (std::size_t i = 0; i < scan.log.records().size(); ++i) {
+        const Record& r = scan.log.records()[i];
+        if (r.origin == contact::Origin::Authored && r.state != State::Touched && within(r, range) && r.entity == who &&
+            scan.log.name(r.other) == target && (part.empty() || scan.log.name(r.part) == part)) {
+            const std::string detail = plannedSentence(scan, r);
+            out["answer"] = "attempted";
+            out["reason"] = contact::reasonName(r.reason);
+            out["contact"] = contactJson(scan, i);
+            out["detail"] = detail;
+            out["suggest"] = plannedAdvice(r);
+            return ToolResult::ok(std::move(out), detail);
+        }
     }
     std::string detail;
     if (!part.empty() && part.find("hand") != std::string::npos) {
@@ -795,6 +835,34 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
     if (!part.empty()) {
         if (std::find(body->parts.begin(), body->parts.end(), part) != body->parts.end()) {
             return explainFoot(scan, range, entity, part, at);
+        }
+        const NameId hand = scan.log.findName(part);
+        const NameId owner = scan.log.findName(entity);
+        bool planned = false;
+        for (std::size_t i = 0; hand != contact::kNoName && i < scan.log.records().size(); ++i) {
+            const Record& r = scan.log.records()[i];
+            if (r.entity != owner || r.part != hand || r.kind != Kind::Hand) {
+                continue;
+            }
+            planned = true;
+            if (r.begin <= at && r.end >= at) {
+                const std::string detail = plannedSentence(scan, r);
+                json out{{"answer", r.state == State::Touched ? "yes" : "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)},
+                         {"contact", contactJson(scan, i)}, {"detail", detail}};
+                if (r.state != State::Touched) {
+                    out["state"] = contact::stateName(r.state);
+                    out["reason"] = contact::reasonName(r.reason);
+                    out["suggest"] = plannedAdvice(r);
+                }
+                return ToolResult::ok(std::move(out), detail);
+            }
+        }
+        if (planned) {
+            json out{{"answer", "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)}};
+            out.update(lastAndNext(scan, owner, hand, at));
+            const std::string detail = fmt::format("This hand meets nothing at {:.2f} s.", at);
+            out["detail"] = detail;
+            return ToolResult::ok(std::move(out), detail);
         }
         if (part.find("hand") != std::string::npos) {
             json out{{"answer", "not attempted"}, {"entity", entity}, {"part", part}, {"at", at}};

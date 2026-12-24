@@ -41,6 +41,7 @@ a model; a rig posed at a lower rate at a distance is still posed at that rate.
 
 `tests/unit/test_clip_adjust.cpp`, on finished joints through the engine: `"fit"` against no field to the bit, played and
 sought, on two scenes; `"final"` against the same body with no layers; `"height"` moves legs only; no jump on the way in or out;
-play, seek and part-way starts equal to the bit at 60
-frames a second, and within 0.05 mm at 30 and 24. Known and left alone: after a body is handed back, its gait at 30 and 24 frames a
-second differs by up to 30 mm between a play and a seek, with or without `adjust`.
+play, seek and part-way starts equal to the bit at 60, 30 and 24 frames a second, with "fit" as with the others.
+
+An earlier version of this page said a handed-back body differs by up to 30 mm between a play and a seek at 30 and 24. That
+was the test's error: it did not tell the engine its frame rate (`setSeekFrameRate`, ADR-2239), as every render job does.

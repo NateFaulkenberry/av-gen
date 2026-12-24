@@ -7,6 +7,7 @@
 
 #include "contact/contact_log.hpp"
 #include "contact/feet.hpp"
+#include "contact/planned.hpp"
 #include "contact/statics.hpp"
 
 #include <glm/glm.hpp>
@@ -49,6 +50,7 @@ struct Playing {
     std::size_t clip = 0;
     float time = 0.0f; // clip seconds
     float rate = 1.0f; // clip seconds in a second
+    float played = 0.0f; // clip seconds since it began: before that there was no earlier turn of a loop
 };
 
 struct BodyStep {
@@ -61,7 +63,8 @@ struct BodyStep {
 class Recorder {
 public:
     void clear();
-    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids);
+    // `plans` name bodies by their `name` (ADR-3284).
+    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {});
     // Back to nothing having happened.
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
@@ -109,10 +112,11 @@ public:
     struct Snapshot {
         ContactLog log;
         std::vector<BodyMemory> bodies;
+        std::vector<PlanMemory> plans;
         double last = -1.0;
         [[nodiscard]] std::size_t bytes() const;
     };
-    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, last_}; }
+    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_}; }
     void restore(const Snapshot& snapshot);
 
 private:
@@ -126,6 +130,7 @@ private:
     void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
+    void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape);
     void leave(std::size_t body, double now);
@@ -139,6 +144,8 @@ private:
     FootLibrary feet_;
     ContactLog log_;
     std::vector<BodyMemory> memory_;
+    std::vector<Plan> plans_;
+    std::vector<PlanMemory> planned_; // as `plans_`
     std::vector<Shape> shapes_, before_; // scratch
     std::vector<std::uint8_t> jumped_;
     std::vector<Touching> touching_;

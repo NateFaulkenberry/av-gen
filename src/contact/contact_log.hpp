@@ -32,7 +32,15 @@ enum class State : std::uint8_t {
 };
 enum class Origin : std::uint8_t { Detected, Interaction, Authored };
 enum class With : std::uint8_t { Ground, Water, Plant, Character, Object };
-enum class Reason : std::uint8_t { None, AboveGround, LegAtFullReach, NoGround };
+enum class Reason : std::uint8_t {
+    None,
+    AboveGround,
+    LegAtFullReach,
+    NoGround,
+    NotThere,    // a planned contact (ADR-3284): one of the two is not in the scene at that second
+    OutOfReach,  // planned, and the two were too far apart
+    NotMeasured, // planned, and the scene may have moved the hand after the clip placed it
+};
 
 [[nodiscard]] const char* kindName(Kind kind);
 [[nodiscard]] const char* stateName(State state);

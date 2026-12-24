@@ -1949,6 +1949,39 @@
                       "description": "A clip name on the node's model. Empty: the model is left alone from here.",
                       "type": "string"
                     },
+                    "contacts": {
+                      "description": "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes them, on one of the two actors.",
+                      "items": {
+                        "properties": {
+                          "from": {
+                            "type": "number"
+                          },
+                          "joint": {
+                            "type": "string"
+                          },
+                          "part": {
+                            "description": "What contact answers call it; absent, from the joint's name.",
+                            "type": "string"
+                          },
+                          "point": {
+                            "description": "Where on the joint, in its own space.",
+                            "items": {
+                              "type": "number"
+                            },
+                            "type": "array"
+                          },
+                          "to": {
+                            "type": "number"
+                          },
+                          "with": {
+                            "description": "The other: actor (its id), joint and point.",
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "offset": {
                       "description": "Where in the clip it starts, in seconds.",
                       "type": "number"
