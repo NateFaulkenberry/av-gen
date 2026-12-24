@@ -754,6 +754,7 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
     }
     FixedStepClock clock(fps);
     clock.restartAt(seconds);
+    fresh->setSeekFrameRate(fps); // ADR-2239
     fresh->seekSeconds(seconds);
     const FrameTime t = fresh->tick(clock);
     fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
