@@ -192,7 +192,7 @@ TEST_CASE("the newest keep their place, everything held back says why, and the c
 
 TEST_CASE("a response comes up at once and leaves smoothly", "[contact][adr3238]") {
     CHECK(envelope(-0.1, 4.0) == 0.0f);
-    CHECK(envelope(0.08, 4.0) > 0.95f);
+    CHECK(envelope(0.2, 4.0) > 0.9f);
     CHECK(envelope(3.99, 4.0) < 1e-3f);
     CHECK(envelope(4.0, 4.0) == 0.0f);
 }

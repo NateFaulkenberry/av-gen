@@ -75,7 +75,9 @@ private:
         float glow;
         float size, speed, spread, fall;
         std::uint32_t seed;
-        std::uint32_t unused[3];
+        float wide;
+        std::uint32_t lies;
+        std::uint32_t unused;
     };
     static_assert(sizeof(GpuBurst) == 96);
     struct Array { // a storage buffer that grows, and its bind group

@@ -6351,10 +6351,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.drawCalls += ribbons_->stats().draws;
         // ADR-3238: the specks contacts throw. It binds a group 1 of its own.
         if (contactAnswers_->draw(rp, frameBindGroup_, scene.answers.bursts, scene.camera.position, static_cast<float>(time.deltaTime))) {
-            stats_.contactBursts = contactAnswers_->stats().bursts;
-            stats_.contactSpecks = contactAnswers_->stats().specks;
             stats_.drawCalls += contactAnswers_->stats().bursts;
         }
+        stats_.contactBursts = contactAnswers_->stats().bursts;
+        stats_.contactSpecks = contactAnswers_->stats().specks;
         // ADR-1862: a mesh's own triangle edges, read from the buffers the lit pass just drew. Nothing at all -- no
         // bind, no upload -- unless the scene's mesh wire is active (the gate).
         meshWire_->draw(rp, frameBindGroup_, scene, [this](scene::MeshId id) {

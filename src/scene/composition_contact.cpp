@@ -1100,6 +1100,11 @@ void Composition::answerContacts(const FrameTime& time) {
             b.at = c.point;
             b.normal = c.normal;
             b.along = c.direction;
+            if (c.with == contact::With::Plant) { // it shakes loose and goes up, not out of the side that was touched
+                b.normal = glm::normalize(glm::vec3(0.35f * c.normal.x, 1.0f, 0.35f * c.normal.z));
+                b.wide = 0.18f;
+                b.lies = false;
+            }
             b.color = r.color("color");
             b.glow = r.number("glow");
             b.count = std::max(1.0f, std::round(r.number("count") * hard));

@@ -307,6 +307,8 @@ bool ContactAnswersRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::Bin
         g.spread = b.spread;
         g.fall = b.fall;
         g.seed = b.seed;
+        g.wide = b.wide;
+        g.lies = b.lies ? 1u : 0u;
         bursts_.push_back(g);
         counts_.push_back(std::min(static_cast<std::uint32_t>(b.count), kPerBurst));
     }

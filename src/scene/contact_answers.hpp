@@ -25,6 +25,8 @@ struct ContactBurst {
     float count = 0.0f;
     float size = 0.03f, speed = 1.0f, life = 1.0f, spread = 0.5f, fall = 1.0f;
     float age = 0.0f;
+    float wide = 0.0f; // metres round `at` they start from: a plant lets go all over, a foot where it is
+    bool lies = true;  // `at` is on a surface and `normal` is its own: nothing goes through it
     std::uint32_t seed = 0;
 };
 

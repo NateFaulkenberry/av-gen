@@ -193,7 +193,13 @@ def night_scene():
     a = "../../../assets/"
     nodes = [{"name": "floor", "kind": "gltf", "asset": a + "contact-lab/moss-floor.glb",
               "waterMaterials": {"Pool": {"shallowColor": [0.03, 0.08, 0.10], "deepColor": [0.005, 0.015, 0.03], "clarity": 0.8,
-                                          "ripple": 0.2, "foam": 0.0}}}]
+                                          "ripple": 0.2, "foam": 0.0}}},
+             {"name": "young grass", "kind": "procedural",
+              "procedural": {"source": {"kind": "mesh", "asset": a + "kenney/grass.glb"},
+                             "distribution": {"kind": "grid", "gridCount": [44, 1, 22], "gridSpacing": [0.2, 1.0, 0.2]},
+                             "variation": {"seed": 9, "position": [0.1, 0.0, 0.1], "rotation": [0.0, 3.14, 0.0], "uniformScale": 0.45},
+                             "sourceTransform": {"scale": [0.8, 0.8, 0.8]}},
+              "position": [-5.0, 0.0, 2.0]}]
     for i, (model, x, z, s) in enumerate([("mushroom_redGroup", -6.6, 2.35, 3.0), ("mushroom_tanTall", -4.6, 1.5, 3.2), ("mushroom_tanGroup", -3.0, 2.3, 3.0),
                                           ("mushroom_redTall", -1.7, 1.5, 3.0), ("mushroom_tanGroup", -5.4, 4.3, 3.4), ("mushroom_red", 5.0, 3.9, 3.6)]):
         nodes.append({"name": f"mushroom {i + 1}", "kind": "gltf", "asset": f"{a}kenney/{model}.glb", "position": [x, 0.0, z], "scale": [s, s, s],
@@ -228,13 +234,13 @@ def night_scene():
         "contacts": {"rules": [
             {"name": "footlights", "when": {**foot, "surface": "moss", "entity": "visitor"},
              "do": [{"glow": {"color": [0.15, 1.0, 0.65], "intensity": 1.6, "radius": 0.55, "fade": 5.0}},
-                    {"burst": {"look": "spores", "count": 10, "size": 0.02}}]},
+                    {"burst": {"look": "spores", "count": 12, "size": 0.012}}]},
             {"name": "crowd lights", "when": {**foot, "entity": "walkers"},
              "do": [{"glow": {"color": [0.2, 0.55, 1.0], "intensity": 0.9, "radius": 0.4, "fade": 2.5}}]},
             {"name": "spores", "when": {"kind": "body", "with": "plant", "other": "mushroom*"},
-             "do": [{"burst": {"look": "spores", "count": 90, "speed": 0.8, "life": 5.0}}]},
+             "do": [{"burst": {"look": "spores", "color": [1.0, 0.7, 0.32], "count": 130, "speed": 0.9, "life": 5.0}}]},
             {"name": "wading", "when": {"kind": "foot", "with": "water"},
-             "do": [{"ripple": {"radius": 2.0, "strength": 0.8}}, {"burst": {"look": "splash", "count": 18}}]},
+             "do": [{"ripple": {"radius": 2.0, "strength": 1.0}}, {"burst": {"look": "splash"}}]},
         ]},
     }
 
@@ -248,7 +254,7 @@ def main():
               [(f"Fern_{i + 1:02d}", "Leaf", (0.12, 0.34, 0.08), *f) for i, f in enumerate(ferns)])
     floor = moss_floor()
     write_glb(ROOT / "assets/contact-lab/moss-floor.glb",
-              [("Moss_Floor", "Moss", (0.06, 0.12, 0.05), *floor["Moss"]), ("Pool_Bed", "Mud", (0.08, 0.06, 0.04), *floor["Mud"]),
+              [("Moss_Floor", "Moss", (0.06, 0.12, 0.05), *floor["Moss"]), ("Pool_Bed", "Mud", (0.06, 0.12, 0.05), *floor["Mud"]),
                ("Pool_Surface", "Pool", (0.02, 0.05, 0.06), *floor["Pool"])])
     lab = ROOT / "examples/labs/contact"
     lab.mkdir(parents=True, exist_ok=True)
