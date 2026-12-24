@@ -612,7 +612,7 @@ def poses(char, spec, name, P=None):
                 if m and abs(t - m["from"]) < 1e-3:  # while two hands touch they go along one line: left to ease, each would do it in its own way
                     for f in range(int(math.floor(t * char.fps + 1e-3)) + 1, int(math.ceil(m["to"] * char.fps - 1e-3))):
                         char.hand(s, f / char.fps, **hand(s, p["hands"][s], f / char.fps))
-                char.asked.append((t + late, s, p["hands"][s].get("on") in SPOTS))
+                char.asked.append((t + late, s, p["hands"][s].get("on") in SPOTS or p["hands"][s].get("at") == "head"))
             c = p.get("curl")
             c = c.get(s) if isinstance(c, dict) else c
             if c is not None:
@@ -707,6 +707,11 @@ def build(char, spec, name, clips=None):
     char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear")]
     if spec.get("clear"):
         char.clear = [(0.0, sec)]
-    char.lent = [(c["at"], min(c.get("until", sec), sec)) for c in spec.get("clips", []) if "arms" in (c.get("parts") or ["arms"])]
+    char.lent = {s: [] for s, _ in SIDES}
+    for c in spec.get("clips", []):
+        while_ = c.get("influence") or [[c["at"], 1.0], [min(c.get("until", sec), sec), 1.0]]
+        for s in char.lent:
+            if {"arms", "arm." + s} & set(c.get("parts") or ["arms"]):
+                char.lent[s] += [(a, b) for (a, v), (b, w) in zip(while_, while_[1:]) if v > 0 or w > 0]
     char.lead_root = not spec.get("path") and legs_from_clips(spec)
     return char.bake(name, sec, spring=[(x["bones"], x.get("hz", 3.0), x.get("damping", 0.2)) for x in spec.get("loose", [])])

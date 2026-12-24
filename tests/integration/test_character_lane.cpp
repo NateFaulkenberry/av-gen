@@ -125,6 +125,16 @@ json leapt() {
                 {"at": 1.5, "takes": 0.2, "hips": [0, 0, -0.22], "spine": [20, 0, 0], "hands": {"L": {"on": "belly"}}},
                 {"at": 2.3, "hips": [0, 0, 0], "spine": [0, 0, 0], "hands": {"L": {"on": "belly"}}}]})");
 }
+// Both palms turned over, front to back: which way is the short one is chance, and an arm has only one. Then a hand goes from the hip to over the shoulder.
+json turnedOver() {
+    return json::parse(R"({"character": "plain", "name": "turned", "performance": {"seconds": 3.2, "why": "It shows that its hands are empty.", "poses": [
+        {"at": 0, "hands": {"L": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}, "R": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}}},
+        {"at": 0.8, "takes": 0.6, "hands": {"L": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, 1, 0]}, "R": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, 1, 0]}}},
+        {"at": 1.6, "takes": 0.6, "hands": {"L": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, -1, 0]}, "R": {"at": "shoulder", "place": [0.02, 0.6, -0.12], "fingers": [0, 0.25, 1], "palm": [0, -1, 0]}}},
+        {"at": 2.2, "takes": 0.5, "hands": {"L": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}, "R": {"at": "shoulder", "place": [0.2, 0.1, -0.93], "fingers": [0, 0.1, -1], "palm": [-1, 0, 0]}}},
+        {"at": 2.8, "takes": 0.5, "hands": {"R": {"at": "shoulder", "place": [0.42, -0.32, 0.42], "fingers": [0.1, -0.45, 1], "palm": [-0.1, 1, 0.3]}}}]}})");
+}
+
 // A hand flat on a wall in front of it, while the body is carried past by its path.
 json leaning() {
     return json::parse(R"({"name": "lean", "place": {"plain": {"at": [0, 0]}}, "things": {"wall": {"at": [0, 0.56], "size": [3, 2.4, 0.1]}},
@@ -351,6 +361,16 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
     for (const json& m : wall.at("moments")) {
         CHECK(m.at("apartMm").get<double>() < 5.0);
         CHECK(m.at("insideMm").get<double>() < 5.0);
+    }
+    // Two arms go alike between two poses they share, and neither does what an arm cannot (ADR-3291).
+    const json turned = call("performance.build", turnedOver());
+    INFO(turned.at("check").dump(1));
+    CHECK(turned.at("check").at("findings").empty());
+    const json& arms = turned.at("check").at("measured").at("arms");
+    CHECK(arms.at("partDegrees").get<double>() < 5.0);
+    for (const char* side : {"L", "R"}) {
+        CHECK(arms.at(side).at("turnDegrees").at(0).get<double>() < -60.0); // it did turn over
+        CHECK(arms.at(side).at("turnDegrees").at(1).get<double>() > 60.0);
     }
     const json both = call("performance.build", clapping());
     for (const json& one : both.at("takes")) {

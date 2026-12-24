@@ -327,7 +327,7 @@ class Character:
         self.ik("arm", s, t, 1.0)
 
     told = {}  # {side: {frame: where the hand was asked to be}}, of the performance being built
-    lent = ()  # [(first second, last)]: where a clip has the arms
+    lent = {}  # {side: [(first second, last)]}: where a clip has the arm
 
     def _weights(self, b, t, anchor):
         k = self.ctl.pose.bones[b].constraints["anchors"]
@@ -806,9 +806,10 @@ class Character:
         at = np.array([m[:] for m in moved])
         go = self._easiest(frames, inside, at, 0.3 * (np.linalg.norm(at, axis=1) * self.unit / 0.08) ** 2, 0.03 / self.unit)
         t = np.arange(len(go)) / self.fps
-        for m in getattr(self, "meets", {}).values():  # a hand that is on something is where it should be
-            if [self.name, s] in [list(h) for h in m["hands"]]:
-                go = go * np.clip(np.maximum(m["from"] - t, t - m["to"]) / 0.3, 0, 1)[:, None]
+        # a hand that is on something is where it should be, and on the body itself too
+        put = [(m["from"], m["to"]) for m in getattr(self, "meets", {}).values() if [self.name, s] in [list(h) for h in m["hands"]]]
+        for a, b in put + self._touches(s):
+            go = go * np.clip(np.maximum(a - t, t - b) / 0.3, 0, 1)[:, None]
         for b in ["hand." + s] + [x for x, _, _, side in self.finger_bones if side == s]:
             self.S[b][:, :3, 3] += go
         self.cleared = {**self.cleared, s: go}
@@ -841,10 +842,10 @@ class Character:
         for i in range(len(keys) - 1):
             (_, (a0, p0, q0, _)), (_, (a1, p1, q1, _)) = keys[i], keys[i + 1]
             same = a0 == a1 and (Vector(p1) - Vector(p0)).length < 0.01 * self.arm_len and abs(Quaternion(q0).dot(Quaternion(q1))) > math.cos(math.radians(1.5))
-            clip = any(a * self.fps < at[i + 1] and b * self.fps > at[i] for a, b in self.lent)
+            clip = any(a * self.fps < at[i + 1] and b * self.fps > at[i] for a, b in self.lent.get(s, ()))
             if at[i + 1] - at[i] > 1 and not same and not clip:
                 out.append(i)
-        sure = [v[3] or any(a * self.fps <= f <= b * self.fps for a, b in self.lent) for f, (_, v) in zip(at, keys)]
+        sure = [v[3] or any(a * self.fps <= f <= b * self.fps for a, b in self.lent.get(s, ())) for f, (_, v) in zip(at, keys)]
         return at, out, sure
 
     def _between(self, at, values, moves):
@@ -893,6 +894,11 @@ class Character:
             out[a:b + 1] += much * (arc - v[a:b + 1])
         return sh + np.einsum("fij,fj->fi", C @ np.linalg.inv(rest), out)
 
+    def _touches(self, s):
+        """From when to when this hand lies on its own body: until it is asked to be somewhere else."""
+        mine = sorted((t, touch) for t, side, touch in getattr(self, "asked", []) if side == s)
+        return [(t, u) for (t, touch), (u, _) in zip(mine, mine[1:] + [(1e9, False)]) if touch]
+
     def _steady_arm(self, s, limit=25.0, again=False):
         """An elbow has one free turn (about the shoulder-wrist line) and a solver can spin it in a frame when the hand crosses the
         line to the pole. The elbow's side is smoothed in the chest's own frame, trusting frames where the arm is clearly bent; the
@@ -910,10 +916,8 @@ class Character:
         # a hand that passes too near its own shoulder whips the arm round: pass in front instead
         k2 = np.exp(-0.5 * (np.arange(-9, 10) / 2.0) ** 2)
         least = np.full(len(wr), 0.5)  # of the arm; a hand put on its own body is let nearer
-        mine = sorted((t, touch) for t, side, touch in getattr(self, "asked", []) if side == s)
-        for (t, touch), (u, _) in zip(mine, mine[1:] + [(1e9, False)]):
-            if touch:
-                least[max(0, int((t - 0.2) * self.fps)):max(0, int(min((u - 0.2) * self.fps, len(wr))))] = 0.36
+        for t, u in self._touches(s):
+            least[max(0, int((t - 0.2) * self.fps)):max(0, int(min((u - 0.2) * self.fps, len(wr))))] = 0.26
         held = np.zeros(len(wr))  # a hand on another hand or on a wall stays there when the body comes down for its legs
         for m in getattr(self, "meets", {}).values():
             if [self.name, s] in m["hands"]:
