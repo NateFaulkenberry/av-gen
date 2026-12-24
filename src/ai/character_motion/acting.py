@@ -674,5 +674,7 @@ def build(char, spec, name, clips=None):
             char.layer(tremble(char, sec, l), 0, "COMBINE")
     char.solo()
     char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear")]
+    if spec.get("clear"):
+        char.clear = [(0.0, sec)]
     char.lead_root = not spec.get("path") and legs_from_clips(spec)
     return char.bake(name, sec, spring=[(x["bones"], x.get("hz", 3.0), x.get("damping", 0.2)) for x in spec.get("loose", [])])

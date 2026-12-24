@@ -148,6 +148,22 @@ TEST_CASE("each fault is found, and nothing else is", "[ai][performance][adr3282
         INFO(r.toJson().dump(1));
         CHECK(codes(r) == std::set<std::string>{"foot_slide", "jump"}); // on the floor before it and after it
     }
+    SECTION("a foot that stands on air") {
+        Broken b;
+        const auto over = [](float up) {
+            return [up](double) {
+                Stander s;
+                s.left.y += up;
+                return stand(s);
+            };
+        };
+        b.pose = over(0.03f);
+        only("hover", b);
+        b.pose = over(0.008f); // a sole's own thickness
+        CHECK(check("nearly down", b).findings.empty());
+        b.pose = over(0.15f); // held up: it is not standing
+        CHECK(check("held up", b).findings.empty());
+    }
     SECTION("a hand that shakes") {
         Broken b;
         const auto shake = [](float size) {

@@ -19,11 +19,16 @@ Twenty hand-made and library performances were measured beside eight filmed ones
   left out, because the performance says it shakes.
 - **`inside`**: how deep the skin of each hand and forearm is in the trunk, the head and the legs, ten times a second, by the same measure of inside as the palms' (ADR-3285). Over 60 mm of a
   body with 0.9 m legs is a finding. Fur, sleeves and a lap give less than that.
-- All three are for what a person sees, so they are in the body's own scale and read the file the engine plays.
+- **`hover`**: a foot that is still for more than 0.5 s with its lowest joint 15 to 60 mm over where it rests on the floor.
+- All four are for what a person sees, so they are in the body's own scale and read the file the engine plays.
 - **`smooth`** on a clip is the cure for a shake: a low-pass filter run over the whole clip, the same forwards and back, so no beat moves. A place that is wild for one or two frames is
   mended first. It is a rate in moves a second and may differ by part of the body.
+- **`ground`** takes the capture's own floor, which drifts up and down as the camera's estimate does, out of the whole body, from the feet that stand.
+- **`clear`** leads a wrist round the body and swings the elbow after it. The way round is chosen over all frames together, the shortest and smoothest one, because the nearest way out of one
+  frame can be on the other side of the body in the next. An arm that is clear is not touched.
+- `parts` may name one arm (`arm.L`, `arm.R`), so an arm the camera could not see can be posed and the other kept.
 - A foot that stands in two places close together takes at least 0.2 s to go from one to the other. The lock that holds feet still used to squeeze a shuffle into the one or two
-  frames that were left between.
+  frames that were left between. A stand is parted where the foot goes slowly along the floor: a slow shuffle was taken for one long stand, and the body leaned with nothing under it.
 
 ## Consequences
 
