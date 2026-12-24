@@ -4764,7 +4764,6 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
     if (contacts_ != nullptr || contactsStale_) {
-        params.resetFinals(); // as authored, not as the last frame shown left it
         prepareContacts();
     }
     if (contacts_ != nullptr) {

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <set>
 
@@ -104,7 +105,49 @@ void Composition::setContactResponses(bool on) {
     contactsStale_ = true;
 }
 
+namespace {
+
+// Every parameter at what was authored, for as long as this lives, and then as it was: what the timeline and the routes
+// make of a frame must not be what the world is set up from, or a play and a scrub would set it up differently.
+class AsAuthored {
+public:
+    explicit AsAuthored(params::ParameterSet* params) : params_(params) {
+        if (params_ == nullptr) {
+            return;
+        }
+        for (params::IParameter* p : params_->ordered()) {
+            for (std::size_t i = 0; i < p->componentCount(); ++i) {
+                if (p->finalComponent(i) != p->baseComponent(i)) {
+                    held_.push_back({p, i, p->finalComponent(i)});
+                }
+            }
+        }
+        for (const Held& h : held_) {
+            h.param->resetFinal();
+        }
+    }
+    ~AsAuthored() {
+        for (const Held& h : held_) {
+            h.param->setFinalComponent(h.component, h.value);
+        }
+    }
+    AsAuthored(const AsAuthored&) = delete;
+    AsAuthored& operator=(const AsAuthored&) = delete;
+
+private:
+    struct Held {
+        params::IParameter* param;
+        std::size_t component;
+        float value;
+    };
+    params::ParameterSet* params_;
+    std::vector<Held> held_;
+};
+
+} // namespace
+
 void Composition::prepareContacts() {
+    const AsAuthored authored(params_);
     if (contacts_ == nullptr) {
         if (!contactsWanted_ && !contactResponses_) {
             contactsStale_ = false;
@@ -301,15 +344,58 @@ void Composition::refreshContacts() {
             mixVec({t.rotation.x, t.rotation.y, t.rotation.z});
         }
     }
-    for (const ProceduralGeometry& pg : scene_.procedurals) {
-        mix(pg.structureVersion);
-        mix(pg.instances.size());
+    // Copies as authored. The scene's own are as the last frame shown left them, which is the same unless something
+    // drives them; then they are worked out afresh.
+    const GenerationContext making{&scene_.procedurals, &scene_.splines, 0};
+    std::vector<const ProceduralGeometry*> copiesOf(scene_.procedurals.size());
+    std::vector<std::uint8_t> drawn(scene_.procedurals.size());
+    std::deque<ProceduralGeometry> made;
+    for (std::size_t k = 0; k < scene_.procedurals.size(); ++k) {
+        copiesOf[k] = &scene_.procedurals[k];
+        drawn[k] = scene_.procedurals[k].visible ? 1 : 0;
+    }
+    for (std::size_t i = 0; i < nodes_.size() && i < ranges_.size(); ++i) {
+        const CompositionNode& node = *nodes_[i];
+        const NodeRange& range = ranges_[i];
+        if (range.proceduralIndex < 0 || node.kind != NodeKind::Procedural) {
+            continue;
+        }
+        const glm::mat4 world = composed(root, nodeWorldTransform(node)).matrix();
+        for (std::size_t k = 0; k <= range.proceduralSubCount && k <= node.proceduralSubRest.size(); ++k) {
+            const std::size_t at = static_cast<std::size_t>(range.proceduralIndex) + k;
+            const ProceduralGeometry& rest = k == 0 ? node.proceduralRest : node.proceduralSubRest[k - 1];
+            ProceduralGeometry pg = rest;
+            applyProceduralParameterValues(node.proceduralParams, rest, pg);
+            pg.distributionTransform = Transform::fromMatrix(world * pg.distributionTransform.matrix());
+            const std::uint64_t shape = pg.contextualHash(making);
+            mix(shape);
+            if (at >= copiesOf.size()) {
+                continue;
+            }
+            drawn[at] = pg.visible ? 1 : 0; // its node is asked with shown()
+            mix(drawn[at]);
+            if (shape != scene_.procedurals[at].builtHash) {
+                made.push_back(std::move(pg));
+                copiesOf[at] = &made.back();
+            }
+        }
+    }
+    for (const NodeRange& range : ranges_) {
+        for (const NodeRange::EcologyLayerRun& run : range.ecologyLayers) {
+            for (std::size_t k = run.first; k < run.first + run.count; ++k) {
+                mix(scene_.procedurals[k].builtHash);
+                mix(scene_.procedurals[k].instances.size());
+            }
+        }
     }
     if (!contactsStale_ && h == contactKey_) {
         return;
     }
     contactKey_ = h;
     contactsStale_ = false;
+    for (ProceduralGeometry& pg : made) {
+        pg.rebuild(making);
+    }
 
     for (Entity& entity : scene_.entities) {
         entity.press = {};
@@ -384,7 +470,7 @@ void Composition::refreshContacts() {
                 }
             }
             if (range.proceduralIndex >= 0) {
-                const ProceduralGeometry& pg = scene_.procedurals[static_cast<std::size_t>(range.proceduralIndex)];
+                const ProceduralGeometry& pg = *copiesOf[static_cast<std::size_t>(range.proceduralIndex)];
                 constexpr std::size_t kMostParts = 20'000;
                 if (!pg.instances.empty() && pg.instances.size() <= kMostParts) {
                     const GenerationContext ctx{&scene_.procedurals, &scene_.splines, 0};
@@ -481,7 +567,8 @@ void Composition::refreshContacts() {
             for (std::size_t e = 0; e < range.entityCount; ++e) {
                 const Entity& entity = scene_.entities[range.firstEntity + e];
                 if (entity.mesh < scene_.meshes.size()) {
-                    solids.addPiece(solidMesh(entity.mesh), entity.transform.matrix(), {node.name, "ground", -1, false});
+                    solids.addPiece(solidMesh(entity.mesh), (e < range.restTransforms.size() ? composed(world, range.restTransforms[e]) : entity.transform).matrix(),
+                                    {node.name, "ground", -1, false});
                 }
             }
             continue;
@@ -490,9 +577,9 @@ void Composition::refreshContacts() {
         // ---- what stays: copies of a model ----
         const auto copies = [&](std::size_t first, std::size_t count, const std::string& what, const std::string& surfaceFrom,
                                 bool plant) {
-            const ProceduralGeometry& lead = scene_.procedurals[first];
+            const ProceduralGeometry& lead = *copiesOf[first];
             constexpr std::size_t kMost = 400'000;
-            if (!lead.visible || lead.instances.empty() || lead.instances.size() > kMost ||
+            if (drawn[first] == 0 || lead.instances.empty() || lead.instances.size() > kMost ||
                 lead.source.kind == PrimitiveKind::Point || lead.source.kind == PrimitiveKind::Text) {
                 return;
             }
@@ -501,8 +588,8 @@ void Composition::refreshContacts() {
             for (std::size_t k = first; k < first + count; ++k) {
                 glm::vec3 c(0.0f);
                 glm::vec3 half(0.0f);
-                detail::sourceBox(scene_.procedurals[k], ctx, c, half);
-                local.grow(scene_.procedurals[k].sourceTransform.matrix(), c - half, c + half);
+                detail::sourceBox(*copiesOf[k], ctx, c, half);
+                local.grow(copiesOf[k]->sourceTransform.matrix(), c - half, c + half);
             }
             const auto placeOf = [](const spatial::InstanceRecord& r) {
                 Transform t;
@@ -524,7 +611,7 @@ void Composition::refreshContacts() {
                 return;
             }
             for (std::size_t k = first; k < first + count; ++k) {
-                const ProceduralGeometry& part = scene_.procedurals[k];
+                const ProceduralGeometry& part = *copiesOf[k];
                 if (part.source.kind == PrimitiveKind::Fiber || part.source.kind == PrimitiveKind::Procedural) {
                     continue;
                 }
@@ -547,7 +634,7 @@ void Composition::refreshContacts() {
                 }
             }
         };
-        if (range.proceduralIndex >= 0) {
+        if (range.proceduralIndex >= 0 && !node.floats.has_value()) { // what drifts on water is nowhere in particular
             const auto first = static_cast<std::size_t>(range.proceduralIndex);
             const std::string stem = stemOf(node.procedural.source.asset);
             Growth growth = growthOf(node, node.procedural.source.asset);

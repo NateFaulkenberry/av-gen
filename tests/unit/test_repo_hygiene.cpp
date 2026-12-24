@@ -166,6 +166,8 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     //   app/engine.cpp         -> the seek's control replay (ADR-1573) puts back the source knobs' finals as the
     //                             routes left them on the frame before the landing. The writer is still the
     //                             routes (Kind::Route); the replay only restores what they wrote.
+    //   scene/composition_contact.cpp -> holds the finals back while the contact world is set up from the authored
+    //                             values, and puts them back as they were (ADR-3231). It influences nothing.
     // World macros do not appear because a macro writes through routes.
     //   stage/staging.cpp      -> Kind::Entity *and* Kind::Staging. A scenario (ADR-210) drives a
     //                             body through `entity::DirectorMotion`, which the entity branch
@@ -179,7 +181,7 @@ TEST_CASE("every writer of a parameter final is a kind the Inspector can name", 
     const std::set<std::string> known{
         "params/modulation.cpp", "params/timeline.cpp", "entity/entity.cpp",
         "params/parameter_set.cpp", "ui/edit_history.cpp", "stage/staging.cpp", "params/palette.cpp",
-        "app/engine.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
+        "app/engine.cpp", "scene/composition_contact.cpp", "scene/composition.cpp", // ADR-2223: the navigated crowd's members (Influence::Kind::Crowd)
     };
     std::vector<std::string> unexpected;
     std::set_difference(writers.begin(), writers.end(), known.begin(), known.end(),
