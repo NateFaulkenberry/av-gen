@@ -1782,11 +1782,16 @@ TEST_CASE("Negative: a Blender run cannot write the files Studio runs the next o
     const fs::path control = lane.controlFolder();
     REQUIRE_FALSE(control.empty());
     REQUIRE(fs::is_regular_file(control / "blender.sb"));
-    std::string profileBefore;
-    {
+    // The profile without the run's own mark, which is new for each run (ADR-3193).
+    const auto profileRules = [&] {
         std::ifstream in(control / "blender.sb");
-        profileBefore.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    }
+        std::string text;
+        for (std::string line; std::getline(in, line);) {
+            text += line.find("avgen.run.") == std::string::npos ? line + "\n" : std::string{};
+        }
+        return text;
+    };
+    const std::string profileBefore = profileRules();
     const std::string script = "write " + (control / "blender.sb").string() + " (version 1)(allow default)\n" +
                                "write " + (control / "planted.py").string() + " x\n" +
                                "read " + (control / "blender.sb").string() + "\n" +
@@ -1799,11 +1804,7 @@ TEST_CASE("Negative: a Blender run cannot write the files Studio runs the next o
     CHECK(stepOf(out, "write", (control / "planted.py").string()).at("errno") == "EPERM");
     CHECK(stepOf(out, "read", (control / "blender.sb").string()).at("ok") == true); // read only
     CHECK_FALSE(fs::exists(control / "planted.py"));
-    {
-        std::ifstream in(control / "blender.sb");
-        const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        CHECK(after == profileBefore);
-    }
+    CHECK(profileRules() == profileBefore);
     CHECK(stepOf(out, "env", "HOME").at("value") == (lane.scratch() / "home").string());
     CHECK(stepOf(out, "env", "BLENDER_MCP_PORT").at("ok") == false);
     CHECK(stepOf(out, "env", "BLENDER_PATH").at("ok") == false);

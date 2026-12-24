@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include <pwd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace avgen::ai {
@@ -275,6 +276,38 @@ ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const File
     return out;
 }
 
+ClosedPlaces::ClosedPlaces(std::vector<std::string> denied) : denied_(std::move(denied)) {
+    for (const std::string& d : denied_) {
+        struct stat st {};
+        if (!isArtScratchPattern(d) && ::stat(d.c_str(), &st) == 0) {
+            ids_.emplace_back(static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino));
+        }
+    }
+}
+
+bool ClosedPlaces::holds(const fs::path& file) const {
+    for (const std::string& d : denied_) {
+        bool inside = false;
+        if (touches(file, d, inside) && inside) {
+            return true;
+        }
+    }
+    if (ids_.empty()) {
+        return false;
+    }
+    for (fs::path p = normal(file);; p = p.parent_path()) {
+        struct stat st {};
+        if (::stat(p.c_str(), &st) == 0 &&
+            std::find(ids_.begin(), ids_.end(),
+                      std::pair{static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino)}) != ids_.end()) {
+            return true;
+        }
+        if (p == p.parent_path() || p.empty()) {
+            return false;
+        }
+    }
+}
+
 std::vector<std::string> studioDataPaths(const FileAccessEnv& env) {
     std::vector<std::string> out;
     for (const fs::path& h : homes(env)) {
@@ -362,9 +395,13 @@ std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
         list += "\n- " + f.string();
     }
     return "\n\nREADABLE FOLDERS. Besides the project folder, the person lets you list (Glob), search (Grep) and Read "
-           "everything in these folders, subfolders included; you can never write there. When you hand work to the "
-           "engine agent that needs one of them, name the path in your brief. The art agent reads the project folder "
-           "only." +
+           "everything in these folders, subfolders included; you can never write there. AV Gen's own asset tools reach "
+           "them too: asset.list_importable with `folder` lists the models, sound and environments in one, "
+           "asset.inspect and asset.preview look at a file there, and asset.import (asset.import_audio and "
+           "audio.import_stem for sound) copies it into the open project with everything it references. To use something "
+           "from another project, import it and work with the id you get back; the other project is never opened, "
+           "changed or linked to. When you hand work to an agent that needs one of these folders, name the path in your "
+           "brief. The art agent Reads the project folder only, but the asset tools above work for it as well." +
            list;
 }
 

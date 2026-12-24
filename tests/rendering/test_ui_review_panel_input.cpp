@@ -13,6 +13,8 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
 #include "app/workspace_journal.hpp"
 #include "assets/image.hpp"
 #include "support/clip_fixture.hpp"
@@ -22,6 +24,7 @@
 #include "ui/theme.hpp"
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/drawing_export.hpp"
 #include "ui/workspace/notes_panel.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
 #include "ui/workspace/result_card.hpp"
@@ -143,6 +146,14 @@ public:
     }
     void spaceUp() {
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, false);
+        frame();
+    }
+    void keyDown(ImGuiKey k) {
+        ImGui::GetIO().AddKeyEvent(k, true);
+        frame();
+    }
+    void keyUp(ImGuiKey k) {
+        ImGui::GetIO().AddKeyEvent(k, false);
         frame();
     }
     void noteClick(ImVec2 p) {
@@ -568,6 +579,28 @@ struct ClipRig {
     ResultViewer viewer;
     ClipSink* sink = nullptr;
     static constexpr std::size_t kFrames = 12;
+    // The pencil's host (ADR-3271): the app's one history, as Create wires it, and a text field to type in.
+    std::unique_ptr<app::Engine> engine;
+    std::unique_ptr<app::EditSystem> edits;
+    bool typingField = false;
+    bool focusTyping = false;
+    char typing[64] = "";
+
+    void wireEdits() {
+        engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
+        edits = std::make_unique<app::EditSystem>();
+        edits->attach(engine.get());
+        notes.host.recordEdit = [this](const std::string& label, std::vector<std::string> owners,
+                                       std::function<void(bool)> apply) {
+            ui::EditCommand command(label);
+            command.external = std::make_unique<ui::ExternalChange>();
+            command.external->apply = std::move(apply);
+            command.external->owners = std::move(owners);
+            edits->history().push(std::move(command));
+        };
+        viewer.hasDrawings = [this](const std::string& job) { return notes.hasDrawings(job); };
+        viewer.eraseDrawings = [this](const std::string& job) { notes.eraseDrawings(job); };
+    }
 
     ClipRig() {
         REQUIRE(h.fontsOk);
@@ -619,6 +652,13 @@ struct ClipRig {
         h.body = [this] {
             cache.pump();
             notes.update();
+            if (typingField) {
+                if (focusTyping) {
+                    ImGui::SetKeyboardFocusHere();
+                    focusTyping = false;
+                }
+                ImGui::InputText("##typing", typing, sizeof(typing));
+            }
             viewer.drawControls(groups);
             viewer.draw(groups, ImVec2(0.0f, 480.0f));
             notes.drawViewerField(viewer);
@@ -864,4 +904,433 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     CHECK(r.model.notes().live().front()->outputFrame == std::optional<std::int64_t>(1));
     r.h.frames(2);
     CHECK(accentVertexNear(c0)); // handed over to the saved note
+}
+
+// ---- the pencil (ADR-3271) ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// Whether this frame's draw data holds a vertex in the pencil's red within `tol` points of `p`.
+bool penVertexNear(ImVec2 p, float tol = 4.0f) {
+    const ImDrawData* data = ImGui::GetDrawData();
+    if (data == nullptr) {
+        return false;
+    }
+    const ImU32 red = IM_COL32(255, 36, 36, 255);
+    for (int i = 0; i < data->CmdListsCount; ++i) {
+        for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
+            if (v.col == red && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// A freehand stroke by real input: D down, the left button pressed at `a`, dragged along an arc to `b`, released, D up.
+// `late`: D is let go before the button is.
+void pencilStroke(Harness& h, ImVec2 a, ImVec2 b, bool shift = false, bool late = false) {
+    h.move(a);
+    if (shift) {
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+        h.frame();
+    }
+    h.keyDown(ImGuiKey_D);
+    h.press();
+    for (int i = 1; i <= 10; ++i) {
+        const float k = static_cast<float>(i) / 10.0f;
+        h.move(ImVec2(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k + 30.0f * std::sin(k * 3.14159f)));
+    }
+    if (late) {
+        h.keyUp(ImGuiKey_D);
+        h.move(b); // the stroke goes on without D
+    } else {
+        h.move(b);
+    }
+    h.release();
+    if (!late) {
+        h.keyUp(ImGuiKey_D);
+    }
+    if (shift) {
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+        h.frame();
+    }
+}
+
+} // namespace
+
+TEST_CASE("Pencil: D and a drag draw a stroke that stays; a tap of D, or typing, draws nothing",
+          "[ui][pencil][review-panel][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(0)); // the still
+    r.h.frames(3);
+    REQUIRE(r.viewer.panes().size() == 1);
+    REQUIRE(r.viewer.panes().front().ready);
+    const ViewRect picture = r.viewer.panes().front().image;
+    const ViewTransform before = r.viewer.state().view;
+
+    SECTION("D held and a left drag draws a freehand line; it never pans, pins or opens a field") {
+        pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.7f, 0.6f));
+        REQUIRE(r.model.notes().openDrawings().size() == 1);
+        const Note* d = r.model.notes().openDrawings().front();
+        CHECK(d->shape == "line");
+        CHECK(d->outputJob == "job-still");
+        CHECK(d->points.size() >= 4);
+        CHECK(std::abs(d->points[0] - 0.2f) < 0.02f);
+        CHECK(std::abs(d->points[1] - 0.3f) < 0.02f);
+        CHECK(std::abs(d->points[d->points.size() - 2] - 0.7f) < 0.02f);
+        CHECK(std::abs(d->points[d->points.size() - 1] - 0.6f) < 0.02f);
+        CHECK(r.viewer.state().view == before); // never pans
+        CHECK_FALSE(r.notes.composing());       // never notes
+        CHECK(r.model.notes().live().size() == 1);
+        r.h.frames(2);
+        CHECK(penVertexNear(at(picture, 0.2f, 0.3f))); // stays after the button is up
+        CHECK(penVertexNear(at(picture, 0.7f, 0.6f)));
+        // Smooth: far fewer points than the pointer's frames.
+        CHECK(d->points.size() / 2 <= 12);
+    }
+
+    SECTION("a stroke begun with D stays a stroke when D is let go first") {
+        pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.7f, 0.6f), false, true);
+        REQUIRE(r.model.notes().openDrawings().size() == 1);
+        CHECK(std::abs(r.model.notes().openDrawings().front()->points[0] - 0.2f) < 0.02f);
+        CHECK(r.viewer.state().view == before);
+        CHECK_FALSE(r.notes.composing());
+    }
+
+    SECTION("a tap of D, and a click with D, make nothing") {
+        r.h.move(at(picture, 0.5f, 0.5f));
+        r.h.key(ImGuiKey_D);
+        CHECK(r.model.notes().live().empty());
+        r.h.keyDown(ImGuiKey_D);
+        r.h.press();
+        r.h.release();
+        r.h.keyUp(ImGuiKey_D);
+        CHECK(r.model.notes().live().empty());
+        CHECK_FALSE(r.edits->history().canUndo());
+    }
+
+    SECTION("a plain drag still pans, and Space still notes") {
+        r.h.move(at(picture, 0.5f, 0.5f));
+        r.h.press();
+        r.h.move(at(picture, 0.6f, 0.5f));
+        r.h.release();
+        CHECK(r.model.notes().live().empty());
+        r.h.noteClick(at(picture, 0.3f, 0.3f));
+        CHECK(r.notes.composing());
+        CHECK(r.model.notes().openDrawings().empty());
+    }
+
+    SECTION("Shift+D and a drag draw a straight arrow from the press to the release") {
+        pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.7f, 0.6f), true);
+        REQUIRE(r.model.notes().openDrawings().size() == 1);
+        const Note* d = r.model.notes().openDrawings().front();
+        CHECK(d->shape == "arrow");
+        REQUIRE(d->points.size() == 4);
+        CHECK(std::abs(d->points[0] - 0.2f) < 0.02f);
+        CHECK(std::abs(d->points[2] - 0.7f) < 0.02f);
+        CHECK(std::abs(d->points[3] - 0.6f) < 0.02f);
+        r.h.frames(2);
+        CHECK(penVertexNear(at(picture, 0.7f, 0.6f))); // the head sits at the release
+        CHECK(r.viewer.state().view == before);
+    }
+
+    SECTION("D while a field has the keyboard draws nothing, and D goes into the field") {
+        r.typingField = true;
+        r.focusTyping = true;
+        r.h.frames(3);
+        REQUIRE(ImGui::GetIO().WantTextInput);
+        const ViewRect pic = r.viewer.panes().front().image;
+        r.h.move(at(pic, 0.3f, 0.3f));
+        r.h.type("d");
+        CHECK(std::string(r.typing) == "d");
+        r.h.keyDown(ImGuiKey_D);
+        r.h.press();
+        r.h.move(at(pic, 0.6f, 0.5f));
+        r.h.release();
+        r.h.keyUp(ImGuiKey_D);
+        CHECK(r.model.notes().openDrawings().empty());
+    }
+
+    SECTION("Cmd+D (or Ctrl, Alt) is not the pencil") {
+        r.h.move(at(picture, 0.2f, 0.3f));
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        r.h.keyDown(ImGuiKey_D);
+        r.h.press();
+        r.h.move(at(picture, 0.6f, 0.5f));
+        r.h.release();
+        r.h.keyUp(ImGuiKey_D);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        r.h.frame();
+        CHECK(r.model.notes().openDrawings().empty());
+    }
+}
+
+TEST_CASE("Pencil: undo and redo are the app's, in one order with a scene edit, and never cross", "[ui][pencil][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    REQUIRE(r.engine->loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    r.edits->attach(r.engine.get());
+    r.h.click(r.centreOf(0));
+    r.h.frames(3);
+    const ViewRect picture = r.viewer.panes().front().image;
+    const std::string path = "scene/volumeDensity";
+    REQUIRE(r.engine->params().find(path) != nullptr);
+    const float origin = r.engine->params().find(path)->baseComponent(0);
+    const auto sceneEdit = [&](float to, float from) {
+        ui::EditCommand c("Move Alien");
+        r.engine->params().find(path)->setBaseComponent(0, to);
+        c.params.push_back(ui::ParamChange{path, {from}, {to}});
+        r.edits->history().push(std::move(c));
+    };
+    const auto strokes = [&] { return r.model.notes().openDrawings().size(); };
+
+    sceneEdit(origin + 0.25f, origin);
+    pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.5f, 0.3f));
+    pencilStroke(r.h, at(picture, 0.2f, 0.7f), at(picture, 0.6f, 0.7f), true);
+    REQUIRE(strokes() == 2);
+    sceneEdit(origin + 0.5f, origin + 0.25f);
+
+    // The menu names the action; one order: the scene edit, the arrow, the line, the older scene edit.
+    CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Move Alien");
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    CHECK(strokes() == 2); // a scene undo leaves the drawings
+    CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Draw Arrow");
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    CHECK(strokes() == 1);
+    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 0.25f); // a stroke undo leaves the scene
+    r.h.frames(2);
+    CHECK_FALSE(penVertexNear(at(picture, 0.6f, 0.7f))); // gone from the picture
+    CHECK(penVertexNear(at(picture, 0.2f, 0.3f)));
+    CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Draw");
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    CHECK(strokes() == 0);
+
+    // Redo brings them back, in order, with the focus anywhere (the viewer was not asked).
+    REQUIRE(r.edits->execute(app::EditAction::Redo, *r.engine));
+    REQUIRE(r.edits->execute(app::EditAction::Redo, *r.engine));
+    CHECK(strokes() == 2);
+    r.h.frames(2);
+    CHECK(penVertexNear(at(picture, 0.6f, 0.7f)));
+    REQUIRE(r.edits->execute(app::EditAction::Redo, *r.engine));
+    CHECK(r.engine->params().find(path)->baseComponent(0) == origin + 0.5f);
+    CHECK(strokes() == 2);
+
+    // A new stroke after an undo drops what could be redone.
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    CHECK(r.edits->history().canRedo());
+    pencilStroke(r.h, at(picture, 0.3f, 0.5f), at(picture, 0.5f, 0.5f));
+    CHECK_FALSE(r.edits->history().canRedo());
+
+    // The journal follows the undo: the removed stroke is not open after a reopen.
+    const auto journal = app::readJournal(app::journalPath(r.dir));
+    REQUIRE(journal.has_value());
+    std::size_t open = 0;
+    for (const app::JournalNote& n : journal->notes) {
+        open += n.kind == "drawing" && n.status == "open" ? 1 : 0;
+    }
+    CHECK(open == strokes());
+}
+
+TEST_CASE("Pencil: Erase drawings takes the picture's drawings off in one undoable step", "[ui][pencil][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(0));
+    r.h.frames(3);
+    const ViewRect picture = r.viewer.panes().front().image;
+    CHECK_FALSE(r.notes.hasDrawings("job-still")); // nothing to erase: the item is disabled
+    pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.5f, 0.3f));
+    pencilStroke(r.h, at(picture, 0.2f, 0.7f), at(picture, 0.6f, 0.7f));
+    REQUIRE(r.model.notes().openDrawings().size() == 2);
+    CHECK(r.notes.hasDrawings("job-still"));
+    CHECK_FALSE(r.notes.hasDrawings("job-clip")); // another picture has none
+
+    r.notes.eraseDrawings("job-still");
+    CHECK(r.model.notes().openDrawings().empty());
+    CHECK_FALSE(r.notes.hasDrawings("job-still"));
+    r.h.frames(2);
+    CHECK_FALSE(penVertexNear(at(picture, 0.2f, 0.3f)));
+    CHECK(r.edits->menuLabel(app::EditAction::Undo) == "Undo Erase Drawings");
+    REQUIRE(r.edits->execute(app::EditAction::Undo, *r.engine));
+    CHECK(r.model.notes().openDrawings().size() == 2); // both back, one step
+    r.h.frames(2);
+    CHECK(penVertexNear(at(picture, 0.2f, 0.3f)));
+    CHECK(penVertexNear(at(picture, 0.6f, 0.7f)));
+    REQUIRE(r.edits->execute(app::EditAction::Redo, *r.engine));
+    CHECK(r.model.notes().openDrawings().empty());
+}
+
+TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B", "[ui][pencil][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(0));
+    r.h.frames(3);
+    ViewRect picture = r.viewer.panes().front().image;
+    pencilStroke(r.h, at(picture, 0.3f, 0.4f), at(picture, 0.6f, 0.4f));
+    REQUIRE(r.model.notes().openDrawings().size() == 1);
+
+    // Zoom with the wheel at the pointer: the picture moves and grows, the stroke's ends stay on their detail.
+    r.h.move(at(picture, 0.5f, 0.5f));
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+    r.h.frames(2);
+    ViewRect zoomed = r.viewer.panes().front().image;
+    CHECK(zoomed.w > picture.w * 1.2f);
+    CHECK(penVertexNear(at(zoomed, 0.3f, 0.4f), 5.0f));
+    CHECK(penVertexNear(at(zoomed, 0.6f, 0.4f), 5.0f));
+
+    // Pan with the plain left drag: the stroke goes with the picture.
+    r.h.move(at(zoomed, 0.5f, 0.6f));
+    r.h.press();
+    r.h.move(ImVec2(ImGui::GetIO().MousePos.x - 40.0f, ImGui::GetIO().MousePos.y + 10.0f));
+    r.h.release();
+    r.h.frames(2);
+    const ViewRect panned = r.viewer.panes().front().image;
+    CHECK(std::abs(panned.x - zoomed.x) > 10.0f);
+    CHECK(penVertexNear(at(panned, 0.3f, 0.4f), 5.0f));
+    CHECK(penVertexNear(at(panned, 0.6f, 0.4f), 5.0f));
+    CHECK(r.model.notes().openDrawings().size() == 1); // panning drew nothing
+
+    // The line's width on screen is the same at any zoom: one stroke, the same outline thickness in points.
+    // (Measured as the extent of dark-outline vertices across the stroke at its middle.)
+    const auto thickness = [&](const ViewRect& img) {
+        const ImDrawData* data = ImGui::GetDrawData();
+        const float cx = img.x + img.w * 0.3f; // the stroke's round start cap
+        float lo = 1e9f, hi = -1e9f;
+        const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
+        for (int i = 0; i < data->CmdListsCount; ++i) {
+            for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 1.5f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                    lo = std::min(lo, v.pos.y);
+                    hi = std::max(hi, v.pos.y);
+                }
+            }
+        }
+        return hi - lo;
+    };
+    const float zoomedWidth = thickness(panned);
+    r.h.move(at(panned, 0.5f, 0.5f));
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+    r.h.frames(2);
+    const float widerWidth = thickness(r.viewer.panes().front().image);
+    CHECK(zoomedWidth > 3.0f);
+    CHECK(std::abs(zoomedWidth - widerWidth) < 1.5f);
+}
+
+TEST_CASE("Pencil: a stroke on a clip shows only at its frame, and its list row goes back to it",
+          "[ui][pencil][review-panel][clip-player][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(1));
+    REQUIRE(r.settle());
+    r.h.click(r.inRect(r.viewer.transportRects().forward, 0.5f));
+    REQUIRE(r.settle());
+    REQUIRE(r.player().frame() == 1);
+    const ViewRect picture = r.viewer.panes().front().image;
+    pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.7f, 0.5f));
+    REQUIRE(r.model.notes().openDrawings().size() == 1);
+    const Note* d = r.model.notes().openDrawings().front();
+    CHECK(d->outputJob == "job-clip");
+    REQUIRE(d->outputFrame.has_value());
+    CHECK(*d->outputFrame == 1);
+    CHECK(d->outputClipTime.has_value());
+    r.h.frames(2);
+    CHECK(penVertexNear(at(picture, 0.2f, 0.3f)));
+
+    r.h.move(r.onStage(0.9f, 0.1f));
+    r.h.key(ImGuiKey_RightArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 2);
+    r.h.frames(2);
+    CHECK_FALSE(penVertexNear(at(picture, 0.2f, 0.3f))); // not at this time
+    r.h.key(ImGuiKey_LeftArrow);
+    REQUIRE(r.settle());
+    r.h.frames(2);
+    CHECK(penVertexNear(at(picture, 0.2f, 0.3f)));
+
+    // The marked copy of a clip frame has the drawing on it, and the clean frame is written beside it.
+    StrokeData data;
+    data.shape = d->shape;
+    data.points = d->points;
+    const auto made = writeMarkedPicture(d->outputFile, d->outputFrame, {data}, r.dir / "references", drawingStem(d->id));
+    REQUIRE(made.has_value());
+    CHECK(std::filesystem::exists(made->marked));
+    CHECK(std::filesystem::exists(made->original));
+    CHECK(made->marked != made->original);
+    const auto marked = assets::loadImage(made->marked, true);
+    REQUIRE(marked.has_value());
+    // The line's start on the marked frame is the pencil's red.
+    const auto px = [&](float u, float v) {
+        const std::size_t x = static_cast<std::size_t>(u * static_cast<float>(marked->width));
+        const std::size_t y = static_cast<std::size_t>(v * static_cast<float>(marked->height));
+        return &marked->data[(y * marked->width + x) * 4];
+    };
+    const std::uint8_t* start = px(d->points[0], d->points[1]);
+    CHECK(start[0] > 200);
+    CHECK(start[1] < 90);
+
+    // The list shows it as a Drawing with its time, and a click on the row puts the playhead back on its frame.
+    r.h.move(r.onStage(0.9f, 0.1f));
+    r.h.key(ImGuiKey_RightArrow);
+    r.h.key(ImGuiKey_RightArrow);
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 3);
+    ImGuiWindow* list = nullptr;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+        if (std::string(w->Name).find("notes-list") != std::string::npos) {
+            list = w;
+        }
+    }
+    REQUIRE(list != nullptr);
+    r.h.click(ImVec2(list->Pos.x + 12.0f, list->Pos.y + 20.0f));
+    REQUIRE(r.settle());
+    CHECK(r.player().frame() == 1);
+    CHECK(momentLabel(*d).find("frame 1") != std::string::npos);
+}
+
+TEST_CASE("Pencil: unsent drawings are kept with the project", "[ui][pencil][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(0));
+    r.h.frames(3);
+    const ViewRect picture = r.viewer.panes().front().image;
+    pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.6f, 0.3f), true);
+    pencilStroke(r.h, at(picture, 0.2f, 0.6f), at(picture, 0.7f, 0.7f));
+    REQUIRE(r.model.notes().openDrawings().size() == 2);
+
+    studio::StudioStore store2;
+    CreateModel again("s-pencil-reload");
+    again.store = &store2;
+    store2.applyInfo(openProject(r.dir));
+    again.update(std::chrono::system_clock::now());
+    REQUIRE(again.notes().openDrawings().size() == 2);
+    CHECK(again.notes().openDrawings()[0]->shape == "arrow");
+    CHECK(again.notes().openDrawings()[1]->shape == "line");
+    CHECK(again.notes().openDrawings()[1]->points == r.model.notes().openDrawings()[1]->points);
+
+    // And they are on the picture again: the viewer draws them from the reopened project.
+    r.notes.model = &again;
+    r.notes.reset();
+    r.h.frames(3);
+    CHECK(penVertexNear(at(r.viewer.panes().front().image, 0.2f, 0.3f)));
+    r.notes.model = &r.model;
+}
+
+TEST_CASE("Pencil: the layout holds at 1280x800 and a drawing lists with the open notes", "[ui][pencil][real-input]") {
+    ClipRig r;
+    r.wireEdits();
+    r.h.click(r.centreOf(0));
+    r.h.frames(3);
+    const ViewRect picture = r.viewer.panes().front().image;
+    REQUIRE(picture.w > 100.0f);
+    CHECK(picture.x >= 0.0f);
+    CHECK(picture.x + picture.w <= 1280.0f);
+    CHECK(picture.y + picture.h <= 800.0f);
+    CHECK(r.notes.listHeight(200.0f) == 0.0f); // nothing open: no list
+    pencilStroke(r.h, at(picture, 0.2f, 0.3f), at(picture, 0.6f, 0.3f));
+    r.h.frames(2);
+    const float height = r.notes.listHeight(200.0f);
+    CHECK(height > 0.0f); // a drawing alone is listed above the message box
+    CHECK(height <= 200.0f);
 }

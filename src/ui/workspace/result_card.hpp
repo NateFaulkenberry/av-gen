@@ -7,6 +7,8 @@
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -25,6 +27,8 @@ struct ResultCardEnv {
     NotesController* notes = nullptr;  // the small numbered marks on a thumbnail (null: none)
     // The Studio E2E's read: each card whose thumbnail is on screen this frame, and whether its picture was drawn.
     std::map<std::string, bool>* thumbsDrawn = nullptr;
+    // The card menu's "Reveal in Finder": the host shows this card's own file (the same seam as the viewer's menu).
+    std::function<void(const std::filesystem::path& file)> reveal;
 };
 
 // Draws `card` at the cursor, `width` wide, as one button (its id is "##card").

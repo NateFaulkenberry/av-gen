@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Download and verify the real test music listed in sources.json into <lab>/downloads/<item>/.
+
+    python3 fetch.py <lab-folder> [--item ID ...] [--check]
+
+Resumable (curl -C -). A file whose size or sha256 does not match is deleted and refused. Nothing is unpacked here."""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+UA = "music-lab-fetch/1.0"
+
+
+class ChecksumMismatch(Exception):
+    pass
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1 << 22)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def verify_file(path, sha256, size):
+    return os.path.isfile(path) and os.path.getsize(path) == size and sha256_of(path) == sha256
+
+
+def fetch_one(url, folder, name, sha256, size, referer=None):
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, name)
+    if verify_file(dest, sha256, size):
+        return True
+    cmd = ["nice", "-n", "10", "curl", "-sSL", "-C", "-", "-A", UA, "-o", dest]
+    if referer:
+        cmd += ["-e", referer]
+    cmd.append(url)
+    rc = subprocess.call(cmd)
+    if rc != 0:
+        raise RuntimeError("curl failed (%d) for %s" % (rc, name))
+    if not verify_file(dest, sha256, size):
+        os.remove(dest)
+        raise ChecksumMismatch("%s: size or sha256 does not match sources.json; file removed" % name)
+    return True
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("lab")
+    ap.add_argument("--item", action="append")
+    ap.add_argument("--check", action="store_true", help="verify files already there, download nothing")
+    a = ap.parse_args(argv)
+    src = json.load(open(os.path.join(HERE, "sources.json")))
+    bad = 0
+    for it in src["items"]:
+        if a.item and it["id"] not in a.item:
+            continue
+        folder = os.path.join(a.lab, "downloads", it["id"])
+        for f in it["files"]:
+            dest = os.path.join(folder, f["name"])
+            if a.check:
+                ok = verify_file(dest, f["sha256"], f["bytes"])
+                print("%-4s %s/%s" % ("ok" if ok else "BAD", it["id"], f["name"]))
+                bad += 0 if ok else 1
+            else:
+                fetch_one(f["url"], folder, f["name"], f["sha256"], f["bytes"], f.get("referer"))
+                print("ok   %s/%s" % (it["id"], f["name"]))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

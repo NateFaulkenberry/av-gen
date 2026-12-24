@@ -1580,7 +1580,16 @@ void Driver::runStep() {
     }
     lastStepAt_ = frameAt;
     ++stepFrames_;
-    const StepResult r = s.fn(*this);
+    // A step that throws (a check reading a field that is not there yet) fails its own test; it does not end Studio and hide
+    // the tests behind it.
+    StepResult r = StepResult::done();
+    try {
+        r = s.fn(*this);
+    } catch (const std::exception& e) {
+        r = StepResult::fail(fmt::format("the step threw: {}", e.what()));
+    } catch (...) {
+        r = StepResult::fail("the step threw something that is not an exception");
+    }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stepBegan_).count();
     if (r.state == StepState::Running) {
         stepWhy_ = r.message;
@@ -1676,7 +1685,16 @@ void Driver::runCleanup() {
     }
     const Step& s = t.cleanup[cleanupStep_];
     ++stepFrames_;
-    const StepResult r = s.fn(*this);
+    // A step that throws (a check reading a field that is not there yet) fails its own test; it does not end Studio and hide
+    // the tests behind it.
+    StepResult r = StepResult::done();
+    try {
+        r = s.fn(*this);
+    } catch (const std::exception& e) {
+        r = StepResult::fail(fmt::format("the step threw: {}", e.what()));
+    } catch (...) {
+        r = StepResult::fail("the step threw something that is not an exception");
+    }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stepBegan_).count();
     if (r.state == StepState::Running && seconds <= s.timeout) {
         return;

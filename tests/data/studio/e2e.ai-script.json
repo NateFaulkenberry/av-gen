@@ -41,6 +41,59 @@
   ],
   "onMessage": [
     {
+      "contains": "Bring the lantern in from my other project",
+      "turns": [
+        {
+          "text": "Looking in the other project.",
+          "toolCalls": [
+            {
+              "id": "e2e_iro_list",
+              "name": "asset.list_importable",
+              "arguments": {
+                "folder": "../project/home/Documents/AV Gen/E2E Other",
+                "kind": "scene"
+              }
+            },
+            {
+              "id": "e2e_iro_inspect",
+              "name": "asset.inspect",
+              "arguments": {
+                "id": "../project/home/Documents/AV Gen/E2E Other/assets/models/lantern/lantern.gltf"
+              }
+            },
+            {
+              "id": "e2e_iro_private",
+              "name": "asset.import",
+              "arguments": {
+                "file": "../project/home/Documents/Private/private.gltf"
+              }
+            }
+          ]
+        },
+        {
+          "text": "The art agent brings it in.",
+          "delegations": [
+            {
+              "id": "e2e_iro_art",
+              "agent": "art",
+              "description": "Import the lantern",
+              "prompt": "Import the lantern from the other project.",
+              "text": "Imported the lantern.",
+              "toolCalls": [
+                {
+                  "id": "e2e_iro_import",
+                  "name": "asset.import",
+                  "arguments": {
+                    "file": "../project/home/Documents/AV Gen/E2E Other/assets/models/lantern/lantern.gltf"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "contains": "Group the dancers on the timeline",
       "turns": [
         {
@@ -377,7 +430,13 @@
               "name": "document.patch",
               "arguments": {
                 "document": "project",
-                "patch": [{"op": "add", "path": "/sequence/actors/-/bogus_one", "value": 1}]
+                "patch": [
+                  {
+                    "op": "add",
+                    "path": "/sequence/actors/-/bogus_one",
+                    "value": 1
+                  }
+                ]
               }
             },
             {
@@ -385,7 +444,13 @@
               "name": "document.patch",
               "arguments": {
                 "document": "project",
-                "patch": [{"op": "add", "path": "/sequence/actors/-/bogus_two", "value": 2}]
+                "patch": [
+                  {
+                    "op": "add",
+                    "path": "/sequence/actors/-/bogus_two",
+                    "value": 2
+                  }
+                ]
               }
             }
           ]
@@ -400,6 +465,51 @@
       "turns": [
         {
           "text": "Revised."
+        }
+      ]
+    },
+    {
+      "contains": "REVISE-PENCIL",
+      "turns": [
+        {
+          "text": "Revised."
+        }
+      ]
+    },
+    {
+      "contains": "ERROR-PART",
+      "turns": [
+        {
+          "text": "Making the marker.",
+          "toolCalls": [
+            {
+              "id": "e2e_err_1",
+              "name": "scene.create_node",
+              "arguments": {
+                "name": "e2e_error_marker",
+                "kind": "group"
+              }
+            }
+          ]
+        },
+        {
+          "error": "API Error: 529 overloaded"
+        }
+      ]
+    },
+    {
+      "contains": "stopped with an error",
+      "turns": [
+        {
+          "text": "Carried on after the error."
+        }
+      ]
+    },
+    {
+      "contains": "LIVE-HOW",
+      "turns": [
+        {
+          "text": "The art agent is still on its long job."
         }
       ]
     },
@@ -575,46 +685,6 @@
               ]
             }
           ]
-        },
-        {
-          "text": "Placing the rocks as a field.",
-          "delegations": [
-            {
-              "id": "e2e_place",
-              "agent": "engine",
-              "description": "Place the rock field",
-              "prompt": "Place e2e_rocks at the placements Houdini wrote.",
-              "text": "Placed e2e_rock_field: 12 rocks.",
-              "toolCalls": [
-                {
-                  "id": "e2e_place_scatter",
-                  "name": "scene.create_node",
-                  "arguments": {
-                    "name": "e2e_rock_field",
-                    "kind": "scatter",
-                    "asset": "assets/models/e2e_rocks.glb",
-                    "points": "art/out/e2e_rocks.points.json"
-                  }
-                },
-                {
-                  "id": "e2e_place_volume",
-                  "name": "document.patch",
-                  "arguments": {
-                    "document": "scene",
-                    "patch": [
-                      {"op": "add", "path": "/grids", "value": [{"name": "e2e_dust", "mode": "scalar", "resolution": [8, 8, 8], "boundsMin": [-4, -4, -4], "boundsMax": [4, 4, 4], "initialFile": "art/out/e2e_dust.density.f32"}]},
-                      {"op": "add", "path": "/nodes/-", "value": {"name": "e2e_dustDensity", "kind": "field", "field": {"kind": "grid", "reference": "e2e_dust"}}},
-                      {"op": "add", "path": "/environment/volumeDensityField", "value": "e2e_dustDensity"},
-                      {"op": "add", "path": "/environment/volumeDensity", "value": 0.5}
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "text": "The rock pile is in the project as e2e_rocks, placed twelve times as e2e_rock_field."
         }
       ]
     },
@@ -665,9 +735,6 @@
               "text": "The wet cobblestone maps are in art/materials/wet_cobble."
             }
           ]
-        },
-        {
-          "text": "The wet cobblestone maps are ready in art/materials/wet_cobble."
         }
       ]
     },
@@ -703,9 +770,6 @@
               "text": "The crate's maps are in art/work/e2e_crate/maps."
             }
           ]
-        },
-        {
-          "text": "The crate's rusty maps are ready in art/work/e2e_crate/maps."
         }
       ]
     },
@@ -804,9 +868,6 @@
               "text": "The tree is placed."
             }
           ]
-        },
-        {
-          "text": "The tree is in the scene."
         }
       ]
     },
@@ -842,7 +903,153 @@
               "text": "The boulder is in and the view is wider."
             }
           ]
+        }
+      ]
+    }
+  ],
+  "onReport": [
+    {
+      "id": "e2e_iro_art",
+      "turns": [
+        {
+          "text": "Placing it.",
+          "toolCalls": [
+            {
+              "id": "e2e_iro_place",
+              "name": "scene.create_node",
+              "arguments": {
+                "name": "e2e_lantern",
+                "asset": "asset://project/models/lantern/lantern.gltf"
+              }
+            }
+          ]
         },
+        {
+          "text": "The lantern is in the project."
+        }
+      ]
+    },
+    {
+      "id": "e2e_art",
+      "turns": [
+        {
+          "text": "Placing the rocks as a field.",
+          "delegations": [
+            {
+              "id": "e2e_place",
+              "agent": "engine",
+              "description": "Place the rock field",
+              "prompt": "Place e2e_rocks at the placements Houdini wrote.",
+              "text": "Placed e2e_rock_field: 12 rocks.",
+              "toolCalls": [
+                {
+                  "id": "e2e_place_scatter",
+                  "name": "scene.create_node",
+                  "arguments": {
+                    "name": "e2e_rock_field",
+                    "kind": "scatter",
+                    "asset": "assets/models/e2e_rocks.glb",
+                    "points": "art/out/e2e_rocks.points.json"
+                  }
+                },
+                {
+                  "id": "e2e_place_volume",
+                  "name": "document.patch",
+                  "arguments": {
+                    "document": "scene",
+                    "patch": [
+                      {
+                        "op": "add",
+                        "path": "/grids",
+                        "value": [
+                          {
+                            "name": "e2e_dust",
+                            "mode": "scalar",
+                            "resolution": [
+                              8,
+                              8,
+                              8
+                            ],
+                            "boundsMin": [
+                              -4,
+                              -4,
+                              -4
+                            ],
+                            "boundsMax": [
+                              4,
+                              4,
+                              4
+                            ],
+                            "initialFile": "art/out/e2e_dust.density.f32"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "add",
+                        "path": "/nodes/-",
+                        "value": {
+                          "name": "e2e_dustDensity",
+                          "kind": "field",
+                          "field": {
+                            "kind": "grid",
+                            "reference": "e2e_dust"
+                          }
+                        }
+                      },
+                      {
+                        "op": "add",
+                        "path": "/environment/volumeDensityField",
+                        "value": "e2e_dustDensity"
+                      },
+                      {
+                        "op": "add",
+                        "path": "/environment/volumeDensity",
+                        "value": 0.5
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e2e_place",
+      "turns": [
+        {
+          "text": "The rock pile is in the project as e2e_rocks, placed twelve times as e2e_rock_field."
+        }
+      ]
+    },
+    {
+      "id": "toolu_e2e_designer",
+      "turns": [
+        {
+          "text": "The wet cobblestone maps are ready in art/materials/wet_cobble."
+        }
+      ]
+    },
+    {
+      "id": "toolu_e2e_painter",
+      "turns": [
+        {
+          "text": "The crate's rusty maps are ready in art/work/e2e_crate/maps."
+        }
+      ]
+    },
+    {
+      "id": "toolu_isync_eng",
+      "turns": [
+        {
+          "text": "The tree is in the scene."
+        }
+      ]
+    },
+    {
+      "id": "toolu_e2e_dirty",
+      "turns": [
         {
           "text": "The scene has a boulder and a wider view."
         }

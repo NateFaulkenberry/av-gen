@@ -11,7 +11,8 @@ A model the person supplied is often close to what the brief needs but not quite
 deer that should look stranger, a creature with one clip where the scene needs several. **Change a copy to fit the
 brief.** That is expected, not a liberty: the person's file stays as it is in `references/`, and your copy is a new
 asset with its own name and its own editable source. When the model already fits, import it as it is with
-`asset.import` and change nothing.
+`asset.import` and change nothing. When it is in another project, `asset.import` it by its full path first and open that
+copy (`assets/models/...`) here.
 
 Every `blender.run` starts with Studio's prelude, which defines the helpers below. Use them rather than calling the
 importers and the glTF exporter yourself: their settings are the ones that keep a rig whole.

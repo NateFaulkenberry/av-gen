@@ -777,6 +777,83 @@ TEST_CASE("A Designer run cut off mid-render: its process group is killed and no
     fs::remove_all(root);
 }
 
+TEST_CASE("A Designer tool's process that left its group ends with the run: cut off, or finished", "[ai][art][designer][adr3193]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("escape");
+    const fs::path home = root / "home";
+    const fs::path project = root / "proj";
+    fs::create_directories(home);
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, home));
+    json material = stoneMaterial();
+    material["detach"] = "double";
+    std::atomic<bool> cut{false};
+    std::thread later;
+    SECTION("cut off") {
+        material["sleepMs"] = 30000;
+        later = std::thread([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1500});
+            cut = true;
+        });
+    }
+    SECTION("finished") {}
+    writeFile(project / "art" / "src" / "stone.sbsar", material.dump());
+    const api::CallResult r = lane.call("designer.render", json{{"material", "art/src/stone.sbsar"}, {"name", "stone"}}, project,
+                                        [&] { return cut.load(); });
+    if (later.joinable()) {
+        later.join();
+    }
+    INFO(r.toWire().dump());
+    CHECK(r.success == !cut.load());
+    pid_t pid = -1;
+    std::ifstream(lane.scratch() / "tmp" / "detached.pid") >> pid;
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && ::kill(pid, 0) == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+    CHECK(::kill(pid, 0) != 0);
+    ::kill(pid, SIGKILL);
+    lane.stop();
+    fs::remove_all(root);
+}
+
+TEST_CASE("Negative: Designer's maps never go through a link left in the art folder", "[ai][art][designer][adr3194][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("maplinks");
+    const fs::path project = root / "proj";
+    fs::create_directories(root / "home");
+    fs::create_directories(root / "outside");
+    writeFile(root / "notes.txt", "mine");
+    writeFile(project / "art" / "src" / "stone.sbsar", stoneMaterial().dump());
+    ai::DesignerLane lane;
+    lane.configure(fakeConfig(root, root / "home"));
+    const auto render = [&] {
+        return lane.call("designer.render", json{{"material", "art/src/stone.sbsar"}, {"name", "stone"}}, project, kNever);
+    };
+    SECTION("a map's file: replaced") {
+        fs::create_directories(project / "art" / "materials" / "stone");
+        fs::create_symlink(root / "notes.txt", project / "art" / "materials" / "stone" / "stone_baseColor.png");
+        fs::create_symlink(root / "notes.txt", project / "art" / "materials" / "stone" / "handoff.json");
+        const api::CallResult r = render();
+        INFO(r.toWire().dump());
+        CHECK(r.success);
+        CHECK(fs::is_regular_file(fs::symlink_status(project / "art" / "materials" / "stone" / "stone_baseColor.png")));
+    }
+    SECTION("the material's folder: refused") {
+        fs::create_directories(project / "art" / "materials");
+        fs::create_directory_symlink(root / "outside", project / "art" / "materials" / "stone");
+        CHECK_FALSE(render().success);
+    }
+    CHECK(readFile(root / "notes.txt") == "mine");
+    CHECK(fs::is_empty(root / "outside"));
+    lane.stop();
+    fs::remove_all(root);
+}
+
 // ---- list, cook, bake --------------------------------------------------------------------------------------------------
 
 TEST_CASE("designer.list_materials: the project's and Painter's, by words and group, never a path outside them",

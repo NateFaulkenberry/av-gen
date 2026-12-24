@@ -1093,6 +1093,7 @@ const char* serveUsage() {
 int serve(ServeOptions options, int inFd, int outFd) {
     EngineHostOptions hostOptions;
     hostOptions.renderBackend = std::move(options.renderBackend);
+    hostOptions.songProviders = std::move(options.songProviders);
     EngineHost host(std::move(hostOptions));
     SessionOptions so;
     so.client = options.protocol == ServeProtocol::Mcp ? ClientInfo{ClientKind::Mcp, "mcp", ""}
@@ -1126,7 +1127,8 @@ const char* mcpUsage() {
            "  A relay to a running Studio's assistant (Studio starts it; the ticket comes from AVGEN_ATTACH_TICKET).\n";
 }
 
-int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend, ServeProtocol wire) {
+int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend, ServeProtocol wire,
+                    music::SongProviders songProviders) {
     const bool mcp = wire == ServeProtocol::Mcp;
     const char* command = mcp ? "avgen mcp" : "avgen serve";
     const char* usage = mcp ? mcpUsage() : serveUsage();
@@ -1169,6 +1171,7 @@ int runServeCommand(int argc, char** argv, RenderBackendFactory renderBackend, S
     options.flags = std::move(flags);
     options.protocol = wire;
     options.renderBackend = std::move(renderBackend);
+    options.songProviders = std::move(songProviders);
     const int code = serve(std::move(options), STDIN_FILENO, *protocol);
     restoreStdout(*protocol);
     return code;

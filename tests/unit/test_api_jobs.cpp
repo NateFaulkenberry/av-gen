@@ -61,6 +61,16 @@ struct Child {
             ::execl("/bin/sleep", "sleep", "60", static_cast<char*>(nullptr));
             ::_exit(127);
         }
+        // Wait for the exec, as NamedChild does: until then the command line read is the forked copy of ours, which a
+        // ticket's liveness check does not take for a lock holder (under load the check ran first).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < until) {
+            const auto cmd = api::processCommand(pid);
+            if (cmd && cmd->rfind("sleep", 0) == 0) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     }
     void kill() {
         if (pid > 0) {

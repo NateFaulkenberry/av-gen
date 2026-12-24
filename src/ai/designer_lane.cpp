@@ -2,6 +2,8 @@
 
 #include "ai/art_lane.hpp"
 #include "ai/art_sandbox.hpp"
+#include "ai/run_files.hpp"
+#include "ai/run_processes.hpp"
 #include "assets/contact_sheet.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
@@ -327,10 +329,12 @@ int log2Size(int size) {
 
 bool powerOfTwo(int v) { return v > 0 && (v & (v - 1)) == 0; }
 
-// One process, waited for; stdout and stderr to files. The group is killed on cancel or time-out.
+// One process, waited for; stdout and stderr to files. The group is killed on cancel or time-out, and whatever left it is
+// found by the run's `mark` and killed when the run is over.
 Result<int> spawnAndWait(const std::vector<std::string>& argv, const std::vector<std::string>& env, const fs::path& cwd,
                          const fs::path& outFile, const fs::path& errFile, std::chrono::milliseconds timeout,
-                         const std::function<bool()>& cancelled, pid_t& running, std::mutex& runningMutex, bool& cutOff,
+                         const std::function<bool()>& cancelled, const std::string& mark, pid_t& running,
+                         std::string& runningMark, std::mutex& runningMutex, bool& cutOff,
                          bool& timedOut) {
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -372,6 +376,7 @@ Result<int> spawnAndWait(const std::vector<std::string>& argv, const std::vector
     {
         const std::lock_guard lock(runningMutex);
         running = pid;
+        runningMark = mark;
     }
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     int status = 0;
@@ -403,7 +408,9 @@ Result<int> spawnAndWait(const std::vector<std::string>& argv, const std::vector
             cutOff = true; // cancelRunning() reached it
             running = -1;
         }
+        runningMark.clear();
     }
+    (void)stopRunProcesses(RunProcesses{.mark = mark});
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
 }
 
@@ -435,11 +442,40 @@ api::CallResult refused(ToolErrorCode code, std::string message, std::string rec
 
 Result<scene::TextureData> loadMap(const fs::path& p) { return assets::loadImage(p, false); }
 
-Result<void> savePng(const fs::path& p, const scene::TextureData& t) {
+// An image a run of the renderer wrote (ai/run_files): never one a link stands in for.
+Result<scene::TextureData> loadRunMap(const fs::path& p) {
+    if (auto ok = checkRunFile(p); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return loadMap(p);
+}
+
+// Into the project's art folder: never through a link left there.
+Result<void> savePng(const fs::path& project, const fs::path& p, const scene::TextureData& t) {
+    if (auto ok = clearArtTarget(project, p); !ok) {
+        return ok;
+    }
     return assets::writePng(p, t.width, t.height, std::span<const std::uint8_t>(t.data.data(), t.data.size()));
 }
 
-Result<void> copyFile(const fs::path& from, const fs::path& to) {
+Result<void> saveText(const fs::path& project, const fs::path& p, const std::string& text) {
+    if (auto ok = clearArtTarget(project, p); !ok) {
+        return ok;
+    }
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out << text;
+    if (!out.flush()) {
+        return fail("cannot write '{}'", p.string());
+    }
+    return {};
+}
+
+Result<void> copyFile(const fs::path& project, const fs::path& from, const fs::path& to) {
+    for (auto ok : {checkRunFile(from), clearArtTarget(project, to)}) {
+        if (!ok) {
+            return ok;
+        }
+    }
     std::error_code ec;
     fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
     if (ec) {
@@ -1840,13 +1876,19 @@ fs::path DesignerLane::scratch() const {
 }
 
 bool DesignerLane::cancelRunning() {
-    const std::lock_guard lock(handleMutex_);
-    if (running_ > 0) {
+    std::string mark;
+    {
+        const std::lock_guard lock(handleMutex_);
+        if (running_ <= 0) {
+            return false;
+        }
         (void)::killpg(running_, SIGKILL);
         running_ = -2; // tells the waiting run it was cut off
-        return true;
+        mark = runningMark_;
     }
-    return false;
+    // What left the group. A short look, as this may be the main thread: the run's own thread takes the time it needs.
+    (void)stopRunProcesses(RunProcesses{.mark = mark}, std::chrono::milliseconds{100});
+    return true;
 }
 
 void DesignerLane::stop() {
@@ -1876,7 +1918,7 @@ Result<void> DesignerLane::ensureScratchLocked() {
     return {};
 }
 
-Result<std::string> DesignerLane::profileFor(const fs::path& project) {
+Result<std::string> DesignerLane::profileFor(const fs::path& project, const std::string& runMark) {
     DesignerConfig c;
     fs::path scratch;
     {
@@ -1915,6 +1957,7 @@ Result<std::string> DesignerLane::profileFor(const fs::path& project) {
     for (const char* tool : {"sbsrender", "sbscooker", "substance3d_baker"}) {
         box.executables.push_back(resolvedPath(designerTool(app, tool)));
     }
+    box.runMark = runMark;
     box.denyGpu = true; // the renderer runs on its CPU engine and the baker with --cpu; the GPU belongs to the show
     for (const fs::path& a : adobeFolders(home)) {
         box.neverOpen.push_back(a);
@@ -1928,7 +1971,8 @@ Result<DesignerLane::Run> DesignerLane::runTool(std::string_view tool, const std
                                                 const fs::path& project, const std::function<bool()>& cancelled) {
     std::error_code ec;
     fs::create_directories(project / "art", ec);
-    auto profile = profileFor(project);
+    const std::string mark = newRunMark();
+    auto profile = profileFor(project, mark);
     if (!profile) {
         return std::unexpected(profile.error());
     }
@@ -1952,14 +1996,15 @@ Result<DesignerLane::Run> DesignerLane::runTool(std::string_view tool, const std
     argv.insert(argv.end(), args.begin(), args.end());
     Run run;
     auto rc = spawnAndWait(sandboxedArgv(profilePath, argv), designerEnvironment(scratch()), runDir, runDir / "stdout.txt",
-                           runDir / "stderr.txt", c.callTimeout, cancelled, running_, handleMutex_, run.cutOff,
+                           runDir / "stderr.txt", c.callTimeout, cancelled, mark, running_, runningMark_, handleMutex_, run.cutOff,
                            run.timedOut);
     if (!rc) {
         return std::unexpected(rc.error());
     }
     run.exitCode = *rc;
-    run.out = readCapped(runDir / "stdout.txt", kOutputCap);
-    run.err = readCapped(runDir / "stderr.txt", kOutputCap);
+    bool over = false;
+    run.out = readRunFile(runDir / "stdout.txt", kOutputCap, over).value_or(std::string{});
+    run.err = readRunFile(runDir / "stderr.txt", kOutputCap, over).value_or(std::string{});
     return run;
 }
 
@@ -2043,7 +2088,7 @@ Result<DesignerLane::CookVerdict> DesignerLane::verifyMaterial(const fs::path& s
                     why = fmt::format("its output '{}' was not made", want.id);
                     break;
                 }
-                auto img = loadMap(resolvedPath(at->file));
+                auto img = loadRunMap(at->file);
                 if (!img || img->width == 0 || img->data.size() < 4) {
                     why = fmt::format("its output '{}' could not be read", want.id);
                     break;
@@ -2633,7 +2678,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
         }
         const std::string usage = o.usages.empty() ? std::string{} : o.usages.front();
         if (!mapSuffixForUsage(usage).empty() && !byUsage.contains(usage)) {
-            auto img = loadMap(file);
+            auto img = loadRunMap(o.file);
             if (!img) {
                 cleanup();
                 return refused(ToolErrorCode::Internal, fmt::format("cannot read the rendered '{}': {}", o.id, img.error().message));
@@ -2643,12 +2688,11 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
                 heightOnly = true; // rendered to measure the normal map with, not written
             }
         } else if (wanted.contains(o.id)) {
-            extras.emplace_back(o.id, file);
+            extras.emplace_back(o.id, o.file);
         }
     }
 
     const fs::path outDir = project / outRel;
-    fs::create_directories(outDir, ec);
     json maps = json::object();
     const auto written = [&](const std::string& map, const std::string& file) { maps[map] = (outRel / file).generic_string(); };
     std::string normalNote;
@@ -2658,7 +2702,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             return {};
         }
         const std::string file = fmt::format("{}_{}.png", stem.string(), suffix);
-        if (auto w = savePng(outDir / file, it->second); !w) {
+        if (auto w = savePng(project, outDir / file, it->second); !w) {
             return w;
         }
         written(suffix, file);
@@ -2708,7 +2752,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             ok = std::unexpected(orm.error());
         } else {
             const std::string file = fmt::format("{}_orm.png", stem.string());
-            ok = savePng(outDir / file, *orm);
+            ok = savePng(project, outDir / file, *orm);
             if (ok) {
                 written("orm", file);
             }
@@ -2727,7 +2771,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             break;
         }
         const std::string out = fmt::format("{}_{}.png", stem.string(), id);
-        ok = copyFile(file, outDir / out);
+        ok = copyFile(project, file, outDir / out);
         if (ok) {
             written(id, out);
         }
@@ -2753,10 +2797,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
     if (!asset.empty()) {
         handoff["asset"] = asset;
     }
-    {
-        std::ofstream out(outDir / "handoff.json", std::ios::trunc);
-        out << handoff.dump(2) << "\n";
-    }
+    (void)saveText(project, outDir / "handoff.json", handoff.dump(2) + "\n");
     // A small picture for the person to see: the material as a lit plane, then its maps, in art/preview/ where Create
     // shows it as a result card. Failing to write it never fails the render.
     {
@@ -2779,8 +2820,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
         if (!tiles.empty()) {
             const scene::TextureData sheet = assets::contactSheet(tiles, 256, std::min<std::size_t>(tiles.size(), 4));
             const fs::path previewDir = project / "art" / "preview";
-            fs::create_directories(previewDir, ec);
-            (void)savePng(previewDir / (name + "_designer.png"), sheet);
+            (void)savePng(project, previewDir / (name + "_designer.png"), sheet);
         }
     }
     // The recipe is the source: the library material and every setting, as the call gave them, so a later
@@ -2795,10 +2835,7 @@ api::CallResult DesignerLane::render(const json& arguments, const fs::path& proj
             }
         }
         const json recipe{{"tool", "designer.render"}, {"arguments", replay}, {"graph", graph->name}, {"maps", maps}};
-        fs::create_directories((project / recipeRel).parent_path(), ec);
-        std::ofstream out(project / recipeRel, std::ios::trunc);
-        out << recipe.dump(2) << "\n";
-        if (!out) {
+        if (!saveText(project, project / recipeRel, recipe.dump(2) + "\n")) {
             return refused(ToolErrorCode::Internal, "cannot write the recipe " + recipeRel.generic_string());
         }
     }
@@ -2877,15 +2914,10 @@ api::CallResult DesignerLane::cook(const json& arguments, const fs::path& projec
     }
     const fs::path sbsRel = full.lexically_relative(root);
     if (byText) {
-        fs::create_directories(full.parent_path(), ec);
         const fs::path tmp = full.parent_path() / ("." + stem + ".sbs.tmp");
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            out << text;
-            if (!out) {
-                fs::remove(tmp, ec);
-                return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", sbsRel.generic_string()));
-            }
+        if (!saveText(root, tmp, text)) {
+            fs::remove(tmp, ec);
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", sbsRel.generic_string()));
         }
         fs::rename(tmp, full, ec);
         if (ec) {
@@ -2977,10 +3009,7 @@ api::CallResult DesignerLane::cook(const json& arguments, const fs::path& projec
                 dropped.push_back(json{{"graph", graph}, {"why", what}});
             }
             const fs::path copy = full.parent_path() / ("." + stem + ".kept.sbs");
-            {
-                std::ofstream out(copy, std::ios::binary | std::ios::trunc);
-                out << trimmed;
-            }
+            (void)saveText(root, copy, trimmed);
             auto again = runTool("sbscooker", {"--output-path", resolvedPath(project / outRel).string(), "--output-name", stem,
                                                copy.string()},
                                  project, cancelled);
@@ -3196,7 +3225,6 @@ api::CallResult DesignerLane::blend(const json& arguments, const fs::path& proje
     const fs::path outRel = asset.empty() ? fs::path("art") / "materials" / name : fs::path("art") / "work" / asset / "maps";
     const fs::path outDir = project / outRel;
     std::error_code ec;
-    fs::create_directories(outDir, ec);
     const ArtFolderState before = scanArtFolder(project);
     const std::size_t pixels = static_cast<std::size_t>(mask->width) * mask->height;
     json maps = json::object();
@@ -3237,7 +3265,7 @@ api::CallResult DesignerLane::blend(const json& arguments, const fs::path& proje
             }
         }
         const std::string file = fmt::format("{}_{}.png", name, m);
-        if (auto w = savePng(outDir / file, out); !w) {
+        if (auto w = savePng(project, outDir / file, out); !w) {
             return refused(ToolErrorCode::Internal, "cannot write the maps: " + w.error().message);
         }
         maps[m] = (outRel / file).generic_string();
@@ -3252,10 +3280,8 @@ api::CallResult DesignerLane::blend(const json& arguments, const fs::path& proje
                 replay[k] = arguments.at(k);
             }
         }
-        fs::create_directories((project / recipeRel).parent_path(), ec);
-        std::ofstream out(project / recipeRel, std::ios::trunc);
-        out << json{{"tool", "designer.blend_maps"}, {"arguments", replay}, {"maps", maps}}.dump(2) << "\n";
-        if (!out) {
+        if (!saveText(project, project / recipeRel,
+                      json{{"tool", "designer.blend_maps"}, {"arguments", replay}, {"maps", maps}}.dump(2) + "\n")) {
             return refused(ToolErrorCode::Internal, "cannot write the recipe " + recipeRel.generic_string());
         }
     }
@@ -3484,7 +3510,7 @@ Result<std::map<std::string, scene::TextureData>> DesignerLane::proofRender(cons
         if (at == outputs->end() || !inside(resolvedPath(at->file), resolvedPath(dir))) {
             continue;
         }
-        if (auto img = loadMap(resolvedPath(at->file)); img && img->width > 0) {
+        if (auto img = loadRunMap(at->file); img && img->width > 0) {
             maps.emplace(want.id, std::move(*img));
         }
     }
@@ -3624,6 +3650,9 @@ api::CallResult DesignerLane::editGraph(const json& arguments, const fs::path& p
     std::string original;
     if (!created) {
         original = text;
+        if (!clearArtTarget(root, backup)) { // a link left there would have the copy written through it
+            return refused(ToolErrorCode::Internal, fmt::format("cannot keep the previous '{}'", rel));
+        }
         fs::copy_file(full, backup, fs::copy_options::overwrite_existing, ec);
         if (ec) {
             return refused(ToolErrorCode::Internal, fmt::format("cannot keep the previous '{}': {}", rel, ec.message()));
@@ -3637,15 +3666,10 @@ api::CallResult DesignerLane::editGraph(const json& arguments, const fs::path& p
         }
     };
     {
-        fs::create_directories(full.parent_path(), ec);
         const fs::path tmp = full.parent_path() / ("." + stem + ".sbs.tmp");
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            out << edited->xml;
-            if (!out) {
-                fs::remove(tmp, ec);
-                return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", rel));
-            }
+        if (!saveText(root, tmp, edited->xml)) {
+            fs::remove(tmp, ec);
+            return refused(ToolErrorCode::Internal, fmt::format("cannot write '{}'", rel));
         }
         fs::rename(tmp, full, ec);
         if (ec) {

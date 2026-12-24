@@ -508,6 +508,14 @@ struct CompositionNode {
     // origin was already over when the cue was reached (a snap). NaN: the fade starts at `animationAppliedAt`.
     double animationBlendFrom = std::numeric_limits<double>::quiet_NaN();
     bool animationPushed = false;  // cleared by a rebuild: push the same request at the same second
+    // ADR-3230: what the scene file asked for, kept from the first request made at run time (a behaviour, a cue),
+    // which overwrites `animation`. A seek starts its replay from here, as a play from zero does.
+    struct AuthoredClip {
+        std::string state;
+        float blend = -1.0f;
+        float speed = 1.0f;
+    };
+    std::optional<AuthoredClip> animationAuthored;
     // Morph targets set by name (`"morph": {"<target>": weight}` on a gltf node), in file order, each a parameter
     // nodes/<name>/morph/<target> a route can move. They override the clip's weight for every target of that name in
     // the model; the rest stay the clip's.
@@ -1025,6 +1033,16 @@ public:
     // its bus at every step before the director, hands that bus to the director and the entities
     // exactly as a play frame does, and carries the pipeline's state in every checkpoint. Null --
     // live mode, or no audio -- replays with no bus, as before.
+    // ADR-3230: what else asks nodes for clips besides the bodies above -- a sequence's cues. A seek applies
+    // `apply` on every replayed step, after the bodies, as a frame does. `nodes` are the ones it may ask, and
+    // `key` changes with anything that changes its answers. Read by the next seek.
+    struct ClipCueSource {
+        std::vector<std::string> nodes;
+        std::function<void(double seconds)> apply;
+        std::uint64_t key = 0;
+    };
+    class PoseReplay; // composition.cpp
+    void setClipCueSource(ClipCueSource source) { clipCues_ = std::move(source); }
     void seekWithDirector(double seconds, params::ParameterSet& params, entity::SeekBudget budget,
                           double step = 1.0 / 60.0, entity::ReplaySignalSource* signals = nullptr);
 
@@ -2310,6 +2328,22 @@ private:
     void registerCameraChannels(params::ParameterSet& params, float reach);
     double currentTime_ = 0.0;
     void updateCharacters(const FrameTime& time); // ADR-086
+    // One node's request into its rigs' players at timeline second `now`. Shared by a frame and a replay step.
+    void pushAnimation(CompositionNode& node, double now, bool warn);
+    bool setNodeAnimation(CompositionNode& node, const std::string& state, double now, float blend, float speed,
+                          bool rebase, std::optional<bool> loop, std::optional<double> blendFrom);
+    // ADR-3230: one node's standing request, as a checkpoint carries it.
+    struct NodeAnimationRequest {
+        std::string state;
+        float blend = -1.0f;
+        float speed = 1.0f;
+        std::string applied;
+        double appliedAt = 0.0;
+        double blendFrom = 0.0;
+        bool pushed = false;
+        bool rebase = false;
+        std::optional<bool> loop;
+    };
     void applyMorphOverrides();
     RigStats rigStats_;   // ADR-086: what the last update() spent posing skinned characters
     // ADR-2117: one parameter set per crowd the nodes name. `look` (0..1) weights every member's "crowd-look" aim
@@ -2406,6 +2440,9 @@ private:
         AnimationSink(Composition& owner, std::string node, const entity::Entity& entity)
             : owner_(owner), node_(std::move(node)), entity_(entity) {}
         void setLocomotion(const entity::LocomotionState& state) override;
+        // The first half of `setLocomotion`: which clip the body wants, asked of its node. Alone, it is what a
+        // seek's replay does on every step (ADR-3230).
+        void requestClip(CompositionNode& node, const entity::LocomotionState& state);
         // ADR-300. The second half of `setLocomotion`: the fields the first half does not read.
         // Separate because it does a different thing -- it does not push an animation *state*, it
         // writes this frame's intent onto the node's layer stack, in the entity's own frame.
@@ -2416,6 +2453,7 @@ private:
         [[nodiscard]] const MotionContext& motion() const { return motion_; }
         [[nodiscard]] const std::string& nodeName() const { return node_; }
         [[nodiscard]] const std::string& entityName() const { return entity_.desc().name; }
+        [[nodiscard]] const entity::Entity& entity() const { return entity_; }
         // The joint's transform in the entity's own frame -- the rig's model space. False when
         // this node carries no rig, no rig of its carries the joint, or the rig has not been posed.
         [[nodiscard]] bool jointTransform(std::string_view joint, scene::Transform& out) const override;
@@ -2464,6 +2502,12 @@ private:
         // a chain built lazily at the first *pose* left frame 0 unsimulated, and a seek, which
         // replays with the chain present, then disagreed with a play (ADR-360).
         void prepareChain();
+        // What the chain is made of, for a seek's checkpoints: memory advanced by one chain is not memory
+        // another can go on from, and the chain's address says nothing of what is in it.
+        [[nodiscard]] std::uint64_t chainKey() const {
+            return (static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(matchAsset_.get())) << 8) ^
+                   (clipProvider_.entries().size() << 4) ^ chain_.size();
+        }
         [[nodiscard]] const entity::MatchMotionProvider* matcher() const {
             return matchAsset_ != nullptr ? &matchProvider_ : nullptr;
         }
@@ -2480,6 +2524,7 @@ private:
         bool posedByProvider_ = false;
         entity::MotionChainResult chainResult_;
     };
+    ClipCueSource clipCues_;
     std::vector<std::unique_ptr<AnimationSink>> animationSinks_;
     // ADR-623/ADR-650: one motion database per (skeleton, feature config), shared by every body
     // that matches on it. Built on first use from the rig's own clips.

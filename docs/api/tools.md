@@ -11,7 +11,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 ## Domains
 
 - [asset](#asset) (8)
-- [audio](#audio) (5)
+- [audio](#audio) (14)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
 - [crowd](#crowd) (7)
@@ -28,7 +28,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [output](#output) (1)
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
-- [project](#project) (18)
+- [project](#project) (20)
 - [reference](#reference) (4)
 - [render](#render) (5)
 - [scene](#scene) (10)
@@ -90,7 +90,7 @@ Output schema: `{"additionalProperties":true,"properties":{"decodable":{"descrip
 
 MCP name `asset_import`. Class `session`. Permissions: `read`, `write`. Requires: nothing. Since API 3. Flags: mutatesSession, idempotent.
 
-Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder). The original is never modified. A .gltf goes into its own folder, assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the glTF's folder is refused). A texture or environment is decoded first and refused if it does not decode; `import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: "version"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.
+Copy a supported model, environment or texture into the open project's assets/<type>/ folder and record it in assets/manifest.json. `file` is any path this session may read (a relative path resolves against the open project's folder), which in Studio includes the person's readable folders and so their other projects: this is how to use a model from one. The original is never modified, moved or linked to. A .gltf goes into its own folder, assets/models/<stem>/, with its buffers and images at the relative paths its URIs name (a URI that leaves the glTF's folder is refused, and so is a file it names that this session may not read); a .glb that names files outside itself is laid out the same way. A texture or environment is decoded first and refused if it does not decode; `import` then reports {width, height, channels, bitDepth, hdr, container}. Returns the asset's id, asset://project/<type>/<file>.<ext>, which every asset-taking tool accepts; importing the same bytes again returns the existing file's id. Different bytes under a name the project already has are never written over it: refused with CONFLICT unless `ifExists: "version"`, which imports them beside it as <stem>-<n><ext> and reports `versionOf`. A model is loaded by the engine before the call succeeds, and `import` reports what it found (meshes, rigs, joints, clips, materials, triangles, bounds, warnings): a file that does not load is refused and nothing is left behind. `source` records where the file came from in the manifest.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -104,10 +104,11 @@ Output schema: `{"additionalProperties":true,"properties":{"copied":{"descriptio
 
 MCP name `asset_list_importable`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-Audio, glTF scenes and HDR environments the session can reach, by path. Use this to find a file rather than guessing where it lives -- a path outside the folders this session was given is refused, and guessing produces that refusal rather than a file.
+Audio, glTF scenes and HDR environments the session can reach, by path. Use this to find a file rather than guessing where it lives -- a path outside the folders this session was given is refused, and guessing produces that refusal rather than a file. Without `folder` it looks in the open project and the session's own read roots (`searched`). The person's readable folders can be large, so they are named in `readableFolders` and looked through only when you pass one, or a folder inside one, as `folder`: another project's folder, for example. `truncated` says there was more: name a folder further down.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
+| `folder` | string |  |  | Only this folder and what is under it: one in the project, a read root or a readable folder |
 | `kind` | string |  |  | audio, scene or environment; omit for all |
 | `limit` | integer |  | >= 1.0, <= 200.0 | Maximum results (default 40) |
 
@@ -129,12 +130,12 @@ Output schema: `{"additionalProperties":true,"properties":{"analyzed":{"descript
 
 MCP name `asset_inspect`. Class `job`. Permissions: `read`. Requires: nothing. Since API 4. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
 
-Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth "structure" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth "load" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts.
+Everything the engine can say about one asset's content, as a CPU job (it never blocks the host thread, and it is cancellable). Returns {job} at once: job.wait for the result, job.status for progress, job.cancel to stop. depth "structure" (default) reads the glTF document, an image's header or an audio file's header and decodes nothing: a model's node tree (empty nodes too), meshes with triangle and vertex counts, materials and their texture slots, images with whether each file exists, skins (skinJoints against rigJoints, which counts the ancestors above the skin), animations (seconds, and whether the loader keeps them), extensions, dependencies and totals. depth "load" adds what the engine's own loader and decoders find: the import summary verbatim as `engine`, the placed bounds and the loader's warnings; an image's pixel statistics; an audio file's exact frames, peak and non-finite samples. `hashMatches` compares the file's sha256 with the project manifest's. `limit` caps the nodes, meshes, materials and images listed (truncated: true). asset.get is the cheap tier of the same facts. A file in one of the person's readable folders (session.info lists them) can be inspected where it is; asset.import brings it into the project.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `depth` | string, one of `structure`, `load` |  |  | structure (default) or load |
-| `id` | string | yes |  | An asset://project/ id, or a file path |
+| `id` | string | yes |  | An asset://project/ id, or the path of a file in the project or in a folder this session may read |
 | `limit` | integer |  | >= 1.0, <= 100000.0 | Most nodes, meshes, materials and images listed (default 500) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"inspect or preview","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
@@ -148,7 +149,7 @@ A small PNG thumbnail of a model, texture or environment, as a CPU job. Returns 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `height` | integer |  | >= 16.0, <= 1024.0 | Box the thumbnail fits in, pixels (default 128) |
-| `id` | string | yes |  | An asset://project/ id, or a file path |
+| `id` | string | yes |  | An asset://project/ id, or the path of a file in the project or in a folder this session may read |
 | `width` | integer |  | >= 16.0, <= 1024.0 | Box the thumbnail fits in, pixels (default 128) |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"inspect or preview","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
@@ -214,6 +215,128 @@ Take a stem out of the project's analysis list. Its file stays in the project's 
 | `key` | string | yes |  | The stem's key, from audio.list_stems |
 
 Output schema: `{"additionalProperties":false,"properties":{"key":{"description":"The stem removed","type":"string"},"remaining":{"description":"Stems left in the project","type":"integer"},"routes":{"description":"Modulation routes whose source is one of its stem.<key>.* signals; each now reads 0","type":"integer"}},"required":["key","remaining","routes"],"type":"object"}`
+
+### `audio.analyze_song`: Analyse the song: sections, key, loudness
+
+MCP name `audio_analyze_song`. Class `job`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, expensive, supportsCancellation, supportsProgress, deterministic.
+
+Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's analysis (section starts and key). Returns at once with cached: true only when every part is already found and no installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache and the project changes in no way: audio.get_song_overview reads it, audio.use_analysis stores the chosen answers in the project, and audio.apply_sections writes the sections into the timeline.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"cached":{"description":"True when everything was already found and no installed source is left to ask: no job was started","type":"boolean"},"found":{"description":"Whether any sections were found","type":"boolean"},"job":{"description":"The job's id: job.wait, job.status, job.cancel","type":"string"},"parts":{"description":"{beats, sections, key, loudness}, each {state: cached, done, unavailable, reason, source, passedOver}"},"sections":{"description":"How many sections","type":"integer"},"state":{"description":"queued, running or done","type":"string"}},"required":["cached"],"type":"object"}`
+
+### `audio.get_song_overview`: The whole song at a glance
+
+MCP name `audio_get_song_overview`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, loudness and steadyBeat appear once audio.analyze_song has run. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"beatsPerBar":{"description":"{value, assumed, kind, source}"},"durationSec":{"description":"The song's length in seconds","type":"number"},"key":{"description":"{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed"},"loudness":{"description":"{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed"},"sections":{"description":"In time order","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sectionsFrom":{"description":"sectionTimeline, structure, analysis or none","type":"string"},"silences":{"description":"{start, end, confidence, kind, basis}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"steadyBeat":{"description":"{looksSteady, confidence, kind, basis, advice}: advice only"},"stems":{"description":"One per stem","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"tempo":{"description":"{bpm, kind, source, confidence, alternatives}, or null with no beat grid"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["durationSec","sectionsFrom","sections","stems","unavailable"],"type":"object"}`
+
+### `audio.get_timeline`: A feature over time
+
+MCP name `audio_get_timeline`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+Named features over a range, for the mix and/or stems (sources "mix", "stem.<key>"). Features: rms (dB), peak (dB), level (0..1, stem only), energy (0..1, mix only), onsetRate (per second), brightness (Hz), bass (dB, mix only), lowMid (dB, mix only), mid (dB, mix only), highMid (dB, mix only), treble (dB, mix only), bassRelative (0..1, stem only), lowMidRelative (0..1, stem only), midRelative (0..1, stem only), highMidRelative (0..1, stem only), trebleRelative (0..1, stem only), width (ratio), activity (0..1, stem only). Every point has the mean and the maximum over its window, so a short peak is not hidden; values "mean" gives the mean alone, half the size. resolution: seconds (with step), beat, bar, or section (needs found sections). maxPoints (default 400) is per series, with 4000 points over all series; if more windows are asked for they are joined and `joined` says how many at a time, so ask for a shorter span for detail. Absent values are null.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds (default: the song's end) |
+| `features` | array of string | yes |  | At least one |
+| `maxPoints` | integer |  | >= 1.0, <= 2000.0 | Most points for each series (default 400); all series together keep to 4000 |
+| `resolution` | string, one of `seconds`, `beat`, `bar`, `section` |  |  | Window size (default seconds) |
+| `sources` | array of string | yes |  | At least one |
+| `start` | number |  | >= 0.0 | Seconds (default 0) |
+| `step` | number |  | >= 0.001 | Seconds per window for resolution seconds (default 1) |
+| `values` | string, one of `both`, `mean` |  |  | Both the mean and the maximum (default), or the mean alone |
+
+Output schema: `{"additionalProperties":true,"properties":{"ends":{"description":"One per window","items":{"description":"Window end, seconds","type":"number"},"type":"array"},"joined":{"description":"Windows joined into each point; 1 when none were","type":"integer"},"resolution":{"description":"What was used","type":"string"},"series":{"description":"{source, feature, unit, mean, max}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"starts":{"description":"One per window","items":{"description":"Window start, seconds","type":"number"},"type":"array"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["starts","ends","joined","series"],"type":"object"}`
+
+### `audio.find_events`: What happens in the song
+
+MCP name `audio_find_events`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. Refused in a live show: it takes tens of milliseconds on a long song.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds: events before here (default: the song's end) |
+| `limit` | integer |  | >= 1.0, <= 200.0 | Most events returned (default 40) |
+| `start` | number |  | >= 0.0 | Seconds: events from here (default 0) |
+| `stem` | string |  |  | Only events about this stem key |
+| `types` | array of string, one of `entrance`, `exit`, `silence`, `build`, `drop`, `break` |  |  | Only these types (default all) |
+
+Output schema: `{"additionalProperties":true,"properties":{"barSeconds":{"description":"What a bar was taken to be","type":"number"},"barsFromBeatGrid":{"description":"True when bars came from the beat grid, else two seconds","type":"boolean"},"events":{"description":"In time order: {type, start/end or at, stems, confidence, kind, source, basis}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"leftOut":{"description":"Events not returned","type":"integer"},"limit":{"description":"The limit used","type":"integer"},"shown":{"description":"Events returned","type":"integer"},"total":{"description":"Events that match","type":"integer"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["events","total","leftOut"],"type":"object"}`
+
+### `audio.compare_sections`: What differs between two sections
+
+MCP name `audio_compare_sections`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+What changed from section a to section b, and what did not (ids from audio.get_song_overview, such as s3 and s7). A change is listed only when it is larger than the ordinary variation inside the two sections, and every value has its unit. `unchanged` says what was measured and held, so "nothing changed in brightness" is an answer; `unavailable` says what could not be measured. Covers stems entering or leaving, level, brightness, onset rate, width, low, mid and high bands, and length. Starts nothing. Refused in a live show: it takes over ten milliseconds on a long song.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `a` | string | yes |  | The first section's id |
+| `b` | string | yes |  | The second section's id |
+
+Output schema: `{"additionalProperties":true,"properties":{"a":{"description":"{id, label, start, end}"},"b":{"description":"{id, label, start, end}"},"changed":{"description":"{what, subject, change, from, to, unit, ordinaryVariation, text}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"unchanged":{"description":"Measured and not changed: the same shape","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["a","b","changed","unchanged"],"type":"object"}`
+
+### `audio.compare_stems`: How the stems line up
+
+MCP name `audio_compare_stems`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent, deterministic.
+
+How stems relate over a span (default: the whole song, every stem). Per pair: the share of onsets that land together, the share chance alone gives on the same rhythmic grid, the relation in words, the usual lag and shared bands. Together is not cause: two parts on one grid line up without either following the other. Most telling pairs first; `limit` (default 10) caps the list and pairsLeftOut counts the rest, so name stems to see others. Contrasts say when a stem enters, exits or changes, the first 20 in time order: shorten the span for more. Refused in a live show: a long song with many stems takes a while.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `end` | number |  | >= 0.0 | Seconds (default: the song's end) |
+| `limit` | integer |  | >= 1.0, <= 50.0 | Most pairs returned (default 10) |
+| `start` | number |  | >= 0.0 | Seconds (default 0) |
+| `stems` | array of string |  |  | Which stems (default all) |
+
+Output schema: `{"additionalProperties":true,"properties":{"contrasts":{"description":"{stem, what, at}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"pairs":{"description":"Most telling first","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"pairsLeftOut":{"description":"Pairs not shown","type":"integer"},"pairsTotal":{"description":"All pairs compared","type":"integer"},"span":{"description":"{start, end}"},"unavailable":{"description":"{what, reason}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["pairs","pairsTotal","pairsLeftOut"],"type":"object"}`
+
+### `audio.set_feeds`: Choose the audio feeds
+
+MCP name `audio_set_feeds`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Choose which source drives each feed: beat (the beat clock), hits, low, onset, levels, history, historySpectrum, historyOnsets. A value is "audio" or "" (the mix), a stem key (or stem.<key>), or role.<role>. Feeds you do not name keep their value. Returns previous and applied. Checked: an unknown stem is refused with the valid names. One undoable step. Refused in a live show: it rebuilds the beat grid.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `beat` | string |  |  | Source for beat: audio or "" (the mix), a stem key, or role.<role> |
+| `history` | string |  |  | Source for history: audio or "" (the mix), a stem key, or role.<role> |
+| `historyOnsets` | string |  |  | Source for historyOnsets: audio or "" (the mix), a stem key, or role.<role> |
+| `historySpectrum` | string |  |  | Source for historySpectrum: audio or "" (the mix), a stem key, or role.<role> |
+| `hits` | string |  |  | Source for hits: audio or "" (the mix), a stem key, or role.<role> |
+| `levels` | string |  |  | Source for levels: audio or "" (the mix), a stem key, or role.<role> |
+| `low` | string |  |  | Source for low: audio or "" (the mix), a stem key, or role.<role> |
+| `onset` | string |  |  | Source for onset: audio or "" (the mix), a stem key, or role.<role> |
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The feeds block now"},"changed":{"description":"The feeds whose value changed","items":{"description":"A feed name","type":"string"},"type":"array"},"notes":{"description":"Worth knowing, e.g. a role no stem has","items":{"description":"A note","type":"string"},"type":"array"},"previous":{"description":"The feeds block before; {} means the mix feeds everything"}},"required":["previous","applied","changed"],"type":"object"}`
+
+### `audio.apply_sections`: Write the found sections into the project
+
+MCP name `audio_apply_sections`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Write the sections audio.analyze_song found into the project as one undoable step, the way Studio's Analyze does. Sections a person made or edited are kept (boundaries, label, type), and `kept` lists them. Afterwards the section.* signals and the overview use them without Studio. Needs audio.analyze_song to have run. Refused in a live show.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"True when the sections were written","type":"boolean"},"kept":{"description":"What was kept because a person set it","items":{"description":"A kept section","type":"string"},"type":"array"},"keptCount":{"description":"How many were kept","type":"integer"},"sections":{"description":"Sections in the project now","type":"integer"},"summary":{"description":"In words","type":"string"}},"required":["applied","sections","kept"],"type":"object"}`
+
+### `audio.use_analysis`: Store the chosen beats, sections and key in the project
+
+MCP name `audio_use_analysis`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Choose the best answer for the song's beats and bar lines (Beat This!, else the engine), section starts (Apple, else the engine) and key (Apple, else the engine) from what audio.analyze_song kept, and write them into the project as one undoable step. With them stored, the project plays, seeks and renders the same beats on every Mac, whatever analysis is installed there. Needs audio.analyze_song to have run: it refuses with a plain reason otherwise. Says what changed (tempo, beat count, beats per bar, sections, key, and where each came from) and, for every source that could have answered and did not, why. Replaces a previous stored analysis of this song, so call it once for a new song and again only when asked to. Changes nothing but this one block. Refused in a live show.
+
+Input: none.
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"False when the project already held exactly these answers","type":"boolean"},"before":{"description":"{tempoBpm, beatCount, beatsFrom, beatsPerBar, sections, key} before"},"noAnswer":{"description":"{beats, sections, key}: the reason, for a part nothing could answer"},"now":{"description":"The same, after"},"passedOver":{"description":"{part, source, reason}: a source that could have answered and did not","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"sources":{"description":"{beats, sections, key}: the source of each stored answer, or null"}},"required":["applied","before","now","sources"],"type":"object"}`
 
 ## camera
 
@@ -495,7 +618,7 @@ Output schema: `{"additionalProperties":true,"properties":{},"type":"object"}`
 
 MCP name `director_inspect_scene`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round ("chorus 2" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (kick, snare, hat), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.
+What a plan can name and when things happen: every subject (characters, heroes, nodes, cameras, effects) by kind and id, the song's sections as they come round ("chorus 2" is the second time the chorus comes back) with what each one sounds like -- its own energy, and the audio measured under it: a level-free energy, onsets per second (every attack in the mix, not split by instrument), brightness in Hz and each band's level in dB -- the meter (which beat is bar 1, bars per phrase), the piece's length, and the plans this project already holds (revise one by reusing its id). Prefer this over parameter-level inspection when directing.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -532,7 +655,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `director_propose_reactivity`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, "reactive"): routes at three levels -- hats and claps on small things, the kick and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its "routes" and "sources"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.
+The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue (director.inspect_capabilities, "reactive"): routes at three levels -- the mix's attacks on small things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the section on the world's light, fog, wind and colour -- with staggered delays and depth that follows the section. Returns the plan (its "routes" and "sources"), the music's layers, a summary and what was left alone and why. Changes nothing: edit the plan if the request asks for something else, then director.propose_plan it for the person's approval.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1310,7 +1433,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `project_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at (Read its files), not to open or save. Use this before opening one rather than guessing a name.
+Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.
 
 Input: none.
 
@@ -1412,6 +1535,36 @@ Stop holding the open project: the session gets a new, empty, untitled project (
 | `ifDirty` | string, one of `refuse`, `discard` |  |  | What to do when the open project has unsaved changes: refuse (the default) answers FAILED_PRECONDITION with the dirty revisions and changes nothing; discard drops them |
 
 Output schema: `{"additionalProperties":false,"properties":{"closed":{"description":"The project file that was open, or null (nothing was)"},"discarded":{"description":"Unsaved changes were dropped (ifDirty: discard)","type":"boolean"},"released":{"description":"Decoded assets the cache let go","type":"integer"},"revisions":{"description":"The new document's revisions {project, scene, savedAt, dirty}"}},"required":["discarded","released","revisions"],"type":"object"}`
+
+### `project.set_creative_direction`: Draft the creative direction
+
+MCP name `project_set_creative_direction`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Draft text for the project's creative direction: world, mood (the mood and story), look, movement and avoid, each a few sentences at most (1000 characters). It fills a field that is empty or replaces your own earlier draft, and what you write is shown to the person as a draft they can keep, edit or ignore. A field holding the person's own text is never changed: it is refused, by field, with the reason, and the other fields you named are still drafted (the answer lists both). The creative direction is read from project.get_state.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `avoid` | string |  |  | A short draft for "Avoid" (at most 1000 characters). An empty text clears your own draft. |
+| `look` | string |  |  | A short draft for "Look" (at most 1000 characters). An empty text clears your own draft. |
+| `mood` | string |  |  | A short draft for "Mood and story" (at most 1000 characters). An empty text clears your own draft. |
+| `movement` | string |  |  | A short draft for "Movement" (at most 1000 characters). An empty text clears your own draft. |
+| `world` | string |  |  | A short draft for "World" (at most 1000 characters). An empty text clears your own draft. |
+
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The fields written as drafts","items":{"description":"field","type":"string"},"type":"array"},"changed":{"description":"false when every applied draft was already what the field held","type":"boolean"},"direction":{"description":"Every field: {status: yours|draft|empty, text}","type":"object"},"refused":{"description":"{field, reason} for each field not changed","items":{"type":"object"},"type":"array"}},"required":["applied","refused","changed","direction"],"type":"object"}`
+
+### `project.write_creative_direction`: Change the creative direction
+
+MCP name `project_write_creative_direction`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+The person's own writing of the creative direction: text they typed into a field, or Keep on a draft. Only Studio's own session may call it; an assistant drafts with project.set_creative_direction.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `field` | string, one of `world`, `mood`, `look`, `movement`, `avoid` | yes |  | Which field |
+| `keep` | boolean |  |  | true keeps the field's draft as the person's own text |
+| `text` | string |  |  | What the person typed (at most 1000 characters); empty clears the field |
+
+Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"whether anything changed","type":"boolean"},"direction":{"description":"Every field: {status, text}","type":"object"}},"required":["changed","direction"],"type":"object"}`
 
 ### `project.refresh_assets`: Refresh the asset report
 
@@ -1943,7 +2096,7 @@ Who this session is and what it may do: the client, the permissions (read roots,
 |---|---|---|---|---|
 | `tools` | array of string |  |  | Tools to answer supported/available/permitted for, by name |
 
-Output schema: `{"additionalProperties":true,"properties":{"assistant":{"description":"U-4 (ADR-2391): null, or the assistant's current task {task {id, state, prompt}, held, hold {reason: decision | show, decision, show {reasons[], ended}, refused[], since}, decision {id, kind, prompt, options[], default, tool, subject}|null}"},"client":{"description":"{kind, name, version}"},"permissions":{"description":"The session's fixed permissions"},"policy":{"description":"authoring or live","enum":["authoring","live"],"type":"string"},"project":{"description":"{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}, externalCount, external[], unmanagedCount, unmanaged[] {pointer, path, kind, bytes}}"},"revisions":{"additionalProperties":false,"properties":{"dirty":{"description":"project != savedAt: changed since the last save","type":"boolean"},"project":{"description":"Bumped by every authored change to the project","type":"integer"},"savedAt":{"description":"`project` at the last save, open or new document","type":"integer"},"scene":{"description":"Bumped by every authored change to the composition","type":"integer"}},"required":["project","scene","savedAt","dirty"],"type":"object"},"rollbackPoints":{"description":"Snapshots this session holds","type":"integer"},"session":{"description":"The session's id in this process","type":"integer"},"show":{"description":"ADR-2167/2176: {active, reasons[] (output | share | performance), remainingSeconds|null, gpuLock: null | {held, contended, holder: null | {pid, name}, path, attempts, lastAttemptMs, maxAttemptMs}}"},"showRunning":{"description":"A live host is running a show now","type":"boolean"},"state":{"description":"ready or closing","type":"string"},"timePolicy":{"additionalProperties":false,"properties":{"effective":{"description":"What governs time now: running while a live transport plays","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"offered":{"description":"What transport.set_policy accepts on this host","items":{"description":"policy","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"type":"array"},"policy":{"description":"The host's setting","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"renderTime":{"description":"The world clock, seconds","type":"number"},"stepped":{"description":"transport.step: frames advanced","type":"integer"}},"required":["policy","effective","offered","renderTime"],"type":"object"},"toolDetail":{"description":"Per named tool, when `tools` was passed","items":{"description":"{name, supported, available, permitted, reasons}"},"type":"array"},"tools":{"description":"{supported, available, permitted, unavailable[], notPermitted[]}"},"transaction":{"description":"The open explicit transaction, or null"},"transactionSink":{"description":"What backs a transaction","type":"string"},"version":{"description":"api::version(): engine, revision, api level, formats"}},"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"assistant":{"description":"U-4 (ADR-2391): null, or the assistant's current task {task {id, state, prompt}, held, hold {reason: decision | show, decision, show {reasons[], ended}, refused[], since}, decision {id, kind, prompt, options[], default, tool, subject}|null}"},"client":{"description":"{kind, name, version}"},"permissions":{"description":"What the session may do: {readRoots[], writeRoots[], openProjectFolder, projectAccess, gpu, subprocess, liveControl, network}. Studio's assistant also has readableFolders[]: the folders the person lets it read, as they are now. The asset tools list, inspect, preview and import from them; no tool writes there or opens a project there"},"policy":{"description":"authoring or live","enum":["authoring","live"],"type":"string"},"project":{"description":"{state, file, folder, writable, hasComposition}, and ADR-2208's asset root: {projectFolder, assetRoot, assetRootState: none | ok | missing | unwritable, degraded, unresolvedCount, unresolved[] {pointer, path, kind, reason: missing | undecodable | refused, message}, externalCount, external[], unmanagedCount, unmanaged[] {pointer, path, kind, bytes}}"},"revisions":{"additionalProperties":false,"properties":{"dirty":{"description":"project != savedAt: changed since the last save","type":"boolean"},"project":{"description":"Bumped by every authored change to the project","type":"integer"},"savedAt":{"description":"`project` at the last save, open or new document","type":"integer"},"scene":{"description":"Bumped by every authored change to the composition","type":"integer"}},"required":["project","scene","savedAt","dirty"],"type":"object"},"rollbackPoints":{"description":"Snapshots this session holds","type":"integer"},"session":{"description":"The session's id in this process","type":"integer"},"show":{"description":"ADR-2167/2176: {active, reasons[] (output | share | performance), remainingSeconds|null, gpuLock: null | {held, contended, holder: null | {pid, name}, path, attempts, lastAttemptMs, maxAttemptMs}}"},"showRunning":{"description":"A live host is running a show now","type":"boolean"},"state":{"description":"ready or closing","type":"string"},"timePolicy":{"additionalProperties":false,"properties":{"effective":{"description":"What governs time now: running while a live transport plays","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"offered":{"description":"What transport.set_policy accepts on this host","items":{"description":"policy","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"type":"array"},"policy":{"description":"The host's setting","enum":["running","stopped-frozen","stopped-ambient","stepped","offline"],"type":"string"},"renderTime":{"description":"The world clock, seconds","type":"number"},"stepped":{"description":"transport.step: frames advanced","type":"integer"}},"required":["policy","effective","offered","renderTime"],"type":"object"},"toolDetail":{"description":"Per named tool, when `tools` was passed","items":{"description":"{name, supported, available, permitted, reasons}"},"type":"array"},"tools":{"description":"{supported, available, permitted, unavailable[], notPermitted[]}"},"transaction":{"description":"The open explicit transaction, or null"},"transactionSink":{"description":"What backs a transaction","type":"string"},"version":{"description":"api::version(): engine, revision, api level, formats"}},"type":"object"}`
 
 ## shader
 

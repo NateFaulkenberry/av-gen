@@ -345,26 +345,6 @@ TEST_CASE("Send carries open notes: it needs no words when notes are open, and n
     CHECK(sendGate(f).enabled());
 }
 
-TEST_CASE("Request revision needs notes, an assistant and a free control plane", "[ui][notes][gate]") {
-    ComposerFacts f;
-    f.hasPlane = true;
-    f.configured = true;
-    f.projectOpen = true;
-    CHECK(revisionGate(f, 2).enabled());
-    CHECK(revisionGate(f, 0).state == GateState::Disabled);
-    CHECK(revisionGate(f, 0).reason == "Add a note first");
-    f.taskRunning = true;
-    CHECK(revisionGate(f, 2).state == GateState::Disabled);
-    f.taskRunning = false;
-    f.projectOpen = false;
-    CHECK(revisionGate(f, 2).state == GateState::Disabled);
-    f.projectOpen = true;
-    f.configured = false;
-    CHECK(revisionGate(f, 2).state == GateState::Disabled);
-    f.hasPlane = false;
-    CHECK(revisionGate(f, 2).state == GateState::Hidden);
-}
-
 TEST_CASE("A note's node opens in Inspect through the one selection (openNote)", "[ui][notes][inspect]") {
     ui::studio::StudioStore store;
     // No project: Inspect cannot be shown and the selection is left alone.
@@ -410,9 +390,12 @@ TEST_CASE("Notes end to end: Request revision carries them, they are sent, offer
     model.update(now);
 
     // No notes yet: nothing to send.
-    BriefingFacts facts;
-    facts.nodeExists = kAllNodesExist;
-    CHECK_FALSE(model.requestRevision("", facts, now));
+    model.host.facts = [] {
+        BriefingFacts facts;
+        facts.nodeExists = kAllNodesExist;
+        return facts;
+    };
+    CHECK_FALSE(model.sendWithWaiting("", now));
 
     // Two notes, made before any iteration, one snapped.
     const std::string snapped = model.addNote(pin(0.42, 0.31, 12.0, "too white", "Snare_Glow"), now);
@@ -421,7 +404,7 @@ TEST_CASE("Notes end to end: Request revision carries them, they are sent, offer
     CHECK(model.notes().openCount() == 2);
     CHECK(app::readJournal(app::journalPath(folder))->notes.size() == 2); // written the moment they were made
 
-    REQUIRE(model.requestRevision("", facts, now));
+    REQUIRE(model.sendWithWaiting("", now));
     REQUIRE(model.log().iterations().size() == 1);
     const Iteration& it = model.log().iterations().front();
     REQUIRE(it.task != nullptr);
@@ -430,7 +413,7 @@ TEST_CASE("Notes end to end: Request revision carries them, they are sent, offer
     CHECK(model.notes().find(snapped)->status == "sent");
     CHECK(model.notes().find(snapped)->sentIn == it.id);
     CHECK(model.notes().openCount() == 0);
-    CHECK_FALSE(model.requestRevision("again", facts, now)); // no open notes, and one task at a time
+    CHECK_FALSE(model.sendWithWaiting("again", now)); // no open notes, and one task at a time
 
     const auto task = it.task;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};

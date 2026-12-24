@@ -33,10 +33,13 @@
 namespace avgen::ui::workspace {
 
 using Note = app::JournalNote;
+[[nodiscard]] inline bool isDrawing(const Note& n) { return n.kind == "drawing"; }
 
 // What a gesture on a picture made, before it is a note.
 struct NoteDraft {
-    std::string kind = "pin"; // "pin", "region" or "time"
+    std::string kind = "pin"; // "pin", "region", "time" or "drawing"
+    std::string shape;        // a drawing: "line" or "arrow" (ADR-3271)
+    std::vector<float> points; // a drawing: x0, y0, x1, y1, ... in image coordinates
     std::string source = "viewport"; // "viewport" or "result"
     double x = 0.0, y = 0.0, x2 = 0.0, y2 = 0.0; // normalised to the image rectangle
     std::optional<double> time;
@@ -78,7 +81,12 @@ public:
     [[nodiscard]] std::vector<const Note*> open() const;
     [[nodiscard]] std::size_t openCount() const;
     // The pin number: 1-based among the live notes, in the order made. 0 for an unknown or deleted note.
+    // Drawings are not pins: they have no number (0).
     [[nodiscard]] int numberOf(std::string_view id) const;
+    // The open drawings, in the order made.
+    [[nodiscard]] std::vector<const Note*> openDrawings() const;
+    // Records the picture a drawing was sent on, with its marks on it (project-relative path).
+    [[nodiscard]] std::optional<nlohmann::json> setMarked(std::string_view id, std::string marked);
     // The live notes sent with `iteration` (status "sent").
     [[nodiscard]] std::vector<const Note*> sentWith(std::string_view iteration) const;
 
@@ -96,13 +104,18 @@ public:
     [[nodiscard]] std::optional<nlohmann::json> remove(std::string_view id) { return setStatus(id, "deleted", {}); }
     // Revision: every note in `ids` is sent with `iteration`. Settling: the notes sent with an iteration are resolved
     // (it addressed them) or reopened (it did not finish). Records, oldest first.
-    [[nodiscard]] std::vector<nlohmann::json> markSent(const std::vector<std::string>& ids, const std::string& iteration);
+    // `message` (ADR-3272): the message they went with, when it was sent while the iteration ran. One that comes back unread
+    // brings only its own notes back.
+    [[nodiscard]] std::vector<nlohmann::json> markSent(const std::vector<std::string>& ids, const std::string& iteration,
+                                                       const std::string& message = {});
+    [[nodiscard]] std::vector<nlohmann::json> reopenSentWithMessage(std::string_view message);
     [[nodiscard]] std::vector<nlohmann::json> resolveSentWith(std::string_view iteration);
     [[nodiscard]] std::vector<nlohmann::json> reopenSentWith(std::string_view iteration);
 
 private:
     [[nodiscard]] Note* mutableFind(std::string_view id);
-    [[nodiscard]] std::optional<nlohmann::json> setStatus(std::string_view id, std::string status, std::string sentIn);
+    [[nodiscard]] std::optional<nlohmann::json> setStatus(std::string_view id, std::string status, std::string sentIn,
+                                                          std::string sentMessage = {});
     std::vector<Note> notes_;
     std::size_t minted_ = 0;
 };
@@ -115,7 +128,7 @@ enum class NodeLink : std::uint8_t { None, Snapped, Removed };
 [[nodiscard]] NodeLink nodeLink(const Note& note, const std::function<bool(const std::string&)>& exists);
 // "Snare_Glow", "node removed" or "no node".
 [[nodiscard]] std::string nodeLabel(const Note& note, const std::function<bool(const std::string&)>& exists);
-// "pin", "region", "time".
+// "pin", "region", "time", "drawing".
 [[nodiscard]] const char* kindLabel(std::string_view kind);
 // "12.0 s", "8.0-12.0 s", or "" when the note has no moment.
 [[nodiscard]] std::string momentLabel(const Note& note);
@@ -145,7 +158,13 @@ struct ProbeRect {
 
 // ---- the revision briefing ------------------------------------------------------------------------------------------
 
+// Where the pictures of a sent drawing are, project-relative: the copy with the marks on it and the clean original.
+struct DrawingFiles {
+    std::string marked;
+    std::string original;
+};
 struct BriefingFacts {
+    std::map<std::string, DrawingFiles> drawingFiles; // by note id (ADR-3271)
     std::function<bool(const std::string&)> nodeExists; // null: every node is taken to exist
     std::map<std::string, int> iterationNumbers;        // iteration id -> its number
     int parentNumber = 0;                               // the iteration this revision follows (0: none)

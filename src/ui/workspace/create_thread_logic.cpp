@@ -131,6 +131,9 @@ namespace {
 // One thing that happened in a task: the model's text, or a tool call with its started and finished records folded.
 struct LiveEvent {
     bool text = false;
+    bool person = false;     // ADR-3272: a text of the person's, sent while it ran (`message` is its id)
+    std::string message;
+    std::string state;
     bool delegation = false; // ADR-2420: an agent's row begins here (`call.delegation` is its id)
     std::string body; // text
     ai::Activity call;
@@ -175,8 +178,28 @@ LiveEvents liveEventsOf(const ai::AgentTask& task) {
     const std::vector<ai::Activity> steps = task.activities();
     LiveEvents all;
     std::vector<LiveEvent>& events = all.events;
+    const std::vector<ai::TaskMessage> messages = task.messages();
     for (std::size_t i = 0; i < steps.size(); ++i) {
         const ai::Activity& a = steps[i];
+        if (a.kind == ai::ActivityKind::PersonMessage) {
+            const std::string id = a.data.is_object() ? a.data.value("message", std::string{}) : std::string{};
+            const auto m = std::find_if(messages.begin(), messages.end(), [&](const ai::TaskMessage& t) { return t.id == id; });
+            if (m == messages.end() || m->state == ai::TaskMessage::State::Returned) {
+                continue; // it came back: it is with the waiting ones, or was sent again
+            }
+            LiveEvent e;
+            e.text = true;
+            e.person = true;
+            e.body = m->text;
+            e.message = id;
+            e.state = m->state == ai::TaskMessage::State::Read        ? "Read"
+                      : m->state == ai::TaskMessage::State::Delivered ? "Delivered"
+                                                                      : "Sending";
+            e.call = a; // its time
+            e.index = i;
+            events.push_back(std::move(e));
+            continue;
+        }
         if (a.kind == ai::ActivityKind::DelegationStarted) {
             LiveEvent e;
             e.delegation = true;
@@ -308,7 +331,9 @@ std::vector<ThreadRow> systemCards(const Iteration& it, const std::function<std:
         }
         if (const auto pause = claude::pauseOf(*it.task); pause && !it.task->finished()) {
             row(ThreadRowKind::Status, "pause",
-                pause->reason == claude::Pause::Reason::SignIn
+                pause->reason == claude::Pause::Reason::Error
+                    ? std::string("Paused: Claude Code stopped with an error. The work so far is kept.")
+                : pause->reason == claude::Pause::Reason::SignIn
                     ? fmt::format("Paused: {} needs to sign in again.", name(pause->account))
                     : fmt::format("Paused: {} reached its {}.", name(pause->account), limitName(pause->rateLimitType)));
         }
@@ -514,7 +539,7 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
     const std::string closing = trimmed(finalText);
     if (!closing.empty() && closingShown != nullptr) {
         for (std::size_t i = events.size(); i-- > 0;) {
-            if (events[i].text) {
+            if (events[i].text && !events[i].person) {
                 *closingShown = trimmed(events[i].body) == closing;
                 break;
             }
@@ -551,8 +576,17 @@ std::vector<ThreadRow> liveRows(const Iteration& it, std::string_view finalText,
         }
         if (events[i].text) {
             ThreadRow r;
-            r.kind = ThreadRowKind::Orchestrator;
+            r.kind = events[i].person ? ThreadRowKind::Person : ThreadRowKind::Orchestrator;
             r.key = fmt::format("{}/live{}", it.id, events[i].index);
+            if (events[i].person) {
+                const auto id = it.said.ids.find(events[i].message);
+                r.message = id != it.said.ids.end() ? id->second : std::string{};
+                r.state = it.task->finished() ? std::string{} : events[i].state;
+                if (const auto began = parseIsoTime(it.at)) {
+                    r.at = app::journalTime(*began + std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                                                         std::chrono::duration<double>(events[i].call.timestamp)));
+                }
+            }
             r.iteration = it.id;
             r.n = it.n;
             r.text = events[i].body;
@@ -703,32 +737,74 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             previousAccount = it.account;
         }
 
-        // The notes sent with this iteration: listed under its first message, in the order made.
-        std::vector<std::string> sentNotes;
+        // The notes sent with this iteration: listed under the message they went with (its first, unless they say), in the
+        // order made.
+        // What went with one message: its notes, and its drawings with the marked pictures (one picture once).
+        struct SentWith {
+            std::vector<std::string> lines;
+            std::size_t drawings = 0;
+            std::vector<std::string> images;
+        };
+        SentWith sentHere;                          // with the iteration's first message
+        std::map<std::string, SentWith> sentOf;     // by message id
         if (in.notes != nullptr) {
             for (const app::JournalNote& n : *in.notes) {
-                if (n.sentIn == it.id && n.status != "deleted") {
-                    sentNotes.push_back(n.text);
+                if (n.sentIn != it.id || n.status == "deleted") {
+                    continue;
                 }
+                SentWith& w = n.sentMessage.empty() ? sentHere : sentOf[n.sentMessage];
+                if (n.kind == "drawing") {
+                    ++w.drawings;
+                    if (!n.marked.empty() && std::find(w.images.begin(), w.images.end(), n.marked) == w.images.end()) {
+                        w.images.push_back(n.marked);
+                    }
+                    if (!n.text.empty()) {
+                        w.lines.push_back(n.text);
+                    }
+                    continue;
+                }
+                w.lines.push_back(n.text);
             }
         }
-        const auto withNotes = [&](ThreadRow r) {
-            if (!sentNotes.empty()) {
-                r.feedback = sentNotes.size();
-                r.feedbackLines = std::move(sentNotes);
-                sentNotes.clear();
+        const auto give = [](ThreadRow& r, SentWith& w) {
+            if (!w.lines.empty()) {
+                r.feedback = w.lines.size();
+                r.feedbackLines = std::move(w.lines);
+            }
+            if (w.drawings > 0) {
+                r.drawings = w.drawings;
+                r.feedbackImages = std::move(w.images);
+            }
+            w = SentWith{};
+        };
+        const auto withOwnNotes = [&](ThreadRow r, const std::string& message) {
+            if (const auto own = sentOf.find(message); own != sentOf.end()) {
+                give(r, own->second);
+                sentOf.erase(own);
             }
             return r;
         };
-        bool person = false;
+        const auto withNotes = [&](ThreadRow r) {
+            give(r, sentHere);
+            return r;
+        };
+        // The messages it was started with; the rest of the conversation inside it follows in its place (ADR-3272): from the
+        // task's own steps while this run has them, else in the journal's order.
+        std::size_t person = 0;
+        std::vector<const app::JournalMessage*> later;
         for (const app::JournalMessage& m : messages) {
-            if (m.iteration == it.id && m.role == "person") {
-                rows.push_back(withNotes(messageRow(m, it.n)));
-                placed.insert(m.id);
-                person = true;
+            if (m.iteration != it.id || m.role == "agent") {
+                continue;
             }
+            if (it.task ? m.role == "person" && person < it.said.first : m.role == "person" && later.empty()) {
+                rows.push_back(withOwnNotes(withNotes(messageRow(m, it.n)), m.id));
+                ++person;
+            } else {
+                later.push_back(&m);
+            }
+            placed.insert(m.id);
         }
-        if (!person && !it.request.empty()) {
+        if (person == 0 && !it.request.empty()) {
             // A journal written before messages were: the iteration's request is the person's words.
             ThreadRow r;
             r.kind = ThreadRowKind::Person;
@@ -757,12 +833,13 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
         {
             std::string closing;
             for (const app::JournalMessage& m : messages) {
-                if (m.iteration == it.id && m.role == "orchestrator") {
+                if (m.id == orchestratorMessageId(it.id)) {
                     closing = m.text;
                 }
             }
             for (ThreadRow& live : liveRows(it, closing, &closingShown)) {
-                rows.push_back(std::move(live));
+                const std::string message = live.message;
+                rows.push_back(message.empty() ? std::move(live) : withOwnNotes(std::move(live), message));
             }
             // An iteration read from the journal has no live task: its agents' work is a folded row each.
             std::vector<app::JournalMessage> agentMessages;
@@ -790,12 +867,9 @@ std::vector<ThreadRow> buildThread(const ThreadInputs& in) {
             }
             rows.push_back(std::move(card));
         }
-        for (const app::JournalMessage& m : messages) {
-            if (m.iteration == it.id && m.role == "orchestrator") {
-                if (!closingShown) {
-                    rows.push_back(messageRow(m, it.n));
-                }
-                placed.insert(m.id);
+        for (const app::JournalMessage* m : later) {
+            if (it.task ? m->id == orchestratorMessageId(it.id) && !closingShown : true) {
+                rows.push_back(withOwnNotes(messageRow(*m, it.n), m->id));
             }
         }
     }
@@ -1037,10 +1111,12 @@ HeaderState headerFor(const HeaderFacts& f) {
     }
     case IterationStatus::Paused: {
         const bool signIn = f.pause && f.pause->reason == claude::Pause::Reason::SignIn;
-        h.chip = signIn ? "Sign-in needed" : "Paused: usage limit";
+        const bool failed = f.pause && f.pause->reason == claude::Pause::Reason::Error;
+        h.chip = signIn ? "Sign-in needed" : failed ? "Paused: error" : "Paused: usage limit";
         h.role = ChipRole::Held;
         h.agents = "Orchestrator paused";
         h.activity = signIn ? "Sign in again under Settings > Claude, then resume. Nothing is lost."
+                     : failed ? "The work so far is kept. Resume, or stop and keep or undo it."
                             : (f.pause && !f.pause->message.empty() ? firstLine(f.pause->message)
                                                                     : std::string("The account reached its limit."));
         break;
@@ -1141,6 +1217,8 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     }
     if (pause->reason == claude::Pause::Reason::SignIn) {
         b.title = fmt::format("{} needs to sign in again.", who);
+    } else if (pause->reason == claude::Pause::Reason::Error) {
+        b.title = "Claude Code stopped with an error. The work so far is kept.";
     } else {
         const std::string when = pause->resetsAt && reset ? reset(*pause->resetsAt) : std::string{};
         b.title = fmt::format("{} reached its {}{}.", who, limitName(pause->rateLimitType),
@@ -1156,6 +1234,11 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
             calls += fmt::format(" and {} more", pause->cutOff.size() - 4);
         }
         b.detail += (b.detail.empty() ? "" : " ") + fmt::format("Cut off: {}.", calls);
+    }
+    if (pause->reason == claude::Pause::Reason::Error) {
+        b.resume = b.stopKeep = b.stopUndo = true;
+        b.resumeEnabled = b.undoEnabled = !showActive;
+        return b;
     }
     if (showActive) {
         // A show is running: nothing new starts in front of an audience. Stop keeps what is on screen.
