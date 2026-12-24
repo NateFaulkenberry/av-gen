@@ -3169,7 +3169,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         float windBaseY = 0.0f;
         float windExtent = 1.0f;
         const float givesWay = object.pressGive * object.motion.givesWay;
-        const bool leans = givesWay > 0.0f && scene.presses.any(); // ADR-3235
+        const bool leans = plantsLean_ && givesWay > 0.0f && scene.presses.any(); // ADR-3235
         if (windActive || leans) {
             if (windActive) {
                 windResponse = wind::motionResponse(scene.environment.wind, object.motion);

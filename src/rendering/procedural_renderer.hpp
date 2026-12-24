@@ -498,6 +498,7 @@ public:
                 static_cast<std::uint8_t>(draftBit(DraftTreatment::Full) | draftBit(DraftTreatment::Reduced))};
     }
     void setDraftCity(bool on) { draftCity_ = on; }
+    void setPlantsLean(bool on) { plantsLean_ = on; } // ADR-3235, QualitySettings::plantsLean
     // ADR-2510: the Draft city's batch (on by default; `AVGEN_DRAFT_CITY_BATCH_OFF` turns it off for A/B timing). Off,
     // the Draft city draws as ADR-2421 left it. Only ever acts while the Draft city is on.
     void setDraftCityBatch(bool on) { draftCityBatch_ = on; }
@@ -585,6 +586,7 @@ private:
     float liveDrawDistance_ = 1.0f;
     int flatTierFromRung_ = -1; // ADR-155
     bool draftCity_ = false;    // ADR-2421
+    bool plantsLean_ = true;
     bool draftCityBatch_ = true; // ADR-2510
     bool draftCityLights_ = false; // ADR-2515
 };

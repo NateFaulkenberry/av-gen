@@ -2267,6 +2267,8 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
              q.aoHistoryInRenders = true;
          },
          "aoHistoryFrames=64, kept in renders (converged temporal AO, the reference for ADR-2218's stateless resolve)"},
+        {"noplantlean", [](QualitySettings& q) { q.plantsLean = false; },
+         "plantsLean=false (no contact map, and plants stand whatever passes; ADR-3235)"},
         {"volumequarter", [](QualitySettings& q) { q.volumeResolutionScale = 0.25f; },
          "volumeResolutionScale=0.25 (quarter-resolution march, authored step count)"},
         // Resolution held at the default and only the ray sampling halved: the axis that trades
@@ -4220,7 +4222,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.corruption8 = corruption[8];
         frame.corruption9 = corruption[9];
         frame.portalClip = scene.portalClip; // Gate C 2
-        contactMap_->update(scene.presses, scene.camera.position); // ADR-3235: before the bind groups name its view
+        contactMap_->update(qualitySettings_.plantsLean ? scene.presses : scene::Scene::Presses{}, scene.camera.position); // ADR-3235: before the bind groups name its view
         frame.contactMap = contactMap_->lane();
         stats_.contactPresses = contactMap_->stats().presses;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
@@ -5470,6 +5472,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // change between frames and the cull pass reads this on every one.
         procedurals_->setLodHysteresisAllowed(qualitySettings_.lodHysteresisAllowed);
         procedurals_->setLiveLevers(qualitySettings_.lodBias, qualitySettings_.drawDistanceScale); // ADR-1094
+        procedurals_->setPlantsLean(qualitySettings_.plantsLean);                                  // ADR-3235
         procedurals_->setDraftCity(qualitySettings_.cityDraft);                                    // ADR-2421
         procedurals_->setDraftCityLights(draftCityLightsOn());                                     // ADR-2515
         // ADR-155: per-rung material tier for the scatter. Distant rungs shade flat; the foreground
