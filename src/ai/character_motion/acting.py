@@ -200,6 +200,15 @@ def on_stage(v):
     return Vector((v[0], -v[2], v[1]))
 
 
+def gone(char, i):
+    """Where the path has the character on frame `i`, in its own controls' space."""
+    P = getattr(char, "goes", None)
+    if P is None:
+        return Matrix.Identity(4)
+    x, y, yaw = P[max(0, min(i, len(P) - 1))]
+    return Matrix.Translation((x, y, 0)) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
+
+
 def meet(char, s, m, t, back=0.0):
     """This hand's palm at the point the meeting has at second `t`: every hand in it is given the same point, and the palm's own thickness is taken off,
     so palms meet rather than wrists. A thing it lies on does not give way: then the hand alone is moved. `back` pulls the hand away from it (arm lengths)."""
@@ -213,6 +222,8 @@ def meet(char, s, m, t, back=0.0):
     along, thick = palm_offset(char, s)
     size = inv.to_scale()[0]
     w = p - n * (thick + back * char.arm_len + m.get("clear", 0.0) / (2 if m["hands"][1][1] else 1) * size) - f * along
+    here = gone(char, int(round(t * char.fps))).inverted()  # on a path the hand is keyed on the body, and the point stays where it is while the body goes by
+    w, f, n = here @ w, here.to_3x3() @ f, here.to_3x3() @ n
     k = 1.0 if s == "L" else -1.0
     out = lambda v: (v.x * k, -v.y, v.z)
     return dict(at="shoulder", place=out((w - char.landmark("shoulder", s)) / char.arm_len), fingers=out(f), palm=out(n), anchor="root")
@@ -604,6 +615,7 @@ def build(char, spec, name, clips=None):
     if spec.get("path"):
         walk, P = path(char, spec)
         gone = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))])
+    char.goes = P
     char.layer(poses(char, spec, name + ".poses", P), 0, "REPLACE")
     if walk:
         char.layer(walk, 0, "REPLACE")
