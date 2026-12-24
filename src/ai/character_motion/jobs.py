@@ -287,7 +287,7 @@ def shapes(meshes):
 def hand_skin(char, s, dg):
     """One hand's skin as it is on this frame, on the stage: (points, triangles)."""
     names_ = {b for r, b in char.cfg["joints"].items() if r[-2:] == "." + s and (r.startswith("hand") or r[:-3] in bones.FINGERS)}
-    to, V, F = char.stage @ char.to, [], []
+    to, V, F = char.stage @ acting.gone(char, bpy.context.scene.frame_current - 1) @ char.to, [], []  # the clip is in place, the hand is where the path has it
     for o in char.meshes:
         ids = {g.index for g in o.vertex_groups if g.name in names_}
         keep = {v.index for v in o.data.vertices if sum(g.weight for g in v.groups if g.group in ids) > 0.5}
