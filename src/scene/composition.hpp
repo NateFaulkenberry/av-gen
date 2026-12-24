@@ -1055,6 +1055,8 @@ public:
     // nothing for them.
     void setContactRecording(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
+    void setPlannedContacts(std::vector<contact::Plan> plans);
     // Also work out, in a seek, how far each foot was drawn from the ground it was put on. It poses those characters
     // at every step replayed, so only a scan asks for it. By record.
     void setContactMeasuring(bool on);
@@ -2556,6 +2558,7 @@ private:
     std::unique_ptr<contact::Recorder> contacts_;
     std::vector<ContactSlot> contactSlots_;
     std::vector<contact::BodyStep> contactBodies_;
+    std::vector<contact::Plan> plannedContacts_;
     bool contactMeasuring_ = false;
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key

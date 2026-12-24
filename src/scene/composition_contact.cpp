@@ -94,6 +94,14 @@ void Composition::setContactRecording(bool on) {
     contactsStale_ = true;
 }
 
+void Composition::setPlannedContacts(std::vector<contact::Plan> plans) {
+    if (plans == plannedContacts_) {
+        return;
+    }
+    plannedContacts_ = std::move(plans);
+    contactsStale_ = true; // another list is another log, and no checkpoint of the old one fits it
+}
+
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }
 
 void Composition::setContactMeasuring(bool on) {
@@ -269,6 +277,17 @@ void Composition::refreshContacts() {
     for (const ProceduralGeometry& pg : scene_.procedurals) {
         mix(pg.structureVersion);
         mix(pg.instances.size());
+    }
+    for (const contact::Plan& p : plannedContacts_) {
+        for (const contact::PlannedSide* side : {&p.who, &p.with}) {
+            mix(std::hash<std::string>{}(side->node));
+            mix(std::hash<std::string>{}(side->joint));
+            mixVec(side->point);
+        }
+        mix(std::hash<std::string>{}(p.part));
+        mix(std::bit_cast<std::uint64_t>(p.from));
+        mix(std::bit_cast<std::uint64_t>(p.to));
+        mix(p.exact ? 1u : 0u);
     }
     if (!contactsStale_ && h == contactKey_) {
         return;
@@ -531,7 +550,18 @@ void Composition::refreshContacts() {
     contactBodies_.assign(bodies.size(), {});
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
-    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids));
+    std::vector<contact::Plan> plans = plannedContacts_; // by node; the recorder knows a driven one by its entity
+    for (contact::Plan& p : plans) {
+        for (contact::PlannedSide* side : {&p.who, &p.with}) {
+            for (std::size_t i = 0; i < bodies.size(); ++i) {
+                if (contactSlots_[i].node->name == side->node) {
+                    side->node = bodies[i].name;
+                    break;
+                }
+            }
+        }
+    }
+    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans));
 }
 
 contact::Ground Composition::contactGround(const glm::vec3& from, float reach) const {

@@ -76,7 +76,13 @@ void rootEntries(std::vector<TypingEntry>& e) {
                   {"adjust", oneOfNames(std::vector<std::string>{"fit", "height", "final"},
                                         "What the scene may change in the clip's pose. fit (default): the node's pose layers "
                                         "all apply. height: only the feet move, up and down to the ground's height. final: "
-                                        "nothing, the clip's joints are drawn as they are.")}}),
+                                        "nothing, the clip's joints are drawn as they are.")},
+                  {"contacts", arrayOf(open({{"from", number()}, {"to", number()}, {"joint", string()},
+                                             {"point", arrayOf(number(), "Where on the joint, in its own space.")},
+                                             {"part", string("What contact answers call it; absent, from the joint's name.")},
+                                             {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point.")}}),
+                                       "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes "
+                                       "them, on one of the two actors.")}}),
             "One clip on a moving body's track.");
         json sequence = open({{"actors", arrayOf(open({{"id", string()},
                                                        {"node", string("The scene node this track moves.")},

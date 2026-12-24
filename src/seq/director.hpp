@@ -139,6 +139,10 @@ struct FitSpan {
 // What the rig on `node` measures its clips as, or an empty lookup when it has none.
 [[nodiscard]] ClipLookup clipLookupFor(const scene::Composition& composition, const std::string& node);
 
+// ADR-3284: every contact the actors' cues were made to make, in the piece's seconds: the later cue cuts what the one before
+// had planned, and a clip that repeats touches each time round. In the order of actors, cues and entries.
+[[nodiscard]] std::vector<contact::Plan> plannedContacts(const Sequence& sequence, std::span<const ScheduledClip> scheduled,
+                                                         const scene::Composition& composition);
 [[nodiscard]] std::optional<scene::Composition::Performer> performerFor(
     const Actor& actor, std::string entity, std::function<float(float x, float z)> groundAt = {},
     std::span<const ScheduledClip> scheduled = {}, ClipLookup lookup = {}, float handBlend = 0.25f);
