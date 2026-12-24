@@ -465,12 +465,7 @@ struct StagingDesc {
 // Every composition node a scenario can move: its actors, their parts, and everything its queries
 // can bind -- by name, or by a tag any entity carries.
 //
-// This exists so a *save* can leave those nodes alone (ADR-264). A scenario hides an animal it has
-// abducted and shows a beam while it fires, so the value such a node has at the moment somebody
-// presses save is a photograph of a run rather than anything an author wrote -- and a project's
-// `parameters` block is applied over its scene, so saving it means the next load starts with an
-// invisible goat and a beam that is always on. That is not hypothetical: it is what four
-// consecutive saves of Glowmere did while this was being written.
+// For a caller that must leave those nodes to the scenario: the reactive catalogue offers no motion of its own on them.
 //
 // `tagsOf` is a callback rather than a container because the two callers hold their entity
 // descriptors differently, and copying every tag list to ask one question is a poor trade.
@@ -608,6 +603,10 @@ public:
     // Whether this director has written `path`'s base since its last reset (ADR-929). The cheap half
     // of `writersOf`, for a caller asking of every parameter.
     [[nodiscard]] bool wrote(std::string_view path) const;
+    // ADR-3276: what a save writes for the parameters this director has written that hold something else: the
+    // authored value, which is what somebody has set since where they have.
+    [[nodiscard]] std::vector<std::pair<params::IParameter*, std::vector<float>>> authoredValues(
+        params::ParameterSet& params) const;
 
     // ---- the API the sequencer calls -------------------------------------------------------------
     //
@@ -781,6 +780,7 @@ private:
     struct Written {
         std::string path;
         std::vector<float> base; // what it held before this director first wrote it
+        std::vector<float> last; // what this director left in it (ADR-3276)
         std::string scenario;    // which scenario reached this path
         std::string role;        // the role whose entity resolved it, empty for an absolute path
         // *Which body* the role resolved to at the moment of the write. The role is not enough:

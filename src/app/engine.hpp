@@ -45,6 +45,7 @@
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
+#include "params/run_writes.hpp"
 #include "params/serialization.hpp"
 #include "params/timeline.hpp"
 #include "assets/asset_registry.hpp"
@@ -1971,6 +1972,9 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
+    // under a `RunWrites::Authored`.
+    params::RunWrites runWrites_;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);

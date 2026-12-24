@@ -14,11 +14,13 @@
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
 #include "params/processor.hpp"
+#include "params/run_writes.hpp"
 #include "signals/signal_bus.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -106,15 +108,19 @@ public:
     [[nodiscard]] SceneState* find(std::string_view name);
     // Starts a transition to `name` (from the current parameter bases). Returns false when the
     // state or its preset is unknown. `instant` skips the transition.
-    bool go(std::string_view name, params::ParameterSet& params, const params::PresetBank& presets, bool instant = false);
+    // This is somebody picking a state: with `writes` (ADR-3276), what it writes is theirs, and a save records it. What
+    // `update` and `reset` recall by themselves is the piece playing, and is recorded in `writes` as that.
+    bool go(std::string_view name, params::ParameterSet& params, const params::PresetBank& presets, bool instant = false,
+            params::RunWrites* writes = nullptr);
     // Evaluates triggers against the bus, then advances the running transition (writes bases).
     void update(double seconds, double dt, const signals::SignalBus& bus, const BeatInfo& beat,
-                params::ParameterSet& params, const params::PresetBank& presets);
+                params::ParameterSet& params, const params::PresetBank& presets, params::RunWrites* writes = nullptr);
     // Back to the initial state, with the machine's own clock restarted at `seconds` (0 = the start of the piece).
     // The clock matters: the initial state is entered at `seconds`, and every `elapsed` trigger measures from there.
     // Leaving it at the last second updated (it once was) meant a second ADR-1168 replay re-entered the initial state
     // "at" the previous target and then replayed from zero, so no elapsed trigger could fire before that target.
-    void reset(params::ParameterSet& params, const params::PresetBank& presets, double seconds = 0.0);
+    void reset(params::ParameterSet& params, const params::PresetBank& presets, double seconds = 0.0,
+               params::RunWrites* writes = nullptr);
 
     [[nodiscard]] const std::string& current() const { return current_; }
     [[nodiscard]] const std::string& pending() const { return pending_; }
@@ -137,10 +143,12 @@ private:
         params::IParameter* param = nullptr;
         std::vector<float> from;
         std::vector<float> to;
+        std::shared_ptr<params::RunWrite> write; // when the piece recalled the state
     };
     std::vector<BlendItem> blend_;
     std::string blendFor_;
     std::size_t blendParams_ = 0;
+    std::uint64_t blendRemovals_ = 0;
     const params::ParameterSet* blendSet_ = nullptr;
     double startSeconds_ = 0.0;
     double enteredSeconds_ = 0.0; // ADR-1164: when `current_` was last committed (Elapsed triggers)
@@ -155,9 +163,13 @@ private:
     float lastSectionPhase_ = 0.0f;
     std::vector<float> lastSignal_; // per (state, trigger) flattened
     std::string pendingQuantized_;  // go() waiting for the next beat/bar
+    bool pendingByRun_ = false;     // who asked for the running transition, and for the waiting one
+    bool quantizedByRun_ = false;
     double lastSeconds_ = 0.0;
+    bool start(std::string_view name, params::ParameterSet& params, const params::PresetBank& presets, bool instant,
+               bool byRun, params::RunWrites* writes);
     void beginTransition(const SceneState& state, params::ParameterSet& params, const params::PresetBank& presets,
-                         double seconds, bool instant);
+                         double seconds, bool instant, bool byRun, params::RunWrites* writes);
 };
 
 // ---- world macros ----------------------------------------------------------------------------

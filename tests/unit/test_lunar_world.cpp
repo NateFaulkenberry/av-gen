@@ -262,6 +262,11 @@ TEST_CASE("a journey returns to its root: the root's look turns at the first cro
     CHECK((*c)->scene().portal.crossed);
     CHECK(envIntensity() == Approx(0.25f));
     CHECK(campVisible());
+    // ADR-3276: a scene written at dusk is the scene as it was made
+    const nlohmann::json dusk = (*c)->toJson();
+    CHECK(dusk.at("environment").at("intensity") == 0.5);
+    CHECK((*c)->nodeToJson("camp").at("visible") == false);
+    CHECK(params.find("nodes/camp/visible")->baseComponent(0) > 0.5f); // and the picture is still dusk
     scene::Composition* moonWorld = (*c)->portalWorld();
     REQUIRE(moonWorld != nullptr);
     CHECK(moonWorld->scene().portal.world == &(*c)->scene()); // the Moon's portal shows the root itself

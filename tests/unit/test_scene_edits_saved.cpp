@@ -502,6 +502,313 @@ TEST_CASE("A value set back after its scene was written is saved", "[api][projec
     CHECK(differences(rig.scene(), opened(rig.project())) == "");
 }
 
+namespace {
+
+// What can hide a node while the piece plays.
+struct Run {
+    const char* name;
+    std::function<void(Rig&)> author; // before the project is saved
+};
+
+// A scenario that hides node b at half a second and shows it again after `seconds`.
+void stageHide(Rig& rig, double seconds) {
+    const json steps = json::array({{{"kind", "wait"}, {"name", "w"}, {"duration", 0.5}},
+                                    {{"kind", "hide"}, {"name", "h"}},
+                                    {{"kind", "wait"}, {"name", "x"}, {"duration", seconds}},
+                                    {{"kind", "show"}, {"name", "s"}}});
+    const json beat{{"name", "go"}, {"cues", json::array({{{"role", "actor"}, {"steps", steps}}})}};
+    const json staging{{"actors", json::array({{{"name", "ghost"}, {"body", "b"}}})},
+                       {"scenarios", json::array({{{"name", "vanish"}, {"actor", "ghost"}, {"autoStart", true}, {"maxCycles", 1},
+                                                   {"beats", json::array({beat})}}})}};
+    rig.ok({"document.patch",
+            {{"document", "scene"},
+             {"patch", json::array({{{"op", "add"}, {"path", "/entities"},
+                                     {"value", json::array({{{"name", "b"}, {"node", "b"}}})}},
+                                    {{"op", "add"}, {"path", "/staging"}, {"value", staging}}})}}});
+}
+
+const std::vector<Run>& runs() {
+    const auto cue = [](double morphSeconds) {
+        return [morphSeconds](Rig& rig) {
+            params::Preset gone;
+            gone.name = "gone";
+            gone.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}};
+            rig.engine.presets().add(gone);
+            params::Cue cue;
+            cue.time = 0.5;
+            cue.name = "out";
+            cue.preset = "gone";
+            cue.morphSeconds = morphSeconds;
+            rig.engine.timeline().addCue(cue);
+        };
+    };
+    // Two states: the piece opens in "day" and goes to "night", which hides node b, by itself.
+    const auto state = [](double seconds) {
+        return [seconds](Rig& rig) {
+            params::Preset day;
+            day.name = "day";
+            params::Preset night;
+            night.name = "night";
+            night.values = {{"nodes/b/visible", {0.0f}}, {"nodes/a/position", {9.0f, 9.0f, 9.0f}}};
+            rig.engine.presets().add(day);
+            rig.engine.presets().add(night);
+            app::SceneState first;
+            first.name = first.preset = "day";
+            app::SceneState second;
+            second.name = second.preset = "night";
+            second.transition.seconds = seconds;
+            app::StateTrigger after;
+            after.kind = app::TriggerKind::Elapsed;
+            after.threshold = 0.3f;
+            after.fromState = "day";
+            second.triggers = {after};
+            rig.engine.states().states = {first, second};
+            rig.engine.states().initial = "day";
+            rig.engine.states().reset(rig.engine.params(), rig.engine.presets());
+        };
+    };
+    static const std::vector<Run> all = {
+        {"keyframes", [](Rig& rig) {
+             rig.ok({"sequencer.add_keyframe",
+                     {{"target", "nodes/b/visible"}, {"time", 0.0}, {"value", 1.0}, {"interp", "step"}}});
+             rig.ok({"sequencer.add_keyframe",
+                     {{"target", "nodes/b/visible"}, {"time", 0.5}, {"value", 0.0}, {"interp", "step"}}});
+         }},
+        {"a cue", cue(0.0)},
+        {"a cue that is still morphing", cue(1.5)},
+        {"a state", state(0.0)},
+        {"a state on its way in", state(1.5)},
+        {"a scenario", [](Rig& rig) { stageHide(rig, 60.0); }},
+    };
+    return all;
+}
+
+constexpr int kFps = 30;
+
+// Plays the frames from `from` to `to` seconds.
+void play(app::Engine& engine, double to, double from = 0.0, const std::function<void()>& eachFrame = {}) {
+    for (int i = static_cast<int>(from * kFps); i <= static_cast<int>(to * kFps); ++i) {
+        FrameTime time;
+        time.renderTime = static_cast<double>(i) / kFps;
+        time.deltaTime = i == 0 ? 0.0 : 1.0 / kFps;
+        time.frameIndex = static_cast<std::uint64_t>(i);
+        engine.transport().seek(time.renderTime);
+        engine.update(time);
+        if (eachFrame) {
+            eachFrame();
+        }
+    }
+}
+constexpr double kFrame = 1.0 / kFps + 1e-6; // `play(e, b, a + kFrame)` goes on from `play(e, a)`
+
+bool shown(app::Engine& engine) { return engine.params().find("nodes/b/visible")->finalComponent(0) >= 0.5f; }
+
+// Every value the picture is drawn from.
+json picture(app::Engine& engine) {
+    json out = json::object();
+    for (const params::IParameter* p : engine.params().ordered()) {
+        for (std::size_t c = 0; c < p->componentCount(); ++c) {
+            out[p->path()].push_back(p->finalComponent(c));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A save in the middle of the piece writes the scene as it was made, not the moment", "[api][project][adr3276]") {
+    for (const Run& run : runs()) {
+        DYNAMIC_SECTION("hidden by " << run.name) {
+            Rig rig;
+            rig.build();
+            run.author(rig);
+            rig.save();
+            const json made = opened(rig.project());
+            REQUIRE(made.at("parameters").at("nodes/b/visible") == json::array({1.0f}));
+
+            play(rig.engine, 1.5);
+            REQUIRE(rig.engine.params().find("nodes/b/visible")->finalComponent(0) < 0.5f); // or the case shows nothing
+            const auto expect = [&](const fs::path& project, bool wall) {
+                json got = opened(project);
+                CHECK(got.at("scene").at("crowd").contains("walls") == wall);
+                got["scene"]["crowd"] = made.at("scene").at("crowd");
+                CHECK(differences(made, got) == "");
+            };
+            SECTION("Save") {
+                rig.save();
+                expect(rig.project(), true);
+            }
+            SECTION("Save, with an edit that writes the scene") {
+                rig.ok({"nav.remove_wall", {{"index", 0}}});
+                rig.save();
+                expect(rig.project(), false);
+                CHECK(rig.engine.params().find("nodes/b/visible")->finalComponent(0) < 0.5f); // the picture stays
+            }
+            SECTION("Save As") {
+                const fs::path other = rig.root / "other" / "other.json";
+                fs::create_directories(other.parent_path());
+                rig.ok({"project.save_as", {{"path", other.string()}}});
+                expect(other, true);
+            }
+            SECTION("a render's copy") {
+                const fs::path copy = rig.root / "scratch" / "copy.json";
+                fs::create_directories(copy.parent_path());
+                rig.ok({"nav.remove_wall", {{"index", 0}}});
+                REQUIRE(rig.engine.writeProjectCopy(copy).has_value());
+                expect(copy, false);
+            }
+            SECTION("Save, after a patch of the scene") {
+                rig.ok({"document.patch",
+                        {{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/crowd/walls"}}})}}});
+                rig.save();
+                expect(rig.project(), false);
+            }
+            SECTION("Save, after an edit that was rolled back") {
+                const auto begun = rig.s->call("transaction.begin", json{{"label", "try"}});
+                REQUIRE(begun.success);
+                api::CallOptions in;
+                in.transaction = begun.result.at("id").get<std::string>();
+                rig.ok({"nav.remove_wall", {{"index", 0}}}, in);
+                rig.ok({"transaction.rollback", {{"id", *in.transaction}}});
+                rig.save();
+                expect(rig.project(), true);
+            }
+        }
+    }
+}
+
+TEST_CASE("A value somebody sets after a cue wrote it is saved", "[api][project][adr3276]") {
+    Rig rig;
+    rig.build();
+    runs().at(1).author(rig);
+    rig.save();
+    play(rig.engine, 1.0);
+    rig.ok({"parameter.set", {{"path", "nodes/a/position"}, {"value", {1.0, 2.0, 3.0}}}});
+    rig.save();
+    const json got = opened(rig.project());
+    CHECK(got.at("parameters").at("nodes/a/position") == json::array({1.0f, 2.0f, 3.0f}));
+    CHECK(got.at("parameters").at("nodes/b/visible") == json::array({1.0f}));
+}
+
+TEST_CASE("A state somebody picks is saved, and one the piece recalls is not", "[api][project][adr3276]") {
+    Rig rig;
+    rig.build();
+    runs().at(3).author(rig);
+    rig.save();
+    play(rig.engine, 1.0);
+    REQUIRE_FALSE(shown(rig.engine));
+    SECTION("recalled") {
+        rig.save();
+        CHECK(opened(rig.project()).at("parameters").at("nodes/b/visible") == json::array({1.0f}));
+    }
+    SECTION("picked, though the piece was already in it") {
+        REQUIRE(rig.engine.goToState("night", true));
+        rig.save();
+        CHECK(opened(rig.project()).at("parameters").at("nodes/b/visible") == json::array({0.0f}));
+    }
+}
+
+TEST_CASE("An edit made in the middle of a scenario is undone and redone without its moment", "[api][project][undo][adr3276]") {
+    Studio studio;
+    stageHide(studio, 1.0);
+    studio.save();
+    const json made = opened(studio.project());
+    play(studio.engine, 1.0);
+    REQUIRE_FALSE(shown(studio.engine));
+    const auto expect = [&](const char* when, const char* parent) {
+        INFO(when);
+        CHECK(shown(studio.engine));
+        studio.save();
+        json got = opened(studio.project());
+        for (json& node : got["scene"]["nodes"]) {
+            if (node.at("name") == "b") {
+                CHECK(node.value("parent", "") == parent);
+                node.erase("parent");
+            }
+        }
+        CHECK(differences(made, got) == "");
+    };
+    SECTION("in Studio") {
+        studio.ok({"scene.set_parent", {{"name", "b"}, {"parent", "a"}}});
+        play(studio.engine, 4.0, 1.0 + kFrame);
+        expect("after the scenario", "a");
+        REQUIRE(studio.edits.history().undo(studio.engine).ok());
+        expect("undone", "");
+        REQUIRE(studio.edits.history().redo(studio.engine).ok());
+        expect("redone", "a");
+        play(studio.engine, 7.0, 4.0 + kFrame);
+        expect("and played on", "a");
+    }
+    SECTION("a snapshot put back") {
+        const json snapshot = ai::SnapshotStore::captureDocument(studio.engine);
+        play(studio.engine, 4.0, 1.0 + kFrame);
+        REQUIRE(ai::SnapshotStore::applyDocument(studio.engine, snapshot).has_value());
+        expect("put back", "");
+    }
+}
+
+TEST_CASE("A save while the piece plays changes nothing in what follows", "[api][project][adr3276]") {
+    std::vector<Run> all = runs();
+    all.push_back({"a scenario that ends", [](Rig& rig) { stageHide(rig, 1.0); }});
+    for (const Run& run : all) {
+        DYNAMIC_SECTION(run.name) {
+            const auto frames = [&](bool save) {
+                Rig rig;
+                rig.build();
+                run.author(rig);
+                rig.save();
+                std::vector<json> out;
+                const auto keep = [&] { out.push_back(picture(rig.engine)); };
+                play(rig.engine, 1.0, 0.0, keep);
+                rig.ok({"nav.remove_wall", {{"index", 0}}}); // so that the save writes the scene file as well
+                if (save) {
+                    rig.save();
+                    CHECK(picture(rig.engine) == out.back());
+                }
+                play(rig.engine, 3.0, 1.0 + kFrame, keep);
+                return out;
+            };
+            const std::vector<json> without = frames(false);
+            const std::vector<json> with = frames(true);
+            REQUIRE(without.size() == 91);
+            REQUIRE(with.size() == without.size());
+            for (std::size_t i = 0; i < with.size(); ++i) {
+                INFO("frame " << i);
+                REQUIRE(differences(without[i], with[i]) == "");
+            }
+        }
+    }
+}
+
+TEST_CASE("What somebody edits on a node in the middle of its scenario is theirs", "[api][project][adr3276]") {
+    Rig rig;
+    rig.build();
+    SECTION("hidden by the scene, shown by hand") { // the scenario's hide is then what differs from the edit
+        rig.ok({"scene.set_node_visible", {{"name", "b"}, {"visible", false}}});
+    }
+    SECTION("shown by the scene") {}
+    stageHide(rig, 60.0);
+    rig.save();
+    play(rig.engine, 1.0);
+    REQUIRE_FALSE(shown(rig.engine));
+    rig.ok({"scene.set_node_visible", {{"name", "b"}, {"visible", true}}});
+    rig.ok({"scene.set_node_transform", {{"name", "b"}, {"position", {4.0, 0.0, 6.0}}}});
+    const auto theirs = [&](const char* when) {
+        INFO(when);
+        CHECK(rig.engine.params().find("nodes/b/visible")->baseComponent(0) == 1.0f);
+        CHECK(rig.engine.params().find("nodes/b/position")->baseComponent(0) == 4.0f);
+        rig.save();
+        const json got = opened(rig.project());
+        CHECK(got.at("parameters").at("nodes/b/visible") == json::array({1.0f}));
+        CHECK(got.at("parameters").at("nodes/b/position") == json::array({4.0f, 0.0f, 6.0f}));
+    };
+    theirs("while it runs");
+    rig.engine.composition()->director().reset(&rig.engine.composition()->entityWorld(), &rig.engine.params());
+    theirs("after it stops");
+    play(rig.engine, 0.0);
+    theirs("back at the start");
+}
+
 TEST_CASE("A node that takes the name of a removed one is saved as itself", "[api][project][adr3276]") {
     Rig rig;
     rig.build();

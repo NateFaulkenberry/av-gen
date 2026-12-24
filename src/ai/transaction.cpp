@@ -46,6 +46,11 @@ nlohmann::json ProjectSnapshot::describe() const {
 nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     // The source rack is in the snapshot since ADR-2397 (`projectBlocks.sources`, restored by `setSourcesDocument`).
     auto& mutableEngine = const_cast<app::Engine&>(engine); // NOLINT: the accessors below are non-const
+    // ADR-3276: a restore builds the scene again and its scenarios play again from their start.
+    std::optional<scene::Composition::AuthoredValues> authored;
+    if (const scene::Composition* comp = mutableEngine.composition(); comp != nullptr) {
+        authored.emplace(*comp);
+    }
     nlohmann::json doc = params::saveProject(mutableEngine.params(), mutableEngine.modulator(),
                                              nullptr, &mutableEngine.presets());
     doc["timeline"] = mutableEngine.timeline().toJson();
