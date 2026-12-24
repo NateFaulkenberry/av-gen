@@ -75,7 +75,7 @@ void CrowdFeet::step(const crowd::CrowdWorld& crowd, const std::function<void(co
                 for (double turn = std::floor((from - start) / length) + 1.0; turn <= last; turn += 1.0) {
                     Down d;
                     d.person = i;
-                    d.at = pose.clipOrigin + (start + turn * length) / rate;
+                    d.at = std::clamp(pose.clipOrigin + (start + turn * length) / rate, now - 0.999 * kStep, now); // as contact/recorder.cpp `within`
                     d.yaw = pose.yaw;
                     const float c = std::cos(pose.yaw);
                     const float sn = std::sin(pose.yaw);

@@ -1230,7 +1230,9 @@ ToolResult commit(ai::ToolContext& ctx, const json& block, const std::string& wh
         }
         return refused(ToolErrorCode::InvalidArguments, message, "nothing was changed: correct that and call this again");
     }
+    const json before = ctx.engine().composition()->toJson();
     ctx.engine().composition()->setContactRules(std::move(*rules));
+    ctx.engine().noteSceneDocumentEdited(before); // so that a save and a copy of the project have it
     ctx.engine().rebind(); // a rule can send a signal routes name
     ctx.changes().note("contacts", what);
     return ToolResult::ok(json{{"contacts", contact::rulesToJson(ctx.engine().composition()->contactRules())},
