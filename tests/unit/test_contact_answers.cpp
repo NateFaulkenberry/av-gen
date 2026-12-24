@@ -126,6 +126,7 @@ TEST_CASE("what answers a contact is the same after a play, a scrub and a render
         world::Trigger onStep;
         onStep.source = world::TriggerSource::Signal;
         onStep.name = "contact.step";
+        onStep.threshold = 0.0f; // what a file that leaves it out means
         s.triggers.resize(show.engine.triggerClock().lastTriggers(onStep, {}, static_cast<double>(show.frame - 1) / 60.0, s.triggers));
         for (const auto& [name, list] : show.comp().contactSignals(static_cast<double>(show.frame - 1) / 60.0, 1.0 / 60.0)) {
             for (const auto& e : list) {
