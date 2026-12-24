@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 #include "gpu/transient_pool.hpp"
 #include "scene/mesh_generators.hpp"
@@ -554,7 +555,7 @@ bool DistortionRenderer::encode(wgpu::CommandEncoder& encoder, const world::Dist
         pass.colorAttachments = attachments.data();
         pass.timestampWrites =
             im.timeline != nullptr ? im.timeline->mark("distort.offset", gpu::FrameTimeline::PassKind::Render) : nullptr;
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
+        gpu::encodePass(im.timeline, encoder, pass, offset.width, offset.height, [&](wgpu::RenderPassEncoder& rp, bool) {
         rp.SetPipeline(legacyCount > 0 ? im.offsetPipeline : im.offsetExtPipeline);
         rp.SetBindGroup(0, targets.frameBindGroup);
         rp.SetBindGroup(1, im.offsetGroup);
@@ -569,7 +570,7 @@ bool DistortionRenderer::encode(wgpu::CommandEncoder& encoder, const world::Dist
             }
             rp.DrawIndexed(im.indexCount, extCount, 0, 0, legacyCount);
         }
-        rp.End();
+        });
     }
 
     // ---- 2. the scene copy: only what the resolve can read ----

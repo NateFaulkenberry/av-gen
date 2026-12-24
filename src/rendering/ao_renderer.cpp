@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/render_target.hpp"
 #include "gpu/shader_library.hpp"
 
@@ -361,12 +362,12 @@ void AoRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::BindGroup& fr
         desc.colorAttachmentCount = 1;
         desc.colorAttachments = &attachment;
         desc.timestampWrites = im.timeline != nullptr ? im.timeline->mark("ao") : nullptr;
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
-        rp.SetPipeline(pipeline);
-        rp.SetBindGroup(0, frameBindGroup);
-        rp.SetBindGroup(1, group);
-        rp.Draw(3);
-        rp.End();
+        gpu::encodePass(im.timeline, encoder, desc, im.raw.width(), im.raw.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+            rp.SetPipeline(pipeline);
+            rp.SetBindGroup(0, frameBindGroup);
+            rp.SetBindGroup(1, group);
+            rp.Draw(3);
+        });
     };
     // Both passes are marked "ao": the temporal resolve is as much a cost of switching AO on as
     // the horizon march is, and the old timer measured only the first of the two.

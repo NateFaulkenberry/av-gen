@@ -141,6 +141,8 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"outputs", std::move(outputs)},
              {"frameHashes", result.value("frameHashes", json::array())},
              {"sequenceHash", result.value("sequenceHash", json(nullptr))},
+             {"supersample", result.value("supersample", json(nullptr))},
+             {"drawnSize", result.value("drawnSize", json(nullptr))},
              {"timing", result.value("timing", json(nullptr))},
              {"warnings", result.value("warnings", json::array())},
              {"error", full["error"]},
@@ -749,6 +751,11 @@ bool EngineHost::stepJobs() {
             return true; // the next stage on the next step
         }
         p.startSeconds = secondsSince(p.startBegan);
+        if (const auto why = !started ? p.job->refusal() : std::nullopt) {
+            failJob(p, jobError(why->code, why->message, why->recovery, why->details)); // ADR-3274
+            drop();
+            return !pending_.empty();
+        }
         if (!started) {
             failJob(p, p.local ? jobError(ai::ToolErrorCode::Internal, started.error().message)
                                : jobError(ai::ToolErrorCode::Internal,
@@ -894,6 +901,9 @@ void EngineHost::finishActive() {
         {"history", renderHistoryName(q.history)},
         {"range", json{{"start", q.startSeconds}, {"end", q.endSeconds}, {"fps", q.fps}, {"frames", g.framesTotal}}},
         {"size", json{{"width", q.width}, {"height", q.height}}},
+        // ADR-3274: what it was drawn at inside, and why: the project's render supersample multiplies both sides
+        {"drawnSize", out.drawnWidth == 0 ? json(nullptr) : json{{"width", out.drawnWidth}, {"height", out.drawnHeight}}},
+        {"supersample", out.supersample > 0.0f ? json(out.supersample) : json(nullptr)},
         {"frames", out.frameHashes.size()},
         {"framesWritten", out.framesWritten},
         {"historyFrames", g.historyTotal},
@@ -958,6 +968,8 @@ void EngineHost::finishActive() {
             r.error = jobError(ai::ToolErrorCode::InvalidArguments, out.error,
                                "fix the lines result.shaderCheck.diagnostics names, then check the layer again",
                                json{{"diagnostics", out.shaderCheck.value("diagnostics", json::array())}});
+        } else if (const auto why = state == JobState::Failed ? a.job->refusal() : std::nullopt) {
+            r.error = jobError(why->code, why->message, why->recovery, why->details); // ADR-3274
         } else if (state == JobState::Failed) {
             r.error = a.local ? jobError(ai::ToolErrorCode::Internal, out.error)
                               : jobError(ai::ToolErrorCode::Internal, out.error, "the host log has the renderer's error");

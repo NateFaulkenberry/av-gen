@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 #include "scene/lens_projection.hpp"
 
@@ -313,7 +314,7 @@ Result<void> PostProcessor::createPipelines(const wgpu::ShaderModule& module) {
 }
 
 void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline,
-                            const wgpu::TextureView& target, const PassTextures& textures, const Uniforms& uniforms) {
+                            const gpu::TransientTexture& target, const PassTextures& textures, const Uniforms& uniforms) {
     const std::uint32_t offset = (slot_ % kMaxSlots) * kSlotStride;
     ++slot_;
     gpu::writeBuffer(context_.queue(), uniforms_, offset, &uniforms, sizeof(uniforms));
@@ -343,26 +344,26 @@ void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPip
     wgpu::BindGroup group = context_.device().CreateBindGroup(&bdesc);
 
     wgpu::RenderPassColorAttachment color{};
-    color.view = target;
+    color.view = target.view;
     color.loadOp = wgpu::LoadOp::Clear;
     color.storeOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor pass{};
-    pass.label = "post-pass";
     pass.colorAttachmentCount = 1;
     pass.colorAttachments = &color;
     // Every post pass marks the timeline under the stage that set `stage_`, so "post/bloom" and
     // "post/motionblur" are separable and the chain's total is the sum of the "post/" prefix.
     pass.timestampWrites = timeline_ != nullptr ? timeline_->mark(stage_) : nullptr;
-    wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-    rp.SetPipeline(pipeline);
-    rp.SetBindGroup(0, group, 1, &offset);
-    rp.Draw(3);
-    rp.End();
+    pass.label = stage_; // ADR-3274: a cost of its own per stage
+    gpu::encodePass(timeline_, encoder, pass, target.width, target.height, [&](wgpu::RenderPassEncoder& rp, bool) {
+        rp.SetPipeline(pipeline);
+        rp.SetBindGroup(0, group, 1, &offset);
+        rp.Draw(3);
+    });
     ++stats_.passes;
 }
 
 void PostProcessor::runPass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipeline,
-                            const wgpu::TextureView& target, const wgpu::TextureView& source,
+                            const gpu::TransientTexture& target, const wgpu::TextureView& source,
                             const wgpu::TextureView& second, const wgpu::TextureView& depth, const Uniforms& uniforms) {
     PassTextures textures;
     textures.source = source;
@@ -417,7 +418,7 @@ void PostProcessor::encodeMetering(wgpu::CommandEncoder& encoder, const PostFram
         u.params0 = glm::vec4(std::clamp(in.settings->exposure.meterCenterWeight, 0.0f, 1.0f),
                               base.outputSize.x / std::max(base.outputSize.y, 1.0f), 0.0f, 0.0f);
         stage_ = "post/meter";
-        runPass(encoder, meterPrefilter_, current.view, in.sceneHdr, nullptr, nullptr, u);
+        runPass(encoder, meterPrefilter_, current, in.sceneHdr, nullptr, nullptr, u);
     }
     while (w > 1 || h > 1) {
         const std::uint32_t nw = std::max(1u, (w + kMeterReduceFactor - 1) / kMeterReduceFactor);
@@ -425,7 +426,7 @@ void PostProcessor::encodeMetering(wgpu::CommandEncoder& encoder, const PostFram
         auto next = pool.acquire(nw, nh, kHdrFormat, usage, "meter");
         Uniforms u = base;
         u.texelSize = 1.0f / glm::vec2(static_cast<float>(w), static_cast<float>(h));
-        runPass(encoder, meterReduce_, next.view, current.view, nullptr, nullptr, u);
+        runPass(encoder, meterReduce_, next, current.view, nullptr, nullptr, u);
         current = next;
         w = nw;
         h = nh;
@@ -507,7 +508,7 @@ PostProcessor::PyramidResult PostProcessor::buildPyramid(wgpu::CommandEncoder& e
         u.params0 = glm::vec4(spread, plan.blend[static_cast<std::size_t>(level)], 0.0f, 0.0f);
         // No stage of its own: the pyramid is shared by bloom and halation, and the caller has
         // already said which one this is.
-        runPass(encoder, upsample_, target.view, acc.view, fine.view, nullptr, u);
+        runPass(encoder, upsample_, target, acc.view, fine.view, nullptr, u);
         captureStage(std::string(tier) + "/up" + std::to_string(level), target);
         acc = {target.view, target.width};
     }
@@ -578,7 +579,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         Uniforms u = base;
         u.params0 = glm::vec4(exposure, 0.0f, 0.0f, 0.0f);
         stage_ = "post/exposure";
-        runPass(encoder, exposure_, target.view, current, nullptr, nullptr, u);
+        runPass(encoder, exposure_, target, current, nullptr, nullptr, u);
         captureStage("exposure", target);
         current = target.view;
     }
@@ -611,7 +612,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         textures.depth = in.depth;
         textures.identifier = in.identifier;
         stage_ = "post/outline";
-        runPass(encoder, outline_, target.view, textures, u);
+        runPass(encoder, outline_, target, textures, u);
         captureStage("outline", target);
         current = target.view;
     }
@@ -630,7 +631,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
                               std::max(s.look.atmosphericDistance, 1e-3f), 0.0f, 0.0f);
         u.tintA = glm::vec4(s.look.atmosphericTint, 0.0f);
         stage_ = "post/look-atmos";
-        runPass(encoder, lookAtmos_, target.view, current, nullptr, in.depth, u);
+        runPass(encoder, lookAtmos_, target, current, nullptr, in.depth, u);
         captureStage("look-atmos", target);
         current = target.view;
     }
@@ -659,7 +660,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         stage_ = "post/dof";
         // The depth view is still bound when only the band is running: binding the placeholder
         // instead would cost a bind group rebuild for a texture the shader never reads.
-        runPass(encoder, dof_, target.view, current, nullptr, in.depth, u);
+        runPass(encoder, dof_, target, current, nullptr, in.depth, u);
         captureStage("dof", target);
         current = target.view;
     }
@@ -691,7 +692,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         u.params1 = glm::vec4(static_cast<float>(in.width), static_cast<float>(in.height), 0.0f, 0.0f);
         stage_ = "post/motionblur";
         if (tileSize <= kSinglePassMotionBlurTile) {
-            runPass(encoder, velocityTileMax_, tiles.view, in.velocity, nullptr, nullptr, u);
+            runPass(encoder, velocityTileMax_, tiles, in.velocity, nullptr, nullptr, u);
         } else {
             // ADR-917: a tile past 40 px is taken in two passes, the longest velocity along each
             // tile-wide run of a row and then the longest of those down each tile-tall column --
@@ -703,11 +704,11 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
             Uniforms r = u;
             r.outputSize = glm::vec2(static_cast<float>(tilesX), static_cast<float>(in.height));
             r.texelSize = 1.0f / r.outputSize;
-            runPass(encoder, velocityTileMaxRows_, rows.view, in.velocity, nullptr, nullptr, r);
-            runPass(encoder, velocityTileMaxColumns_, tiles.view, rows.view, nullptr, nullptr, u);
+            runPass(encoder, velocityTileMaxRows_, rows, in.velocity, nullptr, nullptr, r);
+            runPass(encoder, velocityTileMaxColumns_, tiles, rows.view, nullptr, nullptr, u);
             pool.release(rows);
         }
-        runPass(encoder, velocityNeighbourMax_, neighbours.view, tiles.view, nullptr, nullptr, u);
+        runPass(encoder, velocityNeighbourMax_, neighbours, tiles.view, nullptr, nullptr, u);
 
         auto target = pool.acquire(in.width, in.height, kHdrFormat);
         Uniforms b = base;
@@ -718,7 +719,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         textures.second = neighbours.view;
         textures.third = in.velocity;
         textures.depth = in.depth;
-        runPass(encoder, motionBlur_, target.view, textures, b);
+        runPass(encoder, motionBlur_, target, textures, b);
         captureStage("motionblur", target);
         current = target.view;
         pool.release(tiles);
@@ -746,7 +747,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
             u.params1 = glm::vec4(tanTo(dirAt(1.0f, 0.0f)), tanTo(dirAt(0.0f, 1.0f)), 0.0f, 0.0f);
         }
         stage_ = "post/lens";
-        runPass(encoder, lens_, target.view, current, nullptr, nullptr, u);
+        runPass(encoder, lens_, target, current, nullptr, nullptr, u);
         captureStage("lens", target);
         current = target.view;
     }
@@ -775,7 +776,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         u.tintA = glm::vec4(g.sortInvert, std::clamp(g.radialAmount, 0.0f, 1.0f), g.radialCenterX, g.radialCenterY);
         u.tintB = glm::vec4(taps(32.0f), taps(12.0f), taps(8.0f), 0.0f);
         stage_ = "post/glitch";
-        runPass(encoder, glitch_, target.view, current, nullptr, nullptr, u);
+        runPass(encoder, glitch_, target, current, nullptr, nullptr, u);
         captureStage("glitch", target);
         current = target.view;
     }
@@ -813,14 +814,14 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
             pyramidHeight /= 2;
             stage_ = pyramidOn ? "post/bloom" : "post/halation";
             auto colour = pool.acquire(pyramidWidth, pyramidHeight, kHdrFormat, pyramidUsage(), "pyramid-box");
-            runPass(encoder, boxDown_, colour.view, pyramidSource, nullptr, nullptr, base);
+            runPass(encoder, boxDown_, colour, pyramidSource, nullptr, nullptr, base);
             captureStage("pyramid/box" + std::to_string(k + 1), colour);
             pyramidSource = colour.view;
             boxed.push_back(colour);
             if (pyramidOn && pyramidEmission) {
                 auto emission =
                     pool.acquire(pyramidWidth, pyramidHeight, kHdrFormat, pyramidUsage(), "pyramid-box-emission");
-                runPass(encoder, boxDown_, emission.view, pyramidEmission, nullptr, nullptr, base);
+                runPass(encoder, boxDown_, emission, pyramidEmission, nullptr, nullptr, base);
                 pyramidEmission = emission.view;
                 boxed.push_back(emission);
             }
@@ -858,11 +859,11 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
                 textures.source = pyramidSource;
                 textures.emission = pyramidEmission;
                 stage_ = "post/bloom";
-                runPass(encoder, prefilter_, target.view, textures, u);
+                runPass(encoder, prefilter_, target, textures, u);
             } else {
                 u.texelSize =
                     1.0f / glm::vec2(static_cast<float>(down.back().width), static_cast<float>(down.back().height));
-                runPass(encoder, downsample_, target.view, down.back().view, nullptr, nullptr, u);
+                runPass(encoder, downsample_, target, down.back().view, nullptr, nullptr, u);
             }
             captureStage(level == 0 ? std::string("bloom/prefilter") : "bloom/down" + std::to_string(level), target);
             down.push_back(target);
@@ -890,11 +891,11 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
                 u.texelSize = pyramidTexel;
                 u.params0 = glm::vec4(s.halationThreshold, s.bloomKnee, std::clamp(s.halationWarmth, 0.0f, 1.0f), 0.0f);
                 stage_ = "post/halation";
-                runPass(encoder, halationPrefilter_, target.view, pyramidSource, nullptr, nullptr, u);
+                runPass(encoder, halationPrefilter_, target, pyramidSource, nullptr, nullptr, u);
             } else {
                 u.texelSize =
                     1.0f / glm::vec2(static_cast<float>(hdown.back().width), static_cast<float>(hdown.back().height));
-                runPass(encoder, downsample_, target.view, hdown.back().view, nullptr, nullptr, u);
+                runPass(encoder, downsample_, target, hdown.back().view, nullptr, nullptr, u);
             }
             captureStage(level == 0 ? std::string("halation/prefilter") : "halation/down" + std::to_string(level),
                          target);
@@ -994,7 +995,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         textures.source = streakSource;
         textures.second = halation;
         stage_ = "post/anamorphic";
-        runPass(encoder, wide_, target.view, textures, u);
+        runPass(encoder, wide_, target, textures, u);
         captureStage("wide", target);
         wide = target.view;
     }
@@ -1030,7 +1031,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         textures.third = wide;
         textures.depth = in.depth; // the depth grade needs the real depth, not the placeholder
         stage_ = "post/composite";
-        runPass(encoder, composite_, target.view, textures, u);
+        runPass(encoder, composite_, target, textures, u);
         captureStage("composite", target);
         current = target.view;
         output_ = target.texture;
@@ -1059,7 +1060,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         {
             Uniforms u = base;
             u.texelSize = 1.0f / base.outputSize;
-            runPass(encoder, downsample_, small.view, current, nullptr, nullptr, u);
+            runPass(encoder, downsample_, small, current, nullptr, nullptr, u);
         }
         // The author's radius is in pixels at the reference height, as every other radius in
         // `PostSettings` is; at quarter resolution that is a quarter of the pixels. The tap count
@@ -1076,7 +1077,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
             auto next = pool.acquire(nw, nh, kHdrFormat);
             Uniforms u = base;
             u.texelSize = 1.0f / glm::vec2(static_cast<float>(lw), static_cast<float>(lh));
-            runPass(encoder, downsample_, next.view, small.view, nullptr, nullptr, u);
+            runPass(encoder, downsample_, next, small.view, nullptr, nullptr, u);
             pool.release(small);
             small = next;
             lw = nw;
@@ -1093,9 +1094,9 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
             u.outputSize = glm::vec2(static_cast<float>(lw), static_cast<float>(lh));
             u.texelSize = 1.0f / u.outputSize;
             u.params0 = glm::vec4(sigma, taps, 1.0f, 0.0f);
-            runPass(encoder, lookBlur_, blurH.view, small.view, nullptr, nullptr, u);
+            runPass(encoder, lookBlur_, blurH, small.view, nullptr, nullptr, u);
             u.params0 = glm::vec4(sigma, taps, 0.0f, 1.0f);
-            runPass(encoder, lookBlur_, blurV.view, blurH.view, nullptr, nullptr, u);
+            runPass(encoder, lookBlur_, blurV, blurH.view, nullptr, nullptr, u);
         }
         captureStage("look/mean", blurV);
         pool.release(small);
@@ -1108,7 +1109,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         PassTextures textures;
         textures.source = current;
         textures.second = blurV.view;
-        runPass(encoder, look_, target.view, textures, u);
+        runPass(encoder, look_, target, textures, u);
         captureStage("look", target);
         pool.release(blurV);
         current = target.view;
@@ -1129,7 +1130,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         PassTextures textures;
         textures.source = current;
         stage_ = "post/display";
-        runPass(encoder, display_, target.view, textures, u);
+        runPass(encoder, display_, target, textures, u);
         captureStage("display", target);
         current = target.view;
         output_ = target.texture;
@@ -1145,7 +1146,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         PassTextures textures;
         textures.source = current;
         stage_ = "post/fxaa";
-        runPass(encoder, fxaa_, target.view, textures, u);
+        runPass(encoder, fxaa_, target, textures, u);
         captureStage("fxaa", target);
         current = target.view;
         output_ = target.texture;
@@ -1160,7 +1161,7 @@ wgpu::TextureView PostProcessor::run(wgpu::CommandEncoder& encoder, const PostFr
         textures.source = current;
         textures.identifier = in.identifier;
         stage_ = "post/sharpen";
-        runPass(encoder, sharpen_, target.view, textures, u);
+        runPass(encoder, sharpen_, target, textures, u);
         captureStage("sharpen", target);
         current = target.view;
         output_ = target.texture;

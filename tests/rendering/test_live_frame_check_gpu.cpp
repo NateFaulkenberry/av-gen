@@ -116,6 +116,29 @@ TEST_CASE("a live frame whose buffer the GPU did not run is a GPU error, named",
     CHECK(ctx->errorCount() == 2);
 }
 
+// 2026-12-23: one frame of the window was discarded while another process had the GPU, and every render of the process
+// after it was refused at start for an error that was not its own.
+TEST_CASE("a renderer starts and draws after a window frame the GPU did not run", "[gpu][renderer][adr3274]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    gpu::LiveFrameCheck check(*ctx);
+    wgpu::CommandEncoder lost = ctx->device().CreateCommandEncoder();
+    REQUIRE(check.arm(lost, "editor frame"));
+    check.submitted(); // never submitted: what a discarded buffer looks like
+    REQUIRE(pollUntil(*ctx, check, 1).notRun == 1);
+    REQUIRE(ctx->errorCount() == 1); // still in the run's count, and its exit code
+
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    const auto ready = renderer.init();
+    INFO((ready ? std::string() : ready.error().message));
+    REQUIRE(ready.has_value());
+    FrameTime t{};
+    t.renderTime = 1.0;
+    t.frameIndex = 30;
+    CHECK(renderer.renderToImage(cloudScene(), t, 64, 36).has_value());
+    CHECK(ctx->errorCount() == 1);
+}
+
 TEST_CASE("with every slot in flight a frame goes unarmed, and its buffers are proved by the next", "[gpu][adr3061]") {
     auto ctx = makeContext();
     gpu::LiveFrameCheck check(*ctx, 1);
@@ -154,7 +177,7 @@ TEST_CASE("the live editor's renderer splits a cloud frame and every buffer of i
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     // How Application configures its renderer for a windowed editor (no capture, no A/B arm).
-    renderer.setSplitSubmissions(app::liveSplitsSubmissions(/*headless*/ false, /*captureUi*/ false, /*abArmOff*/ false));
+    renderer.setSplitSubmissions(app::liveSplitsSubmissions(/*captureUi*/ false, /*abArmOff*/ false));
     gpu::LiveFrameCheck check(*ctx);
 
     wgpu::TextureDescriptor td{};

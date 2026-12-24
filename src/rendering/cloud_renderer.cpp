@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/resource_stats.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/render_quality.hpp"
@@ -931,6 +932,15 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
             f.timeline != nullptr ? f.timeline->mark(label, gpu::FrameTimeline::PassKind::Render) : nullptr;
         rp.colorAttachmentCount = colours.size();
         rp.colorAttachments = colours.data();
+        if (rowEnd <= rowBegin && std::string_view(label) != "clouds") { // ADR-3274: the resolve and the composite
+            gpu::encodePass(f.timeline, *f.encoder, rp, load ? f.width : mw, load ? f.height : mh,
+                            [&](wgpu::RenderPassEncoder& enc, bool) {
+                                enc.SetPipeline(pipeline);
+                                enc.SetBindGroup(0, bindGroup);
+                                enc.Draw(3);
+                            });
+            return;
+        }
         wgpu::RenderPassEncoder enc = f.encoder->BeginRenderPass(&rp);
         enc.SetPipeline(pipeline);
         enc.SetBindGroup(0, bindGroup);
@@ -1038,6 +1048,11 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         }
         bands = static_cast<std::uint32_t>(edges.size() - 1);
     }
+    // ADR-3274: each band is proved before the next is submitted; one that did not run ends the frame's work.
+    gpu::WorkSlicer* slicer = f.timeline != nullptr ? f.timeline->slicer() : nullptr;
+    if (slicer != nullptr && slicer->failed()) {
+        return;
+    }
     if (timed && liveTiming_) { // ADR-3064: on an idle queue
         wgpu::CommandBuffer before = context_->finishStamped(*f.encoder, "before clouds march");
         context_->submit(before);
@@ -1056,17 +1071,24 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
             if (b + 1 < bands || timed) {
                 // this band is the encoder's last work since the split before it: submit it and wait, so the next
                 // starts on an idle queue (and, timed, so its wall time is the band's own)
-                const auto mark = std::chrono::steady_clock::now();
-                wgpu::CommandBuffer done = context_->finishStamped(*f.encoder, fmt::format("clouds march band {}/{}", b + 1, bands));
-                context_->submit(done);
-                context_->waitForQueue();
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count();
+                double ms = 0.0;
+                const std::string name = fmt::format("clouds march band {}/{}", b + 1, bands);
+                if (slicer != nullptr) {
+                    if (!slicer->cutAndWait(*f.encoder, name)) {
+                        historyValid_ = false;
+                        return;
+                    }
+                    ms = slicer->lastPieceMs();
+                } else {
+                    const gpu::Context::CheckedRun run = context_->runChecked(*f.encoder, name);
+                    ms = run.ms;
+                    *f.encoder = device.CreateCommandEncoder();
+                }
                 slowest = std::max(slowest, ms);
                 if (timing) {
                     std::fprintf(stderr, "[segment]   clouds march band %u/%u rows %u-%u of %u: %.1f ms%s\n", b + 1, bands, y0, y1, mh, ms,
                                  timed && haveProfile ? "" : " (no profile)");
                 }
-                *f.encoder = device.CreateCommandEncoder(); // the caller's encoder: the frame goes on in this one
                 if (timed) {
                     // the measured time keeps the band's rows in the shape they had, and rises at once or falls slowly
                     double had = 0.0;

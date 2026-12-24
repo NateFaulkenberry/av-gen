@@ -11837,7 +11837,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12018,7 +12018,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12199,7 +12199,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",

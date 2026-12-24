@@ -1,6 +1,7 @@
 #include "gpu/frame_timeline.hpp"
 
 #include "gpu/context.hpp"
+#include "gpu/work_slicer.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -42,6 +43,7 @@ FrameTimeline::FrameTimeline(Context& context) : context_(context) {
         readDesc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
         slot.read = context.device().CreateBuffer(&readDesc);
         slot.labels.resize(kMaxMarks);
+        slot.tags.resize(kMaxMarks);
     }
     available_ = true;
 }
@@ -97,6 +99,8 @@ const wgpu::PassTimestampWrites* FrameTimeline::mark(std::string_view label, Pas
         }
         labels_[index].assign(std::string(label) + ".gap");
         labels_[index + 1].assign(label);
+        tags_[index].label.clear();
+        tags_[index + 1].label.clear();
         count_ = index + 2;
         spanWrites_[index + 1].querySet = querySet_;
         spanWrites_[index + 1].beginningOfPassWriteIndex = index;
@@ -108,8 +112,16 @@ const wgpu::PassTimestampWrites* FrameTimeline::mark(std::string_view label, Pas
         return nullptr;
     }
     labels_[index].assign(label);
+    tags_[index].label.clear();
     count_ = index + 1;
     return &writes_[index];
+}
+
+void FrameTimeline::tagLastMark(std::string_view label, double pixels) {
+    if (count_ >= 2) {
+        tags_[count_ - 1].label.assign(label);
+        tags_[count_ - 1].pixels = pixels;
+    }
 }
 
 void FrameTimeline::resolve(wgpu::CommandEncoder& encoder) {
@@ -127,6 +139,7 @@ void FrameTimeline::resolve(wgpu::CommandEncoder& encoder) {
     slot.count = count_;
     for (std::uint32_t i = 0; i < count_; ++i) {
         slot.labels[i] = labels_[i];
+        slot.tags[i] = tags_[i];
     }
     pendingSlot_ = static_cast<int>(next_);
     next_ = (next_ + 1) % kSlots;
@@ -164,6 +177,13 @@ void FrameTimeline::collect() {
                 unwritten_ = span.unwritten;
                 frameMs_ = span.frameMs;
                 timestamps_.assign(data, data + slot.count);
+                if (slicer_ != nullptr) {
+                    for (std::uint32_t i = 1; i < slot.count && i - 1 < passes_.size(); ++i) {
+                        if (!slot.tags[i].label.empty()) {
+                            slicer_->learnWhole(slot.tags[i].label, slot.tags[i].pixels, passes_[i - 1].ms);
+                        }
+                    }
+                }
                 // Which slots the driver skipped, by name. This repeats timelineIntervals' rule
                 // for believing a timestamp -- non-zero and not behind the last believed one --
                 // because that function returns a count and not the names, and it lives in the

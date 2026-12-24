@@ -12,6 +12,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/shader_library.hpp"
 
 #include <algorithm>
@@ -86,6 +87,8 @@ struct VolumeRenderer::Impl {
     double lastCompositeMs = -1.0;
     bool passThisFrame = false;
     bool activeThisFrame = false;
+    std::uint32_t frameWidth = 0; // the composite's target
+    std::uint32_t frameHeight = 0;
     bool initialised = false;
     // ADR-919: the step counts the tier's floor last raised, from and to, so the raise is logged
     // once when it starts or changes rather than every frame.
@@ -445,6 +448,8 @@ void VolumeRenderer::update(const scene::Scene& scene, const FrameTime& time, st
     if (!im.initialised || !enabled(scene) || width == 0 || height == 0) {
         return;
     }
+    im.frameWidth = width;
+    im.frameHeight = height;
     // ADR-139: the tier decides how finely the volume is sampled; the scene decides what the
     // volume *is*. Both axes are clamped to a usable range here rather than trusted.
     const float resolutionScale = std::clamp(quality.volumeResolutionScale, 0.05f, 1.0f);
@@ -660,12 +665,12 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
         desc.timestampWrites =
             im.timeline != nullptr ? im.timeline->mark("volume.march", gpu::FrameTimeline::PassKind::Render)
                                    : nullptr;
-        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&desc);
-        pass.SetPipeline(im.marchPipeline);
-        pass.SetBindGroup(0, frameBindGroup);
-        pass.SetBindGroup(1, im.marchGroup);
-        pass.Draw(3);
-        pass.End();
+        gpu::encodePass(im.timeline, encoder, desc, im.half.width(), im.half.height(), [&](wgpu::RenderPassEncoder& pass, bool) {
+            pass.SetPipeline(im.marchPipeline);
+            pass.SetBindGroup(0, frameBindGroup);
+            pass.SetBindGroup(1, im.marchGroup);
+            pass.Draw(3);
+        });
     }
     {
         wgpu::RenderPassColorAttachment attachment{};
@@ -679,12 +684,12 @@ void VolumeRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::TextureVi
         desc.timestampWrites =
             im.timeline != nullptr ? im.timeline->mark("volume.composite", gpu::FrameTimeline::PassKind::Render)
                                    : nullptr;
-        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&desc);
-        pass.SetPipeline(im.compositePipeline);
-        pass.SetBindGroup(0, frameBindGroup);
-        pass.SetBindGroup(1, im.compositeGroup);
-        pass.Draw(3);
-        pass.End();
+        gpu::encodePass(im.timeline, encoder, desc, im.frameWidth, im.frameHeight, [&](wgpu::RenderPassEncoder& pass, bool) {
+            pass.SetPipeline(im.compositePipeline);
+            pass.SetBindGroup(0, frameBindGroup);
+            pass.SetBindGroup(1, im.compositeGroup);
+            pass.Draw(3);
+        });
     }
     im.passThisFrame = true;
     stats_.volumeMs = im.lastMs;

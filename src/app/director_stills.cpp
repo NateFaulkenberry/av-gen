@@ -163,7 +163,12 @@ Result<ShotStillsReport> renderShotStills(gpu::Context& context, gpu::ShaderLibr
     report.loadMs = since(start);
 
     start = std::chrono::steady_clock::now();
+    const gpu::WorkScope scope(context, gpu::WorkDomain::Render); // ADR-3274: its work is a render's, not the window's
+    if (context.renderAborts() > 0) {
+        return fail("stills: macOS stopped GPU work of this AV Gen; save the project and restart it to render again");
+    }
     rendering::SceneRenderer renderer(context, shaders);
+    renderer.setSplitSubmissions(true);
     if (auto r = renderer.init(); !r) {
         return fail("stills: renderer: {}", r.error().message);
     }
@@ -337,8 +342,19 @@ StillsSession::Progress StillsSession::step() {
         const std::size_t i = current_;
         const double mid = seconds_;
         lock.unlock();
+        const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
+        if (context_.renderAborts() > 0) {
+            lock.lock();
+            stage_ = Stage::Failed;
+            error_ = "macOS stopped GPU work of this AV Gen; save the project and restart it to render again";
+            cv_.notify_all();
+            p.failed = true;
+            p.phase = error_;
+            return p;
+        }
         if (renderer_ == nullptr) {
             renderer_ = std::make_unique<rendering::SceneRenderer>(context_, shaders_);
+            renderer_->setSplitSubmissions(true);
             if (auto r = renderer_->init(); !r) {
                 renderer_.reset();
                 lock.lock();
