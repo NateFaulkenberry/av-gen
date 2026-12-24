@@ -31,12 +31,19 @@ def write(char, name, tab):
     return act
 
 
+def rounds(source_frame, n):
+    """(which time round, frame of the clip): a clip's last frame belongs to the round it ends."""
+    s = np.asarray(source_frame, dtype=float)
+    k = np.maximum(np.ceil(s / n - 1e-6) - 1, 0) if n else np.zeros(len(s))
+    return k, np.clip(s - k * n, 0, n)
+
+
 def retime(char, action, name, source_frame):
     """`source_frame[i]` = which frame of the source shows on new frame i (fractions blend; a loop wraps)."""
     out = {}
     for p, v in table(action).items():
         n = len(v) - 1
-        s = np.asarray(source_frame) % n if n else np.zeros(len(source_frame))
+        s = rounds(source_frame, n)[1]
         i = np.floor(s).astype(int)
         w = (s - i)[:, None]
         a, b = v[i], v[np.minimum(i + 1, n)]
@@ -51,6 +58,25 @@ def retime(char, action, name, source_frame):
         else:
             out[p] = a * (1 - w) + b * w
     return write(char, name, out)
+
+
+GROUND = ('pose.bones["hips"].location', 'pose.bones["ik_foot.L"].location', 'pose.bones["ik_foot.R"].location')  # what a clip that goes somewhere takes along
+
+
+def onward(char, action, name, source_frame, start):
+    """`retime`, going on from `start` (left, back) with every repeat beginning where the one before it ended. Returns (action, places): where the
+    hips are on each new frame."""
+    tab = table(action)
+    hips = tab[GROUND[0]] @ np.array(char.rest["hips"].to_3x3()).T
+    n = len(hips) - 1
+    net = (hips[-1] - hips[0]) * (1, 1, 0)
+    move = rounds(source_frame, n)[0][:, None] * net + (start[0], start[1], 0)
+    act = retime(char, action, name, source_frame)
+    tab = table(act)
+    for p in GROUND:
+        if p in tab:
+            tab[p] = tab[p] + move @ np.array(char.rest[p.split('"')[1]].to_3x3())
+    return write(char, name, tab), (tab[GROUND[0]] @ np.array(char.rest["hips"].to_3x3()).T)[:, :2]
 
 
 def exaggerate(char, action, name, amount):

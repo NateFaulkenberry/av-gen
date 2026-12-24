@@ -10,9 +10,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avgen::ai {
@@ -22,6 +24,9 @@ struct PerformanceRules {
     std::set<std::string> motions;   // art/motions/<name>
     std::set<std::string> ownClips;  // the character's own clips, written "own:<name>"
     std::set<std::string> bones;     // for `loose`
+    std::set<std::string> shapes;    // the face's, for `face`
+    std::set<std::string> others;    // who else is on the stage, for `look`
+    std::map<std::string, std::map<std::string, std::pair<double, double>>> meets; // "L" and "R": the meetings that hand is in, from and to
 };
 
 struct CheckedPerformance {
@@ -35,6 +40,17 @@ inline constexpr std::size_t kPerformanceMaxPoses = 120;
 inline constexpr std::size_t kPerformanceMaxBytes = 256u << 10;
 
 [[nodiscard]] CheckedPerformance checkPerformance(const nlohmann::json& given, const PerformanceRules& rules);
+
+// What several characters share (ADR-3285): where each stands, and when and where their hands meet, each other or a thing (ADR-3287).
+// `cast`: their names.
+struct CheckedStage {
+    nlohmann::json place = nlohmann::json::object(); // by character: at [x, z], heading, scale
+    nlohmann::json meets = nlohmann::json::object();
+    nlohmann::json things = nlohmann::json::object(); // boxes, by name: at [x, z], size [wide, high, deep], up, heading
+    std::vector<std::string> problems;
+};
+[[nodiscard]] CheckedStage checkStage(const nlohmann::json& place, const nlohmann::json& meets, const nlohmann::json& things,
+                                      const std::set<std::string>& cast, double seconds);
 
 // The places a hand can be put, for the tool's schema and for checking a character's file.
 [[nodiscard]] const std::vector<std::string>& performanceHandSpots();
