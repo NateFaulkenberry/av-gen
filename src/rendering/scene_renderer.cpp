@@ -301,7 +301,7 @@ Result<void> SceneRenderer::initPart0() {
         // (ADR-033/034), and 11 is the shadow mask shaders/shadows.wgsl reads (ADR-087); a pass
         // whose shader does not mention them simply never reads them. ADR-918 adds 16 and 17, the
         // fog's sky map and its sampler.
-        std::array<wgpu::BindGroupLayoutEntry, 21> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 22> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -366,6 +366,10 @@ Result<void> SceneRenderer::initPart0() {
         entries[20] = entries[18];
         entries[20].binding = 20; // ADR-3238: the glow map; every lit surface reads it
         entries[20].visibility = wgpu::ShaderStage::Fragment;
+        entries[21].binding = 21; // ADR-3238: the rings on the water
+        entries[21].visibility = wgpu::ShaderStage::Fragment;
+        entries[21].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[21].buffer.minBindingSize = ContactAnswersRenderer::kRipplesBytes;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "frame-layout";
         desc.entryCount = entries.size();
@@ -1182,7 +1186,7 @@ void SceneRenderer::rebuildFrameBindGroups() {
                     const wgpu::TextureView& aoView, const wgpu::TextureView& depthView,
                     const wgpu::TextureView& maskView, const wgpu::TextureView& fogSkyView, const char* label,
                     const wgpu::TextureView* refraction = nullptr) {
-        std::array<wgpu::BindGroupEntry, 21> entries{};
+        std::array<wgpu::BindGroupEntry, 22> entries{};
         entries[0].binding = 0;
         entries[0].buffer = frameBuffer;
         entries[0].size = sizeof(FrameUniforms);
@@ -1230,6 +1234,9 @@ void SceneRenderer::rebuildFrameBindGroups() {
         entries[19].sampler = contactMap_->sampler();
         entries[20].binding = 20; // ADR-3238
         entries[20].textureView = contactAnswers_->view();
+        entries[21].binding = 21;
+        entries[21].buffer = contactAnswers_->ripples();
+        entries[21].size = ContactAnswersRenderer::kRipplesBytes;
         wgpu::BindGroupDescriptor desc{};
         desc.label = label;
         desc.layout = frameLayout_;
@@ -4281,10 +4288,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.contactMap = contactMap_->lane();
         frame.contactBounds = contactMap_->bounds();
         stats_.contactPresses = contactMap_->stats().presses;
-        contactAnswers_->update(scene.answers.glows, scene.camera.position); // ADR-3238: likewise
+        contactAnswers_->update(scene.answers, scene.camera.position); // ADR-3238: likewise
         frame.contactGlow = contactAnswers_->lane();
         frame.contactGlowBounds = contactAnswers_->bounds();
         stats_.contactGlows = contactAnswers_->stats().glows;
+        stats_.contactRipples = contactAnswers_->stats().ripples;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)
         frame.pulseInfo = glm::vec4(static_cast<float>(std::min<std::size_t>(scene.pulses.count, world::kMaxPulseFronts)),

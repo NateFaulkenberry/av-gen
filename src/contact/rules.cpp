@@ -633,7 +633,8 @@ Result<RuleSet> rulesFromJson(const json& j) {
         if (auto ok = onlyKeys(b, {"featured", "crowd"}, "budgets." + name); !ok) {
             return std::unexpected(ok.error());
         }
-        constexpr std::int64_t kMost = 4096;
+        // What the picture can hold of each (rendering/contact_answers.hpp).
+        const std::int64_t kMost = kind == Do::Glow ? 4096 : kind == Do::Burst ? 256 : 32;
         Budget& budget = out.budgets[static_cast<std::size_t>(kind)];
         for (const auto& [key, n] : {std::pair{"featured", &budget.featured}, std::pair{"crowd", &budget.crowd}}) {
             if (!b.contains(key)) {

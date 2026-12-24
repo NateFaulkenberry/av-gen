@@ -18,6 +18,8 @@
 #include "scene/procedural.hpp"
 #include "scene/scene_types.hpp"
 
+#include "contact/rules.hpp"
+
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -51,6 +53,65 @@ json lightRigValue(std::string_view where) {
 void add(std::vector<TypingEntry>& out, std::string pointer, json fragment, bool writtenBack = true,
          std::string note = {}) {
     out.push_back({std::move(pointer), std::move(fragment), writtenBack, std::move(note)});
+}
+
+// ---- what answers a contact (contact::rulesFromJson, ADR-3238) ---------------------------------------------
+
+json contactNames(const char* docs) {
+    return described(anyOf({string(), arrayOf(string())}), docs);
+}
+
+json contactsBlock() {
+    json responses = json::object();
+    json budgets = json::object();
+    for (const contact::ResponseDesc& d : contact::responseKinds()) {
+        json fields = json::object();
+        for (const contact::FieldDesc& f : d.fields) {
+            switch (f.kind) {
+            case contact::FieldKind::Number: fields[f.name] = range(number(f.docs), f.least, f.most); break;
+            case contact::FieldKind::Color: fields[f.name] = numbers(3, f.docs); break;
+            case contact::FieldKind::Choice: fields[f.name] = oneOfNames(std::vector<std::string>(f.choices.begin(), f.choices.end()), f.docs); break;
+            case contact::FieldKind::Text: fields[f.name] = string(f.docs); break;
+            }
+        }
+        responses[d.name] = described(object(fields, "refuse"), d.docs);
+        if (d.featured > 0) {
+            budgets[d.name] = object({{"featured", atLeast(integer("at once, for characters"), 0)}, {"crowd", atLeast(integer("at once, for crowds"), 0)}}, "refuse");
+        }
+    }
+    json surface = object({{"name", string("The surface's name, as rules use it")},
+                           {"match", object({{"material", contactNames("A word of the material's name")},
+                                             {"node", contactNames("A word of the node's name")},
+                                             {"tag", contactNames("A tag of the node")}},
+                                            "refuse")}},
+                          "refuse", {"name", "match"});
+    json when = object({{"kind", contactNames("foot, hand, body, object, landing")},
+                        {"with", contactNames("ground, water, plant, character, object")},
+                        {"surface", contactNames("What it is made of")},
+                        {"entity", contactNames("Who touches; 'visitor*' is every name that begins so")},
+                        {"other", contactNames("What is touched, by node")},
+                        {"minIntensity", range(number("only as hard as this"), 0, 1)}},
+                       "refuse");
+    json rule = object({{"name", string("The rule's name")},
+                        {"when", when},
+                        {"do", arrayOf(object(responses, "refuse"), "One response each")},
+                        {"enabled", boolean("false keeps the rule and stops it")}},
+                       "refuse", {"name", "do"});
+    json change = object({{"rule", string("The rule it changes")},
+                          {"shot", string("A shot of the sequence; or from and to")},
+                          {"from", atLeast(number("seconds"), 0)},
+                          {"to", atLeast(number("seconds"), 0)},
+                          {"entity", string("Only for this one")},
+                          {"enabled", boolean("On or off there")},
+                          {"set", untyped("{\"glow.radius\": 2}: a response and a setting of it")}},
+                         "refuse", {"rule"});
+    return described(object({{"surfaces", arrayOf(surface, "The first whose match fits names what is touched")},
+                             {"rules", arrayOf(rule)},
+                             {"overrides", arrayOf(change, "Later ones win")},
+                             {"crowd", contactNames("Characters that count as a crowd; a crowd group's people always do")},
+                             {"budgets", object(budgets, "refuse")}},
+                            "refuse"),
+                     "ADR-3238: what answers a contact. Contacts are noted without it; plants bend without it.");
 }
 
 // ---- the navigated crowd (crowd::crowdFromJson) ----------------------------------------------------------
@@ -173,6 +234,7 @@ void rootEntries(std::vector<TypingEntry>& e) {
     add(e, "/looks", untyped("ADR-1886: named parameter looks by portal crossing."));
     // ---- 115 (ADR-2225): the navigated crowd, typed from what `crowd::crowdFromJson` reads and refuses.
     add(e, "/crowd", crowdBlock());
+    add(e, "/contacts", contactsBlock());
 }
 
 // ---- environment (kEnvironmentKeys) and its sky (kSkyKeys) ------------------------------------------
