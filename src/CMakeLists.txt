@@ -47,6 +47,18 @@ add_custom_target(avgen_build_info ALL
     COMMENT "Recording the engine revision for benchmark records"
     VERBATIM)
 
+# ADR-3283: the Python the character tools run in Blender, compiled into the binary.
+set(AVGEN_CHARACTER_PY "${AVGEN_BUILD_INFO_DIR}/character_modules.cpp")
+file(GLOB AVGEN_CHARACTER_PY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ai/character_motion/*.py")
+add_custom_command(
+    OUTPUT "${AVGEN_CHARACTER_PY}"
+    COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/ai/character_motion -DOUT=${AVGEN_CHARACTER_PY}
+            -P "${CMAKE_SOURCE_DIR}/cmake/EmbedPython.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/EmbedPython.cmake" ${AVGEN_CHARACTER_PY_SOURCES}
+    COMMENT "Embedding the character tools' Python"
+    VERBATIM)
+list(APPEND AVGEN_CORE_SOURCES "${AVGEN_CHARACTER_PY}")
+
 add_library(avgen_core STATIC ${AVGEN_CORE_SOURCES})
 # ADR-2150: the engine's one version identity (src/api/version.cpp) reads the revision, so the library
 # that holds it sees the generated header too.

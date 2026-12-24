@@ -59,6 +59,9 @@ fix is the scale of the armature object in Blender before the export, never a sc
 
 ## New clips on an existing armature
 
+**A two-legged character that should act** (a gesture, a reaction, an emotion, a library clip made its own) goes through the character
+tools instead: the character-performance skill. What follows is for other bodies and for simple loops.
+
 A supplied character with one clip (a walk) often needs more: an idle, a look around, a sit, a gesture. Author them in
 Blender on the model's own armature; each becomes one more animation in the exported GLB, beside the supplied ones,
 under the name you give it. Name clips plainly and the same way across models: `Idle`, `LookAround`, `SitDown`,
@@ -99,8 +102,10 @@ time, so a later run that opens the kept `.blend` adds to the set).
 When a motion is hard to key by hand (a natural walk, a sit on the ground, a dance), look for an existing animation file
 to adapt.
 
-**Where to look.** Prefer CC0 and public-domain sources: the CMU Graphics Lab motion-capture database (BVH conversions of
-it are free to use), and CC0 animation packs that say so on their own page. Never sign in anywhere to get a file, never
+**Where to look.** Prefer CC0 or public-domain animation packs that say so on their own page. The CMU Graphics Lab motion-capture database
+is neither CC0 nor public domain: its own terms let its motions go into finished work, sold work too, and forbid reselling
+the motion data, even converted to another format; and a conversion of it can carry stricter terms than the original (some
+are non-commercial), so read the page the file comes from. Never sign in anywhere to get a file, never
 use a paid store, never Mixamo (it needs an Adobe sign-in), never Substance 3D Assets. A file whose page states no
 licence is not used. Read the licence on the page, then save the file with `reference.fetch_file`: the file's own https
 URL, `pageUrl` (the page it was on), `licence` as the page gives it, and `licenceUrl` and `licenceText` when the page has

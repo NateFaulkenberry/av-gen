@@ -123,12 +123,25 @@ struct ResolvedCue {
 // A clip event (clip seconds from `scene::ClipSemantics::events`) on the timeline, under `cue`:
 // the cue's time plus the event's clip time over the cue's speed. Plan-time and pure.
 [[nodiscard]] double clipEventSeconds(const AnimationCue& cue, float eventClipSeconds);
+// ADR-3280: how much of each adjustment an actor's cues leave its rig at `seconds`. A function of the cues and the second
+// alone: a cue's setting comes in over the cue's own cross-fade (a cue with a blend of 0 is a cut, and cuts this too), a
+// clip that hands the rig back lets go over `handBlend`, and so does the end of a performance. `from` and `to` are the
+// performance's span when the actor performs an entity (ADR-758), whose ground drive is off while it performs.
+struct FitSpan {
+    double from = 0.0;
+    double to = 0.0;
+    float handBlend = 0.25f;
+};
+[[nodiscard]] scene::PoseFit poseFitAt(const Actor& actor, std::span<const ScheduledClip> scheduled, double seconds,
+                                       const ClipLookup& lookup, const FitSpan* performing);
+// Whether any cue of `actor` asks for anything but the default.
+[[nodiscard]] bool adjusts(const Actor& actor);
 // What the rig on `node` measures its clips as, or an empty lookup when it has none.
 [[nodiscard]] ClipLookup clipLookupFor(const scene::Composition& composition, const std::string& node);
 
 [[nodiscard]] std::optional<scene::Composition::Performer> performerFor(
     const Actor& actor, std::string entity, std::function<float(float x, float z)> groundAt = {},
-    std::span<const ScheduledClip> scheduled = {}, ClipLookup lookup = {});
+    std::span<const ScheduledClip> scheduled = {}, ClipLookup lookup = {}, float handBlend = 0.25f);
 // ...including the clips a `PlayClip` event scheduled. Same guarantee: pure in `seconds`.
 void applyAnimation(const Sequence& sequence, std::span<const ScheduledClip> scheduled,
                     scene::Composition& composition, double seconds);

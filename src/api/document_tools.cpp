@@ -1543,7 +1543,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "(<project name>.scene.json) so the edit persists. "
         "`document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, "
         "`assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), "
-        "`render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` and `timelineGroups` (how the timeline's tracks are grouped: "
+        "`render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` (an actor's clip cue takes `adjust`: fit, height or final, how far the scene may change the clip's pose) and `timelineGroups` (how the timeline's tracks are grouped: "
         "presentation only, replace the whole block; ADR-2900). Pointers are "
         "those of document.get {document: project}, where a block the project does not have yet is present and empty "
         "(add into it). Each changed block is read by the reader the project load uses, and a value the load would "

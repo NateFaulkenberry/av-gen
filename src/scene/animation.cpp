@@ -748,7 +748,16 @@ bool SkinnedRig::evaluate(double now, float hz) {
     // changes. Consumed rather than latched -- see `hasExternalPose` -- so a driver that stops
     // driving hands the body back to its clips on the next frame instead of freezing it.
     if (hasExternalPose && externalPose.size() == skeleton.joints.size()) {
-        pose = externalPose;
+        if (const float share = layers.fit().rest; share < 1.0f) {
+            // ADR-3280: a performed clip that may not be adjusted is what plays, not the provider's own movement.
+            player.evaluate(clips, skeleton, t, pose, scratchPose);
+            if (share > 0.0f) {
+                const Pose performed = pose;
+                blendPose(performed, externalPose, share, pose);
+            }
+        } else {
+            pose = externalPose;
+        }
         hasExternalPose = false;
         ++externalPoseFrames;
     } else {

@@ -26,6 +26,7 @@ that is not listed is not installed or not licensed: do not call it, use the fal
 | The person supplied a model that already fits the brief | no application: `asset.import` | |
 | A model from another project of the person's | no application: `asset.import` by its full path (art-handoff), then as the rows around this one | |
 | The person supplied a model that needs a change for the brief: a part added (a horn, antlers), a material, a new clip, FBX to GLB | Blender, on a copy: `art/out/<name>_<variant>.glb`, the person's file left as it is (rigged-models) | |
+| A two-legged character that should act: a gesture, a reaction, an emotion, a walk with character, a clip from a motion library on it | Blender, through `character.inspect` and the `performance` tools (character-performance) | the clips the character came with, played by the scene (rigged-models) |
 
 Where a surface comes from, in this order, stopping at the first that fits:
 

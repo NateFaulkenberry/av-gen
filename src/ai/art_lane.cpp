@@ -626,6 +626,10 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         for (const SamplerToolSpec& d : samplerToolSpecs()) {
             out.push_back(ArtToolSpec{"sampler", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
         }
+        // The character tools (ADR-3283): Blender's, by Studio's own scripts.
+        for (const CharacterToolSpec& d : characterToolSpecs()) {
+            out.push_back(ArtToolSpec{"blender", d.name, "", d.title, d.description, A::Run, d.readOnly, d.launchesApp});
+        }
         return out;
     }();
     return all;
@@ -645,7 +649,7 @@ bool isArtTool(std::string_view name) { return findArtTool(name) != nullptr; }
 std::vector<Tool> artToolDefinitions() {
     std::vector<Tool> out;
     for (const ArtToolSpec& s : artToolSpecs()) {
-        if (s.app == "designer" || s.app == "painter" || s.app == "sampler") {
+        if (s.app == "designer" || s.app == "painter" || s.app == "sampler" || isCharacterTool(s.name)) {
             continue; // below, with their lanes' schemas
         }
         Tool t;
@@ -670,6 +674,9 @@ std::vector<Tool> artToolDefinitions() {
         out.push_back(std::move(t));
     }
     for (Tool& t : samplerToolDefinitions()) {
+        out.push_back(std::move(t));
+    }
+    for (Tool& t : characterToolDefinitions()) {
         out.push_back(std::move(t));
     }
     return out;
@@ -2193,6 +2200,9 @@ api::CallResult ArtLane::call(const std::string& tool, const json& arguments, co
         return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable, "Blender is not available: " + s.reason,
                                                   "make the asset with another application, or tell the orchestrator Blender is not available", nullptr});
     }
+    if (isCharacterTool(tool)) {
+        return callCharacter(tool, arguments, cancelled, owner);
+    }
     if (spec->args == ArtToolSpec::Args::Run && arguments.contains("asset") &&
         (!arguments.at("asset").is_string() || !plainAssetName(arguments.at("asset").get<std::string>()))) {
         return api::CallResult::refused(ToolError{ToolErrorCode::InvalidArguments,
@@ -2550,6 +2560,19 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     }
     r.summary = fmt::format("Blender ran for {:.1f} s{}", seconds, files.empty() ? "" : "; produced " + files);
     return r;
+}
+
+api::CallResult ArtLane::callCharacter(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled,
+                                       const std::string& owner) {
+    fs::path project;
+    {
+        const std::lock_guard lock(mutex_);
+        project = project_;
+    }
+    // Each job is a blender.run like any other, with Studio's script: the lane's sandbox, limits and cut-off are its.
+    return callCharacterTool(tool, arguments, project, [&](const std::string& job, const json& args, int seconds) {
+        return call("blender.run", json{{"code", characterScript(job, args)}, {"timeoutSeconds", seconds}}, cancelled, owner);
+    });
 }
 
 api::CallResult ArtLane::callPainter(const std::string& tool, const json& arguments, const std::function<bool()>& cancelled,

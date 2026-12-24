@@ -59,8 +59,31 @@ void rootEntries(std::vector<TypingEntry>& e) {
                   "ADR-330: the node edits a project makes to the scene file it names by path."));
     add(e, "/lights", untyped("The session's authored lights, when they differ from the scene file's."));
     for (const char* key : {"cameraDirection", "staging", "states", "palette", "director", "worldMacros",
-                            "composition", "sequence"}) {
+                            "composition"}) {
         add(e, std::string("/") + key, untyped());
+    }
+    {
+        // Only what an actor's clip cue holds is described; every other key of the block is still open.
+        const auto open = [](json properties) { return json{{"type", "object"}, {"properties", std::move(properties)}}; };
+        const json cue = described(
+            open({{"time", number("The timeline second the clip starts at.")},
+                  {"clip", string("A clip name on the node's model. Empty: the model is left alone from here.")},
+                  {"speed", number("Playback rate; 1 is the clip's own.")},
+                  {"blend", number("Seconds to blend into the cue; 0 is a cut, negative the body's own blend.")},
+                  {"playback", oneOfNames(std::vector<std::string>{"auto", "loop", "once"})},
+                  {"offset", number("Where in the clip it starts, in seconds.")},
+                  {"then", string("After a clip played once: gait (back to what it was doing) or another clip's name.")},
+                  {"adjust", oneOfNames(std::vector<std::string>{"fit", "height", "final"},
+                                        "What the scene may change in the clip's pose. fit (default): the node's pose layers "
+                                        "all apply. height: only the feet move, up and down to the ground's height. final: "
+                                        "nothing, the clip's joints are drawn as they are.")}}),
+            "One clip on a moving body's track.");
+        json sequence = open({{"actors", arrayOf(open({{"id", string()},
+                                                       {"node", string("The scene node this track moves.")},
+                                                       {"clips", arrayOf(cue)}}))}});
+        sequence["x-avgen-untyped"] = true;
+        add(e, "/sequence", described(std::move(sequence), "The piece: shots, actors, overlays, markers and tracks "
+                                                           "(docs/sequencer.md). Only an actor's clips are described."));
     }
     add(e, "/render", ref("render"));
     {
