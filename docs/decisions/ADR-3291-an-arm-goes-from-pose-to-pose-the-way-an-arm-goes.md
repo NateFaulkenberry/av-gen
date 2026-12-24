@@ -37,8 +37,10 @@ In the character's rig, for the spans between two hand keys that ask for differe
 - **`arm_turn`**: a forearm turned past 115 degrees palm down or 130 palm up. The palm is read off the first joints of the fingers, which leans it some 20 degrees.
 - **`wrist`**: a hand more than 95 degrees from its forearm.
 - **`elbow`**: an elbow more than 15 degrees the wrong way. The line it bends about is taken from the clip's own bent frames.
-- **`elbow_round`**: an elbow that goes more than 130 degrees round the line from shoulder to wrist in 0.4 s, on an arm that is bent.
-- **`arms_part`**: two arms that start in one mirrored pose and end in another, within 1.5 s, and are more than 45 degrees of turn apart between.
+- **`elbow_round`**: an elbow that goes more than 130 degrees round the line from shoulder to wrist in 0.4 s, on an arm that is bent, and more than 90 degrees for each arm's length the
+  hand goes meanwhile. A fast stroke on a drum went round 163 degrees over 2.7 arm's lengths and looked right. The flung elbows went round over 1.1 to 1.8.
+- **`arms_part`**: two arms that start in one mirrored pose and end in another, within 1.5 s, and are more than 45 degrees of turn apart between, with
+  the two hands still at mirrored places. Arms that march or roll part because they are at different things.
 
 ## Consequences
 

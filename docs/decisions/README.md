@@ -1515,3 +1515,5 @@ confirm the citation you are about to change is your own.
 | [3289](ADR-3289-a-movement-is-measured-for-what-a-hand-made-one-never-has.md) | `performance.check` finds a joint that jumps in one frame, one that shakes, and an arm in the body; `smooth` takes the shake off a filmed clip without moving a beat. |
 | [3290](ADR-3290-a-face-that-moves-keeps-the-shading-of-what-does-not.md) | Normals derived for a morph target turn the file's own normals with the surface: what a target does not move keeps its shading exactly. |
 | [3291](ADR-3291-an-arm-goes-from-pose-to-pose-the-way-an-arm-goes.md) | Between two hand keys the forearm turns, the elbow swings and the wrist travels as an arm does, and `performance.check` measures every frame of both arms. |
+| [3292](ADR-3292-a-head-changes-its-speed-over-frames.md) | A head's turning is eased over five frames, and `performance.check` finds a head that changes its turning in one, near a strike too. |
+| [3293](ADR-3293-the-place-that-goes-with-a-turn-is-the-files.md) | An actor's place on a path is given for the file's own origin, which may lie beside the feet, so planted feet stay where they stand through a turn. |
