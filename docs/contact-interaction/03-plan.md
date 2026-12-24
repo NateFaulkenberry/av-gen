@@ -169,7 +169,7 @@ Changed from the plan:
 - Plants bend through `motion.givesWay`, as in M1b, with no rule needed.
 
 Known limits:
-- A glow lights the surface it is on and nothing near it.
+- A glow lights the surface it is on, a character in it faintly from below, and nothing else near it.
 - The path tracer draws no glows, specks or rings.
 - A character that reacts to a contact signal may react differently after a scrub, as it may with a staging beat.
 - A rule added while paused shows after the next scrub or play.
