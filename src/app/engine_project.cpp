@@ -1566,22 +1566,142 @@ std::filesystem::path normalAbsolute(const std::filesystem::path& p) {
     return (ec ? p : abs).lexically_normal();
 }
 
+std::map<std::string, const nlohmann::json*> nodesByName(const nlohmann::json& scene) {
+    std::map<std::string, const nlohmann::json*> out;
+    if (const auto nodes = scene.find("nodes"); nodes != scene.end() && nodes->is_array()) {
+        for (const nlohmann::json& node : *nodes) {
+            out.emplace(node.value("name", std::string{}), &node);
+        }
+    }
+    return out;
+}
+
+// The scene's document less the lists `projectDocumentImpl` compares with the scene file and records (kSceneOwnedKeys).
+nlohmann::json withoutWhatTheProjectCarries(nlohmann::json scene) {
+    for (const char* key : {"nodes", "lights", "heroes", "effects", "cameraDirection", "staging"}) {
+        scene.erase(key);
+    }
+    return scene;
+}
+
 } // namespace
 
 void Engine::noteSceneDocumentEdited(const nlohmann::json& before) {
     if (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_) {
         return; // the first edit since the file was read or written keeps the document as it was then
     }
-    sceneEdit_ = SceneDocumentEdit{true, projectGeneration_, before};
+    sceneEdit_.active = true;
+    sceneEdit_.projectGeneration = projectGeneration_;
+    sceneEdit_.before = before;
 }
 
 bool Engine::sceneDocumentEdited() const {
     const scene::Composition* comp = composition();
-    if (!sceneEdit_.active || sceneEdit_.projectGeneration != projectGeneration_ || comp == nullptr) {
+    if (comp == nullptr || (!sceneEdit_.active && sceneEdit_.removed.empty())) {
         return false;
     }
+    const nlohmann::json now = comp->toJson();
     // A patch a rollback undid leaves the document as it was: not an edit.
-    return comp->toJson() != sceneEdit_.before;
+    if (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_ && now != sceneEdit_.before) {
+        return true;
+    }
+    // ADR-3276: a removed node that came back is not an edit; another one under its name is.
+    const auto live = nodesByName(now);
+    return std::any_of(sceneEdit_.removed.begin(), sceneEdit_.removed.end(), [&](const auto& entry) {
+        const auto it = live.find(entry.first);
+        return it != live.end() && *it->second != entry.second;
+    });
+}
+
+// ---- ADR-3276: an edit the project cannot carry, found by comparison --------------------------------------------
+
+Engine::SceneMark Engine::markScene() const {
+    SceneMark mark;
+    const scene::Composition* comp = composition();
+    if (comp == nullptr || compositionPath_.empty() ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return mark;
+    }
+    mark.taken = true;
+    mark.projectGeneration = projectGeneration_;
+    mark.scene = comp->toJson();
+    mark.bases.reserve(params_.size());
+    for (const params::IParameter* p : params_.ordered()) {
+        std::vector<float>& base = mark.bases.emplace_back(p->path(), std::vector<float>(p->componentCount())).second;
+        for (std::size_t i = 0; i < base.size(); ++i) {
+            base[i] = p->baseComponent(i);
+        }
+    }
+    return mark;
+}
+
+void Engine::noteNodesRemoved(std::span<const std::string> names) {
+    const scene::Composition* comp = composition();
+    if (comp == nullptr || compositionPath_.empty() ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return;
+    }
+    for (const std::string& name : names) {
+        if (!sceneEdit_.removed.contains(name)) {
+            sceneEdit_.removed.emplace(name, comp->nodeToJson(name));
+        }
+    }
+}
+
+void Engine::noteSceneChanges(const SceneMark& before) {
+    const scene::Composition* comp = composition();
+    if (!before.taken || comp == nullptr || compositionPath_.empty() ||
+        before.projectGeneration != projectGeneration_ ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return;
+    }
+    if (comp->toJson() == before.scene) {
+        return;
+    }
+    // The scene as it would be had no parameter moved: the document is written from the parameters' own bases, so
+    // putting the old ones in for the length of the write is exact, whatever key a parameter lands in.
+    struct Moved {
+        params::IParameter* parameter;
+        std::vector<float> now;
+    };
+    std::vector<Moved> moved;
+    for (const auto& [path, base] : before.bases) {
+        params::IParameter* p = params_.find(path);
+        if (p == nullptr || p->componentCount() != base.size()) {
+            continue;
+        }
+        std::vector<float> now(base.size());
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            now[i] = p->baseComponent(i);
+        }
+        if (now != base) {
+            for (std::size_t i = 0; i < base.size(); ++i) {
+                p->setBaseComponent(i, base[i]);
+            }
+            moved.push_back(Moved{p, std::move(now)});
+        }
+    }
+    const nlohmann::json after = comp->toJson();
+    for (const Moved& m : moved) {
+        for (std::size_t i = 0; i < m.now.size(); ++i) {
+            m.parameter->setBaseComponent(i, m.now[i]);
+        }
+    }
+
+    const auto was = nodesByName(before.scene);
+    const auto is = nodesByName(after);
+    bool edited = false;
+    for (const auto& [name, node] : was) {
+        const auto it = is.find(name);
+        if (it == is.end()) {
+            sceneEdit_.removed.emplace(name, *node); // the first removal is the file's node
+        } else if (*it->second != *node) {
+            edited = true;
+        }
+    }
+    if (edited || withoutWhatTheProjectCarries(after) != withoutWhatTheProjectCarries(before.scene)) {
+        noteSceneDocumentEdited(before.scene);
+    }
 }
 
 std::filesystem::path Engine::sceneFileForSave(const std::filesystem::path& projectFile, bool writeScene) const {
@@ -3130,6 +3250,14 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     if (!kept_.list.empty()) {
         log::warn("project: {} reference(s) did not resolve; each is kept as written and saved unchanged",
                   kept_.list.size());
+    }
+    if (const auto nodes = doc.find("sceneNodes"); nodes != doc.end() && nodes->is_object()) {
+        // ADR-3276: what an earlier session took out of the scene file; a node that takes such a name is an edit.
+        for (const auto& name : nodes->value("removed", nlohmann::json::array())) {
+            if (name.is_string()) {
+                sceneEdit_.removed.emplace(name.get<std::string>(), nlohmann::json());
+            }
+        }
     }
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();

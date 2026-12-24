@@ -13675,7 +13675,19 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     environmentDirty_ = true;
 }
 
-nlohmann::json Composition::toJson() const {
+nlohmann::json Composition::toJson() const { return toJson(nullptr); }
+
+nlohmann::json Composition::nodeToJson(const std::string& name) const {
+    const json scene = toJson(&name);
+    for (const json& node : scene.at("nodes")) {
+        if (node.value("name", std::string{}) == name) {
+            return node;
+        }
+    }
+    return {};
+}
+
+nlohmann::json Composition::toJson(const std::string* onlyNode) const {
     json j;
     j["format"] = kFormatName;
     j["version"] = kFormatVersion;
@@ -14177,6 +14189,9 @@ nlohmann::json Composition::toJson() const {
     json nodes = json::array();
     for (const auto& nodePtr : nodes_) {
         const CompositionNode& node = *nodePtr;
+        if (onlyNode != nullptr && node.name != *onlyNode) {
+            continue;
+        }
         // Graph-installed nodes are re-emitted by the graph on load; only hand-made nodes are written.
         if (std::find(graphNodes_.begin(), graphNodes_.end(), node.name) != graphNodes_.end()) {
             continue;
@@ -14212,7 +14227,7 @@ nlohmann::json Composition::toJson() const {
                                                                              : *node.journeyAnchor}};
         }
         
-        n["visible"] = node.visible;
+        n["visible"] = node.visibleParam != nullptr ? node.visibleParam->base() : node.visible;
         if (!node.castsShadow) {
             n["castsShadow"] = false; // ADR-1547: written only when off
         }

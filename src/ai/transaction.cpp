@@ -80,6 +80,7 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
 
 Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::json& doc,
                                           std::vector<std::string>* keptDirection) {
+    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276: a scene put back after a save is an edit again
     if (auto r = params::loadProject(doc, engine.params(), engine.modulator(), nullptr,
                                      &engine.presets());
         !r) {

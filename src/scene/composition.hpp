@@ -1794,6 +1794,8 @@ public:
 
     // ---- files ----
     [[nodiscard]] nlohmann::json toJson() const;
+    // One node as `toJson` writes it, without the cost of the others; null when there is no such node.
+    [[nodiscard]] nlohmann::json nodeToJson(const std::string& name) const;
     static Result<std::unique_ptr<Composition>> fromJson(const nlohmann::json& j, assets::AssetRegistry& registry,
                                                          int depth = 0);
     [[nodiscard]] Result<void> saveFile(const std::filesystem::path& path) const;
@@ -1845,6 +1847,7 @@ public:
     static void addDefaultRoutes(params::Modulator& modulator);
 
 private:
+    [[nodiscard]] nlohmann::json toJson(const std::string* onlyNode) const; // null: every node
     void rebuild();          // flattens nodes into scene_ (meshes/textures/entities/particles)
     void ensureBuilt();      // rebuild() when dirty
     void applyParameters();

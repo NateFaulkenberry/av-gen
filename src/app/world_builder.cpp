@@ -183,6 +183,7 @@ Result<GeneratedWorld> composeFromRecipeFile(const std::filesystem::path& path) 
 }
 
 Result<void> installWorld(Engine& engine, const GeneratedWorld& world) {
+    const Engine::SceneEditScope sceneEdit(engine); // ADR-3276: a recipe's sky and light rig are the scene's
     auto* composition = engine.composition();
     if (composition == nullptr) {
         return fail("Generate World needs a composition; create or open one first");
