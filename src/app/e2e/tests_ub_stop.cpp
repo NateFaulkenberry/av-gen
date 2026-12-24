@@ -19,6 +19,7 @@ namespace avgen::app::e2e {
 namespace {
 
 constexpr const char* kThread = "###create.thread";
+constexpr const char* kHeader = "###create.header"; // the paused banner (Resume, Stop and keep changes, Stop and undo) is in the header
 constexpr const char* kStopLabel = "\xee\x86\xb2##composer-stop"; // the Stop pill: an X
 namespace fs = std::filesystem;
 
@@ -252,9 +253,10 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
             return std::string("what the request made is gone");
         }
         for (const char* label : {"Resume", "Stop and keep changes", "Stop and undo the iteration"}) {
-            const Item* button = d.find(exactly(kThread, label));
+            const Item* button = d.find(exactly(kHeader, label));
             if (button == nullptr || button->disabled) {
-                return fmt::format("\"{}\" cannot be pressed", label);
+                return fmt::format("\"{}\" cannot be pressed ({}; show {})", label, button == nullptr ? "not drawn" : "disabled",
+                                   d.create()->model().composerFacts(false).showActive ? "active" : "not active");
             }
         }
         return std::nullopt;
@@ -285,7 +287,7 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
             .frames("settle", 10)
             .check("the work is kept and all three choices are there", pausedWithWork)
             .capture("paused-by-an-error")
-            .click("Undo", exactly(kThread, "Stop and undo the iteration"))
+            .click("Undo", exactly(kHeader, "Stop and undo the iteration"))
             .waitFor("the request ends", idle, "the request to end", 20.0)
             .check("the change is undone",
                    [hasMarker](Driver& d) { return hasMarker(d) ? std::optional<std::string>("the marker is still there") : std::nullopt; })
@@ -294,7 +296,7 @@ void addUiBatchStopTests(std::vector<TestDef>& out) {
             .waitFor("paused again", isPaused, "the pause after the error", 30.0)
             .frames("settle", 10)
             .check("the work is kept again", pausedWithWork)
-            .click("Resume", exactly(kThread, "Resume"))
+            .click("Resume", exactly(kHeader, "Resume"))
             .waitFor("the request ends after Resume", idle, "the request to end", 30.0)
             .check("it is Done, with the change",
                    [hasMarker](Driver& d) -> std::optional<std::string> {

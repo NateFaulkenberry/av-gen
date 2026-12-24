@@ -116,6 +116,7 @@ void addDirectionTests(std::vector<TestDef>& out) {
             .step("leave the box", [](Driver& d) { return leaveBox(d, "world"); })
             .waitFor("committed", [](Driver& d) { return held(d, "world").value("text", std::string{}) == "a drowned city"; },
                      "the engine to hold the text", 5.0)
+            .waitFor("the project shows as edited", [](Driver& d) { return d.store().session.dirty(); }, "the project to show as edited", 5.0)
             .check("Yours, one undo step, project edited",
                    [](Driver& d) -> std::optional<std::string> {
                        if (held(d, "world").value("status", std::string{}) != "yours") {
