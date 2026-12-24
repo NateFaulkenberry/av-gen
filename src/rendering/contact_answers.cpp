@@ -63,6 +63,11 @@ Result<void> ContactAnswersRenderer::initMap(gpu::Context& context, gpu::ShaderL
     pd.bindGroupLayoutCount = 1;
     pd.bindGroupLayouts = &glowLayout_;
     glowPipelineLayout_ = device.CreatePipelineLayout(&pd);
+    wgpu::BufferDescriptor bd{};
+    bd.label = "contact-ripples";
+    bd.size = kRipplesBytes;
+    bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+    ripples_ = device.CreateBuffer(&bd);
     placeholderTexture_ = makeTexture(device, 1, "contact-glow-placeholder");
     placeholder_ = viewOf(placeholderTexture_, wgpu::TextureViewDimension::e2DArray, 0, 2);
     return makeMapPipeline(shaders);
@@ -194,7 +199,21 @@ void ContactAnswersRenderer::write(Array& array, const wgpu::BindGroupLayout& la
     gpu::writeBuffer(context_->queue(), array.buffer, 0, data, bytes);
 }
 
-void ContactAnswersRenderer::update(const std::vector<scene::ContactGlow>& glows, const glm::vec3& camera) {
+void ContactAnswersRenderer::update(const scene::ContactAnswers& answers, const glm::vec3& camera) {
+    const auto ripples = std::min<std::uint32_t>(static_cast<std::uint32_t>(answers.ripples.size()), kMostRipples);
+    if (ripples > 0 || stats_.ripples > 0) {
+        std::array<glm::vec4, 1 + 2 * kMostRipples> data{};
+        data[0].x = static_cast<float>(ripples);
+        for (std::uint32_t i = 0; i < ripples; ++i) {
+            const scene::WaterContact& r = answers.ripples[i];
+            data[1 + 2 * i] = glm::vec4(r.position, r.radius);
+            data[2 + 2 * i] = glm::vec4(r.age, r.life, r.strength, 0.0f);
+        }
+        static_assert(sizeof(data) == kRipplesBytes);
+        gpu::writeBuffer(context_->queue(), ripples_, 0, data.data(), sizeof(data));
+    }
+    stats_.ripples = ripples;
+    const std::vector<scene::ContactGlow>& glows = answers.glows;
     lane_ = bounds_ = glm::vec4(0.0f);
     layerCounts_[0] = layerCounts_[1] = 0;
     stats_.glows = 0;

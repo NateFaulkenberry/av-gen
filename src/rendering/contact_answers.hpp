@@ -1,10 +1,11 @@
 #pragma once
 // ADR-3238: the scene's answers to its contacts, drawn: glows into a map from above that every lit surface reads
-// (common.wgsl `contactGlow`), and bursts as specks in the scene pass. Both whole every frame from this frame's
+// (common.wgsl `contactGlow`), rings for the water, and bursts as specks in the scene pass. Both whole every frame from this frame's
 // `scene::ContactAnswers`; nothing is held from the frame before.
 //
 // Gate: with no glow near the camera nothing is drawn, uploaded or allocated and `lane().w` is 0, which no surface reads
-// past; with no burst the pass is not touched.
+// past; with no burst the pass is not touched. Ripples are read by the water's own shading (water.wgsl), which has none to go
+// through.
 
 #include "core/error.hpp"
 #include "scene/contact_answers.hpp"
@@ -27,6 +28,7 @@ struct ContactAnswersStats {
     std::uint32_t glows = 0;  // drawn this frame
     std::uint32_t bursts = 0;
     std::uint32_t specks = 0;
+    std::uint32_t ripples = 0;
     std::uint64_t bytes = 0; // what the glow map holds, once anything has needed it
 };
 
@@ -39,7 +41,7 @@ public:
     [[nodiscard]] Result<void> reload(gpu::ShaderLibrary& shaders);
 
     // Before the frame's uniforms and bind groups are written.
-    void update(const std::vector<scene::ContactGlow>& glows, const glm::vec3& camera);
+    void update(const scene::ContactAnswers& answers, const glm::vec3& camera);
     // Before anything that shades a surface.
     void encode(wgpu::CommandEncoder& encoder, gpu::FrameTimeline& timeline);
     // Into the open scene pass, among what is blended over it. True when it bound anything.
@@ -49,6 +51,9 @@ public:
     [[nodiscard]] glm::vec4 lane() const { return lane_; } // FrameUniforms::contactGlow
     [[nodiscard]] glm::vec4 bounds() const { return bounds_; } // FrameUniforms::contactGlowBounds
     [[nodiscard]] const wgpu::TextureView& view() const { return texture_ ? view_ : placeholder_; }
+    [[nodiscard]] const wgpu::Buffer& ripples() const { return ripples_; }
+    static constexpr std::uint32_t kMostRipples = 64; // shaders/water.wgsl ContactRipples
+    static constexpr std::uint64_t kRipplesBytes = 16 + kMostRipples * 32;
     [[nodiscard]] const ContactAnswersStats& stats() const { return stats_; }
 
 private:
@@ -89,6 +94,7 @@ private:
     wgpu::PipelineLayout glowPipelineLayout_, burstPipelineLayout_;
     wgpu::RenderPipeline glowPipeline_, burstPipeline_;
     Array glowArray_, burstArray_;
+    wgpu::Buffer ripples_; // zero, and not written again, until something touches water
     wgpu::Texture texture_, placeholderTexture_;
     wgpu::TextureView view_, placeholder_, layers_[2];
     std::vector<GpuGlow> glows_;
