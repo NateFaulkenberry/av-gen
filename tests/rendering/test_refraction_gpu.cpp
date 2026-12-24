@@ -15,6 +15,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "rendering/water_renderer.hpp"
 #include "scene/scene.hpp"
+#include "support/water_shader_variant.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -95,7 +96,7 @@ Rgb centre(const gpu::Image8& img) {
 
 struct Rig {
     std::unique_ptr<gpu::Context> ctx = makeContext();
-    gpu::ShaderLibrary shaders{*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)}};
+    gpu::ShaderLibrary shaders{*ctx, {testsupport::waterShaderDir()}};
     rendering::SceneRenderer renderer{*ctx, shaders};
     Rig() { REQUIRE(renderer.init().has_value()); }
     gpu::Image8 render(const scene::Scene& s, bool refraction) {
@@ -237,7 +238,7 @@ TEST_CASE("Refraction with dispersion 0 matches the shaders from before ADR-1640
         return gpu::hashImage(*img);
     };
     for (const scene::Scene& s : {dispersionScene(0.0f), crystalScene(true)}) {
-        const auto now = renderWith(AVGEN_SHADER_SOURCE_DIR, s);
+        const auto now = renderWith(testsupport::waterShaderDir(), s);
         const auto before = renderWith(baselineDir, s);
         CHECK(now == before);
     }

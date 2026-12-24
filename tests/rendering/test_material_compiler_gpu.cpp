@@ -1,6 +1,7 @@
 // ADR-1493: a compiled material program renders what the interpreter renders.
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/procedural_renderer.hpp"
@@ -15,7 +16,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace avgen;
 
@@ -309,4 +312,45 @@ TEST_CASE("Entity meshes draw their material programs compiled, from the first o
     CHECK(gpu::hashImage(*movedCompiled) != gpu::hashImage(*image));
     CHECK(diff(*movedCompiled, *movedReference).worst <= 1);
     CHECK(ctx->errorCount() == 0);
+}
+
+TEST_CASE("A first frame asks for its tonemap pipeline before it starts the background variants",
+          "[gpu][procedural][material][adr1493]") {
+    // Metal compiles pipelines in the order they are asked for, and the tonemap pipeline is waited for on the spot: asked
+    // for after the compiled-materials variants, the first frame waited for every one of them (seconds cold, in the
+    // editor the first time Inspect drew the world), though the variants are meant to compile in the background.
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    const scene::Scene s = programScene();
+    FrameTime t{};
+    t.renderTime = 1.5;
+
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    renderer.setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
+    gpu::clearPipelineStartLog();
+    auto first = renderer.renderToImage(s, t, 256, 256);
+    REQUIRE(first.has_value());
+
+    const std::vector<std::string> log = gpu::pipelineStartLog();
+    std::size_t tonemap = log.size();
+    std::size_t firstVariant = log.size();
+    for (std::size_t i = 0; i < log.size(); ++i) {
+        if (tonemap == log.size() && log[i] == "tonemap-pipeline") {
+            tonemap = i;
+        }
+        if (firstVariant == log.size() && log[i].find("(lit features:") != std::string::npos) {
+            firstVariant = i;
+        }
+    }
+    REQUIRE(tonemap < log.size());      // the frame did create it, so the test is not vacuous
+    REQUIRE(firstVariant < log.size()); // and did start a background variant
+    CHECK(tonemap < firstVariant);
+
+    const auto start = std::chrono::steady_clock::now();
+    while (renderer.procedurals().pendingCompiles() > 0 &&
+           std::chrono::steady_clock::now() - start < std::chrono::seconds(120)) {
+        ctx->processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 }

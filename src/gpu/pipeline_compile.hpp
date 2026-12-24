@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace avgen::gpu {
 
@@ -34,6 +35,13 @@ struct PipelineCompileProgress {
     std::string waitingFor;    // the label of a pipeline being waited on, when known
 };
 [[nodiscard]] PipelineCompileProgress pipelineCompileProgress();
+
+// The labels of render pipelines in the order their compiles began (synchronous ones, background ones and a
+// compiled-materials variant's), for the first 4096 since the last clear. A test reads it to check the order a frame
+// starts them in: a synchronous compile queued behind background ones waits for all of them.
+void notePipelineStart(const std::string& label);
+[[nodiscard]] std::vector<std::string> pipelineStartLog();
+void clearPipelineStartLog();
 
 // Called, on the thread that installed it only, about every 30 ms while that thread waits for a pipeline. Not called
 // re-entrantly. An empty function removes it.
