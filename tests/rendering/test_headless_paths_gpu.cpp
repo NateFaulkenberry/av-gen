@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -62,7 +63,7 @@ fs::path freshDir(const std::string& name) {
 std::unique_ptr<gpu::Context> makeCtx() {
     static bool logInit = false;
     if (!logInit) {
-        log::init(log::Level::Warn);
+        log::init(std::getenv("AVGEN_PIPELINE_TIMING") != nullptr ? log::Level::Info : log::Level::Warn);
         logInit = true;
     }
     auto ctx = gpu::Context::create(gpu::ContextDesc{});
@@ -361,7 +362,11 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         in.close();
         const auto at = text.find("const PI: f32 = 3.14159265;");
         REQUIRE(at != std::string::npos);
-        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
+        // AVGEN_TEST_PI_TICKS repeats an earlier run's constant, so the second run finds its programs already compiled.
+        const char* fixed = std::getenv("AVGEN_TEST_PI_TICKS");
+        const long long ticks = fixed != nullptr ? std::atoll(fixed)
+                                                 : std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
+        WARN("PI ticks " << ticks);
         text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
         std::ofstream(common) << text;
     }
@@ -385,10 +390,16 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     double longest = 0.0;
     const auto began = Clock::now();
     bool started = false;
+    int calls = 0;
     while (!started) {
         const auto t0 = Clock::now();
         auto r = job.startSlice(0.01);
-        longest = std::max(longest, ms(t0));
+        const double took = ms(t0);
+        longest = std::max(longest, took);
+        if (took > 250.0) {
+            WARN("startSlice call " << calls << " took " << took << " ms");
+        }
+        ++calls;
         REQUIRE(r.has_value());
         started = *r;
     }
@@ -397,7 +408,12 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     while (!done) {
         const auto t0 = Clock::now();
         done = job.step(1, 0.01);
-        longest = std::max(longest, ms(t0));
+        const double took = ms(t0);
+        longest = std::max(longest, took);
+        if (took > 250.0) {
+            WARN("step call " << calls << " took " << took << " ms");
+        }
+        ++calls;
     }
     INFO("start " << startMs << " ms, longest call " << longest << " ms");
     WARN("start " << startMs << " ms, longest call " << longest << " ms");
