@@ -224,6 +224,7 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       ecosystem_(std::make_unique<EcosystemRenderer>()),
       astral_(std::make_unique<AstralRenderer>()),
       clouds_(std::make_unique<CloudRenderer>()),
+      contactAnswers_(std::make_unique<ContactAnswersRenderer>()),
       contactMap_(std::make_unique<ContactMap>()),
       meshWire_(std::make_unique<MeshWireRenderer>()),
       ribbons_(std::make_unique<RibbonRenderer>()),
@@ -300,7 +301,7 @@ Result<void> SceneRenderer::initPart0() {
         // (ADR-033/034), and 11 is the shadow mask shaders/shadows.wgsl reads (ADR-087); a pass
         // whose shader does not mention them simply never reads them. ADR-918 adds 16 and 17, the
         // fog's sky map and its sampler.
-        std::array<wgpu::BindGroupLayoutEntry, 20> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 21> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -360,8 +361,11 @@ Result<void> SceneRenderer::initPart0() {
         entries[18].texture.sampleType = wgpu::TextureSampleType::Float;
         entries[18].texture.viewDimension = wgpu::TextureViewDimension::e2DArray;
         entries[19].binding = 14;
-        entries[19].visibility = wgpu::ShaderStage::Vertex;
+        entries[19].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[19].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[20] = entries[18];
+        entries[20].binding = 20; // ADR-3238: the glow map; every lit surface reads it
+        entries[20].visibility = wgpu::ShaderStage::Fragment;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "frame-layout";
         desc.entryCount = entries.size();
@@ -588,6 +592,9 @@ Result<void> SceneRenderer::initPart0() {
     if (auto r = contactMap_->init(context_, shaders_); !r) {
         return r;
     }
+    if (auto r = contactAnswers_->initMap(context_, shaders_); !r) {
+        return r;
+    }
     rebuildFrameBindGroups();
     return {};
 }
@@ -658,6 +665,9 @@ Result<void> SceneRenderer::initPart2() {
     }
     // ADR-703: RIBBON draws inside the scene pass with the scene's own frame group and nothing else.
     if (auto r = ribbons_->init(context_, shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
+        return r;
+    }
+    if (auto r = contactAnswers_->initBursts(shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
         return r;
     }
     if (auto r = meshWire_->init(context_, shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
@@ -1172,7 +1182,7 @@ void SceneRenderer::rebuildFrameBindGroups() {
                     const wgpu::TextureView& aoView, const wgpu::TextureView& depthView,
                     const wgpu::TextureView& maskView, const wgpu::TextureView& fogSkyView, const char* label,
                     const wgpu::TextureView* refraction = nullptr) {
-        std::array<wgpu::BindGroupEntry, 20> entries{};
+        std::array<wgpu::BindGroupEntry, 21> entries{};
         entries[0].binding = 0;
         entries[0].buffer = frameBuffer;
         entries[0].size = sizeof(FrameUniforms);
@@ -1218,6 +1228,8 @@ void SceneRenderer::rebuildFrameBindGroups() {
         entries[18].textureView = contactMap_->view();
         entries[19].binding = 14;
         entries[19].sampler = contactMap_->sampler();
+        entries[20].binding = 20; // ADR-3238
+        entries[20].textureView = contactAnswers_->view();
         wgpu::BindGroupDescriptor desc{};
         desc.label = label;
         desc.layout = frameLayout_;
@@ -2918,6 +2930,9 @@ Result<void> SceneRenderer::reloadEngineShaders() {
     if (auto r = contactMap_->reload(shaders_); !r) {
         keep("contact_map.wgsl", r);
     }
+    if (auto r = contactAnswers_->reload(shaders_); !r) {
+        keep("contact_glow.wgsl, contact_burst.wgsl", r);
+    }
     if (auto r = meshWire_->reload(shaders_); !r) {
         keep("mesh_wire.wgsl", r);
     }
@@ -4266,6 +4281,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.contactMap = contactMap_->lane();
         frame.contactBounds = contactMap_->bounds();
         stats_.contactPresses = contactMap_->stats().presses;
+        contactAnswers_->update(scene.answers.glows, scene.camera.position); // ADR-3238: likewise
+        frame.contactGlow = contactAnswers_->lane();
+        frame.contactGlowBounds = contactAnswers_->bounds();
+        stats_.contactGlows = contactAnswers_->stats().glows;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)
         frame.pulseInfo = glm::vec4(static_cast<float>(std::min<std::size_t>(scene.pulses.count, world::kMaxPulseFronts)),
@@ -5508,6 +5527,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     }
 
     contactMap_->encode(encoder, *timeline_); // ADR-3235
+    contactAnswers_->encode(encoder, *timeline_); // ADR-3238
 
     // ---- procedural geometry (ADR-023): mesh/instance uploads, per-frame uniforms, effector pass ----
     // The scene places its procedurals itself in this phase: identity object matrices.
@@ -6321,6 +6341,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // Nothing at all -- no bind, no upload -- when the frame has no strip (the gate).
         ribbons_->draw(rp, frameBindGroup_, scene.ribbons);
         stats_.drawCalls += ribbons_->stats().draws;
+        // ADR-3238: the specks contacts throw. It binds a group 1 of its own.
+        if (contactAnswers_->draw(rp, frameBindGroup_, scene.answers.bursts, scene.camera.position, static_cast<float>(time.deltaTime))) {
+            stats_.contactBursts = contactAnswers_->stats().bursts;
+            stats_.contactSpecks = contactAnswers_->stats().specks;
+            stats_.drawCalls += contactAnswers_->stats().bursts;
+        }
         // ADR-1862: a mesh's own triangle edges, read from the buffers the lit pass just drew. Nothing at all -- no
         // bind, no upload -- unless the scene's mesh wire is active (the gate).
         meshWire_->draw(rp, frameBindGroup_, scene, [this](scene::MeshId id) {

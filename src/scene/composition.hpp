@@ -1085,6 +1085,8 @@ public:
     };
     [[nodiscard]] std::vector<std::string> contactSignalNames() const;
     [[nodiscard]] const std::map<std::string, std::vector<ContactSignal>>& contactSignals(double now, double step);
+    [[nodiscard]] std::uint64_t contactSignalsRevision() const { return sentRevision_; } // another number when they changed
+    [[nodiscard]] std::uint64_t contactRulesKey() const { return std::hash<std::string>{}(contactRulesText_) ^ contactShotsKey_; }
     // Also work out, in a seek, how far each foot was drawn from the ground it was put on. It poses those characters
     // at every step replayed, so only a scan asks for it. By record.
     void setContactMeasuring(bool on);
@@ -2609,6 +2611,9 @@ private:
     std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
     std::vector<std::string> crowdSurfaces_; // only ever added to
     std::map<std::string, std::vector<ContactSignal>> sent_;
+    std::string contactRulesText_;
+    std::uint64_t contactShotsKey_ = 0;
+    std::uint64_t sentRevision_ = 0;
     std::uint64_t sentFrom_ = 0;  // the log's generation when `sent_` was begun
     std::size_t sentRecords_ = 0; // of it that `sent_` has
     double sentTo_ = -1.0;        // and the second up to which it has a crowd's
