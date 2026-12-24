@@ -72,6 +72,9 @@ void readAnswered(const json& j, StreamEvent& e) {
     }
 }
 
+// "claude-opus-5-5[1m]" is claude-opus-5-5: only some lines carry the variant.
+std::string modelName(const std::string& model) { return model.substr(0, model.find('[')); }
+
 StreamUsage usageOf(const json& u) {
     StreamUsage out;
     if (!u.is_object()) {
@@ -80,6 +83,7 @@ StreamUsage usageOf(const json& u) {
     out.inputTokens = u.value("input_tokens", std::uint64_t{0});
     out.outputTokens = u.value("output_tokens", std::uint64_t{0});
     out.cachedInputTokens = u.value("cache_read_input_tokens", std::uint64_t{0});
+    out.cacheWriteTokens = u.value("cache_creation_input_tokens", std::uint64_t{0});
     return out;
 }
 
@@ -203,7 +207,7 @@ StreamEvent parseStreamLine(std::string_view line) {
         readAnswered(j, e);
         if (const auto m = j.find("message"); m != j.end() && m->is_object()) {
             e.messageId = str(*m, "id");
-            e.messageModel = str(*m, "model");
+            e.messageModel = modelName(str(*m, "model"));
             if (const auto u = m->find("usage"); u != m->end()) {
                 e.messageUsage = usageOf(*u);
             }
@@ -259,6 +263,17 @@ StreamEvent parseStreamLine(std::string_view line) {
         e.numTurns = j.value("num_turns", 0);
         if (const auto u = j.find("usage"); u != j.end()) {
             e.usage = usageOf(*u);
+        }
+        if (const auto all = j.find("modelUsage"); all != j.end() && all->is_object()) {
+            for (const auto& [model, u] : all->items()) {
+                if (u.is_object()) {
+                    StreamUsage& spent = e.modelUsage[modelName(model)];
+                    spent.inputTokens += u.value("inputTokens", std::uint64_t{0});
+                    spent.outputTokens += u.value("outputTokens", std::uint64_t{0});
+                    spent.cachedInputTokens += u.value("cacheReadInputTokens", std::uint64_t{0});
+                    spent.cacheWriteTokens += u.value("cacheCreationInputTokens", std::uint64_t{0});
+                }
+            }
         }
         if (const auto d = j.find("permission_denials"); d != j.end() && d->is_array()) {
             e.permissionDenials.assign(d->begin(), d->end());

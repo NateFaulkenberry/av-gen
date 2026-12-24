@@ -45,6 +45,8 @@ void DelegationLedger::reset() {
         parentOf_.clear();
         messages_.clear();
         calls_.clear();
+        before_ = written_;
+        mainWritten_.clear();
         list_.clear();
         listed_.clear();
     }
@@ -99,7 +101,10 @@ void DelegationLedger::observe(const StreamEvent& e) {
                                      : owner != nullptr        ? owner->role
                                                                : std::string("unknown");
             if (!e.messageId.empty()) {
-                messages_[e.messageId] = Message{role, e.messageUsage};
+                messages_[e.messageId] = Message{role, e.messageModel, e.messageUsage};
+                if (role == kOrchestratorRole) {
+                    mainModel_ = e.messageModel;
+                }
             }
             if (e.error == "rate_limit" && !e.parentToolUseId.empty()) { // ADR-3272: how an agent in the background says it
                 if (Delegation* d = findLocked(e.parentToolUseId); d != nullptr) {
@@ -198,6 +203,9 @@ void DelegationLedger::observe(const StreamEvent& e) {
                     finish(d, Delegation::State::Stopped, nowLocked());
                 }
             }
+            break;
+        case StreamKind::Result:
+            countResultLocked(e);
             break;
         default: break;
         }
@@ -302,14 +310,95 @@ std::vector<std::string> DelegationLedger::stopAll() {
     return ids;
 }
 
+nlohmann::json tokensJson(const AgentTotals& t) {
+    nlohmann::json j{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}, {"cacheWrite", t.cacheWriteTokens}};
+    if (t.outputShared) {
+        j["outShared"] = true;
+    }
+    return j;
+}
+
+void DelegationLedger::countResultLocked(const StreamEvent& e) {
+    if (e.usage.outputTokens > 0) { // the turn's messages are counted by it from here on
+        mainWritten_[mainModel_] += e.usage.outputTokens;
+        for (auto& [id, m] : messages_) {
+            if (m.role == kOrchestratorRole) {
+                m.usage.outputTokens = 0;
+            }
+        }
+    }
+    if (e.modelUsage.empty()) {
+        return;
+    }
+    if (e.sessionId != conversation_) {
+        conversation_ = e.sessionId;
+        before_.clear();
+        // The first result Studio hears of this conversation. A model that was given more than this iteration's messages
+        // show worked in it before (an earlier run of Studio): what it had written by now, but for the orchestrator's own, is
+        // not this iteration's.
+        for (const auto& [model, spent] : e.modelUsage) {
+            std::uint64_t seen = 0;
+            for (const auto& [id, m] : messages_) {
+                seen += m.model == model ? m.usage.context() : 0;
+            }
+            if (spent.context() > seen) {
+                const auto own = mainWritten_.find(model);
+                before_[model] = spent.outputTokens - std::min(spent.outputTokens, own == mainWritten_.end() ? 0 : own->second);
+            }
+        }
+    }
+    written_.clear();
+    for (const auto& [model, spent] : e.modelUsage) {
+        written_[model] = spent.outputTokens;
+    }
+}
+
 std::map<std::string, AgentTotals> DelegationLedger::totals() const {
     const std::lock_guard lock(mutex_);
     std::map<std::string, AgentTotals> out;
+    struct Said {
+        std::uint64_t messages = 0;
+        std::uint64_t tokens = 0;
+    };
+    std::map<std::string, std::map<std::string, Said>> agents; // model -> role -> what its messages said
     for (const auto& [id, m] : messages_) {
         AgentTotals& t = out[m.role];
         t.inputTokens += m.usage.inputTokens;
-        t.outputTokens += m.usage.outputTokens;
         t.cachedInputTokens += m.usage.cachedInputTokens;
+        t.cacheWriteTokens += m.usage.cacheWriteTokens;
+        if (m.role == kOrchestratorRole) {
+            t.outputTokens += m.usage.outputTokens;
+        } else {
+            Said& said = agents[m.model][m.role];
+            ++said.messages;
+            said.tokens += m.usage.outputTokens;
+        }
+    }
+    const auto of = [](const Output& o, const std::string& model) {
+        const auto it = o.find(model);
+        return it == o.end() ? std::uint64_t{0} : it->second;
+    };
+    for (const auto& [model, n] : mainWritten_) {
+        out[std::string(kOrchestratorRole)].outputTokens += n;
+    }
+    // What the agents wrote on a model is what everyone did, less what came before and what the orchestrator wrote.
+    for (const auto& [model, roles] : agents) {
+        const std::uint64_t others = of(before_, model) + of(mainWritten_, model);
+        std::uint64_t left = of(written_, model) - std::min(of(written_, model), others);
+        std::uint64_t messages = 0;
+        std::uint64_t told = 0;
+        for (const auto& [role, said] : roles) {
+            messages += said.messages;
+            told += said.tokens;
+        }
+        const bool counted = left > told; // else no result has counted them yet
+        for (const auto& [role, said] : roles) {
+            const std::uint64_t share = counted ? left * said.messages / messages : said.tokens;
+            out[role].outputTokens += share;
+            out[role].outputShared = out[role].outputShared || (counted && roles.size() > 1);
+            left -= std::min(left, share);
+            messages -= said.messages;
+        }
     }
     for (const auto& [role, n] : calls_) {
         out[role].toolCalls = n;
