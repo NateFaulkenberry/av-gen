@@ -170,12 +170,12 @@
     2
    ],
    "spine": [
-    -16,
+    -18,
     4,
     2
    ],
    "head": [
-    -12,
+    -20,
     6,
     4
    ],
@@ -185,7 +185,12 @@
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
      "at": "shoulder",
@@ -216,19 +221,19 @@
     -0.05
    ],
    "hips_turn": [
-    -10,
+    -12,
     0,
-    -3
-   ],
-   "spine": [
-    -14,
-    -4,
     -4
    ],
-   "head": [
-    -20,
+   "spine": [
+    -24,
     -6,
     -6
+   ],
+   "head": [
+    -34,
+    -8,
+    -8
    ],
    "shoulders": [
     4,
@@ -236,10 +241,20 @@
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     }
    }
   },
@@ -248,18 +263,18 @@
    "say": "tips forward with it",
    "hips": [
     0.05,
-    -0.08,
-    -0.1
+    -0.12,
+    -0.12
    ],
    "hips_turn": [
-    14,
+    18,
     0,
-    3
+    4
    ],
    "spine": [
-    24,
-    6,
-    4
+    32,
+    8,
+    5
    ],
    "head": [
     10,
@@ -268,7 +283,12 @@
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
      "on": "thigh"
@@ -289,30 +309,35 @@
     3
    ],
    "spine": [
-    16,
-    -10,
-    -2
+    4,
+    -14,
+    -5
    ],
    "head": [
+    -24,
     -6,
-    -4,
-    4
+    2
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
      "at": "shoulder",
      "place": [
-      0.75,
-      0.35,
-      -0.55
+      1.05,
+      0.25,
+      0.15
      ],
      "fingers": [
-      0.5,
-      0.4,
-      -0.7
+      0.7,
+      0.3,
+      0.6
      ],
      "palm": [
       -0.3,
@@ -322,7 +347,7 @@
      "elbow": [
       1,
       -0.4,
-      0.1
+      0.6
      ]
     }
    }
@@ -341,18 +366,23 @@
     3
    ],
    "spine": [
-    24,
-    4,
-    3
+    32,
+    6,
+    4
    ],
    "head": [
-    8,
+    14,
     4,
     6
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
      "on": "thigh"
@@ -388,14 +418,19 @@
    ],
    "hands": {
     "L": {
-     "on": "belly"
+     "on": "belly",
+     "elbow": [
+      1.6,
+      -0.1,
+      0.25
+     ]
     },
     "R": {
      "at": "shoulder",
      "place": [
-      0.3,
+      0.55,
       0.2,
-      -0.92
+      -0.8
      ],
      "fingers": [
       0,
@@ -474,5 +509,6 @@
    "size": 1.2,
    "every": 4.2
   }
- ]
+ ],
+ "staging": "From the front this body is one mass, so the elbows go wide and the whole trunk swings: that is what a shadow can show."
 }

@@ -676,6 +676,12 @@ def retarget(char, src, src_map, name, frames=None, align=("upperarm", "forearm"
     scale = char.leg_len / leg
     act2, slot = new_action(char.ctl, name)
     fcs = curves(act2, slot)
+    # a capture's rest pose often hangs at the origin instead of standing on the floor; the feet say how far
+    low = 1e9
+    for i in range(0, n, 3):
+        sc.frame_set(int(f0 + i / char.fps * fps0))
+        low = min(low, *((mw @ PB[src_map["foot." + s]].head).z - rest_ankle[s].z for s, _ in SIDES))
+    lift = Vector((0, 0, low)) if abs(low) > 0.05 else Vector((0, 0, 0))
     data = {}
     put = lambda path, i, v: data.setdefault((path, i), []).append(v)
     last = {}
@@ -709,7 +715,7 @@ def retarget(char, src, src_map, name, frames=None, align=("upperarm", "forearm"
             for a in range(4):
                 put('pose.bones["%s"].rotation_quaternion' % r, a, q[a])
         hp = mw @ PB[src_map["hips"]].head
-        d = (hp - J0["hips"]) * scale
+        d = (hp - J0["hips"] - lift) * scale
         if i == 0:
             origin = Vector((d.x, d.y, 0))
         if travel:
@@ -720,7 +726,7 @@ def retarget(char, src, src_map, name, frames=None, align=("upperarm", "forearm"
         for a in range(3):
             put('pose.bones["hips"].location', a, loc[a])
         for s, _ in SIDES:
-            an = (mw @ PB[src_map["foot." + s]].head - rest_ankle[s]) * scale
+            an = (mw @ PB[src_map["foot." + s]].head - rest_ankle[s] - lift) * scale
             if travel:
                 an = an - origin
             stance = Vector((0, 0, 0))
