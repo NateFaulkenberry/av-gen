@@ -32,6 +32,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,7 +77,10 @@ struct RateLimitInfo {
 struct StreamUsage {
     std::uint64_t inputTokens = 0;
     std::uint64_t outputTokens = 0;
-    std::uint64_t cachedInputTokens = 0;
+    std::uint64_t cachedInputTokens = 0; // read from the prompt cache
+    std::uint64_t cacheWriteTokens = 0;  // written to it
+    // Everything the model was given.
+    [[nodiscard]] std::uint64_t context() const { return inputTokens + cachedInputTokens + cacheWriteTokens; }
 };
 
 struct StreamEvent {
@@ -97,7 +101,9 @@ struct StreamEvent {
     std::vector<StreamToolUse> toolUses;
     std::string error; // the message's own error: "authentication_failed", "rate_limit", ...
     std::string parentToolUseId; // set when a subagent said it
-    StreamUsage messageUsage;    // ADR-2413: this message's own usage (per message, keyed by parent for a per-agent total)
+    // ADR-2413: this message's own usage (per message, keyed by parent for a per-agent total). Its input counts are final; its
+    // outputTokens are what the message had when it BEGAN, a token or two (ADR-3275).
+    StreamUsage messageUsage;
     std::string messageModel;
 
     // ToolResults.
@@ -119,7 +125,10 @@ struct StreamEvent {
     std::string resultText;
     std::optional<int> apiErrorStatus;
     int numTurns = 0;
-    StreamUsage usage;
+    StreamUsage usage; // the main thread's, for this turn
+    // ADR-3275: `modelUsage`: everything the conversation has spent by model, the agents' included. It goes on counting
+    // through a resume.
+    std::map<std::string, StreamUsage> modelUsage;
     std::vector<nlohmann::json> permissionDenials;
 
     // RateLimit.

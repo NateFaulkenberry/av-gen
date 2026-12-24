@@ -2467,16 +2467,21 @@ void addRegressTests(std::vector<TestDef>& out) {
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
-            .step("a still (render.capture into the project)",
+            .step("two stills (render.capture into the project: the second is the card the menu is tried on besides)",
                   [](Driver& d) {
                       std::string err;
-                      (void)d.callTool("render.capture", {{"path", "renders/e2e-menu.png"},
-                                                          {"time", 1.0},
-                                                          {"history", "seek"},
-                                                          {"width", 480},
-                                                          {"height", 270}},
-                                       &err);
-                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                      for (const char* name : {"renders/e2e-menu-b.png", "renders/e2e-menu.png"}) {
+                          (void)d.callTool("render.capture", {{"path", name},
+                                                              {"time", 1.0},
+                                                              {"history", "seek"},
+                                                              {"width", 480},
+                                                              {"height", 270}},
+                                           &err);
+                          if (!err.empty()) {
+                              return StepResult::fail("render.capture refused: " + err);
+                          }
+                      }
+                      return StepResult::done();
                   },
                   60.0)
             .waitFor("the viewer shows it as A",

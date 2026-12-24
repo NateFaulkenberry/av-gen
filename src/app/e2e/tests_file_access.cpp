@@ -498,12 +498,12 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                    [](Driver& d) -> std::optional<std::string> {
                        for (const char* id : {"e2e_iro_list", "e2e_iro_inspect", "e2e_iro_import", "e2e_iro_place"}) {
                            const json r = toolResult(d, id);
-                           if (r.value("isError", true)) {
+                           if (!r.is_object() || r.value("isError", true)) {
                                return fmt::format("{} failed: {}", id, r.dump().substr(0, 600));
                            }
                        }
                        const json refused = toolResult(d, "e2e_iro_private");
-                       if (!refused.value("isError", false) || refused.dump().find("PERMISSION_DENIED") == std::string::npos) {
+                       if (!refused.is_object() || !refused.value("isError", false) || refused.dump().find("PERMISSION_DENIED") == std::string::npos) {
                            return "the model outside the readable folders was not refused: " + refused.dump().substr(0, 600);
                        }
                        return std::nullopt;

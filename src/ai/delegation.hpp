@@ -66,9 +66,15 @@ struct AgentTotals {
     std::uint64_t inputTokens = 0;
     std::uint64_t outputTokens = 0;
     std::uint64_t cachedInputTokens = 0;
+    std::uint64_t cacheWriteTokens = 0;
+    // Two agents ran on one model: Claude Code says what they wrote together, and this is a share of it by messages.
+    bool outputShared = false;
     int toolCalls = 0;
     double seconds = 0.0;
 };
+
+// `byAgent[role].tokens`: {in, out, cached, cacheWrite}, and `outShared: true` when `out` is a share.
+[[nodiscard]] nlohmann::json tokensJson(const AgentTotals& totals);
 
 class DelegationLedger {
 public:
@@ -102,8 +108,10 @@ public:
 private:
     struct Message {
         std::string role;
+        std::string model;
         StreamUsage usage;
     };
+    using Output = std::map<std::string, std::uint64_t>; // tokens written, by model
     mutable std::mutex mutex_;
     mutable std::condition_variable changed_;
     std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
@@ -113,6 +121,13 @@ private:
     std::map<std::string, std::string> parentOf_;  // a subagent's tool_use id -> its delegation's id
     std::map<std::string, Message> messages_;      // message id -> role and usage (a block's repeat overwrites)
     std::map<std::string, int> calls_;             // role -> calls
+    // ADR-3275: what was written. A message's own count is not final, a `result`'s are.
+    std::string conversation_; // the Claude Code session the totals below belong to
+    Output written_;           // the conversation's, everyone's, at its last result
+    Output before_;            // ... of it, before this iteration
+    Output mainWritten_;       // the orchestrator's in this iteration, from its results
+    std::string mainModel_;
+    void countResultLocked(const StreamEvent& event);
     [[nodiscard]] double nowLocked() const;
     Delegation* findLocked(const std::string& id);
     // The one a task event is about: by the Agent call's id, else by Claude Code's task id.
