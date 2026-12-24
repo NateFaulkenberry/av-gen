@@ -14,7 +14,8 @@
 //   * `ssrTint` colours the march's and the mirror's reflection (the ridge and the block), not the environment's;
 //   * `ssrBlur` 0 keeps a far comb of posts sharp in the lake, where the old roughness blur smeared it to a band;
 //   * a narrow `ssrEdgeFade` takes away the pale band at the frame's left and right edges;
-//   * at their defaults the three are the shader they replaced, to the byte.
+//   * at their defaults the three draw what the shader they replaced drew, but for rounding (ADR-3198): at most 3
+//     pixels of a frame, by at most one step of the half floats it is stored in.
 // With AVGEN_WATER_DUMP set, each frame is written there as a PNG, and the scene and its GLB beside them (for
 // `avgen --headless --ab nowaterssr`).
 
@@ -34,8 +35,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace avgen;
@@ -512,8 +515,8 @@ TEST_CASE("ssrBlur 0 keeps a far comb sharp in the lake", "[gpu][renderer][water
     CHECK(bench.ctx->errorCount() == 0);
 }
 
-TEST_CASE("at their defaults the reflection's three new controls are the shader they replaced",
-          "[gpu][renderer][water][adr2021][identity]") {
+TEST_CASE("at their defaults the reflection's three new controls change no more than rounding",
+          "[gpu][renderer][water][adr2021][rounding]") {
     if (!fs::is_regular_file(qaWaterScene())) {
         SKIP("the water QA scene is not present");
     }
@@ -533,25 +536,90 @@ TEST_CASE("at their defaults the reflection's three new controls are the shader 
     revert("ssrColor * water.cineB.w * water.cineD.rgb", "ssrColor * water.cineB.w");
     const fs::path oldDir = writeWaterShaderVariant("pre-adr2021", old);
 
+    // What a real mistake in a default looks like: each has to break the rule below, or the rule proves nothing.
+    const std::string now = readWaterShaderSource();
+    const std::vector<std::pair<std::string, std::string>> mistakes{
+        {"march tint 1% off", replaceOnce(now, "ssrColor * water.cineB.w * water.cineD.rgb",
+                                          "ssrColor * water.cineB.w * water.cineD.rgb * 1.01")},
+        {"march tint 0.2% off", replaceOnce(now, "ssrColor * water.cineB.w * water.cineD.rgb",
+                                            "ssrColor * water.cineB.w * water.cineD.rgb * 1.002")},
+        {"mirror tint 1% off", replaceOnce(now, "waterSceneAt(uc, 0.0) * water.cineB.w * water.cineD.rgb",
+                                           "waterSceneAt(uc, 0.0) * water.cineB.w * water.cineD.rgb * 1.01")},
+        {"blur 2% off", replaceOnce(now, "(rough * 0.9 * water.cineD.w", "(rough * 0.918 * water.cineD.w")},
+        {"edge fade 0.062", replaceOnce(now, "smoothstep(0.0, 0.06, a), smoothstep", "smoothstep(0.0, 0.062, a), smoothstep")}};
+
     WaterBench bench = WaterBench::make(256, 176);
     WaterBench::Arm live = bench.arm();
     WaterBench::Arm was = bench.arm({oldDir});
+    std::vector<WaterBench::Arm> wrong;
+    for (std::size_t i = 0; i < mistakes.size(); ++i) {
+        wrong.push_back(bench.arm({writeWaterShaderVariant("mistake-" + std::to_string(i), mistakes[i].second)}));
+    }
     bench.aim({40.0f, 6.0f, -86.0f}, {12.0f, 6.5f, -108.0f});
-    bench.hold(12.0);
     scene::WaterSettings& w = bench.scene().waters.at(0).settings;
-    w.ssr = 0.6f;
-    w.ssrSteps = 24.0f;
-    w.reflection = 1.0f;
-    w.fresnel = 0.6f;
-    w.roughness = 0.08f;
+
+    // The rule, in the format's own unit (the evidence is in ADR-3198). At their defaults the new controls multiply by
+    // one, and the two shaders still round a few sums differently; one step of a half float is the least that can show.
+    constexpr float kMostSteps = 1.0f;
+    constexpr std::size_t kMostPixels = 3;
+    struct Difference {
+        std::size_t pixels = 0;
+        float steps = 0.0f; // the largest in any channel, in steps of a half float at that value
+        [[nodiscard]] bool isRounding() const { return pixels <= kMostPixels && steps <= kMostSteps; }
+    };
+    const auto compare = [](const gpu::ImageF& a, const gpu::ImageF& b) {
+        REQUIRE(a.rgba.size() == b.rgba.size());
+        Difference d;
+        for (std::size_t p = 0; p < a.rgba.size(); p += 4) {
+            bool differs = false;
+            for (std::size_t c = 0; c < 4; ++c) {
+                const float x = a.rgba[p + c];
+                const float y = b.rgba[p + c];
+                if (x == y) {
+                    continue;
+                }
+                differs = true;
+                // 10 stored bits: values in [2^(e-1), 2^e) are 2^(e-11) apart, and no closer than 2^-24
+                int exponent = 0;
+                static_cast<void>(std::frexp(std::max(std::fabs(x), std::fabs(y)), &exponent));
+                const float steps = std::fabs(x - y) / std::ldexp(1.0f, std::max(exponent, -13) - 11);
+                d.steps = std::isfinite(steps) ? std::max(d.steps, steps) : std::numeric_limits<float>::infinity();
+            }
+            d.pixels += differs ? 1 : 0;
+        }
+        return d;
+    };
+
+    std::vector<bool> caught(mistakes.size(), false);
     for (const float mirror : {0.0f, 1.0f}) {
-        w.skyMirror = mirror;
-        INFO("skyMirror " << mirror);
-        CHECK(gpu::hashImage(bench.render(live)) == gpu::hashImage(bench.render(was)));
+        for (int moment = 0; moment < 20; ++moment) {
+            const double seconds = 12.0 + 0.5 * moment;
+            bench.hold(seconds);
+            w.ssr = 0.6f;
+            w.ssrSteps = 24.0f;
+            w.reflection = 1.0f;
+            w.fresnel = 0.6f;
+            w.roughness = 0.08f;
+            w.skyMirror = mirror;
+            const gpu::ImageF frame = bench.render(live);
+            const Difference d = compare(frame, bench.render(was));
+            INFO("skyMirror " << mirror << ", second " << seconds << ": " << d.pixels << " pixels differ, the largest by "
+                              << d.steps << " steps of a half float");
+            CHECK(d.isRounding());
+            for (std::size_t i = 0; moment < 2 && i < wrong.size(); ++i) { // two moments of each setting are enough
+                const Difference m = compare(frame, bench.render(wrong[i]));
+                UNSCOPED_INFO(mistakes[i].first << ": " << m.pixels << " pixels, " << m.steps << " steps");
+                caught[i] = caught[i] || !m.isRounding();
+            }
+        }
+    }
+    for (std::size_t i = 0; i < mistakes.size(); ++i) {
+        INFO("a deliberate mistake, " << mistakes[i].first << ", has to break the rule");
+        CHECK(caught[i]);
     }
     // THE CONTROL: off their defaults, they reach the picture
     w.ssrTint = glm::vec3(0.6f, 0.8f, 1.0f);
-    CHECK(gpu::hashImage(bench.render(live)) != gpu::hashImage(bench.render(was)));
+    CHECK_FALSE(compare(bench.render(live), bench.render(was)).isRounding());
     CHECK(bench.ctx->errorCount() == 0);
 }
 
