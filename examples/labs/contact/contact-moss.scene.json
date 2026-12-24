@@ -1,0 +1,5661 @@
+{
+ "format": "avgen-scene",
+ "version": 1,
+ "name": "contact-moss",
+ "camera": {
+  "mode": 1,
+  "position": [
+   -1.6,
+   2.6,
+   7.6
+  ],
+  "target": [
+   -1.0,
+   0.3,
+   0.0
+  ],
+  "fov": 46.0,
+  "orbitSpeed": 0.0
+ },
+ "environment": {
+  "intensity": 0.5,
+  "skyIntensity": 0.35,
+  "sky": {
+   "enabled": true,
+   "background": true,
+   "zenithColor": [
+    0.02,
+    0.04,
+    0.1
+   ],
+   "horizonColor": [
+    0.08,
+    0.12,
+    0.2
+   ],
+   "groundColor": [
+    0.01,
+    0.015,
+    0.02
+   ],
+   "haze": 0.4,
+   "sunColor": [
+    0.6,
+    0.75,
+    1.0
+   ],
+   "sunIntensity": 0.6,
+   "sunDirection": [
+    -0.6,
+    0.5,
+    -0.6
+   ]
+  }
+ },
+ "lights": [
+  {
+   "name": "moon",
+   "type": "directional",
+   "direction": [
+    0.6,
+    -0.5,
+    0.6
+   ],
+   "color": [
+    0.55,
+    0.7,
+    1.0
+   ],
+   "intensity": 0.7,
+   "castsShadow": true
+  }
+ ],
+ "nodes": [
+  {
+   "name": "floor",
+   "kind": "gltf",
+   "asset": "../../../assets/contact-lab/moss-floor.glb",
+   "waterMaterials": {
+    "Pool": {
+     "shallowColor": [
+      0.03,
+      0.08,
+      0.1
+     ],
+     "deepColor": [
+      0.005,
+      0.015,
+      0.03
+     ],
+     "clarity": 0.8,
+     "ripple": 0.2,
+     "foam": 0.0
+    }
+   }
+  },
+  {
+   "name": "mushroom 1",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_redGroup.glb",
+   "position": [
+    -6.6,
+    0.0,
+    2.35
+   ],
+   "scale": [
+    3.0,
+    3.0,
+    3.0
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "mushroom 2",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_tanTall.glb",
+   "position": [
+    -4.6,
+    0.0,
+    1.5
+   ],
+   "scale": [
+    3.2,
+    3.2,
+    3.2
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "mushroom 3",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_tanGroup.glb",
+   "position": [
+    -3.0,
+    0.0,
+    2.3
+   ],
+   "scale": [
+    3.0,
+    3.0,
+    3.0
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "mushroom 4",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_redTall.glb",
+   "position": [
+    -1.7,
+    0.0,
+    1.5
+   ],
+   "scale": [
+    3.0,
+    3.0,
+    3.0
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "mushroom 5",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_tanGroup.glb",
+   "position": [
+    -5.4,
+    0.0,
+    4.3
+   ],
+   "scale": [
+    3.4,
+    3.4,
+    3.4
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "mushroom 6",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/mushroom_red.glb",
+   "position": [
+    5.0,
+    0.0,
+    3.9
+   ],
+   "scale": [
+    3.6,
+    3.6,
+    3.6
+   ],
+   "tags": [
+    "plant"
+   ]
+  },
+  {
+   "name": "rock 1",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/rock_largeA.glb",
+   "position": [
+    6.8,
+    0.0,
+    -1.2
+   ],
+   "scale": [
+    3.0,
+    3.0,
+    3.0
+   ]
+  },
+  {
+   "name": "rock 2",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/rock_tallB.glb",
+   "position": [
+    -8.4,
+    0.0,
+    -2.6
+   ],
+   "scale": [
+    3.0,
+    3.0,
+    3.0
+   ]
+  },
+  {
+   "name": "rock 3",
+   "kind": "gltf",
+   "asset": "../../../assets/kenney/log_large.glb",
+   "position": [
+    4.6,
+    0.0,
+    6.0
+   ],
+   "scale": [
+    2.4,
+    2.4,
+    2.4
+   ]
+  },
+  {
+   "name": "visitor",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.0,
+    0.0,
+    1.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.25,
+    "cullDistance": 0.0
+   }
+  },
+  {
+   "name": "walker 001",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 002",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 003",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 004",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 005",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 006",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 007",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 008",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 009",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 010",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -22.0,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 011",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 012",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 013",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 014",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 015",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 016",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 017",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 018",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 019",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 020",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -21.2,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 021",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 022",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 023",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 024",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 025",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 026",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 027",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 028",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 029",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 030",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -20.4,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 031",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 032",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 033",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 034",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 035",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 036",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 037",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 038",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 039",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 040",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -19.6,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 041",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 042",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 043",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 044",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 045",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 046",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 047",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 048",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 049",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 050",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.8,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 051",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 052",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 053",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 054",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 055",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 056",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 057",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 058",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 059",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 060",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -18.0,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 061",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 062",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 063",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 064",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 065",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 066",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 067",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 068",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 069",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 070",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -17.2,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 071",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 072",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 073",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 074",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 075",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 076",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 077",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 078",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 079",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 080",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -16.4,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 081",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 082",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 083",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 084",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 085",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 086",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 087",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 088",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 089",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 090",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -15.6,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 091",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 092",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 093",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 094",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 095",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 096",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 097",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 098",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 099",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 100",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.8,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 101",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 102",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 103",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 104",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 105",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 106",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 107",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 108",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 109",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 110",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -14.0,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 111",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 112",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 113",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 114",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 115",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 116",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 117",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 118",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 119",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 120",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -13.2,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 121",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 122",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 123",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 124",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 125",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 126",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 127",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 128",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 129",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 130",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -12.4,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 131",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 132",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 133",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 134",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 135",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 136",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 137",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 138",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 139",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 140",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -11.6,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 141",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 142",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 143",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 144",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 145",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 146",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 147",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 148",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 149",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 150",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.8,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 151",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 152",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 153",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 154",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 155",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 156",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 157",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 158",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 159",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 160",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -10.0,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 161",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 162",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 163",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 164",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 165",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 166",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 167",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 168",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 169",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 170",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -9.2,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 171",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 172",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 173",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 174",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 175",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 176",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 177",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 178",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 179",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 180",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -8.4,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 181",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 182",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 183",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 184",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 185",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 186",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 187",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 188",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 189",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 190",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -7.6,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 191",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -13.6
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 192",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -12.7
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 193",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -11.8
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 194",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -10.9
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 195",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -10.0
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 196",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -9.1
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 197",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -8.2
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 198",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -7.3
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 199",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -6.4
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  },
+  {
+   "name": "walker 200",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "position": [
+    -6.8,
+    0.0,
+    -5.5
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.2,
+    "cullDistance": 0.0,
+    "crowd": "walkers"
+   }
+  }
+ ],
+ "entities": [
+  {
+   "name": "visitor",
+   "node": "visitor",
+   "seed": 7,
+   "clips": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "turn": "Idle"
+   },
+   "gait": {
+    "walkSpeed": 1.06,
+    "runSpeed": 2.3,
+    "accel": 2.0,
+    "decel": 3.0,
+    "matchRate": true,
+    "rateMin": 0.5,
+    "rateMax": 1.6,
+    "blend": 0.25
+   },
+   "behaviors": [
+    {
+     "kind": "motionScript",
+     "segments": [
+      {
+       "seconds": 1.0
+      },
+      {
+       "seconds": 14.0,
+       "speed": 1.1
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "crowd": {
+  "surface": {
+   "backend": "navmesh",
+   "bounds": 27.0
+  },
+  "groups": [
+   {
+    "name": "walkers",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 301,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   }
+  ],
+  "schedule": [
+   {
+    "at": 0.5,
+    "group": "walkers",
+    "command": "goto",
+    "area": {
+     "center": [
+      18.0,
+      -9.5
+     ],
+     "halfExtents": [
+      7.0,
+      4.5
+     ]
+    },
+    "stagger": 1.5
+   }
+  ]
+ },
+ "contacts": {
+  "rules": [
+   {
+    "name": "footlights",
+    "when": {
+     "kind": "foot",
+     "with": "ground",
+     "surface": "moss",
+     "entity": "visitor"
+    },
+    "do": [
+     {
+      "glow": {
+       "color": [
+        0.15,
+        1.0,
+        0.65
+       ],
+       "intensity": 1.6,
+       "radius": 0.55,
+       "fade": 5.0
+      }
+     },
+     {
+      "burst": {
+       "look": "spores",
+       "count": 10,
+       "size": 0.02
+      }
+     }
+    ]
+   },
+   {
+    "name": "crowd lights",
+    "when": {
+     "kind": "foot",
+     "with": "ground",
+     "entity": "walkers"
+    },
+    "do": [
+     {
+      "glow": {
+       "color": [
+        0.2,
+        0.55,
+        1.0
+       ],
+       "intensity": 0.9,
+       "radius": 0.4,
+       "fade": 2.5
+      }
+     }
+    ]
+   },
+   {
+    "name": "spores",
+    "when": {
+     "kind": "body",
+     "with": "plant",
+     "other": "mushroom*"
+    },
+    "do": [
+     {
+      "burst": {
+       "look": "spores",
+       "count": 90,
+       "speed": 0.8,
+       "life": 5.0
+      }
+     }
+    ]
+   },
+   {
+    "name": "wading",
+    "when": {
+     "kind": "foot",
+     "with": "water"
+    },
+    "do": [
+     {
+      "ripple": {
+       "radius": 2.0,
+       "strength": 0.8
+      }
+     },
+     {
+      "burst": {
+       "look": "splash",
+       "count": 18
+      }
+     }
+    ]
+   }
+  ]
+ }
+}
