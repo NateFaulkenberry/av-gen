@@ -1178,8 +1178,25 @@ void Staging::writeParameter(const Run& run, std::string_view role, const std::s
         }
         return;
     }
-    p->setBaseComponent(static_cast<std::size_t>(component), v);
+    writeBase(*p, static_cast<std::size_t>(component), v);
     written->last[static_cast<std::size_t>(component)] = p->baseComponent(static_cast<std::size_t>(component));
+}
+
+void Staging::writeBase(params::IParameter& p, std::size_t component, float v) {
+    const float before = p.baseComponent(component);
+    p.setBaseComponent(component, v);
+    if (p.baseComponent(component) != before &&
+        std::none_of(late_.begin(), late_.end(), [&](const Late& l) { return l.component == component && l.path == p.path(); })) {
+        late_.push_back({p.path(), component, before});
+    }
+}
+
+void Staging::holdBack(params::ParameterSet& params) const {
+    for (const Late& l : late_) {
+        if (params::IParameter* p = params.find(l.path); p != nullptr && l.component < p->componentCount()) {
+            p->setFinalComponent(l.component, p->finalComponent(l.component) + l.before - p->baseComponent(l.component));
+        }
+    }
 }
 
 // ---- "why is this parameter moving?" --------------------------------------------------------------
@@ -1934,7 +1951,10 @@ void Staging::restoreWritten(const Run& run, const std::string& name, const std:
             continue;
         }
         if (params::IParameter* p = ctx.params->find(w.path); p != nullptr) {
-            params::setBaseOf(*p, params::authoredOf(*p, w.base, w.last));
+            const std::vector<float> authored = params::authoredOf(*p, w.base, w.last);
+            for (std::size_t c = 0; c < authored.size(); ++c) {
+                writeBase(*p, c, authored[c]);
+            }
         }
     }
 }
@@ -1993,6 +2013,7 @@ void Staging::update(const StageContext& ctx) {
         }
     }
     events_.clear();
+    late_.clear();
     if (desc_.scenarios.empty() || ctx.world == nullptr) {
         return;
     }
@@ -2305,6 +2326,7 @@ void Staging::reset(entity::EntityWorld* world, params::ParameterSet* params) {
     // gate would open or hold on an arithmetic accident (ADR-091: a scrubbed frame must not depend
     // on how the playhead got there).
     seen_.clear();
+    late_.clear();
     // Put every parameter this director wrote back to the value the scene authored. Without this a
     // seek would leave the beam lit and the cow invisible, and the frame would depend on how the
     // playhead got there -- the defect ADR-093 exists to record.

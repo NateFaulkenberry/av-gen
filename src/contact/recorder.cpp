@@ -58,7 +58,7 @@ float impactIntensity(float speed, float height) {
 }
 
 std::size_t Recorder::Snapshot::bytes() const {
-    std::size_t n = sizeof(Snapshot) + log.snapshotBytes() + bodies.size() * sizeof(BodyMemory);
+    std::size_t n = sizeof(Snapshot) + log.snapshotBytes() + bodies.size() * sizeof(BodyMemory) + plans.size() * sizeof(PlanMemory);
     for (const BodyMemory& b : bodies) {
         n += b.feet.size() * sizeof(FootMemory) + (b.plants.size() + b.bodies.size()) * sizeof(Touching);
     }
@@ -67,8 +67,9 @@ std::size_t Recorder::Snapshot::bytes() const {
 
 void Recorder::clear() { *this = Recorder{}; }
 
-void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids) {
+void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans) {
     bodies_ = std::move(bodies);
+    plans_ = std::move(plans);
     plants_ = std::move(plants);
     solids_ = std::move(solids);
     feet_.clear();
@@ -101,6 +102,7 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
 void Recorder::reset() {
     log_.clear();
     memory_.assign(bodies_.size(), BodyMemory{});
+    planned_.assign(plans_.size(), PlanMemory{});
     for (std::size_t i = 0; i < bodies_.size(); ++i) {
         memory_[i].feet.resize(bodies_[i].feet.size());
     }
@@ -110,6 +112,7 @@ void Recorder::reset() {
 void Recorder::restore(const Snapshot& s) {
     log_ = s.log;
     memory_ = s.bodies;
+    planned_ = s.plans;
     last_ = s.last;
 }
 
@@ -170,9 +173,10 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
             stepThing(i, now, bodies[i], shapes_[i], ground);
         }
         stepPlants(i, now, before_[i], shapes_[i]);
-        samplePath(i, now, shapes_[i]);
+        samplePath(i, now, shapes_[i], ground);
     }
     stepBodies(now, bodies);
+    stepPlans(now, bodies);
     for (std::size_t i = 0; i < n; ++i) {
         memory_[i].seen = bodies[i].active;
         memory_[i].world = bodies[i].world;
@@ -502,7 +506,28 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
     m.gap = gap;
 }
 
-void Recorder::samplePath(std::size_t i, double now, const Shape& shape) {
+void Recorder::present(std::vector<Present>& out) const {
+    out.clear();
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        const BodyMemory& m = memory_[i];
+        if (!m.seen || !m.sampled) {
+            continue;
+        }
+        const Shape s = shapeOf(i, m.world);
+        const glm::vec3 since = s.base - m.lastSample;
+        Present p;
+        p.base = s.base;
+        // Setting off grows over the first quarter of a metre, and stopping changes nothing, so no plant snaps over.
+        const float gone = glm::length(xz(since));
+        p.along = m.went ? 1.0f : glm::smoothstep(0.0f, kSampleEvery, gone);
+        p.direction = gone > 0.1f * kSampleEvery || !m.went ? (gone > 1e-4f ? level(since) : s.facing) : m.way;
+        p.radius = s.radius;
+        p.above = m.above + since.y;
+        out.push_back(p);
+    }
+}
+
+void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const GroundFn& ground) {
     BodyMemory& m = memory_[i];
     if (m.sampled && glm::length(shape.base - m.lastSample) < kSampleEvery) {
         return;
@@ -511,9 +536,21 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape) {
     s.at = now;
     s.entity = log_.intern(bodies_[i].name);
     s.position = shape.base;
-    s.direction = m.sampled ? level(shape.base - m.lastSample) : shape.facing;
+    s.went = m.sampled && glm::length(xz(shape.base - m.lastSample)) > 0.25f * kSampleEvery;
+    s.direction = s.went ? level(shape.base - m.lastSample) : shape.facing;
     s.radius = shape.radius;
     s.height = shape.height;
+    constexpr float kFar = 1.0e6f;
+    if (bodies_[i].skeleton == nullptr) {
+        s.above = std::min(m.gap, kFar);
+    } else {
+        const float knee = 0.3f * shape.height;
+        const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
+        s.above = g.found ? shape.base.y - g.point.y : kFar;
+    }
+    m.above = s.above;
+    m.went = s.went;
+    m.way = s.direction;
     log_.path(s);
     m.lastSample = shape.base;
     m.sampled = true;

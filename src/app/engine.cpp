@@ -683,6 +683,7 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     if (auto* comp = dynamic_cast<scene::Composition*>(controller_.get()); comp != nullptr) {
         comp->setBlockingMotionLoads(mode_ == EngineMode::Offline);
         comp->setRunWrites(&runWrites_);
+        comp->setSeekForRender(mode_ == EngineMode::Offline);
     }
     // Live only. An expensive procedural regeneration is allowed to wait for the slider driving it
     // to stop moving, rather than taking the frame away from the editor on every frame of a drag
@@ -890,6 +891,7 @@ Result<seq::InstallReport> Engine::installSequence() {
             }
         }
         comp->setPerformers(std::move(performers));
+        comp->setPlannedContacts(report ? seq::plannedContacts(sequence_, report->events.clips, *comp) : std::vector<contact::Plan>{});
     }
     if (!report) {
         // The install left the timeline consistent (old tracks gone) even when the bake failed, so
@@ -1035,6 +1037,7 @@ void Engine::clearSequence() {
     ++sequenceRevision_; // ADR-2900
     if (scene::Composition* comp = composition()) {
         comp->setPerformers({}); // ADR-758: no sequence, no performances
+        comp->setPlannedContacts({});
         comp->setDirectives({}); // ADR-824: and no scheduled orders
     }
     directedEvents_.clear();

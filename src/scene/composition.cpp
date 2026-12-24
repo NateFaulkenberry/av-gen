@@ -3581,6 +3581,22 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
         }
     }
 
+    // ADR-3236. How high a knee is, in the world: what is above it is not something to stand on.
+    const float knee = 0.27f * motion_.restHeight * glm::length(glm::vec3(world[1]));
+    // No terrain under the body, or none it answers to: a model may be. Not for one an actor performs, whose feet are
+    // the performance's.
+    const entity::DirectorMotion& directed = entity_.directorMotion();
+    if (!haveGround && !(directed.active && directed.performance)) {
+        GroundSample under;
+        owner_.standOnModels(glm::vec3(world[3]) + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
+        if (under.valid) {
+            localGround = glm::vec3(inverse * glm::vec4(under.point, 1.0f));
+            const glm::vec3 n = glm::transpose(glm::mat3(world)) * under.normal;
+            localNormal = glm::length(n) > 1e-6f ? glm::normalize(n) : localNormal;
+            haveGround = true;
+        }
+    }
+
     for (const RigId id : node->rigs) {
         if (id >= owner_.scene_.rigs.size()) {
             continue;
@@ -3728,7 +3744,9 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
                             poseToModel(rig.skeleton, rig.pose, model);
                             const glm::vec3 tipLocal(model[static_cast<std::size_t>(chain.z)][3]);
                             const glm::vec3 tipWorld = glm::vec3(world * glm::vec4(tipLocal, 1.0f));
-                            const GroundSample under = ground.sampleAt(tipWorld);
+                            GroundSample under = ground.sampleAt(tipWorld);
+                            // ADR-3236: and a model it stands on, where that is higher: the first surface below the knee.
+                            owner_.standOnModels(tipWorld + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
                             // An invalid sample is "no answer", not "no ground" -- off the edge of
                             // a height field, or a scene with no terrain at all. The body's plane
                             // remains, which is the behaviour every scene had before this.
@@ -4042,7 +4060,9 @@ void Composition::applyPerformers(double now, double dt) {
                 motion.limited = true;
                 motion.rotation = glm::vec3(e->heldGroundTilt().x, 0.0f, e->heldGroundTilt().y) * fit.groundLock;
                 if (fit.ground > 0.0f && e->standsOnGround()) {
-                    const GroundSample under = groundQuery().sampleAt(pose.position);
+                    GroundSample under = groundQuery().sampleAt(pose.position);
+                    const float knee = kneeOf(*e);
+                    standOnModels(pose.position + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under); // ADR-3236
                     motion.hasGroundPlane = under.valid;
                     motion.groundPoint = under.point;
                     motion.groundNormal = under.normal;
@@ -4137,6 +4157,8 @@ void Composition::updateBehaviour(const FrameTime& time, const signals::SignalBu
             seekLandedSeconds_ = -1.0; // the playhead has left the instant; a later return is a new frame
             staging_.update(stageCtx);
             raiseDirectorBeats(time.renderTime);
+        } else {
+            staging_.holdBack(*params_); // ADR-3237
         }
     }
     applyPerformers(time.renderTime, time.deltaTime); // ADR-758: after the director, before the step
@@ -4328,8 +4350,10 @@ public:
                 if (r.lagging) {
                     // The foot under the last pose is right to a millimetre after two; the rest is for a leg
                     // at full reach, whose foot also moves with the ground it was given. That error shrinks by
-                    // a factor a step: eight steps left some micrometres of it, sixteen none.
-                    tail_ = std::max<std::uint64_t>(tail_, 32);
+                    // a factor a step. At 32 steps a few poses in a thousand still differ by millionths, at 64 none did
+                    // (180 seconds of a 23-character piece). Twice the steps nearly doubles a short scrub, so only a
+                    // render, which seeks once, takes them.
+                    tail_ = std::max<std::uint64_t>(tail_, comp.seekForRender_ ? 64 : 32);
                 }
                 if (r.stance) {
                     tail_ = std::max<std::uint64_t>(tail_, 1); // the landing pose itself, solved in its stance
@@ -4799,9 +4823,10 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     poses.reset();
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    if (contacts_ != nullptr || contactsStale_) {
+        prepareContacts();
+    }
     if (contacts_ != nullptr) {
-        params.resetFinals(); // as authored, not as the last frame shown left it
-        refreshContacts();
         contacts_->reset();
     }
     const auto contactsNow = [&]() -> std::shared_ptr<const contact::Recorder::Snapshot> {
@@ -7783,6 +7808,8 @@ constexpr ScatterSwayControl kScatterSway[] = {
      8.0f, 1.0f, 4.0f, true},
     {"amplitudeVariance", "difference between plants (+- of its sway)",
      &wind::VegetationMotion::amplitudeVariance, 0.0f, 1.0f, 0.0f, 1.0f, true},
+    {"givesWay", "gives way to what passes (0 = stands firm)", &wind::VegetationMotion::givesWay, 0.0f, 4.0f, 0.0f,
+     1.5f, true},
 };
 static_assert(std::size(kScatterSway) ==
               std::tuple_size_v<decltype(CompositionNode::ScatterLayerParameters::sway)>);
@@ -8472,6 +8499,7 @@ Importance Composition::importanceOfNode(const CompositionNode& node) const {
 
 void Composition::rebuild() {
     contactsStale_ = true;
+    contactsSettled_ = false;
     ++flattens_;
     // Captured before anything clears the table, because `Scene::addTexture` moves the counter on
     // its own and the decision below is about the whole of this rebuild, not about the last writer.
@@ -10206,6 +10234,7 @@ void Composition::update(const FrameTime& time) {
         if (node.kind != NodeKind::Scene || !node.child) {
             continue;
         }
+        node.child->setContactResponses(false); // the world the bodies are in answers for all of it
         node.child->update(time);
         const Scene& cs = node.child->scene();
         if (i >= ranges_.size() || cs.meshVersion != ranges_[i].childMeshVersion ||
@@ -10252,10 +10281,12 @@ void Composition::update(const FrameTime& time) {
     // frame's -- a raft that has moved out of frame must be culled on where it is now.
     updateFloaters(time.renderTime);
     updateCharacters(time);
-    if (contacts_ != nullptr) { // ADR-3231: once every body and clip is where this frame has it
-        if (contactsStale_ || !contacts_->begun()) { // the first frame finishes building the scene
-            refreshContacts();
-        }
+    // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+        prepareContacts();
+        contactsSettled_ = true;
+    }
+    if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);
     }
     groundCharactersOnTiles(); // ADR-1991: after the rigs are posed, before anything culls or draws them
@@ -10266,6 +10297,7 @@ void Composition::update(const FrameTime& time) {
     // ADR-1879: a portal's destination is placed by its source (its own camera logic ran above), before anything culls
     // against the camera; the destination world updates after this one's camera is final
     applyCameraOverride();
+    pressPlants(time);        // ADR-3235: the camera is one of what presses
     updateTileDynamics(time); // ADR-1953: after the camera is final (a ring can land ahead of it)
     cullEntityNodes();
     if (legs_.size() > 1) activateLeg(std::min(legForTime(currentTime_), static_cast<int>(legs_.size()) - 1)); // ADR-1895

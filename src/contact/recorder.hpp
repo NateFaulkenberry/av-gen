@@ -7,6 +7,7 @@
 
 #include "contact/contact_log.hpp"
 #include "contact/feet.hpp"
+#include "contact/planned.hpp"
 #include "contact/statics.hpp"
 
 #include <glm/glm.hpp>
@@ -49,6 +50,7 @@ struct Playing {
     std::size_t clip = 0;
     float time = 0.0f; // clip seconds
     float rate = 1.0f; // clip seconds in a second
+    float played = 0.0f; // clip seconds since it began: before that there was no earlier turn of a loop
 };
 
 struct BodyStep {
@@ -61,7 +63,8 @@ struct BodyStep {
 class Recorder {
 public:
     void clear();
-    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids);
+    // `plans` name bodies by their `name` (ADR-3284).
+    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {});
     // Back to nothing having happened.
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
@@ -80,6 +83,8 @@ public:
     [[nodiscard]] const PlantField& plants() const { return plants_; }
     [[nodiscard]] const SolidMeshes& solids() const { return solids_; }
     [[nodiscard]] FootLibrary& feet() { return feet_; }
+    // The bodies as the last step left them.
+    void present(std::vector<Present>& out) const;
 
     struct FootMemory {
         bool down = false;
@@ -103,16 +108,20 @@ public:
         float gap = 0.0f; // a thing's, last step
         glm::vec3 lastSample{0.0f};
         bool sampled = false;
+        float above = 0.0f; // from the ground, where the path was last sampled
+        bool went = false;  // and how it had come there
+        glm::vec3 way{0.0f, 0.0f, 1.0f};
         [[nodiscard]] bool operator==(const BodyMemory&) const = default;
     };
     // Everything the next step reads, and the log so far.
     struct Snapshot {
         ContactLog log;
         std::vector<BodyMemory> bodies;
+        std::vector<PlanMemory> plans;
         double last = -1.0;
         [[nodiscard]] std::size_t bytes() const;
     };
-    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, last_}; }
+    [[nodiscard]] Snapshot snapshot() const { return {log_, memory_, planned_, last_}; }
     void restore(const Snapshot& snapshot);
 
 private:
@@ -126,8 +135,9 @@ private:
     void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
+    void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
-    void samplePath(std::size_t body, double now, const Shape& shape);
+    void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
 
     std::vector<Body> bodies_;
@@ -139,6 +149,8 @@ private:
     FootLibrary feet_;
     ContactLog log_;
     std::vector<BodyMemory> memory_;
+    std::vector<Plan> plans_;
+    std::vector<PlanMemory> planned_; // as `plans_`
     std::vector<Shape> shapes_, before_; // scratch
     std::vector<std::uint8_t> jumped_;
     std::vector<Touching> touching_;

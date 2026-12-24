@@ -615,6 +615,13 @@ class Character:
         for (t, touch), (u, _) in zip(mine, mine[1:] + [(1e9, False)]):
             if touch:
                 least[max(0, int((t - 0.2) * self.fps)):max(0, int(min((u - 0.2) * self.fps, len(wr))))] = 0.36
+        held = np.zeros(len(wr))  # a hand on another hand or on a wall stays there when the body comes down for its legs
+        for m in getattr(self, "meets", {}).values():
+            if [self.name, s] in m["hands"]:
+                f = np.arange(len(wr)) / self.fps
+                held = np.maximum(held, np.clip(1 - np.maximum(m["from"] - f, f - m["to"]) / 0.2, 0, 1))
+                least[(f > m["from"] - 0.2) & (f < m["to"] + 0.2)] = 0.25
+        wr[:, 2] += self.drop * held
         near = np.maximum(0, least * self.arm_len - np.linalg.norm(wr - sh, axis=1))
         near = np.convolve(np.pad(near, 9, mode="edge"), k2 / k2.sum(), "valid")
         away = np.array(Vector((0.55 if s == "L" else -0.55, -0.8, -0.2)).normalized())
@@ -896,18 +903,21 @@ def retarget(char, src, roles, action, name, frames=None, src_fps=None, align=("
         x.matrix_basis = Matrix.Identity(4)
     char.ctl.animation_data.action, char.ctl.animation_data.action_slot = act2, slot
     # the arms again as hand targets carried by the chest, so a clip's arms and authored hands blend in the same terms
-    ci, last, arms = char.anchors.index(char.chest), {}, {}
+    # A straight arm has no elbow to see. Until it is clearly bent, the way the elbow looks comes from how the upper arm is turned.
+    ci, arms = char.anchors.index(char.chest), {}
     chest0 = char.rest[char.chest].inverted()
     pb = char.ctl.pose.bones
+    carried = {s: char.rest["upperarm." + s].to_quaternion().inverted() @ (char.rest["pole_elbow." + s].to_translation() - char.J["forearm." + s]) for s, _ in SIDES}
     for i in range(n):
         sc.frame_set(1 + i)
         un = (pb[char.chest].matrix @ chest0).inverted()
         for s, _ in SIDES:
             sh, el, wr = (un @ pb[x + "." + s].head for x in ("upperarm", "forearm", "hand"))
             ax = (wr - sh).normalized()
-            d = (el - sh) - ax * (el - sh).dot(ax)
-            d = d.normalized() if d.length > 0.02 * char.arm_len or s not in last else last[s]
-            last[s] = d
+            side = lambda v: v - ax * v.dot(ax)
+            seen, told = side(el - sh), side((un @ pb["upperarm." + s].matrix).to_quaternion() @ carried[s])
+            w = min(1.0, max(0.0, seen.length / char.arm_len / 0.06 - 0.25))
+            d = (seen.normalized() * w + told.normalized() * (1.0 - w)).normalized()
             for b, m in (("ik_hand." + s, un @ pb["hand." + s].matrix), ("pole_elbow." + s, Matrix.Translation(el + d * char.arm_len))):
                 basis = char.rest[b].inverted() @ m
                 arms.setdefault((b, "location"), []).append(basis.to_translation()[:])
