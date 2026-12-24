@@ -3580,6 +3580,22 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
         }
     }
 
+    // ADR-3236. How high a knee is, in the world: what is above it is not something to stand on.
+    const float knee = 0.27f * motion_.restHeight * glm::length(glm::vec3(world[1]));
+    // No terrain under the body, or none it answers to: a model may be. Not for one an actor performs, whose feet are
+    // the performance's.
+    const entity::DirectorMotion& directed = entity_.directorMotion();
+    if (!haveGround && !(directed.active && directed.performance)) {
+        GroundSample under;
+        owner_.standOnModels(glm::vec3(world[3]) + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
+        if (under.valid) {
+            localGround = glm::vec3(inverse * glm::vec4(under.point, 1.0f));
+            const glm::vec3 n = glm::transpose(glm::mat3(world)) * under.normal;
+            localNormal = glm::length(n) > 1e-6f ? glm::normalize(n) : localNormal;
+            haveGround = true;
+        }
+    }
+
     for (const RigId id : node->rigs) {
         if (id >= owner_.scene_.rigs.size()) {
             continue;
@@ -3727,7 +3743,9 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
                             poseToModel(rig.skeleton, rig.pose, model);
                             const glm::vec3 tipLocal(model[static_cast<std::size_t>(chain.z)][3]);
                             const glm::vec3 tipWorld = glm::vec3(world * glm::vec4(tipLocal, 1.0f));
-                            const GroundSample under = ground.sampleAt(tipWorld);
+                            GroundSample under = ground.sampleAt(tipWorld);
+                            // ADR-3236: and a model it stands on, where that is higher: the first surface below the knee.
+                            owner_.standOnModels(tipWorld + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
                             // An invalid sample is "no answer", not "no ground" -- off the edge of
                             // a height field, or a scene with no terrain at all. The body's plane
                             // remains, which is the behaviour every scene had before this.
