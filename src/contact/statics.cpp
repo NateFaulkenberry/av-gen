@@ -1,0 +1,208 @@
+#include "contact/statics.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace avgen::contact {
+
+// ---- XzGrid ----------------------------------------------------------------------------------
+
+void XzGrid::clear() { *this = XzGrid{}; }
+
+void XzGrid::add(glm::vec2 lo, glm::vec2 hi) { boxes_.push_back({lo, hi}); }
+
+glm::ivec2 XzGrid::cellOf(glm::vec2 p) const {
+    const glm::vec2 c = (p - origin_) / cell_;
+    return {static_cast<int>(std::clamp(std::floor(c.x), 0.0f, static_cast<float>(cells_.x - 1))),
+            static_cast<int>(std::clamp(std::floor(c.y), 0.0f, static_cast<float>(cells_.y - 1)))};
+}
+
+void XzGrid::build(float cell) {
+    wide_.clear();
+    start_.clear();
+    items_.clear();
+    cells_ = glm::ivec2(0);
+    if (boxes_.empty()) {
+        return;
+    }
+    glm::vec2 lo(std::numeric_limits<float>::max());
+    glm::vec2 hi(std::numeric_limits<float>::lowest());
+    for (const Box& b : boxes_) {
+        lo = glm::min(lo, b.lo);
+        hi = glm::max(hi, b.hi);
+    }
+    // At most a million cells, however far apart the scene's things are.
+    const glm::vec2 size = glm::max(hi - lo, glm::vec2(1e-3f));
+    cell_ = std::max({cell, size.x / 1024.0f, size.y / 1024.0f});
+    origin_ = lo;
+    cells_ = glm::ivec2(static_cast<int>(size.x / cell_) + 1, static_cast<int>(size.y / cell_) + 1);
+    const std::size_t count = static_cast<std::size_t>(cells_.x) * static_cast<std::size_t>(cells_.y);
+    start_.assign(count + 1, 0);
+    constexpr int kWide = 4096;
+    const auto each = [&](std::uint32_t i, const auto& fn) {
+        const glm::ivec2 a = cellOf(boxes_[i].lo);
+        const glm::ivec2 b = cellOf(boxes_[i].hi);
+        for (int z = a.y; z <= b.y; ++z) {
+            for (int x = a.x; x <= b.x; ++x) {
+                fn(static_cast<std::size_t>(z) * static_cast<std::size_t>(cells_.x) + static_cast<std::size_t>(x));
+            }
+        }
+    };
+    std::vector<std::uint8_t> isWide(boxes_.size(), 0);
+    for (std::uint32_t i = 0; i < boxes_.size(); ++i) {
+        const glm::ivec2 span = cellOf(boxes_[i].hi) - cellOf(boxes_[i].lo) + 1;
+        if (span.x * span.y > kWide) {
+            isWide[i] = 1;
+            wide_.push_back(i);
+            continue;
+        }
+        each(i, [&](std::size_t c) { ++start_[c + 1]; });
+    }
+    for (std::size_t c = 0; c < count; ++c) {
+        start_[c + 1] += start_[c];
+    }
+    items_.resize(start_[count]);
+    std::vector<std::uint32_t> at(start_.begin(), start_.end() - 1);
+    for (std::uint32_t i = 0; i < boxes_.size(); ++i) {
+        if (isWide[i] == 0) {
+            each(i, [&](std::size_t c) { items_[at[c]++] = i; });
+        }
+    }
+}
+
+void XzGrid::visit(glm::vec2 lo, glm::vec2 hi, const std::function<void(std::uint32_t)>& fn) const {
+    if (cells_.x == 0) {
+        return;
+    }
+    found_.assign(wide_.begin(), wide_.end());
+    const glm::vec2 end = origin_ + glm::vec2(cells_) * cell_;
+    if (hi.x >= origin_.x && hi.y >= origin_.y && lo.x <= end.x && lo.y <= end.y) {
+        const glm::ivec2 a = cellOf(lo);
+        const glm::ivec2 b = cellOf(hi);
+        for (int z = a.y; z <= b.y; ++z) {
+            for (int x = a.x; x <= b.x; ++x) {
+                const std::size_t c = static_cast<std::size_t>(z) * static_cast<std::size_t>(cells_.x) + static_cast<std::size_t>(x);
+                found_.insert(found_.end(), items_.begin() + start_[c], items_.begin() + start_[c + 1]);
+            }
+        }
+    }
+    std::sort(found_.begin(), found_.end());
+    found_.erase(std::unique(found_.begin(), found_.end()), found_.end());
+    for (const std::uint32_t i : found_) {
+        const Box& box = boxes_[i];
+        if (box.lo.x <= hi.x && box.hi.x >= lo.x && box.lo.y <= hi.y && box.hi.y >= lo.y) {
+            fn(i);
+        }
+    }
+}
+
+// ---- SolidMeshes -----------------------------------------------------------------------------
+
+void SolidMeshes::clear() {
+    meshes_.clear();
+    pieces_.clear();
+    grid_.clear();
+}
+
+std::uint32_t SolidMeshes::addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi) {
+    meshes_.push_back(Mesh{std::move(mesh), lo, hi, nullptr});
+    return static_cast<std::uint32_t>(meshes_.size() - 1);
+}
+
+void SolidMeshes::addPiece(std::uint32_t mesh, const glm::mat4& toWorld, Piece piece) {
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    const Mesh& m = meshes_[mesh];
+    for (int k = 0; k < 8; ++k) {
+        const glm::vec3 corner((k & 1) != 0 ? m.hi.x : m.lo.x, (k & 2) != 0 ? m.hi.y : m.lo.y, (k & 4) != 0 ? m.hi.z : m.lo.z);
+        const glm::vec3 p(toWorld * glm::vec4(corner, 1.0f));
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+    }
+    if (std::abs(glm::determinant(toWorld)) < 1e-12f) {
+        return; // scaled to nothing
+    }
+    pieces_.push_back(Placed{mesh, toWorld, glm::inverse(toWorld), hi.y, lo.y, std::move(piece)});
+    grid_.add({lo.x, lo.z}, {hi.x, hi.z});
+}
+
+void SolidMeshes::build() { grid_.build(4.0f); }
+
+std::size_t SolidMeshes::indexed() const {
+    return static_cast<std::size_t>(
+        std::count_if(meshes_.begin(), meshes_.end(), [](const Mesh& m) { return m.bvh != nullptr; }));
+}
+
+GroundHit SolidMeshes::below(const glm::vec3& straight, float reach) const {
+    GroundHit best;
+    // A few hundredths of a millimetre aside: models are full of edges at round numbers, and a ray exactly along one
+    // can pass between the two triangles that share it.
+    const glm::vec3 from = straight + glm::vec3(2.7e-5f, 0.0f, 3.9e-5f);
+    float nearest = reach;
+    grid_.visit({from.x, from.z}, {from.x, from.z}, [&](std::uint32_t i) {
+        const Placed& p = pieces_[i];
+        if (p.bottom > from.y || p.top < from.y - nearest) {
+            return;
+        }
+        const Mesh& m = meshes_[p.mesh];
+        if (m.bvh == nullptr) {
+            const std::shared_ptr<const scene::MeshData> data = m.load();
+            std::vector<glm::vec3> positions;
+            std::vector<std::uint32_t> indices;
+            if (data != nullptr) {
+                positions.reserve(data->vertices.size());
+                for (const scene::Vertex& v : data->vertices) {
+                    positions.push_back(v.position);
+                }
+                indices = data->indices;
+            }
+            m.bvh = std::make_unique<scene::route::TriBvh>(positions, indices);
+        }
+        // The ray in the model's own space, unnormalised, so that one unit of `t` is one metre of world.
+        const glm::vec3 origin(p.toLocal * glm::vec4(from, 1.0f));
+        const glm::vec3 down(p.toLocal * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
+        const float scale = glm::length(down);
+        const scene::route::TriBvh::Hit hit =
+            m.bvh->ray(origin, down / scale, nearest * scale, scene::route::TriFilter::All);
+        if (!hit.found || hit.t / scale > nearest) {
+            return;
+        }
+        nearest = hit.t / scale;
+        best.found = true;
+        best.point = straight - glm::vec3(0.0f, nearest, 0.0f);
+        best.piece = i;
+        const glm::vec3 local = m.bvh->normal(hit.triangle);
+        glm::vec3 n = glm::transpose(glm::mat3(p.toLocal)) * local;
+        const float len = glm::length(n);
+        n = len > 1e-12f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f);
+        best.normal = n.y < 0.0f ? -n : n;
+    });
+    return best;
+}
+
+// ---- PlantField ------------------------------------------------------------------------------
+
+float plantReach(float height, float halfWidth) {
+    // Above head height a body meets the stem, not the crown.
+    if (height > 3.0f) {
+        return std::clamp(height * 0.03f, 0.08f, std::max(halfWidth, 0.08f));
+    }
+    return std::clamp(halfWidth * 0.8f, 0.03f, 1.5f);
+}
+
+void PlantField::clear() { *this = PlantField{}; }
+
+std::uint32_t PlantField::addKind(Kind kind) {
+    kinds_.push_back(std::move(kind));
+    return static_cast<std::uint32_t>(kinds_.size() - 1);
+}
+
+void PlantField::add(const Plant& p) {
+    plants_.push_back(p);
+    grid_.add({p.root.x - p.radius, p.root.z - p.radius}, {p.root.x + p.radius, p.root.z + p.radius});
+}
+
+void PlantField::build() { grid_.build(1.5f); }
+
+} // namespace avgen::contact

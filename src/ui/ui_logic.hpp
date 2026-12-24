@@ -503,6 +503,7 @@ enum class StripLane : std::uint8_t {
     Sections, // the song's own shape: boundaries are draggable, section bodies are selectable
     Audio,    // the clips and their waveforms: deliberately holds nothing draggable
     Shots,
+    Contacts, // what touched what: marks to click, nothing to drag
     Actors,
     Overlays,
     None,
@@ -516,6 +517,7 @@ inline constexpr float kStripLaneHeight = 26.0f;
 // The audio lane is the same height as the others by default, and grows with them.
 inline constexpr float kStripAudioLaneHeight = kStripLaneHeight;
 inline constexpr float kStripSectionLaneHeight = 22.0f;
+inline constexpr float kStripContactLaneHeight = 18.0f;
 inline constexpr float kStripLaneGap = 3.0f;
 
 struct StripLanes {
@@ -544,6 +546,7 @@ struct StripLanes {
     // than a label, and a waveform three pixels high says nothing about the music.
     float audioLaneHeight = 36.0f;
     float sectionLaneHeight = 22.0f;
+    float contactLaneHeight = 0.0f; // ADR-3234: under the shots; zero is a strip without one
     float gap = 3.0f;
     // The header column down the left of the strip, in points. Zero is a strip with no headers,
     // which is what it was before this pass and what the existing lane tests still describe.
@@ -572,7 +575,10 @@ struct StripLanes {
     }
     // The overlays sit with the other fixed lanes, above the track rows (ADR-2901): a lane under a scrolling list
     // of hundreds of rows is a lane nobody finds.
-    [[nodiscard]] float overlaysTop() const { return shotsTop() + laneHeight + gap; }
+    [[nodiscard]] float overlaysTop() const {
+        return contactsTop() + (contactLaneHeight > 0.0f ? contactLaneHeight + gap : 0.0f);
+    }
+    [[nodiscard]] float contactsTop() const { return shotsTop() + laneHeight + gap; }
     [[nodiscard]] float actorsTop() const { return overlaysTop() + (hasOverlays ? laneHeight + gap : 0.0f); }
     // The track rows: one lane plus one gap each.
     [[nodiscard]] float rowPitch() const { return laneHeight + gap; }
@@ -665,6 +671,9 @@ struct StripLanes {
         if (within(shotsTop(), laneHeight)) {
             return StripLane::Shots;
         }
+        if (contactLaneHeight > 0.0f && within(contactsTop(), contactLaneHeight)) {
+            return StripLane::Contacts;
+        }
         if (hasOverlays && within(overlaysTop(), laneHeight)) {
             return StripLane::Overlays;
         }
@@ -704,6 +713,7 @@ struct StripLanes {
     lanes.laneHeight = kStripLaneHeight * zoom;
     lanes.audioLaneHeight = kStripAudioLaneHeight * zoom;
     lanes.sectionLaneHeight = kStripSectionLaneHeight;
+    lanes.contactLaneHeight = kStripContactLaneHeight; // marks on a line: no taller for a zoom
     lanes.gap = kStripLaneGap;
     return lanes;
 }
