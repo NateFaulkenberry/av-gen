@@ -1,0 +1,1114 @@
+{
+ "seconds": 5.0,
+ "why": "The sasquatch offers, enormous and slow; the astronaut sees it late and commits all the way; the meeting moves the smaller one.",
+ "place": {
+  "astronaut": {
+   "at": [
+    -0.5,
+    0.0
+   ],
+   "yaw": 72
+  },
+  "sasquatch": {
+   "at": [
+    0.8,
+    -0.02
+   ],
+   "yaw": -72
+  }
+ },
+ "meets": {
+  "clap": {
+   "point": [
+    0.06,
+    -0.3,
+    1.86
+   ],
+   "normal": {
+    "astronaut": [
+     1,
+     0.0,
+     0.12
+    ],
+    "sasquatch": [
+     -1,
+     0.0,
+     -0.12
+    ]
+   },
+   "fingers": [
+    0,
+    0,
+    1
+   ]
+  },
+  "push": {
+   "point": [
+    -0.03,
+    -0.3,
+    1.85
+   ],
+   "normal": {
+    "astronaut": [
+     1,
+     0.0,
+     0.12
+    ],
+    "sasquatch": [
+     -1,
+     0.0,
+     -0.12
+    ]
+   },
+   "fingers": [
+    0,
+    0,
+    1
+   ]
+  }
+ },
+ "contact": {
+  "from": 2.3,
+  "to": 2.4299999999999997,
+  "hands": [
+   "astronaut.R",
+   "sasquatch.L"
+  ]
+ },
+ "performances": {
+  "sasquatch": {
+   "style": {
+    "spine_lag": 0.07,
+    "head_lag": 0.1,
+    "hand_lag": 0.0,
+    "laugh": {
+     "chest": 5,
+     "shoulders": 6,
+     "head": -3,
+     "drop": 0.014
+    }
+   },
+   "poses": [
+    {
+     "at": 0,
+     "say": "pleased with itself",
+     "hips": [
+      0.04,
+      0,
+      -0.02
+     ],
+     "spine": [
+      6,
+      -4,
+      -2
+     ],
+     "head": [
+      4,
+      0,
+      6
+     ],
+     "shoulders": [
+      0,
+      2
+     ],
+     "feet": {
+      "L": {
+       "out": 0.09,
+       "turn": 16
+      },
+      "R": {
+       "out": 0.09,
+       "forward": -0.1,
+       "turn": -16
+      }
+     },
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.22,
+        0.12,
+        -0.93
+       ],
+       "fingers": [
+        0,
+        0.2,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 0.55,
+     "say": "loads down before the arm goes up",
+     "hips": [
+      -0.05,
+      0,
+      -0.06
+     ],
+     "spine": [
+      10,
+      -10,
+      3
+     ],
+     "head": [
+      6,
+      8,
+      2
+     ],
+     "shoulders": [
+      -3,
+      4
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.35,
+        0.0,
+        -0.88
+       ],
+       "fingers": [
+        0.1,
+        0,
+        -1
+       ],
+       "palm": [
+        -0.6,
+        0.8,
+        0
+       ]
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 1.25,
+     "say": "there it is, held out: well?",
+     "hips": [
+      0.05,
+      -0.02,
+      -0.01
+     ],
+     "spine": [
+      -4,
+      -10,
+      -5
+     ],
+     "head": [
+      -4,
+      4,
+      10
+     ],
+     "shoulders": [
+      16,
+      -2
+     ],
+     "hands": {
+      "L": {
+       "meet": "clap",
+       "back": 0.42
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 1.9,
+     "say": "wiggles it, waiting",
+     "hips": [
+      0.03,
+      -0.03,
+      -0.02
+     ],
+     "spine": [
+      -7,
+      -14,
+      -5
+     ],
+     "head": [
+      -6,
+      8,
+      12
+     ],
+     "shoulders": [
+      18,
+      -4
+     ],
+     "hands": {
+      "L": {
+       "meet": "clap",
+       "back": 0.5
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 2.3,
+     "say": "meets it",
+     "hips": [
+      0.04,
+      0.09,
+      -0.03
+     ],
+     "spine": [
+      8,
+      -12,
+      -5
+     ],
+     "head": [
+      4,
+      2,
+      6
+     ],
+     "shoulders": [
+      16,
+      8
+     ],
+     "hands": {
+      "L": {
+       "meet": "clap"
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 2.4299999999999997,
+     "say": "and goes on through a little",
+     "hips": [
+      0.05,
+      0.13,
+      -0.04
+     ],
+     "spine": [
+      10,
+      -18,
+      -6
+     ],
+     "head": [
+      6,
+      2,
+      6
+     ],
+     "shoulders": [
+      14,
+      10
+     ],
+     "hands": {
+      "L": {
+       "meet": "push"
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 3.0,
+     "say": "the arm swings down under its own weight",
+     "hips": [
+      0.03,
+      0.04,
+      -0.03
+     ],
+     "spine": [
+      8,
+      -8,
+      -2
+     ],
+     "head": [
+      8,
+      -4,
+      4
+     ],
+     "shoulders": [
+      4,
+      4
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.35,
+        0.55,
+        -0.65
+       ],
+       "fingers": [
+        0,
+        0.7,
+        -0.7
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 3.7,
+     "say": "past, and back",
+     "hips": [
+      -0.02,
+      0,
+      -0.02
+     ],
+     "spine": [
+      4,
+      -2,
+      2
+     ],
+     "head": [
+      8,
+      -2,
+      8
+     ],
+     "shoulders": [
+      0,
+      2
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.24,
+        -0.08,
+        -0.92
+       ],
+       "fingers": [
+        0,
+        -0.1,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    },
+    {
+     "at": 4.5,
+     "say": "rests",
+     "spine": [
+      6,
+      -4,
+      2
+     ],
+     "head": [
+      4,
+      0,
+      6
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.22,
+        0.12,
+        -0.93
+       ],
+       "fingers": [
+        0,
+        0.2,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "on": "belly"
+      }
+     }
+    }
+   ],
+   "layers": [
+    {
+     "laugh": [
+      0.0,
+      0.6
+     ],
+     "size": 0.7,
+     "hz": 3.1
+    },
+    {
+     "laugh": [
+      2.8,
+      4.2
+     ],
+     "size": 1.3,
+     "hz": 3.1
+    },
+    {
+     "breath": [
+      0,
+      5
+     ],
+     "size": 1,
+     "every": 4
+    }
+   ]
+  },
+  "astronaut": {
+   "style": {
+    "spine_lag": 0.05,
+    "head_lag": 0.07,
+    "hand_lag": 0.0
+   },
+   "poses": [
+    {
+     "at": 0,
+     "say": "still getting its breath, a hand on the thigh",
+     "hips": [
+      -0.03,
+      -0.05,
+      -0.05
+     ],
+     "hips_turn": [
+      12,
+      0,
+      -2
+     ],
+     "spine": [
+      14,
+      0,
+      0
+     ],
+     "head": [
+      4,
+      0,
+      -4
+     ],
+     "shoulders": [
+      4,
+      6
+     ],
+     "feet": {
+      "L": {
+       "out": 0.05,
+       "turn": 12
+      },
+      "R": {
+       "out": 0.05,
+       "forward": 0.1,
+       "turn": -14
+      }
+     },
+     "hands": {
+      "L": {
+       "on": "thigh"
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.22,
+        0.12,
+        -0.93
+       ],
+       "fingers": [
+        0,
+        0.2,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.25,
+      "R": 0.3
+     }
+    },
+    {
+     "at": 1.35,
+     "say": "the hand up there: oh",
+     "lead": 0.12,
+     "hips": [
+      0.0,
+      -0.02,
+      -0.03
+     ],
+     "hips_turn": [
+      4,
+      0,
+      0
+     ],
+     "spine": [
+      4,
+      4,
+      0
+     ],
+     "head": [
+      -16,
+      4,
+      -10
+     ],
+     "hands": {
+      "L": {
+       "on": "thigh"
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.22,
+        0.12,
+        -0.93
+       ],
+       "fingers": [
+        0,
+        0.2,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.25,
+      "R": 0.3
+     }
+    },
+    {
+     "at": 1.95,
+     "say": "winds up with the whole body",
+     "hips": [
+      -0.05,
+      -0.08,
+      -0.09
+     ],
+     "hips_turn": [
+      0,
+      -12,
+      -3
+     ],
+     "spine": [
+      -10,
+      -22,
+      -6
+     ],
+     "head": [
+      -10,
+      18,
+      -4
+     ],
+     "shoulders": [
+      10,
+      -14
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.15,
+        0.75,
+        -0.45
+       ],
+       "fingers": [
+        0,
+        0.8,
+        -0.3
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.42,
+        -0.32,
+        0.42
+       ],
+       "fingers": [
+        0.1,
+        -0.45,
+        1
+       ],
+       "palm": [
+        -0.1,
+        1,
+        0.3
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.2,
+      "R": 0.05
+     }
+    },
+    {
+     "at": 2.3,
+     "say": "smack, up on the toes for it",
+     "hips": [
+      0.03,
+      0.08,
+      0.0
+     ],
+     "hips_turn": [
+      4,
+      10,
+      2
+     ],
+     "spine": [
+      4,
+      18,
+      8
+     ],
+     "head": [
+      -14,
+      -14,
+      0
+     ],
+     "shoulders": [
+      18,
+      12
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.3,
+        0.1,
+        -0.85
+       ],
+       "fingers": [
+        0,
+        0.1,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "meet": "clap"
+      }
+     },
+     "curl": {
+      "L": 0.3,
+      "R": 0.0
+     }
+    },
+    {
+     "at": 2.4299999999999997,
+     "say": "the big hand keeps coming",
+     "hips": [
+      0.02,
+      0.02,
+      -0.02
+     ],
+     "spine": [
+      -2,
+      8,
+      6
+     ],
+     "head": [
+      -10,
+      -8,
+      2
+     ],
+     "shoulders": [
+      16,
+      2
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.32,
+        -0.02,
+        -0.85
+       ],
+       "fingers": [
+        0.1,
+        0,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      },
+      "R": {
+       "meet": "push"
+      }
+     },
+     "curl": {
+      "L": 0.2,
+      "R": 0.0
+     }
+    },
+    {
+     "at": 2.8,
+     "say": "knocked back a step's worth, arm thrown",
+     "hips": [
+      -0.02,
+      -0.1,
+      -0.06
+     ],
+     "hips_turn": [
+      -8,
+      -10,
+      -3
+     ],
+     "spine": [
+      -8,
+      -20,
+      -6
+     ],
+     "head": [
+      8,
+      6,
+      -4
+     ],
+     "shoulders": [
+      4,
+      -10
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        0.55,
+        0.25,
+        -0.6
+       ],
+       "fingers": [
+        0.4,
+        0.3,
+        -0.8
+       ],
+       "palm": [
+        0,
+        0,
+        -1
+       ]
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.55,
+        -0.25,
+        0.1
+       ],
+       "fingers": [
+        0.3,
+        -0.3,
+        1
+       ],
+       "palm": [
+        -0.2,
+        1,
+        0
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.1,
+      "R": 0.15
+     }
+    },
+    {
+     "at": 3.35,
+     "say": "holds the hand: ow",
+     "hips": [
+      0.0,
+      -0.04,
+      -0.05
+     ],
+     "hips_turn": [
+      6,
+      0,
+      0
+     ],
+     "spine": [
+      16,
+      2,
+      0
+     ],
+     "head": [
+      22,
+      -4,
+      -4
+     ],
+     "shoulders": [
+      10,
+      12
+     ],
+     "hands": {
+      "L": {
+       "at": "shoulder",
+       "place": [
+        -0.12,
+        0.52,
+        -0.42
+       ],
+       "fingers": [
+        -1,
+        0.2,
+        0.2
+       ],
+       "palm": [
+        0,
+        -0.3,
+        1
+       ]
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        -0.1,
+        0.5,
+        -0.3
+       ],
+       "fingers": [
+        -0.8,
+        0.5,
+        0.2
+       ],
+       "palm": [
+        0,
+        0,
+        -1
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.45,
+      "R": 0.3
+     }
+    },
+    {
+     "at": 3.75,
+     "say": "shakes it out",
+     "spine": [
+      10,
+      -4,
+      0
+     ],
+     "head": [
+      10,
+      4,
+      -8
+     ],
+     "hands": {
+      "L": {
+       "on": "thigh"
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.2,
+        0.5,
+        -0.5
+       ],
+       "fingers": [
+        0.2,
+        0.5,
+        -0.8
+       ],
+       "palm": [
+        -0.4,
+        0,
+        -1
+       ]
+      }
+     },
+     "curl": {
+      "L": 0.3,
+      "R": 0.1
+     }
+    },
+    {
+     "at": 3.9,
+     "hands": {
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.2,
+        0.52,
+        -0.38
+       ],
+       "fingers": [
+        0.1,
+        0.9,
+        0.3
+       ],
+       "palm": [
+        -0.4,
+        0,
+        -1
+       ]
+      }
+     },
+     "curl": {
+      "R": 0.1
+     }
+    },
+    {
+     "at": 4.05,
+     "hands": {
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.2,
+        0.5,
+        -0.5
+       ],
+       "fingers": [
+        0.2,
+        0.5,
+        -0.8
+       ],
+       "palm": [
+        -0.4,
+        0,
+        -1
+       ]
+      }
+     },
+     "curl": {
+      "R": 0.1
+     }
+    },
+    {
+     "at": 4.2,
+     "hands": {
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.2,
+        0.5,
+        -0.42
+       ],
+       "fingers": [
+        0.1,
+        0.9,
+        0.1
+       ],
+       "palm": [
+        -0.4,
+        0,
+        -1
+       ]
+      }
+     },
+     "curl": {
+      "R": 0.15
+     }
+    },
+    {
+     "at": 4.75,
+     "say": "up at the big one again",
+     "hips": [
+      0.05,
+      0,
+      -0.01
+     ],
+     "hips_turn": [
+      0,
+      0,
+      3
+     ],
+     "spine": [
+      -2,
+      2,
+      -4
+     ],
+     "head": [
+      -12,
+      0,
+      -10
+     ],
+     "hands": {
+      "L": {
+       "on": "hip"
+      },
+      "R": {
+       "at": "shoulder",
+       "place": [
+        0.22,
+        0.12,
+        -0.93
+       ],
+       "fingers": [
+        0,
+        0.2,
+        -1
+       ],
+       "palm": [
+        -1,
+        0,
+        0
+       ]
+      }
+     },
+     "curl": 0.3
+    }
+   ],
+   "layers": [
+    {
+     "laugh": [
+      0,
+      0.9
+     ],
+     "size": 0.8,
+     "hz": 4.6
+    },
+    {
+     "laugh": [
+      3.4,
+      4.6
+     ],
+     "size": 0.9,
+     "hz": 4.8
+    },
+    {
+     "breath": [
+      0,
+      5
+     ],
+     "size": 0.7,
+     "every": 3
+    }
+   ]
+  }
+ }
+}
