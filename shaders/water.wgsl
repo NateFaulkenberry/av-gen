@@ -227,6 +227,17 @@ fn vs_water(in: VertexIn) -> WaterOut {
     return out;
 }
 
+// The direction the sky is looked up in (ADR-3198). On level water (`level` 1) a ripple that would send the eye's ray
+// down sends it up again: it would only have met the water once more. Left pointing down it reads the half of the
+// environment that is ground, and drew the ground's colour as hard-edged brown patches on the far side of every ripple.
+// Mirrored in the horizon, the direction is continuous where a ripple crosses it. A falls' face (`level` 0) does look
+// down at the ground, and so does an eye under the water. The march against the scene keeps the true ray: what it hits
+// is there.
+fn waterSkyRay(v: vec3<f32>, n: vec3<f32>, level: f32) -> vec3<f32> {
+    let r = reflect(-v, n);
+    return vec3<f32>(r.x, mix(r.y, abs(r.y), level), r.z);
+}
+
 // ---- ripples -------------------------------------------------------------------------------
 //
 // Value noise with its analytic gradient, so one evaluation gives both the height and the slope:
@@ -1118,9 +1129,13 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     screenUp = cascadeUp;
     // ---- cascade (ADR-985) end ----
     let nScreen = normalize(mix(screenUp, n, rippleKeep));
+    var level = select(1.0, 0.0, underwater); // 1 on water lying flat with the eye above it
+    // ---- cascade (ADR-985) begin ----
+    level = level * (1.0 - steep);
+    // ---- cascade (ADR-985) end ----
     var reflected = water.reflectTint.rgb * frame.styledSky.rgb;
     if (frame.envParams.w > 0.5) {
-        let r = reflect(-v, n);
+        let r = waterSkyRay(v, n, level);
         // Deliberately a mid mip rather than mip 0: a stylized surface wants the *shape* of the sky
         // and the moon in it, not a sharp second copy of the star field, and the roughness the
         // water carries is the right amount of blur to ask for.
@@ -1164,7 +1179,7 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     // reach: the sky or a distant range; a near bank there is not what this ray sees). The march's hits still win
     // over it below. Independent of the SSR switch: with `ssr` 0 (the ladder's Emergency) the sky stays in the river.
     if (water.mirror.x > 0.0 && !underwater) {
-        let rm = reflect(-v, nScreen);
+        let rm = waterSkyRay(v, nScreen, level);
         let cm = frame.viewProj * vec4<f32>(rm, 0.0);
         if (cm.w > 1e-4 && rm.y > 0.0) {
             let nm = cm.xy / cm.w;

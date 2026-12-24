@@ -21,6 +21,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -28,8 +29,17 @@
 
 namespace avgen::testsupport {
 
+// Where the live shaders are: $AVGEN_SHADER_DIR when it is set (a copy taken when the run was queued, so that the tree
+// can be worked in while it waits), else the source tree.
+inline std::filesystem::path waterShaderDir() {
+    if (const char* env = std::getenv("AVGEN_SHADER_DIR")) {
+        return env;
+    }
+    return AVGEN_SHADER_SOURCE_DIR;
+}
+
 inline std::string readWaterShaderSource() {
-    const std::filesystem::path path = std::filesystem::path(AVGEN_SHADER_SOURCE_DIR) / "water.wgsl";
+    const std::filesystem::path path = waterShaderDir() / "water.wgsl";
     std::ifstream in(path);
     REQUIRE(in.good());
     std::stringstream buffer;
