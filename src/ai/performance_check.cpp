@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
@@ -56,6 +57,18 @@ constexpr float kEngine = 0.0001f;
 constexpr float kGaze = 25.0f; // degrees between where a face points and what it was to look at
 constexpr float kEyes = 0.07f; // above the head's joint
 constexpr float kFace = 0.02f;
+// An arm's own limits (ADR-3291). A forearm turns about 85 degrees either way; the palm read off the fingers' first joints leans some 20 to one side.
+constexpr float kPalmDown = -115.0f;
+constexpr float kPalmUp = 130.0f;
+constexpr float kWrist = 95.0f;
+constexpr float kElbowBack = -15.0f;
+constexpr float kElbowRound = 130.0f; // degrees round the line from shoulder to wrist ...
+constexpr double kElbowSeconds = 0.4; // ... in this time
+constexpr float kElbowBent = 0.12f;   // of the arm's length off that line: a straighter arm has no side to its elbow
+constexpr float kAlike = 15.0f;       // two arms this alike, degrees, and with the hands this near to mirrored, of the arm's length ...
+constexpr float kAlikePlace = 0.12f;
+constexpr float kPart = 45.0f;        // ... that are this far apart between
+constexpr double kPartSeconds = 1.5;
 
 struct Loaded {
     scene::Scene scene;
@@ -1171,6 +1184,191 @@ void findInside(PerformanceReport& report, const MadeTake& made, std::span<const
         }
         report.findings.push_back({"inside", fmt::format("{} goes {} into {}", i.part, mm(i.depth), i.in), i.at, i.joint});
     }
+}
+
+Result<std::vector<ArmMotion>> measureArms(const fs::path& glb, const MadeTake& made, std::span<const ArmJoints> arms) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    std::map<std::string, std::size_t> index;
+    for (std::size_t j = 0; j < rig.skeleton.joints.size(); ++j) {
+        index.emplace(rig.skeleton.joints[j].name, j);
+    }
+    const auto unit = [](const glm::vec3& v) { return v / std::max(glm::length(v), 1.0e-9f); };
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    std::vector<glm::mat4> rest;
+    scene::poseToModel(rig.skeleton, scene::restPose(rig.skeleton), rest);
+    std::vector<ArmMotion> out;
+    for (const ArmJoints& a : arms) {
+        if (!index.contains(a.upper) || !index.contains(a.lower) || !index.contains(a.hand) || !index.contains(a.chest)) {
+            continue;
+        }
+        const std::size_t u = index.at(a.upper);
+        const std::size_t l = index.at(a.lower);
+        const std::size_t h = index.at(a.hand);
+        const std::size_t c = index.at(a.chest);
+        const float side = a.side == "L" ? 1.0f : -1.0f;
+        const auto at = [](const std::vector<glm::mat4>& m, std::size_t j) { return glm::vec3(m[j][3]); };
+        const auto moved = [&](std::size_t f, std::size_t j) { return turnOf(model[f][j]) * glm::inverse(turnOf(rest[j])); };
+        ArmMotion arm;
+        arm.side = a.side;
+        arm.joint = a.lower;
+        arm.length = glm::length(at(rest, l) - at(rest, u)) + glm::length(at(rest, h) - at(rest, l));
+        const std::size_t frames = model.size();
+        // The line the elbow bends about, in the upper arm's own space: from the frames on which it is bent, as files put it anywhere.
+        glm::vec3 hinge{0.0f};
+        for (std::size_t f = 0; f < frames; ++f) {
+            const glm::vec3 n = glm::cross(unit(at(model[f], h) - at(model[f], l)), unit(at(model[f], l) - at(model[f], u)));
+            if (glm::length(n) > 0.4f) {
+                hinge += glm::inverse(moved(f, u)) * n;
+            }
+        }
+        const bool bends = glm::length(hinge) > 0.4f;
+        hinge = unit(hinge);
+        std::optional<glm::vec3> palm;
+        glm::vec3 fingers{0.0f};
+        if (index.contains(a.index) && index.contains(a.middle) && index.contains(a.pinky)) {
+            const glm::vec3 across = at(rest, index.at(a.index)) - at(rest, index.at(a.pinky));
+            fingers = unit(at(rest, index.at(a.middle)) - at(rest, h));
+            if (const glm::vec3 n = glm::cross(fingers, across) * side; glm::length(n) > 1.0e-5f) {
+                palm = unit(n);
+            }
+        }
+        if (!palm) { // a hand with no fingers: from how the arm hangs at rest, down on one held out and in on one held down
+            fingers = unit(at(rest, h) - at(rest, l));
+            const glm::vec3 n(-side * std::abs(fingers.y), -std::abs(fingers.x) - 1.0e-3f, 0.0f);
+            palm = unit(n - fingers * glm::dot(n, fingers));
+        }
+        glm::vec3 lineBefore{0.0f};
+        glm::vec3 elbowBefore{0.0f};
+        for (std::size_t f = 0; f < frames; ++f) {
+            const glm::vec3 shoulder = at(model[f], u);
+            const glm::vec3 elbow = at(model[f], l);
+            const glm::vec3 wrist = at(model[f], h);
+            const glm::vec3 x = unit(elbow - shoulder);
+            const glm::vec3 y = unit(wrist - elbow);
+            const glm::quat chest = glm::inverse(moved(f, c));
+            const glm::vec3 reach = chest * (wrist - shoulder);
+            arm.reach.emplace_back(reach.x * side, reach.y, reach.z);
+            const glm::vec3 line = unit(reach);
+            glm::vec3 off = chest * (elbow - shoulder);
+            off -= line * glm::dot(off, line);
+            float swing = 0.0f;
+            const bool bent = glm::length(off) > kElbowBent * arm.length;
+            if (bent && f > 0 && glm::length(elbowBefore) > 0.0f) {
+                const glm::vec3 carried = glm::rotation(lineBefore, line) * elbowBefore;
+                swing = glm::degrees(std::atan2(glm::dot(glm::cross(carried, off), line), glm::dot(carried, off)));
+            }
+            arm.swing.push_back(swing * side);
+            lineBefore = line;
+            elbowBefore = bent ? unit(off) : glm::vec3(0.0f);
+            if (!bends) {
+                continue;
+            }
+            const glm::vec3 n = moved(f, u) * hinge;
+            arm.bend.push_back(glm::degrees(std::atan2(glm::dot(glm::cross(y, x), n), glm::dot(x, y))));
+            const glm::vec3 to = moved(f, h) * fingers;
+            const float bend = glm::degrees(std::acos(std::clamp(glm::dot(to, y), -1.0f, 1.0f)));
+            arm.wrist.push_back(bend);
+            // Read with the hand in line with the forearm, so that a bent wrist is not taken for a turned one.
+            const glm::vec3 faces = (bend < 179.0f ? glm::rotation(to, y) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) * (moved(f, h) * *palm);
+            const glm::vec3 in = unit(n - y * glm::dot(n, y));
+            arm.turn.push_back(glm::degrees(std::atan2(-glm::dot(faces, glm::cross(in, y)), -side * glm::dot(faces, in))));
+        }
+        out.push_back(std::move(arm));
+    }
+    return out;
+}
+
+void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms) {
+    const auto second = [&](std::size_t f) { return static_cast<double>(f) / made.fps; };
+    const auto say = [&](std::string code, std::string what, std::size_t f, const std::string& joint) {
+        report.findings.push_back({std::move(code), std::move(what), second(f), joint});
+    };
+    json measured = json::object();
+    for (const ArmMotion& arm : arms) {
+        const std::string name = arm.side == "L" ? "left" : "right";
+        json& m = measured[arm.side];
+        if (!arm.turn.empty()) {
+            const auto [down, up] = std::ranges::minmax_element(arm.turn);
+            m["turnDegrees"] = {std::round(*down), std::round(*up)};
+            const auto f = kPalmDown - *down > *up - kPalmUp ? down : up;
+            if (*down < kPalmDown || *up > kPalmUp) {
+                std::size_t past = 0;
+                for (const float t : arm.turn) {
+                    past += t < kPalmDown || t > kPalmUp ? 1 : 0;
+                }
+                say("arm_turn",
+                    fmt::format("the {} forearm is turned {:.0f} degrees with the palm {}, and for {:.1f} s in all it is past where an arm stops: give the hand a "
+                                "direction the arm can reach, or move its elbow",
+                                name, std::abs(*f), *f > 0.0f ? "up" : "down", static_cast<double>(past) / made.fps),
+                    static_cast<std::size_t>(f - arm.turn.begin()), arm.joint);
+            }
+            const auto w = std::ranges::max_element(arm.wrist);
+            m["wristDegrees"] = std::round(*w);
+            if (*w > kWrist) {
+                say("wrist", fmt::format("the {} wrist bends {:.0f} degrees: a hand goes no further than a right angle", name, *w),
+                    static_cast<std::size_t>(w - arm.wrist.begin()), arm.joint);
+            }
+        }
+        if (!arm.bend.empty()) {
+            const auto b = std::ranges::min_element(arm.bend);
+            m["elbowLeastDegrees"] = std::round(*b);
+            if (*b < kElbowBack) {
+                say("elbow", fmt::format("the {} elbow bends {:.0f} degrees the wrong way", name, -*b), static_cast<std::size_t>(b - arm.bend.begin()), arm.joint);
+            }
+        }
+        const auto span = static_cast<std::size_t>(std::max(1L, std::lround(kElbowSeconds * made.fps)));
+        float round = 0.0f;
+        std::size_t roundAt = 0;
+        for (std::size_t f = 0; f < arm.swing.size(); ++f) {
+            float sum = 0.0f;
+            for (std::size_t g = f; g < std::min(arm.swing.size(), f + span); ++g) {
+                sum += arm.swing[g];
+                if (std::abs(sum) > round) {
+                    round = std::abs(sum);
+                    roundAt = (f + g) / 2;
+                }
+            }
+        }
+        m["elbowRoundDegrees"] = std::round(round);
+        if (round > kElbowRound) {
+            say("elbow_round", fmt::format("the {} elbow is flung {:.0f} degrees round in {:.1f} s: take the hand there by another way, or give the elbow a side", name, round,
+                                           kElbowSeconds),
+                roundAt, arm.joint);
+        }
+    }
+    // Two arms that start alike and end alike go alike: one of them took another way.
+    if (arms.size() == 2 && !arms[0].turn.empty() && arms[0].turn.size() == arms[1].turn.size()) {
+        const auto apart = [&](std::size_t f) { return std::abs(std::remainder(arms[0].turn[f] - arms[1].turn[f], 360.0f)); };
+        float most = 0.0f;
+        std::size_t mostAt = 0;
+        std::optional<std::size_t> last;
+        for (std::size_t f = 0; f < arms[0].turn.size(); ++f) {
+            if (apart(f) > kAlike || glm::length(arms[0].reach[f] - arms[1].reach[f]) > kAlikePlace * arms[0].length) {
+                continue;
+            }
+            for (std::size_t g = last.value_or(f) + 1; g < f && second(f - *last) <= kPartSeconds; ++g) {
+                if (apart(g) > most) {
+                    most = apart(g);
+                    mostAt = g;
+                }
+            }
+            last = f;
+        }
+        measured["partDegrees"] = std::round(most);
+        if (most > kPart) {
+            say("arms_part", fmt::format("the two arms go from one mirrored pose to another and are {:.0f} degrees apart on the way: one of them turns the wrong way round", most),
+                mostAt, arms[1].joint);
+        }
+    }
+    report.measured["arms"] = std::move(measured);
 }
 
 Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to) {

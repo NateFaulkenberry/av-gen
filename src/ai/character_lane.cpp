@@ -709,6 +709,19 @@ std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& 
     return out;
 }
 
+std::vector<ArmJoints> armsOf(const Character& who) {
+    const json& joints = who.roles.at("joints");
+    const json& spine = who.roles.at("spine");
+    const std::string chest = spine.empty() ? joints.value("hips", std::string{}) : spine.back().get<std::string>();
+    std::vector<ArmJoints> out;
+    for (const std::string side : {"L", "R"}) {
+        const auto of = [&](const std::string& part) { return joints.value(part + "." + side, std::string{}); };
+        const std::string middle = of("middle1");
+        out.push_back({side, of("upperarm"), of("forearm"), of("hand"), of("index1"), middle.empty() ? of("index1") : middle, of("pinky1"), chest});
+    }
+    return out;
+}
+
 StageBox boxOf(const json& t) {
     const auto n = [](const json& v) { return static_cast<float>(numberIn(v, -1.0e5, 1.0e5)); };
     return {.at = {n(t.at("at").at(0)), n(t.at("at").at(1))}, .size = {n(t.at("size").at(0)), n(t.at("size").at(1)), n(t.at("size").at(2))}, .up = n(t.at("up")),
@@ -730,6 +743,11 @@ Measured measureTake(const Project& project, const Take& take, const std::string
         findInside(out.report, take.made, *inside);
     } else {
         out.report.notes.push_back(fmt::format("whether the arms go into the body cannot be measured: {}", inside.error().message));
+    }
+    if (const auto moves = measureArms(take.glb, take.made, armsOf(body))) {
+        findArms(out.report, take.made, *moves);
+    } else {
+        out.report.notes.push_back(fmt::format("how the arms turn cannot be measured: {}", moves.error().message));
     }
     if (!take.stage.is_object()) {
         return out;

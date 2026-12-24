@@ -462,3 +462,123 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
     REQUIRE(report.findings.size() == 1);
     CHECK(report.findings.front().code == "inside");
 }
+
+namespace {
+
+// Two bent arms on one chest, held out to the sides: what `measureArms` reads and nothing else.
+struct Arms {
+    float turn = 0.0f;  // of the hand on the forearm, degrees, the palm up
+    float wrist = 0.0f; // degrees
+    float bend = 90.0f; // of the elbow
+    float round = 0.0f; // the elbow about the line from shoulder to wrist
+};
+std::vector<RigJoint> armed() {
+    std::vector<RigJoint> out{{"chest", -1, {0.0f, 1.4f, 0.0f}}};
+    for (const float k : {1.0f, -1.0f}) {
+        const std::string s = k > 0.0f ? ".l" : ".r";
+        const int first = static_cast<int>(out.size());
+        out.push_back({"upper" + s, 0, {0.18f * k, 0.0f, 0.0f}});
+        out.push_back({"fore" + s, first, {0.28f * k, 0.0f, 0.0f}});
+        out.push_back({"hand" + s, first + 1, {0.25f * k, 0.0f, 0.0f}});
+        out.push_back({"index" + s, first + 2, {0.09f * k, 0.0f, 0.03f}});
+        out.push_back({"middle" + s, first + 2, {0.09f * k, 0.0f, 0.0f}});
+        out.push_back({"pinky" + s, first + 2, {0.09f * k, 0.0f, -0.03f}});
+    }
+    return out;
+}
+ai::PerformanceReport armsOf(const std::string& name, const std::function<std::pair<Arms, Arms>(double)>& way, bool fingers = true) {
+    const std::vector<RigJoint> joints = armed();
+    const auto pose = [&](double t) {
+        std::vector<scene::Transform> p(joints.size());
+        for (std::size_t j = 0; j < joints.size(); ++j) {
+            p[j].position = joints[j].offset;
+        }
+        const auto [left, right] = way(t);
+        for (const float k : {1.0f, -1.0f}) {
+            const Arms& a = k > 0.0f ? left : right;
+            const std::size_t u = k > 0.0f ? 1 : 7;
+            const glm::vec3 up(0.0f, 1.0f, 0.0f);
+            const glm::quat elbow = glm::angleAxis(glm::radians(-k * a.bend), up);
+            const glm::vec3 line = glm::normalize(joints[u + 1].offset + (elbow * joints[u + 2].offset));
+            p[u].rotation = glm::angleAxis(glm::radians(k * a.round), line);
+            p[u + 1].rotation = elbow;
+            p[u + 2].rotation = glm::angleAxis(glm::radians(-a.turn), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(k * a.wrist), glm::vec3(0.0f, 0.0f, 1.0f));
+        }
+        return p;
+    };
+    constexpr int frames = 61;
+    const auto glb = writeRigGlb("arms_" + name, joints, {clipOf("act", pose, frames)});
+    ai::MadeTake made;
+    made.clip = "act";
+    made.frames = frames;
+    made.seconds = 2.0;
+    std::vector<ai::ArmJoints> arms{{"L", "upper.l", "fore.l", "hand.l", "index.l", "middle.l", "pinky.l", "chest"},
+                                    {"R", "upper.r", "fore.r", "hand.r", "index.r", "middle.r", "pinky.r", "chest"}};
+    if (!fingers) {
+        arms[0].index = arms[0].middle = arms[0].pinky = arms[1].index = arms[1].middle = arms[1].pinky = {};
+    }
+    const auto r = ai::measureArms(glb, made, arms);
+    std::filesystem::remove(glb);
+    INFO((r ? std::string{} : r.error().message));
+    REQUIRE(r.has_value());
+    ai::PerformanceReport report;
+    ai::findArms(report, made, *r);
+    return report;
+}
+float eased(double t, double from, double to) {
+    const auto u = static_cast<float>(std::clamp((t - from) / (to - from), 0.0, 1.0));
+    return u * u * (3.0f - (2.0f * u));
+}
+
+} // namespace
+
+TEST_CASE("an arm that does what no arm can is found", "[ai][performance][adr3291]") {
+    using Codes = std::set<std::string>;
+    const auto both = [](const Arms& a) { return std::pair{a, a}; };
+    SECTION("two palms turned over and back, elbows that swing, wrists that bend: sound") {
+        for (const bool fingers : {true, false}) {
+            const auto r = armsOf("sound", [&](double t) {
+                const float u = eased(t, 0.5, 1.2);
+                return both({.turn = -70.0f + (160.0f * u), .wrist = 60.0f * u, .bend = 90.0f - (60.0f * u), .round = 80.0f * u});
+            }, fingers);
+            INFO(r.toJson().dump(1));
+            CHECK(r.findings.empty());
+            CHECK(std::abs(r.measured.at("arms").at("L").at("turnDegrees").at(0).get<float>() + 70.0f) <= 2.0f);
+            CHECK(std::abs(r.measured.at("arms").at("R").at("turnDegrees").at(1).get<float>() - 90.0f) <= 2.0f);
+        }
+    }
+    SECTION("the same two poses, and one arm gets there the wrong way round") {
+        const auto r = armsOf("wrong_way", [](double t) {
+            const float u = eased(t, 0.5, 1.2);
+            return std::pair{Arms{.turn = -70.0f + (160.0f * u)}, Arms{.turn = -70.0f - (200.0f * u)}};
+        });
+        INFO(r.toJson().dump(1));
+        CHECK(codes(r) == Codes{"arm_turn", "arms_part"});
+        for (const auto& f : r.findings) {
+            CHECK(f.joint == "fore.r");
+            CHECK(f.at > 0.5);
+            CHECK(f.at < 1.2);
+        }
+    }
+    SECTION("both the wrong way: alike, and no arm does it") {
+        CHECK(codes(armsOf("both_wrong", [&](double t) { return both({.turn = -70.0f - (200.0f * eased(t, 0.5, 1.2))}); })) == Codes{"arm_turn"});
+    }
+    SECTION("one arm strays between two poses they share, inside what an arm can do") {
+        CHECK(codes(armsOf("strays", [](double t) {
+            return std::pair{Arms{}, Arms{.turn = 70.0f * eased(t, 0.5, 0.9) * (1.0f - eased(t, 0.9, 1.3))}};
+        })) == Codes{"arms_part"});
+    }
+    SECTION("two arms that do different things are not compared") {
+        CHECK(armsOf("differ", [](double t) { return std::pair{Arms{}, Arms{.turn = 70.0f * eased(t, 0.2, 0.6)}}; }).findings.empty());
+    }
+    SECTION("an elbow flung round while the hand hardly moves") {
+        CHECK(codes(armsOf("flung", [&](double t) { return both({.round = 175.0f * eased(t, 0.8, 1.1)}); })) == Codes{"elbow_round"});
+        CHECK(armsOf("swung", [&](double t) { return both({.round = 175.0f * eased(t, 0.1, 1.9)}); }).findings.empty()); // the same way, in its own time
+    }
+    SECTION("an elbow that bends backwards") {
+        CHECK(codes(armsOf("backwards", [&](double t) { return both({.bend = 90.0f - (130.0f * eased(t, 1.4, 1.9))}); })) == Codes{"elbow"});
+    }
+    SECTION("a hand folded back on its forearm") {
+        CHECK(codes(armsOf("folded", [&](double t) { return both({.wrist = 120.0f * eased(t, 0.5, 1.5)}); })) == Codes{"wrist"});
+    }
+}
