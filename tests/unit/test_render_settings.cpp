@@ -672,11 +672,10 @@ TEST_CASE("The viewport stops drawing the world during an offline render", "[ren
         CHECK(viewportPolicyFor(RenderActivity::Interactive, true, true).drawWorld);
     }
 
-    SECTION("ADR-3060: the live editor splits its frames; a headless run does not, a UI capture does") {
-        CHECK(avgen::app::liveSplitsSubmissions(false, false, false));
-        CHECK_FALSE(avgen::app::liveSplitsSubmissions(false, false, true)); // the A/B arm
-        CHECK_FALSE(avgen::app::liveSplitsSubmissions(true, false, false));
-        CHECK(avgen::app::liveSplitsSubmissions(true, true, false));
+    SECTION("ADR-3060, ADR-3274: every interactive renderer splits its frames, a headless run's too") {
+        CHECK(avgen::app::liveSplitsSubmissions(false, false));
+        CHECK_FALSE(avgen::app::liveSplitsSubmissions(false, true)); // the A/B arm
+        CHECK(avgen::app::liveSplitsSubmissions(true, true));        // a UI capture splits whatever the arm says
     }
 
     SECTION("the state names do not reuse the word ADR-351 spent") {

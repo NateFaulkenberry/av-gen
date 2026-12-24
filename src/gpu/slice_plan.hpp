@@ -1,0 +1,126 @@
+#pragma once
+
+// ADR-3274: how a render pass is cut into bands of rows so no command buffer runs long, with no WebGPU in it, so the unit
+// tests hold every rule. `gpu::WorkSlicer` (work_slicer.hpp) is the half that draws and measures.
+//
+// A pass's cost is learned under its label, from the frame's own GPU timestamps when it was drawn whole and from its
+// bands when it was cut. A pass predicted cheap is drawn exactly as it always was: one pass, in the frame's buffer. A
+// pass predicted dear is cut into bands whose predicted time is the target. A pass nobody has measured is started with
+// one thin band, and its time says how the rest is drawn.
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace avgen::gpu {
+
+struct SliceTuning {
+    double targetMs = 25.0;     // what a band aims for (ADR-2710's band)
+    double sliceAboveMs = 40.0; // a pass predicted under this is drawn whole
+    double refuseAboveMs = 1000.0; // the smallest band still takes longer than this: the pass cannot be cut, the frame stops
+    double fixedCapMs = 100.0;  // where bands are mostly a fixed cost (the vertex work, a wait), how far the target may rise
+    std::uint32_t minRows = 8;  // a band's rows are a multiple of this: even, so a 2x2 derivative quad is never split
+    double waitMs = 1.0;        // what waiting for a submission costs however little it holds
+    double probePixels = 65536.0; // an unmeasured pass smaller than this is not worth a probe
+
+    [[nodiscard]] static SliceTuning render() { return {}; }
+    // The live window: a waited submission costs about 11 ms there (ADR-3064), so only a pass that would hold the display
+    // up is cut, and in larger pieces.
+    [[nodiscard]] static SliceTuning live() {
+        SliceTuning t;
+        t.targetMs = 60.0;
+        t.sliceAboveMs = 90.0;
+        t.waitMs = 11.0;
+        t.refuseAboveMs = 1.0e9; // the window goes on with whatever it can draw
+        return t;
+    }
+    // After macOS stopped a buffer of this process: half of everything, for the rest of the session.
+    [[nodiscard]] SliceTuning underPressure() const {
+        SliceTuning t = *this;
+        t.targetMs *= 0.5;
+        t.sliceAboveMs *= 0.5;
+        t.fixedCapMs *= 0.5;
+        return t;
+    }
+};
+
+// What each pass costs, by label.
+class SliceBook {
+public:
+    struct Cost {
+        double ms = 0.0;       // the whole pass
+        double pixels = 0.0;   // ... at this many pixels
+        double peakRowMs = 0.0; // the dearest row its bands measured (0: never cut)
+        double peakWidth = 0.0; // ... at this width
+    };
+    // The predicted time of the whole pass at this size, or nothing when it was never measured. Grows with the pixels;
+    // never shrinks below what a pass of its own size cost by more than the ratio.
+    [[nodiscard]] std::optional<double> predict(std::string_view label, double pixels) const;
+    // The dearest row, scaled to `width`; 0 when unknown.
+    [[nodiscard]] double peakRowMs(std::string_view label, double width) const;
+
+    enum class How : std::uint8_t { Whole, Bands, Probe };
+    [[nodiscard]] How decide(std::string_view label, std::uint32_t width, std::uint32_t height, const SliceTuning& t) const;
+
+    // A whole pass, timed by the GPU. Rises at once, falls slowly.
+    void learnWhole(std::string_view label, double pixels, double ms);
+    // A pass drawn in bands: its bands' own times, summed. Taken as it is: it was measured on an idle queue.
+    void learnBands(std::string_view label, double pixels, double ms, double peakRowMs, double width);
+    void clear() { costs_.clear(); }
+    [[nodiscard]] const Cost* find(std::string_view label) const;
+
+private:
+    struct Hash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
+    };
+    std::unordered_map<std::string, Cost, Hash, std::equal_to<>> costs_;
+};
+
+// The bands of one pass, one at a time: each is sized from how long the ones before it took.
+class BandWalk {
+public:
+    struct Band {
+        std::uint32_t begin = 0;
+        std::uint32_t end = 0;
+    };
+    // `rowMs` is the dearest row known (0: nothing is known, start thin).
+    BandWalk(std::uint32_t height, double rowMs, const SliceTuning& tuning);
+    [[nodiscard]] bool finished() const { return next_ >= height_; }
+    [[nodiscard]] Band next() const; // the band to draw now
+    void done(double ms);            // it was drawn, in this long
+    // The band was as small as a band gets and still ran past `refuseAboveMs`: cutting cannot help.
+    [[nodiscard]] bool stuck() const { return stuck_; }
+    // The rows left would fit one piece even if they cost four times what the last ones did: draw them without a wait.
+    [[nodiscard]] bool restIsCheap() const;
+    [[nodiscard]] Band rest() const { return {next_, height_}; }
+
+    [[nodiscard]] double totalMs() const { return totalMs_; }
+    [[nodiscard]] double longestMs() const { return longestMs_; }
+    [[nodiscard]] double peakRowMs() const { return peakRowMs_; }
+    [[nodiscard]] std::uint32_t bands() const { return bands_; }
+    // What the pass would have taken in one piece: the bands' total less the part of each that is the same however few
+    // rows it holds (a wait, the vertex work), counted once; rows not drawn yet count at the last band's cost.
+    [[nodiscard]] double wholeMs() const;
+
+private:
+    [[nodiscard]] std::uint32_t aligned(double rows) const;
+    SliceTuning tuning_;
+    std::uint32_t height_ = 0;
+    std::uint32_t next_ = 0;
+    std::uint32_t rows_ = 0;     // the next band's
+    std::uint32_t lastRows_ = 0;
+    double lastMs_ = 0.0;
+    double rowMs_ = 0.0;         // the last band's rows, without the fixed part
+    double fixedMs_ = 0.0;       // what a band costs whatever its rows, once two bands have shown it
+    double minMs_ = 0.0;
+    double totalMs_ = 0.0;
+    double longestMs_ = 0.0;
+    double peakRowMs_ = 0.0;
+    std::uint32_t bands_ = 0;
+    bool stuck_ = false;
+};
+
+} // namespace avgen::gpu

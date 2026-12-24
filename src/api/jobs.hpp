@@ -211,8 +211,20 @@ struct GpuJobOutcome {
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;        // the request said preRoll: false
+    // ADR-3274: what it was drawn at: the project's render supersample, and the size inside. 0: it never started.
+    float supersample = 0.0f;
+    std::uint32_t drawnWidth = 0;
+    std::uint32_t drawnHeight = 0;
     // ADR-3187: a shader.check job's probe (rendering::ShaderProbeResult::toJson); null for any other job.
     nlohmann::json shaderCheck = nullptr;
+};
+
+// ADR-3274: a render refused, or stopped by macOS, for the GPU's sake: the code and the recovery a client is given.
+struct GpuJobRefusal {
+    ai::ToolErrorCode code = ai::ToolErrorCode::FailedPrecondition;
+    std::string message;
+    std::string recovery;
+    nlohmann::json details = nullptr;
 };
 
 // What a pipeline compile is doing, reported about every 30 ms while a job's start waits for one.
@@ -246,6 +258,8 @@ public:
     virtual void interrupt() {}
     [[nodiscard]] virtual GpuJobProgress progress() const = 0;
     [[nodiscard]] virtual GpuJobOutcome outcome() const = 0;
+    // Why it was refused or stopped, when that has an answer of its own; empty for any other failure.
+    [[nodiscard]] virtual std::optional<GpuJobRefusal> refusal() const { return std::nullopt; }
 };
 
 class RenderBackend {

@@ -10,7 +10,10 @@
 
 #include <webgpu/webgpu_cpp.h>
 
+#include <array>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -58,6 +61,10 @@ struct Capabilities {
     wgpu::Limits limits{};
 };
 
+// ADR-3274: whose work is being encoded and checked. Studio's window and the renders beside it share one device and one
+// queue; each answers for its own buffers, so neither fails for what the other lost.
+enum class WorkDomain : std::uint8_t { Window, Render };
+
 class Context {
 public:
     static Result<std::unique_ptr<Context>> create(const ContextDesc& desc);
@@ -101,7 +108,7 @@ public:
     [[nodiscard]] std::uint64_t errorCount() const { return errors_.total; }
     [[nodiscard]] const ErrorTally& errors() const { return errors_; }
     [[nodiscard]] const std::string& lastError() const { return lastError_; }
-    void clearErrors() { errors_ = {}; lastError_.clear(); }
+    void clearErrors() { errors_ = {}; renderAborts_ = 0; lastError_.clear(); }
 
     // ---- ADR-2131: did the GPU run it? ----
     // macOS aborts a command buffer that runs past its GPU watchdog (kIOGPUCommandBufferCallbackErrorTimeout) and then
@@ -112,9 +119,34 @@ public:
     // `reportNotExecuted`, which counts as a GPU error.
     [[nodiscard]] std::uint64_t encodeExecutionStamp(wgpu::CommandEncoder& encoder, const wgpu::Buffer& dst,
                                                      std::uint64_t dstOffset);
-    void reportNotExecuted(std::string_view what);
+    void reportNotExecuted(std::string_view what); // for the current domain
     // The same for a frame of the live window, which no render beside it answers for (ADR-3274).
     void reportWindowFrameNotExecuted(std::string_view what);
+
+    // ---- ADR-3274: whose work, and whether the GPU still takes it ----
+    // Window when the context has a surface, Render when it has none; a render job sets Render for as long as it works
+    // (`WorkScope`). The ledger below is kept apart for each.
+    [[nodiscard]] WorkDomain domain() const { return domain_; }
+    void setDomain(WorkDomain domain) { domain_ = domain; }
+    // The buffers macOS did not run since the process started: the window's, and the renders'.
+    [[nodiscard]] std::uint64_t windowAborts() const { return errors_.windowAborts; }
+    [[nodiscard]] std::uint64_t renderAborts() const { return renderAborts_; }
+    // Any was lost: work is cut into smaller pieces for the rest of the session.
+    [[nodiscard]] bool underPressure() const { return windowAborts() + renderAborts() > 0; }
+    // Submits one empty, stamped buffer and waits for it: false when macOS is ignoring this process's work (ADR-2701).
+    [[nodiscard]] bool stillRuns();
+
+    // Finishes and submits what `encoder` holds, waits for the GPU to run it, and says whether it did and how long it
+    // took. The stamp is read back through the map that is the wait, so a discarded buffer is known before anything else
+    // is submitted. A buffer that did not run is reported under `label`. `encoder` is spent.
+    struct CheckedRun {
+        bool ran = false;
+        double ms = 0.0;
+    };
+    [[nodiscard]] CheckedRun runChecked(wgpu::CommandEncoder& encoder, std::string_view label);
+    // Called, at most every 30 ms, between the waited pieces of a render's frame: the window's host keeps its events
+    // moving there. Never called for the window's own frames.
+    void setPieceHook(std::function<void()> hook) { pieceHook_ = std::move(hook); }
     static constexpr std::uint64_t kExecutionStampBytes = 8;
     [[nodiscard]] bool deviceLost() const { return deviceLost_; }
 
@@ -162,15 +194,41 @@ private:
     // ADR-2131: the stamps' source, a ring of 8-byte slots so an encoder still unsubmitted keeps its own token
     wgpu::Buffer stampSource_;
     std::uint64_t nextStamp_ = 0;
-    // ADR-2700: the ledger's slots, one per buffer since the last claim
+    // ADR-2700: the ledger's slots, one per buffer since the last claim. ADR-3274: one ledger per domain, so a window
+    // frame never claims (and answers for) a render's buffers, nor the other way round.
     static constexpr std::uint32_t kLedgerSlots = 4096;
-    wgpu::Buffer ledger_;
+    struct Ledger {
+        wgpu::Buffer buffer;
+        std::uint32_t claimed = 0; // slots [claimed, next) are recorded and not yet claimed
+        std::uint32_t next = 0;
+        std::vector<std::uint64_t> tokens;
+        std::vector<std::string> labels;
+    };
     std::mutex ledgerMutex_;
-    std::uint32_t ledgerClaimed_ = 0; // slots [ledgerClaimed_, ledgerNext_) are recorded and not yet claimed
-    std::uint32_t ledgerNext_ = 0;
-    std::vector<std::uint64_t> ledgerTokens_;
-    std::vector<std::string> ledgerLabels_;
+    std::array<Ledger, 2> ledgers_;
+    [[nodiscard]] Ledger& ledger() { return ledgers_[static_cast<std::size_t>(domain_)]; }
     std::uint64_t ledgerUnverified_ = 0; // buffers submitted with no room in the ledger
+    // ADR-3274
+    WorkDomain domain_ = WorkDomain::Render;
+    std::uint64_t renderAborts_ = 0;
+    wgpu::Buffer pieceStamp_; // runChecked's read-back, one at a time
+    std::function<void()> pieceHook_;
+    std::chrono::steady_clock::time_point pieceHookAt_{};
+};
+
+// The current domain for a scope.
+class WorkScope {
+public:
+    WorkScope(Context& context, WorkDomain domain) : context_(context), before_(context.domain()) {
+        context_.setDomain(domain);
+    }
+    ~WorkScope() { context_.setDomain(before_); }
+    WorkScope(const WorkScope&) = delete;
+    WorkScope& operator=(const WorkScope&) = delete;
+
+private:
+    Context& context_;
+    WorkDomain before_;
 };
 
 } // namespace avgen::gpu

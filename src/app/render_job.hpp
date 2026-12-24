@@ -121,6 +121,8 @@ public:
     RenderJob(gpu::Context& context, gpu::ShaderLibrary& shaders, std::unique_ptr<Engine> engine,
               RenderSettings settings, std::filesystem::path baseDir);
     ~RenderJob();
+    // ADR-3274: set when the render was refused or stopped for the GPU's sake, with what to do about it.
+    [[nodiscard]] const std::optional<RenderRefusal>& refusal() const { return refusal_; }
     RenderJob(const RenderJob&) = delete;
     RenderJob& operator=(const RenderJob&) = delete;
 
@@ -438,6 +440,12 @@ private:
     GpuTimeWatch gpuWatch_;           // ADR-2445: each frame's GPU time, to tell a GPU failure from a cut to black
     std::uint64_t timingsSeen_ = 0;   // the timeline's completed-frame count at the last reading
     std::uint64_t timingsPaired_ = 0; // readings given to frames so far, in submission order
+    std::optional<RenderRefusal> refusal_; // ADR-3274: why it was refused, or stopped by macOS
+    // Whether this process may start a render now, and the frame just encoded was all submitted and run.
+    [[nodiscard]] Result<void> mayStart();
+    [[nodiscard]] Result<void> frameWentThrough(const rendering::SceneRenderer& renderer);
+    void noteStopped();
+    std::uint64_t abortsBefore_ = 0;
     gpu::ErrorWindow errors_;         // ADR-3274: the GPU errors since this job began
     std::uint64_t errorsSeen_ = 0;    // ... of which had been seen after the last frame
     void sampleGpuTimes();

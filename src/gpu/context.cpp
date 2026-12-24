@@ -327,6 +327,7 @@ Result<std::unique_ptr<Context>> Context::create(const ContextDesc& desc) {
         }
     }
 
+    ctx->domain_ = ctx->primarySurface_ ? WorkDomain::Window : WorkDomain::Render; // ADR-3274
     log::info("GPU: {} ({}, {}) via {}; timestamps={}; sharedTextures={}; maxColorAttachments={}, maxBufferSize={} MB",
               ctx->caps_.adapterName, ctx->caps_.vendor, ctx->caps_.adapterType, ctx->caps_.backendName,
               ctx->caps_.timestampQuery, ctx->caps_.sharedTextureIOSurface, ctx->caps_.limits.maxColorAttachments,
@@ -397,17 +398,100 @@ std::uint64_t Context::encodeExecutionStamp(wgpu::CommandEncoder& encoder, const
 
 void Context::reportNotExecuted(std::string_view what) {
     ++errors_.total;
+    const bool first = !underPressure();
+    if (domain_ == WorkDomain::Window) {
+        ++errors_.windowAborts;
+    } else {
+        ++renderAborts_;
+    }
     lastError_ = fmt::format(
         "{}: the GPU did not run the commands (a GPU hang or a watchdog abort: macOS discards the command buffer, and "
         "after a second one ignores the process's later submissions; Console shows kIOGPUCommandBufferCallbackErrorHang "
         "or ...Timeout)",
         what);
     log::error("[gpu] {}", lastError_);
+    if (first) {
+        log::warn("[gpu] from here on this process cuts its GPU work into smaller pieces");
+    }
 }
 
 void Context::reportWindowFrameNotExecuted(std::string_view what) {
-    ++errors_.windowAborts;
+    const WorkScope scope(*this, WorkDomain::Window);
     reportNotExecuted(what);
+}
+
+namespace {
+constexpr std::uint64_t kPieceTimeoutNs = 60'000'000'000ull; // far past where macOS itself stops a buffer
+} // namespace
+
+Context::CheckedRun Context::runChecked(wgpu::CommandEncoder& encoder, std::string_view label) {
+    if (!pieceStamp_) {
+        wgpu::BufferDescriptor bd{};
+        bd.label = "piece-stamp";
+        bd.size = kExecutionStampBytes;
+        bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+        pieceStamp_ = device_.CreateBuffer(&bd);
+    }
+    CheckedRun run;
+    const std::uint64_t token = encodeExecutionStamp(encoder, pieceStamp_, 0);
+    wgpu::CommandBuffer commands = encoder.Finish();
+    const auto began = std::chrono::steady_clock::now();
+    queue_.Submit(1, &commands);
+    bool mapped = false;
+    const wgpu::Future future =
+        pieceStamp_.MapAsync(wgpu::MapMode::Read, 0, kExecutionStampBytes, wgpu::CallbackMode::WaitAnyOnly,
+                             [&mapped](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                                 mapped = status == wgpu::MapAsyncStatus::Success;
+                             });
+    const bool ended = waitFor(future, kPieceTimeoutNs);
+    run.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (ended && mapped) {
+        std::uint64_t landed = 0;
+        if (const void* data = pieceStamp_.GetConstMappedRange(0, kExecutionStampBytes); data != nullptr) {
+            std::memcpy(&landed, data, sizeof landed);
+        }
+        run.ran = landed == token;
+    }
+    if (ended) {
+        pieceStamp_.Unmap();
+    } else {
+        pieceStamp_.Destroy(); // the pending map completes as aborted, here, while `mapped` is still in scope
+        (void)waitFor(future, 1'000'000'000ull);
+        pieceStamp_ = nullptr;
+    }
+    if (!run.ran) {
+        reportNotExecuted(fmt::format("{}, after {:.0f} ms", label, run.ms));
+    }
+    if (pieceHook_ && domain_ == WorkDomain::Render) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - pieceHookAt_ >= std::chrono::milliseconds(30)) {
+            pieceHookAt_ = now;
+            pieceHook_();
+        }
+    }
+    return run;
+}
+
+bool Context::stillRuns() {
+    if (deviceLost_) {
+        return false;
+    }
+    wgpu::BufferDescriptor bd{};
+    bd.label = "still-runs";
+    bd.size = kExecutionStampBytes;
+    bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+    wgpu::Buffer dst = device_.CreateBuffer(&bd);
+    wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+    const std::uint64_t token = encodeExecutionStamp(encoder, dst, 0);
+    wgpu::CommandBuffer commands = encoder.Finish();
+    queue_.Submit(1, &commands);
+    waitForQueue();
+    auto landed = readBuffer(*this, dst, 0, kExecutionStampBytes);
+    std::uint64_t value = 0;
+    if (landed && landed->size() >= sizeof value) {
+        std::memcpy(&value, landed->data(), sizeof value);
+    }
+    return value == token;
 }
 
 wgpu::CommandBuffer Context::finishStamped(wgpu::CommandEncoder& encoder, std::string_view label) {
@@ -416,44 +500,46 @@ wgpu::CommandBuffer Context::finishStamped(wgpu::CommandEncoder& encoder, std::s
         return encoder.Finish();
     }
     std::lock_guard lock(ledgerMutex_);
-    if (ledgerNext_ >= kLedgerSlots) {
+    Ledger& led = ledger();
+    if (led.next >= kLedgerSlots) {
         ++ledgerUnverified_; // never in practice: a frame is a dozen buffers and a claim empties the ledger
         return encoder.Finish();
     }
-    if (!ledger_) {
+    if (!led.buffer) {
         wgpu::BufferDescriptor bd{};
         bd.label = "execution-ledger";
         bd.size = static_cast<std::uint64_t>(kLedgerSlots) * kExecutionStampBytes;
         bd.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
-        ledger_ = device_.CreateBuffer(&bd);
+        led.buffer = device_.CreateBuffer(&bd);
     }
     const std::uint64_t token =
-        encodeExecutionStamp(encoder, ledger_, static_cast<std::uint64_t>(ledgerNext_) * kExecutionStampBytes);
-    ledgerTokens_.push_back(token);
-    ledgerLabels_.emplace_back(label);
-    ++ledgerNext_;
+        encodeExecutionStamp(encoder, led.buffer, static_cast<std::uint64_t>(led.next) * kExecutionStampBytes);
+    led.tokens.push_back(token);
+    led.labels.emplace_back(label);
+    ++led.next;
     return encoder.Finish();
 }
 
 Context::LedgerClaim Context::claimLedger(wgpu::CommandEncoder& encoder, const wgpu::Buffer& dst,
                                           std::uint64_t dstOffset) {
     std::lock_guard lock(ledgerMutex_);
+    Ledger& led = ledger();
     LedgerClaim claim;
-    const std::uint32_t outstanding = ledgerNext_ - ledgerClaimed_;
+    const std::uint32_t outstanding = led.next - led.claimed;
     const std::uint32_t n = std::min(outstanding, kLedgerClaimMax);
     if (n == 0) {
         return claim;
     }
     // The stamps were written by earlier buffers of this queue, which run before the one this copy is in.
-    encoder.CopyBufferToBuffer(ledger_, static_cast<std::uint64_t>(ledgerClaimed_) * kExecutionStampBytes, dst, dstOffset,
+    encoder.CopyBufferToBuffer(led.buffer, static_cast<std::uint64_t>(led.claimed) * kExecutionStampBytes, dst, dstOffset,
                                static_cast<std::uint64_t>(n) * kExecutionStampBytes);
-    claim.tokens.assign(ledgerTokens_.begin() + ledgerClaimed_, ledgerTokens_.begin() + ledgerClaimed_ + n);
-    claim.labels.assign(ledgerLabels_.begin() + ledgerClaimed_, ledgerLabels_.begin() + ledgerClaimed_ + n);
-    ledgerClaimed_ += n;
-    if (ledgerClaimed_ == ledgerNext_) { // all claimed: the slots are free again (queue order protects the copy above)
-        ledgerClaimed_ = ledgerNext_ = 0;
-        ledgerTokens_.clear();
-        ledgerLabels_.clear();
+    claim.tokens.assign(led.tokens.begin() + led.claimed, led.tokens.begin() + led.claimed + n);
+    claim.labels.assign(led.labels.begin() + led.claimed, led.labels.begin() + led.claimed + n);
+    led.claimed += n;
+    if (led.claimed == led.next) { // all claimed: the slots are free again (queue order protects the copy above)
+        led.claimed = led.next = 0;
+        led.tokens.clear();
+        led.labels.clear();
     }
     return claim;
 }
@@ -505,15 +591,16 @@ void Context::submit(wgpu::CommandBuffer& commands) {
         std::uint64_t token = 0, slot = 0;
         {
             std::lock_guard lock(ledgerMutex_);
-            if (!ledgerTokens_.empty() && ledgerNext_ > 0) {
-                label = ledgerLabels_.back();
-                token = ledgerTokens_.back();
-                slot = ledgerNext_ - 1;
+            const Ledger& led = ledger();
+            if (!led.tokens.empty() && led.next > 0) {
+                label = led.labels.back();
+                token = led.tokens.back();
+                slot = led.next - 1;
             }
         }
         if (token != 0) {
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-            auto landed = readBuffer(*this, ledger_, slot * kExecutionStampBytes, kExecutionStampBytes);
+            auto landed = readBuffer(*this, ledger().buffer, slot * kExecutionStampBytes, kExecutionStampBytes);
             std::uint64_t value = 0;
             if (landed) {
                 std::memcpy(&value, landed->data(), sizeof value);

@@ -177,7 +177,7 @@ TEST_CASE("the live editor's renderer splits a cloud frame and every buffer of i
     rendering::SceneRenderer renderer(*ctx, shaders);
     REQUIRE(renderer.init().has_value());
     // How Application configures its renderer for a windowed editor (no capture, no A/B arm).
-    renderer.setSplitSubmissions(app::liveSplitsSubmissions(/*headless*/ false, /*captureUi*/ false, /*abArmOff*/ false));
+    renderer.setSplitSubmissions(app::liveSplitsSubmissions(/*captureUi*/ false, /*abArmOff*/ false));
     gpu::LiveFrameCheck check(*ctx);
 
     wgpu::TextureDescriptor td{};

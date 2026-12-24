@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/frame_timeline.hpp"
+#include "gpu/work_slicer.hpp"
 #include "gpu/render_target.hpp"
 #include "gpu/shader_library.hpp"
 
@@ -271,12 +272,12 @@ void ShadowMaskRenderer::encode(wgpu::CommandEncoder& encoder, const wgpu::BindG
     desc.timestampWrites = im.timeline != nullptr
                                ? im.timeline->mark("shadowmask", gpu::FrameTimeline::PassKind::Render)
                                : nullptr;
-    wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&desc);
-    rp.SetPipeline(im.pipeline);
-    rp.SetBindGroup(0, frameBindGroup);
-    rp.SetBindGroup(1, im.maskGroup);
-    rp.Draw(3);
-    rp.End();
+    gpu::encodePass(im.timeline, encoder, desc, im.target.width(), im.target.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+        rp.SetPipeline(im.pipeline);
+        rp.SetBindGroup(0, frameBindGroup);
+        rp.SetBindGroup(1, im.maskGroup);
+        rp.Draw(3);
+    });
     im.passThisFrame = true;
     stats_.maskMs = im.lastMs;
 }

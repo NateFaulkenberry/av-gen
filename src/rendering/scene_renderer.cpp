@@ -1,6 +1,7 @@
 #include "rendering/scene_renderer.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
+#include "gpu/work_slicer.hpp"
 
 #include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
@@ -29,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -200,6 +202,7 @@ const RenderObjectDiagnostic* SceneRenderer::diagnosticObject(std::string_view n
 
 SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
     : context_(context), shaders_(shaders), timeline_(std::make_unique<gpu::FrameTimeline>(context)),
+      slicer_(std::make_unique<gpu::WorkSlicer>(context)),
       samplers_(std::make_unique<gpu::SamplerCache>(context)),
       environment_(std::make_unique<EnvironmentProcessor>(context, shaders)),
       shaderStack_(std::make_unique<ShaderStack>(context, shaders)),
@@ -228,6 +231,7 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       temporal_(std::make_unique<TemporalEffects>(context, shaders)),
       distortion_(std::make_unique<DistortionRenderer>(context, shaders)),
       pool_(std::make_unique<gpu::TransientPool>(context)) {
+    timeline_->setSlicer(slicer_.get()); // ADR-3274
 }
 
 SceneRenderer::~SceneRenderer() = default;
@@ -3753,6 +3757,35 @@ void SceneRenderer::rebuildObjectBindGroups() {
 // passes, where nothing is open; the caller's own encoder variable is the one replaced, so the frame's last commands
 // (the readback copy and the execution stamp) land in the final buffer, and a buffer the OS aborted makes that stamp
 // miss, as it does for a single buffer.
+void SceneRenderer::setSplitSubmissions(bool on) {
+    splitSubmissions_ = on;
+    clouds_->setMarchUnitsPerSubmit(on ? kCloudMarchUnitsPerSubmitOffline : kCloudMarchUnitsPerSubmit);
+    clouds_->setMarchBandTargetMs(on && std::getenv("AVGEN_NO_BAND_TARGET") == nullptr ? kCloudMarchBandTargetMs : 0.0); // ADR-2710
+    slicer_->setEnabled(on);
+}
+
+void SceneRenderer::setLiveMarchTiming(bool on) {
+    clouds_->setMarchLiveTiming(on);
+    slicer_->setTuning(on ? gpu::SliceTuning::live() : gpu::SliceTuning::render());
+}
+
+const std::string& SceneRenderer::stoppedWork() const { return slicer_->failure(); }
+bool SceneRenderer::stoppedTooHeavy() const { return slicer_->tooHeavy(); }
+
+SceneRenderer::DrawCounters::DrawCounters(SceneRenderer& owner, bool first) : owner_(owner) {
+    if (!first) {
+        frame_ = std::make_unique<RenderStats>(owner.stats_);
+        procedurals_ = std::make_unique<ProceduralStats>(owner.procedurals_->stats());
+    }
+}
+
+SceneRenderer::DrawCounters::~DrawCounters() {
+    if (frame_) {
+        owner_.stats_ = *frame_;
+        owner_.procedurals_->restoreStats(*procedurals_);
+    }
+}
+
 void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* endedSegment) {
     if (!splitSubmissions_) {
         return;
@@ -3769,6 +3802,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mark).count());
     }
     encoder = context_.device().CreateCommandEncoder();
+    slicer_->noteCut();
     ++frameSubmissions_;
 }
 
@@ -3837,6 +3871,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     // itself also writes the frame origin, and every later pass's cost is the interval from the
     // previous pass's end to its own.
     timeline_->beginFrame();
+    slicer_->beginFrame(); // ADR-3274
     if (gpu::frameinput::enabled()) {
         static std::uint64_t renderCalls = 0; // one diagnostic line per render call (AVGEN_FRAME_INPUT_HASH)
         gpu::frameinput::beginFrame(renderCalls++);
@@ -5533,7 +5568,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // any of it. The cascade's own frustum is the right test -- not the camera's, because a
         // caster behind the camera still throws a shadow into shot.
         const bool cullCascade = v < shadowViewList.size() && v < cascadePlanes.size();
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
+        gpu::encodePass(timeline_.get(), encoder, pass, shadows_->resolution(), shadows_->resolution(),
+                        [&](wgpu::RenderPassEncoder& rp, bool first) {
+        const DrawCounters counters = holdCounters(first);
         rp.SetBindGroup(0, shadowFrameGroups_[v]);
         rp.SetBindGroup(3, iblBindGroup_);
         rp.SetPipeline(depthOnlyPipeline_);
@@ -5581,7 +5618,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             sdfs_->drawRaymarchDepth(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); },
                                      true);
         }
-        rp.End();
+        });
     }
     stage(cpu.shadowEncodeMs);
 
@@ -5607,18 +5644,19 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         pass.colorAttachmentCount = 1;
         pass.colorAttachments = &color;
         pass.timestampWrites = timeline_->mark("background", gpu::FrameTimeline::PassKind::Render);
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        if (layerSet != nullptr) {
+        gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool first) {
+            if (layerSet == nullptr) {
+                return;
+            }
             for (const auto& layer : layerSet->layers()) {
                 if (layer->enabled && layer->stage == shaders::LayerStage::Background) {
                     if (auto* gpuLayer = shaderStack_->find(layer->id)) {
                         gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, shaderCtx);
-                        ++stats_.drawCalls;
+                        stats_.drawCalls += first ? 1u : 0u;
                     }
                 }
             }
-        }
-        rp.End();
+        });
     }
     stage(cpu.backgroundEncodeMs);
 
@@ -5653,7 +5691,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         pass.colorAttachments = prepassNormals ? &normalAttachment : nullptr;
         pass.depthStencilAttachment = &depth;
         pass.timestampWrites = timeline_->mark("depth", gpu::FrameTimeline::PassKind::Render);
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
+        // ADR-3274: what the prepass draws with interpolated normals (or all of it, without them) and what it does not.
+        const auto drawMeshes = [&](wgpu::RenderPassEncoder& rp) {
         rp.SetBindGroup(0, frameBindGroupAux_);
         rp.SetBindGroup(3, iblBindGroup_);
         if (traced) {
@@ -5693,24 +5732,36 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         sdfs_->drawMeshes(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); },
                           &entityDepth);
-        if (prepassNormals) {
-            rp.End();
+        } // ADR-2254: not traced
+        };
+        const auto drawRest = [&](wgpu::RenderPassEncoder& rp) {
+            procedurals_->drawDepthOnly(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
+            sdfs_->drawRaymarchDepth(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
+        };
+        const bool secondPass = prepassNormals && !traced;
+        gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool first) {
+            const DrawCounters counters = holdCounters(first);
+            drawMeshes(rp);
+            if (!secondPass && !traced) {
+                drawRest(rp);
+            }
+        });
+        if (secondPass) {
             wgpu::RenderPassDepthStencilAttachment depthLoad = depth;
             depthLoad.depthLoadOp = wgpu::LoadOp::Load;
             wgpu::RenderPassDescriptor rest{};
-            rest.label = "depth-prepass";
+            rest.label = "depth-prepass-rest";
             rest.colorAttachmentCount = 0;
             rest.depthStencilAttachment = &depthLoad;
             rest.timestampWrites = timeline_->mark("depth", gpu::FrameTimeline::PassKind::Render);
-            rp = encoder.BeginRenderPass(&rest);
-            rp.SetBindGroup(0, frameBindGroupAux_);
-            rp.SetBindGroup(3, iblBindGroup_);
-            stats_.state.bindGroupBinds += 2;
+            gpu::encodePass(timeline_.get(), encoder, rest, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool first) {
+                const DrawCounters counters = holdCounters(first);
+                rp.SetBindGroup(0, frameBindGroupAux_);
+                rp.SetBindGroup(3, iblBindGroup_);
+                stats_.state.bindGroupBinds += 2;
+                drawRest(rp);
+            });
         }
-        procedurals_->drawDepthOnly(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
-        sdfs_->drawRaymarchDepth(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
-        } // ADR-2254: not traced
-        rp.End();
 
         // ---- linear depth: the R32F view distance AO and the contact march read ----
         if (!linearDepthGroup_ || linearDepthBoundView_.Get() != hdr_.depthView().Get()) {
@@ -5735,12 +5786,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         linearPass.colorAttachmentCount = 1;
         linearPass.colorAttachments = &colour;
         linearPass.timestampWrites = timeline_->mark("depth", gpu::FrameTimeline::PassKind::Render);
-        wgpu::RenderPassEncoder lrp = encoder.BeginRenderPass(&linearPass);
-        lrp.SetPipeline(linearDepthPipeline_);
-        lrp.SetBindGroup(0, frameBindGroupAux_);
-        lrp.SetBindGroup(1, linearDepthGroup_);
-        lrp.Draw(3);
-        lrp.End();
+        gpu::encodePass(timeline_.get(), encoder, linearPass, linearDepth_.texture.GetWidth(), linearDepth_.texture.GetHeight(),
+                        [&](wgpu::RenderPassEncoder& lrp, bool) {
+                            lrp.SetPipeline(linearDepthPipeline_);
+                            lrp.SetBindGroup(0, frameBindGroupAux_);
+                            lrp.SetBindGroup(1, linearDepthGroup_);
+                            lrp.Draw(3);
+                        });
         ++stats_.state.pipelineBinds;
         stats_.state.bindGroupBinds += 2;
         // ADR-1820: the glossy SSR's min-depth pyramid, from the linear depth just resolved.
@@ -5828,11 +5880,24 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         pass.depthStencilAttachment = &depth;
         pass.timestampWrites = timeline_->mark("scene", gpu::FrameTimeline::PassKind::Render);
 
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        rp.SetBindGroup(0, frameBindGroup_);
-        rp.SetBindGroup(3, iblBindGroup_);
         stats_.state.bindGroupBinds += 2;
-        auto drawItems = [&](const std::vector<DrawItem>& items, bool lit) {
+        // ADR-3274: the scene pass's draws are gathered and encoded where the pass ends, so a pass that has to be cut
+        // into bands can encode them once per band. `draws.push_back` is where the pass is, `endScenePass` where it
+        // ended and began again; the commands and their order are what they were.
+        std::vector<std::function<void(wgpu::RenderPassEncoder&)>> draws;
+        const auto endScenePass = [&] {
+            gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(),
+                            [&](wgpu::RenderPassEncoder& rp, bool first) {
+                                const DrawCounters counters = holdCounters(first);
+                                rp.SetBindGroup(0, frameBindGroup_);
+                                rp.SetBindGroup(3, iblBindGroup_);
+                                for (const auto& draw : draws) {
+                                    draw(rp);
+                                }
+                            });
+            draws.clear();
+        };
+        auto drawItems = [&](wgpu::RenderPassEncoder& rp, const std::vector<DrawItem>& items, bool lit) {
             bool skinnedBound = false;
             for (const auto& item : items) {
                 const GpuMesh& mesh = *item.geometry;
@@ -5888,14 +5953,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (traced) {
             // ADR-2254: the traced surfaces' radiance (through the raster's surface fog), normal, velocity, emission
             // and ids, in place of the opaque, procedural and SDF draws and the SDF raymarch below.
+            draws.push_back([&](wgpu::RenderPassEncoder& rp) {
             rp.SetPipeline(tracedColorPipeline_);
             rp.SetBindGroup(1, tracedGroup_);
             rp.Draw(3);
             ++stats_.drawCalls;
             ++stats_.state.pipelineBinds;
             ++stats_.state.bindGroupBinds;
+            });
         } else {
-        drawItems(opaque, true);
+        draws.push_back([&](wgpu::RenderPassEncoder& rp) {
+        drawItems(rp, opaque, true);
         procedurals_->draw(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
         // The procedural draws and triangles are folded in at the end of the frame instead of
         // here. The copy of ProceduralStats taken during update() is made before a single draw
@@ -5915,13 +5983,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         stats_.geometry.camera.triangles += stats_.sdf.meshTriangles;
         stats_.geometry.camera.instances += stats_.sdf.meshObjects;
         stats_.geometry.camera.draws += stats_.sdf.meshObjects;
+        });
         if (sdfs_->hasRaymarchWork()) {
-            rp.End();
+            endScenePass();
             const std::array<wgpu::TextureView, kAuxTargetCount> raymarchAux = {normalRough_.view, velocity_.view,
                                                                                 emission_.view, ids_.view};
             sdfs_->encodeRaymarchPass(encoder, hdr_.colorView(), hdr_.depthView(), frameBindGroup_, iblBindGroup_,
                                       scene, [this](const scene::Material& m) { return materialBindGroup(m); },
-                                      raymarchAux.data(), kAuxTargetCount);
+                                      raymarchAux.data(), kAuxTargetCount, hdr_.width(), hdr_.height());
             stats_.drawCalls += stats_.sdf.raymarchObjects;
             for (auto& attachment : attachments) {
                 attachment.loadOp = wgpu::LoadOp::Load;
@@ -5929,9 +5998,6 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             depth.depthLoadOp = wgpu::LoadOp::Load;
             pass.label = "scene-pass-after-sdf";
             pass.timestampWrites = timeline_->mark("scene", gpu::FrameTimeline::PassKind::Render);
-            rp = encoder.BeginRenderPass(&pass);
-            rp.SetBindGroup(0, frameBindGroup_);
-            rp.SetBindGroup(3, iblBindGroup_);
         }
         } // ADR-2254: not traced
         // A procedural sky lights the scene without necessarily standing behind it: existing
@@ -5941,6 +6007,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         const scene::SkyBackground background =
             scene::skyBackgroundFor(scene.environment, ibl, ibl_.fromSky);
         if (background != scene::SkyBackground::FlatColour) {
+            draws.push_back([&](wgpu::RenderPassEncoder& rp) {
             rp.SetPipeline(skyboxPipeline_);
             const std::uint32_t zeroOffset = 0; // layout requires group 1; the skybox ignores it
             rp.SetBindGroup(1, objectBindGroup_, 1, &zeroOffset);
@@ -5952,6 +6019,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             ++stats_.triangles;
             ++stats_.state.pipelineBinds;
             stats_.state.bindGroupBinds += 2;
+            });
         }
         // ---- the atmospheric sky layer (ADR-230) ----
         //
@@ -5965,6 +6033,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // sky to exist, and making it depend on one is how the effect ends up invisible in exactly
         // the scene somebody built to show it off.
         if (drawAtmosphere_ && atmospherePipeline_ != nullptr) {
+            draws.push_back([&](wgpu::RenderPassEncoder& rp) {
             rp.SetPipeline(atmospherePipeline_);
             const std::uint32_t zeroOffset = 0; // layout requires group 1; this draw ignores it
             rp.SetBindGroup(1, objectBindGroup_, 1, &zeroOffset);
@@ -5976,10 +6045,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             ++stats_.triangles;
             ++stats_.state.pipelineBinds;
             stats_.state.bindGroupBinds += 2;
+            });
         }
         // ---- ADR-1879: the portal view, over the opaque world and under the water (which reflects it) ----
         if (portalOn && portalSource_ != nullptr && portalPipeline_) {
-            rp.End();
+            endScenePass();
             wgpu::RenderPassDescriptor portalPass = pass;
             for (auto& attachment : attachments) {
                 attachment.loadOp = wgpu::LoadOp::Load;
@@ -5987,7 +6057,6 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             depth.depthLoadOp = wgpu::LoadOp::Load;
             portalPass.label = "portal-view";
             portalPass.timestampWrites = timeline_->mark("portal", gpu::FrameTimeline::PassKind::Render);
-            wgpu::RenderPassEncoder pp = encoder.BeginRenderPass(&portalPass);
             // ADR-1901: the plane is pulled toward the eye by a share of the opening's width (Gate B's fixed 25 m covered
             // Gate A's shard storm round the opening, and at a world scale of 0.4 it reached far out of the wall)
             const float margin = std::max(1.0f, 0.3f * scene.corruption.width);
@@ -6007,17 +6076,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             gd.entryCount = be.size();
             gd.entries = be.data();
             const wgpu::BindGroup group = context_.device().CreateBindGroup(&gd);
-            pp.SetPipeline(portalPipeline_);
-            pp.SetBindGroup(0, frameBindGroup_);
-            pp.SetBindGroup(1, group);
-            pp.Draw(3);
-            pp.End();
+            gpu::encodePass(timeline_.get(), encoder, portalPass, hdr_.width(), hdr_.height(),
+                            [&](wgpu::RenderPassEncoder& pp, bool) {
+                                pp.SetPipeline(portalPipeline_);
+                                pp.SetBindGroup(0, frameBindGroup_);
+                                pp.SetBindGroup(1, group);
+                                pp.Draw(3);
+                            });
             ++stats_.drawCalls;
             pass.label = "scene-pass-after-portal";
             pass.timestampWrites = timeline_->mark("scene", gpu::FrameTimeline::PassKind::Render);
-            rp = encoder.BeginRenderPass(&pass);
-            rp.SetBindGroup(0, frameBindGroup_);
-            rp.SetBindGroup(3, iblBindGroup_);
         }
         // ---- water (ADR-099) ----
         // After the sky and before the particles: the surface has to composite over the bed and
@@ -6043,7 +6111,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                                      return w.settings.reflectBlended && w.settings.cinematic();
                                                  });
         if (cinematicWater || refractiveSurfaces || !refractive.empty() || glossySsrActive) {
-            rp.End();
+            endScenePass();
             const wgpu::Texture& src = hdr_.colorTexture();
             if (!refractionCopy_ || refractionCopy_.GetWidth() != hdr_.width() ||
                 refractionCopy_.GetHeight() != hdr_.height() || (blendedIntoCopy && !refractionCopyRenderable_)) {
@@ -6085,22 +6153,22 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 copyPass.label = "water-blended-into-copy";
                 copyPass.colorAttachments = intoCopy.data();
                 copyPass.timestampWrites = timeline_->mark("waterblend", gpu::FrameTimeline::PassKind::Render);
-                rp = encoder.BeginRenderPass(&copyPass);
-                rp.SetBindGroup(0, frameBindGroup_);
-                rp.SetBindGroup(3, iblBindGroup_);
-                drawItems(blended, true);
-                rp.End();
+                gpu::encodePass(timeline_.get(), encoder, copyPass, hdr_.width(), hdr_.height(),
+                                [&](wgpu::RenderPassEncoder& rp, bool first) {
+                                    const DrawCounters counters = holdCounters(first);
+                                    rp.SetBindGroup(0, frameBindGroup_);
+                                    rp.SetBindGroup(3, iblBindGroup_);
+                                    drawItems(rp, blended, true);
+                                });
                 stats_.waterBlendedCopyDraws += static_cast<std::uint32_t>(blended.size());
             }
             pass.label = "scene-pass-after-refraction-copy";
             pass.timestampWrites = timeline_->mark("scene", gpu::FrameTimeline::PassKind::Render);
-            rp = encoder.BeginRenderPass(&pass);
-            rp.SetBindGroup(0, frameBindGroup_);
-            rp.SetBindGroup(3, iblBindGroup_);
         }
         // ADR-1820: the glossy surfaces again, adding their screen-space reflection's difference from the environment's,
         // before anything is drawn over them (the water, the glass): the frame they reflect is the copy just taken.
         if (glossySsrActive) {
+            draws.push_back([&](wgpu::RenderPassEncoder& rp) {
             rp.SetBindGroup(0, frameBindGroupRefract_);
             rp.SetBindGroup(3, glossySsr_->bindGroup(iblEntries_));
             for (const DrawItem& item : glossy) {
@@ -6121,8 +6189,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
             rp.SetBindGroup(0, frameBindGroup_);
             rp.SetBindGroup(3, iblBindGroup_);
+            });
         }
         if (!water.empty() && water_->ready()) {
+            draws.push_back([&](wgpu::RenderPassEncoder& rp) {
             // ADR-916: a material with tears and one without are drawn by two pipelines, so the bind
             // follows the item -- once per frame for a scene whose waters agree.
             const wgpu::RenderPipeline* bound = nullptr;
@@ -6146,13 +6216,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 ++stats_.state.indexBufferBinds;
                 ++stats_.drawCalls;
             }
+            });
         }
         // ADR-1820: a glass in a frame with glossy reflections sees the reflections behind it (a glass sphere on a
         // reflecting floor otherwise shows the floor unreflected through it): the frame is copied again for it, after
         // the reflections and the water. Only then -- a frame without glossy SSR, or without glass, is as it was, and the
         // water read the first copy.
         if (glossySsrActive && !refractive.empty()) {
-            rp.End();
+            endScenePass();
             wgpu::TexelCopyTextureInfo from{};
             from.texture = hdr_.colorTexture();
             wgpu::TexelCopyTextureInfo to{};
@@ -6161,10 +6232,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             encoder.CopyTextureToTexture(&from, &to, &extent);
             pass.label = "scene-pass-after-glossy-ssr-copy";
             pass.timestampWrites = timeline_->mark("scene", gpu::FrameTimeline::PassKind::Render);
-            rp = encoder.BeginRenderPass(&pass);
-            rp.SetBindGroup(0, frameBindGroup_);
-            rp.SetBindGroup(3, iblBindGroup_);
         }
+        draws.push_back([&](wgpu::RenderPassEncoder& rp) {
         // ADR-1603: the refractive procedural surfaces, through the frame group that binds the copy.
         if (!refractive.empty()) {
             // ADR-1819: the refractive entities, as ADR-1603's procedurals are drawn: their depth first (one shade a
@@ -6203,7 +6272,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         // ADR-1073: wire lines, over every opaque surface and the sky, before the grid and the particles.
         procedurals_->drawWire(rp, scene, [this](const scene::Material& m) { return materialBindGroup(m); });
-        drawItems(grid, false);
+        drawItems(rp, grid, false);
         bool particlesBoundGroup0 = false;
         if (toggles_.particles && !particlesHidden) { // Hidden: not drawn, still simulated (a Layers switch)
             particlesBoundGroup0 = particles_->draw(rp, scene);
@@ -6236,8 +6305,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (particlesBoundGroup0 && !blended.empty()) {
             rp.SetBindGroup(0, frameBindGroup_);
         }
-        drawItems(blended, true);
-        rp.End();
+        drawItems(rp, blended, true);
+        });
+        endScenePass();
     }
     stage(cpu.sceneEncodeMs);
 
@@ -6296,9 +6366,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         pass.colorAttachmentCount = kSceneTargetCount;
         pass.colorAttachments = attachments.data();
         pass.depthStencilAttachment = &depth;
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-        (void)particles_->draw(rp, scene, true); // nothing is drawn after it in this pass
-        rp.End();
+        gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+            (void)particles_->draw(rp, scene, true); // nothing is drawn after it in this pass
+        });
     }
 
     splitSubmission(encoder, "environment"); // ADR-2445
@@ -6422,9 +6492,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             pass.colorAttachments = &color;
             pass.timestampWrites = timeline_->mark(which == shaders::LayerStage::Late ? "shaderlayer/late" : "shaderlayer",
                                                    gpu::FrameTimeline::PassKind::Render);
-            wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
-            gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, postCtx);
-            rp.End();
+            // ADR-3274: a label per layer: one project's layers cost nothing alike
+            const std::string cost = fmt::format("{} {}", which == shaders::LayerStage::Late ? "late-layer" : "post-layer", layer->id);
+            pass.label = cost.c_str();
+            gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+                gpuLayer->drawOutput(rp, kHdrFormat, false, *layer, postCtx);
+            });
             ++stats_.drawCalls;
             finalHdr = post_[ping].colorView();
             hdrOutput_ = post_[ping].colorTexture();
@@ -6595,11 +6668,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         pass.colorAttachmentCount = 1;
         pass.colorAttachments = &color;
         pass.timestampWrites = timeline_->mark("tonemap", gpu::FrameTimeline::PassKind::Render);
-        wgpu::RenderPassEncoder rp = encoder.BeginRenderPass(&pass);
+        gpu::encodePass(timeline_.get(), encoder, pass, target.width, target.height, [&](wgpu::RenderPassEncoder& rp, bool) {
         rp.SetPipeline(*pipeline);
         rp.SetBindGroup(0, finalHdr.Get() == hdr_.colorView().Get() ? tonemapBindGroup_ : tonemapBindGroupFor(finalHdr));
         rp.Draw(3);
-        rp.End();
+        });
         ++stats_.drawCalls;
         ++stats_.triangles; // as the skybox above: a fullscreen triangle, not scene geometry
         ++stats_.state.pipelineBinds;
@@ -6924,6 +6997,10 @@ Result<wgpu::Texture> SceneRenderer::renderSubmitted(const scene::Scene& scene, 
     if (auto r = render(encoder, scene, time, target, shaderInputs); !r) {
         return std::unexpected(r.error());
     }
+    if (slicer_->failed()) { // ADR-3274: nothing more is submitted for it
+        return slicer_->tooHeavy() ? fail("one step of the frame is too heavy at {}x{}: {}", width, height, slicer_->failure())
+                                   : fail("the GPU did not run the frame's commands: {}", slicer_->failure());
+    }
     // The three costs the live path does not pay here and the offline one does. They are outside
     // render(), so without them the CPU breakdown of an offline frame would stop at the last pass
     // encoded and the wall clock around it would be unexplained (ADR-077).
@@ -7199,6 +7276,8 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
         owner->registry_ = registry_;
         owner->setQualitySettings(qualitySettings_);
         owner->setPassToggles(toggles_);
+        owner->setSplitSubmissions(splitSubmissions_); // ADR-3274: a view into another world is as heavy as its own
+        owner->slicer_->setTuning(slicer_->baseTuning());
         // one picture across worlds: the destination is finished with this frame's post and temporal settings (the
         // engine sets them on the root scene only), so the crossing does not change the grade
         owner->inheritedPost_ = &postOf(scene);
@@ -7208,6 +7287,7 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);
         if (!r) log::warn("portal view: {}", r.error().message);
+        slicer_->adoptFailure(*owner->slicer_);
         return r;
     }
     if (!portalTarget_ || portalTarget_.GetWidth() != width || portalTarget_.GetHeight() != height) {
@@ -7224,6 +7304,7 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
     auto r = owner->render(encoder, *scene.portal.world, time, target);
     owner->plain_ = wasPlain;
     if (!r) log::warn("portal view: {}", r.error().message);
+    slicer_->adoptFailure(*owner->slicer_); // ADR-3274: the frame is lost whichever world's piece it was
     return r;
 }
 

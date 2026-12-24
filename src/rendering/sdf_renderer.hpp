@@ -164,7 +164,8 @@ public:
                             const wgpu::TextureView& depth, const wgpu::BindGroup& frameBindGroup,
                             const wgpu::BindGroup& iblBindGroup, const scene::Scene& scene,
                             const std::function<wgpu::BindGroup(const scene::Material&)>& materialBindGroup,
-                            const wgpu::TextureView* auxTargets = nullptr, std::uint32_t auxCount = 0);
+                            const wgpu::TextureView* auxTargets = nullptr, std::uint32_t auxCount = 0,
+                            std::uint32_t width = 0, std::uint32_t height = 0); // the targets' size (ADR-3274)
     // Raymarched objects in a depth-only pass. The prepass (`reducedSteps` false) marches exactly
     // as the lit pass does, so the depth it writes matches; the shadow maps (`reducedSteps` true)
     // march a quarter of the steps at a looser epsilon, which is all a caster silhouette needs

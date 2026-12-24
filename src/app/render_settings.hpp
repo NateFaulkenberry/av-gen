@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -355,5 +356,36 @@ struct PathTraceSettings {
 // that merely reads a project. Declared against an incomplete type for the same reason.
 [[nodiscard]] pathtrace::TraceSettings traceSettingsFrom(const PathTraceSettings& settings,
                                                          std::uint32_t width, std::uint32_t height);
+
+// ---- ADR-3274: a render that is refused or stopped, in words its caller can act on ----
+
+struct RenderRefusal {
+    enum class Kind : std::uint8_t {
+        TooLarge,     // the picture cannot be held: a texture past the device's limit, or more memory than there is
+        TooHeavy,     // one pass takes too long even in its smallest piece
+        Stopped,      // macOS discarded a piece of this render
+        NeedsRestart, // this process may not start another render
+    };
+    Kind kind = Kind::TooLarge;
+    std::string message; // what happened, with the asked size and the drawn one
+    std::string hint;    // what to do, with a size that should work
+};
+
+// The size the renderer draws at: the asked size times the supersample (at most 2).
+struct DrawnSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+[[nodiscard]] DrawnSize drawnSize(const RenderSettings& settings);
+// "3840x2160", or "3840x2160 (drawn at 7680x4320, supersample 2)".
+[[nodiscard]] std::string describeRenderSize(const RenderSettings& settings);
+// "render at 3840x2160 with the project's render supersample at 1", or "render at 1920x1080 or smaller".
+[[nodiscard]] std::string suggestLighterRender(const RenderSettings& settings);
+// About what the renderer's targets take per drawn pixel: the scene's five targets and depth, the post chain's and the
+// temporal stage's copies.
+inline constexpr double kRenderBytesPerPixel = 128.0;
+// Refused before anything is drawn: past `maxTexture`, or past two fifths of `memoryBytes` (0: not known).
+[[nodiscard]] std::optional<RenderRefusal> refuseRenderSize(const RenderSettings& settings, std::uint32_t maxTexture,
+                                                            std::uint64_t memoryBytes);
 
 } // namespace avgen::app

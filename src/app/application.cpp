@@ -4102,9 +4102,10 @@ Result<void> Application::initLiveRenderer() {
     // submissions, and the window froze half-drawn. Split at the pass boundaries with the offline cloud budget, no buffer
     // holds more than a band of march. AVGEN_LIVE_SPLIT_OFF=1 is the A/B arm (the frame as one buffer, as before).
     static const bool liveSplitOff = std::getenv("AVGEN_LIVE_SPLIT_OFF") != nullptr;
-    renderer_->setSplitSubmissions(liveSplitsSubmissions(options_.headless, options_.captureUi.has_value(), liveSplitOff));
+    renderer_->setSplitSubmissions(liveSplitsSubmissions(options_.captureUi.has_value(), liveSplitOff));
     // ADR-3064: a cheap march is not waited on every frame (AVGEN_LIVE_MARCH_WAIT=1: every timed march waited, the arm)
-    renderer_->setLiveMarchTiming(!options_.headless && std::getenv("AVGEN_LIVE_MARCH_WAIT") == nullptr);
+    // ADR-3274: a headless run measures the live picture, so it is cut as the live window is
+    renderer_->setLiveMarchTiming((!options_.headless || !options_.captureUi) && std::getenv("AVGEN_LIVE_MARCH_WAIT") == nullptr);
     if (!options_.headless) {
         liveFrameCheck_ = std::make_unique<gpu::LiveFrameCheck>(*context_); // ADR-3061
     }
@@ -4419,6 +4420,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // renderer (ADR-1562); from here on a pipeline wait only keeps the window responsive.
         const std::filesystem::path prefs = platform::preferencesDirectory();
         gpu::setPipelineWaitHook([](const gpu::PipelineCompileProgress&) { platform::Window::pumpSystemEvents(); });
+        context_->setPieceHook([] { platform::Window::pumpSystemEvents(); }); // ADR-3274: a render's frame, piece by piece
         window_->setTitle("avgen " + std::string(api::kEngineVersion)); // the compiling screen's title (ADR-1562) back to the window's own
         if (bootQuitRequested_) {
             return fail("quit while the shaders were compiling");
@@ -9182,6 +9184,8 @@ int Application::runLive() {
                 log::error("render: {}", r.error().message);
                 return 2;
             }
+            // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
+            liveWorkStopped_ = !renderer_->stoppedWork().empty();
             ++worldFramesDrawn_;
             const double recordMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordStart).count();
@@ -11160,7 +11164,7 @@ void Application::serviceLiveFrameCheck() {
         return;
     }
     const gpu::LiveFrameCheck::Report report = liveFrameCheck_->poll();
-    if (report.notRun == 0) {
+    if (report.notRun == 0 && !std::exchange(liveWorkStopped_, false)) {
         return;
     }
     // A hang discards a buffer; the ladder goes to its lowest level at once, so if the GPU is still taking the process's
