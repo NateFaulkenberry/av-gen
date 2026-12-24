@@ -17,6 +17,7 @@
 #include "app/engine.hpp"
 #include "assets/gltf_loader.hpp"
 #include "pathtrace/snapshot.hpp"
+#include "scene/asset_parts.hpp"
 #include "scene/animation.hpp"
 #include "scene/composition.hpp"
 #include "scene/scene.hpp"
@@ -145,6 +146,46 @@ TEST_CASE("Morph targets import: offsets, names, defaults, and a rig that plays 
                       << " " << derived.z);
         CHECK(glm::length(exact) > 0.05f);
         CHECK(glm::length(derived - exact) < 0.25f * glm::length(exact));
+    }
+    SECTION("a node's own weights win over its mesh's, and another node with the same mesh keeps the mesh's") {
+        testsupport::MorphSheet own = sheet;
+        own.nodeDefaults = {0.0f, 0.75f};
+        own.twin = true;
+        const Loaded l = load("node_weights", own);
+        CHECK(l.summary.warnings.empty());
+        const scene::Entity& first = sheetEntity(l.scene);
+        const auto twin = std::find_if(l.scene.entities.begin(), l.scene.entities.end(),
+                                       [](const scene::Entity& en) { return en.name == "twin"; });
+        REQUIRE(twin != l.scene.entities.end());
+        const auto restOf = [&](const scene::Entity& en) {
+            const std::vector<float>& rest = l.scene.rigs.at(en.rig).pose.weights;
+            REQUIRE(en.morphFirst + 2 <= rest.size());
+            return std::vector<float>{rest[en.morphFirst], rest[en.morphFirst + 1]};
+        };
+        CHECK(restOf(first) == std::vector<float>{0.0f, 0.75f});
+        CHECK(restOf(*twin) == std::vector<float>{0.25f, 0.0f});
+    }
+    SECTION("a node with weights and a mesh with none loads in the node's shape") {
+        testsupport::MorphSheet own;
+        own.clip = false;
+        own.nodeDefaults = {0.5f, 1.0f};
+        const Loaded l = load("node_weights_only", own);
+        CHECK(l.scene.rigs.at(sheetEntity(l.scene).rig).pose.weights == std::vector<float>{0.5f, 1.0f});
+    }
+    SECTION("a model made into instances is cut in the shape its default weights give it") {
+        testsupport::MorphSheet own;
+        own.clip = false;
+        own.nodeDefaults = {0.0f, 1.0f};
+        assets::SceneAsset asset;
+        asset.path = "sheet.glb";
+        asset.scene = load("node_weights_parts", own).scene;
+        const std::vector<scene::AssetPart> parts = scene::assetMaterialParts(asset);
+        REQUIRE(parts.size() == 1);
+        REQUIRE(parts[0].mesh->vertices.size() == asset.scene.meshes[0].vertices.size());
+        const std::size_t edge = static_cast<std::size_t>(own.cols);
+        const glm::vec3 bent = testsupport::morphOffset(own, 1, own.width, 0.0f);
+        CHECK(std::abs(bent.z) > 0.5f);
+        CHECK(parts[0].mesh->vertices[edge].position.z == Approx(bent.z));
     }
     SECTION("a mesh its node animation also moves morphs on the node rig, beside its joint") {
         testsupport::MorphSheet moving = sheet;

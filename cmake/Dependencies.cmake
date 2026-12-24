@@ -90,6 +90,19 @@ CPMAddPackage(
     # lookup off, fastgltf compiles its own pinned single-header simdjson (v3.12.3) into the static library.
     OPTIONS "FASTGLTF_COMPILE_AS_CPP20 ON" "FASTGLTF_ENABLE_TESTS OFF" "FASTGLTF_ENABLE_EXAMPLES OFF"
             "CMAKE_DISABLE_FIND_PACKAGE_simdjson ON")
+# ADR-3196: v0.9.0 refuses every file with a node that carries its own `weights` (a morphing model's starting shape): its
+# node parser has the success check the wrong way round. The library is compiled from a copy of that one source with the
+# check put right; the pinned checkout is not touched. A version that has neither line stops here, to be looked at.
+file(READ "${fastgltf_SOURCE_DIR}/src/fastgltf.cpp" AVGEN_FASTGLTF_SOURCE)
+string(REPLACE "if (weightsError != Error::None) {" "if (weightsError == Error::None) {"
+    AVGEN_FASTGLTF_FIXED "${AVGEN_FASTGLTF_SOURCE}")
+if(AVGEN_FASTGLTF_FIXED STREQUAL AVGEN_FASTGLTF_SOURCE)
+    message(FATAL_ERROR "avgen: fastgltf's node `weights` check is not the one this build corrects; see ADR-3196")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/fastgltf-fixed/fastgltf.cpp" CONTENT "${AVGEN_FASTGLTF_FIXED}" @ONLY)
+get_target_property(AVGEN_FASTGLTF_SOURCES fastgltf SOURCES)
+list(TRANSFORM AVGEN_FASTGLTF_SOURCES REPLACE "^(.*/)?fastgltf\\.cpp$" "${CMAKE_BINARY_DIR}/fastgltf-fixed/fastgltf.cpp")
+set_target_properties(fastgltf PROPERTIES SOURCES "${AVGEN_FASTGLTF_SOURCES}")
 
 # ---- meshoptimizer (mesh optimisation and LOD simplification) ----------------------------------
 # ADR-078. Only the library target is built: the demo and gltfpack pull in extra sources and, in
