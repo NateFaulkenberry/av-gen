@@ -51,7 +51,8 @@ What makes a body look alive:
   one thing that rules it out.
 - **A long hold still changes level.** Someone bent over laughing sinks, comes half up for air and goes down again. Give a hold
   over 1.5 s a second pose that is lower, higher or turned. Any hold over about 0.6 s with nothing in it looks like a shop dummy: let
-  something small go on (the head sinks, a hand creeps nearer, a visible breath, a tremble). Fright that freezes still trembles.
+  something small go on (the head sinks, a hand creeps nearer, a visible breath, a tremble).
+  The opening counts: two seconds of standing before the first beat tell nothing. Fright that freezes still trembles.
 - **Fear gets smaller after the first shock.** The start may be big; what follows is closed. Hands come near the body and stay between
   it and the thing, elbows in, head down between raised shoulders, knees soft, the trunk turned a little away while the head stays on
   the thing. Arms that stay high or wide read as waving, cheering or a greeting. Leave a gap between the hands and the head, or the
@@ -149,7 +150,7 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `outline` (the poses and the middle of long holds): say what the character feels from the black shapes alone, as if you had never seen the plan. If you cannot, the pose is
   too small or hidden: push the spine, take the arms out of the body, or turn the character. Look from the side it will be
   filmed from (`angle`). Then ask what ELSE it could be: tired for sad, cheering for frightened, dancing for angry. Mend the cell that says so.
-- `sequence` (outlines, eight a second, numbered, 4 seconds a picture; ask again `from` the answer's `next`): the timing. Read it like a flick book. Does
+- `sequence` (outlines, eight a second unless `every` says otherwise, numbered, 32 to a picture; ask again `from` the answer's `next`): the timing. Read it like a flick book. Does
   something hurry, stop, hesitate or shake where you meant it to? A feeling often lives here and not in any pose: a sad body starts late,
   moves slowly and gives up halfway; a frightened one is still, then too quick, then still again, and trembles. If every cell differs from
   the last by the same amount, the timing is flat. A tremble is about as fast as this and hides from it: look at half a second of it with
