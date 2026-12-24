@@ -23,6 +23,7 @@ struct Broken {
     std::vector<float> smile;
     std::function<void(json&)> notes = [](json&) {};
     std::vector<double> strikes;
+    std::vector<std::pair<double, double>> trembles;
     bool loop = false;
 };
 
@@ -35,7 +36,7 @@ ai::PerformanceReport check(const std::string& name, const Broken& b) {
     const auto made = ai::readMadeTake(notes);
     INFO((made ? std::string{} : made.error().message));
     REQUIRE(made.has_value());
-    auto r = ai::checkTake(glb, *made, b.strikes, b.loop);
+    auto r = ai::checkTake(glb, *made, {b.strikes, b.trembles, b.loop});
     std::filesystem::remove(glb);
     INFO((r ? std::string{} : r.error().message));
     REQUIRE(r.has_value());
@@ -110,6 +111,61 @@ TEST_CASE("each fault is found, and nothing else is", "[ai][performance][adr3282
         CHECK(check("strike", b).findings.empty());
         b.strikes = {1.6};
         CHECK(codes(check("strike_elsewhere", b)) == std::set<std::string>{"turn"});
+    }
+    // ADR-3289: what a filmed clip is full of.
+    SECTION("a hand that is somewhere else one frame later") {
+        Broken b;
+        const auto swing = [](float jump) {
+            return [jump](double t) {
+                auto p = atEase(t);
+                p[biped::ArmL].rotation = glm::angleAxis((0.3f * static_cast<float>(std::sin(3.0 * t))) + (t > 1.0 ? jump : 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+                return p;
+            };
+        };
+        b.pose = swing(0.0f);
+        CHECK(check("swing", b).findings.empty());
+        b.pose = swing(-0.35f);
+        only("jump", b);
+        b.strikes = {1.05};
+        CHECK(check("jump_strike", b).findings.empty());
+    }
+    SECTION("a step that takes one frame") {
+        Broken b;
+        const auto step = [](double seconds) {
+            return [seconds](double t) {
+                Stander s;
+                const double u = std::clamp((t - 1.0) / seconds, 0.0, 1.0);
+                s.left.x += 0.10f * static_cast<float>(u * u * (3.0 - (2.0 * u)));
+                s.left.y += 0.05f * static_cast<float>(std::sin(3.14159 * u));
+                return stand(s);
+            };
+        };
+        b.pose = step(0.3);
+        CHECK(check("step", b).findings.empty());
+        b.pose = step(0.02);
+        b.strikes = {1.0}; // no foot is excused for being quick
+        const auto r = check("quick step", b);
+        INFO(r.toJson().dump(1));
+        CHECK(codes(r) == std::set<std::string>{"foot_slide", "jump"}); // on the floor before it and after it
+    }
+    SECTION("a hand that shakes") {
+        Broken b;
+        const auto shake = [](float size) {
+            return [size](double t) {
+                auto p = atEase(t);
+                // a different amount each frame, there and back: no wave of its own
+                const auto f = static_cast<int>(std::lround(t * 30.0));
+                const float wild = static_cast<float>((f * 7919) % 13) / 6.0f - 1.0f;
+                p[biped::ArmL].rotation = glm::angleAxis((f % 2 == 0 ? size : -size) * (0.5f + (0.5f * wild)), glm::vec3(1.0f, 0.0f, 0.0f));
+                return p;
+            };
+        };
+        b.pose = shake(0.0005f);
+        CHECK(check("steady", b).findings.empty());
+        b.pose = shake(0.008f);
+        only("shake", b);
+        b.trembles = {{0.0, 2.0}}; // a performance may say it trembles
+        CHECK(check("tremble", b).findings.empty());
     }
     SECTION("an arm that grows") {
         Broken b;
@@ -347,4 +403,46 @@ TEST_CASE("a take's notes are read as untrusted", "[ai][performance][adr3282]") 
     bad([](json& n) { n["asked"] = {{{"joint", 3}}}; });
     bad([](json& n) { n["looks"] = {{{"joint", "head"}, {"what", "x"}, {"at", 0}, {"frame", 1}, {"point", {0, 0}}}}; });
     bad([](json& n) { n["face"] = {{"Smile", {0, 1}}}; }); // two weights for five frames
+}
+
+TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][performance][adr3289]") {
+    const auto at = [](float inwards) {
+        return [inwards](double t) {
+            auto p = atEase(t);
+            // The left hand's box, 6 cm wide, brought to the box at the spine.
+            const glm::vec3 to = glm::vec3(0.03f, 0.03f, 0.06f - (inwards * static_cast<float>(std::min(t, 1.0)))) - p[biped::ArmL].position;
+            p[biped::HandL].position = to;
+            return p;
+        };
+    };
+    const std::vector<ai::BodyPart> arms{{"the left hand", {"hand.l"}}};
+    const std::vector<ai::BodyPart> body{{"the trunk", {"hips", "spine"}}, {"the head", {"head"}}};
+    const auto measure = [&](const std::string& name, float inwards) {
+        const auto glb = writeRigGlb("inside_" + name, biped::joints(), {clipOf("act", at(inwards), 61)});
+        const auto made = ai::readMadeTake(notesOf("act", at(inwards), 61));
+        REQUIRE(made.has_value());
+        auto r = ai::measureInside(glb, *made, {}, arms, body);
+        std::filesystem::remove(glb);
+        INFO((r ? std::string{} : r.error().message));
+        REQUIRE(r.has_value());
+        ai::PerformanceReport report;
+        ai::findInside(report, *made, *r);
+        return std::pair{*r, report};
+    };
+    const auto [none, clean] = measure("not", -0.01f);
+    CHECK(none.empty());
+    CHECK(clean.findings.empty());
+    const auto [some, touched] = measure("a_little", 0.02f);
+    REQUIRE(some.size() == 1);
+    CHECK(some.front().in == "the trunk");
+    CHECK(some.front().depth > 0.0f);
+    CHECK(some.front().depth <= 0.0301f); // the boxes are 6 cm
+    CHECK(touched.findings.empty());      // fur and sleeves give that much
+    const std::vector<ai::Inside> deep{{"the left hand", "the trunk", "hand.l", 0.08f, 0.5}};
+    const auto made = ai::readMadeTake(notesOf("act", at(0.0f), 61));
+    REQUIRE(made.has_value());
+    ai::PerformanceReport report;
+    ai::findInside(report, *made, deep);
+    REQUIRE(report.findings.size() == 1);
+    CHECK(report.findings.front().code == "inside");
 }

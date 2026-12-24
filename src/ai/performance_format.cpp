@@ -363,7 +363,7 @@ void curveInto(Reader& r, json& to, const json& from, const char* key, const std
 json clip(Reader& r, const json& c, const std::string& where, double seconds, const PerformanceRules& rules, std::set<std::string>& used,
           bool hasPath) {
     json out = json::object();
-    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "exaggerate", "hold"})) {
+    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "smooth", "clear", "ground", "exaggerate", "hold"})) {
         return out;
     }
     const std::string name = c.contains("clip") && c["clip"].is_string() ? c["clip"].get<std::string>() : std::string{};
@@ -412,9 +412,22 @@ json clip(Reader& r, const json& c, const std::string& where, double seconds, co
     r.numberInto(out, c, "speed", where, 0.1, 5.0);
     r.numberInto(out, c, "from", where, 0.0, 600.0);
     r.flagInto(out, c, "hold", where);
+    r.flagInto(out, c, "clear", where);
+    r.flagInto(out, c, "ground", where);
     r.wordInto(out, c, "pace", where, {"path"});
     if (out.contains("pace") && !hasPath) {
         r.problem(where + ".pace", "needs a `path` to follow");
+    }
+    if (const auto it = c.find("smooth"); it != c.end() && it->is_object()) {
+        json calm = json::object();
+        if (r.object(*it, where + ".smooth", kParts)) {
+            for (const std::string& p : kParts) {
+                r.numberInto(calm, *it, p.c_str(), where + ".smooth", 1.0, 14.0);
+            }
+        }
+        out["smooth"] = std::move(calm);
+    } else {
+        r.numberInto(out, c, "smooth", where, 1.0, 14.0);
     }
     if (const auto it = c.find("exaggerate"); it != c.end() && r.object(*it, where + ".exaggerate", kParts)) {
         json more = json::object();

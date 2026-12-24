@@ -7,8 +7,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -111,8 +114,26 @@ json clapping() {
                  {"at": 1.0, "hands": {"L": {"meet": "clap"}}}, {"at": 1.2, "hands": {"L": {"meet": "clap"}}}, {"at": 1.9, "hands": {"L": {"on": "side"}}}]}}})");
 }
 
+// Both feet off the ground, up and forward, a hand held to the belly all the way.
+json leapt() {
+    return json::parse(R"({"seconds": 2.6, "why": "There is a puddle, and it had a large lunch.", "path": [{"at": 0}, {"at": 0.9}, {"at": 1.3, "forward": 0.9}, {"at": 2.6, "forward": 0.9}],
+      "poses": [{"at": 0, "hands": {"L": {"on": "belly"}}},
+                {"at": 0.9, "takes": 0.4, "hips": [0, 0, -0.2], "spine": [18, 0, 0], "hands": {"L": {"on": "belly"}}},
+                {"at": 1.1, "takes": 0.2, "strike": true, "hips": [0, 0, 0.12], "spine": [0, 0, 0], "feet": {"L": {"up": 0.2}, "R": {"up": 0.2}}, "hands": {"L": {"on": "belly"}}},
+                {"at": 1.3, "takes": 0.2, "strike": true, "hips": [0, 0, -0.1], "spine": [10, 0, 0], "feet": {"L": {}, "R": {}}, "hands": {"L": {"on": "belly"}}},
+                {"at": 1.5, "takes": 0.2, "hips": [0, 0, -0.22], "spine": [20, 0, 0], "hands": {"L": {"on": "belly"}}},
+                {"at": 2.3, "hips": [0, 0, 0], "spine": [0, 0, 0], "hands": {"L": {"on": "belly"}}}]})");
+}
+// A hand flat on a wall in front of it, while the body is carried past by its path.
+json leaning() {
+    return json::parse(R"({"name": "lean", "place": {"plain": {"at": [0, 0]}}, "things": {"wall": {"at": [0, 0.62], "size": [3, 2.4, 0.1]}},
+      "meets": {"flat": {"from": 0.8, "to": 1.8, "hands": ["plain.R", "wall"], "point": [-0.2, 1.4, 0.57], "normal": [0, 0, 1]}},
+      "cast": {"plain": {"seconds": 2.6, "why": "It listens along the wall.", "path": [{"at": 0}, {"at": 0.8}, {"at": 1.8, "left": 0.16}, {"at": 2.6, "left": 0.16}],
+        "poses": [{"at": 0}, {"at": 0.8, "hands": {"R": {"meet": "flat"}}}, {"at": 1.8, "hands": {"R": {"meet": "flat"}}}, {"at": 2.5, "hands": {"R": {"on": "side"}}}]}}})");
+}
+
 // A capture of one second as a .bvh, in centimetres: a body that raises its right arm to the side. Its one motion is called after the file.
-std::string captured() {
+std::string captured(double wild = 0.0) { // `wild`: degrees every joint is off by, another amount each frame
     struct Joint {
         const char* name;
         int depth;
@@ -147,7 +168,8 @@ std::string captured() {
         for (std::size_t i = 1; i < kJoints.size(); ++i) {
             const std::string_view name = kJoints[i].name;
             const int turn = name == "LeftArm" ? -80 : name == "RightArm" ? 80 - 3 * f : 0;
-            out += fmt::format(" {} 0 0", turn);
+            const double off = wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
+            out += fmt::format(" {:.3f} 0 0", turn + off);
         }
         out += "\n";
     }
@@ -203,6 +225,27 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         const json raised = json::parse(std::ifstream(project / "art/performances" / who / "raise/take-001/made.json"));
         const std::string hand = seen.at("roles").at("joints").at("hand.R");
         CHECK(raised.at("joints").at(hand).back().at(1).get<double>() - raised.at("joints").at(hand).front().at(1).get<double>() > 0.3); // up by more than 30 cm
+        // The same capture with every joint wild: found, taken off by `smooth`, and the arm still arrives when it did (ADR-3289).
+        std::ofstream(project / ("references/wild-" + who + ".bvh")) << captured(1.5);
+        call("motion.add", {{"file", "references/wild-" + who + ".bvh"}, {"name", "wild-" + who}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
+        const auto raise = [&](const json& clip) {
+            const json take = call("performance.build", {{"character", who}, {"name", "wild"}, {"performance", json{{"seconds", 1.0}, {"why", "It is asked who did it."}, {"poses", {{{"at", 0}}}}, {"clips", {clip}}}}});
+            const json made = json::parse(std::ifstream(project / "art/performances" / who / "wild" / fmt::format("take-{:03d}", take.at("take").get<int>()) / "made.json"));
+            double off = 0.0; // from the clean capture's hand
+            for (std::size_t f = 3; f < 28; ++f) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    off = std::max(off, std::abs(made.at("joints").at(hand)[f][k].get<double>() - raised.at("joints").at(hand)[f][k].get<double>()));
+                }
+            }
+            const json& found = take.at("check").at("findings");
+            return std::pair{std::ranges::any_of(found, [](const json& f) { return f.at("code") == "shake"; }), off};
+        };
+        const auto rough = raise({{"clip", "wild-" + who}, {"at", 0}, {"until", 1.0}});
+        const auto calm = raise({{"clip", "wild-" + who}, {"at", 0}, {"until", 1.0}, {"smooth", 6}});
+        INFO(who << " off by " << rough.second << " and smoothed " << calm.second);
+        CHECK(rough.first);
+        CHECK(!calm.first);
+        CHECK(calm.second < 0.02);
         for (const auto& [name, spec] : {std::pair{"ill", handMade()}, std::pair{"goes", walked()}}) {
             const json take = call("performance.build", {{"character", who}, {"name", name}, {"performance", spec}});
             INFO(who << " " << name << " " << take.at("check").dump(1));
@@ -223,6 +266,40 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(std::abs(far.at("travels").get<double>() - 2.7 * 1.2) < 0.25);
         const json actor = call("performance.actor", {{"character", who}, {"name", "goes"}, {"node", who}, {"start", 1}});
         CHECK(actor.at("actor").at("keys").size() > 2);
+    }
+    // A leap is one for a body on a path, and a hand on the belly stays on it as it bends.
+    const json leap = call("performance.build", {{"character", "plain"}, {"name", "leap"}, {"performance", leapt()}});
+    INFO(leap.at("check").dump(1));
+    const json flight = json::parse(std::ifstream(project / "art/performances/plain/leap/take-001/made.json"));
+    double lowest = 9.0;
+    for (const char* foot : {"LeftFoot", "RightFoot"}) {
+        const json& at = flight.at("joints").at(foot);
+        lowest = std::min(lowest, at[33][1].get<double>() - at[0][1].get<double>());
+    }
+    CHECK(lowest > 0.12); // both are up at 1.1 s
+    CHECK(leap.at("check").at("measured").at("footSlideMm").get<double>() < 20.0);
+    const auto belly = [&](std::size_t f) { // the hand in the lower trunk's own space
+        glm::vec3 p[3];
+        const char* names[3] = {"LeftHand", "Spine", "Chest"};
+        for (int i = 0; i < 3; ++i) {
+            const json& v = flight.at("joints").at(names[i])[f];
+            p[i] = {v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+        }
+        const glm::vec3 up = glm::normalize(p[2] - p[1]);
+        const glm::vec3 to = p[0] - p[1];
+        return glm::vec2(glm::dot(to, up), glm::length(to - up * glm::dot(to, up)));
+    };
+    for (const std::size_t f : {27U, 33U, 39U, 45U}) {
+        CHECK(glm::length(belly(f) - belly(3)) < 0.02f);
+    }
+    // A hand on a wall stays where it lies while the path carries the body past it.
+    const json lean = call("performance.build", leaning());
+    const json& wall = (lean.contains("takes") ? lean.at("takes")[0] : lean).at("check").at("measured").at("meets")[0];
+    INFO(wall.dump(1));
+    CHECK(wall.at("movedMm").get<double>() < 5.0);
+    for (const json& m : wall.at("moments")) {
+        CHECK(m.at("apartMm").get<double>() < 5.0);
+        CHECK(m.at("insideMm").get<double>() < 5.0);
     }
     const json both = call("performance.build", clapping());
     for (const json& one : both.at("takes")) {
