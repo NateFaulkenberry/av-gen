@@ -1,5 +1,5 @@
 """The Sasquatch on a skeleton that bends where the body bends (character animation, plan section 9): the v1 model's own meshes, materials and
-textures, unchanged, with new joints and new skin weights. The v1 file is only read.
+textures, unchanged but for a scrap of the scan that floated beside the left hand, with new joints and new skin weights. The v1 file is only read.
 
     Blender -b --factory-startup --python examples/strange-attractor/hero/build_sasquatch_v2.py -- <sasquatch-a-v1.glb> <out.glb>
 
@@ -11,6 +11,7 @@ The file has no clips: v1's idle comes over with motion.add and performance.buil
 """
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.kdtree import KDTree
@@ -41,6 +42,51 @@ def only(*objects):
         o.select_set(o in objects)
     bpy.context.view_layer.objects.active = objects[-1]
 
+
+def pieces(count, pairs):
+    root = list(range(count))
+
+    def find(a):
+        while root[a] != a:
+            root[a] = root[root[a]]
+            a = root[a]
+        return a
+
+    for a, b in pairs:
+        root[find(a)] = find(b)
+    return [find(i) for i in range(count)]
+
+
+# ---- what the scan left in the air: skin that touches no other skin, and the fur that grew on it ----
+at = [body.matrix_world @ v.co for v in body.data.vertices]
+skin = KDTree(len(at))
+for i, p in enumerate(at):
+    skin.insert(p, i)
+skin.balance()
+joined = [tuple(e.vertices) for e in body.data.edges] + [(i, j) for i, p in enumerate(at) for _, j, _ in skin.find_range(p, 1e-5)]  # the file splits points at seams
+piece = pieces(len(at), joined)
+whole = max(set(piece), key=piece.count)
+
+
+def drop(o, points):
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in points], context="VERTS")
+    bm.to_mesh(o.data)
+    bm.free()
+    print("dropped", len(points), "loose points of", o.name)
+
+
+for o in meshes:
+    if o is not body:
+        lock = pieces(len(o.data.vertices), [tuple(e.vertices) for e in o.data.edges])
+        nearest = {}
+        for v in o.data.vertices:
+            _, i, far = skin.find(o.matrix_world @ v.co)
+            nearest[lock[v.index]] = min(nearest.get(lock[v.index], (far, i)), (far, i))
+        drop(o, [i for i, k in enumerate(lock) if piece[nearest[k][1]] != whole])
+drop(body, [i for i, k in enumerate(piece) if k != whole])
 
 # ---- the skeleton ----
 data = bpy.data.armatures.new("rig2")
@@ -139,26 +185,15 @@ for o in meshes:
     if o is body:
         continue
     points = [skin.find(o.matrix_world @ v.co) for v in o.data.vertices]
-    root = list(range(len(points)))
-
-    def find(a):
-        while root[a] != a:
-            root[a] = root[root[a]]
-            a = root[a]
-        return a
-
-    for e in o.data.edges:
-        a, b = find(e.vertices[0]), find(e.vertices[1])
-        if a != b:
-            root[a] = b
+    lock = pieces(len(points), [tuple(e.vertices) for e in o.data.edges])
     locks = {}
-    for i in range(len(points)):
-        locks.setdefault(find(i), []).append(i)
+    for i, k in enumerate(lock):
+        locks.setdefault(k, []).append(i)
     if max(len(v) for v in locks.values()) < 200:  # cards: a lock moves as one with the skin it grows from
         nearest = {}
         for r, of in locks.items():
             nearest[r] = weights[min((points[i] for i in of), key=lambda x: x[2])[1]]
-        give(o, [nearest[find(i)] for i in range(len(points))])
+        give(o, [nearest[k] for k in lock])
     else:
         give(o, [weights[p[1]] for p in points])
 
