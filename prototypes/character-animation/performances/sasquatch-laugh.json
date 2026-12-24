@@ -1,0 +1,478 @@
+{
+ "seconds": 7.0,
+ "why": "A very big body laughs slowly and from the belly: it rocks back, holds its stomach, and the ground feels it. Nothing is quick except the first bark.",
+ "style": {
+  "spine_lag": 0.12,
+  "head_lag": 0.18,
+  "hand_lag": 0.16,
+  "laugh": {
+   "chest": 6,
+   "shoulders": 7,
+   "head": -4,
+   "drop": 0.02
+  }
+ },
+ "poses": [
+  {
+   "at": 0,
+   "say": "still being the monster",
+   "hips": [
+    0,
+    0.05,
+    -0.08
+   ],
+   "spine": [
+    22,
+    0,
+    0
+   ],
+   "head": [
+    -14,
+    0,
+    0
+   ],
+   "shoulders": [
+    14,
+    12
+   ],
+   "feet": {
+    "L": {
+     "out": 0.1,
+     "turn": 14
+    },
+    "R": {
+     "out": 0.1,
+     "forward": -0.12,
+     "turn": -18
+    }
+   },
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.45,
+      0.45,
+      -0.75
+     ],
+     "fingers": [
+      -0.1,
+      0.5,
+      -0.8
+     ],
+     "palm": [
+      -0.8,
+      0.3,
+      -0.3
+     ],
+     "elbow": [
+      1,
+      -0.4,
+      0
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.5,
+      0.4,
+      -0.72
+     ],
+     "fingers": [
+      -0.1,
+      0.5,
+      -0.8
+     ],
+     "palm": [
+      -0.8,
+      0.3,
+      -0.3
+     ],
+     "elbow": [
+      1,
+      -0.4,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "at": 1.0,
+   "say": "the menace leaks out of the shoulders first",
+   "hips": [
+    0.03,
+    0,
+    -0.03
+   ],
+   "spine": [
+    10,
+    6,
+    0
+   ],
+   "head": [
+    4,
+    10,
+    5
+   ],
+   "shoulders": [
+    -2,
+    2
+   ],
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.3,
+      0.25,
+      -0.9
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0,
+      0
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.3,
+      0.2,
+      -0.92
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "at": 1.7,
+   "say": "a breath the size of a barrel",
+   "hips": [
+    0.02,
+    -0.05,
+    0.0
+   ],
+   "hips_turn": [
+    -6,
+    0,
+    2
+   ],
+   "spine": [
+    -16,
+    4,
+    2
+   ],
+   "head": [
+    -12,
+    6,
+    4
+   ],
+   "shoulders": [
+    12,
+    -4
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.45,
+      0.45,
+      -0.7
+     ],
+     "fingers": [
+      0,
+      0.5,
+      -0.9
+     ],
+     "palm": [
+      -1,
+      0,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "at": 2.4,
+   "say": "ho: rocks back, both hands to the belly",
+   "hips": [
+    -0.03,
+    -0.1,
+    -0.05
+   ],
+   "hips_turn": [
+    -10,
+    0,
+    -3
+   ],
+   "spine": [
+    -14,
+    -4,
+    -4
+   ],
+   "head": [
+    -20,
+    -6,
+    -6
+   ],
+   "shoulders": [
+    4,
+    4
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "belly"
+    }
+   }
+  },
+  {
+   "at": 3.5,
+   "say": "tips forward with it",
+   "hips": [
+    0.05,
+    -0.08,
+    -0.1
+   ],
+   "hips_turn": [
+    14,
+    0,
+    3
+   ],
+   "spine": [
+    24,
+    6,
+    4
+   ],
+   "head": [
+    10,
+    6,
+    6
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "thigh"
+    }
+   }
+  },
+  {
+   "at": 4.4,
+   "say": "slaps the thigh, big and late",
+   "hips": [
+    0.05,
+    -0.08,
+    -0.09
+   ],
+   "hips_turn": [
+    12,
+    0,
+    3
+   ],
+   "spine": [
+    16,
+    -10,
+    -2
+   ],
+   "head": [
+    -6,
+    -4,
+    4
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.75,
+      0.35,
+      -0.55
+     ],
+     "fingers": [
+      0.5,
+      0.4,
+      -0.7
+     ],
+     "palm": [
+      -0.3,
+      -0.4,
+      -1
+     ],
+     "elbow": [
+      1,
+      -0.4,
+      0.1
+     ]
+    }
+   }
+  },
+  {
+   "at": 4.75,
+   "say": "slap",
+   "hips": [
+    0.05,
+    -0.09,
+    -0.13
+   ],
+   "hips_turn": [
+    16,
+    0,
+    3
+   ],
+   "spine": [
+    24,
+    4,
+    3
+   ],
+   "head": [
+    8,
+    4,
+    6
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "on": "thigh"
+    }
+   }
+  },
+  {
+   "at": 5.9,
+   "say": "stands into it, shaking its head at the whole thing",
+   "hips": [
+    0.02,
+    -0.02,
+    -0.03
+   ],
+   "hips_turn": [
+    0,
+    0,
+    1
+   ],
+   "spine": [
+    2,
+    8,
+    2
+   ],
+   "head": [
+    6,
+    18,
+    8
+   ],
+   "shoulders": [
+    2,
+    2
+   ],
+   "hands": {
+    "L": {
+     "on": "belly"
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.3,
+      0.2,
+      -0.92
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "at": 6.6,
+   "say": "and back the other way",
+   "head": [
+    6,
+    -8,
+    4
+   ],
+   "spine": [
+    4,
+    0,
+    0
+   ]
+  }
+ ],
+ "layers": [
+  {
+   "laugh": [
+    1.05,
+    1.5
+   ],
+   "size": 0.5,
+   "hz": 3.4
+  },
+  {
+   "laugh": [
+    2.35,
+    3.6
+   ],
+   "size": 1.9,
+   "hz": 3.1
+  },
+  {
+   "laugh": [
+    3.7,
+    4.4
+   ],
+   "size": 1.7,
+   "hz": 3.2
+  },
+  {
+   "laugh": [
+    4.8,
+    5.9
+   ],
+   "size": 1.5,
+   "hz": 3.0
+  },
+  {
+   "laugh": [
+    6.1,
+    6.7
+   ],
+   "size": 0.7,
+   "hz": 3.0
+  },
+  {
+   "breath": [
+    0,
+    7
+   ],
+   "size": 1.2,
+   "every": 4.2
+  }
+ ]
+}

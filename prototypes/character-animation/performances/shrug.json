@@ -1,0 +1,399 @@
+{
+ "seconds": 3.6,
+ "why": "From Darwin's plate VI, figure 4 (1872, public domain), and the text beside it: shoulders up, elbows turned in, open hands turned out, head thrown a little to one side.",
+ "reference": {
+  "what": "The Expression of the Emotions in Man and Animals, plate VI, figure 4",
+  "copied": "head to one side with the chin forward; shoulders to the ears; upper arms close to the ribs; forearms forward and out; palms shown, fingers falling",
+  "not copied": "timing: a photograph has none, so the dip before, the hold and the drop are invented"
+ },
+ "style": {
+  "spine_lag": 0.05,
+  "head_lag": 0.09,
+  "hand_lag": 0.05
+ },
+ "poses": [
+  {
+   "at": 0,
+   "say": "neutral",
+   "hips": [
+    0.03,
+    0,
+    -0.01
+   ],
+   "spine": [
+    0,
+    0,
+    -2
+   ],
+   "head": [
+    0,
+    0,
+    2
+   ],
+   "feet": {
+    "L": {
+     "out": 0.03,
+     "turn": 8
+    },
+    "R": {
+     "out": 0.03,
+     "forward": 0.04,
+     "turn": -10
+    }
+   },
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    }
+   },
+   "curl": 0.35
+  },
+  {
+   "at": 0.55,
+   "say": "sinks first, hands start to turn",
+   "hips": [
+    0.02,
+    0,
+    -0.03
+   ],
+   "spine": [
+    5,
+    0,
+    0
+   ],
+   "head": [
+    6,
+    0,
+    0
+   ],
+   "shoulders": [
+    -5,
+    3
+   ],
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 0.95,
+   "say": "what can you do",
+   "hips": [
+    0.04,
+    0.02,
+    -0.02
+   ],
+   "hips_turn": [
+    4,
+    0,
+    3
+   ],
+   "spine": [
+    7,
+    4,
+    -3
+   ],
+   "head": [
+    -6,
+    6,
+    -20
+   ],
+   "shoulders": [
+    26,
+    4
+   ],
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.18,
+      0.5,
+      -0.62
+     ],
+     "fingers": [
+      0.5,
+      0.75,
+      -0.35
+     ],
+     "palm": [
+      0.25,
+      0.55,
+      1
+     ],
+     "elbow": [
+      0.15,
+      -0.8,
+      -0.7
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.24,
+      0.5,
+      -0.55
+     ],
+     "fingers": [
+      0.5,
+      0.75,
+      -0.35
+     ],
+     "palm": [
+      0.25,
+      0.55,
+      1
+     ],
+     "elbow": [
+      0.15,
+      -0.8,
+      -0.7
+     ]
+    }
+   },
+   "curl": 0.18
+  },
+  {
+   "at": 1.75,
+   "say": "holds it, one more small push up",
+   "hips": [
+    0.045,
+    0.02,
+    -0.02
+   ],
+   "spine": [
+    8,
+    5,
+    -3
+   ],
+   "head": [
+    -8,
+    8,
+    -23
+   ],
+   "shoulders": [
+    29,
+    4
+   ],
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.5,
+      -0.6
+     ],
+     "fingers": [
+      0.5,
+      0.75,
+      -0.35
+     ],
+     "palm": [
+      0.25,
+      0.55,
+      1
+     ],
+     "elbow": [
+      0.15,
+      -0.8,
+      -0.7
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.27,
+      0.5,
+      -0.52
+     ],
+     "fingers": [
+      0.5,
+      0.75,
+      -0.35
+     ],
+     "palm": [
+      0.25,
+      0.55,
+      1
+     ],
+     "elbow": [
+      0.15,
+      -0.8,
+      -0.7
+     ]
+    }
+   },
+   "curl": 0.12
+  },
+  {
+   "at": 2.15,
+   "say": "dropped, heavily",
+   "hips": [
+    0.03,
+    0,
+    -0.03
+   ],
+   "hips_turn": [
+    0,
+    0,
+    2
+   ],
+   "spine": [
+    5,
+    0,
+    -1
+   ],
+   "head": [
+    7,
+    0,
+    -6
+   ],
+   "shoulders": [
+    -7,
+    2
+   ],
+   "hands": {
+    "L": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    },
+    "R": {
+     "at": "shoulder",
+     "place": [
+      0.2,
+      0.12,
+      -0.94
+     ],
+     "fingers": [
+      0,
+      0.2,
+      -1
+     ],
+     "palm": [
+      -1,
+      0.1,
+      0
+     ]
+    }
+   },
+   "curl": 0.3
+  },
+  {
+   "at": 2.6,
+   "say": "settled",
+   "hips": [
+    0.03,
+    0,
+    -0.01
+   ],
+   "spine": [
+    1,
+    0,
+    -2
+   ],
+   "head": [
+    1,
+    0,
+    -2
+   ],
+   "shoulders": [
+    0,
+    0
+   ]
+  },
+  {
+   "at": 3.6
+  }
+ ],
+ "layers": [
+  {
+   "breath": [
+    0,
+    3.6
+   ],
+   "size": 0.7,
+   "every": 3
+  }
+ ]
+}
