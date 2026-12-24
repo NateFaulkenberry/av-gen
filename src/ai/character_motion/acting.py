@@ -360,6 +360,33 @@ def feet(char, spec):
     return ground
 
 
+def eased(keys, what, n, fps):
+    """One number of a foot on every frame, going over from pose to pose: what the pose says on its second, and not all at once there."""
+    out = np.full(n, float(keys[0][1].get(what, 0.0)))
+    t = np.arange(n) / fps
+    for (t0, a), (t1, b) in zip(keys, keys[1:]):
+        x, y = a.get(what, 0.0), b.get(what, 0.0)
+        if x != y:
+            u = np.clip((t - t1) / min(t1 - t0, 0.24) + 1, 0, 1)
+            out = np.where(u > 0, x + (y - x) * u * u * (3 - 2 * u), out)
+    return out
+
+
+def leaps(spec, own, n, fps):
+    """[(the frame both feet leave the ground, the frame they are back)]: the stretches where the poses have both feet up."""
+    out, off, before = [], None, 0.0
+    air = lambda t: all(next(v for x, v in reversed(own[s]) if x <= t + 1e-6).get("up", 0.0) > 0.05 for s, _ in SIDES)
+    for p in spec.get("poses", []):
+        up = air(p["at"])
+        if up and off is None:
+            off = max(before, p["at"] - min(p.get("takes", 0.7), 0.24))
+        elif off is not None and not up:
+            out.append((int(round(off * fps)), min(int(round(p["at"] * fps)), n - 1)))
+            off = None
+        before = p["at"]
+    return out
+
+
 def walked(char, spec, P, stand=0.17):
     """Feet for a body that goes somewhere with no clip to walk it: each foot stands until the body has left it behind or turned away from it, and
     then steps ahead to where it will be wanted. Turning on the spot, a step back and a shuffle come out of the same rule."""
@@ -380,12 +407,33 @@ def walked(char, spec, P, stand=0.17):
         c, z = math.cos(math.radians(a)), math.sin(math.radians(a))
         return np.array([x + c * q.x - z * q.y, y + z * q.x + c * q.y, a + o.get("turn", 0.0)])
     v = np.concatenate([[0], np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1)]) * fps
+    lifted = {s: {k: eased(own[s], k, n, fps) for k in ("up", "pitch")} for s, _ in SIDES}
+    flights = leaps(spec, own, n, fps)
     track = {s: np.zeros((n, 5)) for s, _ in SIDES}  # x, y, turn, up, pitch
     at = {s: ideal(s, 0) for s, _ in SIDES}
     swing, last = None, "R"
     stands = {s: [] for s, _ in SIDES}
     since = {"L": 0, "R": 0}
+    fly = None
     for i in range(n):
+        if fly is None and flights and i >= flights[0][0]:
+            a, b = flights.pop(0)
+            if swing:  # it was in the middle of a step: that foot leaves from where it had got to
+                at[swing[0]] = track[swing[0]][i - 1, :3].copy()
+            fly = a, b, {s: at[s].copy() for s, _ in SIDES}, {s: ideal(s, b) for s, _ in SIDES}
+            for s, _ in SIDES:
+                if not (swing and swing[0] == s):
+                    stands[s].append((since[s], i))
+            swing = None
+        if fly:  # nothing holds a body in the air: both feet go with it, and come down together
+            a, b, p, q = fly
+            u = min(1.0, (i - a) / max(1, b - a))
+            for s, _ in SIDES:
+                track[s][i, :3] = p[s] + (q[s] - p[s]) * u
+            if i >= b:
+                at, fly = {s: q[s] for s, _ in SIDES}, None
+                since = {s: i for s, _ in SIDES}
+            continue
         if swing is None:
             ahead = min(i + 4, n - 1)
             miss = {}
@@ -419,12 +467,11 @@ def walked(char, spec, P, stand=0.17):
         rest, r = char.rest[b], char.J["foot." + s]
         loc, turn = [], []
         for i in range(n):
-            o = told(s, i)
             c, z = math.cos(math.radians(-P[i, 2])), math.sin(math.radians(-P[i, 2]))
             x, y = T[i, 0] - P[i, 0], T[i, 1] - P[i, 1]
-            loc.append(rest.to_3x3().inverted() @ Vector((c * x - z * y - r.x, z * x + c * y - r.y, T[i, 3] + o.get("up", 0.0))))
+            loc.append(rest.to_3x3().inverted() @ Vector((c * x - z * y - r.x, z * x + c * y - r.y, T[i, 3] + lifted[s]["up"][i])))
             rq = rest.to_quaternion()
-            q = rq.inverted() @ rot(T[i, 4] + o.get("pitch", 0.0), T[i, 2] - P[i, 2], 0) @ rq
+            q = rq.inverted() @ rot(T[i, 4] + lifted[s]["pitch"][i], T[i, 2] - P[i, 2], 0) @ rq
             if turn:
                 q.make_compatible(turn[-1])
             turn.append(q)
