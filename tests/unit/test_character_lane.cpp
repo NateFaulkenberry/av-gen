@@ -225,6 +225,8 @@ TEST_CASE("a take can be looked at eight times a second, a few seconds a picture
     OK(first);
     REQUIRE(job.at("times").size() == 32);
     CHECK(job.at("times")[1] == 0.125);
+    OK(d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}, {"from", 1}, {"to", 1.4}, {"every", 0.1}}));
+    CHECK(job.at("times").size() == 5);
     CHECK(first.result.at("next") == 4.0);
     const auto rest = d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}, {"from", first.result.at("next")}});
     OK(rest);

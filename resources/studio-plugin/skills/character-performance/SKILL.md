@@ -50,7 +50,12 @@ What makes a body look alive:
   foot, head, a look, again. Joy opens upwards and is quick. Before you go on, name the feeling a stranger would confuse yours with, and add the
   one thing that rules it out.
 - **A long hold still changes level.** Someone bent over laughing sinks, comes half up for air and goes down again. Give a hold
-  over 1.5 s a second pose that is lower, higher or turned.
+  over 1.5 s a second pose that is lower, higher or turned. Any hold over about 0.6 s with nothing in it looks like a shop dummy: let
+  something small go on (the head sinks, a hand creeps nearer, a visible breath, a tremble). Fright that freezes still trembles.
+- **Fear gets smaller after the first shock.** The start may be big; what follows is closed. Hands come near the body and stay between
+  it and the thing, elbows in, head down between raised shoulders, knees soft, the trunk turned a little away while the head stays on
+  the thing. Arms that stay high or wide read as waving, cheering or a greeting. Leave a gap between the hands and the head, or the
+  shape says headache.
 - **Arms leave the outline.** A hand in front of the chest or belly disappears from the front, and an arm along the body
   disappears in profile. On a bulky or furry body especially, take the elbows out, raise a hand beside the head, lean the
   trunk so a gap opens.
@@ -94,7 +99,7 @@ degrees. Left and right are the character's own. Three angles are always `[pitch
 | `strike` | true for a sudden move that is meant (a shock, a slap): the measuring then allows a snap there |
 | `lead` | seconds by which the head goes before the body (0 to 0.5): it notices, then turns |
 | `weight` | -1 all on its right foot, 0 on both, 1 all on its left. The hips move over the foot by themselves |
-| `hips` | `[left, forward, up]` from there. `[0, 0, -0.1]` bends the knees; a deep crouch is about -0.35 |
+| `hips` | `[left, forward, up]` from there. `[0, 0, -0.1]` bends the knees; a deep crouch is about -0.35 (on short legs, or with the hips going back too, that is a sit) |
 | `hips_turn`, `spine`, `head` | angles. The spine's are for the whole trunk; the head's are on top of the trunk's. Bending over is `hips_turn` 30 and `spine` 40 with the hips going back (`forward` -0.15) |
 | `shoulders` | `[up, forward]` degrees for both, or `{"L": [..], "R": [..]}` |
 | `hands` | `{"L": ..., "R": ...}`, below |
@@ -147,7 +152,8 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `sequence` (outlines, eight a second, numbered, 4 seconds a picture; ask again `from` the answer's `next`): the timing. Read it like a flick book. Does
   something hurry, stop, hesitate or shake where you meant it to? A feeling often lives here and not in any pose: a sad body starts late,
   moves slowly and gives up halfway; a frightened one is still, then too quick, then still again, and trembles. If every cell differs from
-  the last by the same amount, the timing is flat.
+  the last by the same amount, the timing is flat. A tremble is about as fast as this and hides from it: look at half a second of it with
+  `"every": 0.0667`. If the hands do not visibly differ from cell to cell there, raise its `size`.
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 

@@ -175,9 +175,13 @@ def tremble(char, seconds, b):
     d = (np.sin(2 * np.pi * hz * 0.81 * t + 0.4) + 0.6 * np.sin(2 * np.pi * hz * 1.13 * t)) * w / 1.6
     o = np.zeros(n)
     tr = {x: np.stack([c * 1.2 / len(char.spine), d * 1.2 / len(char.spine), o], 1) for x in char.spine}
-    tr["head"] = np.stack([d * 1.2, c * 1.5, o], 1)
+    tr["head"] = np.stack([d * 2.5, c * 3.5, o], 1)
     for s, k in SIDES:
         tr["shoulder." + s] = np.stack([o, d * 1.0, -k * c * 2.0], 1)
+        # a hand that is held somewhere shakes there: turning the arm's bones would not move it
+        u, v = (c, d) if k > 0 else (d, c)  # and the two do not shake as one
+        tr["ik_hand." + s] = np.stack([u * 4.0, v * 4.0, o], 1)
+        tr[("move", "ik_hand." + s)] = np.stack([0.5 * v, 0.3 * u, u], 1) * 0.07 * char.arm_len
         tr["hand." + s] = np.stack([c * 3.0, d * 3.0, o], 1)
     return layer_action(char, "tremble", seconds, tr)
 
