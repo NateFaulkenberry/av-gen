@@ -359,3 +359,107 @@ TEST_CASE("a model or effort change reads as one short line, in Settings' own na
     CHECK(lines.size() >= 1);
     CHECK(lines.front() == "Engine agent model: " + modelDisplayName(before.front().model) + " \xe2\x86\x92 Haiku");
 }
+
+// ---- what a request spent (ADR-3275) -----------------------------------------------------------------------------------
+
+namespace {
+
+// Claude Code 2.1.357's own lines (cut down to the fields read here), from two requests in one conversation, the second after a
+// resume; the Messages API was a stand-in that counted what it sent, which is what the numbers below are.
+std::vector<std::vector<json>> usageStream() {
+    std::ifstream in(fs::path(AVGEN_SOURCE_DIR) / "tests" / "data" / "ai" / "claude-usage-stream.jsonl");
+    REQUIRE(in.good());
+    std::vector<std::vector<json>> requests(1);
+    for (std::string l; std::getline(in, l);) {
+        json j = json::parse(l);
+        if (j.at("type") == "avgen_test") {
+            requests.emplace_back();
+        } else {
+            requests.back().push_back(std::move(j));
+        }
+    }
+    REQUIRE(requests.size() == 2);
+    return requests;
+}
+
+void play(ai::DelegationLedger& ledger, const std::vector<json>& lines) {
+    ledger.reset();
+    for (const json& l : lines) {
+        ledger.observe(line(l));
+    }
+}
+
+} // namespace
+
+TEST_CASE("Each agent's tokens are what the model wrote, not the count a message began with", "[ai][delegation][usage][adr3275]") {
+    const auto requests = usageStream();
+    ai::DelegationLedger ledger;
+    play(ledger, requests[0]);
+    auto t = ledger.totals();
+    CHECK(t.at("avgen").outputTokens == 301 + 302 + 307);
+    CHECK(t.at("art").outputTokens == 403 + 405); // on the orchestrator's model
+    CHECK(t.at("engine").outputTokens == 504 + 506);
+    CHECK(t.at("avgen").inputTokens == 6);
+    CHECK(t.at("art").inputTokens == 4);
+    CHECK(t.at("engine").cachedInputTokens == 66000);
+    CHECK(t.at("engine").cacheWriteTokens == 6600);
+    CHECK_FALSE(t.at("art").outputShared);
+    // The next request, on a resumed child, counts only itself, though Claude Code's totals go on.
+    play(ledger, requests[1]);
+    t = ledger.totals();
+    CHECK(t.size() == 1);
+    CHECK(t.at("avgen").outputTokens == 301);
+}
+
+TEST_CASE("What was spent before Studio started, or before an agent's result, is not guessed at", "[ai][delegation][usage][adr3275]") {
+    const auto requests = usageStream();
+    SECTION("the conversation of an earlier Studio run goes on: its first request counts only itself") {
+        ai::DelegationLedger ledger;
+        play(ledger, requests[1]);
+        CHECK(ledger.totals().at("avgen").outputTokens == 301);
+        play(ledger, requests[1]); // Claude Code's total has not moved: nothing is counted for an agent that is not there
+        CHECK(ledger.totals().size() == 1);
+    }
+    SECTION("stopped before the agents' work was counted: what the messages said stands") {
+        ai::DelegationLedger ledger;
+        std::vector<json> cut;
+        for (const json& l : requests[0]) {
+            if (l.at("type") == "result" && !cut.empty() && l.at("num_turns") == 0) {
+                break;
+            }
+            cut.push_back(l);
+        }
+        play(ledger, cut);
+        const auto t = ledger.totals();
+        CHECK(t.at("avgen").outputTokens == 603);
+        CHECK(t.at("art").outputTokens == 2);
+        CHECK(t.at("art").cachedInputTokens == 44000);
+    }
+}
+
+TEST_CASE("Two agents on one model: together exact, each a marked share", "[ai][delegation][usage][adr3275]") {
+    auto lines = usageStream()[0];
+    for (json& l : lines) { // as if Settings had put the engine agent on the art agent's model
+        std::string text = l.dump();
+        if (l.at("type") == "assistant") {
+            for (std::size_t at = 0; (at = text.find("claude-sonnet-5-6", at)) != std::string::npos;) {
+                text.replace(at, 17, "claude-haiku-5-5[1m]"); // and some lines name the variant
+            }
+            l = json::parse(text);
+        } else if (l.contains("modelUsage") && l["modelUsage"].contains("claude-sonnet-5-6")) {
+            for (const auto& [k, v] : l["modelUsage"]["claude-sonnet-5-6"].items()) {
+                l["modelUsage"]["claude-haiku-5-5"][k] = l["modelUsage"]["claude-haiku-5-5"][k].get<int>() + v.get<int>();
+            }
+            l["modelUsage"].erase("claude-sonnet-5-6");
+        }
+    }
+    ai::DelegationLedger ledger;
+    play(ledger, lines);
+    const auto t = ledger.totals();
+    CHECK(t.at("avgen").outputTokens == 910);
+    CHECK_FALSE(t.at("avgen").outputShared);
+    CHECK(t.at("art").outputTokens + t.at("engine").outputTokens == 808 + 1010);
+    CHECK(t.at("art").outputShared);
+    CHECK(ai::tokensJson(t.at("engine")).at("outShared") == true);
+    CHECK_FALSE(ai::tokensJson(t.at("avgen")).contains("outShared"));
+}

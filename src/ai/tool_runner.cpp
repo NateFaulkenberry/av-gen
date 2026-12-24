@@ -226,7 +226,7 @@ json byAgentOf(const DelegationLedger& ledger, const json& affected, double orch
         out[role] = json{{"toolCalls", t.toolCalls},
                          {"changedTargets", targets[role].size()},
                          {"jobs", jobs[role].size()},
-                         {"tokens", json{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}}},
+                         {"tokens", tokensJson(t)},
                          {"seconds", t.seconds}};
     }
     return out;
