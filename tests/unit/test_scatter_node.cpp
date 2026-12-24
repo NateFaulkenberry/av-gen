@@ -17,6 +17,7 @@
 #include "ui/edit_history.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 
 #include <array>
@@ -248,4 +249,111 @@ TEST_CASE("scene.create_node scatter refuses what it cannot place, and says why"
         std::ofstream(rig.folder / "art/out/text.points.json") << "rock rock rock";
         CHECK_FALSE(rig.scatter(json{{"points", "art/out/text.points.json"}}).success);
     }
+}
+
+namespace {
+// A tree of two parts whose leaves are a cutout and have the larger surface, so they are the part drawn first.
+void writeCutoutTree(Rig& rig, const std::string& name) {
+    std::array<testsupport::GlbMesh, 2> meshes;
+    meshes[0].node = meshes[0].material = "bark";
+    meshes[0].color = {0.45f, 0.28f, 0.14f};
+    testsupport::appendBox(meshes[0], {-0.2f, 0.0f, -0.2f}, {0.2f, 2.0f, 0.2f});
+    meshes[1].node = meshes[1].material = "leaves";
+    meshes[1].color = {0.2f, 0.75f, 0.2f};
+    meshes[1].mask = true;
+    testsupport::appendBox(meshes[1], {-2.0f, 2.0f, -2.0f}, {2.0f, 5.0f, 2.0f});
+    fs::copy_file(testsupport::writeMeshesGlb(name, meshes), rig.folder / "assets/models/rock.glb",
+                  fs::copy_options::overwrite_existing);
+}
+
+bool near(const glm::vec3& a, const glm::vec3& b) {
+    UNSCOPED_INFO("colour " << a.x << " " << a.y << " " << a.z);
+    return glm::all(glm::lessThan(glm::abs(a - b), glm::vec3(1e-4f)));
+}
+
+// Another node comes and goes, so the scene is built again.
+void editElsewhere(Rig& rig) {
+    REQUIRE(rig.scatter(json{{"name", "elsewhere"}}).success);
+    rig.frames();
+    REQUIRE(rig.s->call("scene.delete_node", json{{"name", "elsewhere"}}).success);
+}
+
+json* boulders(json& scene) {
+    for (json& n : scene.at("nodes")) {
+        if (n.value("name", "") == "boulders") {
+            return &n.at("procedural");
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("each part of a scattered model keeps its own material: after an edit elsewhere, and after a save and a reopen",
+          "[api][scatter][adr3197]") {
+    Rig rig("parts");
+    writeCutoutTree(rig, "scatter_parts_tree");
+    const auto check = [&](const char* when) {
+        INFO(when);
+        rig.frames();
+        const auto drawn = rig.drawn();
+        REQUIRE(drawn.size() == 2);
+        CHECK(drawn[0]->material.alphaMode == scene::AlphaMode::Mask);
+        CHECK(near(drawn[0]->material.baseColor, glm::vec3(0.2f, 0.75f, 0.2f)));
+        CHECK(drawn[1]->material.alphaMode == scene::AlphaMode::Opaque);
+        CHECK(near(drawn[1]->material.baseColor, glm::vec3(0.45f, 0.28f, 0.14f)));
+    };
+    REQUIRE(rig.scatter().success);
+    check("as made");
+    editElsewhere(rig);
+    check("after an edit elsewhere");
+    REQUIRE(rig.s->call("project.save", json::object()).success);
+    REQUIRE(rig.s->call("project.open", json{{"path", rig.project.string()}, {"ifDirty", "discard"}}).success);
+    check("after a save and a reopen");
+    editElsewhere(rig);
+    check("after a reopen and an edit elsewhere");
+}
+
+TEST_CASE("a material somebody set on a scatter changes every part's colour, never gives one part's cutout to another, and "
+          "is saved",
+          "[api][scatter][adr3197]") {
+    Rig rig("authored");
+    writeCutoutTree(rig, "scatter_authored_tree");
+    REQUIRE(rig.scatter().success);
+    const fs::path fork = rig.work / "Fork"; // its scene file holds the node itself
+    REQUIRE(rig.s->call("project.save_as", json{{"path", fork.string()}}).success);
+    const fs::path file = fork / "Fork.scene.json";
+    json scene;
+    std::ifstream(file) >> scene;
+    json* p = boulders(scene);
+    REQUIRE(p != nullptr);
+    // The engine's own default colour, chosen on purpose: a block in the file is somebody's, whatever it says.
+    const bool chosenDefault = GENERATE(false, true);
+    const glm::vec3 colour = chosenDefault ? scene::Material{}.baseColor : glm::vec3(0.25f, 0.5f, 0.75f);
+    (*p)["material"] = json{{"baseColor", {colour.x, colour.y, colour.z}}};
+    std::ofstream(file) << scene.dump(1);
+    const auto open = [&] {
+        REQUIRE(rig.s->call("project.open", json{{"path", (fork / "Fork.json").string()}, {"ifDirty", "discard"}}).success);
+    };
+    const auto check = [&](const char* when) {
+        INFO(when);
+        rig.frames();
+        const auto drawn = rig.drawn();
+        REQUIRE(drawn.size() == 2);
+        CHECK(drawn[0]->material.alphaMode == scene::AlphaMode::Mask);
+        CHECK(drawn[1]->material.alphaMode == scene::AlphaMode::Opaque);
+        CHECK(near(drawn[0]->material.baseColor, colour));
+        CHECK(near(drawn[1]->material.baseColor, colour));
+    };
+    open();
+    check("as read");
+    editElsewhere(rig);
+    check("after an edit elsewhere");
+    const fs::path second = rig.work / "Second";
+    REQUIRE(rig.s->call("project.save_as", json{{"path", second.string()}}).success);
+    REQUIRE(rig.s->call("project.open", json{{"path", (second / "Second.json").string()}, {"ifDirty", "discard"}}).success);
+    check("after a save and a reopen");
+    json saved;
+    std::ifstream(second / "Second.scene.json") >> saved;
+    REQUIRE(boulders(saved) != nullptr);
+    CHECK(boulders(saved)->contains("material"));
 }
