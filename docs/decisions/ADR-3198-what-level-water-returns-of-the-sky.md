@@ -1,4 +1,4 @@
-# ADR-3198: What level water returns of the sky, and how it meets its edge
+# ADR-3198: What level water returns of the sky, and one reflected ray without a dither
 
 - Status: Accepted (2026-12-24), eng/water-reflection. Builds on ADR-099, ADR-1286, ADR-1650, ADR-2020.
 - Code: `waterSkyRay` and the two sky lookups in `shaders/water.wgsl`.
@@ -29,10 +29,19 @@ height is its absolute value, for the environment cube and for the sky mirror (A
 - **The march against the scene keeps the true ray.** What it hits is real geometry, and it is there. Only what falls
   through to the sky changes.
 
+**One reflected ray per pixel has no jitter.** (Its own commit.) The march starts each pixel at its own offset and tilts its
+normal by its own amount. Averaged over many rays that hides the steps; with one ray, the default, nothing averages it,
+and it is the dither pattern on the water. A lone ray now starts at a fixed offset and keeps the pixel's normal. A fixed
+start would show the steps instead, so a lone ray also counts any crossing from in front of the scene to behind it, and
+refines it, instead of only landing within a thickness. Two or more rays draw what they drew.
+
 ## Consequences
 
 - Every scene with rippled water and a ground colour unlike its horizon changes a little.
 - A clear second bounce is not drawn: the mirrored ray does not see what the water it met reflects, only the sky.
+
+- A pale line along a bank stays. On a daylight brook it was traced to the shore foam (`foam`, `foamWidth`): with foam at 0
+  it is gone, and with no reflection it stays. It is a look the scene chooses.
 
 ## Rejected alternatives
 
