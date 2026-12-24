@@ -427,10 +427,9 @@ class Character:
         self._toes()
         for s, _ in SIDES:
             self._steady_arm(s)
-            for _ in range(5 if self.clear else 0):
-                if not self._clear(s):
-                    break
-                self._steady_arm(s, again=True)
+            for free in (self._free_hand, self._free_elbow) if self.clear else ():
+                if free(s):
+                    self._steady_arm(s, again=True)
         if self.lead_root:
             self._carry()
         return n
@@ -460,6 +459,10 @@ class Character:
             target = S["ik_foot." + s][:, :3, 3]
             toe = S["toe." + s][:, :3, 3] if "toe." + s in S else F
             want[s] = target + self._hold(s, toe + target - F, target[:, 2])
+            if s in self._soles("foot"):  # a foot the source tilts does not go into the floor with its edge or its heel
+                local, floor = self._soles("foot")[s]
+                sole = np.einsum("fj,pj->fp", S["foot." + s][:, 2], local).min(1) - F[:, 2] + want[s][:, 2]
+                want[s][:, 2] += np.maximum(0, floor - sole)
             L[s] = ((self.J["shin." + s] - self.J["thigh." + s]).length + (self.J["foot." + s] - self.J["shin." + s]).length) * 0.9985
         n = len(S["hips"])
         need = np.zeros(n)
@@ -504,29 +507,26 @@ class Character:
             if "toe." + s in S:
                 S["toe." + s][:, :3, 3] += F[:, :3, 3] - before
 
-    def _soles(self):
-        """{side: the resting skin of the toes}, for a foot that has a joint there."""
+    def _soles(self, part):
+        """{side: the resting skin of the "foot" or of the "toe"s}, as points that go with the joint, and how low it may go."""
         if not hasattr(self, "soles"):
             self.soles = {}
-            for s, _ in SIDES:
-                pts = []
-                for o in getattr(self, "skin", self.meshes) if "toe." + s in self.J else ():
-                    mine = {g.index for g in o.vertex_groups if self.role_of.get(g.name) == "toe." + s}
-                    m = self.to @ o.matrix_world
-                    for v in o.data.vertices:
-                        g = max(v.groups, key=lambda g: g.weight, default=None)
-                        if g and g.group in mine:
-                            pts.append((m @ v.co)[:])
-                if pts:
-                    self.soles[s] = np.array(pts)
-        return self.soles
+            for o in getattr(self, "skin", self.meshes):
+                role, m = {g.index: self.role_of.get(g.name) for g in o.vertex_groups}, self.to @ o.matrix_world
+                for v in o.data.vertices:
+                    r = role.get(max(v.groups, key=lambda g: g.weight).group) if v.groups else None
+                    if r in ("foot.L", "foot.R", "toe.L", "toe.R"):
+                        self.soles.setdefault(r, []).append((m @ v.co)[:])
+            for r, v in self.soles.items():
+                v = np.array(v)
+                local = np.c_[v, np.ones(len(v))] @ np.array((self.ctl.matrix_world @ self.rest[r]).inverted()).T
+                self.soles[r] = local, min(0.0, v[:, 2].min()) - 0.002 / self.unit
+        return {s: self.soles[part + "." + s] for s, _ in SIDES if part + "." + s in self.soles and part + "." + s in self.S}
 
     def _toes(self, most=60.0):
         """Toes that would go into the floor bend up at their joint until they lie on it: a source's foot is not this one's length or tilt."""
-        for s, pts in self._soles().items():
-            T, r = self.S["toe." + s], self.rest["toe." + s]
-            floor = min(0.0, pts[:, 2].min()) - 0.002 / self.unit
-            local = np.c_[pts, np.ones(len(pts))] @ np.array((self.ctl.matrix_world @ r).inverted()).T
+        for s, (local, floor) in self._soles("toe").items():
+            T = self.S["toe." + s]
             for f in range(len(T)):
                 turned = 0.0
                 for _ in range(6):
@@ -626,6 +626,11 @@ class Character:
                     a -= 1
                 spans[i] = (a, b)
             spans = [x for a, b in spans for x in self._shuffles(p, v, a, b)]
+            for i, (a, b) in enumerate(spans):  # a foot already on its way is let go before it is quick, or it sets off with a jerk
+                for _ in range(4):
+                    b -= b - a > 5 and v[b] > 0.35 and b < n - 1
+                    a += b - a > 5 and v[min(a + 1, b)] > 0.35 and a > 0
+                spans[i] = (int(a), int(b))
         hold = [np.median(p[a:b + 1, :2], axis=0) for a, b in spans]
         quick = set()
         for i in range(len(spans) - 1):
@@ -655,7 +660,7 @@ class Character:
             far = np.linalg.norm(hold[i + 1] - hold[i])
             if far < 0.03 or b - a < 2:
                 continue
-            if i in quick or (self.stands is None and far < 0.4 and p[a:b + 1, 2].max() < z0 + 0.1):  # hardly picked up in the source: straight there
+            if i in quick or (self.stands is None and p[a:b + 1, 2].max() < z0 + (0.1 if far < 0.4 else 0.03)):  # hardly picked up in the source: straight there
                 u = np.linspace(0, 1, b - a + 1)
                 u = u * u * (3 - 2 * u)
                 e = u[:, None]
@@ -674,103 +679,142 @@ class Character:
         self.planted[s] = spans
         return D
 
+    swung = {}  # how far each elbow has been swung out about the line from shoulder to wrist, a number a frame
+
     def _parts(self):
-        """The resting skin by the joint that carries it: points of each hand and forearm, and a tree of every other part."""
+        """The resting skin by the joint that carries it: some points of each hand with the wrist's end of the forearm, some of each elbow, and a tree
+        of every part of the body. The points lie half way into the arm: skin on skin is a touch, and half an arm deep is a fault."""
         if not hasattr(self, "carried"):
-            arm, body = {"L": {}, "R": {}}, {}
+            arm, body = {}, {}
             for o in getattr(self, "skin", self.meshes):
                 role = {g.index: self.role_of.get(g.name) for g in o.vertex_groups}
                 m = self.to @ o.matrix_world
                 P = [m @ v.co for v in o.data.vertices]
                 dom = [role.get(max(v.groups, key=lambda g: g.weight).group) if v.groups else None for v in o.data.vertices]
                 for p, r in zip(P, dom):
-                    if r and r[-2:] in (".L", ".R") and r[:-3] in ("hand", "thumb", "index", "middle", "ring", "pinky") or r and r.startswith("forearm"):
-                        arm[r[-1]].setdefault(r, []).append(p[:])
+                    if r and r[-2:] in (".L", ".R") and r.startswith(("forearm", "upperarm", "hand", "thumb", "index", "middle", "ring", "pinky")) and r in self.J:
+                        arm.setdefault(r, []).append(p)
                 for f in o.data.polygons:
                     r = dom[f.vertices[0]]
-                    if r and (r in ("hips", "neck", "head") or r.startswith(("spine", "thigh", "shin"))):
+                    if r and (r in ("hips", "neck", "head") or r.startswith(("spine", "shoulder", "thigh", "shin"))):
                         body.setdefault(r, []).append([P[i] for i in f.vertices])
             trees = {}
             for r, faces in body.items():
                 V = [v for f in faces for v in f]
                 ends = np.cumsum([0] + [len(f) for f in faces])
                 trees[r] = BVHTree.FromPolygons(V, [list(range(a, b)) for a, b in zip(ends, ends[1:])])
-            for s, a in arm.items():  # of the forearm the end by the hand: where the hand goes, that goes
-                el, wr = self.J["forearm." + s], self.J["hand." + s]
-                far = lambda p: (Vector(p) - el).dot(wr - el) / (wr - el).length_squared
-                a["forearm." + s] = [p for p in a.get("forearm." + s, []) if far(p) > 0.6] or [wr[:]]
-            few = lambda v, n: np.array(v)[:: max(1, len(v) // n)]
-            self.carried = {s: {r: few(v, 40 if r.startswith(("hand", "forearm")) else 6) for r, v in a.items()} for s, a in arm.items()}, trees
+            hands, elbows = {"L": {}, "R": {}}, {"L": {}, "R": {}}
+            for r, pts in arm.items():
+                s, bone = r[-1], self.ctl.data.bones[r]
+                a, d = bone.head_local, (bone.tail_local - bone.head_local)
+                along = [(p, (p - a).dot(d) / d.length_squared) for p in pts]
+                half = [((a + d * u).lerp(p, 0.5)[:], u) for p, u in along]
+                few = lambda v, n: [p for p, _ in v][:: max(1, len(v) // n)]
+                if r.startswith("upperarm"):
+                    elbows[s][r] = few([x for x in half if x[1] > 0.5], 10)
+                elif r.startswith("forearm"):
+                    elbows[s][r] = few([x for x in half if x[1] < 0.7], 12)
+                    hands[s][r] = few([x for x in half if x[1] >= 0.7], 6)
+                else:
+                    hands[s][r] = few(half, 10 if r.startswith("hand") else 1)
+            keep = lambda d: {s: {r: v for r, v in a.items() if v} for s, a in d.items()}
+            self.carried = keep(hands), keep(elbows), trees
         return self.carried
 
-    def _clear(self, s, spare=0.006):
-        """Moves the wrist, where a clip was asked to, just far enough that the hand and the forearm come out of the body: the source had other
-        proportions. Says whether anything moved."""
-        S, (arms, trees), n = self.S, self._parts(), len(self.S["hips"])
-        f = np.arange(n) / self.fps
-        on = np.zeros(n)
-        for a, b in self.clear:
-            on = np.maximum(on, np.clip(1 - np.maximum(a - f, f - b) / 0.25, 0, 1))
-        still = lambda r: S[r] @ np.array((self.ctl.matrix_world @ self.rest[r]).inverted())
-        move, rest = {r: still(r) for r in arms[s]}, {r: still(r) for r in trees}
-        push = np.zeros((n, 3))
+    def _in_body(self, points, every=2):
+        """[(frame, the points of these groups there, the share of a list of places that is in the body)] of the frames where a clip was asked to keep clear of it."""
+        n, trees = len(self.S["hips"]), self._parts()[2]
+        still = lambda r: self.S[r] @ np.array((self.ctl.matrix_world @ self.rest[r]).inverted())
+        rest, move = {r: still(r) for r in trees}, [(still(r), v) for group in points.values() for r, v in group.items()]
         ways = [Vector(v).normalized() for v in ((0.3, -1, 0.2), (-0.9, 0.2, 0.5), (0.4, 0.8, 0.45))]
-        for i in np.flatnonzero(on > 0):
-            M = {r: Matrix(m[i]) for r, m in rest.items()}
-            back = {r: m.inverted() for r, m in M.items()}
+        f = np.arange(n) / self.fps
+        for i in range(0, n, every):
+            if not any(a <= f[i] <= b for a, b in self.clear):
+                continue
+            back = [(t, Matrix(rest[r][i]).inverted()) for r, t in trees.items()]
+            back = [(t, m, [(m.to_3x3() @ d).normalized() for d in ways]) for t, m in back]
 
-            def within(p):  # more skins entered than left, on most of three lines
+            def within(p):  # more skins left than entered, on two lines of three
                 votes = 0
-                for d in ways:
+                for k in range(3):
                     count = 0
-                    for r, tree in trees.items():
-                        o, w = back[r] @ p, (back[r].to_3x3() @ d).normalized()
+                    for tree, m, d in back:
+                        o = m @ p
                         for _ in range(12):
-                            hit, normal, _, _ = tree.ray_cast(o, w, 3.0)
+                            hit, normal, _, _ = tree.ray_cast(o, d[k], 3.0)
                             if hit is None:
                                 break
-                            count += 1 if normal.dot(w) > 0 else -1
-                            o = hit + w * 1e-4
+                            count += 1 if normal.dot(d[k]) > 0 else -1
+                            o = hit + d[k] * 1e-4
                     votes += count > 0
+                    if votes == 2 or votes + 2 - k < 2:
+                        break
                 return votes >= 2
+            yield i, [Matrix(m[i]) @ Vector(p) for m, v in move for p in v], lambda ps: sum(map(within, ps)) / len(ps)
 
-            def out_of(p):  # the way to the outside
-                q = p.copy()
-                for _ in range(4):
-                    best = None
-                    for r, tree in trees.items():
-                        o = back[r] @ q
-                        hit, normal, _, far = tree.find_nearest(o, 0.25 * self.arm_len)
-                        if hit is not None and (hit - o).dot(normal) > 0.7 * far and (best is None or far < best[0]):
-                            best = far, M[r] @ (hit + normal * 0.002)
-                    if best is None:
-                        return None
-                    q = best[1]
-                    if not within(q):
-                        return q - p
-                return None
-            moves = []
-            for a, pts in arms[s].items():
-                m = Matrix(move[a][i])
-                for p in pts:
-                    p = m @ Vector(p)
-                    if within(p):
-                        w = out_of(p)
-                        if w is not None and w.length > spare / self.unit:
-                            moves.append(w)
-            if moves:  # the deepest; the next round sees to what that leaves
-                w = max(moves, key=lambda w: w.length)
-                push[i] = (w * (1 - spare / self.unit / w.length))[:]
-        deep = np.linalg.norm(push, axis=1)
-        if deep.max() < 0.004 / self.unit:
+    def _easiest(self, frames, inside, moved, far, step):
+        """The cheapest way through: which of the choices each frame takes, when being in the body costs, moving far costs and changing fast costs."""
+        change = ((np.linalg.norm(moved[:, None] - moved[None], axis=2) / step) ** 2)
+        cost, came = 6 * inside[0] + far, []
+        for a, b, now in zip(frames, frames[1:], inside[1:]):
+            through = cost[:, None] + change * 2 / (b - a)
+            came.append(through.argmin(0))
+            cost = through.min(0) + 6 * now + far
+        path = [int(cost.argmin())]
+        for c in reversed(came):
+            path.append(int(c[path[-1]]))
+        n = len(self.S["hips"])
+        out = np.stack([np.interp(np.arange(n), frames, moved[path[::-1], a]) for a in range(moved.shape[1])], 1)
+        k = np.exp(-0.5 * (np.arange(-9, 10) / 2.5) ** 2)
+        return np.stack([np.convolve(np.pad(out[:, a], 9, mode="edge"), k / k.sum(), "valid") for a in range(out.shape[1])], 1)
+
+    def _free_hand(self, s):
+        """Moves the wrist, where a clip was asked to keep clear, by as little as brings the hand out of the body, and the same way all the while: the
+        source had other proportions."""
+        ways = [Vector((x, y, z)).normalized() for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)]
+        moved = [Vector()] + [w * d / self.unit for d in (0.02, 0.04, 0.07, 0.10, 0.14) for w in ways]
+        hand, elbow, _ = self._parts()
+        rest = {r: self.ctl.data.bones[r] for r in ("upperarm." + s, "forearm." + s)}
+        few = sum(map(len, hand[s].values()))
+        goes = [1.0] * few  # how much of the wrist's way each point goes: the shoulder stays
+        for r, v in elbow[s].items():
+            a, d = rest[r].head_local, rest[r].tail_local - rest[r].head_local
+            goes += [0.5 * ((Vector(p) - a).dot(d) / d.length_squared + r.startswith("forearm")) for p in v]
+        frames, inside = [], []
+        for i, pts, share in self._in_body({"hand": hand[s], "elbow": elbow[s]}):
+            both = lambda ps: share(ps[:few]) + share(ps[few:])
+            now, row = both(pts), np.zeros(len(moved))
+            if now > 0:
+                row[0] = now
+                for k, m in enumerate(moved[1:], 1):
+                    row[k] = both([p + m * w for p, w in zip(pts, goes)])
+            frames.append(i)
+            inside.append(row)
+        if not frames or max(r[0] for r in inside) == 0:
             return False
-        r = int(0.2 * self.fps)
-        wide = np.array([push[max(0, i - 2):i + 3][np.argmax(deep[max(0, i - 2):i + 3])] for i in range(n)])
-        k = np.exp(-0.5 * (np.arange(-r, r + 1) / (0.07 * self.fps)) ** 2)
-        soft = np.stack([np.convolve(np.pad(wide[:, a], r, mode="edge"), k / k.sum(), "valid") for a in range(3)], 1) * on[:, None]
+        at = np.array([m[:] for m in moved])
+        go = self._easiest(frames, inside, at, 0.3 * (np.linalg.norm(at, axis=1) * self.unit / 0.08) ** 2, 0.03 / self.unit)
         for b in ["hand." + s] + [x for x, _, _, side in self.finger_bones if side == s]:
-            S[b][:, :3, 3] += soft
-        self.cleared = max(getattr(self, "cleared", 0.0), float(np.linalg.norm(soft, axis=1).max()))
+            self.S[b][:, :3, 3] += go
+        return True
+
+    def _free_elbow(self, s):
+        """Swings the elbow out of the body about the line from shoulder to wrist. The hand stays where it is."""
+        angles = np.arange(-90, 91, 15)
+        sh, wr, frames, inside = self.S["upperarm." + s][:, :3, 3], self.S["hand." + s][:, :3, 3], [], []
+        for i, pts, share in self._in_body({"elbow": self._parts()[1][s]}):
+            o, axis = Vector(sh[i]), Vector(wr[i] - sh[i]).normalized()
+            row = np.zeros(len(angles))
+            if share(pts) > 0:
+                for k, a in enumerate(angles):
+                    q = Quaternion(axis, math.radians(float(a)))
+                    row[k] = share([o + q @ (p - o) for p in pts])
+            frames.append(i)
+            inside.append(row)
+        if not frames or max(r.max() for r in inside) == 0:
+            return False
+        go = self._easiest(frames, inside, angles[:, None].astype(float), 0.3 * (angles / 60.0) ** 2, 20.0)
+        self.swung = {**self.swung, s: np.radians(go[:, 0])}
         return True
 
     def _steady_arm(self, s, limit=25.0, again=False):
@@ -819,7 +863,7 @@ class Character:
             else:
                 phi[i] = math.atan2(ref.cross(v).dot(x), ref.dot(v))
         phi = np.unwrap(phi)
-        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid")
+        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid") + self.swung.get(s, 0.0)
         la, lb = (self.J["forearm." + s] - self.J["upperarm." + s]).length, (self.J["hand." + s] - self.J["forearm." + s]).length
         before = np.linalg.inv(H)
         rolls = []

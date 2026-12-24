@@ -21,7 +21,7 @@ const std::vector<std::string> kPlaces{"side", "front", "offer", "stop", "point"
 const std::vector<std::string> kTouches{"knee", "thigh", "hip", "belly", "chest", "chin", "mouth", "brow", "head_side", "head_back"};
 const std::vector<std::string> kLandmarks{"shoulder", "hip", "knee", "head", "chest", "belly", "root"};
 const std::vector<std::string> kAnchors{"root", "hips", "head", "chest", "knee", "thigh"};
-const std::vector<std::string> kParts{"arms", "legs", "head", "torso"};
+const std::vector<std::string> kParts{"arms", "arm.L", "arm.R", "legs", "head", "torso"};
 
 class Reader {
 public:
