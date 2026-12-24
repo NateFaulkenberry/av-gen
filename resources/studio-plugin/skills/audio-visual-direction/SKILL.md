@@ -162,8 +162,8 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
   another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
 - Read a frame against *Avoid*, word by word.
-- Look for the usual failures: everything moves at once; the frame is empty; the picture pumps; the drop looks like the verse; the palette
-  has left the direction; one part is answered three times.
+- Look for the usual failures: everything moves at once; the frame is empty; the picture pumps; the drop looks like the
+  verse; the palette has left the direction; one part is answered three times.
 
 Say what you checked at which times, and what you could not: you judged stills and numbers, not motion, so ask the
 person to play the two or three places where motion matters most.
