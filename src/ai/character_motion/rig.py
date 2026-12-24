@@ -870,11 +870,13 @@ class Character:
         rest = np.array((self.ctl.matrix_world @ self.rest[self.chest]).to_3x3())
         v = np.einsum("fji,fj->fi", C @ np.linalg.inv(rest), wr - sh)  # from the shoulder, as the chest sees it
         out = v.copy()
+        met = [m for m in getattr(self, "meets", {}).values() if [self.name, s] in [list(h) for h in m["hands"]]]
+        on = lambda f: any(m["from"] - 0.05 < f / self.fps < m["to"] + 0.05 for m in met)
         for i in moves:
             a, b = at[i], at[i + 1]
             A, B = v[a], v[b]
             la, lb, way = np.linalg.norm(A), np.linalg.norm(B), B - A
-            if way @ way < (0.15 * self.arm_len) ** 2:
+            if way @ way < (0.15 * self.arm_len) ** 2 or on(a) or on(b):  # what it comes from or goes to may be in front
                 continue
             u = np.clip((v[a:b + 1] - A) @ way / (way @ way), 0, 1)[:, None]
             most = float(np.max((la + (lb - la) * u[:, 0]) - np.linalg.norm(v[a:b + 1], axis=1))) / self.arm_len
@@ -1003,7 +1005,7 @@ class Character:
         for i in moves:
             a, b = at[i], at[i + 1]
             to = (phi[b] - phi[a] + math.pi) % (2 * math.pi) - math.pi
-            if abs(to) > math.radians(100):  # both ways round are long: the one that keeps the elbow low and outside
+            if abs(to) > math.radians(150):  # both ways round are as long: the one that keeps the elbow low and outside
                 def bad(way):
                     worst = 0.0
                     for w in (0.25, 0.5, 0.75):
@@ -1024,7 +1026,12 @@ class Character:
                 to = math.atan2(refs[g].cross(e).dot(x), refs[g].dot(e)) - v
                 to = (to + math.pi) % (2 * math.pi) - math.pi
                 phi[g] = v + much * math.sin(math.pi * u) ** 2 * min(1.0, e.length / 0.5) * max(0.0, math.cos(to / 2)) * to
-        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid") + self.swung.get(s, 0.0)
+        smooth = np.convolve(np.pad(phi, 9, mode="edge"), k / k.sum(), "valid")
+        going = np.zeros(n)  # a move is smooth already, and smoothing it again would take the top off a quick one
+        for i in moves:
+            going[max(0, at[i] - 6):at[i + 1] + 7] = 1.0
+        going = np.convolve(np.pad(going, 9, mode="edge"), k2 / k2.sum(), "valid")
+        smooth += going * (phi - smooth) + self.swung.get(s, 0.0)
         before = np.linalg.inv(H)
         rolls, bends = [], []
         for i in range(n):
