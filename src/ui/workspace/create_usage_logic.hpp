@@ -30,9 +30,10 @@ struct AgentUsage {
     std::string role;  // "avgen", "art", "engine"
     std::string label; // "Orchestrator", "Art", "Engine"
     std::string model; // "opus", "sonnet"; "" when not known
-    std::uint64_t in = 0;
+    std::uint64_t in = 0;     // new to the model: not read from its cache (what it wrote to the cache is in it)
     std::uint64_t out = 0;
-    std::uint64_t cached = 0;
+    bool outShared = false;   // `out` is a share of what two agents on one model wrote
+    std::uint64_t cached = 0; // read from the cache
     int toolCalls = 0;
     double seconds = 0.0;
     [[nodiscard]] std::uint64_t tokens() const { return in + out; }

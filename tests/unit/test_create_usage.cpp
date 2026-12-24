@@ -317,3 +317,15 @@ TEST_CASE("The status bar's agent item names the running agents and its tooltip 
     CHECK(single.tasks[0].lines.empty());
     CHECK(sh::agentText(single) == "Claude working: scene.set_parameter");
 }
+
+TEST_CASE("What was new to the model is counted as in, its cache apart; a share says about", "[ui][create][usage][adr3275]") {
+    // The first real live chat request (Claude Code 2.1.357, Haiku), as its transcript counts it.
+    const json by{{"avgen", {{"toolCalls", 1}, {"tokens", {{"in", 16}, {"out", 1828}, {"cached", 95126}, {"cacheWrite", 22102}}}}},
+                  {"engine", {{"toolCalls", 12}, {"tokens", {{"in", 26}, {"out", 1307}, {"cached", 924954}, {"cacheWrite", 78803}, {"outShared", true}}}}}};
+    const UsageSummary s = usageSummary(1, by, 23.0, "", {});
+    REQUIRE(s.rows.size() == 2);
+    CHECK(s.rows[0].tokens == "22.1k in \xc2\xb7 1.8k out");
+    CHECK(s.rows[0].cache == "(cache 95.1k)");
+    CHECK(s.rows[1].tokens == "78.8k in \xc2\xb7 about 1.3k out");
+    CHECK(agentUsage(by)[1].tokens() == 26 + 78803 + 1307);
+}

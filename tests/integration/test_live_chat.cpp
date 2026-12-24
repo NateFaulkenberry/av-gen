@@ -197,8 +197,8 @@ TEST_CASE("A question sent while an agent works is answered before the agent end
                                             "You: how is it going?", "Orchestrator: It is still building.",
                                             "Orchestrator: The boulder is there."};
     CHECK(Studio::talk(s.thread()) == expected);
-    // Its tokens are the request's: three turns of the main thread, 11 in and 5 out each.
-    CHECK(task->outcome().usage.inputTokens == 33);
+    // Its tokens are the request's: three turns of the main thread, 11 in each, and the agent's two messages, 7 in each.
+    CHECK(task->outcome().usage.inputTokens == 33 + 14);
     // And the reopened project reads the same conversation from its journal.
     auto journal = app::readJournal(app::journalPath(s.folder));
     REQUIRE(journal.has_value());

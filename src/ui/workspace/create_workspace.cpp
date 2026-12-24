@@ -2671,8 +2671,8 @@ void CreateWorkspace::drawSteps(const Iteration& it) {
     }
     if (it.task->finished()) {
         const ai::TaskOutcome o = it.task->outcome();
-        if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
-            muted(fmt::format("{} in / {} out tokens", o.usage.inputTokens, o.usage.outputTokens));
+        if (const std::uint64_t in = o.usage.inputTokens + o.usage.cacheWriteTokens; in > 0 || o.usage.outputTokens > 0) {
+            muted(fmt::format("{} in / {} out tokens", in, o.usage.outputTokens));
         }
     }
 }

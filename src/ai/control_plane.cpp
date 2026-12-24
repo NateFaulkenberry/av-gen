@@ -610,6 +610,17 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
     }
 }
 
+namespace {
+// Everyone's tokens in the iteration.
+Usage spent(const DelegationLedger& ledger) {
+    Usage all;
+    for (const auto& [role, t] : ledger.totals()) {
+        all += Usage{t.inputTokens, t.outputTokens, t.cachedInputTokens, t.cacheWriteTokens};
+    }
+    return all;
+}
+} // namespace
+
 void ControlPlane::drive(AgentTask& task, Drive& d) {
     using Flow = RequestFlow::Status;
     // No more messages for this request. Those nobody read are the person's again, before the task says it has ended.
@@ -632,6 +643,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         d.outcome.cancelled = cancelled;
         d.outcome.error = std::move(message);
         d.outcome.summary = d.finalText;
+        d.outcome.usage = spent(*ledger_);
         Activity a;
         a.kind = ActivityKind::TaskFinished;
         a.title = cancelled ? "Cancelled" : "Failed";
@@ -1121,9 +1133,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         }
         case StreamKind::Result: {
             flushText(false);
-            d.outcome.usage.inputTokens += e.usage.inputTokens;
-            d.outcome.usage.outputTokens += e.usage.outputTokens;
-            d.outcome.usage.cachedInputTokens += e.usage.cachedInputTokens;
+            d.outcome.usage = spent(*ledger_);
             d.outcome.iterations += e.numTurns;
             if (pending) {
                 // A usage limit or a needed sign-in is a pause, never a failure (plan section 6).
@@ -1199,7 +1209,8 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         task.append(std::move(a));
     }
     log::info("ai: {} finished: {} tool call(s), {} turn(s), {} parameter(s) changed, {} in / {} out tokens", task.id(),
-              d.outcome.toolCalls, d.outcome.iterations, d.outcome.changedTargets.size(), d.outcome.usage.inputTokens,
+              d.outcome.toolCalls, d.outcome.iterations, d.outcome.changedTargets.size(),
+              d.outcome.usage.inputTokens + d.outcome.usage.cacheWriteTokens,
               d.outcome.usage.outputTokens);
     if (const auto proposal = task.proposal()) {
         // A plan is proposed: the task waits for the person, having changed nothing the plan describes. The state is
@@ -1514,7 +1525,7 @@ json ControlPlane::liveByAgent(double orchestratorSeconds) const {
     json out = json::object();
     for (auto& [role, t] : totals) {
         out[role] = json{{"toolCalls", t.toolCalls},
-                         {"tokens", json{{"in", t.inputTokens}, {"out", t.outputTokens}, {"cached", t.cachedInputTokens}}},
+                         {"tokens", tokensJson(t)},
                          {"seconds", role == kOrchestratorRole ? orchestratorSeconds : t.seconds}};
     }
     return out;

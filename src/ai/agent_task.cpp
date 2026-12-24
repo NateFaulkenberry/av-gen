@@ -288,11 +288,13 @@ Usage& Usage::operator+=(const Usage& other) {
     inputTokens += other.inputTokens;
     outputTokens += other.outputTokens;
     cachedInputTokens += other.cachedInputTokens;
+    cacheWriteTokens += other.cacheWriteTokens;
     return *this;
 }
 
 nlohmann::json Usage::toJson() const {
-    return nlohmann::json{{"inputTokens", inputTokens}, {"outputTokens", outputTokens}, {"cachedInputTokens", cachedInputTokens}};
+    return nlohmann::json{{"inputTokens", inputTokens}, {"outputTokens", outputTokens}, {"cachedInputTokens", cachedInputTokens},
+                          {"cacheWriteTokens", cacheWriteTokens}};
 }
 
 } // namespace avgen::ai

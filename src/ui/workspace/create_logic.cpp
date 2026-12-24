@@ -286,8 +286,8 @@ app::JournalOutcome outcomeFrom(std::string iterationId, IterationStatus status,
     j.changedTargets = o.changedTargets;
     j.affected = o.affected;
     j.byAgent = o.byAgent;
-    if (o.usage.inputTokens > 0 || o.usage.outputTokens > 0) {
-        j.tokensIn = o.usage.inputTokens;
+    if (const std::uint64_t in = o.usage.inputTokens + o.usage.cacheWriteTokens; in > 0 || o.usage.outputTokens > 0) {
+        j.tokensIn = in;
         j.tokensOut = o.usage.outputTokens;
     }
     j.at = std::move(at);
