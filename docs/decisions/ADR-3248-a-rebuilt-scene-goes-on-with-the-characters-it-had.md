@@ -22,3 +22,6 @@ up went back to its first rate. In a piece that is playing, every edit made ever
 - What goes on is what the play had, so a scrub, a play and a render agree as they did before. A render makes no edits.
 - It costs nothing: the poses are moved and not worked out again.
 - A character that is deleted and brought back by an undo starts its clip again until the next scrub.
+- What the renderer is given after an edit is what it would have been given without it, order and geometry included. The picture
+  still differs a little where distant plants overlap, live and in a render's quality, and a scrub does not clear it. That is
+  older than this and is inside the renderer; its cause is not known. It is not the particles, which are equal to the byte.
