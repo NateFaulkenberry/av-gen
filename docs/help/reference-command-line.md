@@ -274,6 +274,7 @@ a run that had any.
 | `AVGEN_HELD_FRAME_OFF` | Studio's Draft view never holds a frame (set to any value): while Draft is parked on a frozen clock with nothing changed, the scene pass is normally not recorded and the last image is re-presented (114 D2, ADR-2570). A measurement arm for Draft without the held frame |
 | `AVGEN_LIVE_SPLIT_OFF` | any value: Studio submits each live frame as one command buffer, as before ADR-3060 (a measurement arm; a heavy first frame is then exposed to the GPU hang it removes) |
 | `AVGEN_NO_SLICING` | any value: every render pass is drawn in one piece, however long it runs (a measurement arm; a large picture is then exposed to macOS stopping it) |
+| `AVGEN_NO_PIPELINE_RETAIN` | any value: each capture or render builds its unlit and refraction pipelines again instead of finding the ones the last made (a measurement arm; about 0.3 s more on the first frame) |
 | `AVGEN_SLICE_ROWS` | a number of rows: every large render pass is drawn in bands of that many rows (rounded up to a multiple of 32), each waited for (a proof arm; the picture is the same and the render much slower) |
 | `AVGEN_LIVE_MARCH_WAIT` | any value: Studio times every live cloud march to the band target, the light ones included, as ADR-3060 first shipped (a measurement arm for ADR-3064) |
 | `AVGEN_SAFE_RUNG_OFF` | any value: a project opens at the Ultra live level instead of where it last settled on this machine or Medium (a measurement arm for ADR-3062) |
