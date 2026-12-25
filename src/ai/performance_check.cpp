@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
@@ -32,9 +33,21 @@ constexpr std::size_t kMostJoints = 400;
 constexpr float kDown = 0.025f;          // a foot this near the lowest it ever gets is down ...
 constexpr float kRising = 0.12f;         // ... when it rises or falls slower than this, metres a second
 constexpr float kSlide = 0.03f;          // how far a foot that is down may drift before it lifts
+constexpr float kHover = 0.015f;         // a foot that stays still this far over the floor hangs there ...
+constexpr float kHeld = 0.060f;          // ... and higher than this it is held up
+constexpr double kHoverSeconds = 0.5;
 constexpr float kStandDrift = 0.010f;    // how far a foot may move while the performance says it stands
 constexpr float kTurn = 40.0f;           // degrees in one frame of 1/30 s, away from a strike
 constexpr float kStrikeNear = 0.2f;      // seconds either side of a strike
+// One frame that moves much further than the frames beside it is a jump, however fast the move: a real one gathers and spends its speed.
+constexpr float kFootJump = 0.035f; // metres in 1/30 s
+constexpr float kJump = 0.070f;
+constexpr float kTurnJump = 25.0f; // degrees
+// A shake: this far off the line through the frames beside it, and this much of the way the joint goes, for most of 0.7 s ...
+constexpr float kShake = 0.0005f;
+constexpr float kShakeShare = 0.12f;
+constexpr double kShakeFor = 0.5; // ... for this long in all
+constexpr float kInside = 0.060f;
 constexpr float kStretch = 0.001f;
 constexpr float kFloor = 0.010f;
 constexpr float kReach = 0.010f;
@@ -44,6 +57,20 @@ constexpr float kEngine = 0.0001f;
 constexpr float kGaze = 25.0f; // degrees between where a face points and what it was to look at
 constexpr float kEyes = 0.07f; // above the head's joint
 constexpr float kFace = 0.02f;
+// An arm's own limits (ADR-3291). A forearm turns about 85 degrees either way; the palm read off the fingers' first joints leans some 20 to one side.
+constexpr float kPalmDown = -115.0f;
+constexpr float kPalmUp = 130.0f;
+constexpr float kWrist = 95.0f;
+constexpr float kElbowBack = -15.0f;
+constexpr float kElbowRound = 130.0f; // degrees round the line from shoulder to wrist ...
+constexpr double kElbowSeconds = 0.4; // ... in this time, ...
+constexpr float kElbowOwn = 90.0f;    // ... and degrees for each arm's length the hand goes: a big fast stroke takes the elbow with it, a fling is the elbow's own
+constexpr float kElbowBent = 0.12f;   // of the arm's length off that line: a straighter arm has no side to its elbow
+constexpr float kHeadStep = 12.0f;    // degrees in 1/30 s: how much a head's turning on the chest may change in 1/30 s (ADR-3292)
+constexpr float kAlike = 15.0f;       // two arms this alike, degrees, and with the hands this near to mirrored, of the arm's length ...
+constexpr float kAlikePlace = 0.12f;
+constexpr float kPart = 45.0f;        // ... that are this far apart between
+constexpr double kPartSeconds = 1.5;
 
 struct Loaded {
     scene::Scene scene;
@@ -100,6 +127,49 @@ std::optional<float> lowestSkin(const scene::Scene& scene, const std::vector<glm
         }
     }
     return low;
+}
+
+float median(std::vector<float> v) {
+    const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+    std::ranges::nth_element(v, mid);
+    return *mid;
+}
+
+// How much further each step goes than the steps either side of it, and how far off a smooth line each place is.
+struct Jerk {
+    float most = 0.0f;
+    std::size_t at = 0;
+};
+Jerk jumpOf(const std::vector<float>& steps, const auto& excused) { // steps[i]: from frame i to frame i + 1
+    Jerk out;
+    for (std::size_t i = 0; i < steps.size() && steps.size() > 2; ++i) {
+        const float before = i > 0 ? steps[i - 1] : steps[1];
+        const float after = i + 1 < steps.size() ? steps[i + 1] : steps[i - 1];
+        if (const float over = steps[i] - std::max(before, after); over > out.most && !excused(i + 1)) {
+            out = {over, i + 1};
+        }
+    }
+    return out;
+}
+
+// The frames on which a joint shakes.
+std::vector<bool> shaking(const std::vector<glm::vec3>& p, const std::vector<float>& steps, float least, int reach) {
+    std::vector<bool> out(p.size(), false);
+    if (p.size() < static_cast<std::size_t>(2 * reach) + 5) {
+        return out;
+    }
+    std::vector<float> off(p.size(), 0.0f);
+    for (std::size_t f = 2; f + 2 < p.size(); ++f) {
+        off[f] = glm::length(p[f - 2] - 4.0f * p[f - 1] + 6.0f * p[f] - 4.0f * p[f + 1] + p[f + 2]) / 16.0f;
+    }
+    for (std::size_t f = 2; f + 2 < p.size(); ++f) {
+        const std::size_t a = std::max<std::size_t>(2, f > static_cast<std::size_t>(reach) ? f - static_cast<std::size_t>(reach) : 0);
+        const std::size_t b = std::min(p.size() - 3, f + static_cast<std::size_t>(reach));
+        const float shake = median({off.begin() + static_cast<std::ptrdiff_t>(a), off.begin() + static_cast<std::ptrdiff_t>(b) + 1});
+        const float way = median({steps.begin() + static_cast<std::ptrdiff_t>(a) - 1, steps.begin() + static_cast<std::ptrdiff_t>(b) + 1});
+        out[f] = shake > least && shake > kShakeShare * way;
+    }
+    return out;
 }
 
 std::string mm(float metres) { return fmt::format("{:.0f} mm", metres * 1000.0f); }
@@ -203,7 +273,7 @@ Result<MadeTake> readMadeTake(const json& doc) try {
     return fail("the take's own notes cannot be read: {}", e.what());
 }
 
-Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, std::span<const double> strikes, bool loop) {
+Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, const Meant& meant) {
     auto loaded = load(glb);
     if (!loaded) {
         return std::unexpected(loaded.error());
@@ -260,6 +330,9 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
         find("engine", fmt::format("the engine puts '{}' {:.2f} mm from where it was made", worstJoint, worst * 1000.0f), worstAt, worstJoint);
     }
 
+    std::vector<glm::mat4> rest;
+    scene::poseToModel(rig.skeleton, scene::restPose(rig.skeleton), rest);
+
     // Feet, in the world the performance walks through.
     const auto world = [&](std::size_t f, std::size_t j) {
         const glm::vec3 p(model[f][j][3]);
@@ -290,28 +363,31 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
         if (parts.empty()) {
             continue;
         }
-        // A foot rolls: over any frame, whichever part of it moves less is the part it stands on.
+        // A foot rolls: over any frame, whichever part of it moves less is the part it stands on. What counts is how far that has carried it from
+        // where it came down, not every hair's breadth to and fro through a long stand.
         const float rising = kRising * unit / static_cast<float>(made.fps);
-        float drift = 0.0f;
+        glm::vec2 drift{0.0f};
         float most = 0.0f;
         double mostAt = 0.0;
         bool wasDown = true;
         for (std::size_t f = 1; f < frames; ++f) {
-            float moved = std::numeric_limits<float>::max();
+            glm::vec2 moved{std::numeric_limits<float>::max(), 0.0f};
             for (std::size_t k = 0; k < parts.size(); ++k) {
                 const glm::vec3 d = parts[k][f] - parts[k][f - 1];
                 if (parts[k][f].y < low[k] + (kDown * unit) && parts[k][f - 1].y < low[k] + (kDown * unit) && std::abs(d.y) < rising) {
-                    moved = std::min(moved, std::hypot(d.x, d.z));
+                    if (const glm::vec2 flat{d.x, d.z}; glm::length(flat) < glm::length(moved)) {
+                        moved = flat;
+                    }
                 }
             }
-            const bool down = moved < std::numeric_limits<float>::max();
+            const bool down = moved.x < std::numeric_limits<float>::max();
             if (!down) {
-                drift = 0.0f;
+                drift = glm::vec2{0.0f};
                 steps += wasDown ? 1 : 0;
             } else {
                 drift += moved;
-                if (drift > most) {
-                    most = drift;
+                if (const float far = glm::length(drift); far > most) {
+                    most = far;
                     mostAt = static_cast<double>(f) / made.fps;
                 }
             }
@@ -323,6 +399,41 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
                  mostAt, joints.back());
         }
     }
+    // A foot that is still, and near the floor but not on it: a filmed clip's idea of the floor is not this body's.
+    float hover = 0.0f;
+    for (const auto& [side, joints] : made.feet) {
+        const float still = kRising * unit / static_cast<float>(made.fps);
+        std::vector<float> run;
+        float most = 0.0f;
+        double mostAt = 0.0;
+        for (std::size_t f = 1; f <= frames; ++f) {
+            float over = std::numeric_limits<float>::max();
+            float moved = std::numeric_limits<float>::max();
+            for (const std::string& n : joints) {
+                if (const auto j = joint(n); j && f < frames) {
+                    over = std::min(over, model[f][*j][3].y - rest[*j][3].y);
+                    moved = std::min(moved, glm::length(world(f, *j) - world(f - 1, *j)));
+                }
+            }
+            if (moved < still && over > kHover * unit && over < kHeld * unit) {
+                run.push_back(over);
+                continue;
+            }
+            if (static_cast<double>(run.size()) >= kHoverSeconds * made.fps) {
+                std::ranges::sort(run);
+                if (const float usual = run[run.size() / 2]; usual > most) {
+                    most = usual;
+                    mostAt = static_cast<double>(f - (run.size() / 2)) / made.fps;
+                }
+            }
+            run.clear();
+        }
+        hover = std::max(hover, most);
+        if (most > 0.0f) {
+            find("hover", fmt::format("the {} foot stands {} over the floor", side == "L" ? "left" : "right", mm(most)), mostAt, joints.back());
+        }
+    }
+    report.measured["hoverMm"] = std::round(hover * 1000.0f);
     report.measured["footSlideMm"] = std::round(slideWorst * 1000.0f);
     report.measured["stepsTaken"] = steps;
     std::set<std::string> said;
@@ -352,9 +463,10 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
     // Sudden turns. The joints are the body's own parts, so a loose antenna may whip.
     const float turnLimit = kTurn * static_cast<float>(30.0 / made.fps);
     const auto nearStrike = [&](double t) {
-        return std::ranges::any_of(strikes, [&](double s) { return std::abs(s - t) <= kStrikeNear; });
+        return std::ranges::any_of(meant.strikes, [&](double s) { return std::abs(s - t) <= kStrikeNear; });
     };
     float turnWorst = 0.0f;
+    std::set<std::string> snapped;
     for (const auto& [name, unused] : made.joints) {
         const auto j = joint(name);
         if (!j) {
@@ -374,14 +486,90 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
         }
         turnWorst = std::max(turnWorst, most);
         if (most > turnLimit) {
+            snapped.insert(name);
             find("turn", fmt::format("'{}' turns {:.0f} degrees in one frame", name, most), static_cast<double>(at) / made.fps, name);
         }
     }
     report.measured["turnDegreesPerFrame"] = std::round(turnWorst);
 
+    // Jumps and shakes: what a hand-made movement has none of, and a filmed or badly blended one is full of.
+    const float tick = static_cast<float>(30.0 / made.fps);
+    std::set<std::string> ankles;
+    for (const auto& [side, joints] : made.feet) {
+        ankles.insert(joints.begin(), joints.end());
+    }
+    std::string jumpNames;
+    std::size_t jumpers = 0;
+    PerformanceFinding jump{"jump", {}, 0.0, {}};
+    float jumpMost = 0.0f; // of its own limit
+    std::string shakeNames;
+    std::size_t shakers = 0;
+    PerformanceFinding shake{"shake", {}, 0.0, {}};
+    double shakeMost = 0.0;
+    for (const auto& [name, unused] : made.joints) {
+        const auto j = joint(name);
+        if (!j) {
+            continue;
+        }
+        std::vector<glm::vec3> places(frames);
+        std::vector<float> steps(frames - 1);
+        std::vector<float> turns(frames - 1);
+        for (std::size_t f = 0; f < frames; ++f) {
+            places[f] = world(f, *j);
+            if (f > 0) {
+                steps[f - 1] = glm::length(places[f] - places[f - 1]);
+                turns[f - 1] = degreesBetween(turnOf(model[f - 1][*j]), turnOf(model[f][*j]));
+            }
+        }
+        const bool foot = ankles.contains(name);
+        const auto excused = [&](std::size_t f) { return !foot && nearStrike(static_cast<double>(f) / made.fps); };
+        const Jerk far = jumpOf(steps, excused);
+        const Jerk round = snapped.contains(name) ? Jerk{} : jumpOf(turns, excused); // said already
+        const float limit = (foot ? kFootJump : kJump) * unit * tick;
+        const float over = std::max(far.most / limit, round.most / (kTurnJump * tick));
+        report.measured["jumpMm"] = std::max(report.measured.value("jumpMm", 0.0), std::round(static_cast<double>(far.most) * 1000.0));
+        if (over > 1.0f) {
+            ++jumpers;
+            jumpNames += (jumpNames.empty() ? "" : ", ") + name;
+            if (over > jumpMost) {
+                jumpMost = over;
+                const bool moves = far.most / limit >= round.most / (kTurnJump * tick);
+                jump.joint = name;
+                jump.at = static_cast<double>(moves ? far.at : round.at) / made.fps;
+                jump.what = moves ? fmt::format("'{}' goes {} further in one frame than in the frames beside it", name, mm(far.most))
+                                  : fmt::format("'{}' turns {:.0f} degrees more in one frame than in the frames beside it", name, round.most);
+            }
+        }
+        const std::vector<bool> on = shaking(places, steps, kShake * unit, static_cast<int>(std::lround(made.fps / 3.0)));
+        double shakes = 0.0;
+        double since = -1.0;
+        for (std::size_t f = 0; f < frames; ++f) {
+            const double t = static_cast<double>(f) / made.fps;
+            if (on[f] && std::ranges::none_of(meant.trembles, [&](const auto& s) { return t > s.first - 0.4 && t < s.second + 0.4; })) {
+                shakes += 1.0 / made.fps;
+                since = since < 0.0 ? t : since;
+            }
+        }
+        report.measured["shakeSeconds"] = std::max(report.measured.value("shakeSeconds", 0.0), std::round(shakes * 10.0) / 10.0);
+        if (shakes > kShakeFor) {
+            ++shakers;
+            shakeNames += (shakeNames.empty() ? "" : ", ") + name;
+            if (shakes > shakeMost) {
+                shakeMost = shakes;
+                shake.joint = name;
+                shake.at = since;
+                shake.what = fmt::format("'{}' shakes for {:.1f} s in all, from {:.2f} s", name, shakes, since);
+            }
+        }
+    }
+    if (jumpers > 0) {
+        find("jump", jump.what + (jumpers > 1 ? fmt::format("; these jump somewhere: {}", jumpNames) : ""), jump.at, jump.joint);
+    }
+    if (shakers > 0) {
+        find("shake", shake.what + (shakers > 1 ? fmt::format("; all that shake: {}", shakeNames) : "") + ": a filmed clip wants `smooth`", shake.at, shake.joint);
+    }
+
     // Limbs keep their length.
-    std::vector<glm::mat4> rest;
-    scene::poseToModel(rig.skeleton, scene::restPose(rig.skeleton), rest);
     float stretch = 0.0f;
     for (const auto& [from, to] : made.limbs) {
         const auto a = joint(from);
@@ -501,7 +689,7 @@ Result<PerformanceReport> checkTake(const fs::path& glb, const MadeTake& made, s
         }
     }
 
-    if (loop) {
+    if (meant.loop) {
         float place = 0.0f;
         float turn = 0.0f;
         std::string who;
@@ -925,6 +1113,315 @@ Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box
         }
     }
     return out;
+}
+
+Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
+                                          std::span<const BodyPart> arms, std::span<const BodyPart> body) {
+    std::vector<Palm> palms;
+    palms.reserve(arms.size() + body.size());
+    std::vector<Posed> all;
+    for (const auto& parts : {arms, body}) {
+        for (const BodyPart& p : parts) {
+            Palm palm;
+            palm.glb = glb;
+            palm.made = &made;
+            palm.joint = p.joints.empty() ? std::string{} : p.joints.front();
+            palm.joints = p.joints;
+            palm.skin = skin;
+            palms.push_back(std::move(palm));
+            auto a = posed(palms.back());
+            if (!a) {
+                return std::unexpected(a.error());
+            }
+            all.push_back(std::move(*a));
+        }
+    }
+    std::vector<Inside> out;
+    for (std::size_t a = 0; a < arms.size(); ++a) {
+        for (std::size_t b = 0; b < body.size(); ++b) {
+            Inside one{arms[a].name, body[b].name, arms[a].joints.front()};
+            for (const double t : momentsBetween(0.0, made.seconds, made.fps / 3.0)) {
+                const HandSkin arm = all[a].skin(t);
+                const HandSkin solid = all[arms.size() + b].skin(t);
+                glm::vec3 lo(std::numeric_limits<float>::max());
+                glm::vec3 hi(-std::numeric_limits<float>::max());
+                for (const glm::vec3& p : solid.points) {
+                    lo = glm::min(lo, p);
+                    hi = glm::max(hi, p);
+                }
+                const std::size_t skip = std::max<std::size_t>(1, arm.points.size() / 60);
+                for (std::size_t i = 0; i < arm.points.size(); i += skip) {
+                    const glm::vec3& p = arm.points[i];
+                    if (glm::any(glm::lessThan(p, lo + one.depth)) || glm::any(glm::greaterThan(p, hi - one.depth))) {
+                        continue; // no deeper than what is known
+                    }
+                    float near = std::numeric_limits<float>::max();
+                    for (const auto& f : solid.faces) {
+                        const glm::vec3 d = p - nearestOn(p, solid.points[f[0]], solid.points[f[1]], solid.points[f[2]]);
+                        near = std::min(near, glm::dot(d, d));
+                        if (near <= one.depth * one.depth) {
+                            break;
+                        }
+                    }
+                    if (near > one.depth * one.depth && within(p, solid)) {
+                        one.depth = std::sqrt(near);
+                        one.at = t;
+                    }
+                }
+            }
+            if (one.depth > 0.0f) {
+                out.push_back(std::move(one));
+            }
+        }
+    }
+    std::ranges::sort(out, std::greater{}, &Inside::depth);
+    return out;
+}
+
+void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found) {
+    report.measured["insideMm"] = found.empty() ? 0.0f : std::round(found.front().depth * 1000.0f);
+    for (const Inside& i : found.first(std::min<std::size_t>(found.size(), 4))) { // the deepest first
+        if (i.depth <= kInside * made.unit) {
+            break;
+        }
+        report.findings.push_back({"inside", fmt::format("{} goes {} into {}", i.part, mm(i.depth), i.in), i.at, i.joint});
+    }
+}
+
+Result<std::vector<ArmMotion>> measureArms(const fs::path& glb, const MadeTake& made, std::span<const ArmJoints> arms) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    std::map<std::string, std::size_t> index;
+    for (std::size_t j = 0; j < rig.skeleton.joints.size(); ++j) {
+        index.emplace(rig.skeleton.joints[j].name, j);
+    }
+    const auto unit = [](const glm::vec3& v) { return v / std::max(glm::length(v), 1.0e-9f); };
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    std::vector<glm::mat4> rest;
+    scene::poseToModel(rig.skeleton, scene::restPose(rig.skeleton), rest);
+    std::vector<ArmMotion> out;
+    for (const ArmJoints& a : arms) {
+        if (!index.contains(a.upper) || !index.contains(a.lower) || !index.contains(a.hand) || !index.contains(a.chest)) {
+            continue;
+        }
+        const std::size_t u = index.at(a.upper);
+        const std::size_t l = index.at(a.lower);
+        const std::size_t h = index.at(a.hand);
+        const std::size_t c = index.at(a.chest);
+        const float side = a.side == "L" ? 1.0f : -1.0f;
+        const auto at = [](const std::vector<glm::mat4>& m, std::size_t j) { return glm::vec3(m[j][3]); };
+        const auto moved = [&](std::size_t f, std::size_t j) { return turnOf(model[f][j]) * glm::inverse(turnOf(rest[j])); };
+        ArmMotion arm;
+        arm.side = a.side;
+        arm.joint = a.lower;
+        arm.length = glm::length(at(rest, l) - at(rest, u)) + glm::length(at(rest, h) - at(rest, l));
+        const std::size_t frames = model.size();
+        // The line the elbow bends about, in the upper arm's own space: from the frames on which it is bent, as files put it anywhere.
+        glm::vec3 hinge{0.0f};
+        for (std::size_t f = 0; f < frames; ++f) {
+            const glm::vec3 n = glm::cross(unit(at(model[f], h) - at(model[f], l)), unit(at(model[f], l) - at(model[f], u)));
+            if (glm::length(n) > 0.4f) {
+                hinge += glm::inverse(moved(f, u)) * n;
+            }
+        }
+        const bool bends = glm::length(hinge) > 0.4f;
+        hinge = unit(hinge);
+        std::optional<glm::vec3> palm;
+        glm::vec3 fingers{0.0f};
+        if (index.contains(a.index) && index.contains(a.middle) && index.contains(a.pinky)) {
+            const glm::vec3 across = at(rest, index.at(a.index)) - at(rest, index.at(a.pinky));
+            fingers = unit(at(rest, index.at(a.middle)) - at(rest, h));
+            if (const glm::vec3 n = glm::cross(fingers, across) * side; glm::length(n) > 1.0e-5f) {
+                palm = unit(n);
+            }
+        }
+        if (!palm) { // a hand with no fingers: from how the arm hangs at rest, down on one held out and in on one held down
+            fingers = unit(at(rest, h) - at(rest, l));
+            const glm::vec3 n(-side * std::abs(fingers.y), -std::abs(fingers.x) - 1.0e-3f, 0.0f);
+            palm = unit(n - fingers * glm::dot(n, fingers));
+        }
+        glm::vec3 lineBefore{0.0f};
+        glm::vec3 elbowBefore{0.0f};
+        for (std::size_t f = 0; f < frames; ++f) {
+            const glm::vec3 shoulder = at(model[f], u);
+            const glm::vec3 elbow = at(model[f], l);
+            const glm::vec3 wrist = at(model[f], h);
+            const glm::vec3 x = unit(elbow - shoulder);
+            const glm::vec3 y = unit(wrist - elbow);
+            const glm::quat chest = glm::inverse(moved(f, c));
+            const glm::vec3 reach = chest * (wrist - shoulder);
+            arm.reach.emplace_back(reach.x * side, reach.y, reach.z);
+            const glm::vec3 line = unit(reach);
+            glm::vec3 off = chest * (elbow - shoulder);
+            off -= line * glm::dot(off, line);
+            float swing = 0.0f;
+            const bool bent = glm::length(off) > kElbowBent * arm.length;
+            if (bent && f > 0 && glm::length(elbowBefore) > 0.0f) {
+                const glm::vec3 carried = glm::rotation(lineBefore, line) * elbowBefore;
+                swing = glm::degrees(std::atan2(glm::dot(glm::cross(carried, off), line), glm::dot(carried, off)));
+            }
+            arm.swing.push_back(swing * side);
+            lineBefore = line;
+            elbowBefore = bent ? unit(off) : glm::vec3(0.0f);
+            if (!bends) {
+                continue;
+            }
+            const glm::vec3 n = moved(f, u) * hinge;
+            arm.bend.push_back(glm::degrees(std::atan2(glm::dot(glm::cross(y, x), n), glm::dot(x, y))));
+            const glm::vec3 to = moved(f, h) * fingers;
+            const float bend = glm::degrees(std::acos(std::clamp(glm::dot(to, y), -1.0f, 1.0f)));
+            arm.wrist.push_back(bend);
+            // Read with the hand in line with the forearm, so that a bent wrist is not taken for a turned one.
+            const glm::vec3 faces = (bend < 179.0f ? glm::rotation(to, y) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) * (moved(f, h) * *palm);
+            const glm::vec3 in = unit(n - y * glm::dot(n, y));
+            arm.turn.push_back(glm::degrees(std::atan2(-glm::dot(faces, glm::cross(in, y)), -side * glm::dot(faces, in))));
+        }
+        out.push_back(std::move(arm));
+    }
+    return out;
+}
+
+void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms) {
+    const auto second = [&](std::size_t f) { return static_cast<double>(f) / made.fps; };
+    const auto say = [&](std::string code, std::string what, std::size_t f, const std::string& joint) {
+        report.findings.push_back({std::move(code), std::move(what), second(f), joint});
+    };
+    json measured = json::object();
+    for (const ArmMotion& arm : arms) {
+        const std::string name = arm.side == "L" ? "left" : "right";
+        json& m = measured[arm.side];
+        if (!arm.turn.empty()) {
+            const auto [down, up] = std::ranges::minmax_element(arm.turn);
+            m["turnDegrees"] = {std::round(*down), std::round(*up)};
+            const auto f = kPalmDown - *down > *up - kPalmUp ? down : up;
+            if (*down < kPalmDown || *up > kPalmUp) {
+                std::size_t past = 0;
+                for (const float t : arm.turn) {
+                    past += t < kPalmDown || t > kPalmUp ? 1 : 0;
+                }
+                say("arm_turn",
+                    fmt::format("the {} forearm is turned {:.0f} degrees with the palm {}, and for {:.1f} s in all it is past where an arm stops: give the hand a "
+                                "direction the arm can reach, or move its elbow",
+                                name, std::abs(*f), *f > 0.0f ? "up" : "down", static_cast<double>(past) / made.fps),
+                    static_cast<std::size_t>(f - arm.turn.begin()), arm.joint);
+            }
+            const auto w = std::ranges::max_element(arm.wrist);
+            m["wristDegrees"] = std::round(*w);
+            if (*w > kWrist) {
+                say("wrist", fmt::format("the {} wrist bends {:.0f} degrees: a hand goes no further than a right angle", name, *w),
+                    static_cast<std::size_t>(w - arm.wrist.begin()), arm.joint);
+            }
+        }
+        if (!arm.bend.empty()) {
+            const auto b = std::ranges::min_element(arm.bend);
+            m["elbowLeastDegrees"] = std::round(*b);
+            if (*b < kElbowBack) {
+                say("elbow", fmt::format("the {} elbow bends {:.0f} degrees the wrong way", name, -*b), static_cast<std::size_t>(b - arm.bend.begin()), arm.joint);
+            }
+        }
+        const auto span = static_cast<std::size_t>(std::max(1L, std::lround(kElbowSeconds * made.fps)));
+        float round = 0.0f;
+        float flung = 0.0f;
+        std::size_t roundAt = 0;
+        for (std::size_t f = 0; f < arm.swing.size(); ++f) {
+            float sum = 0.0f;
+            float went = 0.0f; // the hand's own way, in arm's lengths
+            for (std::size_t g = f; g < std::min(arm.swing.size(), f + span); ++g) {
+                sum += arm.swing[g];
+                went += g > 0 ? glm::length(arm.reach[g] - arm.reach[g - 1]) / std::max(arm.length, 1.0e-4f) : 0.0f;
+                round = std::max(round, std::abs(sum));
+                if (std::abs(sum) > kElbowRound && std::abs(sum) > kElbowOwn * went && std::abs(sum) > flung) {
+                    flung = std::abs(sum);
+                    roundAt = (f + g) / 2;
+                }
+            }
+        }
+        m["elbowRoundDegrees"] = std::round(round);
+        if (flung > 0.0f) {
+            say("elbow_round", fmt::format("the {} elbow is flung {:.0f} degrees round in {:.1f} s: take the hand there by another way, or give the elbow a side", name, flung,
+                                           kElbowSeconds),
+                roundAt, arm.joint);
+        }
+    }
+    // Two arms that start alike and end alike go alike: one of them took another way.
+    if (arms.size() == 2 && !arms[0].turn.empty() && arms[0].turn.size() == arms[1].turn.size()) {
+        const auto apart = [&](std::size_t f) { return std::abs(std::remainder(arms[0].turn[f] - arms[1].turn[f], 360.0f)); };
+        float most = 0.0f;
+        std::size_t mostAt = 0;
+        std::optional<std::size_t> last;
+        for (std::size_t f = 0; f < arms[0].turn.size(); ++f) {
+            if (apart(f) > kAlike || glm::length(arms[0].reach[f] - arms[1].reach[f]) > kAlikePlace * arms[0].length) {
+                continue;
+            }
+            for (std::size_t g = last.value_or(f) + 1; g < f && second(f - *last) <= kPartSeconds; ++g) {
+                // Hands that also go to different places are at different things, as in a march or a rolling of the hands: no fault.
+                if (apart(g) > most && glm::length(arms[0].reach[g] - arms[1].reach[g]) <= 2.0f * kAlikePlace * arms[0].length) {
+                    most = apart(g);
+                    mostAt = g;
+                }
+            }
+            last = f;
+        }
+        measured["partDegrees"] = std::round(most);
+        if (most > kPart) {
+            say("arms_part", fmt::format("the two arms go from one mirrored pose to another and are {:.0f} degrees apart on the way: one of them turns the wrong way round", most),
+                mostAt, arms[1].joint);
+        }
+    }
+    report.measured["arms"] = std::move(measured);
+}
+
+Result<void> findHead(PerformanceReport& report, const fs::path& glb, const MadeTake& made, const std::string& head, const std::string& chest) {
+    auto loaded = load(glb);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    const scene::SkinnedRig& rig = (*loaded)->rig();
+    const scene::AnimationClip* clip = findClip(rig, made.clip);
+    if (clip == nullptr) {
+        return fail("the file has no clip '{}'", made.clip);
+    }
+    const auto find = [&](const std::string& name) {
+        return static_cast<std::size_t>(std::ranges::find(rig.skeleton.joints, name, &scene::Joint::name) - rig.skeleton.joints.begin());
+    };
+    const std::size_t h = find(head);
+    const std::size_t c = find(chest);
+    if (h == rig.skeleton.joints.size() || c == rig.skeleton.joints.size()) {
+        return fail("the file has no joint '{}'", h == rig.skeleton.joints.size() ? head : chest);
+    }
+    const auto model = sample(rig, *clip, made.fps, made.frames);
+    const auto on = [&](std::size_t f) { return glm::inverse(turnOf(model[f][c])) * turnOf(model[f][h]); };
+    const float tick = static_cast<float>(30.0 / made.fps);
+    float most = 0.0f;
+    std::size_t at = 0;
+    glm::vec3 before{0.0f};
+    for (std::size_t f = 1; f < model.size(); ++f) {
+        glm::quat d = on(f) * glm::inverse(on(f - 1));
+        d = d.w < 0.0f ? -d : d;
+        const glm::vec3 v(d.x, d.y, d.z);
+        const glm::vec3 turn = glm::length(v) > 1.0e-9f ? glm::normalize(v) * glm::degrees(2.0f * std::atan2(glm::length(v), d.w)) / tick : glm::vec3(0.0f);
+        if (const float change = glm::length(turn - before) / tick; f > 1 && change > most) {
+            most = change;
+            at = f;
+        }
+        before = turn;
+    }
+    report.measured["headStepDegrees"] = std::round(most * 10.0f) / 10.0f;
+    if (most > kHeadStep) {
+        report.findings.push_back({"head_step",
+                                   fmt::format("the head's turning on the body changes by {:.0f} degrees in one frame: it jitters. Give the move longer (`takes`), or "
+                                               "look from one place to the other in one move",
+                                               most),
+                                   static_cast<double>(at) / made.fps, head});
+    }
+    return {};
 }
 
 Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to) {

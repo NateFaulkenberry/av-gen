@@ -63,7 +63,7 @@ struct MadeTake {
 [[nodiscard]] Result<MadeTake> readMadeTake(const nlohmann::json& doc);
 
 struct PerformanceFinding {
-    std::string code;   // foot_slide, foot_moves, turn, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
+    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
     std::string what;   // for a person, with the numbers
     double at = 0.0;    // the second of the worst of it
     std::string joint;
@@ -77,9 +77,60 @@ struct PerformanceReport {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
-// `strikes`: seconds at which the performance means a sudden move. `loop`: it is meant to repeat.
-[[nodiscard]] Result<PerformanceReport> checkTake(const std::filesystem::path& glb, const MadeTake& made, std::span<const double> strikes,
-                                                  bool loop);
+// What a performance means to do that would be a fault in one that did not.
+struct Meant {
+    std::vector<double> strikes;                     // seconds of a sudden move
+    std::vector<std::pair<double, double>> trembles; // stretches it shakes on purpose
+    bool loop = false;                               // it is to repeat
+};
+[[nodiscard]] Result<PerformanceReport> checkTake(const std::filesystem::path& glb, const MadeTake& made, const Meant& meant);
+
+// An arm that goes into the body it hangs on (ADR-3289): the deepest of it, for each arm and each part of the body it goes into.
+struct BodyPart {
+    std::string name;                // for a person: "the left hand"
+    std::vector<std::string> joints; // whose skin it is
+};
+struct Inside {
+    std::string part;
+    std::string in;
+    std::string joint;
+    float depth = 0.0f; // metres
+    double at = 0.0;
+};
+[[nodiscard]] Result<std::vector<Inside>> measureInside(const std::filesystem::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
+                                                        std::span<const BodyPart> arms, std::span<const BodyPart> body);
+// Adds what of it a person would see.
+void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found);
+
+// How each arm turns and bends, counted as an arm counts it (ADR-3291): the forearm's turn is 0 with the thumb up and the elbow bent, above 0 with
+// the palm turned up, below 0 turned down.
+struct ArmJoints {
+    std::string side; // "L" or "R"
+    std::string upper;
+    std::string lower;
+    std::string hand;
+    std::string index; // the first joints of the fingers; empty: the palm is read from how the arm hangs at rest
+    std::string middle;
+    std::string pinky;
+    std::string chest;
+};
+struct ArmMotion {
+    std::string side;
+    std::string joint;             // the forearm's
+    std::vector<float> turn;       // degrees, a value a frame; empty: it cannot be read
+    std::vector<float> wrist;      // between the hand and the forearm
+    std::vector<float> bend;       // of the elbow; below 0 it bends the wrong way
+    std::vector<float> swing;      // the elbow round the line from shoulder to wrist, since the frame before, as the chest sees it
+    std::vector<glm::vec3> reach;  // the wrist from the shoulder, as the chest sees it: out, up, forward
+    float length = 0.0f;           // of the arm, metres
+};
+[[nodiscard]] Result<std::vector<ArmMotion>> measureArms(const std::filesystem::path& glb, const MadeTake& made, std::span<const ArmJoints> arms);
+// Adds what no arm can do: a turn or a bend past where they end, an elbow flung round, and two arms that part between two poses they share.
+void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms);
+
+// How much a head's turning on its chest changes from one frame to the next, and adds it when no neck does that (ADR-3292). A strike excuses nothing:
+// a head that nods with stamps is where a one-frame step hides.
+[[nodiscard]] Result<void> findHead(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, const std::string& head, const std::string& chest);
 
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
 // Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.

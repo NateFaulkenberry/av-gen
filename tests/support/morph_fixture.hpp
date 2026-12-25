@@ -26,6 +26,8 @@ struct MorphSheet {
     float height = 1.0f;   // metres, y from 0 to height
     int targets = 2;       // shapes: target t pushes the sheet along +z by (t + 1) * depth * x / width, waved
     bool normals = true;   // write NORMAL offsets (false: the importer derives them)
+    glm::vec3 restNormal{0.0f, 0.0f, 1.0f}; // the NORMAL every vertex rests with (another one than the sheet's own: made by hand, as fur's is)
+    float movesFrom = -1.0f; // no target moves a vertex with x up to this
     bool names = true;     // write extras.targetNames ("Wave", "Billow", "Shape2", ...)
     bool clip = true;      // one clip, "Play": `times` and `keys` (one weight per target per key)
     bool skinned = false;  // skinned to one joint at the origin, and "Play" turns it a quarter about Y over the clip
@@ -54,7 +56,7 @@ struct MorphSheet {
     if (s.liftFoot) {
         return glm::vec3(0.0f, y < 1e-4f ? (static_cast<float>(t) + 1.0f) * s.depth : 0.0f, 0.0f);
     }
-    const float along = x / s.width;
+    const float along = x > s.movesFrom ? x / s.width : 0.0f;
     return glm::vec3(0.0f, 0.0f,
                      (static_cast<float>(t) + 1.0f) * s.depth * along *
                          std::cos(3.14159265f * along * static_cast<float>(t + 1) + y));
@@ -71,7 +73,7 @@ inline std::filesystem::path writeMorphGlb(const std::filesystem::path& file, co
             const float x = s.width * static_cast<float>(c) / static_cast<float>(s.cols);
             const float y = s.height * static_cast<float>(r) / static_cast<float>(s.rows);
             pos.insert(pos.end(), {x, y, 0.0f});
-            nrm.insert(nrm.end(), {0.0f, 0.0f, 1.0f});
+            nrm.insert(nrm.end(), {s.restNormal.x, s.restNormal.y, s.restNormal.z});
             joints.insert(joints.end(), {0, 0, 0, 0});
             weights.insert(weights.end(), {1.0f, 0.0f, 0.0f, 0.0f});
         }
