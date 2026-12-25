@@ -102,7 +102,7 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
     // composition destroys and recreates every parameter it owns: binding first and rebuilding
     // second would leave every route and track pointing at freed parameters.
     if (const auto composition = doc.find("composition"); composition != doc.end()) {
-        if (auto r = engine.setCompositionJson(*composition); !r) {
+        if (auto r = engine.setCompositionJson(engine.sceneFromHistory(*composition)); !r) {
             return r;
         }
         // The composition's own parameters exist again but hold the values the *document* gave

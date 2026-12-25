@@ -2014,7 +2014,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
 Result<void> Engine::rereadScene(const nlohmann::json& document) {
     std::vector<params::ModRoute> routes = modulator_.routes();
     const scene::SceneController* was = controller_.get();
-    auto read = setCompositionJson(document);
+    auto read = setCompositionJson(sceneFromHistory(document));
     if (controller_.get() != was) {
         for (params::ModRoute& route : routes) {
             route.targetParam = nullptr;

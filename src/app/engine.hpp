@@ -250,6 +250,9 @@ public:
     // ADR-3242: the same for an undo or a redo: the modulation routes, which are not the scene's, stay with the state they
     // run in. The caller puts the parameters' values back and rebinds.
     [[nodiscard]] Result<void> rereadScene(const nlohmann::json& document);
+    // ADR-3278: a scene document kept since before a save moved the scene to another folder, with its files named from the
+    // folder it is in now.
+    [[nodiscard]] nlohmann::json sceneFromHistory(nlohmann::json document) const;
     [[nodiscard]] Result<void> saveComposition(const std::filesystem::path& path);
     [[nodiscard]] scene::Composition* composition() { return dynamic_cast<scene::Composition*>(controller_.get()); }
     [[nodiscard]] const scene::Composition* composition() const {
@@ -340,6 +343,9 @@ public:
     // that is replaced is kept until the new project is complete. A link that leads nowhere is never replaced.
     struct SaveAsOptions {
         bool overwrite = false; // a file already at a path this writes is replaced; else it is a conflict
+        // False for an ordinary save that has to write the scene into another folder than its own: the files the scene
+        // names stay where they are and are named from there.
+        bool copyFiles = true;
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
         std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
         std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
@@ -2025,6 +2031,15 @@ private:
     SceneDocumentEdit sceneEdit_;
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
     [[nodiscard]] std::string sceneFileProblem() const;
+    // ADR-3278: the folders this session's scene was written from before a save moved it, with where each file it named
+    // is now. An undo or a restore puts back names written against those folders.
+    struct MovedScene {
+        std::uint64_t projectGeneration = 0;
+        std::filesystem::path base;
+        std::filesystem::path folder;
+        std::map<std::filesystem::path, std::filesystem::path> placed;
+    };
+    std::vector<MovedScene> movedScenes_;
     // ADR-3278: what a Save As that fails late puts back.
     struct SessionFiles;
     [[nodiscard]] SessionFiles sessionFiles();
