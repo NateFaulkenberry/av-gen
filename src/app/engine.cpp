@@ -320,6 +320,15 @@ private:
                 samplable_[id] = 1;
             }
         }
+        // ADR-3238: so is a contact's, from the contact log.
+        for (const ContactSignalId& signal : engine_.contactSignals_) {
+            if (signal.id < samplable_.size()) {
+                samplable_[signal.id] = 1;
+            }
+        }
+        if (const scene::Composition* comp = engine_.composition(); comp != nullptr && !engine_.contactSignals_.empty()) {
+            mix(comp->contactRulesKey());
+        }
         // ADR-1520: the stems are a pure function of the instant (`StemSignals::publishTrack`), so a route on one is
         // replayed like a route on an onset.
         for (const signals::StemSignals& stem : engine_.stemSignals_) {
@@ -422,6 +431,9 @@ private:
         // it (`runTo`, no track) it holds the whole replay, and the window picks the same step out.
         for (const signals::SignalId id : engine_.stagingEventsBefore(time.renderTime, time.deltaTime)) {
             sampling_.setEvent(id, true, 1.0f);
+        }
+        for (const auto& [id, strength] : engine_.contactEventsBefore(time.renderTime, time.deltaTime)) {
+            sampling_.setEvent(id, true, strength);
         }
         engine_.modulator_.advanceChains(sampling_, time.deltaTime, pick());
     }
@@ -892,6 +904,11 @@ Result<seq::InstallReport> Engine::installSequence() {
         }
         comp->setPerformers(std::move(performers));
         comp->setPlannedContacts(report ? seq::plannedContacts(sequence_, report->events.clips, *comp) : std::vector<contact::Plan>{});
+        std::vector<contact::ShotSpan> shots;
+        for (const seq::Shot& shot : sequence_.shots) {
+            shots.push_back({shot.name, shot.startSeconds, shot.endSeconds()});
+        }
+        comp->setContactShots(std::move(shots));
     }
     if (!report) {
         // The install left the timeline consistent (old tracks gone) even when the bake failed, so
@@ -1038,6 +1055,7 @@ void Engine::clearSequence() {
     if (scene::Composition* comp = composition()) {
         comp->setPerformers({}); // ADR-758: no sequence, no performances
         comp->setPlannedContacts({});
+        comp->setContactShots({});
         comp->setDirectives({}); // ADR-824: and no scheduled orders
     }
     directedEvents_.clear();
@@ -1306,6 +1324,48 @@ void Engine::publishStagingSignals(const FrameTime& time) {
     for (const signals::SignalId id : stagingEventsBefore(time.renderTime, stagingStep_)) {
         bus_.setEvent(id, true, 1.0f);
     }
+    for (const auto& [id, strength] : contactEventsBefore(time.renderTime, stagingStep_)) {
+        bus_.setEvent(id, true, strength);
+    }
+}
+
+// ADR-3238: a rule's `signal` is a bus event, declared before the routes that name it bind.
+void Engine::declareContactSignals() {
+    contactSignals_.clear();
+    contactSignalsRevision_ = ~std::uint64_t{0};
+    const scene::Composition* comp = composition();
+    if (comp == nullptr) {
+        return;
+    }
+    for (std::string& name : comp->contactSignalNames()) {
+        const signals::SignalId id = bus_.declare(name, 0.0f, 1.0f, true);
+        bus_.setLabel(id, fmt::format("Contact: {}", std::string_view(name).substr(std::string_view("contact.").size())));
+        contactSignals_.push_back({std::move(name), id});
+    }
+}
+
+// As `stagingEventsBefore`: a frame carries what the frame before it touched, played or replayed.
+std::vector<std::pair<signals::SignalId, float>> Engine::contactEventsBefore(double renderTime, double step) {
+    std::vector<std::pair<signals::SignalId, float>> out;
+    scene::Composition* comp = composition();
+    if (contactSignals_.empty() || comp == nullptr || !(step > 0.0)) {
+        return out;
+    }
+    const auto& sent = comp->contactSignals(renderTime, step);
+    for (const ContactSignalId& signal : contactSignals_) {
+        const auto it = sent.find(signal.name);
+        if (it == sent.end()) {
+            continue;
+        }
+        float strength = 0.0f;
+        for (auto e = it->second.rbegin(); e != it->second.rend() && e->at > renderTime - 2.0 * step + 1e-6; ++e) {
+            strength = std::max(strength, std::max(e->strength, 0.01f)); // a light touch is still one
+        }
+        if (strength > 0.0f) {
+            out.emplace_back(signal.id, strength);
+        }
+    }
+    return out;
 }
 
 comp::TextLayer& Engine::addTextLayer(std::string text, double startSeconds, double endSeconds) {
@@ -1422,6 +1482,7 @@ void Engine::rebind() {
     // ADR-703: before the bind, so an `entity.<name>.*` source a route names is a declared signal
     // by the time the modulator resolves it.
     refreshHistorySubscriptions();
+    declareContactSignals();
     declareStagingSignals(); // ADR-930: likewise the staging beats, before the routes naming them bind
     if (auto* comp = composition()) {
         comp->publishFieldProbes(bus_); // ADR-1402: a resonance probe's signal, before a route naming it binds
@@ -5569,6 +5630,23 @@ void Engine::serviceSignalTriggers() {
         triggerClock_.resetSignals();
         signalDeriver_.clear();
         signalTriggerKey_ = key;
+        contactSignalsRevision_ = ~std::uint64_t{0};
+    }
+    if (auto* comp = composition(); comp != nullptr && !contactSignals_.empty()) {
+        // ADR-3238: a contact's events follow from the contact log, live or not.
+        const auto& sent = comp->contactSignals(timelineClock_.seconds, stagingStep_);
+        if (comp->contactSignalsRevision() != contactSignalsRevision_) {
+            contactSignalsRevision_ = comp->contactSignalsRevision();
+            for (const ContactSignalId& signal : contactSignals_) {
+                std::vector<world::TriggerOnset> onsets;
+                if (const auto it = sent.find(signal.name); it != sent.end()) {
+                    for (const auto& e : it->second) {
+                        onsets.push_back({e.at, e.strength});
+                    }
+                }
+                triggerClock_.setDerivedSignal(signal.name, std::move(onsets));
+            }
+        }
     }
     for (const std::string& name : triggerClock_.pendingSignals()) {
         if (!live) {
@@ -5986,6 +6064,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
     }
     modulator_.applyRoutes(bus_, params_, time.deltaTime);
+    if (auto* comp = composition()) {
+        comp->applyContactPulses(params_, time.renderTime, time.deltaTime > 0.0 ? time.deltaTime : stagingStep_); // ADR-3238
+    }
     // ADR-1043: the palette, after the timeline and the routes that may move its three parameters, and
     // before anything reads the colours it writes.
     if (!palette_.empty()) {

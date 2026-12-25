@@ -105,6 +105,10 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"contact.query", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
     {"contact.responses", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
     {"contact.summary", LiveShow::Paused}, // copies the project and reads the whole piece on another thread
+    {"contact.set_override", LiveShow::Never},
+    {"contact.set_rule", LiveShow::Never},
+    {"contact.set_surface", LiveShow::Never},
+    {"contact.set_tier", LiveShow::Never},
     {"scene.delete_node", LiveShow::Never},
     {"scene.create_water", LiveShow::Never}, // writes a sheet into the project and rebuilds the scene to draw it
     {"scene.set_water", LiveShow::Never},

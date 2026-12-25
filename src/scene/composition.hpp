@@ -51,6 +51,7 @@
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
 #include "contact/recorder.hpp"
+#include "contact/rules.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "nav/grid_surface.hpp"
@@ -81,6 +82,7 @@
 #include <functional>
 #include <future>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1066,6 +1068,29 @@ public:
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
+    // ---- ADR-3238: what answers a contact ----
+    // The scene's "contacts" block, checked by `contact::rulesFromJson`.
+    void setContactRules(contact::RuleSet rules);
+    [[nodiscard]] const contact::RuleSet& contactRules() const { return contactRules_; }
+    // The shots an override may name.
+    void setContactShots(std::vector<contact::ShotSpan> shots);
+    [[nodiscard]] const contact::Responder& contactResponder() const { return responder_; }
+    // What the rules made of the contacts at the last frame, newest first.
+    [[nodiscard]] const std::vector<contact::Answer>& contactAnswers() const { return answers_; }
+    // The names a crowd's footfalls index by `surface`.
+    [[nodiscard]] const std::vector<std::string>& crowdSurfaces() const { return crowdSurfaces_; }
+    // What the rules' `pulse`s add to the parameters at `now`: after the routes, which they are like. A frame knows the
+    // contacts up to the one before it, `step` seconds ago, and a frame a seek lands on is held to the same.
+    void applyContactPulses(params::ParameterSet& params, double now, double step);
+    // The signals the rules can send, and each one sent up to `now` - `step`, oldest first.
+    struct ContactSignal {
+        double at = 0.0;
+        float strength = 0.0f;
+    };
+    [[nodiscard]] std::vector<std::string> contactSignalNames() const;
+    [[nodiscard]] const std::map<std::string, std::vector<ContactSignal>>& contactSignals(double now, double step);
+    [[nodiscard]] std::uint64_t contactSignalsRevision() const { return sentRevision_; } // another number when they changed
+    [[nodiscard]] std::uint64_t contactRulesKey() const { return std::hash<std::string>{}(contactRulesText_) ^ contactShotsKey_; }
     // Also work out, in a seek, how far each foot was drawn from the ground it was put on. It poses those characters
     // at every step replayed, so only a scan asks for it. By record.
     void setContactMeasuring(bool on);
@@ -2601,6 +2626,29 @@ private:
     bool contactsStale_ = true;    // the scene was flattened again
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
+    contact::RuleSet contactRules_;
+    std::vector<contact::ShotSpan> contactShots_;
+    contact::Responder responder_;
+    std::vector<contact::Cause> causes_;     // scratch
+    std::vector<contact::Answer> answers_;
+    std::vector<contact::Answer> pulses_;    // scratch
+    std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
+    std::vector<std::string> crowdSurfaces_; // only ever added to
+    std::map<std::string, std::vector<ContactSignal>> sent_;
+    std::string contactRulesText_;
+    std::uint64_t contactShotsKey_ = 0;
+    std::uint64_t sentRevision_ = 0;
+    std::uint64_t sentFrom_ = 0;  // the log's generation when `sent_` was begun
+    std::size_t sentRecords_ = 0; // of it that `sent_` has
+    double sentTo_ = -1.0;        // and the second up to which it has a crowd's
+    [[nodiscard]] std::string surfaceNamed(const CompositionNode& node, std::string_view material, std::string_view name,
+                                           std::string_view fallback) const;
+    // The contacts that began in [from, to], in no order.
+    void contactCauses(double from, double to, std::vector<contact::Cause>& out) const;
+    void answerContacts(const FrameTime& time);
+    [[nodiscard]] std::vector<contact::CrowdMember> crowdMembers() const;
+    // Has the crowd note its footfalls when a rule could answer one. Another world under it starts it again.
+    void syncCrowdFeet();
     void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
     void pressPlants(const FrameTime& time);

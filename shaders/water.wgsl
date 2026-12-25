@@ -1138,15 +1138,55 @@ fn waterFallsMirrored(p: vec3<f32>, r: vec3<f32>, until: f32, hit: vec3<f32>, t:
 // ---- plunge (ADR-3199) end ----
 
 // ---- contact ripples begin ----
-// The seam for ripples and foam where something touches the water: a foot, a hand, a hull. Nothing does yet, so both
-// answer nothing. The slope joins the surface's before the reflection is taken, as a path wave's does; the foam joins
-// the water's own.
-fn waterContactDisturb(worldPos: vec3<f32>) -> vec2<f32> {
-    return vec2<f32>(0.0);
+// ADR-3238: rings and a little foam where something touches the water: a foot, a hand, a hull. Each is a function of its
+// place and age. The slope joins the surface's before the reflection is taken, as a path wave's does.
+struct ContactRipple {
+    placeRadius: vec4<f32>, // xyz, w = metres the rings reach
+    ageLife: vec4<f32>,     // x = seconds since it was touched, y = its life, z = strength
+};
+struct ContactRipples {
+    head: vec4<f32>, // x = how many
+    items: array<ContactRipple, 64>,
+};
+@group(0) @binding(21) var<uniform> contactRipples: ContactRipples;
+
+// xy = the slope, z = how white the crests are: a ring is seen by its broken light where there is little to reflect.
+fn waterContactDisturb(worldPos: vec3<f32>) -> vec3<f32> {
+    var slope = vec3<f32>(0.0);
+    let pixel = 2.0 * distance(worldPos, frame.cameraPos.xyz) * frame.cameraUp.w * frame.targetSize.w;
+    for (var i = 0u; i < u32(contactRipples.head.x); i = i + 1u) {
+        let r = contactRipples.items[i];
+        let away = worldPos.xz - r.placeRadius.xz;
+        let d = length(away);
+        let reach = r.placeRadius.w;
+        if (d >= reach * 1.15 || abs(worldPos.y - r.placeRadius.y) > 1.0) {
+            continue;
+        }
+        let part = clamp(r.ageLife.x / r.ageLife.y, 0.0, 1.0);
+        let front = reach * (0.04 + 0.96 * (1.0 - (1.0 - part) * (1.0 - part) * 0.6 - (1.0 - part) * 0.4));
+        let wavelength = max(reach * 0.11, 0.08) * (0.7 + 0.5 * part);
+        // Three rings behind the front, each lower than the one outside it, and flat water in front.
+        let behind = (front - d) / wavelength;
+        let packet = smoothstep(-0.5, 0.15, behind) * exp(-max(behind, 0.0) * 0.75);
+        let spread = 1.0 / sqrt(1.0 + 4.0 * d / reach);
+        let dies = pow(1.0 - part, 1.4) * smoothstep(0.0, 0.03, part);
+        let seen = 1.0 - smoothstep(0.25, 0.6, pixel / wavelength); // finer than the picture: nothing
+        let high = packet * spread * dies * seen * r.ageLife.z;
+        let crest = pow(0.5 + 0.5 * cos((behind - 0.25) * 2.0 * PI), 3.0);
+        slope = slope + vec3<f32>(away / max(d, 1e-3) * (sin(behind * 2.0 * PI) * high * 0.8), crest * high * 0.45);
+    }
+    return slope;
 }
 
 fn waterContactFoam(worldPos: vec3<f32>) -> f32 {
-    return 0.0;
+    var foam = 0.0;
+    for (var i = 0u; i < u32(contactRipples.head.x); i = i + 1u) {
+        let r = contactRipples.items[i];
+        let d = distance(worldPos, r.placeRadius.xyz) / (0.12 * r.placeRadius.w);
+        let part = clamp(r.ageLife.x / (0.35 * r.ageLife.y), 0.0, 1.0);
+        foam = max(foam, (1.0 - smoothstep(0.3, 1.0, d)) * (1.0 - part) * (1.0 - part) * 0.35 * min(r.ageLife.z, 1.0));
+    }
+    return foam;
 }
 // ---- contact ripples end ----
 
@@ -1326,7 +1366,7 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     // ---- path waves (ADR-1662) end ----
     // ---- contact ripples begin ----
     {
-        let touched = waterContactDisturb(in.worldPos);
+        let touched = waterContactDisturb(in.worldPos).xy;
         if (any(touched != vec2<f32>(0.0))) { // untouched otherwise, as above
             n = normalize(n - vec3<f32>(touched.x, 0.0, touched.y));
         }
@@ -1754,12 +1794,13 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         foam = foam + white * water.shore.w * steep * shoreFade * fallsWhite;
     }
     // ---- cascade (ADR-985) end ----
-    // ---- contact ripples begin ----
-    foam = foam + waterContactFoam(in.worldPos);
-    // ---- contact ripples end ----
     // ---- plunge (ADR-3199) begin ----
     foam = foam + plunge.foam * shoreFade;
     // ---- plunge (ADR-3199) end ----
+
+    // ---- contact ripples begin ----
+    foam = foam + waterContactFoam(in.worldPos) + waterContactDisturb(in.worldPos).z;
+    // ---- contact ripples end ----
 
     // ---- composite ------------------------------------------------------------------------------
     // Transmission first: how much of the bed survives. Beer-Lambert over the ray's thickness, so

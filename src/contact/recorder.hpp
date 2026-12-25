@@ -78,6 +78,8 @@ public:
 
     [[nodiscard]] bool begun() const { return last_ >= 0.0; } // a step has been recorded
     [[nodiscard]] const ContactLog& log() const { return log_; }
+    // Another number whenever the log is not the one it was with more added to it.
+    [[nodiscard]] std::uint64_t generation() const { return generation_; }
     [[nodiscard]] const std::vector<Body>& bodies() const { return bodies_; }
     [[nodiscard]] const std::vector<std::string>& parts(std::size_t body) const { return parts_[body]; } // as its `feet`
     [[nodiscard]] const PlantField& plants() const { return plants_; }
@@ -155,6 +157,7 @@ private:
     std::vector<std::uint8_t> jumped_;
     std::vector<Touching> touching_;
     double last_ = -1.0;
+    std::uint64_t generation_ = 0;
 };
 
 // 0..1: a footfall or a landing at `speed` metres a second by something `height` metres tall. A giant's foot comes

@@ -7,6 +7,7 @@
 #include "contact/recorder.hpp"
 #include "core/time.hpp"
 #include "scene/composition.hpp"
+#include "support/contact_answers.hpp"
 #include "support/contact_clearing.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,6 +16,8 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 
 using namespace avgen;
 using nlohmann::json;
@@ -250,4 +253,86 @@ TEST_CASE("a crowd's contacts are counted", "[contact][api][tools][crowd][adr323
     // Two hundred people who walk most of the time take one to three steps a second each.
     CHECK(crowd.at("footfalls").get<int>() > 200 * 3);
     CHECK(crowd.at("footfalls").get<int>() < 200 * 18);
+}
+
+TEST_CASE("rules are made, changed for a shot, answered for and taken away with tools", "[contact][api][tools][adr3238]") {
+    json doc = test::contacts::ruledClearing();
+    doc.erase("contacts");
+    const fs::path file = test::contacts::scratch() / "tools.scene.json";
+    std::ofstream(file) << doc.dump(1);
+    Rig rig(file);
+    const json range{{"start", 0.0}, {"end", 8.0}, {"limit", 500}};
+    const json before = rig.ask("contact.responses", range);
+    CHECK(before.at("detail").get<std::string>().find("no contact rules") != std::string::npos);
+    CHECK(before.at("rules").empty());
+
+    const auto set = [&](const char* tool, const json& args) {
+        const auto r = rig.s->call(tool, args);
+        INFO(tool << " " << args.dump() << ": " << (r.error ? r.error->message : std::string("ok")));
+        REQUIRE(r.success);
+        return r.result;
+    };
+    set("contact.set_surface", {{"name", "carpet"}, {"match", {{"material", "moss"}}}});
+    set("contact.set_rule", {{"name", "steps"}, {"when", {{"kind", "foot"}, {"surface", "carpet"}}},
+                             {"do", {{{"glow", {{"radius", 1.0}}}}, {{"signal", {{"name", "contact.carpet"}}}}}}});
+    set("contact.set_rule", {{"name", "stomps"}, {"when", {{"kind", "foot"}, {"minIntensity", 1.0}}}, {"do", {{{"burst", json::object()}}}}});
+    set("contact.set_rule", {{"name", "nowhere"}, {"when", {{"kind", "foot"}}}, {"do", {{{"pulse", {{"parameter", "lights/none/intensity"}}}}}}});
+    set("contact.set_rule", {{"name", "never"}, {"when", {{"kind", "landing"}}}, {"do", {{{"burst", json::object()}}}}});
+    set("contact.set_override", {{"rule", "steps"}, {"from", 4.0}, {"to", 8.0}, {"enabled", false}});
+    const json after = rig.ask("contact.responses", range);
+    INFO(after.dump());
+    CHECK(rig.scans == 2);
+    CHECK(after.at("signals").at("contact.carpet").size() > 3);
+    std::map<std::string, std::set<std::string>> reasons;
+    for (const json& one : after.at("responses")) {
+        if (one.value("rule", std::string{}).empty()) {
+            continue;
+        }
+        const bool fired = one.at("fired").get<bool>();
+        // Whatever is held back says why.
+        CHECK((fired || one.contains("reason")));
+        CHECK(one.contains("contact"));
+        reasons[one.at("rule").get<std::string>()].insert(fired ? "fired" : one.at("reason").get<std::string>());
+        if (one.at("rule") == "steps") {
+            CHECK(fired == (one.at("at").get<double>() < 4.0));
+        }
+    }
+    CHECK(reasons["steps"] == std::set<std::string>{"fired", "off"});
+    CHECK(reasons["stomps"] == std::set<std::string>{"too_light"});
+    CHECK(reasons["nowhere"] == std::set<std::string>{"no_parameter"});
+    CHECK(after.at("detail").get<std::string>().find("never") != std::string::npos); // nothing landed
+    CHECK(after.at("sound").get<std::string>().find("no sound") != std::string::npos);
+
+    // Too many at once: the newest keep their place, and the others say what took it.
+    set("contact.set_override", {{"rule", "steps"}, {"from", 4.0}, {"to", 8.0}, {"remove", true}});
+    set("contact.set_tier", {{"budgets", {{"glow", {{"featured", 1}}}}}});
+    std::size_t cut = 0;
+    for (const json& one : rig.ask("contact.responses", range).at("responses")) {
+        cut += one.value("reason", std::string{}) == "budget" ? 1u : 0u;
+    }
+    CHECK(cut > 3);
+
+    // What is wrong is said, with what is right, and changes nothing.
+    const json kept = rig.engine.composition()->toJson().at("contacts");
+    CHECK(rig.refusal("contact.set_rule", {{"name", "steps"}, {"do", {{{"pulse", {{"parameter", "nodes/ash/position"}}}}}}}).message.find("cannot move") !=
+          std::string::npos);
+    CHECK(rig.refusal("contact.set_rule", {{"name", "gone"}, {"remove", true}}).recovery.find("steps") != std::string::npos);
+    CHECK(rig.refusal("contact.set_override", {{"rule", "steps"}, {"shot", "act two"}, {"enabled", false}}).message.find("act two") !=
+          std::string::npos);
+    CHECK(rig.engine.composition()->toJson().at("contacts") == kept);
+    set("contact.set_rule", {{"name", "steps"}, {"remove", true}});
+    CHECK(rig.engine.composition()->contactRules().find("steps") == nullptr);
+}
+
+TEST_CASE("the moss lab answers its visitor, its crowd and its pool", "[contact][api][tools][crowd][adr3238]") {
+    if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
+        SKIP("the lab's visitor is not here");
+    }
+    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "contact" / "contact-moss.scene.json");
+    const json said = rig.ask("contact.responses", json{{"end", 16.0}, {"limit", 500}});
+    INFO(said.at("rules").dump(1));
+    REQUIRE(said.at("rules").size() == 4);
+    for (const json& rule : said.at("rules")) {
+        CHECK(rule.value("fired", 0) > 0);
+    }
 }

@@ -72,6 +72,7 @@ using nlohmann::json;
 //   warn       warned about at load, kept and written back (a scene's top level and `post`, ADR-2151)
 //   warn-drop  warned about at load, not written back
 //   drop       ignored, not written back
+//   refuse     the file does not load, and says so (a scene's `contacts`, ADR-3238)
 inline json object(json properties = json::object(), std::string_view unknownKeys = "drop",
                    std::vector<std::string> required = {}) {
     json j{{"type", "object"}, {"additionalProperties", true}, {"x-avgen-unknownKeys", unknownKeys}};

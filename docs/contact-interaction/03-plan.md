@@ -162,7 +162,20 @@ What it adds on the processor (10 s played three times at 60 a second; a seek to
 **Later milestones add consumers and do not change the log.** Hands arrive as a new producer in M4.
 
 ### M2. The world answers (medium)
-Rules, named surfaces, tiers, budgets and shot overrides; `glow`, `ripple`, `burst`, `signal`, `effect`, `pulse`; edit tools and the skill section; crowd contacts.
+**Built** (ADR-3238, ADR-3239). Rules in the scene's `contacts` block say which contacts are answered, on which surface, and how; named surfaces, tiers, budgets and shot overrides narrow them. The answers are `glow`, `burst`, `ripple`, `signal` and `pulse`. Every one is worked out from the contacts and the second alone, so a play, a scrub and a render agree. Crowd footfalls are answered as a character's are. Four edit tools and a skill section go with it. The lab is `examples/labs/contact/contact-moss.json`.
+
+Changed from the plan:
+- There is no separate `effect` answer. An effect already starts from a signal, so a `signal` rule starts one.
+- Plants bend through `motion.givesWay`, as in M1b, with no rule needed.
+
+Known limits:
+- A glow lights the surface it is on, a character in it faintly from below, and nothing else near it.
+- The path tracer draws no glows, specks or rings.
+- A character that reacts to a contact signal may react differently after a scrub, as it may with a staging beat.
+- A rule added while paused shows after the next scrub or play.
+
+Measured on the lab at 1080p: drawing the glow map takes 0.06 ms of GPU a frame live and 0.10 to 0.13 ms offline. The whole frame's time with and without the answers differs by less than it varies from run to run.
+
 **Seen:** moss lights underfoot, mushrooms release spores, water rings spread, and a 200-strong crowd crosses the same ground.
 
 ### M3. The world remembers (medium)
