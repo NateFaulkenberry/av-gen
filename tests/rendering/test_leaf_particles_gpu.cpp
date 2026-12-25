@@ -13,13 +13,16 @@
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 #include "support/image_diff.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <utility>
 
 using namespace avgen;
 
@@ -158,5 +161,79 @@ TEST_CASE("Particles ignore the wind unless they are told to catch it", "[gpu][p
     // ...and DIRECTION is a separate claim from speed. Same strength, opposite bearing.
     const scene::Scene other = shedding(scene::ParticleShape::Leaf, 1.5f, gale(0.35f + 3.14159265f));
     CHECK_DIFFERS(run(*ctx, shaders, catching), run(*ctx, shaders, other));
+    CHECK(ctx->errorCount() == 0);
+}
+
+// ADR-3207: a leaf's rib is 1.35 times its coverage. As an opacity that passed 1, and the blend's 1 - alpha then took
+// the background away: a bright one went below zero, which the tone curves draw as black, or as the opposite colour.
+TEST_CASE("A leaf in front of something bright never takes the light below zero", "[gpu][particles][leaf][adr3207]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    // Large still leaves before a glowing wall that fills the view, or before nothing. No lens, bloom or fog.
+    const auto range = [&](bool wall, float opacity) {
+        scene::Scene s;
+        s.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+        s.camera.position = {0.0f, 0.0f, 6.0f};
+        s.camera.target = {0.0f, 0.0f, 0.0f};
+        if (wall) {
+            scene::Entity e;
+            e.name = "glow";
+            e.mesh = s.addMesh(scene::makePlane(20.0f, 1));
+            e.transform.position = {0.0f, 0.0f, -2.0f};
+            e.transform.rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+            e.material.baseColor = {0.0f, 0.0f, 0.0f};
+            e.material.emissiveColor = {1.0f, 0.6f, 0.4f};
+            e.material.emissiveIntensity = 20.0f;
+            e.castsShadow = false;
+            s.entities.push_back(std::move(e));
+        }
+        scene::ParticleSystem p;
+        p.name = "leaves";
+        p.capacity = 24;
+        p.seed = 43;
+        p.shape = scene::EmitterShape::Box;
+        p.extent = {2.0f, 1.5f, 0.1f};
+        p.spawnRate = 600.0f;
+        p.lifetimeMin = p.lifetimeMax = 100.0f;
+        p.speedMin = p.speedMax = 0.0f;
+        p.spread = 0.0f;
+        p.gravity = {0.0f, 0.0f, 0.0f};
+        p.drag = 0.0f;
+        p.turbulence = 0.0f;
+        p.sizeStart = p.sizeEnd = 0.6f;
+        p.colorStart = p.colorEnd = {1.0f, 0.15f, 0.12f, opacity};
+        p.emissive = 1.0f;
+        p.blend = scene::ParticleBlend::Alpha;
+        p.shape2d = scene::ParticleShape::Leaf;
+        s.particles.push_back(std::move(p));
+        rendering::SceneRenderer renderer(*ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        FixedStepClock clock(60.0);
+        gpu::ImageF last;
+        for (int i = 0; i < 12; ++i) {
+            REQUIRE(renderer.renderToImageFloat(s, clock.tick(), 256, 256).has_value());
+        }
+        // The light the particles were blended into, before the post chain (which may clamp).
+        const wgpu::Texture& hdr = renderer.sceneHdrTexture();
+        auto img = gpu::readTextureF16(*ctx, hdr, hdr.GetWidth(), hdr.GetHeight());
+        REQUIRE(img.has_value());
+        last = std::move(*img);
+        std::pair<float, float> out{1e9f, -1e9f};
+        for (std::size_t i = 0; i + 3 < last.rgba.size(); i += 4) {
+            out.first = std::min({out.first, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+            out.second = std::max({out.second, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+        }
+        return out;
+    };
+    const auto [low, high] = range(true, 0.95f);
+    INFO("before the glow: lowest " << low << ", highest " << high);
+    CHECK(high > 10.0f); // the glow is there, and is bright
+    CHECK(low >= 0.0f);
+
+    // The control: before nothing, the rib is still brighter than the leaf's own colour, which is 1.
+    const auto [darkLow, darkHigh] = range(false, 0.95f);
+    INFO("before nothing: lowest " << darkLow << ", highest " << darkHigh);
+    CHECK(darkLow >= 0.0f);
+    CHECK(darkHigh > 1.15f);
     CHECK(ctx->errorCount() == 0);
 }
