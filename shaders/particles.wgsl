@@ -1824,13 +1824,20 @@ fn fs_particle(in: VsOut) -> ParticleOut {
         falloff = (1.0 - r2) * (1.0 - r2);
     }
     let pixel = vec2<i32>(floor(in.clip.xy));
-    let alpha = in.color.a * falloff * softParticleFade(in.world, pixel);
+    // ADR-3207: more than all of it is not an opacity. Alpha blending weighs what is behind by 1 - alpha, so above 1 (a
+    // leaf's rib, an authored alpha over 1) it SUBTRACTED the background, and a bright one went below zero. What is over 1
+    // goes into the colour, so the rib still shines and the particle adds exactly what it did; at or under 1 `over` is 1
+    // and nothing changes. An additive particle never weighs the background and keeps its own value.
+    let coverage = in.color.a * falloff * softParticleFade(in.world, pixel);
     let emissive = params.turb.w * fogCorrection(in.world, pixel);
+    var alpha = coverage;
     var out: ParticleOut;
     if (params.counts.z == 0u) {
         out.color = vec4<f32>(in.color.rgb * alpha * emissive, alpha); // additive: premultiplied
     } else {
-        out.color = vec4<f32>(in.color.rgb * emissive, alpha);
+        let over = max(coverage, 1.0);
+        alpha = min(coverage, 1.0);
+        out.color = vec4<f32>(in.color.rgb * emissive * over, alpha);
     }
     out.normalRoughness = vec4<f32>(0.0, 0.0, 1.0, 2.0);
     let now = in.nowClip.xy / max(abs(in.nowClip.w), 1e-6) * sign(max(in.nowClip.w, 1e-6));

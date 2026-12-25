@@ -18,8 +18,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <utility>
 
 using namespace avgen;
 
@@ -158,5 +160,43 @@ TEST_CASE("Particles ignore the wind unless they are told to catch it", "[gpu][p
     // ...and DIRECTION is a separate claim from speed. Same strength, opposite bearing.
     const scene::Scene other = shedding(scene::ParticleShape::Leaf, 1.5f, gale(0.35f + 3.14159265f));
     CHECK_DIFFERS(run(*ctx, shaders, catching), run(*ctx, shaders, other));
+    CHECK(ctx->errorCount() == 0);
+}
+
+// ADR-3207: a leaf's rib is 1.35 times its coverage. As an opacity that passed 1, and the blend's 1 - alpha then took
+// the background away: a bright one went below zero, which the tone curves draw as black, or as the opposite colour.
+TEST_CASE("A leaf in front of something bright never takes the light below zero", "[gpu][particles][leaf][adr3207]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    const auto lowest = [&](const scene::Scene& s) {
+        rendering::SceneRenderer renderer(*ctx, shaders);
+        REQUIRE(renderer.init().has_value());
+        FixedStepClock clock(60.0);
+        gpu::ImageF last;
+        for (int i = 0; i < 60; ++i) {
+            auto img = renderer.renderToImageFloat(s, clock.tick(), 128, 128);
+            REQUIRE(img.has_value());
+            last = std::move(*img);
+        }
+        float low = 1e9f;
+        float high = -1e9f;
+        for (std::size_t i = 0; i + 3 < last.rgba.size(); i += 4) {
+            low = std::min({low, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+            high = std::max({high, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+        }
+        return std::pair{low, high};
+    };
+    scene::Scene bright = shedding(scene::ParticleShape::Leaf, 0.0f, wind::WindParams{});
+    bright.environment.backgroundColor = {40.0f, 30.0f, 20.0f};
+    const auto [low, high] = lowest(bright);
+    INFO("lowest " << low << ", highest " << high);
+    CHECK(high > 30.0f); // the background is there, and is bright
+    CHECK(low >= 0.0f);
+
+    // The control: over black the rib is still brighter than the leaf's own colour (0.8 x 2), so it still shows.
+    const auto [darkLow, darkHigh] = lowest(shedding(scene::ParticleShape::Leaf, 0.0f, wind::WindParams{}));
+    INFO("over black: lowest " << darkLow << ", highest " << darkHigh);
+    CHECK(darkLow >= 0.0f);
+    CHECK(darkHigh > 1.6f * 1.2f);
     CHECK(ctx->errorCount() == 0);
 }
