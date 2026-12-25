@@ -226,6 +226,11 @@ TEST_CASE("a route from a control channel is possible once the channel is declar
     CHECK(rig.signal("control.intensity") == Approx(1.0f));
     CHECK(rig.saved().at("control").at("channels").at(0).at("name") == "intensity");
     CHECK(rig.refused("midi.remove_channel", {{"name", "intensity"}}).find("lights/sun/intensity") != std::string::npos);
+    // A channel that is removed is not saved anywhere.
+    rig.ok("midi.set_channel", {{"name", "spare"}});
+    CHECK(rig.saved().dump().find("spare") != std::string::npos);
+    rig.ok("midi.remove_channel", {{"name", "spare"}});
+    CHECK(rig.saved().dump().find("spare") == std::string::npos);
 }
 
 TEST_CASE("making a project live switches live signals on without opening an input, and undoes",
