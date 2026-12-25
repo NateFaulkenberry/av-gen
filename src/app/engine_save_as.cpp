@@ -689,6 +689,12 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         return std::unexpected(SaveAsFailure{std::move(message), std::move(at), conflict});
     };
     const fs::path file = realPath(fs::absolute(path).parent_path()) / path.filename();
+    // The folder may be reached through a link of the person's: the files are written to where it leads, and the session keeps
+    // the path it was given.
+    const auto asGiven = [real = file.parent_path(), given = fs::absolute(path).parent_path()](const fs::path& p) {
+        const auto rel = below(p, real);
+        return rel ? given / *rel : p == real ? given : p;
+    };
     const std::string stem = file.stem().string();
     const fs::path sceneFile = sceneFileForSave(file, true);
 
@@ -941,24 +947,24 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }
         const fs::path source = realPath(p);
         if (const auto it = plan.placed.find(source); it != plan.placed.end()) {
-            return it->second;
+            return asGiven(it->second);
         }
         if (!isFile(source)) {
             if (const auto rel = below(source, plan.from)) {
-                return plan.to / *rel;
+                return asGiven(plan.to / *rel);
             }
         }
         return std::nullopt;
     });
     // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
     if (!plan.from.empty() && realPath(kept_.dir) == plan.from) {
-        kept_.dir = plan.to;
+        kept_.dir = asGiven(plan.to);
     }
     if (scene::Composition* comp = composition()) {
         const fs::path registryBefore = registry_.resolve(".");
         MovedScene was;
         was.projectGeneration = projectGeneration_;
-        was.base = registry_.resolve(".");
+        was.base = realPath(registry_.resolve("."));
         was.folder = before.composition.empty() ? was.base : realPath(before.composition).parent_path();
         was.placed = plan.placed;
         if (was.base != plan.to || was.folder != plan.to) {
@@ -967,7 +973,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         if (!environmentPath_.empty()) {
             environmentPath_ = registry_.resolve(environmentPath_);
         }
-        registry_.setBaseDirectory(plan.to);
+        registry_.setBaseDirectory(asGiven(plan.to));
         // The names as the new file has them.
         for (const json& node : document.value("nodes", json::array())) {
             if (auto* live = comp->findNode(node.value("name", std::string{})); live != nullptr && node.contains("asset")) {
@@ -998,9 +1004,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             comp->setEnvironmentMap(environmentPath_);
         }
         if (document.contains("graph")) {
-            graph::setSourceDirectory(plan.to);
+            graph::setSourceDirectory(asGiven(plan.to));
         }
-        compositionPath_ = sceneFile;
+        compositionPath_ = asGiven(sceneFile);
         sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file holds the document
         const params::RunWrites::Authored run(runWrites_, params_); // the file has what the author set, not the playhead's values
         sceneHoldsItsValues();
@@ -1012,10 +1018,13 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto r = put(file); !r) return giveUp(r.error().message);
     if (auto r = step("project"); !r) return giveUp(r.error().message);
     swap.finish();
-    projectPath_ = file;
+    projectPath_ = asGiven(file);
     projectBaseline_ = std::move(doc);
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project; // ADR-2154
+    for (auto* list : {&report.created, &report.overwritten, &report.copied}) {
+        std::ranges::transform(*list, list->begin(), asGiven);
+    }
     report.skipped = std::move(plan.skipped);
     report.missing = std::move(plan.missing);
     for (const fs::path& gone : report.missing) {
@@ -1029,7 +1038,7 @@ json Engine::sceneFromHistory(json document) const {
         if (it->projectGeneration != projectGeneration_) {
             continue;
         }
-        const fs::path here = registry_.resolve(".");
+        const fs::path here = realPath(registry_.resolve("."));
         scene::forEachSceneFile(document, here, [&](const scene::SceneFileRef& ref) {
             const std::string written = ref.value.get<std::string>();
             if (written.starts_with("asset://builtin/") || isFile(registry_.resolve(written))) {

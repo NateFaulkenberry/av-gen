@@ -233,6 +233,7 @@ public:
     [[nodiscard]] bool opening() const;
     [[nodiscard]] std::string openingStage() const;
     [[nodiscard]] std::filesystem::path projectFile() const;
+    [[nodiscard]] std::string problemText() const; // what the Problem sheet says, "" when there is none
     // A session tool, called as Studio's own session does (synchronously, on the host thread).
     [[nodiscard]] nlohmann::json callTool(const std::string& tool, const nlohmann::json& args = nlohmann::json::object(),
                                           std::string* error = nullptr);

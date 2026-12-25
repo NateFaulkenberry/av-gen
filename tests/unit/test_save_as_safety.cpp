@@ -525,7 +525,13 @@ TEST_CASE("Save As works where the person's projects folder is itself a link", "
     rig.s = std::move(*made);
     rig.s->pump();
     rig.ok("project.open", json{{"path", (rig.root / "Projects" / "tide" / "tide.json").string()}});
-    rig.ok("project.save_as", json{{"path", (rig.root / "Projects" / "fork" / "fork.json").string()}});
+    const fs::path fork = rig.root / "Projects" / "fork";
+    rig.ok("project.save_as", json{{"path", (fork / "fork.json").string()}});
+    // The session is in the folder the person named, not in the one the link leads to.
+    CHECK(rig.engine.projectPath() == fork / "fork.json");
+    CHECK(rig.engine.compositionPath() == fork / "fork.scene.json");
+    CHECK_FALSE(rig.engine.revisions().dirty());
+    rig.ok("project.save", json::object());
     CHECK(fs::is_regular_file(rig.work / "fork" / "entities" / "craft.profile.json"));
     const auto opened = rig.ok("project.open", json{{"path", (rig.root / "Projects" / "fork" / "fork.json").string()}});
     CHECK_FALSE(opened.result.contains("unresolved"));
