@@ -25,7 +25,8 @@ and a render has no audio device to start them on.
   and does not follow the music, so nothing pumps.
 - **How many.** Six at once for characters and two for crowds, changed with `contact.set_tier`. One that is playing
   plays out and the next finds no place, unlike what is seen, where the newest wins: a crowd would otherwise cut each step off
-  after a few milliseconds. The second of two at once is half as loud, the third a third.
+  after a few milliseconds. The k-th at once has a k-th of the power, so six
+  together are about 4 dB over one. Characters and crowds are counted apart, so a crowd does not make a lead quieter.
 - One body makes one rule's sound again only when half of the last one has passed. Pushing through grass touches a
   hundred blades, and without this the rustle took every place and half the steps were not heard. What is already
   touching when the piece begins makes no sound.

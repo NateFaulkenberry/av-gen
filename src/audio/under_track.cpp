@@ -81,7 +81,7 @@ float SongLevel::under(double at, const UnderLevels& levels) const {
 UnderTrack::UnderTrack(std::uint32_t sampleRate, std::uint64_t frames, SongLevel song, UnderLevels levels)
     : rate_(sampleRate), samples_(frames, 0.0f), song_(std::move(song)), levels_(levels) {}
 
-void UnderTrack::add(double at, std::span<const float> sound, float trim, double until) {
+void UnderTrack::add(double at, std::span<const float> sound, float trim, double until, std::size_t group) {
     const double own = loudest(sound, rate_);
     if (own <= 0.0) {
         return;
@@ -95,11 +95,11 @@ void UnderTrack::add(double at, std::span<const float> sound, float trim, double
         cut = end - start < length;
         length = std::clamp<std::int64_t>(end - start, 0, length);
     }
-    std::erase_if(ends_, [&](std::int64_t end) { return end <= start; });
-    // The second of two is half as loud, the third a third: however many there are, they add up to 2 dB over the first,
-    // and eight in step to 9.
-    const double crowded = 1.0 / (1.0 + static_cast<double>(ends_.size()));
-    ends_.push_back(start + length);
+    std::erase_if(ends_, [&](const auto& e) { return e.first <= start; });
+    // The k-th at once has a k-th of the power. Sounds that are not in step then add up to 4 dB over the first for six.
+    const auto others = std::count_if(ends_.begin(), ends_.end(), [&](const auto& e) { return e.second == group; });
+    const double crowded = 1.0 / std::sqrt(1.0 + static_cast<double>(others));
+    ends_.emplace_back(start + length, group);
     const double level = song_.under(at, levels_) + std::min(trim, 0.0f);
     const auto gain = static_cast<float>(std::pow(10.0, level / 20.0) / own * crowded);
     for (std::int64_t i = std::max<std::int64_t>(0, -start); i < length; ++i) {

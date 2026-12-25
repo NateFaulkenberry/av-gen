@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -86,7 +87,9 @@ public:
         Ready,
         Failed,
     };
-    ContactSoundPreview() = default;
+    // `alone` makes the player for a piece with no song; a test gives one without a device.
+    using MakePlayer = std::function<std::unique_ptr<audio::AudioPlayer>()>;
+    explicit ContactSoundPreview(MakePlayer alone = [] { return std::make_unique<audio::AudioPlayer>(); }) : makeAlone_(std::move(alone)) {}
     ~ContactSoundPreview();
     ContactSoundPreview(const ContactSoundPreview&) = delete;
     ContactSoundPreview& operator=(const ContactSoundPreview&) = delete;
@@ -97,6 +100,7 @@ public:
     [[nodiscard]] bool working() const { return job_ != nullptr; } // on a track, or on whether one is needed
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] const std::shared_ptr<const ContactSounds>& sounds() const { return sounds_; }
+    [[nodiscard]] audio::AudioPlayer* alone() const { return alone_.get(); } // null while there is a song
 
 private:
     struct Made {
@@ -124,6 +128,7 @@ private:
     bool any_ = false; // `madeFor_` holds something
     double changedAt_ = 0.0;
     std::unique_ptr<Job> job_;
+    MakePlayer makeAlone_;
     std::unique_ptr<audio::AudioPlayer> alone_;
 };
 

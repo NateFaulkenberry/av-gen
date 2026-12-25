@@ -11,13 +11,16 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace avgen::audio {
 
 class AudioPlayer {
 public:
-    AudioPlayer();
+    // `Pulled` opens no device: whoever holds it takes the samples with `pull`, which is what the device would do.
+    enum class Output : std::uint8_t { Speakers, Pulled };
+    explicit AudioPlayer(Output output = Output::Speakers);
     ~AudioPlayer();
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
@@ -47,6 +50,9 @@ public:
 
     void setVolume(float volume); // 0..1 linear, clamped
     [[nodiscard]] float volume() const;
+
+    // The next samples of a `Pulled` player, interleaved stereo.
+    void pull(std::span<float> stereo);
 
     // Sounds under the song (ADR-3241): a mono track at the source's sample rate, for the speakers only -- the analysis
     // stream below never hears it. Null takes it away; so does a new source.

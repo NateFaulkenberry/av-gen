@@ -108,9 +108,21 @@ TEST_CASE("A sound's level is settled as it starts", "[audio][under][adr3241]") 
 TEST_CASE("Sounds together are each lower, and one that is cut short fades", "[audio][under][adr3241]") {
     const auto s = song(6.0, [](double) { return 0.5f; });
     const float one = levelAt(trackOf(s, {3.0}), 3.05);
-    // Eight at the same moment and in step, which adds up the most: still under the song.
-    const float eight = levelAt(trackOf(s, std::vector<double>(8, 3.0)), 3.05);
-    CHECK(eight - one < 9.0f); // 12 is as loud as the song
+    // Six at the same moment and in step, which adds up the most: still under the song.
+    const float six = levelAt(trackOf(s, std::vector<double>(6, 3.0)), 3.05);
+    CHECK(six - one < 11.5f); // 12 is as loud as the song
+    // As they are, not in step: each its own pitch.
+    audio::UnderTrack mixed(kRate, s.frameCount(), audio::SongLevel(s));
+    for (int i = 0; i < 6; ++i) {
+        mixed.add(3.0, tone(0.2, 1.0f, 300.0f + 80.0f * static_cast<float>(i)));
+    }
+    CHECK(levelAt(std::move(mixed).take(), 3.05) - one < 4.5f);
+    // Another group does not lower this one.
+    audio::UnderTrack two(kRate, s.frameCount(), audio::SongLevel(s));
+    two.add(2.95, tone(0.05, 1.0f), 0.0f, 0.0, 1);
+    two.add(2.98, tone(0.01, 1.0f), 0.0f, 0.0, 1);
+    two.add(2.99, tone(0.2, 1.0f), 0.0f, 0.0, 0);
+    CHECK_THAT(levelAt(std::move(two).take(), 3.05), WithinAbs(one, 0.1));
     audio::UnderTrack t(kRate, s.frameCount(), audio::SongLevel(s));
     t.add(1.0, tone(1.0, 1.0f), 0.0f, 1.5);
     const auto track = std::move(t).take();
