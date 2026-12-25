@@ -88,7 +88,12 @@ std::string readAll(const fs::path& p) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-// The files a model names beside itself, as paths relative to its folder. Nothing for one that cannot be read.
+// How many folders up a path starts with.
+std::size_t climbs(const fs::path& rel) {
+    return static_cast<std::size_t>(std::count(rel.begin(), std::find_if(rel.begin(), rel.end(), [](const fs::path& part) { return part != ".."; }), ".."));
+}
+
+// The files a model names, as paths relative to its folder. Nothing for one that cannot be read.
 std::vector<fs::path> modelFiles(const fs::path& model) {
     std::vector<fs::path> out;
     const auto doc = assets::readGltfDocument(model);
@@ -146,9 +151,9 @@ struct Plan {
     std::vector<File> files;
     std::vector<fs::path> inPlace; // already in the new project's folder; the proof needs them too
     std::set<fs::path> walked;     // sources whose own references have been handled
+    std::vector<std::pair<fs::path, fs::path>> models; // each model that is copied or in place already, and its place
     std::vector<fs::path> missing;
     std::vector<fs::path> skipped;
-    std::optional<std::string> refusal;
 
     void add(const fs::path& source, const fs::path& dest) {
         placed.emplace(source, dest);
@@ -159,7 +164,16 @@ struct Plan {
 
     // Where a file of this name can go in `dir`: a name that is free, or taken by the same bytes. With `beside`, the
     // files a model names have to fit too, so the choice is of a folder.
+    // A file it names in a folder next to its own keeps that place too, below the chosen folder.
     fs::path choose(const fs::path& dir, const fs::path& source, const std::vector<fs::path>& beside) {
+        std::size_t up = 0;
+        for (const fs::path& rel : beside) {
+            up = std::max(up, climbs(rel));
+        }
+        fs::path inside;
+        for (fs::path at = source.parent_path(); up > 0; --up, at = at.parent_path()) {
+            inside = inside.empty() ? at.filename() : at.filename() / inside;
+        }
         const auto fits = [&](const fs::path& file, const fs::path& at) {
             if (const auto it = fileAt.find(at); it != fileAt.end()) {
                 return sameBytes(files[it->second].from, file);
@@ -175,9 +189,9 @@ struct Plan {
                 }
                 continue;
             }
-            const auto folder = dir / (source.stem().string() + suffix);
+            const auto folder = (dir / (source.stem().string() + suffix) / inside).lexically_normal();
             if (fits(source, folder / source.filename()) && std::all_of(beside.begin(), beside.end(), [&](const fs::path& rel) {
-                    return fits(source.parent_path() / rel, folder / rel);
+                    return fits(source.parent_path() / rel, (folder / rel).lexically_normal());
                 })) {
                 return folder / source.filename();
             }
@@ -218,28 +232,26 @@ struct Plan {
             follow(source, source, body, depth);
             return source;
         }
+        std::vector<fs::path> beside;
+        bool mirrors = inOld.has_value(); // it keeps its place in the project's folder
+        if (body == Body::Model) {
+            for (const auto& rel : modelFiles(source)) {
+                const fs::path side = (source.parent_path() / rel).lexically_normal();
+                if (rel.is_absolute() || !isFile(side)) {
+                    continue;
+                }
+                mirrors = mirrors && below(side, from);
+                beside.push_back(rel);
+            }
+        }
         fs::path dest;
-        if (inOld) {
+        if (mirrors) {
             dest = to / *inOld;
         } else {
-            std::vector<fs::path> beside;
-            if (body == Body::Model) {
-                for (const auto& rel : modelFiles(source)) {
-                    if (rel.is_absolute() || *rel.begin() == "..") {
-                        refusal = fmt::format("the model '{}' names a file outside its own folder ({}), so it cannot be copied into "
-                                              "the project",
-                                              source.string(), rel.string());
-                        return source;
-                    }
-                    if (isFile(source.parent_path() / rel)) {
-                        beside.push_back(rel);
-                    }
-                }
-                std::string ext = source.extension().string();
-                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (ext == ".gltf" && beside.empty()) {
-                    beside.push_back(source.filename()); // ADR-2396: a .gltf has a folder of its own either way
-                }
+            std::string ext = source.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (body == Body::Model && ext == ".gltf" && beside.empty()) {
+                beside.push_back(source.filename()); // ADR-2396: a .gltf has a folder of its own either way
             }
             dest = choose(to / importFolder, source, beside);
         }
@@ -255,20 +267,27 @@ struct Plan {
             return;
         }
         if (body == Body::Model) {
+            models.emplace_back(source, dest);
             for (const auto& rel : modelFiles(source)) {
                 const auto side = realPath(source.parent_path() / rel);
-                if (rel.is_absolute() || placed.contains(side) || !isFile(side)) {
-                    continue; // a model says when it opens that a file is missing
+                if (rel.is_absolute()) {
+                    continue; // it finds that file from anywhere
                 }
-                if (canRead && !canRead(side)) {
-                    skipped.push_back(side);
+                if (!isFile(side)) {
+                    if (std::find(missing.begin(), missing.end(), side) == missing.end()) {
+                        missing.push_back(side);
+                    }
                     continue;
                 }
+                // Each model looks for a file from its own folder, so two that share one both bring it.
                 const auto at = (dest.parent_path() / rel).lexically_normal();
+                if (!below(at, to) || (canRead && !canRead(side))) {
+                    continue; // it stays where it is; what a copy would be without stops the save
+                }
                 if (at == side) {
                     placed.emplace(side, side);
                     inPlace.push_back(side);
-                } else if (below(at, to)) {
+                } else {
                     add(side, at);
                 }
             }
@@ -758,10 +777,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                           plan.to, 0);
         missingInScene.assign(plan.missing.begin() + static_cast<std::ptrdiff_t>(known), plan.missing.end());
     }
-    if (plan.refusal) {
-        return refuse(*plan.refusal);
-    }
-
     // What stands where the new files go.
     const auto blocked = [&](const fs::path& dest, const char* what, const fs::path& own) -> std::optional<SaveAsFailure> {
         std::error_code ec;
@@ -837,6 +852,10 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         // of others. This does not use the list of what a scene can name, so a name that is missing in that list is found
         // here.
         const fs::path sceneFolder = compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path();
+        const auto there = [&](const fs::path& at) {
+            const fs::path place = at.lexically_normal();
+            return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
+        };
         std::vector<std::string> lost;
         const auto compare = [&](const json& before, const json& after, const fs::path& oldFolder, const fs::path& newFolder) {
             std::set<std::string> names;
@@ -849,10 +868,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 if (!isFile(registry_.resolve(was)) && (id || !isFile(oldFolder / was))) {
                     return; // not a file, or one that was missing already
                 }
-                const auto there = [&](const fs::path& at) {
-                    const fs::path place = at.lexically_normal();
-                    return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
-                };
                 if (!there(assets::AssetRegistry(plan.to).resolve(now)) && (now.starts_with("asset://") || !there(newFolder / now)) &&
                     std::find(lost.begin(), lost.end(), was) == lost.end()) {
                     lost.push_back(was);
@@ -864,6 +879,17 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             if (plan.walked.contains(f.from) && f.from.extension() == ".json") {
                 const json before = json::parse(readAll(f.from), nullptr, false);
                 compare(before, f.text ? json::parse(*f.text, nullptr, false) : before, f.from.parent_path(), f.to.parent_path());
+            }
+        }
+        // The same for what each model names: the reader opens a model without its pictures.
+        for (const auto& [source, dest] : plan.models) {
+            for (const fs::path& rel : modelFiles(source)) {
+                if (!rel.is_absolute() && isFile(source.parent_path() / rel) && !there(dest.parent_path() / rel)) {
+                    return refuse(fmt::format("The project was not saved, and nothing was changed: the model '{}' uses '{}', which could not "
+                                              "be brought along.",
+                                              source.string(), (source.parent_path() / rel).lexically_normal().string()),
+                                  source.parent_path() / rel);
+                }
             }
         }
         if (!lost.empty()) {

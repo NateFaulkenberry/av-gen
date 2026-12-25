@@ -21,6 +21,9 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
 - **No file is lost on the way, whatever names it.** The reader only warns about a missing picture and says nothing of a missing night map. So
   every text of the scene that meant a file before the save has to mean one after it, or the save is refused by that name. This does not
   use the list below, so it also covers a kind of reference that somebody adds and forgets to list.
+- **Each copied model brings every file it names**, also one that another model has brought already: a model looks from its own folder. A
+  file it names in a folder next to its own keeps that place, below the folder the model is given. The reader opens a model without its
+  pictures and only warns, so the proof asks for each of them, and a Save As that would leave one behind is refused.
 - **What was missing already does not stop a Save As**, unless the scene cannot open whole without it. The result lists it, and Studio says it
   once. In that one case Save As is refused, and an ordinary Save still keeps the work: the scene goes on naming the file, and is whole again
   when the file is back. If that save also moves the scene, the session cannot read it again; it keeps what it has loaded and writes the new
@@ -47,6 +50,7 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
 ## Consequences
 
 - A Save As reads the new scene once more, so it takes as long as opening the scene does.
+- Two models that share a picture have one each in the copy, so the copy holds more texture data than the original.
 - A picture under the project's `art/` goes to the same place in the new project. It used to be copied into `assets/textures/` as well. A
   project saved that way is read as before.
 - There is no one place where a new kind of file reference must be declared: each reader names its own keys, and the published schema leaves
