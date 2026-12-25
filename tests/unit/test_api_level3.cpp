@@ -473,6 +473,52 @@ TEST_CASE("modulation.create takes the project document's chain: one route delay
           "INVALID_ARGUMENTS");
 }
 
+// ---- ADR-3208: a route's depth signal and a track's loop -----------------------------------------------------------
+
+TEST_CASE("modulation.create and set_route take a depth signal and its range", "[api][api3][adr3208]") {
+    Rig rig("depth");
+    rig.build("tide");
+    const auto made = rig.ok("modulation.create", json{{"source", "audio.mid"}, {"target", "nodes/box/emissiveBoost"},
+                                                       {"depthSource", "audio.bass"}, {"depthMin", 0.25}});
+    CHECK(made.result.at("depthSource") == "audio.bass");
+    const std::size_t index = rig.engine.modulator().routes().size() - 1;
+    const auto route = [&]() -> const params::ModRoute& { return rig.engine.modulator().routes()[index]; };
+    CHECK(route().depthMin == Catch::Approx(0.25f));
+    CHECK(route().depthMax == Catch::Approx(1.0f));
+    CHECK(route().depthId != signals::kInvalidSignal);
+
+    CHECK(rig.ok("modulation.set_route", json{{"index", index}, {"depthMax", 0.5}}).result.at("depthMin") == Catch::Approx(0.25));
+    CHECK(route().depthMax == Catch::Approx(0.5f));
+    // A signal that is not there, and a range with nothing to follow, are refused and change nothing.
+    CHECK(code(rig.call("modulation.set_route", json{{"index", index}, {"depthSource", "audio.nope"}})) == "NOT_FOUND");
+    CHECK(route().depthSource == "audio.bass");
+    CHECK_FALSE(rig.ok("modulation.set_route", json{{"index", index}, {"depthSource", ""}}).result.contains("depthSource"));
+    CHECK(route().depthMin == 0.0f);
+    CHECK(route().depthMax == 1.0f);
+    CHECK(code(rig.call("modulation.set_route", json{{"index", index}, {"depthMin", 0.5}})) == "INVALID_ARGUMENTS");
+    CHECK(code(rig.call("modulation.create", json{{"source", "audio.mid"}, {"target", "nodes/box/scale"},
+                                                  {"depthMax", 0.5}})) == "INVALID_ARGUMENTS");
+}
+
+TEST_CASE("sequencer.add_keyframe sets a track's loop, and leaves it alone when not told", "[api][api3][adr3208]") {
+    Rig rig("loop");
+    rig.build("tide");
+    const auto key = [&](double time, json more = json::object()) {
+        json args{{"target", "nodes/box/emissiveBoost"}, {"time", time}, {"value", time}, {"interp", "linear"}};
+        args.update(more);
+        return rig.ok("sequencer.add_keyframe", args).result;
+    };
+    key(0.0);
+    CHECK(key(2.0, {{"loopLength", 4.0}}).at("loopLength") == Catch::Approx(4.0));
+    CHECK(key(1.0).at("loopLength") == Catch::Approx(4.0));
+    const params::Track* track = rig.engine.timeline().findTrack("nodes/box/emissiveBoost", -1);
+    REQUIRE(track != nullptr);
+    CHECK(track->evaluate(5.0)[0] == Catch::Approx(1.0f));
+    CHECK_FALSE(key(1.0, {{"loopLength", 0.0}}).contains("loopLength"));
+    CHECK(code(rig.call("sequencer.add_keyframe", json{{"target", "nodes/box/emissiveBoost"}, {"time", 0.0},
+                                                       {"loopLength", -1.0}})) != "");
+}
+
 // ---- phase B: what a host that runs no frames reports (ADR-2179; the clean-room S8's findings) --------------------
 
 namespace {

@@ -494,6 +494,25 @@ TEST_CASE("Stepped advances exactly n/fps per transport.step, and only when step
         CHECK(policy.result.at("offered") == json::array({"offline"}));
     }
 
+    SECTION("a read or a step after a seek is at the playhead") { // ADR-3208
+        host.setOfferedTimePolicies({app::TimePolicy::Offline, app::TimePolicy::Stepped});
+        auto s = makeSession(host);
+        REQUIRE(s->call("transport.set_policy", json{{"policy", "stepped"}}).success);
+        const auto seconds = [&] {
+            const auto listed = s->call("signal.list", json{{"query", "time.seconds"}});
+            REQUIRE(listed.success);
+            return listed.result.at("signals").at(0).at("value").get<double>();
+        };
+        CHECK_THAT(seconds(), WithinAbs(0.0, 1e-6));
+        for (const double at : {5.0, 2.0}) {
+            REQUIRE(s->call("sequencer.set_playhead", json{{"seconds", at}}).success);
+            CHECK_THAT(seconds(), WithinAbs(at, 1e-5));
+            CHECK_THAT(engine.transport().positionSeconds(), WithinAbs(at, 1e-9));
+        }
+        REQUIRE(s->call("transport.step", json{{"frames", 30}, {"fps", 30.0}}).success);
+        CHECK_THAT(engine.transport().positionSeconds(), WithinAbs(3.0, 1e-9));
+    }
+
     SECTION("stepping") {
         host.setOfferedTimePolicies({app::TimePolicy::Offline, app::TimePolicy::Stepped});
         auto s = makeSession(host);
