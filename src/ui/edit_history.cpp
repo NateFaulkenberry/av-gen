@@ -6,6 +6,7 @@
 #include "core/log.hpp"
 
 #include <algorithm>
+#include <set>
 #include <optional>
 
 namespace avgen::ui {
@@ -32,7 +33,8 @@ std::size_t EditCommand::touched() const {
            (timeline != nullptr ? 1 : 0) + lightsTouched + (effects != nullptr ? 1 : 0) +
            (automation != nullptr ? 1 : 0) + (cameras != nullptr ? 1 : 0) + (plans != nullptr ? 1 : 0) +
            (staging != nullptr ? 1 : 0) + (blocks != nullptr ? blocks->after.size() : 0) +
-           (materialTextures != nullptr ? 1 : 0) + (contacts != nullptr ? 1 : 0);
+           (materialTextures != nullptr ? 1 : 0) + (contacts != nullptr ? 1 : 0) +
+           (scene != nullptr ? std::max<std::size_t>(scene->before.size() + scene->nodesBefore.size(), 1) : 0);
 }
 
 std::vector<float> baseComponents(app::Engine& engine, const std::string& path) {
@@ -182,6 +184,312 @@ bool heroNamesNode(const world::HeroPoint& hero, const std::string& node) {
     return hero.name == node;
 }
 
+std::vector<ParamValue> authoredValues(app::Engine& engine) {
+    engine.pinParameterOrigins();
+    const app::Engine::AuthoredScope authored(engine);
+    std::vector<ParamValue> out;
+    out.reserve(engine.params().size());
+    for (const params::IParameter* p : engine.params().ordered()) {
+        std::vector<float>& values = out.emplace_back(ParamValue{std::string(p->path()), std::vector<float>(p->componentCount())}).values;
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = p->baseComponent(i);
+        }
+    }
+    return out;
+}
+
+std::vector<ParamValue> departedValues(app::Engine& engine, std::vector<ParamValue> values) {
+    std::erase_if(values, [&](const ParamValue& v) { return engine.params().find(v.path) != nullptr; });
+    return values;
+}
+
+namespace {
+
+// A relative file as `from` had it, for a scene that has since been saved into another folder.
+std::filesystem::path movedFile(const app::Engine& engine, const std::filesystem::path& file, const std::filesystem::path& from) {
+    const auto& registry = engine.assetRegistry();
+    std::error_code ec;
+    if (file.empty() || file.is_absolute() || from == registry.baseDirectory() || std::filesystem::exists(registry.resolve(file), ec) ||
+        !std::filesystem::exists(from / file, ec)) {
+        return file;
+    }
+    return registry.relativise(from / file);
+}
+
+void moveFile(const app::Engine& engine, nlohmann::json& in, const char* key, const std::filesystem::path& from) {
+    if (const auto it = in.is_object() ? in.find(key) : in.end(); it != in.end() && it->is_string()) {
+        *it = movedFile(engine, it->get<std::string>(), from).generic_string();
+    }
+}
+
+// The scene's half of an undo or a redo: its nodes, and the parts of its file no other record holds (ADR-3242).
+class SceneStep {
+public:
+    SceneStep(app::Engine& engine, EditApply& out) : engine_(engine), out_(out) {}
+
+    void take(std::vector<NodeRecord>& records) {
+        for (auto it = records.rbegin(); it != records.rend(); ++it) {
+            if (it->held) {
+                continue; // already out
+            }
+            it->place = comp().nodePlace(it->name);
+            it->held = comp().detachNode(it->name);
+            if (!it->held) {
+                out_.problems.push_back("could not remove '" + it->name + "': it is not in the scene");
+                continue;
+            }
+            it->document = nullptr;
+            if (it->bringsGround) {
+                comp().removeGroundProgram(it->name);
+            }
+            it->base = engine_.assets().baseDirectory();
+            ++out_.nodesRemoved;
+        }
+    }
+
+    void restore(std::vector<NodeRecord>& records) {
+        std::vector<std::pair<std::string, std::string>> parents;
+        for (NodeRecord& record : records) {
+            if (record.held) {
+                record.held->asset = movedFile(engine_, record.held->asset, record.base);
+                const std::string wanted = record.held->name;
+                // The node is handed over only on success. `addNode` takes by value, so moving out of
+                // `held` first and then failing -- a glTF that will no longer load, a nested scene file
+                // that has been deleted, a terrain that no longer validates -- destroys the node *and*
+                // leaves `held` null, which this code reads as "it is in the scene". The one thing an
+                // undo must never do is lose the thing it was asked to bring back.
+                auto added = comp().addNode(scene::CompositionNode(std::move(*record.held)));
+                if (!added) {
+                    out_.problems.push_back("could not restore '" + wanted + "': " + added.error().message);
+                    continue;
+                }
+                record.held.reset();
+                if ((*added)->name != wanted) {
+                    // Names are unique and the history is linear, so this should not happen. If it
+                    // does, the command's parameter paths now name a node that is not there, and
+                    // saying so beats writing them into the void.
+                    out_.problems.push_back("'" + wanted + "' came back as '" + (*added)->name + "'");
+                    record.name = (*added)->name;
+                }
+            } else if (!record.document.is_null() && comp().findNode(record.name) == nullptr) {
+                moveFile(engine_, record.document, "asset", record.base);
+                if (!put(record.document)) {
+                    reread_.push_back(record.document); // it needs its neighbours to be read
+                }
+                if (std::string parent = record.document.value("parent", std::string{}); !parent.empty()) {
+                    parents.emplace_back(record.name, std::move(parent));
+                }
+            } else {
+                continue; // already live: a double-apply, or a command pushed without an undo
+            }
+            returned_.push_back(record.name);
+            if (record.place != NodeRecord::kNoPlace) {
+                comp().setNodePlace(record.name, record.place);
+                places_.emplace_back(record.place, record.name);
+            }
+            ++out_.nodesAdded;
+        }
+        for (const auto& [node, parent] : parents) {
+            if (comp().findNode(node) != nullptr) {
+                static_cast<void>(comp().setParent(node, parent));
+            }
+        }
+    }
+
+    // After the nodes and their parents.
+    void install(const SceneChange* change, bool forward) {
+        std::map<std::string, nlohmann::json> blocks;
+        std::map<std::string, nlohmann::json> contents;
+        if (change != nullptr) {
+            for (const auto& [name, document] : forward ? change->nodesAfter : change->nodesBefore) {
+                nlohmann::json node = document;
+                moveFile(engine_, node, "asset", change->base);
+                if (!replace(name, node)) {
+                    contents.emplace(name, std::move(node));
+                }
+                ++out_.scenePartsInstalled;
+            }
+            for (const auto& [key, value] : forward ? change->after : change->before) {
+                nlohmann::json block = value;
+                if (key == "environment") {
+                    moveFile(engine_, block, "map", change->base);
+                    moveFile(engine_, block, "lightRig", change->base);
+                }
+                if (!inPlace(key, block)) {
+                    blocks.emplace(key, std::move(block));
+                }
+                ++out_.scenePartsInstalled;
+            }
+            const std::vector<std::string>& order = forward ? change->orderAfter : change->orderBefore;
+            for (std::size_t i = 0; i < order.size(); ++i) {
+                comp().setNodePlace(order[i], i);
+            }
+        }
+        if (!blocks.empty() || !contents.empty() || !reread_.empty()) {
+            reread(blocks, contents);
+        }
+        if (!returned_.empty()) {
+            comp().nodesReturned(returned_);
+        }
+    }
+
+private:
+    [[nodiscard]] scene::Composition& comp() const { return *engine_.composition(); }
+
+    bool put(const nlohmann::json& document) {
+        auto node = comp().readNode(document);
+        return node && comp().addNode(std::move(**node)).has_value();
+    }
+
+    // What a node takes while it stands, whatever it costs to build. False: it has to be read again.
+    bool change(scene::CompositionNode& node, const nlohmann::json& document) {
+        nlohmann::json live = comp().nodeToJson(node.name);
+        const auto crowdOf = [](const nlohmann::json& of) {
+            const auto it = of.find("animation");
+            return it != of.end() ? it->value("crowd", std::string{}) : std::string{};
+        };
+        const auto rest = [](nlohmann::json of) {
+            of.erase("locked");
+            of.erase("parent");
+            if (const auto it = of.find("animation"); it != of.end()) {
+                it->erase("crowd");
+                if (it->empty()) {
+                    of.erase("animation");
+                }
+            }
+            return of;
+        };
+        if (rest(std::move(live)) != rest(document)) {
+            return false;
+        }
+        node.locked = document.value("locked", false);
+        if (const std::string crowd = crowdOf(document); crowd != node.animation.crowd) {
+            comp().setNodeCrowd(node.name, crowd);
+            comp().setCrowdDesc(comp().crowdDesc()); // its members are counted when it is installed
+        }
+        return true;
+    }
+
+    // One node read again where it stands, its children and its parent as they are.
+    bool replace(const std::string& name, const nlohmann::json& document) {
+        scene::CompositionNode* old = comp().findNode(name);
+        if (old == nullptr) {
+            return false;
+        }
+        if (change(*old, document)) {
+            return true;
+        }
+        auto node = comp().readNode(document);
+        if (!node) {
+            return false;
+        }
+        const std::string parent = old->parent;
+        const std::size_t place = comp().nodePlace(name);
+        std::vector<std::string> children;
+        for (const auto& n : comp().nodes()) {
+            if (n->parent == name) {
+                children.push_back(n->name);
+            }
+        }
+        auto held = comp().detachNode(name);
+        const bool read = comp().addNode(std::move(**node)).has_value();
+        if (!read) {
+            static_cast<void>(comp().addNode(std::move(*held)));
+        }
+        static_cast<void>(comp().setParent(name, parent));
+        for (const std::string& child : children) {
+            static_cast<void>(comp().setParent(child, name));
+        }
+        comp().setNodePlace(name, place);
+        returned_.push_back(name);
+        return read;
+    }
+
+    // The keys the scene takes while it runs. False: it has to be read again.
+    bool inPlace(const std::string& key, const nlohmann::json& value) {
+        const auto installed = [&](const auto& r) {
+            if (!r) {
+                out_.problems.push_back(r.error().message);
+            }
+            return true;
+        };
+        if (key == "crowd") {
+            auto crowd = value.is_null() ? Result<crowd::CrowdDesc>(crowd::CrowdDesc{}) : crowd::crowdFromJson(value);
+            if (crowd) {
+                comp().setCrowdDesc(std::move(*crowd));
+            }
+            return installed(crowd);
+        }
+        if (key == "fields") {
+            auto fields = value.is_null() ? Result<std::vector<entity::FieldDesc>>(std::vector<entity::FieldDesc>{}) : entity::fieldsFromJson(value);
+            return fields ? installed(comp().setFields(std::move(*fields))) : installed(fields);
+        }
+        if (key == "heroes") {
+            std::vector<world::HeroPoint> heroes;
+            for (const nlohmann::json& one : value) {
+                auto hero = world::HeroPoint::fromJson(one);
+                if (!hero) {
+                    return installed(hero);
+                }
+                heroes.push_back(std::move(*hero));
+            }
+            return installed(comp().setHeroes(std::move(heroes)));
+        }
+        return false;
+    }
+
+    // Everything else is read by the scene file's own reader: the scene as it is, with those parts as they were.
+    void reread(const std::map<std::string, nlohmann::json>& blocks, const std::map<std::string, nlohmann::json>& contents) {
+        nlohmann::json document = comp().toJson();
+        nlohmann::json& nodes = document["nodes"];
+        for (nlohmann::json& node : nodes) {
+            if (const auto it = contents.find(node.value("name", std::string{})); it != contents.end()) {
+                const nlohmann::json parent = node.value("parent", nlohmann::json());
+                node = it->second;
+                node.erase("parent");
+                if (!parent.is_null()) {
+                    node["parent"] = parent;
+                }
+            }
+        }
+        for (const nlohmann::json& node : reread_) {
+            nodes.push_back(node);
+        }
+        for (const auto& [key, value] : blocks) {
+            if (value.is_null()) {
+                document.erase(key);
+            } else {
+                document[key] = value;
+            }
+        }
+        if (auto r = engine_.rereadScene(document); !r) {
+            out_.problems.push_back(r.error().message);
+            return;
+        }
+        // A ground material the reading made for a terrain is the next frame's to make, as it was after the edit.
+        std::set<std::string> written;
+        for (const nlohmann::json& program : document.value("materialPrograms", nlohmann::json::array())) {
+            written.insert(program.is_object() ? program.value("name", std::string{}) : std::string{});
+        }
+        for (const auto& node : comp().nodes()) {
+            if (node->kind == scene::NodeKind::Terrain && !written.contains(scene::Composition::groundProgramName(node->name))) {
+                comp().removeGroundProgram(node->name);
+            }
+        }
+        for (const auto& [place, name] : places_) {
+            comp().setNodePlace(name, place);
+        }
+    }
+
+    app::Engine& engine_;
+    EditApply& out_;
+    std::vector<nlohmann::json> reread_;                      // nodes to come back with the whole scene
+    std::vector<std::string> returned_;                       // nodes that came back
+    std::vector<std::pair<std::size_t, std::string>> places_; // and where they stood
+};
+
+} // namespace
+
 EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     EditApply out;
     // ADR-3271: a change outside the scene (a pencil drawing) is done first, and a command that holds only that is done: it
@@ -205,9 +513,13 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
 
     // ADR-3276: what an undo or a redo changes in the scene beyond the project's own records is for the next save.
     std::optional<app::Engine::SceneEditScope> sceneEdit;
-    if (!command.parents.empty() || !command.added.empty() || !command.removed.empty() ||
-        command.materialTextures != nullptr || command.contacts != nullptr) {
+    if (command.structural() || command.materialTextures != nullptr || command.contacts != nullptr) {
         sceneEdit.emplace(engine);
+    }
+    // ADR-3242: what the edit did not touch keeps its value, and what leaves takes its values into the command.
+    std::vector<ParamValue> values;
+    if (command.structural()) {
+        values = authoredValues(engine);
     }
 
     // The sequencer's half, first and on its own terms. It is settled before the composition is
@@ -349,7 +661,8 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     // The project blocks (ADR-2397, U-14): the live block, the feeds, the stems, the audio, the tempo, the render
     // settings. They need no composition.
     if (command.blocks != nullptr) {
-        if (auto r = engine.applyProjectBlocks(forward ? command.blocks->after : command.blocks->before); !r) {
+        if (auto r = engine.applyProjectBlocks(forward ? command.blocks->after : command.blocks->before,
+                                               app::Engine::BlockFiles::AsRecorded); !r) {
             out.problems.push_back(r.error().message);
         } else {
             out.projectBlocksInstalled = 1;
@@ -363,10 +676,9 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         if ((command.timeline == nullptr && command.lights == nullptr && command.effects == nullptr &&
              command.automation == nullptr && command.cameras == nullptr && command.plans == nullptr &&
              command.staging == nullptr && command.blocks == nullptr && command.materialTextures == nullptr &&
-             command.contacts == nullptr) ||
+             command.contacts == nullptr && command.scene == nullptr) ||
             !command.params.empty() ||
-            !command.added.empty() || !command.removed.empty() || !command.parents.empty() ||
-            !command.heroes.empty()) {
+            command.structural() || !command.heroes.empty()) {
             out.problems.push_back("there is no composition to edit");
         }
         if (command.automation != nullptr) {
@@ -383,45 +695,17 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
 
     // Nodes are settled before the parents and the parameters, so that a parameter path or a parent
     // name the command carries has something to land on.
-    auto restore = [&](std::vector<NodeRecord>& records) {
-        for (NodeRecord& record : records) {
-            if (!record.held) {
-                continue; // already live: a double-apply, or a command pushed without an undo
+    SceneStep step(engine, out);
+    // The values of what has left: read before a node of the same name comes in.
+    std::vector<ParamValue> gone;
+    const auto left = [&] {
+        std::erase_if(values, [&](ParamValue& v) {
+            if (engine.params().find(v.path) != nullptr) {
+                return false;
             }
-            const std::string wanted = record.held->name;
-            // The node is handed over only on success. `addNode` takes by value, so moving out of
-            // `held` first and then failing -- a glTF that will no longer load, a nested scene file
-            // that has been deleted, a terrain that no longer validates -- destroys the node *and*
-            // leaves `held` null, which this code reads as "it is in the scene". The one thing an
-            // undo must never do is lose the thing it was asked to bring back.
-            auto added = composition->addNode(scene::CompositionNode(std::move(*record.held)));
-            if (!added) {
-                out.problems.push_back("could not restore '" + wanted + "': " + added.error().message);
-                continue;
-            }
-            record.held.reset();
-            if ((*added)->name != wanted) {
-                // Names are unique and the history is linear, so this should not happen. If it
-                // does, the command's parameter paths now name a node that is not there, and
-                // saying so beats writing them into the void.
-                out.problems.push_back("'" + wanted + "' came back as '" + (*added)->name + "'");
-                record.name = (*added)->name;
-            }
-            ++out.nodesAdded;
-        }
-    };
-    auto take = [&](std::vector<NodeRecord>& records) {
-        for (auto it = records.rbegin(); it != records.rend(); ++it) {
-            if (it->held) {
-                continue; // already out
-            }
-            it->held = composition->detachNode(it->name);
-            if (!it->held) {
-                out.problems.push_back("could not remove '" + it->name + "': it is not in the scene");
-                continue;
-            }
-            ++out.nodesRemoved;
-        }
+            gone.push_back(std::move(v));
+            return true;
+        });
     };
 
     // Removals first, in *both* directions, and the reason is name recycling. `Composition::uniqueName`
@@ -431,11 +715,13 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     // record and label in the command names a node that is not there. Freeing the names before
     // handing them back costs nothing and makes the collision impossible.
     if (forward) {
-        take(command.removed);
-        restore(command.added);
+        step.take(command.removed);
+        left();
+        step.restore(command.added);
     } else {
-        take(command.added);
-        restore(command.removed);
+        step.take(command.added);
+        left();
+        step.restore(command.removed);
     }
 
     for (const ParentChange& change : command.parents) {
@@ -445,6 +731,26 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         } else {
             ++out.parentsSet;
         }
+    }
+    if (command.structural()) {
+        step.install(command.scene.get(), forward);
+        composition = engine.composition(); // it may have been read again
+        left();
+        std::vector<ParamValue> back;
+        {
+            const app::Engine::AuthoredScope authored(engine);
+            for (ParamValue& v : values) {
+                if (baseComponents(engine, v.path) != v.values) {
+                    back.push_back(std::move(v));
+                }
+            }
+        }
+        for (const auto* put : {&back, &command.departed}) {
+            for (const ParamValue& v : *put) {
+                static_cast<void>(setBaseComponents(engine, v.path, v.values));
+            }
+        }
+        command.departed = std::move(gone);
     }
 
     for (const ParamChange& change : command.params) {
@@ -756,6 +1062,7 @@ void EditHistory::beginDrag(app::Engine& engine, std::string label, const std::v
     drag_ = EditCommand(std::move(label));
     drag_.selectionBefore = selection;
     drag_.selectionAfter = std::move(selection);
+    const app::Engine::AuthoredScope authored(engine); // as a tool's edit is measured (ADR-3276)
     for (const std::string& path : paths) {
         std::vector<float> before = baseComponents(engine, path);
         if (before.empty()) {
@@ -774,6 +1081,7 @@ void EditHistory::commitDrag(app::Engine& engine) {
     EditCommand command = std::move(drag_);
     drag_ = EditCommand{};
     std::vector<ParamChange> moved;
+    const app::Engine::AuthoredScope authored(engine);
     for (ParamChange& change : command.params) {
         change.after = baseComponents(engine, change.path);
         if (change.after.size() != change.before.size()) {

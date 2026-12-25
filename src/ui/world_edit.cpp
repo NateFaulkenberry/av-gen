@@ -1,6 +1,7 @@
 #include "core/interaction_latency.hpp"
 #include "ui/world_edit.hpp"
 
+#include "app/edit_capture.hpp"
 #include "app/engine.hpp"
 #include "core/log.hpp"
 
@@ -431,15 +432,20 @@ EditCommand deleteNodes(app::Engine& engine, std::span<const std::string> names)
     // parents, so removing a parent never re-parents a child that is about to go anyway).
     const std::vector<std::string> doomed = withDescendants(*composition, topmostOf(*composition, names));
     engine.noteNodesRemoved(doomed); // ADR-3276
+    std::vector<ParamValue> values = authoredValues(engine);
     for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
+        const std::size_t place = composition->nodePlace(*it);
         if (auto held = composition->detachNode(*it)) {
-            command.removed.emplace_back(*it, std::move(held));
+            NodeRecord& record = command.removed.emplace_back(*it, std::move(held));
+            record.place = place;
+            record.base = engine.assets().baseDirectory();
         }
     }
     std::reverse(command.removed.begin(), command.removed.end());
     if (command.removed.empty()) {
         return command;
     }
+    command.departed = departedValues(engine, std::move(values));
     engine.rebind();
     command.label = command.removed.size() == 1 ? "Delete " + command.removed.front().name
                                                 : "Delete " + std::to_string(command.removed.size()) + " objects";
@@ -687,40 +693,51 @@ EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
             members->push_back(child);
         }
     }
+    std::vector<ParamValue> values = authoredValues(engine);
+    const std::size_t place = composition->nodePlace(groupName);
     if (auto held = composition->detachNode(groupName)) {
-        command.removed.emplace_back(groupName, std::move(held));
+        NodeRecord& record = command.removed.emplace_back(groupName, std::move(held));
+        record.place = place;
+        record.base = engine.assets().baseDirectory();
     }
+    command.departed = departedValues(engine, std::move(values));
     engine.rebind();
     command.label = "Ungroup " + groupName;
     return command;
 }
 
-// ---- scene edits with no undo entry -------------------------------------------------------------
+// ---- scene edits measured, not described ----------------------------------------------------------
 
-bool giveWindBody(app::Engine& engine, const std::string& name) {
+EditCommand measuredEdit(app::Engine& engine, std::string label, const std::function<void()>& edit) {
     const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
-    scene::Composition* composition = engine.composition();
-    if (composition == nullptr || !composition->setNodeWindBody(name, true)) {
-        return false;
-    }
-    // Structural: the parameters change shape, so the modulator and the timeline have to re-resolve or every route
-    // pointing into this node is left dangling.
-    engine.rebind();
-    engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
-    return true;
+    app::EditCapture capture;
+    capture.begin(engine);
+    edit();
+    return capture.finish(engine, std::move(label));
 }
 
-Result<void> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack) {
-    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
-    scene::Composition* composition = engine.composition();
-    if (composition == nullptr) {
-        return fail("there is no composition to edit");
+EditCommand giveWindBody(app::Engine& engine, const std::string& name) {
+    return measuredEdit(engine, "Give " + name + " a wind body", [&] {
+        if (scene::Composition* composition = engine.composition();
+            composition != nullptr && composition->setNodeWindBody(name, true)) {
+            // Structural: the parameters change shape, so the modulator and the timeline have to re-resolve or every
+            // route pointing into this node is left dangling.
+            engine.rebind();
+        }
+    });
+}
+
+Result<EditCommand> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack) {
+    Result<void> set = fail("there is no composition to edit");
+    EditCommand command = measuredEdit(engine, "Change the deformers of " + name, [&] {
+        if (scene::Composition* composition = engine.composition(); composition != nullptr) {
+            set = composition->setNodeDeformers(name, std::move(stack));
+        }
+    });
+    if (!set) {
+        return std::unexpected(set.error());
     }
-    if (auto ok = composition->setNodeDeformers(name, std::move(stack)); !ok) {
-        return ok;
-    }
-    engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
-    return {};
+    return command;
 }
 
 // ---- heroes ------------------------------------------------------------------------------------

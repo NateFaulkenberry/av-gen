@@ -718,7 +718,7 @@ void ControlPanel::drawWorldBuilderWindow(app::Engine& engine) {
     }
     // Installing is a scene mutation, so it happens here on the UI thread rather than on the
     // worker that composed it.
-    worldBuilder.applyFinished(engine, *builder);
+    worldBuilder.applyFinished(engine, *builder, editor.history());
     worldBuilder.draw(engine, *jobs, *builder);
     // Generating replaces the composer's own nodes, so anything selected that it took away has to
     // go out of the selection rather than sit there as a name with no object (ADR-092).
@@ -2597,6 +2597,14 @@ void ControlPanel::drawShadersTab(app::Engine& engine) {
 }
 
 
+void ControlPanel::addNodeByHand(app::Engine& engine, scene::CompositionNode node) {
+    editor.history().push(measuredEdit(engine, "Add " + node.name, [&] {
+        if (auto r = engine.addNode(std::move(node)); !r) {
+            status_ = r.error().message;
+        }
+    }));
+}
+
 void ControlPanel::drawSceneTab(app::Engine& engine) {
     auto* comp = engine.composition();
     if (comp == nullptr) {
@@ -2637,9 +2645,7 @@ void ControlPanel::drawSceneTab(app::Engine& engine) {
         scene::CompositionNode node;
         node.name = nodeName_[0] ? nodeName_ : "node";
         node.kind = kind;
-        if (auto r = engine.addNode(std::move(node)); !r) {
-            status_ = r.error().message;
-        }
+        addNodeByHand(engine, std::move(node));
     }
     if (comp == nullptr) {
         return;
@@ -2657,7 +2663,8 @@ void ControlPanel::drawSceneTab(app::Engine& engine) {
         ImGui::PopID();
     }
     if (!removeName.empty()) {
-        engine.removeNode(removeName);
+        editor.history().push(measuredEdit(engine, "Delete " + removeName, [&] { engine.removeNode(removeName); }));
+        editor.reconcile(engine);
     }
     ImGui::TextDisabled("node transforms and overrides: Parameters window, group 'nodes'");
 }

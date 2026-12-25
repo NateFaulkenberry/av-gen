@@ -31,15 +31,13 @@
 // ## What it covers (ADR-752)
 //
 // Every domain `app::EditCapture` measures: parameter bases, the sequence, the camera collection and
-// camera track, the author timeline and routes, added nodes and parent changes. So a task that adds a
+// camera track, the author timeline and routes, the nodes and (ADR-3242) the rest of the scene file. So a task that adds a
 // shot, a marker, a keyframe and a camera is **one** Cmd+Z, undone by the same records a person's
 // edits are. Before ADR-752 it recorded parameters only, and a task's sequence, keyframe, route and
 // node edits never reached the undo stack at all.
 //
 // The snapshot stays underneath, as the transaction's ABORT: a task that fails or is cancelled is
-// rolled back to the document it started from, which is a different promise from undo. The one
-// thing the capture cannot restore -- a node a tool destroyed -- is still covered by that abort, and
-// a committed task that destroyed nodes says so in the log.
+// rolled back to the document it started from, which is a different promise from undo.
 
 #include "ai/transaction.hpp"
 #include "app/edit_capture.hpp"

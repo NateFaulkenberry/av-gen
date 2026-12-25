@@ -280,7 +280,7 @@ namespace {
 
 // A command that changes the composition's structure rather than only parameter values.
 bool touchesScene(const ui::EditCommand& c) {
-    return !c.parents.empty() || !c.heroes.empty() || !c.added.empty() || !c.removed.empty() || c.lights != nullptr ||
+    return c.structural() || !c.heroes.empty() || c.lights != nullptr ||
            c.effects != nullptr || c.cameras != nullptr || c.staging != nullptr || c.materialTextures != nullptr ||
            c.contacts != nullptr;
 }

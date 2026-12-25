@@ -486,6 +486,12 @@ private:
     void drawPresetsTab(app::Engine& engine);
     void drawShadersTab(app::Engine& engine);
     void drawSceneTab(app::Engine& engine);
+
+public:
+    // Adds a node to the scene as one step of the history; a refusal is the status line's.
+    void addNodeByHand(app::Engine& engine, scene::CompositionNode node);
+
+private:
     void drawTimelineTab(app::Engine& engine);
     void drawControlTab(app::Engine& engine);
     void drawOutputsTab(app::Engine& engine);
