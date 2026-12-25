@@ -352,6 +352,16 @@ WaterBodySet waterBodies(const WorldMap& map, const WaterFlowSettings& settings,
     return waterBodies(waterCourses(map), settings, terrain);
 }
 
+bool keepWaterBodies(WaterBodySet& bodies, std::shared_ptr<const WaterBodiesInputs>& from, const WorldMap& map,
+                     const WaterFlowSettings& flow, const TerrainQuery& terrain) {
+    if (from != nullptr && from->flow == flow && from->map == map) {
+        return false;
+    }
+    bodies = waterBodies(map, flow, &terrain);
+    from = std::make_shared<const WaterBodiesInputs>(WaterBodiesInputs{map, flow});
+    return true;
+}
+
 Result<WaterFlowSettings> waterFlowFromJson(const json& j) {
     WaterFlowSettings f;
     if (!j.is_object()) {

@@ -54,6 +54,7 @@ struct AnimationChannel {
     std::vector<glm::vec4> values; // translation/scale in xyz; rotation as a quaternion in xyzw
     [[nodiscard]] bool valid() const;
     [[nodiscard]] std::size_t keyCount() const { return times.size(); }
+    [[nodiscard]] bool operator==(const AnimationChannel&) const = default;
 };
 
 // A glTF `weights` channel: `count` morph weights, from `first` in Pose::weights, keyed together (one mesh's targets).
@@ -66,6 +67,7 @@ struct MorphChannel {
     std::vector<float> times;  // ascending, seconds
     std::vector<float> values;
     [[nodiscard]] bool valid() const;
+    [[nodiscard]] bool operator==(const MorphChannel&) const = default;
 };
 
 struct AnimationClip {
@@ -85,6 +87,7 @@ struct AnimationClip {
     std::vector<MorphChannel> morph; // the clip's morph weights (glTF `weights` channels); empty on most clips
     [[nodiscard]] float length() const { return duration > start ? duration - start : 0.0f; }
     [[nodiscard]] bool valid() const;
+    [[nodiscard]] bool operator==(const AnimationClip&) const = default;
 };
 
 // `time` folded into [0, duration). Zero-length clips return 0.
@@ -359,6 +362,23 @@ private:
     std::shared_ptr<std::vector<AnimationClip>> clips_;
 };
 
+// What `SkinnedRig::analyse` found, with everything it was found from (ADR-3243): the same skeleton, clips, joints and
+// settings have the same answer, so building the scene again asks this first. The clip list is shared with the rig and
+// copied by whoever changes theirs, so this one stays as it was read.
+struct RigAnalysis {
+    Skeleton skeleton;
+    ClipList clips;
+    std::vector<ContactJoint> joints;
+    ContactSettings settings;
+    std::vector<PhaseTrack> phases;
+    std::vector<std::vector<ContactTrack>> contacts;
+    std::uint32_t cyclic = 0;
+    [[nodiscard]] bool answers(const Skeleton& s, const ClipList& c, const std::vector<ContactJoint>& j,
+                               const ContactSettings& with) const {
+        return settings == with && joints == j && skeleton == s && (clips.sharesWith(c) || clips.get() == c.get());
+    }
+};
+
 // A skinned character: the rig, the clips it can play, the machine driving it, and the joint
 // matrices the renderer uploads. Scene::rigs holds these; Entity::rig names one.
 struct SkinnedRig {
@@ -418,6 +438,9 @@ struct SkinnedRig {
     // many clips came back cyclic, which is the one number worth logging: a rig where none did has
     // thresholds that do not suit it, and phase matching will silently do nothing.
     std::uint32_t analyse(const ContactSettings& settings = {});
+    // The same, from one of `before` or `now` where it answers for this rig, and kept in `now` either way.
+    std::uint32_t analyse(const ContactSettings& settings, const std::vector<std::shared_ptr<const RigAnalysis>>& before,
+                          std::vector<std::shared_ptr<const RigAnalysis>>& now);
     // What `AnimationPlayer::play` needs to align phases on this rig.
     [[nodiscard]] AnimationPlayer::PhaseMatch phaseMatch() const { return {&clips.get(), &clipPhases}; }
 

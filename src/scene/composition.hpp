@@ -627,6 +627,7 @@ struct CompositionNode {
     // Terrain (ADR-099): the water bodies derived from this node's map, built at rebuild. The
     // surface mesh's flow lanes come from it, and so does every floating thing on it.
     world::WaterBodySet waterBodies;
+    std::shared_ptr<const world::WaterBodiesInputs> waterBodiesFrom; // ADR-3243
     // Terrain (ADR-099): this node's slot in Scene::waters, or -1 when it has no water. Set at
     // rebuild; the per-frame parameter pass writes through it.
     int waterSurfaceIndex = -1;
@@ -2816,6 +2817,8 @@ private:
     // `ClearanceField::heroes` is a span and the field outlives the call that built it. Rebuilt by
     // `buildNavigator`, which is the only reader and is called after both lists are known.
     mutable std::vector<world::HeroPoint> walkerHeroes_;
+    mutable entity::KeptNavGrid navGrid_;                         // ADR-3243: the last one built, while what it was built from stands
+    std::vector<std::shared_ptr<const RigAnalysis>> rigAnalyses_; // ADR-3243: those of the rigs in the scene
     std::uint64_t heroRevision_ = 1;
     std::uint64_t heroPlacementRevision_ = 1;
     // Where each hero's node stood when the hero was last in step with it, so a move can be applied

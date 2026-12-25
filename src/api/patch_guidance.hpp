@@ -93,4 +93,8 @@ struct LoaderAdvice {
 [[nodiscard]] std::optional<nlohmann::json> describeSchemaAt(const nlohmann::json& schemaRoot, std::string_view pointer,
                                                              bool withGuides, KeyAdvice* advice);
 
+// What document.patch refuses in a patched scene, as findings: by the whole of both documents, or by the blocks that differ,
+// which is what it does and must come to the same (ADR-3245).
+[[nodiscard]] nlohmann::json newSceneFindingsJson(const nlohmann::json& before, const nlohmann::json& patched, bool whole);
+
 } // namespace avgen::api

@@ -1455,14 +1455,21 @@ void Engine::captureParameterOrigins() {
         }
     }
     parameterBasis_.origins = std::move(origins);
+    originsPinnedAt_ = params_.registrations();
 }
 
 void Engine::pinParameterOrigins() {
-    for (const params::IParameter* param : params_.ordered()) {
+    // Origins are only ever added between two readings of a document, so what had one still has; a new parameter is
+    // among the last of the set.
+    const std::vector<params::IParameter*>& all = params_.ordered();
+    const std::size_t fresh = std::min<std::size_t>(all.size(), params_.registrations() - originsPinnedAt_);
+    for (std::size_t i = all.size() - fresh; i < all.size(); ++i) {
+        const params::IParameter* param = all[i];
         if (param != nullptr && param->flags().serialized && !parameterBasis_.origins.contains(param->path())) {
             parameterBasis_.origins[param->path()] = params::originOf(*param, parameterBasis_);
         }
     }
+    originsPinnedAt_ = params_.registrations();
 }
 
 void Engine::resetProjectBasis() {
@@ -1527,12 +1534,20 @@ std::map<std::string, const nlohmann::json*> nodesByName(const nlohmann::json& s
     return out;
 }
 
-// The scene's document less the lists `projectDocumentImpl` compares with the scene file and records (kSceneOwnedKeys).
-nlohmann::json withoutWhatTheProjectCarries(nlohmann::json scene) {
-    for (const char* key : {"nodes", "lights", "heroes", "effects", "cameraDirection", "staging"}) {
-        scene.erase(key);
-    }
-    return scene;
+// Whether the scenes differ outside the lists `projectDocumentImpl` compares with the scene file and records (kSceneOwnedKeys).
+bool differWhereTheProjectCarriesNothing(const nlohmann::json& a, const nlohmann::json& b) {
+    const auto differs = [](const nlohmann::json& from, const nlohmann::json& in) {
+        for (const auto& [key, value] : from.items()) {
+            if (key == "nodes" || key == "lights" || key == "heroes" || key == "effects" || key == "cameraDirection" || key == "staging") {
+                continue;
+            }
+            if (const auto it = in.find(key); it == in.end() || *it != value) {
+                return true;
+            }
+        }
+        return false;
+    };
+    return differs(a, b) || differs(b, a);
 }
 
 } // namespace
@@ -1566,7 +1581,7 @@ bool Engine::sceneDocumentEdited() const {
 
 // ---- ADR-3276: an edit the project cannot carry, found by comparison --------------------------------------------
 
-Engine::SceneMark Engine::markScene() const {
+Engine::SceneMark Engine::markScene(std::shared_ptr<const nlohmann::json> scene) const {
     SceneMark mark;
     const scene::Composition* comp = composition();
     if (comp == nullptr || compositionPath_.empty() ||
@@ -1575,14 +1590,8 @@ Engine::SceneMark Engine::markScene() const {
     }
     mark.taken = true;
     mark.projectGeneration = projectGeneration_;
-    mark.scene = comp->toJson();
-    mark.bases.reserve(params_.size());
-    for (const params::IParameter* p : params_.ordered()) {
-        std::vector<float>& base = mark.bases.emplace_back(p->path(), std::vector<float>(p->componentCount())).second;
-        for (std::size_t i = 0; i < base.size(); ++i) {
-            base[i] = p->baseComponent(i);
-        }
-    }
+    mark.scene = scene != nullptr ? std::move(scene) : std::make_shared<const nlohmann::json>(comp->toJson());
+    mark.bases = params::BaseRecord(params_);
     return mark;
 }
 
@@ -1608,38 +1617,15 @@ void Engine::noteSceneChanges(const SceneMark& before) {
     }
     // The scene as it would be had no parameter moved: the document is written from the parameters' own bases, so
     // putting the old ones in for the length of the write is exact, whatever key a parameter lands in.
-    struct Moved {
-        params::IParameter* parameter;
-        std::vector<float> now;
-    };
-    std::vector<Moved> moved;
-    for (const auto& [path, base] : before.bases) {
-        params::IParameter* p = params_.find(path);
-        if (p == nullptr || p->componentCount() != base.size()) {
-            continue;
-        }
-        std::vector<float> now(base.size());
-        for (std::size_t i = 0; i < now.size(); ++i) {
-            now[i] = p->baseComponent(i);
-        }
-        if (now != base) {
-            for (std::size_t i = 0; i < base.size(); ++i) {
-                p->setBaseComponent(i, base[i]);
-            }
-            moved.push_back(Moved{p, std::move(now)});
-        }
-    }
-    const nlohmann::json after = comp->toJson();
-    for (const Moved& m : moved) {
-        for (std::size_t i = 0; i < m.now.size(); ++i) {
-            m.parameter->setBaseComponent(i, m.now[i]);
-        }
-    }
+    const nlohmann::json after = [&] {
+        const params::RecordedBases then(params_, before.bases);
+        return comp->toJson();
+    }();
 
-    if (after == before.scene) {
+    if (after == *before.scene) {
         return;
     }
-    const auto was = nodesByName(before.scene);
+    const auto was = nodesByName(*before.scene);
     const auto is = nodesByName(after);
     bool edited = false;
     for (const auto& [name, node] : was) {
@@ -1650,8 +1636,8 @@ void Engine::noteSceneChanges(const SceneMark& before) {
             edited = true;
         }
     }
-    if (edited || withoutWhatTheProjectCarries(after) != withoutWhatTheProjectCarries(before.scene)) {
-        noteSceneDocumentEdited(before.scene);
+    if (edited || differWhereTheProjectCarriesNothing(after, *before.scene)) {
+        noteSceneDocumentEdited(*before.scene);
     }
 }
 

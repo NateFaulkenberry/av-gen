@@ -45,6 +45,7 @@ struct NoiseLayer {
     float amplitude = 20.0f;   // metres, peak to trough
     float ridged = 0.0f;       // 0 = fBm, 1 = ridged
     float warp = 0.0f;         // metres of domain warp applied to this octave's lookup
+    [[nodiscard]] bool operator==(const NoiseLayer&) const = default;
 };
 
 enum class FeatureKind : std::uint8_t {
@@ -97,6 +98,7 @@ struct Feature {
     [[nodiscard]] Result<void> validate() const;
     // The points actually sampled: `curve` when prepared, `path` otherwise.
     [[nodiscard]] const std::vector<glm::vec3>& samplePath() const { return curve.empty() ? path : curve; }
+    [[nodiscard]] bool operator==(const Feature&) const = default;
 };
 
 // An optional painted heightmap. Greyscale 0..1 over the whole world extent, blended with the
@@ -260,6 +262,7 @@ struct WorldMap {
     }
     // Changes whenever a sample of the map could change, so a terrain rebuilds only then.
     [[nodiscard]] std::uint64_t structuralHash() const;
+    [[nodiscard]] bool operator==(const WorldMap&) const = default;
 };
 
 // A default world is shipped rather than left to every scene, because "make a landscape" is a

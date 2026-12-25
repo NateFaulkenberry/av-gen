@@ -67,6 +67,7 @@ public:
     // The history state the last commit produced, or 0 when it pushed nothing.
     [[nodiscard]] std::uint64_t committedEditState() const override { return committedState_; }
     [[nodiscard]] std::string rollbackPoint() const override { return fallback_->rollbackPoint(); }
+    [[nodiscard]] std::shared_ptr<const nlohmann::json> sceneAtBegin() const override { return fallback_->sceneAtBegin(); }
     // ADR-2406: attaches the committed transaction's `affected` block (compacted) to the entry the last commit pushed.
     void noteAffected(const nlohmann::json& affected) override;
     // Who the entries this sink pushes are by: empty (the default) is the person; the assistant's sink is named by its

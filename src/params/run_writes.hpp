@@ -9,6 +9,8 @@
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <map>
 #include <memory>
 #include <string>
@@ -81,6 +83,35 @@ public:
     // What `path` holds is the author's from here on.
     void keep(std::string_view path) { writes_.erase(std::string(path)); }
     void clear() { writes_.clear(); }
+
+    // {path: what the author set} for every parameter that holds something else.
+    [[nodiscard]] nlohmann::json held(const ParameterSet& params) const {
+        nlohmann::json out = nlohmann::json::object();
+        for (const auto& [path, write] : writes_) {
+            const IParameter* p = params.find(path);
+            if (p == nullptr || p->componentCount() != write->last.size()) {
+                continue;
+            }
+            if (std::vector<float> authored = authoredOf(*p, write->authored, write->last); authored != baseOf(*p)) {
+                out[path] = std::move(authored);
+            }
+        }
+        return out;
+    }
+    // The values of then are back in `params`: those `held` names are the piece's again, every other one the author's. The
+    // records stay, since a cue on its way in writes through its own.
+    void setHeld(const nlohmann::json& held, const ParameterSet& params) {
+        for (const auto& [path, write] : writes_) {
+            if (const IParameter* p = params.find(path); p != nullptr) {
+                write->authored = write->last = baseOf(*p);
+            }
+        }
+        for (const auto& [path, authored] : held.items()) {
+            if (const IParameter* p = params.find(path); p != nullptr && authored.size() == p->componentCount()) {
+                before(*p)->authored = authored.get<std::vector<float>>();
+            }
+        }
+    }
 
     // While this lives, every parameter the run has written holds its authored value. By path: the parameters may be
     // registered again meanwhile.

@@ -41,6 +41,7 @@ struct Joint {
     std::string name;
     int parent = -1; // index into Skeleton::joints, always less than this joint's own index; -1 = root
     Transform rest;  // the node's local transform in the file's rest pose
+    [[nodiscard]] bool operator==(const Joint&) const = default;
 };
 
 struct Skeleton {
@@ -63,6 +64,7 @@ struct Skeleton {
     // Index of the joint named `name`, or -1. Linear: a rig has tens of joints, and this is called
     // when something is wired up, not once per frame.
     [[nodiscard]] int find(std::string_view jointName) const;
+    [[nodiscard]] bool operator==(const Skeleton&) const = default;
 };
 
 // One local transform per joint. Model-space matrices are derived from it, never stored in it.

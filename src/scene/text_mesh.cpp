@@ -232,9 +232,16 @@ Result<MeshData> makeTextMesh(const TextMeshSpec& spec) {
     return mesh;
 }
 
-Result<std::shared_ptr<const MeshData>> cachedTextMesh(const TextMeshSpec& spec) {
+namespace {
+
+struct KeptText {
+    std::shared_ptr<const MeshData> mesh;
+    std::optional<TextMeshExtent> extent;
+};
+
+Result<KeptText> keptText(const TextMeshSpec& spec) {
     static std::mutex mutex;
-    static std::map<std::string, std::shared_ptr<const MeshData>, std::less<>> cache;
+    static std::map<std::string, KeptText, std::less<>> cache;
     std::string key = spec.text;
     key += '\x1f';
     key += spec.font.key();
@@ -254,10 +261,32 @@ Result<std::shared_ptr<const MeshData>> cachedTextMesh(const TextMeshSpec& spec)
     if (!built) {
         return std::unexpected(built.error());
     }
-    auto shared = std::make_shared<const MeshData>(std::move(*built));
+    KeptText kept{std::make_shared<const MeshData>(std::move(*built)), std::nullopt};
+    for (const Vertex& v : kept.mesh->vertices) {
+        if (!kept.extent) {
+            kept.extent = TextMeshExtent{v.position, v.position, glm::vec3(0.0f)};
+        }
+        kept.extent->lo = glm::min(kept.extent->lo, v.position);
+        kept.extent->hi = glm::max(kept.extent->hi, v.position);
+        kept.extent->reach = glm::max(kept.extent->reach, glm::abs(v.position));
+    }
     const std::lock_guard lock(mutex);
-    cache.emplace(key, shared);
-    return shared;
+    return cache.emplace(std::move(key), std::move(kept)).first->second;
+}
+
+} // namespace
+
+Result<std::shared_ptr<const MeshData>> cachedTextMesh(const TextMeshSpec& spec) {
+    auto kept = keptText(spec);
+    if (!kept) {
+        return std::unexpected(kept.error());
+    }
+    return std::move(kept->mesh);
+}
+
+std::optional<TextMeshExtent> cachedTextExtent(const TextMeshSpec& spec) {
+    const auto kept = keptText(spec);
+    return kept ? kept->extent : std::nullopt;
 }
 
 } // namespace avgen::scene

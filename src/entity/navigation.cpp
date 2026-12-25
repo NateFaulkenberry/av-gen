@@ -132,6 +132,37 @@ void Navigator::buildGrid(float cellSize) {
     grid_ = std::move(grid);
 }
 
+void KeptNavGrid::give(Navigator& nav, float cellSize) {
+    const world::ClearanceField& field = nav.clearance();
+    if (nav.map() == nullptr) {
+        nav.buildGrid(cellSize);
+        return;
+    }
+    NavGridInputs from{.map = *nav.map(),
+                       .ecology = field.ecology != nullptr ? *field.ecology : world::Ecology{},
+                       .heroes = {field.heroes.begin(), field.heroes.end()},
+                       .cameraRadius = field.cameraRadius,
+                       .groundClearance = field.groundClearance,
+                       .canopyClearance = field.canopyClearance,
+                       .epsilon = nav.terrain().epsilon,
+                       .settings = nav.settings(),
+                       .hasEcology = field.ecology != nullptr,
+                       .hasObstacles = nav.obstacles() != nullptr,
+                       .obstacles = {},
+                       .cellSize = cellSize};
+    if (nav.obstacles() != nullptr) {
+        from.obstacles.assign(nav.obstacles()->obstacles().begin(), nav.obstacles()->obstacles().end());
+    }
+    if (grid_ != nullptr && from == from_) {
+        nav.setGrid(grid_);
+        return;
+    }
+    nav.buildGrid(cellSize);
+    grid_ = nav.sharedGrid();
+    from_ = std::move(from);
+    ++built_;
+}
+
 PathResult Navigator::requestPath(const PathRequest& request) const {
     return requestPath(request, NavPathCost{});
 }

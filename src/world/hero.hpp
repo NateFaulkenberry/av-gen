@@ -119,6 +119,7 @@ struct HeroPoint {
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Result<HeroPoint> fromJson(const nlohmann::json& j);
+    [[nodiscard]] bool operator==(const HeroPoint&) const = default;
 };
 
 // Where a behaviour lands on a placed node: a parameter path suffix under "nodes/<hero>/" and a

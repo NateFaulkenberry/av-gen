@@ -24,16 +24,17 @@ double nowSeconds() {
 
 nlohmann::json ProjectSnapshot::describe() const {
     nlohmann::json j;
+    const nlohmann::json& doc = *document;
     j["id"] = id;
     j["label"] = label;
     j["createdAt"] = createdAt;
-    if (const auto p = document.find("parameters"); p != document.end() && p->is_object()) {
+    if (const auto p = doc.find("parameters"); p != doc.end() && p->is_object()) {
         j["parameters"] = p->size();
     }
-    if (const auto r = document.find("routes"); r != document.end() && r->is_array()) {
+    if (const auto r = doc.find("routes"); r != doc.end() && r->is_array()) {
         j["routes"] = r->size();
     }
-    if (const auto t = document.find("timeline"); t != document.end() && t->is_object()) {
+    if (const auto t = doc.find("timeline"); t != doc.end() && t->is_object()) {
         if (const auto tracks = t->find("tracks"); tracks != t->end() && tracks->is_array()) {
             j["timelineTracks"] = tracks->size();
         }
@@ -54,6 +55,9 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     nlohmann::json doc = params::saveProject(mutableEngine.params(), mutableEngine.modulator(),
                                              nullptr, &mutableEngine.presets());
     doc["timeline"] = mutableEngine.timeline().toJson();
+    if (nlohmann::json held = mutableEngine.heldByThePiece(); !held.empty()) {
+        doc["heldByThePiece"] = std::move(held);
+    }
     // The scene graph, and the piece. Both are project state the assistant can now *create* things
     // in -- a node, an entity, a field, a shot, an overlay -- and a transaction that covered only
     // the parameter half would have rolled back a tool's numbers while leaving the object it made
@@ -170,6 +174,7 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
     // that destroyed the routes it had just installed.
     engine.rebind();
     engine.modulator().resetState();
+    engine.setHeldByThePiece(doc.value("heldByThePiece", nlohmann::json::object()));
     return {};
 }
 
@@ -249,8 +254,8 @@ std::map<std::string, nlohmann::json> nodesByName(const nlohmann::json& composit
     return out;
 }
 
-template <typename Key>
-void diffMaps(const std::map<std::string, nlohmann::json>& before, const std::map<std::string, nlohmann::json>& after,
+template <typename Map, typename Key>
+void diffMaps(const Map& before, const Map& after,
               const Key& key, nlohmann::json& added, nlohmann::json& removed, nlohmann::json& changed) {
     for (const auto& [k, v] : after) {
         const auto it = before.find(k);
@@ -282,15 +287,10 @@ nlohmann::json SnapshotStore::affected(const nlohmann::json& before, const nlohm
     {
         const nlohmann::json& b = member(before, "parameters");
         const nlohmann::json& a = member(after, "parameters");
-        std::map<std::string, nlohmann::json> bm;
-        std::map<std::string, nlohmann::json> am;
-        if (b.is_object()) {
-            for (const auto& [k, v] : b.items()) bm[k] = v;
-        }
-        if (a.is_object()) {
-            for (const auto& [k, v] : a.items()) am[k] = v;
-        }
-        diffMaps(bm, am, [](const std::string& k, const nlohmann::json&) { return nlohmann::json(k); },
+        static const nlohmann::json::object_t none;
+        const auto& was = b.is_object() ? b.get_ref<const nlohmann::json::object_t&>() : none;
+        const auto& is = a.is_object() ? a.get_ref<const nlohmann::json::object_t&>() : none;
+        diffMaps(was, is, [](const std::string& k, const nlohmann::json&) { return nlohmann::json(k); },
                  parameters["added"], parameters["removed"], parameters["changed"]);
     }
     // ADR-2771: the reading of each parameter that changed, before and after, so what a request left behind can be said
@@ -340,9 +340,10 @@ const ProjectSnapshot& SnapshotStore::capture(const app::Engine& engine, std::st
     snapshot.id = fmt::format("snap-{}", nextId_++);
     snapshot.label = std::move(label);
     snapshot.createdAt = nowSeconds();
-    snapshot.document = captureDocument(engine);
+    snapshot.document = std::make_shared<const nlohmann::json>(captureDocument(engine));
     snapshots_.push_back(std::move(snapshot));
     if (capacity_ > 0 && snapshots_.size() > capacity_) {
+        freeing_ = std::async(std::launch::async, [last = std::move(snapshots_.front())]() mutable { last = {}; });
         snapshots_.erase(snapshots_.begin());
     }
     return snapshots_.back();
@@ -359,10 +360,8 @@ Result<void> SnapshotStore::restore(app::Engine& engine, std::string_view id, st
     if (snapshot == nullptr) {
         return fail("no snapshot '{}'", id);
     }
-    // Copy: applyDocument migrates in place inside params::loadProject and the stored snapshot has
-    // to stay restorable more than once.
-    const nlohmann::json document = snapshot->document;
-    return applyDocument(engine, document, keptDirection);
+    const std::shared_ptr<const nlohmann::json> document = snapshot->document; // held: applying may take another snapshot
+    return applyDocument(engine, *document, keptDirection);
 }
 
 // ---- the snapshot-backed sink ------------------------------------------------------------------
@@ -394,10 +393,13 @@ void SnapshotTransactionSink::beginValues(const std::string& label, const std::v
     log::info("ai: values transaction '{}' opened ({} parameter(s))", label, valuesBefore_.size());
 }
 
-const nlohmann::json* SnapshotTransactionSink::sceneAtBegin() const {
+std::shared_ptr<const nlohmann::json> SnapshotTransactionSink::sceneAtBegin() const {
     const ProjectSnapshot* snapshot = store_ != nullptr && !openId_.empty() ? store_->find(openId_) : nullptr;
-    const auto scene = snapshot != nullptr ? snapshot->document.find("composition") : nlohmann::json::const_iterator{};
-    return snapshot != nullptr && scene != snapshot->document.end() ? &*scene : nullptr;
+    if (snapshot == nullptr) {
+        return nullptr;
+    }
+    const auto scene = snapshot->document->find("composition");
+    return scene == snapshot->document->end() ? nullptr : std::shared_ptr<const nlohmann::json>(snapshot->document, &*scene);
 }
 
 void SnapshotTransactionSink::commit(const std::string& label) {

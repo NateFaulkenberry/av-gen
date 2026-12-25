@@ -119,6 +119,7 @@ struct NavSettings {
                                 .heroMargin = heroMargin,
                                 .boundaryMargin = boundaryMargin};
     }
+    [[nodiscard]] bool operator==(const NavSettings&) const = default;
 };
 
 // Why a point was rejected. A string rather than an enum because its only consumer is a diagnostic
@@ -238,6 +239,7 @@ public:
     void buildGrid(float cellSize = 4.0f);
     void setGrid(std::shared_ptr<const NavGrid> grid) { grid_ = std::move(grid); }
     [[nodiscard]] const NavGrid* grid() const { return grid_.get(); }
+    [[nodiscard]] const std::shared_ptr<const NavGrid>& sharedGrid() const { return grid_; }
     // The world this navigator answers about, so a caller that knows it is not editing the map for
     // a while can say so (`world::WorldMap::HeightCacheScope`). Null on a navigator built without
     // a map, which is what the flat-ground tests use.
@@ -345,6 +347,37 @@ private:
     world::TerrainQuery query_{};
     std::shared_ptr<const spatial::ObstacleField> obstacles_;
     std::shared_ptr<const NavGrid> grid_;
+};
+
+// Everything a `NavGrid` is made from, by value (ADR-3243). A field added to any of these joins the comparison by itself.
+struct NavGridInputs {
+    world::WorldMap map;
+    world::Ecology ecology;
+    std::vector<world::HeroPoint> heroes;
+    float cameraRadius = 0.0f;
+    float groundClearance = 0.0f;
+    float canopyClearance = 0.0f;
+    float epsilon = 0.0f;
+    NavSettings settings;
+    bool hasEcology = false;
+    bool hasObstacles = false;
+    std::vector<spatial::NavigationObstacle> obstacles;
+    float cellSize = 0.0f;
+    // The map's height image is compared by the pointer it is held through: it never changes once made, and one that is
+    // read again is another. A map prepared again counts as another too.
+    [[nodiscard]] bool operator==(const NavGridInputs&) const = default;
+};
+
+// The last grid built and what it was built from: a navigator over the same world is given the same grid.
+class KeptNavGrid {
+public:
+    void give(Navigator& nav, float cellSize);
+    [[nodiscard]] std::size_t built() const { return built_; }
+
+private:
+    NavGridInputs from_;
+    std::shared_ptr<const NavGrid> grid_;
+    std::size_t built_ = 0;
 };
 
 } // namespace avgen::entity
