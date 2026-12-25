@@ -1911,8 +1911,7 @@ public:
     // did not rebase: a scene saved to another folder kept a path relative to the folder it
     // came from, and the rig was missing the next time it opened.
     void rebaseLightRigPath(const std::filesystem::path& path) {
-        lightRigPath_ = path;
-        dirty_ = true;
+        lightRigPath_ = path; // and nothing is built again: only the writer reads it
     }
     [[nodiscard]] const LightRig* lightRig() const { return lightRig_ ? &*lightRig_ : nullptr; }
     [[nodiscard]] const std::filesystem::path& sourcePath() const { return sourcePath_; }

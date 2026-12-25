@@ -332,11 +332,16 @@ void eachText(const json& before, const json& after, const std::function<void(co
 
 // For a scene that cannot be read again: what it is to write for each file name it holds. `held` are the names it writes in
 // place of its own already.
-scene::SceneFileNames namesFrom(json before, json after, const fs::path& oldFolder, const fs::path& newFolder, scene::SceneFileNames held) {
+scene::SceneFileNames namesFrom(json before, json after, const fs::path& oldFolder, const fs::path& newFolder, scene::SceneFileNames held,
+                                const std::function<bool(const scene::SceneFileRef&)>& only = {}) {
     using Name = std::pair<scene::SceneFileRef::Base, std::string>;
-    const auto namesOf = [](json& scene, const fs::path& folder) {
+    const auto namesOf = [&only](json& scene, const fs::path& folder) {
         std::vector<Name> names;
-        scene::forEachSceneFile(scene, folder, [&](const scene::SceneFileRef& ref) { names.emplace_back(ref.base, ref.value.get<std::string>()); });
+        scene::forEachSceneFile(scene, folder, [&](const scene::SceneFileRef& ref) {
+            if (!only || only(ref)) {
+                names.emplace_back(ref.base, ref.value.get<std::string>());
+            }
+        });
         return names;
     };
     const auto was = namesOf(before, oldFolder);
@@ -556,7 +561,12 @@ struct Engine::SessionFiles {
     std::vector<fs::path> shaders;
     fs::path notes;
     fs::path registryBase;
-    std::vector<fs::path> nodeAssets;
+    struct NodeNames {
+        fs::path asset;
+        std::string source;
+        std::vector<std::string> layers;
+    };
+    std::vector<NodeNames> nodes;
     fs::path rig;
     fs::path sceneEnvironment;
     std::vector<MovedScene> moved;
@@ -593,7 +603,11 @@ Engine::SessionFiles Engine::sessionFiles() {
     s.revisions = revisions_;
     s.graphs = graph::sourceDirectory();
     if (scene::Composition* comp = composition()) {
-        for (const auto& node : comp->nodes()) s.nodeAssets.push_back(node->asset);
+        for (const auto& node : comp->nodes()) {
+            SessionFiles::NodeNames names{node->asset, node->procedural.source.asset, {}};
+            for (const world::ScatterLayer& layer : node->ecology.layers) names.layers.push_back(layer.asset);
+            s.nodes.push_back(std::move(names));
+        }
         s.rig = comp->lightRigPath();
         s.fileNames = comp->fileNames();
         s.sceneEnvironment = comp->environmentMap();
@@ -633,8 +647,15 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
             log::error("save as: the open scene could not be read again: {}", r.error().message);
         }
     }
-    if (scene::Composition* comp = composition(); comp != nullptr && comp->nodes().size() == s.nodeAssets.size()) {
-        for (std::size_t i = 0; i < s.nodeAssets.size(); ++i) comp->nodes()[i]->asset = s.nodeAssets[i];
+    if (scene::Composition* comp = composition(); comp != nullptr && comp->nodes().size() == s.nodes.size()) {
+        for (std::size_t i = 0; i < s.nodes.size(); ++i) {
+            scene::CompositionNode& node = *comp->nodes()[i];
+            node.asset = s.nodes[i].asset;
+            node.procedural.source.asset = s.nodes[i].source;
+            for (std::size_t k = 0; k < std::min(node.ecology.layers.size(), s.nodes[i].layers.size()); ++k) {
+                node.ecology.layers[k].asset = s.nodes[i].layers[k];
+            }
+        }
         if (!s.rig.empty()) comp->rebaseLightRigPath(s.rig);
         comp->setEnvironmentMap(s.sceneEnvironment);
         comp->setFileNames(std::move(s.fileNames));
@@ -970,9 +991,29 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }
         registry_.setBaseDirectory(asGiven(plan.to));
         // The names as the new file has them.
+        const auto at = [](const json& node, const std::string& pointer) -> const json* {
+            const json::json_pointer p(pointer);
+            return node.contains(p) && node.at(p).is_string() ? &node.at(p) : nullptr;
+        };
         for (const json& node : document.value("nodes", json::array())) {
-            if (auto* live = comp->findNode(node.value("name", std::string{})); live != nullptr && node.contains("asset")) {
+            auto* live = comp->findNode(node.value("name", std::string{}));
+            if (live == nullptr) {
+                continue;
+            }
+            if (node.contains("asset")) {
                 live->asset = node["asset"].get<std::string>();
+            }
+            if (options.keepSession) {
+                continue;
+            }
+            // What these built is there already, from the same bytes.
+            if (const json* source = at(node, "/procedural/source/asset"); source != nullptr && !live->procedural.source.asset.empty()) {
+                live->procedural.source.asset = source->get<std::string>();
+            }
+            for (std::size_t i = 0; i < live->ecology.layers.size(); ++i) {
+                if (const json* layer = at(node, fmt::format("/scatter/{}/asset", i)); layer != nullptr) {
+                    live->ecology.layers[i].asset = layer->get<std::string>();
+                }
             }
         }
         const json environment = document.value("environment", json::object());
@@ -982,18 +1023,31 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         if (!environmentPath_.empty()) {
             comp->setEnvironmentMap(environment.value("map", std::string{}));
         }
-        const bool agrees = options.keepSession || [&] { // the session does not stay with these names
+        const auto agrees = [&] {
             const params::RunWrites::Authored run(runWrites_, params_);
             return comp->toJson() == document;
-        }();
-        if (!agrees) { // some name changed that only a reading of the document changes in the session
+        };
+        const fs::path oldFolder = before.composition.empty() ? registryBefore : realPath(before.composition).parent_path();
+        bool same = options.keepSession || agrees(); // a bundle's names are not the session's for long
+        if (!same) {
+            // An entity took in its profile when the scene was read, and nothing opens that file again. So where only those
+            // names differ the open scene stays, and with it everything that runs in it. Any other file is opened by its name
+            // later on.
+            const scene::SceneFileNames held = comp->fileNames();
+            comp->setFileNames(namesFrom(original, document, oldFolder, plan.to, held,
+                                         [](const scene::SceneFileRef& ref) { return std::string_view(ref.kind) == "entities"; }));
+            same = agrees();
+            if (!same) {
+                comp->setFileNames(held);
+            }
+        }
+        if (!same) { // some name changed that only a reading of the document changes in the session
             rebuilt = true;
             if (auto r = rebuildScene(document, before.overrides); !r) {
                 // With a file missing it cannot be read again. It stays as it is, and writes the new names.
                 rebuilt = composition() != comp;
                 if (options.copyFiles || missingInScene.empty() || rebuilt) return giveUp(r.error().message);
-                comp->setFileNames(namesFrom(original, document, before.composition.empty() ? registryBefore : realPath(before.composition).parent_path(),
-                                             plan.to, comp->fileNames()));
+                comp->setFileNames(namesFrom(original, document, oldFolder, plan.to, comp->fileNames()));
             }
         } else if (!environmentPath_.empty()) {
             comp->setEnvironmentMap(environmentPath_);
