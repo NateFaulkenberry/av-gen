@@ -16,6 +16,7 @@
 // Audio is a synthetic groove (tests/support/groove.hpp) written to a temporary WAV, so these tests
 // need none of the gitignored assets.
 #include "app/engine.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "core/log.hpp"
 #include "core/time.hpp"
 #include "gpu/context.hpp"
@@ -385,5 +386,42 @@ TEST_CASE("The regression scenes' parameter paths", "[.list-params]") {
             }
         }
         WARN(name << ":\n" << paths);
+    }
+}
+
+// A capture or a job makes a new renderer each time, and the pipelines a frame makes on demand (the unlit surfaces') used
+// to be made again by each: about 70 ms apiece on the calling thread, because Dawn's cache gave nothing back once the
+// last renderer that held them was gone. The ones a renderer makes are kept alive on the device.
+TEST_CASE("a new renderer finds the unlit pipelines the last one made", "[gpu][first-render][unlit][retained-pipelines]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    const fs::path scene = fs::path(AVGEN_SOURCE_DIR) / "examples/audio-response-lab/audio-response-lab.scene.json";
+    const std::size_t before = gpu::retainedPipelines();
+    double firstMs = 0.0;
+    {
+        Rig rig(*ctx, shaders, scene, 640, 360, rendering::QualityTier::Offline, 30.0);
+        rig.restartAt(0.5);
+        static_cast<void>(rig.capture());
+        firstMs = rig.renderer.stats().cpu.sceneEncodeMs;
+    }
+    const std::size_t kept = gpu::retainedPipelines();
+    CHECK(kept >= before + 4); // the fast path's four, kept past their renderer
+    double secondMs = 0.0;
+    {
+        Rig rig(*ctx, shaders, scene, 640, 360, rendering::QualityTier::Offline, 30.0);
+        rig.restartAt(0.5);
+        static_cast<void>(rig.capture());
+        secondMs = rig.renderer.stats().cpu.sceneEncodeMs;
+    }
+    CHECK(gpu::retainedPipelines() == kept); // the same four again take no new slots
+    WARN("first renderer's scene encode " << firstMs << " ms, the next one's " << secondMs << " ms");
+    CHECK(secondMs < 0.5 * firstMs); // the first one made them (about 270 ms); the next one is handed them
+    {
+        Rig rig(*ctx, shaders, scene, 640, 360, rendering::QualityTier::Offline, 30.0);
+        rig.restartAt(0.5);
+        static_cast<void>(rig.capture());
+        REQUIRE(rig.renderer.reloadEngineShaders().has_value());
+        // a reload replaced the source they were made from: none of them is kept for the next renderer
+        CHECK(gpu::retainedPipelines() <= before);
     }
 }

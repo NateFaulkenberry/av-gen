@@ -1342,6 +1342,12 @@ std::size_t SceneRenderer::onDemandPipelinesPending() const {
     return procedurals_ ? procedurals_->pendingPipelines() : 0;
 }
 
+void SceneRenderer::retainOnDemandPipelines() {
+    if (procedurals_) {
+        procedurals_->retainOnDemandPipelines();
+    }
+}
+
 void SceneRenderer::setQuality(QualityTier tier) {
     tier_ = tier;
     // Through the setter, not by assignment, so a tier that ever sets `renderScale` below 1 is

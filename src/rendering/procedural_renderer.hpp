@@ -458,6 +458,8 @@ public:
     // test -- they are created where first needed, as before.
     // How many of the on-demand pipelines (unlit fast path, refraction) a deferred frame started are still compiling.
     [[nodiscard]] std::size_t pendingPipelines() const;
+    // Keeps the finished ones alive on the device after this renderer (gpu::retainPipeline).
+    void retainOnDemandPipelines();
     void setDeferredPipelines(bool on);
     // ADR-1603/1805: whether the refraction pipelines exist; creates them (or, deferred, starts or polls them).
     [[nodiscard]] bool refractionReady();
