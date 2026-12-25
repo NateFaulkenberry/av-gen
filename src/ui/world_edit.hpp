@@ -24,6 +24,7 @@
 
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -220,14 +221,16 @@ bool setNodeVisible(app::Engine& engine, const std::string& node, bool value);
 [[nodiscard]] EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
                                       std::vector<std::string>* members = nullptr);
 
-// ---- scene edits with no undo entry (ADR-3276) -----------------------------------------------
-//
-// Each changes the scene directly, says the project is unsaved, and has the next save write the scene.
+// ---- scene edits measured, not described (ADR-3242) -------------------------------------------
 
-// Gives a group a wind body (ADR-375). False when there is no such group or it has one.
-bool giveWindBody(app::Engine& engine, const std::string& name);
+// Does `edit` and answers with what it changed, whatever that was, as one command already applied. A gesture that
+// calls it every frame wants one `app::EditCapture` around the whole of it instead.
+[[nodiscard]] EditCommand measuredEdit(app::Engine& engine, std::string label, const std::function<void()>& edit);
+
+// Gives a group a wind body (ADR-375). Empty when there is no such group or it has one.
+[[nodiscard]] EditCommand giveWindBody(app::Engine& engine, const std::string& name);
 // Replaces a procedural object's deformer stack.
-[[nodiscard]] Result<void> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack);
+[[nodiscard]] Result<EditCommand> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack);
 
 // ---- heroes (ADR-072/074) --------------------------------------------------------------------
 //

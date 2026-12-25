@@ -879,6 +879,14 @@ public:
     // already cleared -- it is out of the parameter set -- so it is safe to hold across any number
     // of frames and hand back to addNode().
     [[nodiscard]] std::unique_ptr<CompositionNode> detachNode(const std::string& name);
+    // ADR-3242, for an undo. One node as `toJson` wrote it, read by the scene file's own reader and not in the scene: hand
+    // it to `addNode`. Its parent is left empty (`setParent` once every node is back). Refused when it cannot stand alone.
+    [[nodiscard]] Result<std::unique_ptr<CompositionNode>> readNode(const nlohmann::json& document) const;
+    // Where a node stands in `nodes()` (its size when there is no such node), and moving it there.
+    [[nodiscard]] std::size_t nodePlace(const std::string& name) const;
+    void setNodePlace(const std::string& name, std::size_t place);
+    // After nodes of these names came back: the characters and crowds that go by them find them again.
+    void nodesReturned(std::span<const std::string> names);
     [[nodiscard]] CompositionNode* findNode(const std::string& name);
     [[nodiscard]] const CompositionNode* findNode(const std::string& name) const;
     // ADR-2393 (the range-start spawn pass): the particle system at scene index `index` as this frame's parameter finals
@@ -1804,6 +1812,9 @@ public:
 
     // ---- material programs (scene-level, ADR-030) ----
     Result<void> addMaterialProgram(MaterialProgram program); // registers parameters when attached
+    // The one the scene makes for a terrain's ground.
+    [[nodiscard]] static std::string groundProgramName(const std::string& terrain);
+    void removeGroundProgram(const std::string& terrain);
     [[nodiscard]] const std::vector<MaterialProgram>& materialPrograms() const { return materialPrograms_; }
     void setCameraSpline(std::string name) { cameraSplineSetting_ = std::move(name); }
     // ---- viewport (ADR-046) ----
@@ -3120,6 +3131,7 @@ private:
     void updateAstral(); // the conductor, for this frame (applyParameters)
     void applyAstralCamera(float& fovDegrees); // the conductor's camera, when it drives
     std::vector<MaterialProgram> materialPrograms_;
+    void eraseMaterialProgram(const std::string& name);
     std::vector<MaterialProgramParameters> materialParams_;
     std::size_t ownMaterialCount_ = 0; // this composition's programs come first in scene_.materialPrograms
 

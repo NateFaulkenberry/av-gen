@@ -27,6 +27,8 @@ class Engine;
 
 namespace avgen::ui {
 
+class EditHistory;
+
 class WorldBuilderPanel {
 public:
     // The recipe being edited. Public so the host can load one from disk into it.
@@ -34,8 +36,8 @@ public:
 
     void draw(app::Engine& engine, app::JobSystem& jobs, app::WorldBuilder& builder);
     // Installs anything that finished since the last frame. Called from the main thread every
-    // frame, because installing is a scene mutation and a worker must never do it.
-    void applyFinished(app::Engine& engine, app::WorldBuilder& builder);
+    // frame, because installing is a scene mutation and a worker must never do it. Each is one step of `history`.
+    void applyFinished(app::Engine& engine, app::WorldBuilder& builder, EditHistory& history);
 
     [[nodiscard]] const std::string& status() const { return status_; }
     // The loaded library, or nullptr before one is found. Cached rather than re-read: the panel

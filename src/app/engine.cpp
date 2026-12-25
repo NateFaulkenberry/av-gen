@@ -2011,6 +2011,19 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     return installed;
 }
 
+Result<void> Engine::rereadScene(const nlohmann::json& document) {
+    std::vector<params::ModRoute> routes = modulator_.routes();
+    const scene::SceneController* was = controller_.get();
+    auto read = setCompositionJson(document);
+    if (controller_.get() != was) {
+        for (params::ModRoute& route : routes) {
+            route.targetParam = nullptr;
+        }
+        modulator_.routes() = std::move(routes);
+    }
+    return read;
+}
+
 Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> composition) {
     auto comp = std::move(composition);
     crowdSeriesKey_ = 0; // ADR-2225: the new composition has none of the crowd's inputs yet

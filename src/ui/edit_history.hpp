@@ -42,7 +42,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -94,9 +96,18 @@ struct HeroChange {
 
 // A node the command moves in or out of the scene. `held` owns it while it is *out*: null while the
 // node is live in the composition, non-null while the history is the only thing keeping it alive.
+//
+// ADR-3242: a node a tool deleted is not in anyone's hands, so its record starts with `document`, the node as the scene
+// file writes it (a model is named there, never copied). `place` is where it stood among the scene's nodes when it
+// left: a command's nodes leave last first and come back first first, so each finds the others as they were.
 struct NodeRecord {
+    static constexpr std::size_t kNoPlace = static_cast<std::size_t>(-1);
     std::string name;
     std::unique_ptr<scene::CompositionNode> held;
+    nlohmann::json document;
+    std::size_t place = kNoPlace;
+    std::filesystem::path base; // the folder the node's files are relative to
+    bool bringsGround = false;  // the material the scene makes for a terrain's ground was not there before the edit
 
     NodeRecord() = default;
     explicit NodeRecord(std::string n) : name(std::move(n)) {}
@@ -250,6 +261,26 @@ struct ContactRulesChange {
     contact::RuleSet after;
 };
 
+// What an edit changed of the scene file that no other record here holds (ADR-3242): its keys (the environment, the nav
+// settings, the crowd, the heroes, ...) and the contents of its nodes. Only what differs, as `Composition::toJson` writes
+// it; a null is a key the scene does not have. The crowd, the heroes, the fields and single nodes are put back in place;
+// any other key has the scene read again from its document, which is what the edit itself did.
+struct SceneChange {
+    std::map<std::string, nlohmann::json> before;
+    std::map<std::string, nlohmann::json> after;
+    std::map<std::string, nlohmann::json> nodesBefore; // a node there on both sides, by name
+    std::map<std::string, nlohmann::json> nodesAfter;
+    std::vector<std::string> orderBefore; // every node, when the edit reordered them; else empty
+    std::vector<std::string> orderAfter;
+    std::filesystem::path base; // the folder the relative files named here are relative to
+};
+
+// A parameter that exists on one side of the edit only, and the value it had there.
+struct ParamValue {
+    std::string path;
+    std::vector<float> values;
+};
+
 // The project blocks the edit capture measures that no record above already holds (ADR-2397, U-14): the live block,
 // the feeds, the stems, the audio arrangement, the transport's tempo and loop, the render and path-trace settings, and
 // the director's shot spans. A map from the block's key (`Engine::projectBlock`) to its value before and after; a
@@ -311,6 +342,11 @@ struct EditCommand {
     std::unique_ptr<ProjectBlocksChange> blocks;
     // The scene's contact rules either side, or null.
     std::unique_ptr<ContactRulesChange> contacts;
+    // The rest of the scene file either side, or null.
+    std::unique_ptr<SceneChange> scene;
+    // The values of the parameters that left with what this command took out (while it is applied) or put in (while it is
+    // undone): what a returning node, field or block would otherwise come back without.
+    std::vector<ParamValue> departed;
     // A change outside the scene (ADR-3271), or null.
     std::unique_ptr<ExternalChange> external;
     // The selection either side, so undoing a delete gives you back what you had selected rather
@@ -329,14 +365,18 @@ struct EditCommand {
         return params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
                automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
-               materialTextures == nullptr && contacts == nullptr && external == nullptr;
+               materialTextures == nullptr && contacts == nullptr && scene == nullptr && external == nullptr;
     }
     // The command holds an external change and nothing that reaches the scene.
     [[nodiscard]] bool externalOnly() const {
         return external != nullptr && params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
                automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
-               materialTextures == nullptr && contacts == nullptr;
+               materialTextures == nullptr && contacts == nullptr && scene == nullptr;
+    }
+    // The command changes what there is in the scene, not only values.
+    [[nodiscard]] bool structural() const {
+        return !parents.empty() || !added.empty() || !removed.empty() || scene != nullptr;
     }
     // How many things the user would say this touched, for the label and for tests.
     [[nodiscard]] std::size_t touched() const;
@@ -376,6 +416,8 @@ struct EditApply {
     std::size_t stagingsInstalled = 0;
     // 1 when this command installed contact rules, 0 otherwise.
     std::size_t contactRulesInstalled = 0;
+    // How many keys and nodes of the scene file this command put back.
+    std::size_t scenePartsInstalled = 0;
     // 1 when this command installed project blocks, 0 otherwise (ADR-2397).
     std::size_t projectBlocksInstalled = 0;
     std::vector<std::string> problems;
@@ -388,6 +430,10 @@ struct EditApply {
 // unknown parameter without a word, so an undo that did not rebind would restore the node and
 // silently leave its automation disconnected.
 EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward);
+
+// Every parameter's authored value (`Engine::AuthoredScope`), and those of `values` whose parameter is gone since.
+[[nodiscard]] std::vector<ParamValue> authoredValues(app::Engine& engine);
+[[nodiscard]] std::vector<ParamValue> departedValues(app::Engine& engine, std::vector<ParamValue> values);
 
 // The undo and redo stacks.
 //

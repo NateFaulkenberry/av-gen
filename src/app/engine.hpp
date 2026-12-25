@@ -247,6 +247,9 @@ public:
     // rolling back a created node means putting the previous composition back, and going through a
     // temporary file to do it would make a rollback depend on the disk.
     [[nodiscard]] Result<void> setCompositionJson(const nlohmann::json& document);
+    // ADR-3242: the same for an undo or a redo: the modulation routes, which are not the scene's, stay with the state they
+    // run in. The caller puts the parameters' values back and rebinds.
+    [[nodiscard]] Result<void> rereadScene(const nlohmann::json& document);
     [[nodiscard]] Result<void> saveComposition(const std::filesystem::path& path);
     [[nodiscard]] scene::Composition* composition() { return dynamic_cast<scene::Composition*>(controller_.get()); }
     [[nodiscard]] const scene::Composition* composition() const {
@@ -305,6 +308,22 @@ public:
     void noteSceneChanges(const SceneMark& before);
     // Before nodes are removed with everything under them: all a removal needs, and cheap enough for a brush stroke.
     void noteNodesRemoved(std::span<const std::string> names);
+    // ADR-3276: while this lives every parameter holds the value its author gave it, whatever a scenario, a look, a cue or a
+    // scene state has written as the piece plays. What the edit history measures. The parameters must not be registered
+    // again while it lives.
+    class AuthoredScope {
+    public:
+        explicit AuthoredScope(Engine& engine) {
+            if (const scene::Composition* comp = engine.composition(); comp != nullptr) {
+                scene_.emplace(*comp);
+            }
+            run_.emplace(engine.runWrites_, engine.params_);
+        }
+
+    private:
+        std::optional<scene::Composition::AuthoredValues> scene_;
+        std::optional<params::RunWrites::Authored> run_;
+    };
     // Around every edit of the composition that may be more than a parameter value: the session puts one around each
     // tool, a restore and the edit history around what they put back, and a panel around an edit it makes directly.
     class SceneEditScope {
@@ -403,6 +422,9 @@ public:
     // The basis `projectDocument` writes the `parameters` block under (params::ParameterBasis): each parameter's value
     // when the document was opened, the paths the loaded document named, and the ones this build did not register.
     [[nodiscard]] const params::ParameterBasis& parameterBasis() const { return parameterBasis_; }
+    // ADR-3242: gives every parameter registered since the document opened the origin its default is now. Before an edit that
+    // may register it again, which makes the live value the default and would hide that somebody set it.
+    void pinParameterOrigins();
     // Paths the loaded document names whose value is exactly the scene's (their origin): what an earlier build's
     // save-everything wrote. Kept by every save -- a file is never silently made into a different project -- and
     // reported once at load; `dropPinnedOverrides` (the `--drop-pinned-overrides` flag) is the explicit cleanup.
@@ -1301,11 +1323,15 @@ public:
     [[nodiscard]] nlohmann::json projectBlock(std::string_view key) const;
     // Document-only: reads `value` with the load's readers and says what is wrong with it. The load forgives a warning;
     // this does not. Changes nothing.
-    [[nodiscard]] Result<void> checkProjectBlock(std::string_view key, const nlohmann::json& value) const;
+    // `AsRecorded` (ADR-3242): an undo puts back what the document said, a file that is not there included.
+    enum class BlockFiles { Found, AsRecorded };
+    [[nodiscard]] Result<void> checkProjectBlock(std::string_view key, const nlohmann::json& value,
+                                                 BlockFiles files = BlockFiles::Found) const;
     // Checks every block, then installs them, in the order the load installs them. All or nothing: a block that fails to
     // install puts the blocks already installed back, and the result says so. The blocks already differ from the
     // project's (the caller compares); an unchanged block is a reinstall.
-    [[nodiscard]] Result<void> applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks);
+    [[nodiscard]] Result<void> applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks,
+                                                  BlockFiles files = BlockFiles::Found);
 
     // ---- feeds (ADR-1580, ADR-1581) ---------------------------------------------------------------
     //
@@ -2110,7 +2136,8 @@ private:
     [[nodiscard]] nlohmann::json audioAssetsJson(const std::filesystem::path& dir) const;
     [[nodiscard]] nlohmann::json stemsJson(const std::filesystem::path& dir) const;
     [[nodiscard]] nlohmann::json shotSpansJson() const;
-    [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value);
+    [[nodiscard]] Result<void> applyProjectBlock(std::string_view key, const nlohmann::json& value,
+                                                 BlockFiles files = BlockFiles::Found);
     // ADR-3186: the "shaders" block (app/engine_shader_block.cpp): the layers in order, each {name, path, stage,
     // enabled, values}, `values` its inputs' base values so an undo of a removal brings them back. Installed in place:
     // a layer that stays keeps its parameters (and the routes on them).

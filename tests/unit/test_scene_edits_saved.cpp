@@ -380,13 +380,14 @@ struct Studio : Rig {
         INFO(when);
         CHECK(differences(scene(), opened(project())) == "");
     }
-    void keepsUndoAndRedo() {
+    void keepsUndoAndRedo(const json& before) {
         const json after = scene();
         keeps("the edit");
         REQUIRE(edits.history().undo(engine).ok());
-        CHECK(scene() != after);
+        CHECK(differences(before, scene()) == "");
         keeps("its undo, after the save");
         REQUIRE(edits.history().redo(engine).ok());
+        CHECK(differences(after, scene()) == "");
         keeps("its redo, after that save");
     }
 };
@@ -401,16 +402,11 @@ TEST_CASE("A tool's edit undone and redone in Studio after a save is saved again
                 studio.ok(step);
             }
             studio.save();
+            const json before = studio.scene();
             const std::size_t entries = studio.edits.history().undoSize();
             studio.ok(e.step);
-            if (std::string_view(e.step.tool).starts_with("contact.")) {
-                CHECK(studio.edits.history().undoSize() == entries + 1);
-            }
-            if (studio.edits.history().undoSize() == entries) {
-                studio.keeps("the edit, which the history does not hold");
-            } else {
-                studio.keepsUndoAndRedo();
-            }
+            REQUIRE(studio.edits.history().undoSize() == entries + 1);
+            studio.keepsUndoAndRedo(before);
         }
     }
 }
@@ -419,40 +415,46 @@ namespace {
 
 struct HandEdit {
     const char* name;
-    bool undoable; // on the edit history
     std::function<void(Studio&)> make;
+    std::function<void(Studio&)> first = {};
+    bool step = true;
 };
 
 // Through the calls the panels make.
 const std::vector<HandEdit>& handEdits() {
     static const std::vector<std::string> b{"b"};
     static const std::vector<HandEdit> all = {
-        {"grouped", true, [](Studio& s) { s.edits.history().push(ui::groupNodes(s.engine, b, "set")); }},
-        {"ungrouped", true, [](Studio& s) {
+        {"grouped", [](Studio& s) { s.edits.history().push(ui::groupNodes(s.engine, b, "set")); }},
+        {"ungrouped", [](Studio& s) {
+             s.edits.history().push(ui::ungroupNode(s.engine, "a"));
+             REQUIRE(s.engine.composition()->findNode("b")->parent.empty());
+         }, [](Studio& s) {
              s.ok({"scene.set_parent", {{"name", "b"}, {"parent", "a"}}});
              s.ok({"project.save_as", {{"path", s.project().string()}, {"ifExists", "overwrite"}}});
              REQUIRE_FALSE(s.engine.sceneDocumentEdited());
-             s.edits.history().push(ui::ungroupNode(s.engine, "a"));
-             REQUIRE(s.engine.composition()->findNode("b")->parent.empty());
          }},
-        {"deleted", true, [](Studio& s) { s.edits.history().push(ui::deleteNodes(s.engine, b)); }},
-        {"locked", false, [](Studio& s) {
+        {"deleted", [](Studio& s) { s.edits.history().push(ui::deleteNodes(s.engine, b)); }},
+        {"locked", [](Studio& s) {
              ui::Selection selection;
              ui::WorldEditor editor(selection);
+             editor.attachEdits(s.edits);
              editor.setNodesLocked(s.engine, b, true);
-         }},
-        {"given a wind body", false, [](Studio& s) { REQUIRE(ui::giveWindBody(s.engine, "a")); }},
-        {"given a deformer", false, [](Studio& s) {
+             s.edits.removeContext(editor);
+         }, {}, false},
+        {"given a wind body", [](Studio& s) { s.edits.history().push(ui::giveWindBody(s.engine, "a")); }},
+        {"given a deformer", [](Studio& s) {
              scene::Deformer bend;
              bend.kind = scene::DeformerKind::Bend;
              bend.amount = 0.5f;
-             REQUIRE(ui::setDeformers(s.engine, "p", {bend}).has_value());
+             auto bent = ui::setDeformers(s.engine, "p", {bend});
+             REQUIRE(bent.has_value());
+             s.edits.history().push(std::move(*bent));
          }},
-        {"generated in the World Builder", false, [](Studio& s) {
+        {"generated in the World Builder", [](Studio& s) {
              const auto world = app::composeFromRecipeFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "recipes" /
                                                            "glowmere-low.recipe.json");
              REQUIRE(world.has_value());
-             REQUIRE(app::installWorld(s.engine, *world).has_value());
+             s.edits.history().push(ui::measuredEdit(s.engine, "Generate", [&] { REQUIRE(app::installWorld(s.engine, *world).has_value()); }));
          }},
     };
     return all;
@@ -464,12 +466,15 @@ TEST_CASE("What a person edits by hand in the scene is there after a save and a 
     for (const HandEdit& e : handEdits()) {
         DYNAMIC_SECTION(e.name) {
             Studio studio;
+            if (e.first) {
+                e.first(studio);
+            }
             const json before = studio.scene();
             e.make(studio);
             CHECK(studio.scene() != before);
             SECTION("Save") {
-                if (e.undoable) {
-                    studio.keepsUndoAndRedo();
+                if (e.step) {
+                    studio.keepsUndoAndRedo(before);
                 } else {
                     studio.keeps("the edit");
                 }
@@ -482,6 +487,25 @@ TEST_CASE("What a person edits by hand in the scene is there after a save and a 
             }
         }
     }
+}
+
+TEST_CASE("An undo leaves a padlock set since as it is", "[project][undo][adr3242]") {
+    Studio studio;
+    studio.ok({"document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "add"}, {"path", "/nodes/1/tags"}, {"value", {"hero"}}}})}}});
+    const std::string name = studio.scene().at("scene").at("nodes").at(1).at("name");
+    ui::Selection selection;
+    ui::WorldEditor editor(selection);
+    editor.attachEdits(studio.edits);
+    editor.setNodesLocked(studio.engine, std::vector<std::string>{name}, true);
+    studio.edits.removeContext(editor);
+    const std::size_t steps = studio.edits.history().undoSize();
+    REQUIRE(studio.edits.history().undo(studio.engine).ok());
+    CHECK(studio.edits.history().undoSize() == steps - 1);
+    CHECK_FALSE(studio.scene().at("scene").at("nodes").at(1).contains("tags"));
+    CHECK(studio.engine.composition()->findNode(name)->locked);
+    REQUIRE(studio.edits.history().redo(studio.engine).ok());
+    CHECK(studio.scene().at("scene").at("nodes").at(1).contains("tags"));
+    CHECK(studio.engine.composition()->findNode(name)->locked);
 }
 
 TEST_CASE("A delete undone leaves nothing for a save to write to the scene file", "[project][undo][adr3276]") {
@@ -778,6 +802,44 @@ TEST_CASE("An edit made in the middle of a scenario is undone and redone without
         play(studio.engine, 4.0, 1.0 + kFrame);
         REQUIRE(ai::SnapshotStore::applyDocument(studio.engine, snapshot).has_value());
         expect("put back", "");
+    }
+}
+
+TEST_CASE("An undo while the piece plays puts none of its moments into the project", "[api][project][undo][adr3242][adr3276]") {
+    const auto drag = [](Studio& s) { // as a slider or a gizmo writes
+        s.edits.history().beginDrag(s.engine, "Move", {"nodes/a/position", "nodes/b/opacity"});
+        REQUIRE(ui::setBaseComponents(s.engine, "nodes/a/position", {1.0f, 2.0f, 3.0f}));
+        REQUIRE(ui::setBaseComponents(s.engine, "nodes/b/opacity", {0.75f}));
+        s.edits.history().commitDrag(s.engine);
+    };
+    const std::vector<std::pair<const char*, std::function<void(Studio&)>>> made = {
+        {"a drag", drag},
+        {"an instant tool", [](Studio& s) { s.ok({"parameter.set", {{"path", "nodes/a/position"}, {"value", {1.0, 2.0, 3.0}}}}); }},
+        {"a part of the scene", [](Studio& s) { s.ok({"nav.remove_wall", {{"index", 0}}}); }},
+        {"a patch", [](Studio& s) {
+             s.ok({"document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "add"}, {"path", "/environment/background"}, {"value", {1.0, 0.0, 0.0}}}})}}});
+         }},
+        {"a tool's delete", [](Studio& s) { s.ok({"scene.delete_node", {{"name", "b"}}}); }},
+        {"a delete by hand", [](Studio& s) { s.edits.history().push(ui::deleteNodes(s.engine, std::vector<std::string>{"b"})); }},
+    };
+    for (const Run& run : runs()) {
+        for (const auto& [name, edit] : made) {
+            DYNAMIC_SECTION(name << ", in " << run.name) {
+                Studio studio;
+                run.author(studio);
+                studio.save();
+                const json before = opened(studio.project());
+                play(studio.engine, 1.2);
+                edit(studio);
+                play(studio.engine, 1.5, 1.2 + kFrame);
+                REQUIRE(studio.edits.history().undo(studio.engine).ok());
+                studio.save();
+                CHECK(differences(before, opened(studio.project())) == "");
+                play(studio.engine, 1.8, 1.5 + kFrame);
+                studio.save();
+                CHECK(differences(before, opened(studio.project())) == "");
+            }
+        }
     }
 }
 
