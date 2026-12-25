@@ -36,6 +36,8 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
   open. Save As works from that state.
 - **An ordinary save that has to write the scene into another folder than its own** goes the same way. The first scene file stays as it was,
   nothing is copied, and the new one names every file from where it now is.
+- **The session keeps the path it was given.** Files are written to where a link of the person's leads, but the project stays in the folder
+  they named, or Recent would list it under another.
 - **An undo after the scene has moved** puts back a document that names its files from the old folder. The names are put right as it is read
   (`Engine::sceneFromHistory`), so undo and redo work on both sides of a save.
 

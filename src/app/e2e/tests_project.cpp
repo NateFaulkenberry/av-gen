@@ -850,6 +850,118 @@ void addProjectTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
     {
+        constexpr const char* kSaveAs = "Save as a Project##studio";
+        T t("project.save-as-elsewhere", "project",
+            "Save As into another folder takes the files the scene names; with one missing it says so and Save keeps the work");
+        t.home()
+            .screen("Home, Save as a Project, Problem")
+            .component("File > Save Project As")
+            .expect("the copy has the file the scene names and Studio works in it; with that file gone Save As names it and "
+                    "makes no folder, and Cmd+S still saves")
+            .step("Home", atHome, 20.0)
+            .step("a project whose scene, in a folder of its own, names a file in another",
+                  [](Driver& d) {
+                      const fs::path dir = projectsFolder() / "Far Scene";
+                      std::error_code ec;
+                      for (const char* old : {"Far Scene", "Far Copy", "Far Copy Two"}) {
+                          fs::remove_all(projectsFolder() / old, ec);
+                      }
+                      fs::create_directories(dir / "scenes", ec);
+                      fs::create_directories(dir / "entities", ec);
+                      using nlohmann::json;
+                      std::ofstream(dir / "entities" / "craft.profile.json") << R"({"format": "avgen-entity-profile", "seed": 7})";
+                      std::ofstream(dir / "scenes" / "far.scene.json")
+                          << json{{"format", "avgen-scene"},
+                                  {"version", 1},
+                                  {"nodes", json::array({json{{"name", "craft"}, {"kind", "group"}}})},
+                                  {"entities", json::array({json{{"name", "craft"},
+                                                                 {"node", "craft"},
+                                                                 {"profile", "../entities/craft.profile.json"}}})}}
+                                 .dump(2);
+                      std::ofstream(dir / "Far Scene.json")
+                          << json{{"format", "avgen-project"},
+                                  {"version", 1},
+                                  {"assets", {{"scene", {{"kind", "composition"}, {"path", "scenes/far.scene.json"}}}}}}
+                                 .dump(2);
+                      d.answerNextDialog((dir / "Far Scene.json").string());
+                      return StepResult::done();
+                  })
+            .click("Open...", exactly(kHome, "Open..."))
+            .waitFor("open", [](Driver& d) { return d.projectOpen(); }, "the project to open", 30.0);
+        const auto saveAs = [&](const std::string& name) {
+            t.key("Cmd+Shift+S", "Cmd+Shift+S")
+                .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kSaveAs); }, "Save as a Project", 3.0)
+                .type("name", byId(kSaveAs, "##save-as-name"), name)
+                .step("the folder (the OS dialog's answer)",
+                      [](Driver& d) {
+                          d.answerNextDialog(projectsFolder().string());
+                          return StepResult::done();
+                      })
+                .click("Choose... (location)", byId(kSaveAs, "Choose...##location"))
+                .frames("the answer arrives", 4)
+                .click("Save", exactly(kSaveAs, "Save"));
+        };
+        saveAs("Far Copy");
+        t.step("Studio is in the copy",
+               [](Driver& d) {
+                   if (d.windowOpen(kProblem)) {
+                       return StepResult::fail("Save As was refused: " + d.problemText());
+                   }
+                   return d.projectFile().filename() == "Far Copy.json" ? StepResult::done()
+                                                                        : StepResult::running("waiting for the copy");
+               },
+               20.0)
+            .check("the copy has the file, and the first project is as it was", [](Driver&) -> std::optional<std::string> {
+                std::error_code ec;
+                if (!fs::is_regular_file(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec)) {
+                    return std::string("entities/craft.profile.json is not in the copy");
+                }
+                if (fs::exists(projectsFolder() / "Far Scene" / "Far Scene.scene.json", ec)) {
+                    return std::string("Save As wrote a scene into the first project");
+                }
+                return std::nullopt;
+            })
+            .step("that file goes missing, and an edit",
+                  [](Driver& d) {
+                      std::error_code ec;
+                      fs::remove(projectsFolder() / "Far Copy" / "entities" / "craft.profile.json", ec);
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 41.25}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the project to say it is edited", 5.0);
+        saveAs("Far Copy Two");
+        t.waitFor("the Problem sheet", [](Driver& d) { return d.windowOpen(kProblem); }, "Studio to say why", 20.0)
+            .frames("it settles", 6)
+            .capture("project-save-as-refused")
+            .check("it names the file, says nothing changed and that Save works", [](Driver& d) -> std::optional<std::string> {
+                const std::string text = d.problemText();
+                for (const char* part : {"craft.profile.json", "nothing was changed", "Save still works"}) {
+                    if (text.find(part) == std::string::npos) {
+                        return fmt::format("the sheet does not say \"{}\": {}", part, text);
+                    }
+                }
+                std::error_code ec;
+                if (fs::exists(projectsFolder() / "Far Copy Two", ec)) {
+                    return std::string("the refused copy left a folder behind");
+                }
+                if (d.projectFile().filename() != "Far Copy.json" || !d.store().session.dirty()) {
+                    return std::string("the open project changed");
+                }
+                return std::nullopt;
+            })
+            .click("Close", exactly(kProblem, "Close"))
+            .frames("it closes", 6)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
+            .check("the edit is on disk", [](Driver& d) { return fileHas(d.projectFile(), "41.25"); })
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own
         // folder) so it does not need project.create-save-reopen's project or the order the tests run in, and a missing
         // row some other test left in Recent cannot be the one it removes (it counts the Remove buttons).
