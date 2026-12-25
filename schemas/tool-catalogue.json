@@ -14961,7 +14961,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there were and what they were with.",
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -15265,6 +15265,42 @@
                   "properties": {
                     "name": {
                       "description": "Its name, which begins with 'contact.': contact.moss",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "sound": {
+                  "additionalProperties": false,
+                  "description": "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and follows how hard the contact was.",
+                  "properties": {
+                    "hardness": {
+                      "description": "Of what was touched: 0 moss, 0.5 wood, 1 stone",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "level": {
+                      "description": "dB down from its place, which is 12 dB under the music",
+                      "maximum": 0.0,
+                      "minimum": -30.0,
+                      "type": "number"
+                    },
+                    "pitch": {
+                      "description": "Times as high: under 1 for a bigger body",
+                      "maximum": 2.0,
+                      "minimum": 0.5,
+                      "type": "number"
+                    },
+                    "play": {
+                      "description": "step a foot, thud a landing, rustle leaves, splash water, chime a quiet glassy note",
+                      "enum": [
+                        "step",
+                        "thud",
+                        "rustle",
+                        "splash",
+                        "chime"
+                      ],
                       "type": "string"
                     }
                   },
@@ -15637,7 +15673,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.",
+      "description": "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show; a sound that finds no place is not played. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -15698,6 +15734,24 @@
                   }
                 },
                 "type": "object"
+              },
+              "sound": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 16.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 16.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
               }
             },
             "type": "object"
@@ -15739,6 +15793,66 @@
       },
       "since": 4,
       "title": "Share out the detail"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "description": "dB down from their place, 0 as they are",
+            "maximum": 0.0,
+            "minimum": -30.0,
+            "type": "number"
+          },
+          "on": {
+            "description": "Whether they are heard",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_set_sound",
+      "name": "contact.set_sound",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Contact sounds on, off or lower"
     },
     {
       "annotations": {

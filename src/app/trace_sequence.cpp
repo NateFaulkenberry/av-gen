@@ -1,5 +1,6 @@
 #include "app/trace_sequence.hpp"
 
+#include "app/contact_sound.hpp"
 #include "app/engine.hpp"
 #include "assets/exr.hpp"
 #include "app/render_audio.hpp"
@@ -333,6 +334,12 @@ Result<void> TraceSequence::start() {
     impl_->engine->setDetailLimits(scene::DetailLimits::offlineDefault());
 
     const FrameRange range = impl_->request.trace.frameRange();
+    ContactSoundWork contactSounds;
+    if (impl_->request.kind == RenderOutput::Video && impl_->request.muxAudio) {
+        if (auto ok = contactSounds.begin(*impl_->engine, range.fps, range.resolvedEnd(impl_->engine->durationSeconds(), impl_->engine->timeline().durationSeconds())); !ok) {
+            return ok;
+        }
+    }
 
     scene::TonemapInputs tm;
     tm.op = impl_->engine->scene().post.tonemap;
@@ -357,8 +364,12 @@ Result<void> TraceSequence::start() {
         vs.codec = impl_->request.codec;
         vs.backend = impl_->request.backend;
         vs.quality = impl_->request.quality;
-        if (impl_->request.muxAudio && impl_->engine->hasAudio()) {
-            auto audio = RenderAudio::of(*impl_->engine); // ADR-3240
+        if (impl_->request.muxAudio) {
+            auto sounds = contactSounds.take(); // ADR-3241
+            if (!sounds) {
+                return std::unexpected(sounds.error());
+            }
+            auto audio = RenderAudio::of(*impl_->engine, sounds->get()); // ADR-3240
             if (!audio) {
                 return std::unexpected(audio.error());
             }

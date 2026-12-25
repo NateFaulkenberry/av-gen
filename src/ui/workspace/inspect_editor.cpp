@@ -77,6 +77,7 @@ void InspectEditor::ensureTabs() {
     env.selectStem = [this](const std::string& key) {
         store_->inspect(studio::InspectedSubject{studio::InspectedSubject::Kind::Stem, {}, key, {}});
     };
+    env.contactSounds = [this] { return host.contactSounds ? host.contactSounds() : ContactSoundFacts{}; };
     env.focusedRow = [this] { return drawnRows_.empty() ? std::string{} : drawnRows_.front(); };
     env.recut = [this] {
         if (host.recutDirector) {

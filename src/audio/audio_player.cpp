@@ -4,6 +4,7 @@
 #include "audio/default_device.hpp"
 #include "audio/default_device_ma.hpp"
 
+#include "audio/under_track.hpp"
 #include "core/log.hpp"
 
 #include <miniaudio.h>
@@ -43,6 +44,7 @@ struct AudioPlayer::Impl {
 
     ma_device device{};
     bool deviceReady = false;
+    bool pulled = false; // no device: `pull` is the callback
     std::string deviceNameCache;
 
     std::atomic<std::uint64_t> playhead{0};
@@ -53,6 +55,7 @@ struct AudioPlayer::Impl {
     std::atomic<bool> seekPending{false};
 
     AnalysisStream stream{kAnalysisCapacity};
+    UnderPlayback under; // ADR-3241
     std::vector<float> scratch;     // interleaved source frames, kScratchFrames * channels
     std::vector<float> monoScratch; // kScratchFrames
 
@@ -118,6 +121,7 @@ void AudioPlayer::Impl::render(float* out, std::uint32_t frames) {
         }
         if (n > 0) {
             stream.write(std::span<const float>(monoScratch.data(), n));
+            under.mix(dst, static_cast<std::uint32_t>(n), local, gain);
         }
 
         local += got;
@@ -147,6 +151,7 @@ void AudioPlayer::Impl::releaseDevice() {
     seekTarget.store(0, std::memory_order_release);
     filePtr = nullptr;
     file.reset();
+    under.set(nullptr);
     channels = 0;
     frameCount = 0;
     sampleRate = 0;
@@ -196,8 +201,10 @@ Result<void> AudioPlayer::Impl::openDevice() {
 }
 
 
-AudioPlayer::AudioPlayer()
-    : impl_(std::make_unique<Impl>()) {}
+AudioPlayer::AudioPlayer(Output output)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->pulled = output == Output::Pulled;
+}
 
 AudioPlayer::~AudioPlayer() {
     impl_->releaseDevice();
@@ -224,6 +231,9 @@ Result<void> AudioPlayer::setSource(std::shared_ptr<const AudioFile> file) {
     // consumer sees start at frame 0 of the new source.
     s.stream.markDiscontinuity(0);
 
+    if (s.pulled) {
+        return {};
+    }
     if (auto r = s.openDevice(); !r) {
         s.releaseDevice();
         return r;
@@ -278,7 +288,7 @@ bool AudioPlayer::hasSource() const {
 
 Result<void> AudioPlayer::play() {
     Impl& s = *impl_;
-    if (!s.deviceReady || s.filePtr == nullptr) {
+    if ((!s.deviceReady && !s.pulled) || s.filePtr == nullptr) {
         return fail("no audio source loaded");
     }
     if (s.atEnd.load(std::memory_order_acquire)) {
@@ -354,6 +364,24 @@ void AudioPlayer::setVolume(float volume) {
 
 float AudioPlayer::volume() const {
     return impl_->volume.load(std::memory_order_relaxed);
+}
+
+void AudioPlayer::pull(std::span<float> stereo) {
+    if (impl_->pulled) {
+        impl_->render(stereo.data(), static_cast<std::uint32_t>(stereo.size() / Impl::kOutputChannels));
+    }
+}
+
+void AudioPlayer::setUnder(std::shared_ptr<const std::vector<float>> track) {
+    impl_->under.set(std::move(track));
+}
+
+void AudioPlayer::setUnderGain(float gain) {
+    impl_->under.setGain(gain);
+}
+
+bool AudioPlayer::hasUnder() const {
+    return impl_->under.has();
 }
 
 AnalysisStream& AudioPlayer::analysisStream() {

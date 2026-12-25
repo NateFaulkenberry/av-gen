@@ -24,8 +24,8 @@
 
 namespace avgen::contact {
 
-enum class Do : std::uint8_t { Glow, Burst, Ripple, Signal, Pulse };
-inline constexpr std::size_t kDoCount = 5;
+enum class Do : std::uint8_t { Glow, Burst, Ripple, Signal, Pulse, Sound };
+inline constexpr std::size_t kDoCount = 6;
 
 enum class FieldKind : std::uint8_t { Number, Color, Choice, Text };
 struct FieldDesc {
@@ -102,7 +102,16 @@ struct ShotSpan {
     [[nodiscard]] bool operator==(const ShotSpan&) const = default;
 };
 
+// The piece's contact sounds as a whole (ADR-3241).
+struct SoundSwitch {
+    bool on = true;
+    float level = 0.0f; // dB, down from where each sound lies under the music
+    [[nodiscard]] bool operator==(const SoundSwitch&) const = default;
+};
+inline constexpr float kSoundLevelLeast = -30.0f;
+
 struct RuleSet {
+    SoundSwitch sound;
     std::vector<SurfaceRule> surfaces;
     std::vector<Rule> rules;
     std::vector<Override> overrides;
@@ -113,6 +122,8 @@ struct RuleSet {
     [[nodiscard]] const Rule* find(std::string_view name) const;
     [[nodiscard]] bool operator==(const RuleSet&) const = default;
 };
+// Whether any rule could be heard, the switch aside.
+[[nodiscard]] bool playsSounds(const RuleSet& rules);
 [[nodiscard]] Result<RuleSet> rulesFromJson(const nlohmann::json& j);
 [[nodiscard]] nlohmann::json rulesToJson(const RuleSet& rules);
 // One response as it is written in a rule: {"glow": {"radius": 0.6}}.
@@ -142,6 +153,8 @@ enum class Held : std::uint8_t {
     No,
     Budget,   // newer ones took its place: `until` says when
     TooLight, // under the rule's minIntensity
+    Again,    // a sound: the same thing is still making it
+    Already,  // a sound: it was touching when the piece began
     Off,      // the rule, or a shot's override of it, is off
 };
 [[nodiscard]] const char* heldName(Held held);
@@ -165,7 +178,8 @@ public:
     [[nodiscard]] double longest() const { return longest_; } // seconds the longest response lasts
     [[nodiscard]] bool wants(Do kind) const { return wants_[static_cast<std::size_t>(kind)]; }
 
-    // What is going on at `now`: newest cause first, held ones left out. `causes` are in any order.
+    // What is to be seen at `now`: newest cause first, held ones left out. `causes` are in any order. Sounds are not among
+    // them: they are laid out over the whole piece at once, from `all`.
     void at(std::span<const Cause> causes, double now, std::vector<Answer>& out) const;
     // Everything asked for by `causes`, in order, with what was held back and why.
     void all(std::span<const Cause> causes, std::vector<Answer>& out) const;

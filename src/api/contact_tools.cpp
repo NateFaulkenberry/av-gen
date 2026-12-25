@@ -1045,7 +1045,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
     std::vector<Counted> counted(rules.size());
     std::map<std::string, std::size_t> crowdHeld;
     json signals = json::object();
-    std::size_t signalled = 0;
+    std::size_t signalled = 0, sounded = 0;
     const std::vector<contact::Answer> ruled = scan.answers(range.from, range.to);
     for (const contact::Answer& a : ruled) {
         if (!surface.empty() && a.cause.surface != surface) {
@@ -1055,8 +1055,12 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
         const std::string pulsed = a.what.kind == contact::Do::Pulse ? contact::pulsePath(a.what.text, a.cause) : std::string{};
         const bool nothing = !pulsed.empty() && ctx.engine().params().find(pulsed) == nullptr;
         // One whose place was taken had been going until then.
-        const bool did = !nothing && (a.held == contact::Held::No || (a.held == contact::Held::Budget && a.until > a.cause.at));
-        const std::string why = nothing ? "no_parameter" : a.held != contact::Held::No ? contact::heldName(a.held) : "";
+        const bool silenced = a.what.kind == contact::Do::Sound && !scan.responder.rules().sound.on;
+        const bool did = !nothing && !silenced && (a.held == contact::Held::No || (a.held == contact::Held::Budget && a.until > a.cause.at));
+        const std::string why = nothing ? "no_parameter"
+                                : a.held != contact::Held::No ? contact::heldName(a.held)
+                                : silenced ? "sound_off"
+                                           : "";
         ++(did ? counted[a.rule].fired : counted[a.rule].held);
         ++(did ? fired : held);
         if (did && a.what.kind == contact::Do::Signal) {
@@ -1069,6 +1073,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
                 times.push_back(rounded(a.cause.at));
             }
         }
+        sounded += did && a.what.kind == contact::Do::Sound ? 1 : 0;
         if (a.cause.crowd && a.cause.index < scan.crowd.people && scan.log.findName(std::string(a.cause.entity)) == contact::kNoName) {
             Counted& c = crowd[{rules[a.rule].name, what}];
             ++(did ? c.fired : c.held);
@@ -1094,11 +1099,16 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
         if (!why.empty()) {
             one["reason"] = why;
             one["detail"] = nothing ? fmt::format("There is no parameter '{}'. parameter.list has the paths.", pulsed)
+                            : a.held == contact::Held::Budget && a.what.kind == contact::Do::Sound
+                                ? std::string("As many sounds as may were already playing. contact.set_tier allows more of them.")
                             : a.held == contact::Held::Budget
                                 ? fmt::format("Newer {}s took its place{}. contact.set_tier allows more of them.", what, did ? " before it was done" : "")
                             : a.held == contact::Held::TooLight
                                 ? fmt::format("It was touched too lightly: {:.2f}, and the rule's minIntensity is {:.2f}.", a.cause.intensity,
                                               rules[a.rule].when.minIntensity)
+                            : a.held == contact::Held::Again ? std::string("It was still making the sound before: a second one at once would only be a blur.")
+                            : a.held == contact::Held::Already ? std::string("It was touching already when the piece began.")
+                            : a.held == contact::Held::No ? std::string("Contact sounds are off here: contact.set_sound turns them on.")
                                 : "The rule is off here: disabled, or an override turns it off.";
         }
         answers.push_back(std::move(one));
@@ -1138,7 +1148,12 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
         }
         out["crowd"] = {{"responses", std::move(rows)}, {"suppressedBecause", crowdHeld}, {"detail", "A crowd's responses are counted, not listed."}};
     }
-    out["sound"] = "Contacts make no sound yet: nothing here plays one.";
+    const contact::SoundSwitch& heard = scan.responder.rules().sound;
+    out["sound"] = !contact::playsSounds(scan.responder.rules())
+                       ? std::string("No rule plays a sound: contact.set_rule gives one {\"sound\": {\"play\": \"step\"}}.")
+                   : !heard.on ? std::string("Contact sounds are off: contact.set_sound turns them on.")
+                               : fmt::format("{} sound(s) play here, under the music{}.", sounded,
+                                             heard.level < 0.0f ? fmt::format(" and {:g} dB down", -heard.level) : "");
     if (touched == 0 && ruled.empty()) {
         detail = surface.empty() ? "Nothing was touched in this range, so there was nothing to answer."
                                  : fmt::format("Nothing made of {} was touched in this range, so there was nothing to answer.", surface);
@@ -1338,6 +1353,17 @@ ToolResult setTier(const json& args, ai::ToolContext& ctx) {
     return commit(ctx, block, "shares changed");
 }
 
+ToolResult setSound(const json& args, ai::ToolContext& ctx) {
+    if (ctx.engine().composition() == nullptr) {
+        return noScene();
+    }
+    json block = contactsBlock(*ctx.engine().composition());
+    for (const auto& [key, v] : args.items()) {
+        block["sound"][key] = v;
+    }
+    return commit(ctx, block, "contact sounds changed");
+}
+
 void addEdit(ai::ToolRegistry& r, std::string name, std::string title, std::string description, json input, ai::ToolFn fn) {
     ai::Tool tool;
     tool.definition.name = std::move(name);
@@ -1426,7 +1452,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     add(registry, "contact.responses", "What answered the contacts",
         "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. "
         "Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules "
-        "did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there "
+        "did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there "
         "were and what they were with.",
         schema::object(responseArgs),
         answerSchema({{"fired", schema::integer("Responses that happened")},
@@ -1492,11 +1518,17 @@ void registerContactTools(ai::ToolRegistry& registry) {
             setOverride);
     addEdit(registry, "contact.set_tier", "Share out the detail",
             "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd "
-            "never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a "
+            "never takes a lead's. When there are more, the newest show; a sound that finds no place is not played. 'crowd' at the top names characters that count as a "
             "crowd. Contacts themselves are the same whatever is set here.",
             schema::object({{"crowd", namesWith("Characters that count as a crowd; 'extra*' is every name that begins so. [] is none")},
-                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}})}}),
+                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}, {"sound", budgetSchema(16)}})}}),
             setTier);
+    addEdit(registry, "contact.set_sound", "Contact sounds on, off or lower",
+            "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the "
+            "music as it starts, so they never cover it. contact.set_rule says which contacts sound.",
+            schema::object({{"on", schema::boolean("Whether they are heard")},
+                            {"level", schema::number("dB down from their place, 0 as they are", contact::kSoundLevelLeast, 0.0)}}),
+            setSound);
 
     json summaryArgs = rangeSchema();
     summaryArgs["limit"] = schema::integer("Most entities listed (default 50)", 0, 500);

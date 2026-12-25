@@ -109,7 +109,10 @@ json contactsBlock() {
                              {"rules", arrayOf(rule)},
                              {"overrides", arrayOf(change, "Later ones win")},
                              {"crowd", contactNames("Characters that count as a crowd; a crowd group's people always do")},
-                             {"budgets", object(budgets, "refuse")}},
+                             {"budgets", object(budgets, "refuse")},
+                             {"sound", object({{"on", boolean("false silences every contact sound")},
+                                               {"level", range(number("dB, all of them down from their place"), contact::kSoundLevelLeast, 0)}},
+                                              "refuse")}},
                             "refuse"),
                      "ADR-3238: what answers a contact. Contacts are noted without it; plants bend without it.");
 }

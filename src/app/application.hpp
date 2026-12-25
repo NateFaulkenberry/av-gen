@@ -8,6 +8,7 @@
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
 #include "app/camera_director.hpp"
+#include "app/contact_sound.hpp"
 #include "app/engine.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
@@ -1162,6 +1163,7 @@ private:
     std::unique_ptr<JobSystem> jobs_;
     std::unique_ptr<WorldBuilder> worldBuilder_;
     std::unique_ptr<Engine> engine_;
+    ContactSoundPreview contactSounds_; // ADR-3241: beside the song, in the window
     FileWatcher engineShaderWatcher_{0.5};
 
     // ---- the AI control plane (ADR-094) ---------------------------------------------------------

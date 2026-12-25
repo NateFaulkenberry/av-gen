@@ -229,12 +229,17 @@ crowd and shot; do not key lights or particles to single steps by hand.
 
 - `contact.set_rule` adds one: `{"name": "footlights", "when": {"kind": "foot", "surface": "moss"}, "do": [{"glow":
   {"color": [0.2, 1, 0.8]}}, {"burst": {"look": "spores"}}]}`. `do` can hold `glow` (the ground lights up and fades),
-  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `signal` and `pulse`.
+  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `sound`, `signal`
+  and `pulse`.
 - Look at `contact.summary` first: a rule can only answer surfaces and names that are there. If moss is called "ground",
   name it with `contact.set_surface`: `{"name": "moss", "match": {"node": "forest floor"}}`.
 - A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
   Do not let a character's own reactions listen to one. A `pulse` moves a parameter for a moment, and `{other}` in its path
   is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
+- `sound` is heard under the music, in Studio and in videos: `{"sound": {"play": "step", "hardness": 0.1}}`. Match it to the
+  surface: moss 0, wood 0.5, stone 1; `splash` for water, `rustle` for leaves, `thud` for a landing. Add sounds only when
+  they are asked for. They can never be louder than 12 dB under the music; `level` takes one further down, and
+  `contact.set_sound` all of them, or turns them off.
 - Then ask `contact.responses` for the shot. It says what each rule did, and why anything did nothing: `too_light` (lower
   `minIntensity`), `budget` (newer ones took its place: `contact.set_tier` allows more), `off`, or `no_parameter`.
 - For one shot, `contact.set_override` changes a rule instead of a second rule: `{"rule": "footlights", "shot": "close-up",

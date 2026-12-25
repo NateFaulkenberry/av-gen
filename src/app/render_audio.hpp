@@ -1,7 +1,8 @@
 #pragma once
 
 // The audio file a rendered video carries (ADR-3240): the song's own file when the project plays exactly that, and
-// otherwise a file of what the project plays -- several clips, or one that was moved, trimmed, faded or turned down.
+// otherwise a file of what the project plays -- several clips, one that was moved, trimmed, faded or turned down, or contact
+// sounds under it (ADR-3241).
 
 #include "core/error.hpp"
 
@@ -10,6 +11,7 @@
 namespace avgen::app {
 
 class Engine;
+struct ContactSounds;
 
 // Names the file for as long as the video needs it; one that was made for the video goes with this.
 class RenderAudio {
@@ -21,8 +23,8 @@ public:
     RenderAudio(const RenderAudio&) = delete;
     RenderAudio& operator=(const RenderAudio&) = delete;
 
-    // Empty when the project has no audio.
-    [[nodiscard]] static Result<RenderAudio> of(const Engine& engine);
+    // Empty when the project has nothing to hear. `sounds`: those of its contacts, null for none.
+    [[nodiscard]] static Result<RenderAudio> of(const Engine& engine, const ContactSounds* sounds = nullptr);
     [[nodiscard]] const std::filesystem::path& file() const { return file_; }
     [[nodiscard]] bool made() const { return made_; }
 
