@@ -117,7 +117,7 @@ is a useful answer. A confident guess is not.
   settle who plays what.
 - **A busy stem hides a quiet one**: the mix's onsets and level follow the loudest part, and a loud wash or riser can
   make steady hits vanish from the mix's `onsetRate`. Ask for the quiet stem alone, and use `level`, which is relative
-  to that stem, rather than `rms`.
+  to that stem, rather than `rms`. That is for reading; to drive a picture, the audio-visual-direction sheet says which.
 
 The questions are the same for any music; the answers are not. Dance music may turn on the bar where the low end drops
 out. A slow ambient piece may turn on one layer fading in over half a minute, with no beat, no drop and no chorus to

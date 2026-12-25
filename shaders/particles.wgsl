@@ -124,7 +124,7 @@ struct Params {
     // ---- ADR-520 ----
     volume: vec4<f32>,   // volumeFollow.xyz (per-axis 0..1), w = 1 when the box wraps
     collide: vec4<f32>,  // response (0 none, 1 kill, 2 bounce, 3 splash), height, restitution, splashSize
-    collide2: vec4<f32>, // splashLifetime, ringThickness, dragSizeBias, 0
+    collide2: vec4<f32>, // splashLifetime, ringThickness, dragSizeBias, radians one pixel subtends (0 = unknown)
     pulse: vec4<f32>,    // rate (Hz, 0 = off), depth, sync, sharpness
     cluster: vec4<f32>,  // cluster count (0 = off), cluster radius, pause rate, pause fraction
     scatter: vec4<f32>,  // scatter strength, HG anisotropy, size variance, size skew
@@ -1274,13 +1274,30 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
         // would vanish on a frame boundary, which is exactly the pop a ripple must not have.
         ringFade = 1.0 - t;
     }
-    let world = p.position + axisX * (c.x * halfLength) + axisY * (c.y * select(size * out_size_scale, halfLength, isRing));
+    var world = p.position + axisX * (c.x * halfLength) + axisY * (c.y * select(size * out_size_scale, halfLength, isRing));
+    var uv = c;
+    if (isRing && params.collide2.w > 0.0) {
+        // Seen low from far off, the whole flat quad is thinner than a pixel and is drawn only where a pixel's centre
+        // happens to fall in it: a row of dots. Once the wall is under kRingFinePixels, the quad is turned to the eye
+        // (a ring is round, so only its corners move) and a pixel wider on each side, for the fragment to spread the wall over.
+        let to = p.position - params.cameraPos.xyz;
+        let dist = max(length(to), 1e-4);
+        let run = length(to.xz);
+        let pixel = params.collide2.w * dist;              // one pixel at the ring, across the view
+        let low = max(abs(to.y) / dist, 1e-4);             // how much the view shortens the ground
+        if (halfLength > 0.0 && ringWallPixels(params.collide2.y, pixel / (halfLength * low)) < kRingFinePixels) {
+            let away = select(vec2<f32>(0.0, 1.0), to.xz / max(run, 1e-6), run > 1e-4);
+            uv = c * (vec2<f32>(1.0) + vec2<f32>(pixel, min(pixel / low, 0.5 * max(run, pixel))) / halfLength);
+            let ground = vec2<f32>(-away.y, away.x) * uv.x + away * uv.y;
+            world = p.position + vec3<f32>(ground.x, 0.0, ground.y) * halfLength;
+        }
+    }
     var out: VsOut;
     out.clip = params.viewProj * vec4<f32>(world, 1.0);
     out.nowClip = out.clip;
     let prevWorld = world - p.velocity * (params.sim.x * motionLeft);
     out.prevClip = params.prevViewProj * vec4<f32>(prevWorld, 1.0);
-    out.uv = c;
+    out.uv = uv;
     out.world = world;
     // ADR-520: the flash and the light. Both are multipliers on the tint, so a system that asks
     // for neither (rate 0, strength 0) gets exactly 1 from both and is bit-identical.
@@ -1809,11 +1826,53 @@ fn ringCoverage(uv: vec2<f32>, thickness: f32) -> f32 {
     return clamp(1.0 - d * d, 0.0, 1.0);
 }
 
+// A ring's wall in pixels, where one pixel covers `span` of the ring's radius.
+const kRingFinePixels: f32 = 4.0; // above this many a ring is drawn exactly as it always was
+fn ringWallPixels(thickness: f32, span: f32) -> f32 {
+    return clamp(thickness, 0.01, 1.0) / max(span, 1e-6);
+}
+
+// How much of the unit step along `d`, centred on `p`, lies inside the circle of radius `r`. Exact.
+fn chordShare(p: vec2<f32>, d: vec2<f32>, r: f32) -> f32 {
+    let dd = max(dot(d, d), 1e-12);
+    let b = dot(p, d);
+    let q = b * b - dd * (dot(p, p) - r * r);
+    if (q <= 0.0) { return 0.0; }
+    let s = sqrt(q);
+    return clamp(min((s - b) / dd, 0.5) - max((-s - b) / dd, -0.5), 0.0, 1.0);
+}
+
+// The ring averaged over the whole pixel instead of read at its centre, so a wall thinner than a pixel is a fainter line
+// and not a broken one. `dx` and `dy` are the pixel's sides in the ring's own units. Exact along the longer side, which
+// is the one a low view stretches, and four samples along the other.
+fn ringPixelCoverage(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, thickness: f32) -> f32 {
+    let w = clamp(thickness, 0.01, 1.0);
+    let tall = dot(dy, dy) >= dot(dx, dx);
+    let major = select(dx, dy, tall);
+    let minor = select(dy, dx, tall);
+    var sum = 0.0;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let p = uv + minor * ((f32(i) + 0.5) * 0.25 - 0.5);
+        sum = sum + chordShare(p, major, 1.0) - chordShare(p, major, 1.0 - w);
+    }
+    // the mean of the wall's own profile: a parabola across the wall, or the disc's 1 - r^2
+    return max(sum, 0.0) * 0.25 * select(2.0 / 3.0, 0.5, w >= 0.999);
+}
+
 @fragment
 fn fs_particle(in: VsOut) -> ParticleOut {
+    let uvDx = dpdx(in.uv);
+    let uvDy = dpdy(in.uv);
     var falloff: f32;
     if (in.ringMask > 0.5) {
         falloff = ringCoverage(in.uv, params.collide2.y);
+        if (params.collide2.w > 0.0) {
+            let wall = ringWallPixels(params.collide2.y, sqrt(max(dot(uvDx, uvDx), dot(uvDy, uvDy))));
+            let fine = 1.0 - smoothstep(0.4 * kRingFinePixels, 0.75 * kRingFinePixels, wall);
+            if (fine > 0.0) {
+                falloff = mix(falloff, ringPixelCoverage(in.uv, uvDx, uvDy, params.collide2.y), fine);
+            }
+        }
         if (falloff <= 0.0) { discard; }
     } else if (params.leaf.x > 0.5) {
         falloff = leafCoverage(in.uv);

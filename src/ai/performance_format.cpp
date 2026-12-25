@@ -21,7 +21,7 @@ const std::vector<std::string> kPlaces{"side", "front", "offer", "stop", "point"
 const std::vector<std::string> kTouches{"knee", "thigh", "hip", "belly", "chest", "chin", "mouth", "brow", "head_side", "head_back"};
 const std::vector<std::string> kLandmarks{"shoulder", "hip", "knee", "head", "chest", "belly", "root"};
 const std::vector<std::string> kAnchors{"root", "hips", "head", "chest", "knee", "thigh"};
-const std::vector<std::string> kParts{"arms", "legs", "head", "torso"};
+const std::vector<std::string> kParts{"arms", "arm.L", "arm.R", "legs", "head", "torso"};
 
 class Reader {
 public:
@@ -363,7 +363,7 @@ void curveInto(Reader& r, json& to, const json& from, const char* key, const std
 json clip(Reader& r, const json& c, const std::string& where, double seconds, const PerformanceRules& rules, std::set<std::string>& used,
           bool hasPath) {
     json out = json::object();
-    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "exaggerate", "hold"})) {
+    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "smooth", "clear", "ground", "exaggerate", "hold"})) {
         return out;
     }
     const std::string name = c.contains("clip") && c["clip"].is_string() ? c["clip"].get<std::string>() : std::string{};
@@ -412,9 +412,22 @@ json clip(Reader& r, const json& c, const std::string& where, double seconds, co
     r.numberInto(out, c, "speed", where, 0.1, 5.0);
     r.numberInto(out, c, "from", where, 0.0, 600.0);
     r.flagInto(out, c, "hold", where);
+    r.flagInto(out, c, "clear", where);
+    r.flagInto(out, c, "ground", where);
     r.wordInto(out, c, "pace", where, {"path"});
     if (out.contains("pace") && !hasPath) {
         r.problem(where + ".pace", "needs a `path` to follow");
+    }
+    if (const auto it = c.find("smooth"); it != c.end() && it->is_object()) {
+        json calm = json::object();
+        if (r.object(*it, where + ".smooth", kParts)) {
+            for (const std::string& p : kParts) {
+                r.numberInto(calm, *it, p.c_str(), where + ".smooth", 1.0, 14.0);
+            }
+        }
+        out["smooth"] = std::move(calm);
+    } else {
+        r.numberInto(out, c, "smooth", where, 1.0, 14.0);
     }
     if (const auto it = c.find("exaggerate"); it != c.end() && r.object(*it, where + ".exaggerate", kParts)) {
         json more = json::object();
@@ -585,7 +598,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
         r.problem("the performance", fmt::format("is more than {} KB", kPerformanceMaxBytes >> 10));
         return result;
     }
-    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose"})) {
+    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose", "clear"})) {
         return result;
     }
     const auto seconds = given.contains("seconds") ? r.number(given["seconds"], "seconds", 0.3, kPerformanceMaxSeconds) : std::nullopt;
@@ -602,6 +615,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
     }
     r.textInto(out, given, "reference", "the performance");
     r.flagInto(out, given, "loop", "the performance");
+    r.flagInto(out, given, "clear", "the performance");
     if (const auto it = given.find("style");
         it != given.end() && r.object(*it, "style", {"size", "spine_lag", "head_lag", "hand_lag", "laugh"})) {
         json style = json::object();

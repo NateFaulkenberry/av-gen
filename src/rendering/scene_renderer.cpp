@@ -5448,6 +5448,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
         }
         water_->upload(queue, waterUniforms_, writesIds);
+        water_->uploadPlunges(queue, waterPlunges_.update(scene), flowTime, needsDepthPrepass); // ADR-3199
     }
 
 
@@ -6281,6 +6282,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 stats_.state.bindGroupBinds += 2;
                 ++stats_.state.vertexBufferBinds;
                 ++stats_.state.indexBufferBinds;
+                ++stats_.drawCalls;
+            }
+            if (water_->drawSpray(rp) > 0) { // ADR-3199
+                ++stats_.state.pipelineBinds;
+                ++stats_.state.bindGroupBinds;
                 ++stats_.drawCalls;
             }
             });

@@ -199,6 +199,7 @@ struct GpuJobOutcome {
     bool cancelled = false;
     std::string error; // empty on success
     std::vector<std::uint64_t> frameHashes;
+    std::vector<double> frameBrightness; // ADR-3206: per frame, 0..255 as written; empty for EXR
     std::uint64_t sequenceHash = 0;
     std::uint64_t framesWritten = 0;
     std::uint64_t gpuErrors = 0;

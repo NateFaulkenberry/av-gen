@@ -119,16 +119,21 @@ or anywhere: `{"at": "shoulder", "place": [out, forward, up], "fingers": [0, 1, 
 middle on that hand's side, so both hands use the same signs. `at` is the landmark it is measured from: shoulder, hip, knee, head, chest, belly, root (add
 `*` for the other side's). `fingers` is where the fingers point and `palm` where the palm looks, both as directions `[out, forward, up]` and square to each other (fists over the head:
 `"fingers": [0, 0, 1], "palm": [0, 1, 0]`); give both or neither. A place longer than 1 is out of reach. `anchor` (root, hips, head,
-chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow points, also `[out, forward, up]`.
+chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow points, also `[out, forward, up]`; left out, it is
+low and outside, behind on an arm that hangs. Between two poses the forearm turns the way a forearm can, and a hand that goes from the hip to over the shoulder goes round in front.
 
 **`clips`**: `{"clip": "<motion>", "at": 1, "until": 4}`: a clip from the project's motions, or `"own:<clip>"` for one the character came with. `at` and `until` are seconds of the performance, `from` is
 the second of the clip it begins on, `speed` how fast it runs. A clip shorter than its
 stretch starts again, as a walk or an idle should; one that travels goes on from where it is, and so does the clip after it. Each clip you use from a library is its own `motion.add` with its own name. `parts` takes only some of the
-body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `time` bends its
+body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `smooth` takes the
+shake off a filmed or captured clip without moving a beat: what goes to and fro faster than this many times a second goes (`"smooth": 6`, or by part, `{"legs": 4, "arms": 6}`; under 4 it
+starts to eat the acting; a clip made by hand needs none). `"ground": true` takes out a filmed clip's drifting floor, so standing feet stand. `"clear": true` moves an arm that passes through the
+body round it, the least that does (`"clear": true` beside `seconds` does so for the whole performance, posed hands too: a wide or furry body wants it). `parts` also takes one arm, `arm.L` or `arm.R`. `time` bends its
 timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
 each other, later over earlier.
 
-**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts. With a walk clip put
+**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts, in the character's own lengths like
+everything else (above). `place` and `things` are in the scene's metres: to end at a place in the scene, divide the way there by the `unit` that `character.inspect` gives. With a walk clip put
 `"pace": "path"` in the CLIP's entry (`{"clip": "walk", "at": 0, "until": 4, "pace": "path"}`), so the feet match the ground covered; leave out its `speed`. Without a clip the character steps by itself, which is right for shuffles, turns
 and a few steps; for a real walk use a clip. A clip that travels needs no path: its own is used. Let the next clip begin 0.3 s before it ends (walk until 4.7, roar at 4.4): it takes over there. Poses alone would pull the body back to where it began.
 
@@ -193,11 +198,13 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 
-The measuring finds broken things: feet that slide, snaps, stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
+The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
 does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
-you publish.
+you publish. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
+show from there: turn `palm` or `fingers`, or give another `elbow`. A foot that jumps took a step in one frame: the source shuffled there, give the feet poses of their own or cut round it. A filmed clip that shakes wants
+`smooth`, one that hovers `ground`, one whose arm goes through it `clear`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
 
 ## In the scene
 

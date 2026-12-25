@@ -1,9 +1,11 @@
 #include "gpu/shader_library.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/resource_stats.hpp"
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -149,7 +151,12 @@ Result<wgpu::ShaderModule> ShaderLibrary::compile(const std::string& source, con
     // Shader creation errors are reported through the uncaptured error callback; use an error
     // scope so this call's failures are attributed to this shader.
     context_.device().PushErrorScope(wgpu::ErrorFilter::Validation);
+    const auto moduleBegan = std::chrono::steady_clock::now();
     wgpu::ShaderModule module = context_.device().CreateShaderModule(&desc);
+    if (pipelineTimingEnabled()) {
+        notePipelineWait("shader module (calling thread)", label,
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - moduleBegan).count());
+    }
     noteShaderModuleCreated(); // ADR-1091
 
     std::string scopeError;

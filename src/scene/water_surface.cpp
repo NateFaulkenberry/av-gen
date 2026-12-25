@@ -89,6 +89,10 @@ Result<void> WaterSettings::validate() const {
     if (!(wakeLength >= 0.5f && wakeLength <= 20.0f)) {
         return fail("water: wakeLength must be in [0.5, 20] metres");
     }
+    // ADR-3199
+    if (!(splash >= 0.0f && splash <= 4.0f)) {
+        return fail("water: splash must be in [0, 4]");
+    }
     // ADR-916. Written as `!(inside)` so a NaN fails too.
     if (!(tears >= 0.0f && tears <= 20.0f)) {
         return fail("water: tears must be in [0, 20]");

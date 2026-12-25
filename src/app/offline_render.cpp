@@ -266,6 +266,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.cancelled = p.cancelled;
     o.error = p.error;
     o.frameHashes = job_->frameHashes();
+    o.frameBrightness = job_->frameBrightness();
     o.sequenceHash = p.sequenceHash;
     o.framesWritten = p.framesWritten;
     o.gpuErrors = errors_.raised();

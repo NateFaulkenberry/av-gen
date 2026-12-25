@@ -7,6 +7,7 @@
 // each step.
 
 #include "core/error.hpp"
+#include "scene/scene_types.hpp"
 
 #include <glm/glm.hpp>
 
@@ -107,5 +108,11 @@ struct WaterChannelMesh {
 // The sheet as a GLB: one node, one mesh of the ring's points (its own y kept, relative to `origin`), normals +Y,
 // one material named kWaterSheetMaterial. `origin` is the node's position in the world.
 [[nodiscard]] Result<std::vector<std::uint8_t>> buildWaterSheetGlb(std::span<const glm::vec3> ring, glm::vec3 origin);
+
+// Gives a modelled sheet the lanes a current needs (ADR-3199). An imported model's normals are its surface's: they
+// already lean downhill, but their height is a slope and not a speed, so a curtain read as standing still. Every vertex
+// is set to run at the sheet's own speed, downhill where it slopes. A sheet that carries lanes already (their normals
+// are longer than 1) or that is level throughout is left alone. Returns whether anything changed.
+bool laneModelledSheet(MeshData& mesh);
 
 } // namespace avgen::scene
