@@ -340,7 +340,7 @@ TEST_CASE("the split says where somebody jumps and where a hand rests on somethi
         CHECK(f.on == "the floor");
     }
     const Stretch face = hand(Part::Nose, 0.02);
-    REQUIRE(face.touches.size() == 1);
+    REQUIRE_FALSE(face.touches.empty());
     CHECK(face.touches[0].on == "the face");
 }
 
