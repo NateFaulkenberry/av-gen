@@ -29,6 +29,8 @@ What it does, in order:
    as a new action on the astronaut. The source actions are left untouched.
 4. Imports the instruments, fixes their scale/materials, lays out the two performers, and exports
    one GLB per performer and per prop group.
+5. Hands each performer's GLB to tools/astronaut_backpack.py, which ties the backpack to the chest: as
+   supplied it follows the right thigh.
 """
 import bpy
 import bmesh
@@ -1521,6 +1523,8 @@ def main(argv):
     ap.add_argument("--report", help="where to write the measurements as JSON")
     ap.add_argument("--no-helmet-fix", action="store_true",
                     help="build the rig as supplied (auto-weighted helmet, full neck rotation) for comparison")
+    ap.add_argument("--no-backpack-fix", action="store_true",
+                    help="leave the backpack on the supplied weights (it swings with the right thigh) for comparison")
     args = ap.parse_args(argv)
     src = os.path.expanduser(args.src)
     out = os.path.abspath(args.out)
@@ -1530,7 +1534,13 @@ def main(argv):
     bpy.ops.wm.save_as_mainfile(filepath=build_blend)
     report["glb_bytes"] = {}
     for name in EXPORT_SETS:
-        report["glb_bytes"][name] = export_set(build_blend, name, os.path.join(out, f"{name}.glb"))
+        path = os.path.join(out, f"{name}.glb")
+        export_set(build_blend, name, path)
+        if name.startswith("astronaut_") and not args.no_backpack_fix:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import astronaut_backpack
+            report.setdefault("backpack", {})[name] = astronaut_backpack.fix(path, path)
+        report["glb_bytes"][name] = os.path.getsize(path)
     layout_validation(build_blend, blend)
     os.remove(build_blend)
     for leftover in (build_blend + "1", blend + "1"):
