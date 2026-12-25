@@ -83,6 +83,7 @@ inline constexpr ToolId audio_list_stems{.name = "audio.list_stems", .domain = "
 inline constexpr ToolId audio_remove_stem{.name = "audio.remove_stem", .domain = "audio", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience is hearing"};
 inline constexpr ToolId modulation_list{.name = "modulation.list", .domain = "modulation", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 3};
 inline constexpr ToolId modulation_create{.name = "modulation.create", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
+inline constexpr ToolId modulation_create_many{.name = "modulation.create_many", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_set_depth{.name = "modulation.set_depth", .domain = "modulation", .execClass = ExecClass::Instant, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 3, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_set_route{.name = "modulation.set_route", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
 inline constexpr ToolId modulation_remove{.name = "modulation.remove", .domain = "modulation", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Paused, .liveShowWhy = "each edit costs a whole-document snapshot, which stalls the live frame"};
@@ -197,9 +198,17 @@ inline constexpr ToolId shader_add{.name = "shader.add", .domain = "shader", .ex
 inline constexpr ToolId shader_set{.name = "shader.set", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
 inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader", .execClass = ExecClass::Structural, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "rebuilds the post chain, which stalls the live frame"};
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId project_set_live_mode{.name = "project.set_live_mode", .domain = "project", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_list_mappings{.name = "midi.list_mappings", .domain = "midi", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
+inline constexpr ToolId midi_add_mapping{.name = "midi.add_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_set_mapping{.name = "midi.set_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_remove_mapping{.name = "midi.remove_mapping", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_add_key_mappings{.name = "midi.add_key_mappings", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
+inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 185> kAll{
+inline constexpr std::array<ToolId, 194> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -271,6 +280,7 @@ inline constexpr std::array<ToolId, 185> kAll{
     audio_remove_stem,
     modulation_list,
     modulation_create,
+    modulation_create_many,
     modulation_set_depth,
     modulation_set_route,
     modulation_remove,
@@ -384,6 +394,14 @@ inline constexpr std::array<ToolId, 185> kAll{
     shader_add,
     shader_set,
     shader_remove,
-    shader_list};
+    shader_list,
+    project_set_live_mode,
+    midi_list_mappings,
+    midi_add_mapping,
+    midi_set_mapping,
+    midi_remove_mapping,
+    midi_add_key_mappings,
+    midi_set_channel,
+    midi_remove_channel};
 
 } // namespace avgen::ui::session::tool

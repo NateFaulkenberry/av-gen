@@ -557,6 +557,8 @@ void registerMaterialTools(ai::ToolRegistry& registry);
 void registerWaterTools(ai::ToolRegistry& registry);
 // shader.check, shader.add, shader.remove, shader.set and shader.list (api/shader_tools.cpp, ADR-3186).
 void registerShaderTools(ai::ToolRegistry& registry);
+// project.set_live_mode and the midi.* tools (api/live_tools.cpp, ADR-3320).
+void registerLiveTools(ai::ToolRegistry& registry);
 // A render job as render.capture submits it (api/render_tools.cpp), with `amend` run on the project copy it renders
 // before the job is queued (ADR-3187: shader.check puts its candidate layer in the copy).
 [[nodiscard]] ai::ToolResult submitRenderJob(const nlohmann::json& args, ai::ToolContext& ctx, const std::string& tool,

@@ -24,12 +24,13 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [job](#job) (4)
 - [lighting](#lighting) (1)
 - [material](#material) (2)
-- [modulation](#modulation) (5)
+- [midi](#midi) (7)
+- [modulation](#modulation) (6)
 - [nav](#nav) (8)
 - [output](#output) (1)
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
-- [project](#project) (20)
+- [project](#project) (21)
 - [reference](#reference) (4)
 - [render](#render) (5)
 - [scene](#scene) (10)
@@ -1142,6 +1143,147 @@ Point one material of a model in the scene at texture images in the project, so 
 
 Output schema: `{"additionalProperties":true,"properties":{"antiTiling":{"description":"Terrain, when set"},"blendSoftness":{"description":"Terrain rock, when set"},"changed":{"description":"The scene was edited","type":"boolean"},"cleared":{"description":"Slots this call emptied","items":{"description":"slot","type":"string"},"type":"array"},"cover":{"description":"Terrain rock, when set"},"dryRun":{"description":"Nothing was changed","type":"boolean"},"heightDepth":{"description":"Metres from the height map's white to its black, when it has one"},"material":{"description":"The material","type":"string"},"node":{"description":"The node","type":"string"},"normalConvention":{"description":"opengl or directx","type":"string"},"set":{"description":"slot -> \"<file> <width>x<height>\" for each slot this call set"},"slope":{"description":"Terrain rock, when set"},"textures":{"description":"Every slot the material now takes from a map","items":{"description":"slot","type":"string"},"type":"array"},"tileMetres":{"description":"Terrain tile size, when set"},"uvScale":{"description":"[u, v] when not 1"},"warnings":{"description":"Things worth a look; the call still went ahead","items":{"description":"warning","type":"string"},"type":"array"}},"required":["node","material","dryRun","changed"],"type":"object"}`
 
+## midi
+
+### `midi.list_mappings`: List MIDI mappings and control channels
+
+MCP name `midi_list_mappings`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+The project's and the scene's MIDI mappings and named control channels. `madeBy` is person (theirs: learned or edited), assistant, scene (built in) or rig (their controller setup); `state` says whether a mapping applies now. Also whether the project is live.
+
+Input: none.
+
+Output schema: `{"additionalProperties":false,"properties":{"audioInput":{"description":"The audio input that is open","type":["string","null"]},"channels":{"description":"Declared control channels: {name, signal, rest, pickup, mappings}","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"live":{"description":"The project is a live project","type":"boolean"},"liveInputRunning":{"description":"Live signals are being computed in this session","type":"boolean"},"mappings":{"description":"Every mapping","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["mappings","channels","live","liveInputRunning","audioInput"],"type":"object"}`
+
+### `midi.add_mapping`: Add a MIDI mapping
+
+MCP name `midi_add_mapping`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Map a controller, note, note range, pitch wheel or pressure to a parameter, a macro knob (macros/<name>) or a control channel. It shows in the MIDI panel like any other, listens to every device, saves with the project and is one undo step. It is refused if it would take over from a mapping the person made. Refused during a live show.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `component` | integer |  | >= 0.0, <= 15.0 | One component of a vector parameter; omit for all |
+| `control` | string |  |  | The control channel it drives, without 'control.'; routes read control.<name>. Give this or `parameter` |
+| `curve` | string, one of `linear`, `exponential`, `logarithmic`, `s-curve` |  |  | How the travel maps |
+| `enabled` | boolean |  |  | Whether it applies |
+| `encoder` | string, one of `absolute`, `relative-2c`, `relative-offset`, `relative-sign` |  |  | How an endless knob sends its turns |
+| `invert` | boolean |  |  | Run the travel backwards |
+| `kind` | string, one of `cc`, `note`, `noteEvent`, `pitchBend`, `pressure`, `polyPressure` |  |  | What moves it: a controller, a note held (a gate), a note hit (a pulse), the pitch wheel or pressure. A new mapping defaults to cc |
+| `max` | number |  |  | The value at the top (default: the parameter's soft maximum, 1 for a channel) |
+| `midiChannel` | integer |  | >= 1.0, <= 16.0 | The MIDI channel, 1 to 16; omit for any |
+| `min` | number |  |  | The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel) |
+| `number` | integer |  | >= 0.0, <= 127.0 | The controller or note number (60 is middle C). Required for cc; omit for any note |
+| `numberHigh` | integer |  | >= 0.0, <= 127.0 | Notes and poly pressure: the top of a range that starts at `number` |
+| `offset` | number |  | >= -1.0, <= 1.0 | Added to the travel, before the range |
+| `parameter` | string |  |  | The parameter it sets (parameter.search); a macro knob is macros/<name>. Give this or `control` |
+| `pickup` | boolean |  |  | Ignore the knob until it reaches the value it controls, so nothing jumps |
+| `replaces` | array of string |  |  | Ids of the person's mappings this one may take over from. Only when they asked |
+| `scope` | string |  |  | project (the default) or scene (only while this scene is open) |
+| `sensitivity` | number |  | >= -16.0, <= 16.0 | Multiplies the travel (a relative encoder: the step size) |
+| `smoothMs` | number |  | >= 0.0, <= 10000.0 | Glide time in milliseconds |
+| `toggle` | boolean |  |  | A note flips between min and max instead of holding |
+| `velocity` | boolean |  |  | A note's level follows how hard it is played (default true) |
+
+Output schema: `{"additionalProperties":false,"properties":{"id":{"description":"The mapping","type":"string"},"mapping":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["id","mapping"],"type":"object"}`
+
+### `midi.set_mapping`: Change a MIDI mapping
+
+MCP name `midi_set_mapping`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Change a project or scene mapping; what is not named stays. One the person made (madeBy person) is theirs: change it only when they asked. The scene's built-in mappings, the controller rig and app actions cannot be changed.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `component` | integer |  | >= 0.0, <= 15.0 | One component of a vector parameter; omit for all |
+| `control` | string |  |  | The control channel it drives, without 'control.'; routes read control.<name>. Give this or `parameter` |
+| `curve` | string, one of `linear`, `exponential`, `logarithmic`, `s-curve` |  |  | How the travel maps |
+| `enabled` | boolean |  |  | Whether it applies |
+| `encoder` | string, one of `absolute`, `relative-2c`, `relative-offset`, `relative-sign` |  |  | How an endless knob sends its turns |
+| `id` | string | yes |  | The mapping (midi.list_mappings) |
+| `invert` | boolean |  |  | Run the travel backwards |
+| `kind` | string, one of `cc`, `note`, `noteEvent`, `pitchBend`, `pressure`, `polyPressure` |  |  | What moves it: a controller, a note held (a gate), a note hit (a pulse), the pitch wheel or pressure. A new mapping defaults to cc |
+| `max` | number |  |  | The value at the top (default: the parameter's soft maximum, 1 for a channel) |
+| `midiChannel` | integer |  | >= 1.0, <= 16.0 | The MIDI channel, 1 to 16; omit for any |
+| `min` | number |  |  | The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel) |
+| `number` | integer |  | >= 0.0, <= 127.0 | The controller or note number (60 is middle C). Required for cc; omit for any note |
+| `numberHigh` | integer |  | >= 0.0, <= 127.0 | Notes and poly pressure: the top of a range that starts at `number` |
+| `offset` | number |  | >= -1.0, <= 1.0 | Added to the travel, before the range |
+| `parameter` | string |  |  | The parameter it sets (parameter.search); a macro knob is macros/<name>. Give this or `control` |
+| `pickup` | boolean |  |  | Ignore the knob until it reaches the value it controls, so nothing jumps |
+| `replaces` | array of string |  |  | Ids of the person's mappings this one may take over from. Only when they asked |
+| `scope` | string |  |  | project (the default) or scene (only while this scene is open) |
+| `sensitivity` | number |  | >= -16.0, <= 16.0 | Multiplies the travel (a relative encoder: the step size) |
+| `smoothMs` | number |  | >= 0.0, <= 10000.0 | Glide time in milliseconds |
+| `toggle` | boolean |  |  | A note flips between min and max instead of holding |
+| `velocity` | boolean |  |  | A note's level follows how hard it is played (default true) |
+
+Output schema: `{"additionalProperties":false,"properties":{"id":{"description":"The mapping","type":"string"},"mapping":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["id","mapping"],"type":"object"}`
+
+### `midi.remove_mapping`: Remove a MIDI mapping
+
+MCP name `midi_remove_mapping`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Delete a project or scene mapping by id. One the person made (madeBy person) is theirs: remove it only when they asked. The scene's built-in mappings, the controller rig and app actions cannot be removed.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `id` | string | yes |  | The mapping (midi.list_mappings) |
+
+Output schema: `{"additionalProperties":false,"properties":{"remaining":{"description":"Project and scene mappings left","type":"integer"},"removed":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["removed","remaining"],"type":"object"}`
+
+### `midi.add_key_mappings`: Map a note range, key by key
+
+MCP name `midi_add_key_mappings`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Give every note from `from` to `to` its own mapping to its own target, in one call: {note} in `parameter` or `control` is the note number. A piano's 88 keys are notes 21 to 108. All or nothing: if one target is missing or a mapping of the person's would be taken over, none is added. One undo step; saved with the project.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `control` | string |  |  | The control channel each key drives, with {note} where the number goes, e.g. key_{note}; the call declares them. Give this or `parameter` |
+| `curve` | string, one of `linear`, `exponential`, `logarithmic`, `s-curve` |  |  | How the travel maps |
+| `from` | integer | yes | >= 0.0, <= 127.0 | The lowest note (21 is the bottom key of a piano) |
+| `invert` | boolean |  |  | Run the travel backwards |
+| `kind` | string, one of `note`, `noteEvent`, `polyPressure` |  |  | note: held while the key is down (the default). noteEvent: a pulse when it is hit |
+| `max` | number |  |  | The value at the top (default: the parameter's soft maximum, 1 for a channel) |
+| `midiChannel` | integer |  | >= 1.0, <= 16.0 | The MIDI channel, 1 to 16; omit for any |
+| `min` | number |  |  | The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel) |
+| `parameter` | string |  |  | The parameter each key sets, with {note} where the note number goes, e.g. macros/key_{note}. Each must exist. Give this or `control` |
+| `replaces` | array of string |  |  | Ids of the person's mappings this one may take over from. Only when they asked |
+| `scope` | string |  |  | project (the default) or scene (only while this scene is open) |
+| `smoothMs` | number |  | >= 0.0, <= 10000.0 | Glide time in milliseconds |
+| `to` | integer | yes | >= 0.0, <= 127.0 | The highest note (108 is the top key of a piano) |
+| `toggle` | boolean |  |  | A note flips between min and max instead of holding |
+| `velocity` | boolean |  |  | A note's level follows how hard it is played (default true) |
+
+Output schema: `{"additionalProperties":false,"properties":{"added":{"description":"Mappings added","type":"integer"},"mappings":{"description":"{note, id, to} for each","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"}},"required":["added","mappings"],"type":"object"}`
+
+### `midi.set_channel`: Declare a control channel
+
+MCP name `midi_set_channel`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Declare a named control channel, or change its rest. The signal is control.<name> (0 to 1): a route can read it, and a mapping (midi.add_mapping with `control`) or OSC drives it. Until something does, it holds its rest. Saved with the project; one undo step.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The channel, without 'control.' |
+| `pickup` | boolean |  |  | Hold the knob until it reaches the channel's value |
+| `rest` | number |  | >= 0.0, <= 1.0 | Its value until a knob first moves (default 0; 0.5 for a knob that cuts as well as boosts) |
+
+Output schema: `{"additionalProperties":false,"properties":{"channel":{"additionalProperties":true,"properties":{},"type":"object"}},"required":["channel"],"type":"object"}`
+
+### `midi.remove_channel`: Remove a control channel
+
+MCP name `midi_remove_channel`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, destructive, undoable.
+
+Remove a declared control channel. Refused while a mapping drives it or a route reads it, naming them.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `name` | string | yes |  | The channel, without 'control.' |
+
+Output schema: `{"additionalProperties":false,"properties":{"removed":{"description":"The channel","type":"string"}},"required":["removed"],"type":"object"}`
+
 ## modulation
 
 ### `modulation.list`: List modulation routes
@@ -1174,6 +1316,18 @@ Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) sca
 | `target` | string | yes |  | Parameter path from parameter.search |
 
 Output schema: `{"additionalProperties":true,"properties":{"amount":{"description":"Depth (-8..8)","type":"number"},"bound":{"description":"Both ends resolved","type":"boolean"},"chain":{"description":"Its processor chain, in the project document's keys"},"component":{"description":"-1: all components","type":"integer"},"enabled":{"description":"On","type":"boolean"},"index":{"description":"Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)","type":"integer"},"lastOutput":{"description":"What it wrote in the last frame","type":"number"},"liveness":{"description":"The route audit's verdict: {verdict: live | dead | hazard, findings [{rule, verdict, reason}]}"},"op":{"description":"add, multiply, replace, min or max","type":"string"},"owner":{"description":"A subsystem that made it (procedural graph, entity reaction)","type":"string"},"polarity":{"description":"unipolar or bipolar","type":"string"},"source":{"description":"Signal","type":"string"},"target":{"description":"Parameter path","type":"string"}},"required":["index","source","target","amount","op","bound","chain"],"type":"object"}`
+
+### `modulation.create_many`: Create many modulation routes
+
+MCP name `modulation_create_many`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Create up to 512 routes in one call and one undo step, each written and checked as modulation.create does it. All or nothing: if one is refused, none is added and the answer names it. The answer is short: how many were added, the index of the first, and only the routes that are not live, with why.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `routes` | array of object | yes |  | The routes, in the order they apply |
+
+Output schema: `{"additionalProperties":true,"properties":{"added":{"description":"Routes added","type":"integer"},"firstIndex":{"description":"The index of the first of them","type":"integer"},"live":{"description":"How many of them are live","type":"integer"},"notLive":{"description":"{index, source, target, verdict, reason} for each that is not","items":{"additionalProperties":true,"properties":{},"type":"object"},"type":"array"},"total":{"description":"Routes in all","type":"integer"}},"required":["added","firstIndex","total","live","notLive"],"type":"object"}`
 
 ### `modulation.set_depth`: Change a route's depth
 
@@ -1776,6 +1930,18 @@ Start project.validate as a CPU job and return {job} at once: the host thread is
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"validate","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"project.validate_start","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
+### `project.set_live_mode`: Make the project live
+
+MCP name `project_set_live_mode`. Class `rebind`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, undoable.
+
+Make the open project a live project (`live: true`) or an ordinary one again. A live project follows live audio and MIDI: response.* and notes.* move from what is played. Studio switches live input on at once and every time the project is opened. This never opens a microphone or an audio input, never changes which device is used and never starts playback or a show: the person chooses the audio input in Show setup (Live sonic input). One undo step; saved with the project.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `live` | boolean | yes |  | Whether the project is made to be played live |
+
+Output schema: `{"additionalProperties":false,"properties":{"audioInput":{"description":"The audio input that is open, if the person opened one","type":["string","null"]},"changed":{"description":"This call changed it","type":"boolean"},"live":{"description":"What the project is now","type":"boolean"},"liveInputRunning":{"description":"Live signals are being computed in this session","type":"boolean"},"next":{"description":"What the person still has to do, if anything","type":"string"}},"required":["live","changed","liveInputRunning","audioInput","next"],"type":"object"}`
+
 ## reference
 
 ### `reference.fetch_image`: Fetch a reference image from the web
@@ -2326,7 +2492,7 @@ Output schema: `{"additionalProperties":true,"properties":{"layers":{"descriptio
 
 MCP name `signal_list`. Class `read`. Permissions: none. Requires: nothing. Since API 3. Flags: readOnly, idempotent.
 
-Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.
+Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -2334,7 +2500,7 @@ Every named control signal on the bus and its current value: audio bands, tempo,
 | `limit` | integer |  | >= 1.0, <= 200.0 | Maximum results |
 | `query` | string |  |  | Case-insensitive fragment of a name or label, e.g. 'bass', 'kick' |
 
-Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"signals":{"description":"Matches","items":{"additionalProperties":true,"properties":{"fired":{"description":"An event that fired in the last evaluated frame","type":"boolean"},"isEvent":{"description":"A momentary event","type":"boolean"},"label":{"description":"What it is","type":"string"},"max":{"description":"Declared maximum","type":"number"},"min":{"description":"Declared minimum","type":"number"},"name":{"description":"Signal name","type":"string"},"value":{"description":"Its value","type":"number"}},"required":["name","value","isEvent"],"type":"object"},"type":"array"},"sources":{"description":"The signal sources (lfo, noise, ...) that match, with their settings and parameter values; signal.create_source makes one","items":{"description":"{kind, name, editable, outputs, settings, parameters}"},"type":"array"}},"required":["signals","matched","sources"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"matched":{"description":"All matches","type":"integer"},"signals":{"description":"Matches","items":{"additionalProperties":true,"properties":{"cannotRun":{"description":"Why it holds still in this project as it stands; absent when it can move","type":"string"},"fired":{"description":"An event that fired in the last evaluated frame","type":"boolean"},"isEvent":{"description":"A momentary event","type":"boolean"},"label":{"description":"What it is","type":"string"},"max":{"description":"Declared maximum","type":"number"},"min":{"description":"Declared minimum","type":"number"},"name":{"description":"Signal name","type":"string"},"value":{"description":"Its value","type":"number"}},"required":["name","value","isEvent"],"type":"object"},"type":"array"},"sources":{"description":"The signal sources (lfo, noise, ...) that match, with their settings and parameter values; signal.create_source makes one","items":{"description":"{kind, name, editable, outputs, settings, parameters}"},"type":"array"}},"required":["signals","matched","sources"],"type":"object"}`
 
 ### `signal.create_source`: Add a signal source
 

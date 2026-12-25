@@ -141,6 +141,7 @@ nlohmann::json midiBindingToJson(const MidiBinding& b) {
     if (b.offset != 0.0f) j["offset"] = b.offset;
     if (b.smoothMs > 0.0f) j["smoothMs"] = b.smoothMs;
     if (b.encoder != MidiEncoder::Absolute) j["encoder"] = midiEncoderName(b.encoder);
+    if (!b.assistant.empty()) j["assistant"] = b.assistant; // ADR-3320
     return j;
 }
 
@@ -208,7 +209,8 @@ Result<MidiBinding> midiBindingFromJson(const nlohmann::json& e, MidiScope defau
     for (const Result<void>& r : {
              str("id", b.id), str("scene", b.scene), str("overrides", b.overrides), str("source", b.source),
              str("device", b.device), str("deviceName", b.deviceName), str("kind", kindName), str("scope", scopeName),
-             str("curve", curveName), str("encoder", encoderName), integer("channel", b.channel, -1, 15),
+             str("curve", curveName), str("encoder", encoderName), str("assistant", b.assistant),
+             integer("channel", b.channel, -1, 15),
              integer("number", b.number, -1, 16383), integer("numberHigh", b.numberHigh, -1, 127),
              boolean("enabled", b.enabled), boolean("toggle", b.toggle), boolean("velocity", b.velocity),
              boolean("pickup", b.pickup), boolean("invert", b.invert), number("scale", b.scale, -16.0f, 16.0f),
@@ -269,7 +271,7 @@ Result<MidiBinding> midiBindingFromJson(const nlohmann::json& e, MidiScope defau
         static const std::set<std::string> known = {
             "id", "scope", "scene", "overrides", "source", "device", "deviceName", "channel", "kind", "number",
             "numberHigh", "enabled", "toggle", "velocity", "pickup", "invert", "curve", "scale", "offset", "smoothMs",
-            "encoder", "signal", "parameter", "component", "min", "max", "action"};
+            "encoder", "signal", "parameter", "component", "min", "max", "action", "assistant"};
         for (const auto& [key, value] : e.items()) {
             if (!known.contains(key)) {
                 warnings->push_back(fmt::format("{} '{}': unknown key '{}' ignored",
@@ -964,6 +966,141 @@ std::vector<ResolvedMapping> resolveMidiMappings(const ControlMap& map, std::str
         }
     }
     return out;
+}
+
+// ---- ADR-3320: the assistant's mappings, and the block its tools write -------------------------------------------------
+
+std::string midiAssistantStamp(const MidiBinding& binding) {
+    MidiBinding bare = binding;
+    bare.assistant.clear();
+    return fmt::format("{:016x}", fnv1a(midiBindingToJson(bare).dump()));
+}
+
+bool midiMadeByAssistant(const MidiBinding& binding) {
+    return !binding.invalid() && !binding.assistant.empty() && binding.assistant == midiAssistantStamp(binding);
+}
+
+namespace {
+
+nlohmann::json midiBlockOf(nlohmann::json mappings, nlohmann::json channels) {
+    nlohmann::json out = nlohmann::json::object();
+    if (!mappings.empty()) {
+        out["mappings"] = std::move(mappings);
+    }
+    if (!channels.empty()) {
+        out["channels"] = std::move(channels);
+    }
+    return out.empty() ? nlohmann::json() : out;
+}
+
+nlohmann::json midiBlockList(const nlohmann::json& block, const char* key) {
+    if (block.is_object()) {
+        if (const auto it = block.find(key); it != block.end() && it->is_array()) {
+            return *it;
+        }
+    }
+    return nlohmann::json::array();
+}
+
+std::size_t indexByKey(const nlohmann::json& list, const char* key, const nlohmann::json& value) {
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (list[i].is_object() && list[i].contains(key) && list[i].at(key) == value) {
+            return i;
+        }
+    }
+    return list.size();
+}
+
+nlohmann::json mergeList(nlohmann::json live, const nlohmann::json& from, const nlohmann::json& to, const char* key) {
+    const auto entry = [key](const nlohmann::json& list, const nlohmann::json& id) {
+        const std::size_t i = indexByKey(list, key, id);
+        return i == list.size() ? nlohmann::json() : list[i];
+    };
+    std::vector<nlohmann::json> ids;
+    for (const nlohmann::json* side : {&from, &to}) {
+        for (const auto& e : *side) {
+            if (e.is_object() && e.contains(key) && std::find(ids.begin(), ids.end(), e.at(key)) == ids.end()) {
+                ids.push_back(e.at(key));
+            }
+        }
+    }
+    for (const nlohmann::json& id : ids) {
+        const nlohmann::json was = entry(from, id);
+        const nlohmann::json next = entry(to, id);
+        if (was == next || entry(live, id) != was) {
+            continue; // the step did not touch it, or somebody has since
+        }
+        const std::size_t at = indexByKey(live, key, id);
+        if (next.is_null()) {
+            live.erase(at);
+        } else if (at < live.size()) {
+            live[at] = next;
+        } else {
+            const std::size_t place = std::min(indexByKey(to, key, id), live.size());
+            live.insert(live.begin() + static_cast<nlohmann::json::difference_type>(place), next);
+        }
+    }
+    return live;
+}
+
+} // namespace
+
+nlohmann::json midiMappingsBlock(const ControlMap& map) {
+    ControlMap only;
+    only.midiUser = map.midiUser;
+    only.channelRests = map.channelRests;
+    const nlohmann::json written = only.toJson();
+    nlohmann::json mappings = nlohmann::json::array();
+    if (written.contains("midi")) {
+        mappings = written.at("midi").value("mappings", nlohmann::json::array());
+    }
+    return midiBlockOf(std::move(mappings), written.value("channels", nlohmann::json::array()));
+}
+
+Result<void> applyMidiMappingsBlock(ControlMap& map, const nlohmann::json& block) {
+    if (!block.is_null() && !block.is_object()) {
+        return fail("the MIDI mappings must be an object of 'mappings' and 'channels'");
+    }
+    nlohmann::json doc{{"midi", {{"mappings", midiBlockList(block, "mappings")}}},
+                       {"channels", midiBlockList(block, "channels")}};
+    auto parsed = ControlMap::fromJson(doc);
+    if (!parsed) {
+        return std::unexpected(parsed.error());
+    }
+    map.midiUser = std::move(parsed->midiUser);
+    map.channelRests = std::move(parsed->channelRests);
+    return {};
+}
+
+nlohmann::json mergeMidiMappingsBlock(const nlohmann::json& live, const nlohmann::json& from, const nlohmann::json& to) {
+    return midiBlockOf(mergeList(midiBlockList(live, "mappings"), midiBlockList(from, "mappings"),
+                                 midiBlockList(to, "mappings"), "id"),
+                       mergeList(midiBlockList(live, "channels"), midiBlockList(from, "channels"),
+                                 midiBlockList(to, "channels"), "name"));
+}
+
+nlohmann::json keepPersonsMidiMappings(const nlohmann::json& live, const nlohmann::json& target) {
+    nlohmann::json mappings = midiBlockList(target, "mappings");
+    nlohmann::json channels = midiBlockList(target, "channels");
+    for (const auto& e : midiBlockList(live, "mappings")) {
+        if (!e.is_object() || !e.contains("id") || indexByKey(mappings, "id", e.at("id")) < mappings.size()) {
+            continue;
+        }
+        std::vector<std::string> unused;
+        const auto binding = midiBindingFromJson(e, MidiScope::Project, &unused); // reads the scope and scene too
+        if (binding && !binding->assistant.empty() && e.value("assistant", std::string()) == midiAssistantStamp(*binding)) {
+            continue; // the assistant's own, made since: rolled back
+        }
+        mappings.push_back(e);
+        if (const std::string signal = e.value("signal", std::string()); !signal.empty()) {
+            const auto liveChannels = midiBlockList(live, "channels");
+            const std::size_t at = indexByKey(liveChannels, "name", signal);
+            if (at < liveChannels.size() && indexByKey(channels, "name", signal) == channels.size()) {
+                channels.push_back(liveChannels[at]);
+            }
+        }
+    }
+    return midiBlockOf(std::move(mappings), std::move(channels));
 }
 
 const ChannelRest* ControlMap::restFor(std::string_view channel) const {

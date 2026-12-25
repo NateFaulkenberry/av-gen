@@ -956,6 +956,27 @@ bool ControlSource::addChannel(const std::string& channel, bool isEvent) {
     return true;
 }
 
+bool ControlSource::removeChannel(const std::string& channel) {
+    const auto at = std::find(channels_.begin(), channels_.end(), channel);
+    if (at == channels_.end()) {
+        return false;
+    }
+    const auto i = static_cast<std::size_t>(at - channels_.begin());
+    const auto erase = [i](auto& v) {
+        if (i < v.size()) {
+            v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    };
+    erase(channels_);
+    erase(events_);
+    erase(values_);
+    erase(rests_);
+    erase(moved_);
+    erase(pending_);
+    erase(outputs_);
+    return true;
+}
+
 bool ControlSource::hasChannel(const std::string& channel) const {
     return std::find(channels_.begin(), channels_.end(), channel) != channels_.end();
 }
