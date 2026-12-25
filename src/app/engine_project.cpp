@@ -3939,7 +3939,8 @@ std::filesystem::path chooseDestination(const std::filesystem::path& dir, const 
 } // namespace
 
 Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std::filesystem::path>& only,
-                                                          const std::function<bool(const std::filesystem::path&)>& canRead) {
+                                                          const std::function<bool(const std::filesystem::path&)>& canRead,
+                                                          const std::function<bool(const std::filesystem::path&)>& canWrite) {
     std::error_code ec;
     const std::filesystem::path folder =
         projectPath_.empty() ? std::filesystem::path{} : normalAbsolute(projectPath_).parent_path();
@@ -4006,6 +4007,11 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
             toCopy.emplace_back(s.file, target);
         }
         report.files.push_back({s.kind, s.pointer, s.file, target, !existing});
+    }
+    for (const auto& [from, to] : toCopy) { // each place, before the first is written
+        if (canWrite && !canWrite(to)) {
+            return fail("'{}' may not be written, so nothing was", to.string());
+        }
     }
     for (const auto& [from, to] : toCopy) {
         std::filesystem::create_directories(to.parent_path(), ec);

@@ -577,26 +577,16 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                 return refuse(ToolErrorCode::FailedPrecondition, "water is written into the open project, and none is open",
                               "project.create or project.open first");
             }
-            const auto dir = ctx.paths().forWrite((folder / "assets" / "water").string());
-            if (!dir) {
-                return ai::ToolResult::failure(dir.error());
+            const auto checked = ctx.paths().forWrite((folder / "assets" / "water" / (fileStem(name) + ".glb")).string());
+            if (!checked) {
+                return ai::ToolResult::failure(checked.error());
             }
+            const fs::path target = *checked;
             std::error_code ec;
-            fs::create_directories(*dir, ec);
-            const fs::path target = *dir / (fileStem(name) + ".glb");
-            const fs::path staging = *dir / ("." + fileStem(name) + ".glb.tmp");
-            {
-                std::ofstream f(staging, std::ios::binary);
-                f.write(reinterpret_cast<const char*>(glb->data()), static_cast<std::streamsize>(glb->size()));
-                if (!f) {
-                    return refuse(ToolErrorCode::Unavailable, "cannot write the water sheet into the project", "check the project folder is writable");
-                }
-            }
+            fs::create_directories(target.parent_path(), ec);
             const bool existed = fs::exists(target, ec);
-            const auto copied = copyFileAtomic(staging, target);
-            fs::remove(staging, ec);
-            if (!copied) {
-                return refuse(ToolErrorCode::Unavailable, copied.error().message, "check the project folder is writable");
+            if (auto written = writeFileAtomic(target, std::string_view(reinterpret_cast<const char*>(glb->data()), glb->size())); !written) {
+                return refuse(ToolErrorCode::Unavailable, written.error().message, "check the project folder is writable");
             }
             if (existed) {
                 ctx.noteOverwrittenFile(target);

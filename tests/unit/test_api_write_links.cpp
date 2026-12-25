@@ -27,8 +27,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 using nlohmann::json;
@@ -57,6 +59,7 @@ struct Rig {
         o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
         o.permissions.readRoots = {root / "in"};
         o.permissions.writeRoots = {root / "projects"};
+        o.permissions.network = true; // no test here gets as far as a fetch
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
         s = std::move(*made);
@@ -251,4 +254,113 @@ TEST_CASE("a rollback restores a replaced file over a link planted since, never 
     CHECK_FALSE(fs::is_symlink(fs::symlink_status(file)));
     CHECK(slurp(file) == "PREVIOUS");
     CHECK(rig.victimUntouched());
+}
+
+
+// ADR-3279: a tool that checks a folder and writes a file further down is stopped by a link anywhere on the way, before the
+// first file is written. One row a tool and a place; the link leads to a folder, or to a file, outside the session's own.
+TEST_CASE("No tool that writes a file writes outside through a link in the project", "[api][paths][security][adr3279]") {
+    struct Row {
+        const char* name;
+        const char* tool;
+        std::function<json(const fs::path& in)> args;
+        const char* link; // in the project
+        bool file = false;   // a link to a file; else to a folder
+        bool beside = false; // the tool works, and writes under another name
+    };
+    const auto named = [](const char* key, const char* file) {
+        return [=](const fs::path& in) { return json{{key, (in / file).string()}}; };
+    };
+    const auto pond = [](const fs::path&) {
+        return json{{"name", "lake"}, {"outline", {{0, 0}, {20, -2}, {26, 10}, {10, 16}, {-4, 8}}}, {"level", 1.5}, {"look", "lake"}};
+    };
+    const auto picture = [](const fs::path&) { return json{{"url", "https://example.com/bark.png"}, {"name", "bark"}}; };
+    const std::vector<Row> rows{
+        {"localize, the audio folder", "project.localize_assets", [](const fs::path&) { return json::object(); }, "audio"},
+        {"localize, the file", "project.localize_assets", [](const fs::path&) { return json::object(); }, "audio/song.wav", true, true},
+        {"a model's own folder", "asset.import", named("file", "tri.gltf"), "assets/models/tri"},
+        {"a folder in the model's", "asset.import", named("file", "tri.gltf"), "assets/models/tri/data"},
+        {"a stem, the folder", "audio.import_stem",
+         [](const fs::path& in) { return json{{"file", (in / "song.wav").string()}, {"key", "drums"}}; }, "audio"},
+        {"water, the folder", "scene.create_water", pond, "assets/water"},
+        {"water, the file", "scene.create_water", pond, "assets/water/lake.glb", true},
+        {"water, a name the writer used to take on the way", "scene.create_water", pond, "assets/water/.lake.glb.tmp", true, true},
+        {"a picture from the web", "reference.fetch_image", picture, "references/web"},
+        {"a new project, its assets folder", "project.create", [](const fs::path&) { return json{{"path", "P/P.json"}}; }, "assets"},
+    };
+    for (const Row& row : rows) {
+        DYNAMIC_SECTION(row.name) {
+            Rig rig("write_links_table");
+            const fs::path in = rig.root / "in";
+            const fs::path dir = rig.root / "projects" / "P";
+            const auto tone = audio::AudioFile::fromInterleaved(std::vector<float>(16000, 0.1f), 1, 16000);
+            REQUIRE(tone.writeWav(in / "song.wav").has_value());
+            fs::create_directories(in / "data");
+            std::ofstream(in / "data" / "tri.bin", std::ios::binary) << std::string(36, '\0');
+            std::ofstream(in / "tri.gltf")
+                << json{{"asset", {{"version", "2.0"}}},
+                        {"buffers", json::array({{{"uri", "data/tri.bin"}, {"byteLength", 36}}})},
+                        {"bufferViews", json::array({{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}}})},
+                        {"accessors", json::array({{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"},
+                                                     {"min", {0, 0, 0}}, {"max", {1, 1, 0}}}})},
+                        {"meshes", json::array({{{"primitives", json::array({{{"attributes", {{"POSITION", 0}}}}})}}})},
+                        {"nodes", json::array({{{"mesh", 0}}})},
+                        {"scenes", json::array({{{"nodes", {0}}}})},
+                        {"scene", 0}}
+                       .dump();
+            const bool creates = std::string(row.tool) == "project.create";
+            if (!creates) {
+                REQUIRE(rig.s->call("project.create", json{{"path", "P/P.json"}, {"scene", "empty"}}).success);
+            }
+            if (std::string(row.tool) == "project.localize_assets") {
+                REQUIRE(rig.engine.loadAudio(in / "song.wav").has_value());
+            }
+            // A link stands where the tool will write; what it leads to is kept as it is.
+            const fs::path link = dir / row.link;
+            std::error_code ec;
+            fs::remove_all(link, ec);
+            fs::create_directories(link.parent_path());
+            const fs::path target = row.file ? rig.root / "outside" / "victim" : rig.root / "outside";
+            fs::create_symlink(target, link);
+            const auto r = rig.s->call(row.tool, row.args(in));
+            const std::string message = r.error ? r.error->message : std::string{};
+            INFO(r.toWire().dump());
+            CHECK_FALSE(fs::exists(dir / "assets" / "models" / "tri" / "tri.gltf"));
+            CHECK(rig.victimUntouched());
+            CHECK(std::distance(fs::directory_iterator(rig.root / "outside"), fs::directory_iterator{}) == 1);
+            if (!r.success) { // the link is named, with where it leads
+                CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied);
+                CHECK(message.find("/P/" + std::string(row.link) + "' is a link to") != std::string::npos);
+                CHECK(message.find("nothing was written") != std::string::npos);
+            }
+            CHECK(r.success == row.beside);
+        }
+    }
+}
+
+TEST_CASE("The tools write where the person's projects folder is itself a link", "[api][paths][security][adr3279]") {
+    Rig rig("write_links_above");
+    fs::create_directory_symlink(rig.root / "projects", rig.root / "Linked");
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+    o.permissions.readRoots = {rig.root / "in"};
+    o.permissions.writeRoots = {rig.root / "Linked"};
+    rig.s->close();
+    auto made = api::Session::create(std::move(o), rig.host);
+    REQUIRE(made.has_value());
+    rig.s = std::move(*made);
+    rig.s->pump();
+    const auto tone = audio::AudioFile::fromInterleaved(std::vector<float>(16000, 0.1f), 1, 16000);
+    REQUIRE(tone.writeWav(rig.root / "in" / "song.wav").has_value());
+    const auto ok = [&](const char* tool, const json& args) {
+        const auto r = rig.s->call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        CHECK(r.success);
+    };
+    ok("project.create", json{{"path", (rig.root / "Linked" / "P" / "P.json").string()}, {"scene", "empty"}});
+    ok("scene.create_water", json{{"name", "lake"}, {"outline", {{0, 0}, {20, -2}, {26, 10}, {10, 16}, {-4, 8}}}, {"level", 1.5}, {"look", "lake"}});
+    REQUIRE(rig.engine.loadAudio(rig.root / "in" / "song.wav").has_value());
+    ok("project.localize_assets", json::object());
+    CHECK(fs::is_regular_file(rig.root / "projects" / "P" / "assets" / "water" / "lake.glb"));
+    CHECK(fs::is_regular_file(rig.root / "projects" / "P" / "audio" / "song.wav"));
 }

@@ -1104,6 +1104,17 @@ json importSummarySchema() {
 
 // ---- project files (ADR-2156, shared by asset.import and audio.import_stem, ADR-2158) --------------------------
 
+// ADR-3279: the places a call will write, each checked where it really is, before the first of them is written. A folder that
+// may be written can hold a link further down.
+std::optional<ToolError> refusedPlace(const ToolContext& ctx, const std::vector<std::filesystem::path>& places) {
+    for (const std::filesystem::path& place : places) {
+        if (const auto may = ctx.paths().forWrite(place.string()); !may) {
+            return may.error();
+        }
+    }
+    return std::nullopt;
+}
+
 // The asset manifest, rewritten whole (always version 2) through a temporary name. Its previous bytes go to the
 // compensation log, so a rollback puts them back; a manifest that did not exist is logged as created.
 std::optional<ToolResult> writeProjectManifest(ToolContext& ctx, const std::filesystem::path& projectDir,
@@ -1165,10 +1176,12 @@ std::expected<std::filesystem::path, ToolError> keepInProject(ToolContext& ctx, 
     for (const api::GltfSidecar& sidecar : sidecars) {
         copies.emplace_back(sidecar.file, target.parent_path() / sidecar.uri);
     }
-    for (const auto& [from, to] : copies) { // each where it really is: the folder can hold a link further down
-        if (const auto may = ctx.paths().forWrite(to.string()); !may) {
-            return std::unexpected(may.error());
-        }
+    std::vector<std::filesystem::path> places;
+    for (const auto& copy : copies) {
+        places.push_back(copy.second);
+    }
+    if (auto refused = refusedPlace(ctx, places)) {
+        return std::unexpected(std::move(*refused));
     }
     for (const auto& [from, to] : copies) {
         std::error_code ec;
@@ -1825,6 +1838,13 @@ void registerParameterTools(ToolRegistry& registry) {
             if (auto refused = dirtyRefusal(args, ctx, "project.create")) {
                 return std::move(*refused);
             }
+            std::vector<std::filesystem::path> places{file, assets::manifestPath(dir)};
+            if (sceneMode == "empty") {
+                places.push_back(sceneFile);
+            }
+            if (auto refused = refusedPlace(ctx, places)) {
+                return ToolResult::failure(std::move(*refused));
+            }
             std::filesystem::create_directories(dir, ec);
             if (ec) {
                 return ToolResult::failure(ToolErrorCode::Unavailable,
@@ -2040,11 +2060,6 @@ void registerParameterTools(ToolRegistry& registry) {
             if (auto refused = ctx.paths().projectWriteRefusal()) {
                 return ToolResult::failure(std::move(*refused));
             }
-            const std::filesystem::path folder = ctx.paths().projectFolder();
-            const auto assetsDir = ctx.paths().forWrite((folder / "assets" / "audio").string());
-            if (!assetsDir) {
-                return ToolResult::failure(assetsDir.error());
-            }
             std::vector<std::filesystem::path> wanted;
             if (args.contains("files") && args.at("files").is_array()) {
                 for (const json& f : args.at("files")) {
@@ -2058,9 +2073,16 @@ void registerParameterTools(ToolRegistry& registry) {
             for (const std::filesystem::path& w : wanted) {
                 only.push_back(w);
             }
-            auto report = engine.localizeReferences(only, [&](const std::filesystem::path& f) {
-                return ctx.paths().forRead(f.string()).has_value();
-            });
+            std::optional<ToolError> refused;
+            auto report = engine.localizeReferences(
+                only, [&](const std::filesystem::path& f) { return ctx.paths().forRead(f.string()).has_value(); },
+                [&](const std::filesystem::path& f) {
+                    refused = refusedPlace(ctx, {f});
+                    return !refused.has_value();
+                });
+            if (refused) {
+                return ToolResult::failure(std::move(*refused));
+            }
             if (!report) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
             }
@@ -2775,6 +2797,9 @@ void registerParameterTools(ToolRegistry& registry) {
             std::filesystem::path target = stemFolder / source->filename();
             std::filesystem::path targetFolder = stemFolder; // the folder the glTF's sidecars hang from
             json versionOf = nullptr;
+            if (auto refused = refusedPlace(ctx, {target})) {
+                return ToolResult::failure(std::move(*refused));
+            }
             const std::filesystem::path occupied = isGltf ? stemFolder : target;
             // A folder a failed import left empty (the log removes files, not folders) is not an earlier import.
             const auto holdsFiles = [](const std::filesystem::path& dir) {
@@ -2816,6 +2841,13 @@ void registerParameterTools(ToolRegistry& registry) {
                     }
                 }
                 versionOf = existingId;
+            }
+            std::vector<std::filesystem::path> places{target, assets::manifestPath(projectDir)};
+            for (const std::filesystem::path& rel : dependencyRel) {
+                places.push_back(targetFolder / rel);
+            }
+            if (auto refused = refusedPlace(ctx, places)) {
+                return ToolResult::failure(std::move(*refused));
             }
             if (isGltf) {
                 std::filesystem::create_directories(targetFolder, ec);
@@ -6046,6 +6078,9 @@ void registerAudioTools(ToolRegistry& registry) {
                 for (int n = 2; std::filesystem::exists(target, ec); ++n) {
                     target = *stemsDir / fmt::format("{}-{}{}", source->stem().string(), n,
                                                      source->extension().string());
+                }
+                if (auto refused = refusedPlace(ctx, {target})) {
+                    return ToolResult::failure(std::move(*refused));
                 }
                 if (!copyIntoProject(ctx, *source, target, ec)) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, "cannot copy the stem: " + ec.message());
