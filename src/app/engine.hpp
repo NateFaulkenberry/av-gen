@@ -422,6 +422,10 @@ public:
     // (`liveControlFor`, cli_batch.hpp); a render, a trace, a capture, an `--ai-script` run never do.
     void setLiveControl(bool enabled) { controlHub_.setLiveIo(enabled); }
 
+    // ADR-3276: the parameters that hold what a cue or a state wrote and not what the author set, as {path: the author's};
+    // and the same put back over the values of then, so a rollback in the middle of a cue still knows which is which.
+    [[nodiscard]] nlohmann::json heldByThePiece() const { return runWrites_.held(params_); }
+    void setHeldByThePiece(const nlohmann::json& held) { runWrites_.setHeld(held, params_); }
     // ---- ADR-2132: what a save compares against ----
     // The basis `projectDocument` writes the `parameters` block under (params::ParameterBasis): each parameter's value
     // when the document was opened, the paths the loaded document named, and the ones this build did not register.
