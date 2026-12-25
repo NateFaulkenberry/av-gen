@@ -1164,6 +1164,17 @@ std::size_t ProceduralRenderer::pendingCompiles() const {
     return impl_->materialVariant && impl_->materialVariant->pending > 0 ? 1 : 0;
 }
 
+std::size_t ProceduralRenderer::pendingPipelines() const {
+    std::size_t n = 0;
+    for (const auto& slot : impl_->unlitBackground) {
+        n += slot && !slot->done ? 1 : 0;
+    }
+    for (const auto& slot : impl_->refractBackground) {
+        n += slot && !slot->done ? 1 : 0;
+    }
+    return n;
+}
+
 bool ProceduralRenderer::compiledMaterialsActive() const {
     return impl_->activeVariant() != nullptr;
 }
