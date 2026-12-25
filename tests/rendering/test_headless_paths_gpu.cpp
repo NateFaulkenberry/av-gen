@@ -34,7 +34,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -393,6 +393,10 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     double longest = 0.0;
+    std::string hitches; // every call over 100 ms: kind, number, ms
+    int hitchCount = 0;
+    double loadAverage[3] = {0.0, 0.0, 0.0};
+    static_cast<void>(getloadavg(loadAverage, 3));
     double over100 = 0.0; // the total of every call over 100 ms: the hitches a window would show
     double firstFrameMs = -1.0;
     const auto began = Clock::now();
@@ -404,6 +408,10 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         const double took = ms(t0);
         longest = std::max(longest, took);
         over100 += took > 100.0 ? took : 0.0;
+        if (took > 100.0) {
+            hitches += fmt::format(" start#{}={:.0f}", calls, took);
+            ++hitchCount;
+        }
         if (took > 250.0) {
             WARN("startSlice call " << calls << " took " << took << " ms");
         }
@@ -419,6 +427,10 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         const double took = ms(t0);
         longest = std::max(longest, took);
         over100 += took > 100.0 ? took : 0.0;
+        if (took > 100.0) {
+            hitches += fmt::format(" step#{}={:.0f}", calls, took);
+            ++hitchCount;
+        }
         if (firstFrameMs < 0.0 && job.progress().framesRendered >= 1) {
             firstFrameMs = ms(began);
         }
@@ -429,7 +441,8 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     }
     INFO("start " << startMs << " ms, longest call " << longest << " ms");
     WARN("start " << startMs << " ms, first frame " << firstFrameMs << " ms, longest call " << longest
-                  << " ms, calls over 100 ms total " << over100 << " ms");
+                  << " ms, calls over 100 ms total " << over100 << " ms in " << hitchCount << " call(s):" << hitches
+                  << "; load average at the start " << loadAverage[0]);
     CHECK(startMs > 500.0); // the compile was cold: if this fails the test proves nothing
     // A guard against a compile on the calling thread and nothing more: a cold compile holds a call for seconds, while a
     // stage that builds a renderer is a few hundred ms, which a window still shows as a hitch.
