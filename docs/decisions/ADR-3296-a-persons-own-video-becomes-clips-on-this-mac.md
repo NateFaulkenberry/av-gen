@@ -12,7 +12,7 @@ character. The video comes straight from a phone: turned, in ten-bit HEVC, at a 
 - **Decoding and finding the person use macOS** (AVFoundation, Vision), in the app's process, on a job's thread. Size, length and rate are checked before a picture is decoded.
   Pictures go by their time, never by their number. Vision is kept off the graphics card.
 - **`footage.split` finds movement, not meaning.** It measures how the drawn joints move ten times a second and cuts at quiet moments and at the cuts of an edited film. It
-  says which parts move alike and why a part cannot be used. The agent matches the parts to the person's words by looking at sheets of stills.
+  says which parts move alike, why a part cannot be used, where both feet leave the floor and where a hand seems to rest on the floor or the body: the reading gets those wrong. The agent matches the parts to the person's words by looking at sheets of stills.
 - **`footage.read` runs the reader shut in**: the art sandbox with no network, nothing of the home folder and no graphics card; low priority, four threads, one read at a time on the
   Mac. Its temporary pictures go however it ends, also when the app is killed: the script watches a pipe that closes with the app, and the next read clears what a dead process left.
   It stands still while a live show runs. Every file of the installation is checked against its hash before the first read.

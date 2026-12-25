@@ -18,7 +18,8 @@ shaky feet and hands the camera could not see. Say what you improved and what is
 1. `footage.look {file}`: the whole video on one sheet. Read it. The answer also says whether filmed takes can be read here (`reader`). When it is not set
    up, say so at once: the person sets it up in Settings > Filmed takes and agrees to its licences there. You cannot, and there is no way round it. Finding the
    actions still works, so do that much and say what is ready to be read.
-2. `footage.split {file}`: the parts in which the person moves or rests, with a numbered sheet of each. It knows nothing about what an action is.
+2. `footage.split {file}`: the parts in which the person moves or rests, with a numbered sheet of each. It knows nothing about what an action is. Its `tell` lists what the
+   person should hear about the footage: a second person, a camera that moves, a jump, hands that rest on the floor or on the body. Pass on those of the parts you use, in plain words, with what you will do about it.
 3. **Match.** Go through the person's description action by action and find its parts. Look closer with `footage.look` over a few seconds (`from`, `to`, `count` 24)
    wherever two parts could be the same thing. `movesLike` lists parts that move alike: usually several tries at one action. People leave out what they think is
    obvious: walking to the mark, looking at the phone, starting again.
@@ -53,11 +54,12 @@ Any of them can be set apart: `"clear": false`, `"wrists": 45`. After that:
 - **A loop** (an idle, a listening stance, looking about): `"loop": 0.6` makes the last 0.6 s run into the beginning, with `"loop": true` beside `seconds` as well. `from` must be at
   least that far into the clip. Choose two moments with the feet in the same places, and the same foot carrying the weight.
 - **Timing**: a take is often slower than the character should be. `time` tightens the pauses and leaves the actions.
-- **A jump** is read as the body's shape in a jump, with the feet still on the floor. See in the video when they leave it and land (`footage.look` over that second), and say so:
+- **A jump** is read as the body's shape in a jump, with the feet still on the floor. `footage.split` finds it by itself: `jumps` of a part has take-off, landing and height, in seconds of the video. Set
+  it without being told, after you checked those seconds with `footage.look`; a small hop is not found, so look for one where the description says so:
   `"air": [[2.10, 2.55, 0.2]]`, in seconds of the performance and lengths of the character. A jump of 0.45 s is about 0.25 high; one of 0.3 s, 0.1.
 - **Size**: a big or masked character needs more: `"exaggerate": {"arms": 1.2, "torso": 1.2}`. The face carried half of the filmed acting, and the body has to say it now.
 
-**Hands and face by hand.** Take the arms from the poses where the hands matter (hands on the knees, a chin that is touched, a phone that is held; another body is another length, so a filmed hand
+**Hands and face by hand.** `hands` of a part says where a hand seems to rest on something; one flat picture can be wrong about it, so look. Take the arms from the poses where the hands matter (hands on the knees, a chin that is touched, a phone that is held; another body is another length, so a filmed hand
 misses or goes in, and `clear` cannot know that it should touch): the clip for the rest of the body with `parts`, or a second copy of the
 clip for `arm.R` whose `influence` goes to 0 while a posed hand is `on` the chin. `curl` closes the fingers. For a face with `shapes`, look at the footage at the beats (`footage.look`) and write
 `face` on the seconds it changes.

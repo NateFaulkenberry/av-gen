@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 namespace avgen::footage {
@@ -112,6 +114,119 @@ bool feetOut(const Sighting& s) {
     return std::max(seenL ? l.y : 0.0, seenR ? r.y : 0.0) + sole > 1.005;
 }
 
+// Where the body jumps, from its joints in body heights (y goes down).
+std::vector<Jump> jumpsIn(const std::vector<Look>& looks, const std::vector<Body>& b, std::size_t lo, std::size_t hi, double rate) {
+    constexpr double kOnToes = 0.045; // the ankles rise this much before the feet leave the floor
+    constexpr double kFeet = 0.08;
+    constexpr double kBody = 0.03;
+    const auto y = [&](std::size_t i, Part p) { return b[i][static_cast<std::size_t>(p)].y; };
+    const auto feet = [&](std::size_t i) { return std::max(y(i, Part::AnkleL), y(i, Part::AnkleR)); }; // the lower one
+    const auto reach = static_cast<std::size_t>(std::lround(0.8 * rate));
+    // Above the floor on both sides in time, so somebody who walks away from the camera does not rise.
+    std::vector<double> up(b.size(), 0.0);
+    for (std::size_t i = lo; i < hi; ++i) {
+        double before = feet(i);
+        double after = before;
+        for (std::size_t k = 1; k <= reach; ++k) {
+            before = i >= lo + k ? std::max(before, feet(i - k)) : before;
+            after = i + k < hi ? std::max(after, feet(i + k)) : after;
+        }
+        up[i] = std::min(before, after) - feet(i);
+    }
+    std::vector<Jump> out;
+    for (std::size_t i = lo; i < hi; ++i) {
+        if (up[i] <= kOnToes) {
+            continue;
+        }
+        std::size_t z = i;
+        while (z + 1 < hi && up[z + 1] > kOnToes) {
+            ++z;
+        }
+        const std::size_t a = i;
+        i = z;
+        if (a == lo || z + 1 >= hi) {
+            continue; // it does not begin or end in the footage
+        }
+        const std::size_t p = a - 1;
+        const std::size_t q = z + 1;
+        const double ta = (static_cast<double>(p) + (kOnToes - up[p]) / (up[a] - up[p])) / rate;
+        const double tz = (static_cast<double>(z) + (up[z] - kOnToes) / (up[z] - up[q])) / rate;
+        double hips = 0.0; // over the line from the take-off to the landing
+        bool onHands = false; // a cartwheel, a handstand
+        for (std::size_t k = a; k <= z; ++k) {
+            const double w = static_cast<double>(k - p) / static_cast<double>(q - p);
+            hips = std::max(hips, y(p, Part::Hips) * (1.0 - w) + y(q, Part::Hips) * w - y(k, Part::Hips));
+            onHands = onHands || std::max(y(k, Part::WristL), y(k, Part::WristR)) > feet(k) + up[k] - 0.05;
+        }
+        const double feetUp = *std::max_element(up.begin() + static_cast<std::ptrdiff_t>(a), up.begin() + static_cast<std::ptrdiff_t>(q));
+        const bool still = std::all_of(looks.begin() + static_cast<std::ptrdiff_t>(a), looks.begin() + static_cast<std::ptrdiff_t>(q),
+                                       [](const Look& l) { return l.person.found && l.camera <= kCameraMoves; });
+        if (still && feetUp >= kFeet && hips >= kBody && !onHands && tz - ta >= 0.12 && tz - ta <= 1.2) {
+            const double start = looks[lo].person.seconds - static_cast<double>(lo) / rate;
+            out.push_back({start + ta, start + tz, std::min(hips, feetUp)});
+        }
+    }
+    return out;
+}
+
+// Where a hand seems to rest on the floor or on the body.
+std::vector<Touch> touchesIn(const std::vector<Look>& looks, const std::vector<Body>& b, std::size_t lo, std::size_t hi, double rate) {
+    const auto at = [&](std::size_t i, Part p) { return b[i][static_cast<std::size_t>(p)]; };
+    const auto apart = [](Point p, Point q) { return std::hypot(p.x - q.x, p.y - q.y); };
+    const auto where = [&](std::size_t i, Part shoulder, Part elbow, Part wrist) -> const char* {
+        const Sighting& s = looks[i].person;
+        if (!s.found || s.joints[static_cast<std::size_t>(wrist)].confidence < 0.3) {
+            return nullptr;
+        }
+        const Point w = at(i, wrist);
+        if (w.y > std::max(at(i, Part::AnkleL).y, at(i, Part::AnkleR).y) - 0.07) {
+            return "the floor";
+        }
+        const Point e = at(i, elbow);
+        const Point palm{w.x + 0.35 * (w.x - e.x), w.y + 0.35 * (w.y - e.y)}; // the joint is the wrist; what touches is further on
+        const auto reaches = [&](Part p, double most) { return std::min(apart(w, at(i, p)), apart(palm, at(i, p))) < most; };
+        if (reaches(Part::KneeL, 0.09) || reaches(Part::KneeR, 0.09)) {
+            return "the hips or legs"; // somebody who bends down has the two close together in a flat picture
+        }
+        const double upper = apart(at(i, shoulder), at(i, elbow));
+        const double lower = apart(at(i, elbow), w);
+        const bool bent = apart(at(i, shoulder), w) < 0.93 * (upper + lower); // an arm that hangs has its hand beside the hip too
+        if (bent && std::min(apart(w, at(i, Part::HipL)), apart(w, at(i, Part::HipR))) < 0.115) {
+            return "the hips or legs";
+        }
+        return bent && apart(w, at(i, Part::Nose)) < 0.09 ? "the face" : nullptr;
+    };
+    std::vector<Touch> out;
+    for (const auto& [shoulder, elbow, wrist] : {std::array{Part::ShoulderL, Part::ElbowL, Part::WristL}, std::array{Part::ShoulderR, Part::ElbowR, Part::WristR}}) {
+        for (std::size_t i = lo; i < hi; ++i) {
+            const char* on = where(i, shoulder, elbow, wrist);
+            if (on == nullptr) {
+                continue;
+            }
+            std::size_t z = i;
+            for (std::size_t k = i + 1; k < hi && k <= z + 2; ++k) { // one look between that says otherwise is a slip
+                const char* next = where(k, shoulder, elbow, wrist);
+                z = next != nullptr && std::string_view(next) == on ? k : z;
+            }
+            const double from = looks[i].person.seconds;
+            const double to = looks[z].person.seconds;
+            i = z;
+            if (to - from < 0.4 - 0.5 / rate) {
+                continue;
+            }
+            const auto same = std::ranges::find_if(out, [&](const Touch& t) { return t.on == on && t.from <= to && from <= t.to; }); // both hands
+            if (same != out.end()) {
+                same->from = std::min(same->from, from);
+                same->to = std::max(same->to, to);
+            } else {
+                out.push_back({from, to, on});
+            }
+        }
+    }
+    std::ranges::sort(out, {}, &Touch::from);
+    return out;
+}
+
 const char* wrongWith(const Look& look) {
     const Sighting& s = look.person;
     if (!s.found) {
@@ -126,7 +241,9 @@ const char* wrongWith(const Look& look) {
     if (feetOut(s)) {
         return "the feet are out of the picture";
     }
-    if (s.box.y < 0.004) {
+    const Joint& neck = s.joints[static_cast<std::size_t>(Part::Neck)];
+    const bool face = s.joints[static_cast<std::size_t>(Part::Nose)].confidence >= kSeen;
+    if (s.box.y < 0.004 || (s.box.y < 0.02 && !face) || (neck.confidence >= kSeen && neck.y < 0.03)) {
         return "the head is out of the picture";
     }
     if (s.box.x < 0.004 || s.box.x + s.box.w > 0.996) {
@@ -430,6 +547,13 @@ Split split(const std::vector<Look>& looks, double rate, double aspect) {
         stillPart(free, hi - 1);
     }
 
+    std::vector<Jump> jumps;
+    std::vector<Touch> touches;
+    for (const auto& [lo, hi] : shots) {
+        std::ranges::move(jumpsIn(looks, body, lo, hi, rate), std::back_inserter(jumps));
+        std::ranges::move(touchesIn(looks, body, lo, hi, rate), std::back_inserter(touches));
+    }
+
     for (std::size_t k = 0; k < parts.size(); ++k) {
         const auto [a, b] = parts[k];
         Stretch s;
@@ -459,6 +583,12 @@ Split split(const std::vector<Look>& looks, double rate, double aspect) {
                     s.pauses.push_back(looks[i].person.seconds);
                     i += near;
                 }
+            }
+        }
+        std::ranges::copy_if(jumps, std::back_inserter(s.jumps), [&](const Jump& j) { return j.from >= s.from && j.to <= s.to; });
+        for (const Touch& t : touches) {
+            if (std::min(t.to, s.to) - std::max(t.from, s.from) >= 0.3) {
+                s.touches.push_back({std::max(t.from, s.from), std::min(t.to, s.to), t.on});
             }
         }
         double bad = 0.0;

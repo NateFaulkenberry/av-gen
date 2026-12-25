@@ -321,6 +321,10 @@ ToolResult startSplit(const json& args, ai::ToolContext& ctx) {
         const footage::Split found = footage::split(looks, kLooksPerSecond, static_cast<double>(info->width) / info->height);
         const double rate = footage::expectedRate(footage::readerCache());
         json parts = json::array();
+        json tell = json::array(); // what the person should hear, in words
+        for (const footage::Problem& q : found.problems) {
+            tell.push_back(fmt::format("From {} to {}: {}", footageTime(q.from), footageTime(q.to), q.why));
+        }
         std::vector<std::vector<double>> rows;
         std::vector<std::string> heads;
         for (const footage::Stretch& s : found.stretches) {
@@ -343,6 +347,16 @@ ToolResult startSplit(const json& args, ai::ToolContext& ctx) {
                 if (s.useTo > s.useFrom) {
                     one["bestPart"] = json{{"from", tenth(s.useFrom)}, {"to", tenth(s.useTo)}};
                 }
+            }
+            for (const footage::Jump& q : s.jumps) {
+                const auto fine = [](double v) { return std::round(v * 100.0) / 100.0; };
+                one["jumps"].push_back(json{{"from", fine(q.from)}, {"to", fine(q.to)}, {"height", fine(q.height)}});
+                tell.push_back(fmt::format("Part {}: there is a jump at {}. The reading keeps the feet on the floor, so the take-off and the landing are set by hand", s.id, footageTime(q.from)));
+            }
+            for (const footage::Touch& q : s.touches) {
+                one["hands"].push_back(json{{"from", tenth(q.from)}, {"to", tenth(q.to)}, {"on", q.on}});
+                tell.push_back(fmt::format("Part {}: a hand seems to be on {} from {} to {}. A character of another build misses it, or goes in, until that hand is posed by hand", s.id, q.on,
+                                           footageTime(q.from), footageTime(q.to)));
             }
             one["minutesToRead"] = std::max(1.0, std::ceil((s.to - s.from) * rate / 60.0));
             parts.push_back(std::move(one));
@@ -373,7 +387,7 @@ ToolResult startSplit(const json& args, ai::ToolContext& ctx) {
             out.outputs.push_back(outputOf(target));
         }
         const auto usable = std::ranges::count_if(found.stretches, [](const footage::Stretch& s) { return s.usable; });
-        out.result = json{{"video", infoJson(*info)}, {"parts", parts}, {"problems", problemsJson(found.problems)}, {"cuts", found.cuts}, {"sheets", sheets}, {"reader", readerJson()},
+        out.result = json{{"video", infoJson(*info)}, {"parts", parts}, {"problems", problemsJson(found.problems)}, {"cuts", found.cuts}, {"tell", tell}, {"sheets", sheets}, {"reader", readerJson()},
                           {"summary", fmt::format("{}: {} parts from {} to {}, {} of them usable", p.told, parts.size(), footageTime(from), footageTime(end), usable)}};
         return out;
     });
@@ -676,8 +690,8 @@ void registerFootageTools(ai::ToolRegistry& registry) {
     add("footage.split", "Find the actions in filmed footage",
         "Find where one person moves and where they are at rest in a video, on this Mac. Each part has its times, how much it moves, quiet moments to cut at, which other parts "
         "move alike (another try at the same thing), how long it would take to read, and why it cannot be used: the feet or head out of the picture, the person lost, two people, "
-        "the camera moving. A part never goes across a cut in an edited film (`cuts`). Sheets show each part in six pictures, with its number. It does not know what an action is: match the parts to the person's own description. At most 10 "
-        "minutes at a time. A job: job.wait gives {video, parts, problems, cuts, sheets, reader}.",
+        "the camera moving. It also says where both feet leave the floor (`jumps`, with take-off, landing and height) and where a hand seems to rest on the floor or the body (`hands`). `tell` holds what the person should hear, in words: pass it on. A part never goes across a cut in an edited film (`cuts`). Sheets show each part in six pictures, with its number. It does not know what an action is: match the parts to the person's own description. At most 10 "
+        "minutes at a time. A job: job.wait gives {video, parts, problems, tell, cuts, sheets, reader}.",
         schema::object({{"file", file},
                         {"from", schema::number("Start, in seconds (default: the beginning)", 0.0)},
                         {"to", schema::number("End, in seconds (default: the end)", 0.0)}},

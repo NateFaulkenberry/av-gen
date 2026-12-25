@@ -29,6 +29,8 @@
 #include <cstring>
 #include <numbers>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
 #include <regex>
 #include <sstream>
 #include <thread>
@@ -245,6 +247,16 @@ TEST_CASE("the split finds the movements and the rests, says which movements are
     }
     CHECK(unusable == 1);
 
+    // A close-up that cuts the head off, while the finder still draws its box up to the edge.
+    std::vector<Look> close = looks;
+    for (int k = 60; k < 80; ++k) {
+        close[std::size_t(k)].person.box.y = 0.007;
+        close[std::size_t(k)].person.joints[std::size_t(Part::Neck)].y = 0.01;
+    }
+    const Split h = split(close, 10.0, 0.5625);
+    REQUIRE(h.problems.size() == 1);
+    CHECK(h.problems[0].why == "the head is out of the picture");
+
     // A second person, a moving camera and nobody at all are said in words.
     for (int k = 20; k < 40; ++k) {
         looks[std::size_t(k)].person.people = 2;
@@ -260,11 +272,83 @@ TEST_CASE("the split finds the movements and the rests, says which movements are
     CHECK(all.find("nobody") != std::string::npos);
 }
 
+TEST_CASE("the split says where somebody jumps and where a hand rests on something, and is not fooled by what only looks like it", "[footage][split]") {
+    const auto lift = [](Look& l, double by, std::initializer_list<Part> only = {}) { // a share of the picture's height
+        for (std::size_t j = 0; j < kParts; ++j) {
+            if (only.size() == 0 || std::ranges::find(only, static_cast<Part>(j)) != only.end()) {
+                l.person.joints[j].y -= by;
+            }
+        }
+        if (only.size() == 0) {
+            l.person.box.y -= by;
+        }
+    };
+    const auto made = [&](const std::function<void(Look&, double)>& change) {
+        std::vector<Look> looks;
+        for (int k = 0; k < 120; ++k) {
+            Look l = standing(k / 10.0);
+            change(l, k / 10.0);
+            looks.push_back(l);
+        }
+        Stretch all;
+        for (const Stretch& s : split(looks, 10.0, 0.5625).stretches) {
+            all.jumps.insert(all.jumps.end(), s.jumps.begin(), s.jumps.end());
+            all.touches.insert(all.touches.end(), s.touches.begin(), s.touches.end());
+        }
+        return all;
+    };
+    const double tall = standing(0.0).person.box.h;
+    const auto flight = [](double t, double from, double to) { return t > from && t < to ? 4.0 * (t - from) * (to - t) / ((to - from) * (to - from)) : 0.0; };
+
+    const Stretch jumps = made([&](Look& l, double t) { lift(l, tall * 0.25 * (flight(t, 4.03, 4.58) + flight(t, 5.0, 5.5))); });
+    REQUIRE(jumps.jumps.size() == 2);
+    CHECK(jumps.jumps[0].from == Approx(4.03).margin(0.1));
+    CHECK(jumps.jumps[0].to == Approx(4.58).margin(0.1));
+    CHECK(jumps.jumps[0].height == Approx(0.25).margin(0.08));
+
+    // On the toes for a while; one foot lifted; both feet lifted by somebody who sits; walking away from the camera.
+    CHECK(made([&](Look& l, double t) { lift(l, t > 4.0 && t < 4.7 ? tall * 0.05 : 0.0); }).jumps.empty());
+    CHECK(made([&](Look& l, double t) { lift(l, tall * 0.3 * flight(t, 4.0, 4.6), {Part::AnkleL, Part::KneeL}); }).jumps.empty());
+    CHECK(made([&](Look& l, double t) { lift(l, tall * 0.3 * flight(t, 4.0, 4.6), {Part::AnkleL, Part::KneeL, Part::AnkleR, Part::KneeR}); }).jumps.empty());
+    CHECK(made([&](Look& l, double t) { lift(l, tall * 0.05 * std::clamp(t - 4.0, 0.0, 4.0)); }).jumps.empty());
+
+    CHECK(made([](Look&, double) {}).touches.empty()); // arms that hang
+    const auto hand = [&](Part on, double dy) {
+        return made([=](Look& l, double t) {
+            Joint& wrist = l.person.joints[static_cast<std::size_t>(Part::WristL)];
+            const Joint& there = l.person.joints[static_cast<std::size_t>(on)];
+            if (t > 4.0 && t < 6.0) {
+                wrist.x = there.x;
+                wrist.y = there.y + dy;
+            }
+        });
+    };
+    const Stretch knee = hand(Part::KneeL, 0.0);
+    REQUIRE(knee.touches.size() == 1);
+    CHECK(knee.touches[0].on == "the hips or legs");
+    CHECK(knee.touches[0].from == Approx(4.0).margin(0.25));
+    CHECK(knee.touches[0].to == Approx(6.0).margin(0.25));
+    CHECK(made([](Look& l, double t) { // hands on the hips, elbows out
+              if (t > 4.0 && t < 6.0) {
+                  l.person.joints[static_cast<std::size_t>(Part::ElbowL)].x = 0.68;
+                  l.person.joints[static_cast<std::size_t>(Part::WristL)].y = 0.45;
+              }
+          }).touches.size() == 1);
+    const Stretch floor = hand(Part::AnkleL, 0.01);
+    REQUIRE_FALSE(floor.touches.empty()); // one for each part it goes on in
+    for (const Touch& f : floor.touches) {
+        CHECK(f.on == "the floor");
+    }
+    const Stretch face = hand(Part::Nose, 0.02);
+    REQUIRE(face.touches.size() == 1);
+    CHECK(face.touches[0].on == "the face");
+}
+
 TEST_CASE("no part of the split goes across a cut in an edited film", "[footage][split]") {
     std::vector<Look> looks;
     for (int k = 0; k < 100; ++k) { // one long movement, cut in the middle
         Look l = standing(k / 10.0);
-        raise(l, 0.5 + 0.5 * std::sin(k / 5.0));
+        raise(l, 0.5 + 0.5 * std::sin(k / 2.0));
         l.change = k == 50 ? 1.1 : 0.2;
         looks.push_back(l);
     }

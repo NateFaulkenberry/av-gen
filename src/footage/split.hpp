@@ -40,6 +40,21 @@ struct Problem {
     std::string why; // "the feet are out of the picture"
 };
 
+// Both feet leave the floor and the whole body rises. A small hop, under about a tenth of the body's height, is not told from
+// standing on the toes and is left out.
+struct Jump {
+    double from = 0.0; // take-off and landing, good to about a twentieth of a second
+    double to = 0.0;
+    double height = 0.0; // how far the hips rise after the take-off, in body heights
+};
+
+// A hand that seems to rest on something, as far as one flat picture can tell.
+struct Touch {
+    double from = 0.0;
+    double to = 0.0;
+    std::string on; // "the floor", "the hips or legs", "the face"
+};
+
 struct Stretch {
     int id = 0;
     double from = 0.0;
@@ -52,6 +67,8 @@ struct Stretch {
     bool calmStart = false;     // it begins and ends near rest, so it joins other clips easily
     bool calmEnd = false;
     std::vector<double> pauses; // quiet moments inside a long one: places to cut it
+    std::vector<Jump> jumps;
+    std::vector<Touch> touches;
     std::vector<int> like;      // other stretches that move much the same: another try at it
     bool usable = true;
     std::vector<Problem> problems;
