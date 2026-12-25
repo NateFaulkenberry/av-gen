@@ -132,10 +132,12 @@ void EditCapture::begin(Engine& engine) {
         lights_ = comp->authoredLights();
         lightsRestJson_ = comp->authoredLightsRestJson();
         materialTextures_ = comp->materialTexturesJson();
+        contacts_ = comp->contactRules();
     } else {
         lights_.clear();
         lightsRestJson_ = nlohmann::json();
         materialTextures_ = nlohmann::json::object();
+        contacts_ = {};
     }
     unrecoverable_.clear();
     open_ = true;
@@ -239,6 +241,14 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         change->before = std::move(materialTextures_);
         change->after = comp->materialTexturesJson();
         command.materialTextures = std::move(change);
+    }
+
+    // ---- what answers a contact ---------------------------------------------------------------------
+    if (const scene::Composition* comp = engine.composition(); comp != nullptr && !(comp->contactRules() == contacts_)) {
+        auto change = std::make_unique<ui::ContactRulesChange>();
+        change->before = std::move(contacts_);
+        change->after = comp->contactRules();
+        command.contacts = std::move(change);
     }
 
     // ---- the author's automation --------------------------------------------------------------
