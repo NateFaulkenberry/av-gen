@@ -1,3 +1,4 @@
+#include "api/light_steps.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
 #include "gpu/pipeline_compile.hpp"
@@ -1897,6 +1898,9 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         errorsSeen_ = errors_.raised();
     }
     frameHashes_.push_back(lastHash_);
+    if (frame.format != gpu::ReadbackRing::Format::Rgba16Float) {
+        frameBrightness_.push_back(api::meanBrightness(frame.image.rgba)); // ADR-3206
+    }
     ++readBack_;
     log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
     // ADR-320, and it has to be HERE: after `resolveToOutput` (so a supersampled EXR frame is the
