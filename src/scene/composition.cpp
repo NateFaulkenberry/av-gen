@@ -2429,6 +2429,60 @@ Result<void> Composition::setStaging(stage::StagingDesc staging) {
     return {};
 }
 
+namespace {
+
+// What somebody set of the parameters under `prefix`, across their being registered again (ADR-3276).
+class SetValues {
+public:
+    SetValues(const params::ParameterSet& params, std::string prefix) : prefix_(std::move(prefix)) {
+        for (const params::IParameter* p : params.ordered()) {
+            // A property's value (`state/`) is the entity's own, which puts it back itself.
+            if (!p->path().starts_with(prefix_) || p->path().find("/state/", prefix_.size()) != std::string::npos) {
+                continue;
+            }
+            Value v{p->path(), {}, {}};
+            for (std::size_t i = 0; i < p->componentCount(); ++i) {
+                v.set.push_back(p->baseComponent(i));
+                v.described.push_back(p->defaultComponent(i));
+            }
+            if (v.set != v.described) {
+                values_.push_back(std::move(v));
+            }
+        }
+    }
+    // Where the description still says what it said: one that has changed since is the later word.
+    void putBack(params::ParameterSet& params) const {
+        for (const Value& v : values_) {
+            params::IParameter* p = params.find(v.path);
+            if (p == nullptr || p->componentCount() != v.set.size()) {
+                continue;
+            }
+            bool same = true;
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                same = same && p->defaultComponent(i) == v.described[i];
+            }
+            if (!same) {
+                continue;
+            }
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                p->setBaseComponent(i, v.set[i]);
+            }
+            p->resetFinal();
+        }
+    }
+
+private:
+    struct Value {
+        std::string path;
+        std::vector<float> set;
+        std::vector<float> described;
+    };
+    std::string prefix_;
+    std::vector<Value> values_;
+};
+
+} // namespace
+
 void Composition::installEntities() {
     if (params_ == nullptr) {
         return;
@@ -2438,6 +2492,9 @@ void Composition::installEntities() {
         // against a stale one binds to the wrong thing.
         rebuild();
     }
+    // A project's values are in place before its characters are set up over its nodes, and an edit may set them up again.
+    const SetValues behaviour(*params_, prefix_ + "entity/");
+    const SetValues staged(*params_, prefix_ + "staging/");
     entityWorld_.unregisterParameters(*params_);
     entityWorld_.setEntities(entityDescs_, worldSeed());
 
@@ -2513,6 +2570,7 @@ void Composition::installEntities() {
     // cleared the ones it had; bind() is what matches fields to entities once the anchors are set.
     entityWorld_.setFields(fieldDescs_);
     entityWorld_.registerParameters(*params_, prefix_ + "entity/");
+    behaviour.putBack(*params_);
     entityWorld_.bind(*params_, prefix_ + "entity/");
 
     // The director's knobs, registered here for the same reason a field's are: a scene swap has
@@ -2524,6 +2582,7 @@ void Composition::installEntities() {
         log::warn("staging: {}", ok.error().message);
     }
     staging_.registerParameters(*params_, prefix_ + "staging/");
+    staged.putBack(*params_);
 
     // Hand every entity that declared clips a sink onto the node's rig. An entity that declared
     // none gets one too and it does nothing -- which is the point: a craft, a rock and a character

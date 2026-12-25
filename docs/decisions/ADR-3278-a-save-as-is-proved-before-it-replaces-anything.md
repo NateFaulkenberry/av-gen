@@ -69,6 +69,8 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
   project saved that way is read as before.
 - There is no one place where a new kind of file reference must be declared: each reader names its own keys, and the published schema leaves
   whole blocks untyped. No test can therefore ask for a row in the table; the comparison above is what guards it.
+- A scatter layer with no category is judged solid or not by words in its model's path (`classifyAsset`), the folder's name among them. A copy
+  goes to another folder, so a model that only its folder named a rock or a tree is walked through in the copy. A category settles it.
 - `project.save_as` that is refused leaves the folder, the project path, the unsaved mark and the undo history as they were.
 
 ## Rejected
