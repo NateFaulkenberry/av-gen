@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include <memory>
 #include <string>
 
@@ -392,6 +393,13 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     job.setYielding(true);
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    // One call per window frame, as Studio makes it (about 16 ms apart), not a spin: a spin adds load of its own and
+    // makes "calls over 100 ms" mean nothing.
+    const auto pace = [](double tookMs) {
+        if (tookMs < 16.0) {
+            std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(16.0 - tookMs));
+        }
+    };
     double longest = 0.0;
     std::string hitches; // every call over 100 ms: kind, number, ms
     int hitchCount = 0;
@@ -406,6 +414,7 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         const auto t0 = Clock::now();
         auto r = job.startSlice(0.01);
         const double took = ms(t0);
+        pace(took);
         longest = std::max(longest, took);
         over100 += took > 100.0 ? took : 0.0;
         if (took > 100.0) {
@@ -425,6 +434,7 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         const auto t0 = Clock::now();
         done = job.step(1, 0.01);
         const double took = ms(t0);
+        pace(took);
         longest = std::max(longest, took);
         over100 += took > 100.0 ? took : 0.0;
         if (took > 100.0) {
