@@ -13,6 +13,7 @@
 // and f (ADR-012), so the per-frame hashes are the determinism check. EXR output reads the
 // scene-linear RGBA16F image before tone mapping; PNG and video read the tone-mapped RGBA8.
 
+#include "api/picture_change.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
 #include "params/timeline.hpp"
@@ -202,6 +203,8 @@ public:
     // ADR-3206: each of those frames' mean brightness as written, 0..255. Empty for EXR, which is the picture before the
     // tone curve and not what a viewer sees.
     [[nodiscard]] const std::vector<double>& frameBrightness() const { return frameBrightness_; }
+    // ADR-3209: how much of the picture changed between those frames. Empty for EXR.
+    [[nodiscard]] const api::PictureChange& pictureChange() const { return pictureChange_.result(); }
     // A number no other job in this process has had. The editor needs to know when the job it is
     // showing frames from has been replaced, and the pointer will not tell it: a queue starts the
     // next job in the same UI frame the last one finished, and `new` can hand back the address the
@@ -462,6 +465,7 @@ private:
     float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;
     std::vector<double> frameBrightness_;
+    api::PictureChangeMeter pictureChange_;
     // ADR-320. `previewScratch_` is where the copy is built, outside the lock and reusing last
     // frame's allocation; `preview_` is what a caller takes. One frame of each, because the drop
     // policy is "keep the newest" -- a queue would grow whenever the UI is slower than the render,

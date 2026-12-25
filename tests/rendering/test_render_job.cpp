@@ -228,6 +228,9 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
             CHECK(b > 0.0);
             CHECK(b <= 255.0);
         }
+        CHECK(job.pictureChange().oneFrame.size() == 19); // ADR-3209: each frame against the one before
+        CHECK(job.pictureChange().sampleFrames == 2);     // five a second, at 10 fps
+        CHECK(job.pictureChange().moving.size() == 9);
     }
     REQUIRE(ringHashes.size() == 20);
 
@@ -278,6 +281,7 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
         REQUIRE(job.run().has_value());
         p = job.progress();
         CHECK(job.frameBrightness().empty()); // ADR-3206: scene-linear, not what a viewer sees
+        CHECK(job.pictureChange().oneFrame.empty());
     }
     CHECK(p.framesRendered == 10);
     CHECK(p.framesWritten == 10);

@@ -162,6 +162,7 @@ struct FakeStats {
     std::optional<api::GpuJobRefusal> refuseAtEnd;
     float supersample = 0.0f; // what outcome() reports; 0: nothing
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
+    std::vector<float> oneFrame;    // ADR-3209: the same
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -253,6 +254,8 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
+            std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -973,6 +976,7 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
           "[api][jobs][light-steps]") {
     Rig rig("light");
     rig.stats.brightness = {50, 51, 71, 71};
+    rig.stats.oneFrame = {0.0f, 30.0f, 0.0f};
     const std::string id = rig.start(json{{"range", "2:2.5"}, {"fps", 8}, {"width", 64}, {"height", 32},
                                           {"output", "png"}, {"path", "renders/seq"}});
     const auto answer = rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
@@ -985,12 +989,17 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     const json listed = rig.call("output.list").result.at("outputs");
     REQUIRE(listed.size() == 1);
     CHECK(listed[0].at("lightSteps") == steps);
+    // ADR-3209: the same for how much of the picture changes, on the song's clock too.
+    CHECK(answer.result.at("result").at("pictureChange").at("oneFrame").at("largest")[0] == json{{"time", 2.25}, {"share", 30.0}});
+    CHECK(answer.summary.find("one frame changes at most 30.0% of the picture (at 2.25 s)") != std::string::npos);
+    CHECK(listed[0].at("pictureChange") == answer.result.at("result").at("pictureChange"));
 
     const std::string one = rig.start(json{{"range", "2:2.1"}, {"fps", 8}, {"output", "png"}, {"path", "renders/one"}});
     const auto single = rig.call("job.wait", json{{"id", one}, {"timeoutMs", 20000}});
     CHECK(single.result.at("result").at("frames") == 1);
     CHECK(single.result.at("result").at("lightSteps").is_null());
     CHECK(single.summary.find("light steps") == std::string::npos);
+    CHECK(single.summary.find("one frame changes") == std::string::npos);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
