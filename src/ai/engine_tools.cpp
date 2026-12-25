@@ -1257,6 +1257,13 @@ ToolResult existsConflict(const std::filesystem::path& path, std::string_view wh
                                std::move(recovery), json{{"path", path.string()}, {"field", "ifExists"}});
 }
 
+ToolResult existsConflict(const app::Engine::SaveAsFailure& why, bool overwriting) {
+    return ToolResult::failure(ToolErrorCode::Conflict, why.message,
+                               overwriting ? "move it, or choose another place"
+                                           : "choose another path, or pass ifExists: \"overwrite\" to replace a file that is there",
+                               json{{"path", why.path.string()}, {"field", "ifExists"}});
+}
+
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
     if (a.empty() || b.empty()) {
         return false;
@@ -1278,64 +1285,33 @@ bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
     return ha && hb && *ha == *hb;
 }
 
-// ADR-2171: what `project.save_as` copies when the new project is in another folder: the files the project uses
-// that live in its own folder -- the whole assets/, art/ and references/ trees (ADR-3091) (imports, stems, the manifest, so every asset://project/ id
-// still names its bytes) and every other referenced file under the folder (imported audio, an environment) -- each
-// to the same relative path in the new folder. The old project file and its scene file are not copied: the save
-// writes the new project's own. Files outside the old folder stay where they are and are referenced from there.
-// ADR-2208 (113's read, 2): a file is copied as content only when the session may read where it leads
-// (forRead on its canonical path). A link out of the read roots is never materialised in the new folder; it is
-// left behind and named in `skipped`, for a warning.
-std::vector<std::pair<std::filesystem::path, std::filesystem::path>> folderCopies(app::Engine& engine,
-                                                                                const std::filesystem::path& from,
-                                                                                const std::filesystem::path& to,
+// ADR-2171, ADR-3091: the folders that belong to a project whole, whatever names the files in them -- assets/ (imports, the
+// manifest, so every asset://project/ id still names its bytes), art/ (the art applications' sources, hand-offs and output)
+// and references/ (the person's attachments) -- as (file, place in the project). What the project and its scene name
+// elsewhere is Engine::saveProjectAs' own. ADR-2208: a link is never materialised in the new folder; it is left behind and
+// named in `skipped`, for a warning.
+std::vector<std::pair<std::filesystem::path, std::filesystem::path>> wholeFolders(const std::filesystem::path& from,
                                                                                 const api::PathPolicy& paths,
                                                                                 std::vector<std::string>& skipped) {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> out;
     std::error_code ec;
     const auto fromDir = std::filesystem::weakly_canonical(from, ec);
-    const auto under = [&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
-        std::error_code e;
-        const auto canonical = std::filesystem::weakly_canonical(p, e);
-        const auto rel = canonical.lexically_relative(fromDir);
-        if (e || rel.empty() || rel.native().starts_with("..")) {
-            return std::nullopt;
-        }
-        return rel;
-    };
-    std::set<std::filesystem::path> seen;
-    const auto add = [&](const std::filesystem::path& p) {
-        if (p.empty() || !std::filesystem::is_regular_file(p, ec) || sameFile(p, engine.projectPath()) ||
-            sameFile(p, engine.compositionPath())) {
-            return;
-        }
-        if (std::filesystem::is_symlink(std::filesystem::symlink_status(p, ec)) || !paths.forRead(p.string())) {
-            skipped.push_back(p.string());
-            return;
-        }
-        if (auto rel = under(p); rel && seen.insert(*rel).second) {
-            out.emplace_back(fromDir / *rel, to / *rel);
-        }
-    };
-    // ADR-3091 (amended): the art applications' folder (art/: sources, hand-offs, engine-ready output, previews) and the
-    // person's attachments (references/) belong to the project as wholly as assets/ does. Links are never followed:
-    // the walk does not enter a linked folder, and `add` refuses a linked file.
     for (const char* folder : {"assets", "art", "references"}) {
         if (!std::filesystem::is_directory(std::filesystem::symlink_status(fromDir / folder, ec))) {
-            continue;
+            continue; // a linked folder is not entered
         }
         for (const auto& entry : std::filesystem::recursive_directory_iterator(
                  fromDir / folder, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (entry.is_regular_file(ec) && !entry.path().filename().string().starts_with(".")) {
-                add(entry.path());
+            const auto& p = entry.path();
+            if (!entry.is_regular_file(ec) || p.filename().string().starts_with(".")) {
+                continue;
             }
+            if (entry.is_symlink(ec) || !paths.forRead(p.string())) {
+                skipped.push_back(p.string());
+                continue;
+            }
+            out.emplace_back(p, p.lexically_relative(fromDir));
         }
-    }
-    for (const std::filesystem::path& p : engine.referencedFiles()) {
-        add(p);
-    }
-    for (const app::Engine::StemState& stem : engine.stems()) {
-        add(stem.source.file);
     }
     return out;
 }
@@ -1965,7 +1941,8 @@ void registerParameterTools(ToolRegistry& registry) {
         "audio, stems) is copied to the same place in the new one, so nothing points "
         "back at the old project. A file already at any of those paths (the project, its scene, a copy with "
         "different bytes) is refused with CONFLICT unless `ifExists: \"overwrite\"`; the open project's own file "
-        "is not a conflict.",
+        "is not a conflict. The new scene is opened before anything is replaced: a refused call has changed no file and "
+        "nothing in the session, and it names the file that is in the way or missing.",
         schema::object({{"path", schema::string("A bare project name, a project .json path, or a folder")},
                         {"ifExists", ifExistsInput("a file the save would write")}},
                        {"path"}),
@@ -1991,87 +1968,41 @@ void registerParameterTools(ToolRegistry& registry) {
             const std::filesystem::path file = target->file;
             const std::filesystem::path previous = engine.projectPath();
             const bool overwrite = overwrites(args);
-            std::error_code ec;
-            if (!overwrite && !sameFile(file, previous) && std::filesystem::exists(file, ec)) {
-                return existsConflict(file, "a project",
-                                      "choose another path, or pass ifExists: \"overwrite\" to replace it");
-            }
             const std::filesystem::path sceneFile = engine.sceneFileForSave(file, true);
-            if (!overwrite && !sceneFile.empty() && !sameFile(sceneFile, engine.compositionPath()) &&
-                std::filesystem::exists(sceneFile, ec)) {
-                return existsConflict(sceneFile, "a scene",
-                                      "choose another path, or pass ifExists: \"overwrite\" to replace it");
-            }
-            const std::filesystem::path fromDir = previous.empty() ? std::filesystem::path() : previous.parent_path();
-            const std::filesystem::path toDir = file.parent_path();
-            std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies;
+            std::error_code ec;
             std::vector<std::string> skippedLinks; // ADR-2208: links not materialised as content
-            if (!fromDir.empty() && !sameFile(fromDir, toDir)) {
-                copies = folderCopies(engine, fromDir, toDir, ctx.paths(), skippedLinks);
-                for (const auto& [from, to] : copies) {
-                    if (!overwrite && std::filesystem::exists(to, ec) && !sameBytes(from, to)) {
-                        return existsConflict(to, "a different file",
-                                              "choose another folder, or pass ifExists: \"overwrite\" to replace it");
-                    }
-                }
+            app::Engine::SaveAsOptions options;
+            options.overwrite = overwrite;
+            options.canRead = [&](const std::filesystem::path& f) { return ctx.paths().forRead(f.string()).has_value(); };
+            options.refusesWrite = [&](const std::filesystem::path& f) {
+                const auto may = ctx.paths().forWrite(f.string());
+                return may ? std::string{} : may.error().message;
+            };
+            if (!previous.empty() && !sameFile(previous.parent_path(), file.parent_path())) {
+                options.copies = wholeFolders(previous.parent_path(), ctx.paths(), skippedLinks);
             }
-            std::filesystem::create_directories(toDir, ec);
+            const auto saved = engine.saveProjectAs(file, options);
+            if (!saved) {
+                const app::Engine::SaveAsFailure& why = saved.error();
+                if (why.conflict) {
+                    return existsConflict(why, overwrite);
+                }
+                return ToolResult::failure(why.denied ? ToolErrorCode::PermissionDenied : ToolErrorCode::Unavailable, why.message, "",
+                                           why.path.empty() ? json(nullptr) : json{{"path", why.path.string()}});
+            }
             json copied = json::array();
-            for (const auto& [from, to] : copies) {
-                if (std::filesystem::exists(to, ec) && sameBytes(from, to)) {
-                    continue;
-                }
-                std::filesystem::create_directories(to.parent_path(), ec);
-                if (!copyIntoProject(ctx, from, to, ec)) {
-                    return ToolResult::failure(ToolErrorCode::Unavailable,
-                                               fmt::format("cannot copy '{}' to '{}': {}", from.string(), to.string(),
-                                                           ec.message()));
-                }
-                copied.push_back(to.string());
-            }
-            if (!copies.empty()) {
-                engine.relocateProjectFiles(fromDir, toDir);
-            }
-            // Self-contained (owner, 2026-12-14): what the project still names from outside its old folder -- an example's
-            // music and models, a file on the desktop -- is copied into the new project's assets/, not linked.
-            std::vector<app::Engine::LocalizedFile> localized;
-            if (auto report = engine.localizeReferences({}, toDir, true,
-                                                        [&](const std::filesystem::path& f) {
-                                                            return ctx.paths().forRead(f.string()).has_value();
-                                                        });
-                report) {
-                for (const auto& made : report->created) {
+            for (const auto& made : saved->copied) {
+                copied.push_back(made.string());
+                if (std::find(saved->created.begin(), saved->created.end(), made) != saved->created.end()) {
                     ctx.noteCreatedFile(made);
-                    copied.push_back(made.string());
+                } else {
+                    ctx.noteOverwrittenFile(made);
                 }
-                for (const auto& left : report->skipped) {
+            }
+            for (const auto& left : saved->skipped) {
+                if (std::find(skippedLinks.begin(), skippedLinks.end(), left.string()) == skippedLinks.end()) {
                     skippedLinks.push_back(left.string());
                 }
-                localized = std::move(report->files);
-            } else {
-                if (!copies.empty()) {
-                    engine.relocateProjectFiles(toDir, fromDir);
-                }
-                return ToolResult::failure(ToolErrorCode::Unavailable, report.error().message);
-            }
-            const auto undoLocalized = [&] {
-                engine.rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
-                    for (const auto& l : localized) {
-                        if (std::filesystem::path(p).lexically_normal() == l.to.lexically_normal()) return l.from;
-                    }
-                    return std::nullopt;
-                });
-            };
-            if (auto r = engine.saveProject(file, app::Engine::ProjectSaveOptions{.writeScene = true,
-                                                                                 .overwriteScene = overwrite});
-                !r) {
-                // The failed call's copies are removed by its compensation log: the session goes back to naming
-                // the files it named before.
-                undoLocalized();
-                if (!copies.empty()) {
-                    engine.relocateProjectFiles(toDir, fromDir);
-                }
-                return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
             }
             return ToolResult::ok(json{{"name", target->name},
                                        {"file", file.string()},
@@ -2130,7 +2061,7 @@ void registerParameterTools(ToolRegistry& registry) {
             for (const std::filesystem::path& w : wanted) {
                 only.push_back(w);
             }
-            auto report = engine.localizeReferences(only, {}, false, [&](const std::filesystem::path& f) {
+            auto report = engine.localizeReferences(only, [&](const std::filesystem::path& f) {
                 return ctx.paths().forRead(f.string()).has_value();
             });
             if (!report) {

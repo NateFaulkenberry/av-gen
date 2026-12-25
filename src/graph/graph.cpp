@@ -905,6 +905,9 @@ Result<Graph> Graph::loadFile(const std::filesystem::path& path) {
 // Library
 // ================================================================================================
 
+std::filesystem::path sourceDirectory() { return detail::graphSourceDirectory(); }
+void setSourceDirectory(std::filesystem::path dir) { detail::setGraphSourceDirectory(std::move(dir)); }
+
 std::vector<LibraryEntry> scanGraphLibrary(const std::vector<std::filesystem::path>& dirs) {
     detail::setGraphLibraryDirectories(dirs);
     std::vector<LibraryEntry> entries;
