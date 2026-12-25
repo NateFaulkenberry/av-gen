@@ -5,6 +5,7 @@
 
 #include "gpu/readback.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/contact_answers.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 
@@ -36,12 +37,14 @@ struct Look {
     float mirror = 0.0f; // the pool's frame reflection
     float ball = 0.0f;   // the radius of a black ball before the falls, at `kBall`
     glm::vec3 foam{0.9f, 0.9f, 0.9f};
+    std::vector<scene::WaterContact> ripples; // rings where something touched the pool (ADR-3238)
     glm::vec3 eye{0.0f, 1.2f, 6.0f};
     glm::vec3 target{0.0f, 0.4f, 0.0f};
 };
 
 scene::Scene fallsScene(const Look& look) {
     scene::Scene s;
+    s.answers.ripples = look.ripples;
     s.environment.backgroundColor = glm::vec3(0.0f);
     s.camera.position = look.eye;
     s.camera.target = look.target;
@@ -420,5 +423,42 @@ TEST_CASE("with no splash the surface is the one without the splash code", "[gpu
     Look look;
     look.splash = 0.0f;
     CHECK(gpu::hashImage(bench.render(live, look, 3.0)) == gpu::hashImage(bench.render(without, look, 3.0)));
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+// The falls and the rings of a touch on the same pool, in one frame (ADR-3199 with ADR-3238): the two were made apart and
+// nothing had drawn them together. With AVGEN_WATER_DUMP set, the frames are written there to be looked at.
+TEST_CASE("a falls and the rings of a touch share one pool", "[gpu][renderer][water][plunge][contact]") {
+    Bench bench;
+    Arm live = bench.arm();
+    Look falls;
+    Look both = falls;
+    both.ripples = {{glm::vec3(0.8f, 0.0f, 1.9f), 1.2f, 1.0f, 1.5f, 0.45f},
+                    {glm::vec3(-1.1f, 0.0f, 2.6f), 0.8f, 0.8f, 1.5f, 0.2f}};
+    Look rings = both;
+    rings.splash = 0.0f;
+    rings.drop = 0.0f;
+    const double t = 5.0;
+    const gpu::ImageF only = bench.render(live, falls, t);
+    const gpu::ImageF together = bench.render(live, both, t);
+    const gpu::ImageF ringsOnly = bench.render(live, rings, t);
+    dumpWater(only, "falls-only");
+    dumpWater(together, "falls-and-rings");
+    dumpWater(ringsOnly, "rings-only");
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i + 3 < only.rgba.size(); i += 4) {
+        changed += (std::abs(only.rgba[i] - together.rgba[i]) > 0.002f || std::abs(only.rgba[i + 1] - together.rgba[i + 1]) > 0.002f ||
+                    std::abs(only.rgba[i + 2] - together.rgba[i + 2]) > 0.002f)
+                       ? 1
+                       : 0;
+    }
+    INFO("pixels the rings changed in the falls' frame: " << changed);
+    CHECK(changed > 50);
+    // The falls is still there with the rings: its foot is lit as before, within a little.
+    const glm::dvec3 foot = added(together, ringsOnly, falls, {-0.9f, 0.0f, 0.1f}, {0.9f, 0.0f, 0.7f});
+    const glm::dvec3 footAlone = added(only, ringsOnly, falls, {-0.9f, 0.0f, 0.1f}, {0.9f, 0.0f, 0.7f});
+    INFO("the falls' foot over the rings alone: with rings " << foot.r << ", without " << footAlone.r);
+    CHECK(footAlone.r > 0.05);
+    CHECK(foot.r > 0.7 * footAlone.r);
     CHECK(bench.ctx->errorCount() == 0);
 }
