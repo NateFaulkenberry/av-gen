@@ -638,6 +638,7 @@ Engine::SessionFiles Engine::sessionFiles() {
 }
 
 // The routes are the project's: they keep the state they run in, and are bound to the parameters of the scene that was read.
+// The characters go back to where they stood: the piece may be playing.
 Result<void> Engine::rebuildScene(const json& document, const json& overrides) {
     std::vector<params::ModRoute> routes = modulator_.routes();
     const scene::SceneController* was = controller_.get();
@@ -652,6 +653,7 @@ Result<void> Engine::rebuildScene(const json& document, const json& overrides) {
         }
         modulator_.routes() = std::move(routes);
         rebind();
+        settleRereadScene();
     }
     return read;
 }

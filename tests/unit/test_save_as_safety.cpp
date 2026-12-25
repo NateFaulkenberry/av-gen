@@ -616,7 +616,7 @@ TEST_CASE("Undo and redo still work after a save has moved the scene", "[saveas]
 TEST_CASE("The routes still drive their parameters after a save has read the scene again", "[saveas][api][adr3278]") {
     Rig rig("routes_after");
     params::ModRoute route;
-    route.source = "audio.level";
+    route.source = "audio.rms";
     route.target = "camera/exposure/compensation";
     rig.engine.modulator().addRoute(route);
     rig.engine.rebind();
