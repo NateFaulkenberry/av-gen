@@ -2815,6 +2815,23 @@ void Application::initInspectEditor() {
         f.volume = engine_->volume();
         return f;
     };
+    h.contactSounds = [this] { // ADR-3241
+        using Facts = ui::workspace::ContactSoundFacts;
+        using State = ContactSoundPreview::State;
+        Facts f;
+        if (const scene::Composition* c = engine_->composition(); c != nullptr) {
+            const contact::RuleSet& rules = c->contactRules();
+            f.ruled = contact::playsSounds(rules);
+            f.on = rules.sound.on;
+            f.level = static_cast<double>(rules.sound.level);
+        }
+        const State state = contactSounds_.state();
+        f.track = state == State::Making ? Facts::Track::Making
+                  : state == State::Ready ? Facts::Track::Ready
+                  : state == State::Failed ? Facts::Track::Failed
+                                           : Facts::Track::None;
+        return f;
+    };
     ui::workspace::TransportHooks hooks;
     hooks.transport = h.transport;
     hooks.play = [this] { (void)engine_->play(); };
@@ -8941,6 +8958,7 @@ int Application::runLive() {
             const std::uint64_t allocsBefore = core::allocCounters().allocations;
             const auto updateStart = std::chrono::steady_clock::now();
             engine_->update(time);
+            contactSounds_.update(*engine_, std::chrono::duration<double>(updateStart.time_since_epoch()).count());
             prof.count(kPhAllocEngine, static_cast<double>(core::allocCounters().allocations - allocsBefore));
             const double updateMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count();

@@ -108,6 +108,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"contact.set_override", LiveShow::Never},
     {"contact.set_rule", LiveShow::Never},
     {"contact.set_surface", LiveShow::Never},
+    {"contact.set_sound", LiveShow::Never},
     {"contact.set_tier", LiveShow::Never},
     {"scene.delete_node", LiveShow::Never},
     {"scene.create_water", LiveShow::Never}, // writes a sheet into the project and rebuilds the scene to draw it

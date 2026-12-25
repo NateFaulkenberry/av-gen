@@ -60,6 +60,7 @@ struct EditHost {
     std::function<std::size_t(std::size_t depth)> jumpTo; // EditSystem::jumpTo
     // The native file dialog for an audio file; the answer (empty: cancelled) comes on a later frame (E-7).
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
+    std::function<ContactSoundFacts()> contactSounds; // ADR-3241
     // Where Inspect cannot write yet: the Advanced workspace.
     std::function<void()> openAdvanced;
     // A row's route badge: Advanced > Modulation > Routes, on the route named by `source` and `target` (either may be

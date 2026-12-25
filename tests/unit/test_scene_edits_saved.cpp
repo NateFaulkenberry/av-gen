@@ -57,6 +57,7 @@ const std::vector<Edit>& edits() {
         {{"contact.set_surface", {{"name", "carpet"}, {"match", {{"material", "moss"}}}}}},
         {{"contact.set_override", {{"rule", "steps"}, {"from", 4.0}, {"to", 8.0}, {"enabled", false}}},
          {{"contact.set_rule", {{"name", "steps"}, {"when", {{"kind", "foot"}}}, {"do", json::array({{{"glow", json::object()}}})}}}}},
+        {{"contact.set_sound", {{"on", false}}}},
         {{"contact.set_tier", {{"budgets", {{"glow", {{"featured", 1}}}}}}}},
         {{"crowd.set_group", {{"name", "extras"}, {"radius", 0.25}, {"seed", 7}}}},
         {{"crowd.remove_group", {{"name", "spare"}}}},

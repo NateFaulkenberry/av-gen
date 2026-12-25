@@ -2479,6 +2479,23 @@
               },
               "type": "object",
               "x-avgen-unknownKeys": "refuse"
+            },
+            "sound": {
+              "additionalProperties": true,
+              "properties": {
+                "crowd": {
+                  "description": "at once, for crowds",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "featured": {
+                  "description": "at once, for characters",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
             }
           },
           "type": "object",
@@ -2723,6 +2740,43 @@
                       },
                       "type": "object",
                       "x-avgen-unknownKeys": "refuse"
+                    },
+                    "sound": {
+                      "additionalProperties": true,
+                      "description": "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and follows how hard the contact was.",
+                      "properties": {
+                        "hardness": {
+                          "description": "Of what was touched: 0 moss, 0.5 wood, 1 stone",
+                          "maximum": 1.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "level": {
+                          "description": "dB down from its place, which is 12 dB under the music",
+                          "maximum": 0.0,
+                          "minimum": -30.0,
+                          "type": "number"
+                        },
+                        "pitch": {
+                          "description": "Times as high: under 1 for a bigger body",
+                          "maximum": 2.0,
+                          "minimum": 0.5,
+                          "type": "number"
+                        },
+                        "play": {
+                          "description": "step a foot, thud a landing, rustle leaves, splash water, chime a quiet glassy note",
+                          "enum": [
+                            "step",
+                            "thud",
+                            "rustle",
+                            "splash",
+                            "chime"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
                     }
                   },
                   "type": "object",
@@ -2830,6 +2884,23 @@
             "x-avgen-unknownKeys": "refuse"
           },
           "type": "array"
+        },
+        "sound": {
+          "additionalProperties": true,
+          "properties": {
+            "level": {
+              "description": "dB, all of them down from their place",
+              "maximum": 0.0,
+              "minimum": -30.0,
+              "type": "number"
+            },
+            "on": {
+              "description": "false silences every contact sound",
+              "type": "boolean"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "refuse"
         },
         "surfaces": {
           "description": "The first whose match fits names what is touched",

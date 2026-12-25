@@ -1,5 +1,7 @@
 #include "contact/rules.hpp"
 
+#include "contact/sounds.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -39,6 +41,10 @@ std::array<ResponseDesc, kDoCount> made() {
         looks.push_back(l.name);
     }
     const Look& first = kLooks[0];
+    std::vector<const char*> sounds;
+    for (std::size_t i = 0; i < kSoundCount; ++i) {
+        sounds.push_back(soundName(static_cast<Sound>(i)));
+    }
     return {{
         {"glow", "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
          {color("color", {0.25f, 1.0f, 0.8f}, "Its colour, red green blue, 0 to 1"),
@@ -72,6 +78,15 @@ std::array<ResponseDesc, kDoCount> made() {
           number("amount", 1.0f, -1000.0f, 1000.0f, "Added at its height"),
           number("fade", 1.0f, 0.05f, 30.0f, "Seconds")},
          0, 0},
+        {"sound",
+         "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and "
+         "follows how hard the contact was.",
+         {{"play", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, sounds,
+           "step a foot, thud a landing, rustle leaves, splash water, chime a quiet glassy note"},
+          number("hardness", 0.2f, 0.0f, 1.0f, "Of what was touched: 0 moss, 0.5 wood, 1 stone"),
+          number("pitch", 1.0f, 0.5f, 2.0f, "Times as high: under 1 for a bigger body"),
+          number("level", 0.0f, kSoundLevelLeast, 0.0f, "dB down from its place, which is 12 dB under the music")},
+         6, 2},
     }};
 }
 
@@ -324,7 +339,9 @@ json responseJson(const Response& r) {
         } else if (f.kind == FieldKind::Choice) {
             fields[f.name] = f.choices[static_cast<std::size_t>(v.x)];
             plain.values[i] = v;
-            applyLook(plain);
+            if (r.kind == Do::Burst) {
+                applyLook(plain);
+            }
         } else if (v != plain.values[i]) {
             fields[f.name] = f.kind == FieldKind::Color ? json::array({tidy(v.x), tidy(v.y), tidy(v.z)}) : tidy(v.x);
         }
@@ -514,6 +531,7 @@ double Response::seconds() const {
     case Do::Pulse: return static_cast<double>(number("fade"));
     case Do::Burst:
     case Do::Ripple: return static_cast<double>(number("life"));
+    case Do::Sound: return soundSeconds(static_cast<Sound>(static_cast<std::size_t>(number("play"))));
     case Do::Signal: break;
     }
     return 0.0;
@@ -577,9 +595,18 @@ Result<Response> responseFromJson(const json& j, const std::string& rule) {
     return r;
 }
 
+bool playsSounds(const RuleSet& rules) {
+    return std::any_of(rules.rules.begin(), rules.rules.end(), [&](const Rule& r) {
+        const bool sounds = std::any_of(r.does.begin(), r.does.end(), [](const Response& a) { return a.kind == Do::Sound; });
+        return sounds && (r.enabled || std::any_of(rules.overrides.begin(), rules.overrides.end(), [&](const Override& o) {
+                              return o.rule == r.name && o.enabled == 1;
+                          }));
+    });
+}
+
 Result<RuleSet> rulesFromJson(const json& j) {
     RuleSet out;
-    if (auto ok = onlyKeys(j, {"surfaces", "rules", "overrides", "crowd", "budgets"}, "the block"); !ok) {
+    if (auto ok = onlyKeys(j, {"surfaces", "rules", "overrides", "crowd", "budgets", "sound"}, "the block"); !ok) {
         return std::unexpected(ok.error());
     }
     for (const char* list : {"surfaces", "rules", "overrides"}) {
@@ -621,6 +648,23 @@ Result<RuleSet> rulesFromJson(const json& j) {
         }
         out.crowd = std::move(*v);
     }
+    const json sound = j.value("sound", json::object());
+    if (auto ok = onlyKeys(sound, {"on", "level"}, "sound"); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (sound.contains("on")) {
+        if (!sound.at("on").is_boolean()) {
+            return fail("contacts: sound.on is true or false");
+        }
+        out.sound.on = sound.at("on").get<bool>();
+    }
+    if (sound.contains("level")) {
+        const json& v = sound.at("level");
+        if (!v.is_number() || v.get<float>() < kSoundLevelLeast || v.get<float>() > 0.0f) {
+            return fail("contacts: sound.level is dB, {} to 0", kSoundLevelLeast);
+        }
+        out.sound.level = v.get<float>();
+    }
     const json budgets = j.value("budgets", json::object());
     if (!budgets.is_object()) {
         return fail("contacts: budgets is an object");
@@ -628,13 +672,13 @@ Result<RuleSet> rulesFromJson(const json& j) {
     for (const auto& [name, b] : budgets.items()) {
         Do kind{};
         if (!doFromName(name, kind) || responseDesc(kind).featured == 0) {
-            return fail("contacts: budgets has no '{}'; it has glow, burst and ripple", name);
+            return fail("contacts: budgets has no '{}'; it has glow, burst, ripple and sound", name);
         }
         if (auto ok = onlyKeys(b, {"featured", "crowd"}, "budgets." + name); !ok) {
             return std::unexpected(ok.error());
         }
         // What the picture can hold of each (rendering/contact_answers.hpp).
-        const std::int64_t kMost = kind == Do::Glow ? 4096 : kind == Do::Burst ? 256 : 32;
+        const std::int64_t kMost = kind == Do::Glow ? 4096 : kind == Do::Burst ? 256 : kind == Do::Sound ? 16 : 32;
         Budget& budget = out.budgets[static_cast<std::size_t>(kind)];
         for (const auto& [key, n] : {std::pair{"featured", &budget.featured}, std::pair{"crowd", &budget.crowd}}) {
             if (!b.contains(key)) {
@@ -693,6 +737,12 @@ json rulesToJson(const RuleSet& rules) {
         j["crowd"] = namesJson(rules.crowd);
     }
     const RuleSet plain;
+    if (!rules.sound.on) {
+        j["sound"]["on"] = false;
+    }
+    if (rules.sound.level != 0.0f) {
+        j["sound"]["level"] = tidy(rules.sound.level);
+    }
     for (std::size_t i = 0; i < kDoCount; ++i) {
         if (rules.budgets[i] != plain.budgets[i]) {
             j["budgets"][responseKinds()[i].name] = {{"featured", rules.budgets[i].featured}, {"crowd", rules.budgets[i].crowd}};
@@ -763,6 +813,8 @@ const char* heldName(Held held) {
     case Held::Budget: return "budget";
     case Held::TooLight: return "too_light";
     case Held::Off: return "off";
+    case Held::Again: return "again";
+    case Held::Already: return "from_the_start";
     }
     return "no";
 }
@@ -912,6 +964,9 @@ void Responder::at(std::span<const Cause> causes, double now, std::vector<Answer
         asked.clear();
         ask(*c, false, asked);
         for (auto it = asked.rbegin(); it != asked.rend(); ++it) { // of one cause's, the last asked for is the newest
+            if (it->what.kind == Do::Sound) {
+                continue;
+            }
             const std::uint32_t budget = budgetOf(rules_, *it);
             const std::uint32_t place = since[static_cast<std::size_t>(it->what.kind)][c->crowd ? 1 : 0]++;
             if (place < budget && it->until > now) {
@@ -940,8 +995,35 @@ void Responder::all(std::span<const Cause> causes, std::vector<Answer>& out) con
                 continue;
             }
             std::vector<std::size_t>& mine = asked[static_cast<std::size_t>(out[i].what.kind)][c->crowd ? 1 : 0];
-            mine.push_back(i);
             const std::uint32_t budget = budgetOf(rules_, out[i]);
+            if (out[i].what.kind == Do::Sound) {
+                if (c->at <= 0.0) {
+                    out[i].until = c->at;
+                    out[i].held = Held::Already;
+                    continue;
+                }
+                // A body pushing through grass touches a hundred blades: that is one rustle and then another, not a hundred,
+                // and it must leave places for the steps. A crowd's people share a name, and their two places are limit enough.
+                if (!c->crowd && std::any_of(mine.begin(), mine.end(), [&](std::size_t m) {
+                        return out[m].rule == out[i].rule && out[m].response == out[i].response && out[m].cause.entity == c->entity &&
+                               c->at < out[m].cause.at + 0.5 * out[m].what.seconds();
+                    })) {
+                    out[i].until = c->at;
+                    out[i].held = Held::Again;
+                    continue;
+                }
+                // One that is playing plays out, and there is no place for the next: a crowd's steps would cut each other
+                // off after a few milliseconds.
+                std::erase_if(mine, [&](std::size_t m) { return out[m].until <= c->at; });
+                if (mine.size() >= budget) {
+                    out[i].until = c->at;
+                    out[i].held = Held::Budget;
+                } else {
+                    mine.push_back(i);
+                }
+                continue;
+            }
+            mine.push_back(i);
             if (mine.size() > budget) {
                 Answer& old = out[mine[mine.size() - 1 - budget]];
                 if (old.until > c->at) {

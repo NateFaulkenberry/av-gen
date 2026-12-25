@@ -126,6 +126,8 @@ const std::vector<Row>& rows() {
         {"a rule changed for some seconds", "contact.set_override",
          {{"rule", "footlights"}, {"from", 0.0}, {"to", 8.0}, {"enabled", false}}},
         {"the budgets", "contact.set_tier", {{"budgets", {{"glow", {{"featured", 0}}}}}}},
+        {"the sounds off", "contact.set_sound", {{"on", false}}},
+        {"the sounds lower", "contact.set_sound", {{"level", -9.0}}},
         {"a patch of the scene's document", "document.patch",
          {{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/contacts/rules/0"}}})}}},
     };

@@ -1,7 +1,9 @@
 #include "app/render_audio.hpp"
 
+#include "app/contact_sound.hpp"
 #include "app/engine.hpp"
 #include "audio/arrangement.hpp"
+#include "audio/under_track.hpp"
 
 #include <atomic>
 #include <fmt/format.h>
@@ -26,14 +28,16 @@ RenderAudio& RenderAudio::operator=(RenderAudio&& other) noexcept {
     return *this;
 }
 
-Result<RenderAudio> RenderAudio::of(const Engine& engine) {
+Result<RenderAudio> RenderAudio::of(const Engine& engine, const ContactSounds* sounds) {
     RenderAudio out;
     const auto playing = engine.audioFile();
-    if (playing == nullptr || playing->frameCount() == 0) {
+    const bool song = playing != nullptr && playing->frameCount() > 0;
+    const float gain = sounds != nullptr && sounds->played > 0 ? contactSoundGain(engine) : 0.0f;
+    if (!song && gain <= 0.0f) {
         return out;
     }
     const auto& clips = engine.audioClips();
-    if (clips.size() == 1 && clips.front() == audio::AudioClip{.file = clips.front().file}) {
+    if (gain <= 0.0f && clips.size() == 1 && clips.front() == audio::AudioClip{.file = clips.front().file}) {
         out.file_ = clips.front().file;
         return out;
     }
@@ -45,7 +49,17 @@ Result<RenderAudio> RenderAudio::of(const Engine& engine) {
     }
     out.file_ = folder / fmt::format("avgen-video-audio-{}-{}.wav", ::getpid(), serial++);
     out.made_ = true; // from here: a half-written one goes too
-    if (auto r = playing->writeWav(out.file_); !r) {
+    Result<void> written;
+    if (gain > 0.0f) {
+        std::vector<float> under(*sounds->under);
+        for (float& s : under) {
+            s *= gain;
+        }
+        written = audio::withUnder(song ? playing.get() : nullptr, under, sounds->sampleRate).writeWav(out.file_);
+    } else {
+        written = playing->writeWav(out.file_);
+    }
+    if (auto& r = written; !r) {
         return fail("the video's audio could not be written: {}", r.error().message);
     }
     return out;

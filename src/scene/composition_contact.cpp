@@ -1123,7 +1123,8 @@ void Composition::answerContacts(const FrameTime& time) {
             out.ripples.push_back({c.point, r.number("radius"), r.number("strength") * hard, r.number("life"), static_cast<float>(age)});
             break;
         case contact::Do::Signal:
-        case contact::Do::Pulse: break;
+        case contact::Do::Pulse:
+        case contact::Do::Sound: break;
         }
     }
 }

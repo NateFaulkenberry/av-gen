@@ -19,6 +19,7 @@
 // The run writes report.md, report.json, the captures and the log into the output folder; the process exits 8 when a
 // test failed, did not run, or passed while marked as a known defect (so the mark is taken off when the fix lands).
 
+#include "app/contact_sound.hpp"
 #include "ui/e2e/e2e_logic.hpp"
 #include "ui/e2e/item_registry.hpp"
 
@@ -200,6 +201,7 @@ public:
     [[nodiscard]] ui::SequencePanel* sequencePanel();
     // The live engine, for a cleanup that puts view state back (never for a verdict: those read the documents).
     [[nodiscard]] Engine* engine();
+    [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;
     [[nodiscard]] std::string newestAuthor() const;
