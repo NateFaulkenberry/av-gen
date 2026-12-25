@@ -750,10 +750,20 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
     auto live = std::make_unique<rendering::SceneRenderer>(gpu->context(), gpu->shaders());
     REQUIRE(live->init().has_value());
     double worstStep = 0.0;
+    int slowSteps = 0;
+    double slowTotal = 0.0;
     const auto step = [&] {
         const auto t0 = Clock::now();
         (void)rig.host->stepJobs();
-        worstStep = std::max(worstStep, since(t0));
+        const double took = since(t0);
+        worstStep = std::max(worstStep, took);
+        if (took > 100.0) {
+            ++slowSteps;
+            slowTotal += took;
+        }
+        if (took < 16.0) { // one step per window frame, as Studio makes it, not a spin
+            std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(16.0 - took));
+        }
     };
     // Steps the host until the job has been preparing for `ms`; the job must still be preparing (the compile in flight).
     const auto prepareFor = [&](const std::string& id, double ms) {
@@ -846,5 +856,6 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         WARN("quit during a compile took " << since(began) << " ms");
     }
     CHECK(worstStep < 1000.0);
-    WARN("worst host step " << worstStep << " ms");
+    WARN("worst host step " << worstStep << " ms; " << slowSteps << " step(s) over 100 ms, " << slowTotal << " ms in all; load "
+                                << [] { double l[1] = {0.0}; return getloadavg(l, 1) > 0 ? l[0] : -1.0; }());
 }
