@@ -5,6 +5,7 @@
 // visualisation options. These are views over the one parameter set and the engine's existing
 // data; nothing here owns state that the project does not.
 
+#include "app/edit_capture.hpp"
 #include "app/engine.hpp"
 #include "rendering/debug_draw.hpp"
 #include "ui/effects_panel.hpp"
@@ -105,6 +106,7 @@ private:
     // logged, for the reason ADR-420's dead-subscription line is: a refusal an artist cannot see is
     // a refusal that looks like the button not working.
     std::string deformerStatus_;
+    app::EditCapture deformerDrag_; // ADR-3242: open while a number of the stack is under the mouse
     // ADR-702: the selected owner's effect stack. One section, whatever the owner is.
     EffectsSection effects_;
 
@@ -120,7 +122,7 @@ public:
     // ADR-421: the deformer stack of the selected procedural object, as a stack rather than as
     // eight anonymous groups of numbers. Drawn from `drawInspector`; separate so a test can ask
     // what leaves it names (`deformerRowLeaves`, in ui_logic.hpp) without an ImGui context.
-    void drawDeformerStack(app::Engine& engine, const scene::ProceduralGeometry& object);
+    void drawDeformerStack(app::Engine& engine, const scene::ProceduralGeometry& object, EditHistory* history = nullptr);
     void drawStates(app::Engine& engine);
     void drawMacros(app::Engine& engine);
     // The debug tab. `editor` is where the navigation overlay's toggles live (ADR-197) -- the

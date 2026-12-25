@@ -9,12 +9,16 @@
 // start, compare at the end, push once"), and this is that design extended to every domain the
 // Director writes, so there is exactly one definition of "what did this operation change":
 //
-//   parameters       base values of every parameter that existed at `begin` and still does
+//   parameters       base values of every parameter that existed at `begin` and still does, as authored: never what a
+//                    cue, a scene state, a look or a scenario had written at that moment of the piece (ADR-3276)
 //   sequence         the whole `seq::Sequence` (shots, actors, cues, markers, events, tracks)
 //   cameras          the camera collection and camera track, rigs carrying their current bases
 //   automation       the author timeline (tracks, keys, cues), the modulation routes and (ADR-924) the
 //                    modulation sources with their parameter bases, which a plan's routes can add
-//   nodes            nodes the operation ADDED (undo detaches them) and parent changes
+//   nodes            nodes the operation added (undo detaches them), nodes it deleted (ADR-3242: as the scene file
+//                    writes them, with their place and their parameters' values) and parent changes
+//   scene            ADR-3242: every other key of the scene file that differs, and the nodes whose contents do. The
+//                    whole file is compared, so a key added to the scene format is undoable without a line here
 //   plans            the project's Director Plans (ADR-755), so provenance and content undo together
 //   effects          the effect list (ADR-702), every owner's, with the sliders' bases captured
 //   staging          the staging description (ADR-929): the scenarios set pieces compile into
@@ -35,12 +39,7 @@
 // `AutomationChange`), so an operation measured here is undone by exactly the code a person's edit
 // is undone by. There is no second undo.
 //
-// **What it cannot do:** bring back a node the operation *destroyed*. A diff taken afterwards has
-// only the node's name, and `EditCommand` holds departing nodes whole precisely because a
-// description would lose what the scene format does not write. Such names are reported by
-// `unrecoverable()`, and a caller that removes nodes must hold them itself (ADR-752).
-//
-// Cost: one pass over the parameter set and one serialisation of the sequence and the timeline at
+// Cost: one pass over the parameter set and one serialisation of the scene, the sequence and the timeline at
 // each end. Measured on the Glowmere multicam project in test_director_undo.cpp; it is an
 // operation-boundary cost, never a per-frame one.
 
@@ -84,10 +83,10 @@ public:
     void cancel();
 
     [[nodiscard]] bool open() const { return open_; }
-    // Nodes present at `begin` and gone at `finish`, which the command cannot restore.
-    [[nodiscard]] const std::vector<std::string>& unrecoverable() const { return unrecoverable_; }
 
 private:
+    void finishScene(Engine& engine, ui::EditCommand& command); // ADR-3242
+
     bool open_ = false;
     bool valuesOnly_ = false; // ADR-2409: `bases_` holds only the named paths and nothing else was captured
     std::unordered_map<std::string, std::vector<float>> bases_;
@@ -112,7 +111,7 @@ private:
     contact::RuleSet contacts_;
     nlohmann::json materialTextures_ = nlohmann::json::object(); // every model node's material textures at `begin`
     std::map<std::string, nlohmann::json> blocks_; // ADR-2397: the captured project blocks as `begin` saw them
-    std::vector<std::string> unrecoverable_;
+    nlohmann::json scene_; // ADR-3242: the scene file, as `begin` saw it
 };
 
 } // namespace avgen::app

@@ -213,7 +213,6 @@ TEST_CASE("one captured operation across sequence, cameras, keys, routes and a b
         engine.rebind();
     }
     ui::EditCommand command = capture.finish(engine, "Director: rook-umbra");
-    CHECK(capture.unrecoverable().empty());
     REQUIRE(command.timeline != nullptr);
     REQUIRE(command.cameras != nullptr);
     REQUIRE(command.automation != nullptr);

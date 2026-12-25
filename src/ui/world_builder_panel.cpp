@@ -1,4 +1,5 @@
 #include "ui/world_builder_panel.hpp"
+#include "ui/world_edit.hpp"
 
 #include "ui/style.hpp"
 #include "app/engine.hpp"
@@ -306,16 +307,17 @@ void WorldBuilderPanel::drawJobs(app::JobSystem& jobs) {
     }
 }
 
-void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& builder) {
+void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& builder, EditHistory& history) {
     for (const auto& world : builder.collect()) {
         if (engine.composition() == nullptr) {
             engine.newComposition();
         }
-        if (auto installed = app::installWorld(engine, world); !installed) {
+        Result<void> installed;
+        history.push(measuredEdit(engine, "Generate " + world.recipe.world, [&] { installed = app::installWorld(engine, world); }));
+        if (!installed) {
             status_ = installed.error().message;
             log::warn("world builder: {}", status_);
         } else {
-            engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
             status_ = "'" + world.recipe.world + "': " +
                       std::to_string(world.composed.layers.size()) + " layer(s) in " +
                       std::to_string(world.composeSeconds) + " s";

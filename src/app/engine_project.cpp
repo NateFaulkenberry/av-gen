@@ -1457,6 +1457,14 @@ void Engine::captureParameterOrigins() {
     parameterBasis_.origins = std::move(origins);
 }
 
+void Engine::pinParameterOrigins() {
+    for (const params::IParameter* param : params_.ordered()) {
+        if (param != nullptr && param->flags().serialized && !parameterBasis_.origins.contains(param->path())) {
+            parameterBasis_.origins[param->path()] = params::originOf(*param, parameterBasis_);
+        }
+    }
+}
+
 void Engine::resetProjectBasis() {
     parameterBasis_ = params::ParameterBasis{};
     projectExtras_ = nlohmann::json::object();
@@ -3623,7 +3631,9 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // shader layers (shader.add and its siblings own them, behind the shader check), and (ADR-3203) the creative direction
 // (`project.set_creative_direction` and the person's own route own it, behind the rule that an agent never changes the
 // person's text).
-constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders", "creativeDirection", "songAnalysis"};
+// The director's aim table and its continuous take (ADR-3242) ride with the cut: camera.direct and its siblings own them.
+constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders", "creativeDirection", "songAnalysis", "cameraAimFollow",
+                                                   "cameraContinuousTake"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3755,6 +3765,14 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     if (key == "parkedDirector") {
         return parkedCut_.empty() ? nlohmann::json() : parkedCutToJson(parkedCut_);
     }
+    if (key == "cameraAimFollow") {
+        const auto* comp = composition();
+        return comp == nullptr || comp->aimFollow().empty() ? nlohmann::json() : aimFollowToJson(comp->aimFollow());
+    }
+    if (key == "cameraContinuousTake") {
+        const auto* comp = composition();
+        return comp != nullptr && comp->continuousTake() ? nlohmann::json(true) : nlohmann::json();
+    }
     if (key == "autoDirector") {
         return autoDirector_.toJson(); // always the whole block: a default is the settings a person sees
     }
@@ -3789,7 +3807,7 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     return nlohmann::json();
 }
 
-Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::json& value) const try {
+Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::json& value, BlockFiles files) const try {
     const auto dir = projectBlockDir();
     std::vector<std::string> problems;
     const std::function<void(std::string)> collect = [&](std::string m) { problems.push_back(std::move(m)); };
@@ -3810,11 +3828,11 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         return {};
     }
     if (key == "assets.stems") {
-        auto r = readStemsBlock(value, dir, true);
+        auto r = readStemsBlock(value, dir, files == BlockFiles::Found);
         return r ? Result<void>{} : std::unexpected(r.error());
     }
     if (key == "assets.audio") {
-        auto r = readAudioBlock(value, dir, true);
+        auto r = readAudioBlock(value, dir, files == BlockFiles::Found);
         return r ? Result<void>{} : std::unexpected(r.error());
     }
     if (key == "transport") {
@@ -3918,6 +3936,9 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
         auto r = music::SongAnswers::fromJson(value); // ADR-3204
         return r ? Result<void>{} : std::unexpected(r.error());
     }
+    if (key == "cameraAimFollow" || key == "cameraContinuousTake") {
+        return {}; // read as a load reads them, which forgives an entry it cannot use
+    }
     if (key == "sequence") {
         if (value.is_null()) {
             return {};
@@ -3947,7 +3968,7 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     return fail("{}: {}", key, e.what());
 }
 
-Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::json& value) {
+Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::json& value, BlockFiles files) {
     const auto dir = projectBlockDir();
     const std::function<void(std::string)> quiet = [](std::string) {};
     if (key == "live") {
@@ -3984,7 +4005,26 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
         if (*clips == audioClips_) {
             return {};
         }
-        return setAudioClips(std::move(*clips));
+        const bool lost = files == BlockFiles::AsRecorded &&
+                          std::any_of(clips->begin(), clips->end(), [](const audio::AudioClip& c) { return !fileExists(c.file); });
+        auto installed = setAudioClips(std::move(*clips));
+        if (!installed && lost) {
+            // As a load leaves it: silence, and the reference kept as written (ADR-2164).
+            static_cast<void>(setAudioClips({}));
+            kept_.audioKey = value.contains("audioClips") ? "audioClips" : "audio";
+            nlohmann::json kept = value.at(kept_.audioKey);
+            if (kept.is_array()) {
+                for (auto& item : kept) {
+                    item["file"] = rebaseRef(item["file"], dir, kept_.dir);
+                }
+            } else {
+                kept = rebaseRef(kept, dir, kept_.dir);
+            }
+            kept_.audio = std::move(kept);
+            kept_.audioGeneration = audioGeneration_;
+            return {};
+        }
+        return installed;
     }
     if (key == "transport") {
         applyTransportBlock(value.is_null() ? nullptr : &value);
@@ -4020,6 +4060,16 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
             return std::unexpected(r.error());
         }
         parkedCut_ = std::move(*r);
+        return {};
+    }
+    if (key == "cameraAimFollow" || key == "cameraContinuousTake") {
+        if (auto* comp = composition(); comp != nullptr) {
+            if (key == "cameraAimFollow") {
+                comp->setAimFollow(aimFollowFromJson(value, "cameraAimFollow", quiet));
+            } else {
+                comp->setContinuousTake(value.is_boolean() && value.get<bool>());
+            }
+        }
         return {};
     }
     if (key == "autoDirector") {
@@ -4108,9 +4158,9 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     return fail("'{}' is not a block of the project document that can be written here", key);
 }
 
-Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks) {
+Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::json>& blocks, BlockFiles files) {
     for (const auto& [key, value] : blocks) {
-        if (auto r = checkProjectBlock(key, value); !r) {
+        if (auto r = checkProjectBlock(key, value, files); !r) {
             return fail("{}: {}", key, r.error().message);
         }
     }
@@ -4137,11 +4187,11 @@ Result<void> Engine::applyProjectBlocks(const std::map<std::string, nlohmann::js
     std::vector<std::string> done;
     for (const std::string& key : order) {
         done.push_back(key);
-        if (auto r = applyProjectBlock(key, blocks.at(key)); !r) {
+        if (auto r = applyProjectBlock(key, blocks.at(key), files); !r) {
             // Put every block this call touched back, the failing one included, in reverse.
             std::string undone;
             for (auto it = done.rbegin(); it != done.rend(); ++it) {
-                if (auto back = applyProjectBlock(*it, before.at(*it)); !back) {
+                if (auto back = applyProjectBlock(*it, before.at(*it), BlockFiles::AsRecorded); !back) {
                     undone += fmt::format(" ({} did not restore: {})", *it, back.error().message);
                 }
             }

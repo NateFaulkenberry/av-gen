@@ -577,9 +577,10 @@ void WorldEditor::updateGhost(app::Engine& engine, const assets::AssetLibrary* l
             if (eraser || replacing) {
                 if (!preview_.erasing.empty()) {
                     EditCommand removal = deleteNodes(engine, preview_.erasing);
-                    for (NodeRecord& record : removal.removed) {
-                        stroke_.removed.push_back(std::move(record));
-                    }
+                    // In front: the last to leave is the first to come back.
+                    stroke_.removed.insert(stroke_.removed.begin(), std::make_move_iterator(removal.removed.begin()),
+                                           std::make_move_iterator(removal.removed.end()));
+                    std::move(removal.departed.begin(), removal.departed.end(), std::back_inserter(stroke_.departed));
                     for (ParamChange& change : removal.params) {
                         stroke_.params.push_back(std::move(change));
                     }
@@ -1297,9 +1298,9 @@ void WorldEditor::ungroupSelection(app::Engine& engine) {
         for (ParamChange& change : one.params) {
             combined.params.push_back(std::move(change));
         }
-        for (NodeRecord& record : one.removed) {
-            combined.removed.push_back(std::move(record));
-        }
+        combined.removed.insert(combined.removed.begin(), std::make_move_iterator(one.removed.begin()),
+                                std::make_move_iterator(one.removed.end()));
+        std::move(one.departed.begin(), one.departed.end(), std::back_inserter(combined.departed));
     }
     if (combined.empty()) {
         return;
@@ -1485,33 +1486,32 @@ void WorldEditor::setNodesLocked(app::Engine& engine, std::span<const std::strin
     if (composition == nullptr) {
         return;
     }
-    {
-        const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
-        bool changed = false;
+    const std::string what = names.size() == 1 ? names.front() : std::to_string(names.size()) + " objects";
+    EditCommand command = measuredEdit(engine, (locked ? "Lock " : "Unlock ") + what, [&] {
         for (const std::string& name : names) {
             if (scene::CompositionNode* node = composition->findNode(name)) {
-                changed = changed || node->locked != locked;
                 node->locked = locked;
             }
         }
-        if (changed) {
-            engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
-        }
-    }
-    if (!locked) {
-        return;
-    }
+    });
+    command.selectionBefore = selection.nodes();
     // Something that has stopped answering the pointer should not still be held by it. Leaving a
     // locked object selected leaves its gizmo up and the arrow keys still moving it, which is the
     // one thing a lock is for.
     std::vector<std::string> keep;
     for (const std::string& held : selection.nodes()) {
-        if (!nodeLocked(*composition, held)) {
+        if (!locked || !nodeLocked(*composition, held)) {
             keep.push_back(held);
         }
     }
     if (keep.size() != selection.size()) {
         selection.set(std::move(keep));
+    }
+    command.selectionAfter = selection.nodes();
+    if (hasEdits()) {
+        history().push(std::move(command));
+    } else if (!command.empty()) {
+        engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
     }
 }
 
