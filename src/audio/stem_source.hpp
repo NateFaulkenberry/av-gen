@@ -118,14 +118,18 @@ struct MixFacts {
 //   sum       the mix fitted as a weighted sum of the stems (one gain per stem: a mix has faders), at the stems'
 //             offsets: the residual in dB below the mix. Info -- a set may be incomplete (no vocal stem) and that is
 //             not misalignment
-//   lag       per stem, the lag within +-kStemProbeMaxLagSeconds at which it best matches what the other stems leave
-//             of the mix (normalised cross-correlation over its 16 loudest seconds: coarse at an eighth of the probe
-//             rate, then refined at the probe rate). A warning when that is not 0, naming the offset that aligns it; a
-//             warning too when it matches nothing (another song, or a lag beyond the search)
+//   set       the stems added together, looked for in the mix as one signal within +-kStemProbeMaxLagSeconds: stems of
+//             one export share one start, and together they settle what one of them leaves open (ADR-3205). A warning,
+//             with one move for all of them, when they clearly fit elsewhere; a warning that says it is not sure when
+//             several places fit; a warning when they fit nowhere
+//   lag       per stem, the same search against what the other stems leave of the mix there (normalised
+//             cross-correlation of the whole song: every lag through one FFT at a quarter of the probe rate, then sample
+//             by sample). A stem that disagrees with its set is a warning and nothing more
 //
-// Nothing is ever corrected: AV Gen does not guess an offset (ADR-1520). It says so, and the artist sets it.
+// Nothing is ever corrected: AV Gen does not guess an offset (ADR-1520). It says so, and the artist sets it. `offer`
+// is where the evidence is clear enough to put the move behind a button (ADR-2792).
 inline constexpr double kStemProbeHz = 4000.0;
-inline constexpr double kStemProbeMaxLagSeconds = 0.5;
+inline constexpr double kStemProbeMaxLagSeconds = 10.0;
 
 // The probe's decimation factor for a file at `sampleRate` (>= 1).
 [[nodiscard]] std::uint32_t stemProbeFactor(std::uint32_t sampleRate);
@@ -167,8 +171,10 @@ struct StemSetCheck {
     double residualDb = 0.0;                          // the fitted sum's residual against the mix; 0 when not measured
     bool measured = false;                            // the sum was measured (the mix and >= 1 stem at its rate)
     std::vector<float> gains;                         // per member, the fitted gain (0 when left out)
-    std::vector<double> lagSeconds;                   // per member, the best lag found (0 when aligned or not searched)
-    std::vector<float> match;                         // per member, the normalised correlation at that lag (0..1)
+    std::vector<double> lagSeconds;                   // per member, the move that aligns it (0: aligned, unsure or unknown)
+    std::vector<bool> offer;                          // per member, the move is clear enough to offer as a repair
+    bool sharedOffer = false;                         // the offered moves are one finding: all of them or none
+    std::vector<float> match;                         // per member, the normalised correlation at its best lag (0..1)
 };
 
 [[nodiscard]] StemSetCheck checkStemSet(std::span<const StemSetMember> members, const MixProbe& mix);

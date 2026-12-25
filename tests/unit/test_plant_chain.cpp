@@ -1,4 +1,4 @@
-// Tier 1 vegetation: the chain integrator, the level-of-detail decision and localised disturbance
+// Tier 1 vegetation: the chain integrator, the level-of-detail decision and the budget
 // (ADR-056). All of it is pure maths with no GPU in it, so the properties that decide whether a
 // simulated plant looks like a plant -- that it does not explode, that its root stays in the soil,
 // that it settles where the transfer function says it should, that it overshoots on the way there,
@@ -222,7 +222,7 @@ TEST_CASE("the root stays in the soil and the stem keeps its length", "[plant]")
 
 TEST_CASE("the integrator does not explode", "[plant]") {
     // Absurd everything: a very stiff, barely damped species, a frame rate of fifteen, a drive far
-    // past the bend limit and a disturbance two orders of magnitude too strong.
+    // past the bend limit and a push two orders of magnitude too strong.
     wind::ChainParams p;
     p.omega0 = 55.0f;
     p.zeta = 0.03f;
@@ -317,54 +317,6 @@ TEST_CASE("a chain built from a bend has exactly that bend", "[plant]") {
     }
 }
 
-TEST_CASE("a disturbance pushes, decays and lets go", "[plant]") {
-    wind::DisturbanceField field;
-    wind::Disturbance d;
-    d.position = glm::vec3(0.0f, 0.0f, 0.0f);
-    d.direction = glm::vec3(1.0f, 0.0f, 0.0f);
-    d.radius = 2.0f;
-    d.strength = 20.0f;
-    d.duration = 0.5f;
-    field.add(d);
-
-    // Inside the radius it pushes the way it was pointed; outside it does nothing at all, and the
-    // falloff is smooth at the rim rather than a step.
-    CHECK(field.accelerationAt(glm::vec3(0.0f)).x == Approx(20.0f).margin(1e-3f));
-    CHECK(glm::length(field.accelerationAt(glm::vec3(2.5f, 0.0f, 0.0f))) == Approx(0.0f).margin(1e-6f));
-    CHECK(glm::length(field.accelerationAt(glm::vec3(1.98f, 0.0f, 0.0f))) < 0.02f);
-    CHECK(field.reaches(glm::vec3(1.0f, 0.0f, 0.0f)));
-    CHECK_FALSE(field.reaches(glm::vec3(3.0f, 0.0f, 0.0f)));
-    const float near = glm::length(field.accelerationAt(glm::vec3(0.5f, 0.0f, 0.0f)));
-    const float far = glm::length(field.accelerationAt(glm::vec3(1.5f, 0.0f, 0.0f)));
-    CHECK(near > far);
-
-    // It ages out, and once it is spent it is gone rather than merely weak.
-    field.advance(0.25f);
-    CHECK(field.accelerationAt(glm::vec3(0.0f)).x < 20.0f);
-    CHECK(field.count() == 1);
-    field.advance(0.3f);
-    CHECK(field.count() == 0);
-}
-
-TEST_CASE("the disturbance set stays bounded", "[plant]") {
-    wind::DisturbanceField field;
-    for (int i = 0; i < 200; ++i) {
-        wind::Disturbance d;
-        d.position = glm::vec3(static_cast<float>(i), 0.0f, 0.0f);
-        d.radius = 1.0f;
-        d.strength = 1.0f + static_cast<float>(i);
-        d.duration = 10.0f;
-        field.add(d);
-    }
-    CHECK(field.count() == static_cast<std::size_t>(wind::kMaxDisturbances));
-    // The strongest survived: what is kept is what a viewer would notice.
-    float weakest = 1e9f;
-    for (const wind::Disturbance& d : field.items()) {
-        weakest = std::min(weakest, d.strength);
-    }
-    CHECK(weakest > 100.0f);
-}
-
 TEST_CASE("a shoved plant recovers", "[plant]") {
     const wind::VegetationMotion m = grass();
     const wind::ChainParams p = speciesChain(m, 0.45f);
@@ -372,20 +324,11 @@ TEST_CASE("a shoved plant recovers", "[plant]") {
     const wind::ChainTuning t = wind::tuneChain(p, dt);
     wind::PlantChain chain;
     chain.reset();
-    wind::DisturbanceField field;
-    wind::Disturbance d;
-    d.position = glm::vec3(0.0f);
-    d.direction = glm::vec3(1.0f, 0.0f, 0.0f);
-    d.radius = 2.0f;
-    d.strength = 30.0f;
-    d.duration = 0.3f;
-    field.add(d);
     float peak = 0.0f;
     glm::vec2 atPeak(0.0f);
     for (int i = 0; i < 30; ++i) {
-        wind::stepChain(chain, t, glm::vec2(0.0f), field.accelerationAt(glm::vec3(0.5f, 0.0f, 0.0f)), 0.45f,
-                        0.9f, dt);
-        field.advance(dt);
+        wind::stepChain(chain, t, glm::vec2(0.0f), glm::vec3(i < 18 ? 26.0f * std::pow(1.0f - static_cast<float>(i) / 18.0f, 2.0f) : 0.0f, 0.0f, 0.0f),
+                        0.45f, 0.9f, dt);
         if (glm::length(chain.bend()) > peak) {
             peak = glm::length(chain.bend());
             atPeak = chain.bend();
@@ -400,26 +343,6 @@ TEST_CASE("a shoved plant recovers", "[plant]") {
         wind::stepChain(chain, t, glm::vec2(0.0f), glm::vec3(0.0f), 0.45f, 0.9f, dt);
     }
     CHECK(glm::length(chain.bend()) < 0.05f * peak);
-}
-
-TEST_CASE("the camera wake is one slot, not one per frame", "[plant]") {
-    wind::DisturbanceField field;
-    wind::CameraWake cfg;
-    cfg.enabled = true;
-    for (int i = 0; i < 100; ++i) {
-        field.trackBody(glm::vec3(static_cast<float>(i) * 0.05f, 0.0f, 0.0f), glm::vec3(3.0f, 0.0f, 0.0f), cfg);
-        field.advance(1.0f / 60.0f);
-    }
-    CHECK(field.count() == 1);
-    // It follows the body and points the way it is going.
-    CHECK(field.items()[0].position.x > 4.0f);
-    CHECK(field.items()[0].direction.x == Approx(1.0f).margin(1e-4f));
-    // ...and when the body stops it runs out rather than lingering forever.
-    for (int i = 0; i < 60; ++i) {
-        field.trackBody(glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(0.0f), cfg);
-        field.advance(1.0f / 60.0f);
-    }
-    CHECK(field.count() == 0);
 }
 
 TEST_CASE("level of detail picks the plants a viewer can resolve", "[plant]") {
@@ -548,7 +471,7 @@ TEST_CASE("a demoted plant hands its pose back", "[plant]") {
     CHECK(worstJump < 0.05f);
 }
 
-TEST_CASE("still plants sleep, and a gust or a shove wakes them", "[plant]") {
+TEST_CASE("still plants sleep, and a gust wakes them", "[plant]") {
     // Calm air: nothing is moving, so nothing should be integrated after a moment.
     wind::WindParams calm = breezyValley();
     calm.speed = 0.0f;
@@ -568,22 +491,7 @@ TEST_CASE("still plants sleep, and a gust or a shove wakes them", "[plant]") {
     REQUIRE(sim.activeCount() > 0);
     CHECK(sim.awakeCount() < sim.activeCount() / 4);
 
-    // A shove wakes every plant it reaches, on the frame it arrives.
-    wind::DisturbanceField field;
-    wind::Disturbance d;
-    d.position = glm::vec3(1.0f, 0.0f, 1.0f);
-    d.direction = glm::vec3(1.0f, 0.0f, 0.0f);
-    d.radius = 4.0f;
-    d.strength = 25.0f;
-    d.duration = 0.4f;
-    field.add(d);
-    f.disturbances = &field;
-    f.renderTime = 2.0f;
-    sim.update(f);
-    CHECK(sim.awakeCount() > 0);
-
-    // The wind picking up wakes them too, with nothing touching them.
-    f.disturbances = nullptr;
+    // The wind picking up wakes them.
     spatial::VegetationSim::Frame breezy = patchFrame(breezyValley(), m, glm::vec3(0.0f, 1.0f, 0.0f));
     breezy.renderTime = 3.0f;
     sim.update(breezy);
@@ -629,7 +537,6 @@ TEST_CASE("simulation settings survive a JSON round trip", "[plant]") {
     w.simBudget = 311;
     w.wake.enabled = true;
     w.wake.radius = 2.75f;
-    w.wake.strength = 9.5f;
     wind::VegetationMotion m = grass();
     m.simulate.enabled = true;
     m.simulate.maxDistance = 17.5f;
@@ -641,7 +548,6 @@ TEST_CASE("simulation settings survive a JSON round trip", "[plant]") {
     CHECK(w2.simBudget == 311);
     CHECK(w2.wake.enabled);
     CHECK(w2.wake.radius == Approx(2.75f));
-    CHECK(w2.wake.strength == Approx(9.5f));
 
     const wind::VegetationMotion m2 = wind::motionFromJson(wind::motionToJson(m));
     CHECK(m2.simulate.enabled);

@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "entity/entity.hpp"
 #include "entity/navigation.hpp"
+#include "params/run_writes.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -211,9 +212,7 @@ void Staging::restore(const Checkpoint& checkpoint, params::ParameterSet& params
     // checkpoint's director had not yet touched is left as the scene describes it.
     for (const Written& w : written_) {
         if (params::IParameter* p = params.find(w.path); p != nullptr) {
-            for (std::size_t c = 0; c < w.base.size() && c < p->componentCount(); ++c) {
-                p->setBaseComponent(c, w.base[c]);
-            }
+            params::setBaseOf(*p, params::authoredOf(*p, w.base, w.last));
         }
     }
     *this = *checkpoint.copy;
@@ -1149,9 +1148,8 @@ void Staging::writeParameter(const Run& run, std::string_view role, const std::s
     // can put the scene back exactly as the file described it. Writing the *base* rather than the
     // final, because finals are rebuilt from bases every frame and a beam that had to be re-lit
     // sixty times a second would be a beam nothing else could modulate.
-    const bool known = std::any_of(written_.begin(), written_.end(),
-                                   [&](const Written& w) { return w.path == path; });
-    if (!known) {
+    auto written = std::find_if(written_.begin(), written_.end(), [&](const Written& w) { return w.path == path; });
+    if (written == written_.end()) {
         Written w;
         w.path = path;
         for (std::size_t c = 0; c < p->componentCount(); ++c) {
@@ -1163,7 +1161,11 @@ void Staging::writeParameter(const Run& run, std::string_view role, const std::s
         w.scenario = desc_.scenarios[run.scenario].name;
         w.role = std::string(role);
         w.entity = resolveName(run, role);
-        written_.push_back(std::move(w));
+        w.last = w.base;
+        written = written_.insert(written_.end(), std::move(w));
+    } else {
+        written->base = params::authoredOf(*p, written->base, written->last);
+        written->last = params::baseOf(*p);
     }
     // ADR-928: one component, the one the step names. Out of range is refused rather than clamped
     // onto component 0 -- a colour step that wrote red when it asked for blue would be a beam that
@@ -1176,13 +1178,47 @@ void Staging::writeParameter(const Run& run, std::string_view role, const std::s
         }
         return;
     }
-    p->setBaseComponent(static_cast<std::size_t>(component), v);
+    writeBase(*p, static_cast<std::size_t>(component), v);
+    written->last[static_cast<std::size_t>(component)] = p->baseComponent(static_cast<std::size_t>(component));
+}
+
+void Staging::writeBase(params::IParameter& p, std::size_t component, float v) {
+    const float before = p.baseComponent(component);
+    p.setBaseComponent(component, v);
+    if (p.baseComponent(component) != before &&
+        std::none_of(late_.begin(), late_.end(), [&](const Late& l) { return l.component == component && l.path == p.path(); })) {
+        late_.push_back({p.path(), component, before});
+    }
+}
+
+void Staging::holdBack(params::ParameterSet& params) const {
+    for (const Late& l : late_) {
+        if (params::IParameter* p = params.find(l.path); p != nullptr && l.component < p->componentCount()) {
+            p->setFinalComponent(l.component, p->finalComponent(l.component) + l.before - p->baseComponent(l.component));
+        }
+    }
 }
 
 // ---- "why is this parameter moving?" --------------------------------------------------------------
 
 bool Staging::wrote(std::string_view path) const {
     return std::any_of(written_.begin(), written_.end(), [&](const Written& w) { return w.path == path; });
+}
+
+std::vector<std::pair<params::IParameter*, std::vector<float>>> Staging::authoredValues(
+    params::ParameterSet& params) const {
+    std::vector<std::pair<params::IParameter*, std::vector<float>>> out;
+    for (const Written& w : written_) {
+        params::IParameter* p = params.find(w.path);
+        if (p == nullptr || p->componentCount() != w.last.size()) {
+            continue;
+        }
+        std::vector<float> authored = params::authoredOf(*p, w.base, w.last);
+        if (authored != params::baseOf(*p)) {
+            out.emplace_back(p, std::move(authored));
+        }
+    }
+    return out;
 }
 
 std::vector<Staging::PathWriter> Staging::writersOf(std::string_view path) const {
@@ -1915,8 +1951,9 @@ void Staging::restoreWritten(const Run& run, const std::string& name, const std:
             continue;
         }
         if (params::IParameter* p = ctx.params->find(w.path); p != nullptr) {
-            for (std::size_t c = 0; c < w.base.size() && c < p->componentCount(); ++c) {
-                p->setBaseComponent(c, w.base[c]);
+            const std::vector<float> authored = params::authoredOf(*p, w.base, w.last);
+            for (std::size_t c = 0; c < authored.size(); ++c) {
+                writeBase(*p, c, authored[c]);
             }
         }
     }
@@ -1976,6 +2013,7 @@ void Staging::update(const StageContext& ctx) {
         }
     }
     events_.clear();
+    late_.clear();
     if (desc_.scenarios.empty() || ctx.world == nullptr) {
         return;
     }
@@ -2288,15 +2326,15 @@ void Staging::reset(entity::EntityWorld* world, params::ParameterSet* params) {
     // gate would open or hold on an arithmetic accident (ADR-091: a scrubbed frame must not depend
     // on how the playhead got there).
     seen_.clear();
+    late_.clear();
     // Put every parameter this director wrote back to the value the scene authored. Without this a
     // seek would leave the beam lit and the cow invisible, and the frame would depend on how the
     // playhead got there -- the defect ADR-093 exists to record.
     if (params != nullptr) {
         for (const Written& w : written_) {
             if (params::IParameter* p = params->find(w.path); p != nullptr) {
-                for (std::size_t c = 0; c < w.base.size() && c < p->componentCount(); ++c) {
-                    p->setBaseComponent(c, w.base[c]);
-                }
+                // ADR-3276: a value somebody set while it ran is theirs, and stays.
+                params::setBaseOf(*p, params::authoredOf(*p, w.base, w.last));
             }
         }
     }

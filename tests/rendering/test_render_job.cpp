@@ -222,6 +222,12 @@ TEST_CASE("Render job readback ring matches the synchronous path frame for frame
         REQUIRE(job.run().has_value());
         ringHashes = job.frameHashes();
         CHECK(job.progress().framesReadBack == 20);
+        // ADR-3206: a brightness for every frame hashed, on the 0-255 scale, of a picture that is not black.
+        REQUIRE(job.frameBrightness().size() == 20);
+        for (const double b : job.frameBrightness()) {
+            CHECK(b > 0.0);
+            CHECK(b <= 255.0);
+        }
     }
     REQUIRE(ringHashes.size() == 20);
 
@@ -271,6 +277,7 @@ TEST_CASE("Render job writes a scene-linear EXR sequence deterministically", "[g
         CHECK(job.settings().pattern == "frame_{:06d}.exr");
         REQUIRE(job.run().has_value());
         p = job.progress();
+        CHECK(job.frameBrightness().empty()); // ADR-3206: scene-linear, not what a viewer sees
     }
     CHECK(p.framesRendered == 10);
     CHECK(p.framesWritten == 10);

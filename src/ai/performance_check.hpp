@@ -38,6 +38,13 @@ struct MadeTake {
         int frame = 0;
         glm::vec3 point{0.0f};
     };
+    struct Look { // what the head was turned to: a place in the body's own space on that frame
+        std::string joint;
+        std::string what;
+        double at = 0.0;
+        int frame = 0;
+        glm::vec3 point{0.0f};
+    };
     std::string clip;
     double fps = 30.0;
     int frames = 0;
@@ -47,6 +54,8 @@ struct MadeTake {
     std::vector<PathPoint> path; // empty: it stays where it is
     std::vector<Stand> stands;
     std::vector<Reach> reaches;
+    std::vector<Look> looks;
+    std::map<std::string, std::vector<float>> face; // by shape, a weight a frame
     std::map<std::string, std::vector<std::string>> feet; // "L" and "R": the ankle, and the ball where there is one
     std::map<std::string, std::vector<glm::vec3>> joints; // by name, a place a frame
     std::vector<std::pair<std::string, std::string>> limbs;
@@ -54,7 +63,7 @@ struct MadeTake {
 [[nodiscard]] Result<MadeTake> readMadeTake(const nlohmann::json& doc);
 
 struct PerformanceFinding {
-    std::string code;   // foot_slide, foot_moves, turn, stretch, floor, reach, loop, length, engine
+    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
     std::string what;   // for a person, with the numbers
     double at = 0.0;    // the second of the worst of it
     std::string joint;
@@ -68,13 +77,103 @@ struct PerformanceReport {
     [[nodiscard]] nlohmann::json toJson() const;
 };
 
-// `strikes`: seconds at which the performance means a sudden move. `loop`: it is meant to repeat.
-[[nodiscard]] Result<PerformanceReport> checkTake(const std::filesystem::path& glb, const MadeTake& made, std::span<const double> strikes,
-                                                  bool loop);
+// What a performance means to do that would be a fault in one that did not.
+struct Meant {
+    std::vector<double> strikes;                     // seconds of a sudden move
+    std::vector<std::pair<double, double>> trembles; // stretches it shakes on purpose
+    bool loop = false;                               // it is to repeat
+};
+[[nodiscard]] Result<PerformanceReport> checkTake(const std::filesystem::path& glb, const MadeTake& made, const Meant& meant);
+
+// An arm that goes into the body it hangs on (ADR-3289): the deepest of it, for each arm and each part of the body it goes into.
+struct BodyPart {
+    std::string name;                // for a person: "the left hand"
+    std::vector<std::string> joints; // whose skin it is
+};
+struct Inside {
+    std::string part;
+    std::string in;
+    std::string joint;
+    float depth = 0.0f; // metres
+    double at = 0.0;
+};
+[[nodiscard]] Result<std::vector<Inside>> measureInside(const std::filesystem::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
+                                                        std::span<const BodyPart> arms, std::span<const BodyPart> body);
+// Adds what of it a person would see.
+void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found);
+
+// How each arm turns and bends, counted as an arm counts it (ADR-3291): the forearm's turn is 0 with the thumb up and the elbow bent, above 0 with
+// the palm turned up, below 0 turned down.
+struct ArmJoints {
+    std::string side; // "L" or "R"
+    std::string upper;
+    std::string lower;
+    std::string hand;
+    std::string index; // the first joints of the fingers; empty: the palm is read from how the arm hangs at rest
+    std::string middle;
+    std::string pinky;
+    std::string chest;
+};
+struct ArmMotion {
+    std::string side;
+    std::string joint;             // the forearm's
+    std::vector<float> turn;       // degrees, a value a frame; empty: it cannot be read
+    std::vector<float> wrist;      // between the hand and the forearm
+    std::vector<float> bend;       // of the elbow; below 0 it bends the wrong way
+    std::vector<float> swing;      // the elbow round the line from shoulder to wrist, since the frame before, as the chest sees it
+    std::vector<glm::vec3> reach;  // the wrist from the shoulder, as the chest sees it: out, up, forward
+    float length = 0.0f;           // of the arm, metres
+};
+[[nodiscard]] Result<std::vector<ArmMotion>> measureArms(const std::filesystem::path& glb, const MadeTake& made, std::span<const ArmJoints> arms);
+// Adds what no arm can do: a turn or a bend past where they end, an elbow flung round, and two arms that part between two poses they share.
+void findArms(PerformanceReport& report, const MadeTake& made, std::span<const ArmMotion> arms);
+
+// How much a head's turning on its chest changes from one frame to the next, and adds it when no neck does that (ADR-3292). A strike excuses nothing:
+// a head that nods with stamps is where a one-frame step hides.
+[[nodiscard]] Result<void> findHead(PerformanceReport& report, const std::filesystem::path& glb, const MadeTake& made, const std::string& head, const std::string& chest);
 
 // The largest distance, in millimetres, between a joint of `clip` in `a` and the same joint of it in `b`, over every frame.
-// Joints are matched by name; one only one file has is an error.
+// Joints are matched by name; one only one file has is an error, and so is a face whose shapes or weights differ.
 [[nodiscard]] Result<double> compareClips(const std::filesystem::path& a, const std::filesystem::path& b, const std::string& clip, double fps);
+
+// Two hands that were to meet, on the skins the engine draws (ADR-3285).
+struct Palm {
+    std::filesystem::path glb;
+    const MadeTake* made = nullptr;
+    std::string joint;               // the hand
+    std::vector<std::string> joints; // the hand and its fingers
+    std::vector<std::string> skin;   // the meshes that are skin, not fur; empty: all
+    glm::vec2 at{0.0f};              // where the model stands: x, z
+    float turn = 0.0f;               // the node's, degrees about +Y
+    float scale = 1.0f;
+};
+struct PalmMeeting {
+    struct Moment {
+        double at = 0.0;
+        float apart = 0.0f;  // metres between the nearest places of the two skins
+        float inside = 0.0f; // how deep one is in the other
+        float moved = 0.0f;  // on a box: the hand, from where it was as the meeting began
+    };
+    std::vector<Moment> moments;
+    glm::vec3 first{0.0f};  // where the first hand touches as it begins, in its joint's own space
+    glm::vec3 second{0.0f};
+    float height = 1.0f;    // the smaller body's
+};
+[[nodiscard]] Result<PalmMeeting> measurePalms(const Palm& first, const Palm& second, double from, double to);
+
+// A box on the stage (ADR-3287): what a hand can rest on.
+struct StageBox {
+    glm::vec2 at{0.0f};   // its middle: x, z
+    glm::vec3 size{1.0f}; // wide (x), high, deep (z)
+    float up = 0.0f;      // its underside over the floor
+    float turn = 0.0f;    // degrees about +Y
+};
+// The same for a hand and a box, and how far the hand moves from where it first lay. `second` is a place on the stage.
+[[nodiscard]] Result<PalmMeeting> measurePalm(const Palm& hand, const StageBox& box, double from, double to);
+// How deep the whole skin goes into the box, over the clip (`body.joints` is not looked at).
+[[nodiscard]] Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box);
+// How far apart, or into each other, two palms may be and still look as if they touch: the same as the scene's own contact log uses.
+[[nodiscard]] float palmReach(float height);
 
 // The clips of a file and their lengths, as the engine reads them.
 [[nodiscard]] Result<std::map<std::string, double>> clipLengths(const std::filesystem::path& glb);

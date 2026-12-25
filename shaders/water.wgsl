@@ -116,7 +116,7 @@ fn waterSceneAt(uv: vec2<f32>, radius: f32) -> vec3<f32> {
 }
 
 // ADR-2021: the fade toward the frame's left and right edges, over `ssrEdgeFade` of its width. At the default (0.06)
-// it is the expression it always was, so a surface that does not set it draws the same bytes.
+// it is the expression it always was, so a surface that does not set it draws what it drew, but for rounding (ADR-3198).
 fn waterEdgeFadeX(x: f32) -> f32 {
     let a = min(x, 1.0 - x);
     return select(smoothstep(0.0, 0.06, a), smoothstep(0.0, water.cineE.x, a), water.cineE.x != 0.06);
@@ -136,6 +136,8 @@ fn waterLinearDepthAt(uv: vec2<f32>) -> f32 {
 // average it away; one ray cannot, and drew it as a dither over the whole reflection. So the caller gives a lone ray a
 // fixed start, and here a step that carried it from in front of the scene to behind it is a crossing to refine however
 // deep it landed: without that, whether a thin thing was hit depended on where the steps happened to fall.
+var<private> waterSsrReach: f32 = 1.0e9; // metres to the last march's hit
+var<private> waterSsrHit: vec3<f32>;      // ...where it is in the picture, and how deep
 fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32, exact: bool) -> vec4<f32> {
     if (water.params.z < 0.5) {
         return vec4<f32>(0.0);
@@ -197,6 +199,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32, ex
         inFront = qd <= sd;
         prevS = sDist;
     }
+    waterSsrReach = select(hitS, 1.0e9, hitS < 0.0);
     if (hitS < 0.0) {
         return vec4<f32>(0.0);
     }
@@ -204,6 +207,7 @@ fn waterSsr(p: vec3<f32>, r: vec3<f32>, rough: f32, jitter: f32, spread: f32, ex
     let ch = frame.viewProj * vec4<f32>(qh, 1.0);
     let nh = ch.xy / max(ch.w, 1e-4);
     let uvh = vec2<f32>(nh.x * 0.5 + 0.5, 0.5 - nh.y * 0.5);
+    waterSsrHit = vec3<f32>(uvh, dot(qh - frame.cameraPos.xyz, frame.cameraForward.xyz));
     let edge = waterEdgeFadeX(uvh.x) * smoothstep(0.0, 0.06, min(uvh.y, 1.0 - uvh.y));
     let far = 1.0 - smoothstep(0.7 * reach, reach, hitS);
     // the reflection blurs with the surface's roughness and with how far the ray travelled to its hit,
@@ -681,6 +685,22 @@ fn bedDepthAt(uv: vec2<f32>) -> f32 {
 }
 
 // ---- cascade (ADR-985) begin ----
+// The nearest of the four depths `bedDepthAt` blends.
+fn nearestBedAt(uv: vec2<f32>) -> f32 {
+    if (water.params.z < 0.5) {
+        return 1.0e7;
+    }
+    let size = vec2<f32>(textureDimensions(sceneLinearDepth, 0));
+    let base = vec2<i32>(floor(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * size - vec2<f32>(0.5)));
+    let hi = vec2<i32>(size) - vec2<i32>(1);
+    let i0 = clamp(base, vec2<i32>(0), hi);
+    let i1 = clamp(base + vec2<i32>(1), vec2<i32>(0), hi);
+    return min(min(textureLoad(sceneLinearDepth, i0, 0).r, textureLoad(sceneLinearDepth, vec2<i32>(i1.x, i0.y), 0).r),
+               min(textureLoad(sceneLinearDepth, vec2<i32>(i0.x, i1.y), 0).r, textureLoad(sceneLinearDepth, i1, 0).r));
+}
+// ---- cascade (ADR-985) end ----
+
+// ---- cascade (ADR-985) begin ----
 // Water on a steep course is a cascade (ADR-985). Everything in `fs_water` was written for a sheet that
 // lies flat: the ripple normal is built about +Y, the depth under a pixel is measured straight down, the
 // side of the surface the eye is on is read from heights, and the tears lie on a lattice in XZ. On a
@@ -700,8 +720,8 @@ fn bedDepthAt(uv: vec2<f32>) -> f32 {
 // cascade one of them changed its shoreline from frame to frame (the depth forensics' water6_2 test).
 //
 // Flat water never enters any of it: `steep` is exactly 0 under 20 degrees and every branch is skipped.
-// test_water_cascade_gpu.cpp holds the renderer to that: flat water is, byte for byte, what the shader
-// with these blocks removed draws.
+// test_water_cascade_gpu.cpp holds the renderer to that: flat water is what the shader with these blocks
+// removed draws, but for rounding (ADR-3199).
 const kCascadeFlatCos: f32 = 0.9396926;   // cos 20 degrees: flatter than this is a river, untouched
 const kCascadeSteepCos: f32 = 0.8660254;  // cos 30 degrees: steeper than this is all cascade
 const kCascadeGrain: f32 = 0.45;          // metres: the whitewater's grain across the flow
@@ -714,6 +734,25 @@ const kCascadeRush: f32 = 3.0;            // how many times its river's speed th
 fn cascadeTurn(v: vec3<f32>, to: vec3<f32>) -> vec3<f32> {
     let axis = vec3<f32>(to.z, 0.0, -to.x); // cross(+Y, to): its length is the sine of the turn
     return v * to.y + cross(axis, v) + axis * (dot(axis, v) / (1.0 + to.y));
+}
+
+// The plane a pattern is read in on a face too steep for XZ (ADR-3199). Seen from above, a face past about 50 degrees
+// has almost no width along its flow: a pattern laid in XZ is drawn out down it into long rings, like wood grain, and
+// folds into arrows where the flat water turns over the lip. Here the drop is added to the distance along the flow, so
+// the pattern keeps moving on down the face at the pace it had on the flat. Along the surface that is 1 to 1.41 times
+// true distance at any slope, it is continuous over the lip, and it needs no frame of its own.
+const kDropStartCos: f32 = 0.6427876; // cos 50 degrees: up to here the pattern is the XZ one it always was
+const kDropFullCos: f32 = 0.5;        // cos 60 degrees: from here it is wholly the drop's
+const kVeilBroad: f32 = 0.2;          // metres across a falls' broad strands...
+const kVeilFine: f32 = 0.055;         // ...and its fine ones
+const kVeilSamples: u32 = 9u;
+
+fn cascadeDropShare(up: vec3<f32>, steep: f32) -> f32 {
+    return select(0.0, 1.0 - smoothstep(kDropFullCos, kDropStartCos, up.y), steep >= 1.0);
+}
+
+fn cascadeDropPoint(p: vec3<f32>, dir: vec2<f32>) -> vec2<f32> {
+    return p.xz - dir * p.y;
 }
 
 // How white the cascade is here, 0..1. Streaks along the flow, combed: each is the mean of twelve samples
@@ -738,6 +777,29 @@ fn cascadeWhite(p: vec2<f32>, dir: vec2<f32>, speed: f32, t: f32, desync: f32, f
     let field = clamp((a * ph.weight.x + b * ph.weight.y) / f32(kCascadeCombSamples) + 0.5, 0.0, 1.0);
     let white = 0.35 + 0.65 * smoothstep(0.45, 0.75, field);
     return mix(0.57, white, rippleLayerFade(f, footprint));
+}
+
+// The white of a falls' face, in the drop's plane (ADR-3199): strands of two widths, the finer torn out of the broader,
+// with dark water between them. Carried and faded as `cascadeWhite` is.
+fn cascadeVeil(p: vec2<f32>, dir: vec2<f32>, speed: f32, t: f32, desync: f32, footprint: f32) -> f32 {
+    let ph = flowPhases(t, kFlowPeriod / kCascadeRush, desync + 0.29, 7u);
+    let run = dir * (speed * kCascadeRush);
+    let f = 1.0 / kVeilBroad;
+    let g = 1.0 / kVeilFine;
+    var broad = vec2<f32>(0.0);
+    var fine = vec2<f32>(0.0);
+    for (var k = 0u; k < kVeilSamples; k = k + 1u) {
+        let far = p - dir * (f32(k) * 0.16);
+        let near = p - dir * (f32(k) * 0.055);
+        broad = broad + vec2<f32>(noiseD((far - run * ph.travel.x) * f + ph.jump0).x,
+                                  noiseD((far - run * ph.travel.y) * f + ph.jump1).x);
+        fine = fine + vec2<f32>(noiseD((near - run * ph.travel.x) * g + ph.jump0.yx).x,
+                                noiseD((near - run * ph.travel.y) * g + ph.jump1.yx).x);
+    }
+    let b = dot(broad, ph.weight) / f32(kVeilSamples);
+    let s = dot(fine, ph.weight) / f32(kVeilSamples) * rippleLayerFade(g, footprint);
+    let white = smoothstep(-0.42, 0.34, b * 1.1 + s * 1.1);
+    return mix(0.6, 0.16 + 0.84 * white, rippleLayerFade(f, footprint));
 }
 // ---- cascade (ADR-985) end ----
 
@@ -801,8 +863,9 @@ fn whitewaterBlocked(q: vec3<f32>) -> f32 {
 
 // How white the moving water is here, 0..1. `p` is the surface point, `dir` the flow, `laneSpeed` the lane's multiple
 // of the ordinary speed, `speedMs` metres per second, `vertical` the water's depth under the pixel.
-fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f32, desync: f32, footprint: f32,
-                vertical: f32) -> f32 {
+// `grain` is where its pattern is read (p.xz, or the drop's plane on a falls' face).
+fn whitewaterAt(p: vec3<f32>, grain: vec2<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f32, desync: f32,
+                footprint: f32, vertical: f32) -> f32 {
     let across = vec2<f32>(-dir.y, dir.x);
     let wakeLength = water.params.w;
     // The wake: blocked water up the current, nearer counting more.
@@ -851,7 +914,7 @@ fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f
     var a = 0.0;
     var b = 0.0;
     for (var k = 0u; k < 6u; k = k + 1u) {
-        let up = p.xz - dir * (f32(k) * 0.05);
+        let up = grain - dir * (f32(k) * 0.05);
         a = a + noiseD((up - run * ph.travel.x) * f + ph.jump0).x;
         b = b + noiseD((up - run * ph.travel.y) * f + ph.jump1).x;
     }
@@ -859,8 +922,8 @@ fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f
     // The lace: a finer octave, ridged, so a patch of foam is a web of bubbles with dark holes in it rather than a flat
     // cut-out, and its edge frays instead of ending on one smooth contour.
     let fl = f * kWhiteLace;
-    let la = noiseD((p.xz - run * ph.travel.x) * fl + ph.jump0.yx).x;
-    let lb = noiseD((p.xz - run * ph.travel.y) * fl + ph.jump1.yx).x;
+    let la = noiseD((grain - run * ph.travel.x) * fl + ph.jump0.yx).x;
+    let lb = noiseD((grain - run * ph.travel.y) * fl + ph.jump1.yx).x;
     let ridge = 1.0 - abs(la * ph.weight.x + lb * ph.weight.y);
     let lace = mix(0.45, ridge * ridge * ridge, rippleLayerFade(fl, footprint));
     // Never solid: at full strength about two thirds of the water is foam, the rest the dark gaps between streaks.
@@ -872,6 +935,260 @@ fn whitewaterAt(p: vec3<f32>, dir: vec2<f32>, laneSpeed: f32, speedMs: f32, t: f
     return resolved * smoothstep(0.0, 0.02, vertical);
 }
 // ---- whitewater (ADR-3183) end ----
+
+// ---- plunge (ADR-3199) begin ----
+// Where a falls lands. `scene::findWaterPlunges` finds each falls' foot from its own sheet; every surface lying there
+// takes the churn (a bright boil along the foot, breaking up into lace as it spreads) and the rings it sends out. The
+// spray above it is water_spray.wgsl, which reads the same buffer.
+struct WaterPlunges {
+    head: vec4<f32>,            // x = how many, y = the timeline second, z = 1 when the scene's depth is bound
+    feet: array<vec4<f32>, 48>, // three each: center.xyz, halfWidth; outward.xy, drop, amount; color.rgb, run
+};
+@group(2) @binding(3) var<uniform> plunges: WaterPlunges;
+
+struct WaterPlungeFoam {
+    foam: f32,
+    slope: vec2<f32>,
+    color: vec3<f32>,
+    churn: f32, // 0..1: how broken the level water is there, for it is no mirror
+};
+
+fn waterPlungeAt(p: vec3<f32>, t: f32, desync: f32, footprint: f32) -> WaterPlungeFoam {
+    var out: WaterPlungeFoam;
+    out.foam = 0.0;
+    out.churn = 0.0;
+    out.slope = vec2<f32>(0.0);
+    out.color = vec3<f32>(0.0);
+    let count = min(u32(plunges.head.x + 0.5), 16u);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let a = plunges.feet[i * 3u];
+        let b = plunges.feet[i * 3u + 1u];
+        let kick = sqrt(max(b.z, 0.05)); // what it hits with goes as the root of the drop
+        let reach = 0.3 + 0.7 * kick;
+        let rel = p.xz - a.xz;
+        let here = 1.0 - smoothstep(0.08, 0.2 + 0.1 * b.z, abs(p.y - a.y));
+        if (here <= 0.0 || dot(rel, rel) > (a.w + 2.5 * reach) * (a.w + 2.5 * reach)) {
+            continue;
+        }
+        // The way out from the foot, a line `2 a.w` long; behind it, under the rock, it does not reach as far.
+        let across = vec2<f32>(-b.y, b.x);
+        let side = dot(rel, across);
+        let ahead = dot(rel, b.xy);
+        let gone = b.xy * select(ahead * 1.8, ahead, ahead > 0.0) + across * (sign(side) * max(abs(side) - a.w, 0.0));
+        let d = length(gone);
+        let away = gone / max(d, 1e-3);
+        // How far the churn gets belongs to the place, not to the moment: lobes a hand or two across, so the foot is not a
+        // straight band.
+        let lobe = clamp(noiseD(p.xz * 1.9 + vec2<f32>(f32(i) * 5.7, 2.3)).x * 0.75 +
+                         noiseD(p.xz * 5.1 + vec2<f32>(1.9, f32(i) * 3.1)).x * 0.4 + 0.5, 0.0, 1.0);
+        let near = 1.0 - smoothstep(0.1 * reach, reach * (0.5 + 1.0 * lobe), d);
+        let amount = b.w * here;
+        out.churn = max(out.churn, (1.0 - smoothstep(0.2 * reach, 1.3 * reach, d)) * min(amount, 1.0));
+        // The lace, thrown outward under bounded advection.
+        let ph = flowPhases(t, kFlowPeriod / 3.0, desync + 0.47, 9u);
+        let run = away * (0.75 * kick);
+        let f = 1.0 / 0.17;
+        let fl = f * 2.3;
+        let fx = noiseD((p.xz - run * ph.travel.x) * f + ph.jump0);
+        let fy = noiseD((p.xz - run * ph.travel.y) * f + ph.jump1);
+        let field = fx.x * ph.weight.x + fy.x * ph.weight.y;
+        // Froth: three octaves, each turned from the last and pushed about by the broad one. On one octave's own
+        // lattice the lines close into a net.
+        let bend = (fx.yz * ph.weight.x + fy.yz * ph.weight.y) * 0.3;
+        var froth = 0.0;
+        var size = 0.5;
+        var fq = fl;
+        var q0 = p.xz - run * ph.travel.x;
+        var q1 = p.xz - run * ph.travel.y;
+        for (var o = 0u; o < 3u; o = o + 1u) {
+            q0 = vec2<f32>(q0.x * 0.8 - q0.y * 0.6, q0.x * 0.6 + q0.y * 0.8);
+            q1 = vec2<f32>(q1.x * 0.8 - q1.y * 0.6, q1.x * 0.6 + q1.y * 0.8);
+            froth = froth + size * rippleLayerFade(fq, footprint) *
+                                (noiseD(q0 * fq + bend + ph.jump0.yx).x * ph.weight.x +
+                                 noiseD(q1 * fq + bend + ph.jump1.yx).x * ph.weight.y);
+            size = size * 0.7;
+            fq = fq * 2.17;
+        }
+        let lace = smoothstep(-0.3, 0.55, froth);
+        let edge = 1.0 - near;
+        let body = clamp(field * 0.6 + 0.5, 0.0, 1.0) * 0.6 + lace * 0.5;
+        let broken = smoothstep(edge, edge + 0.45, body) * (0.25 + 0.75 * lace) * sqrt(near);
+        let boil = smoothstep(0.55, 1.0, near + (lace - 0.5) * 0.25 + (lobe - 0.6) * 0.5) * (0.6 + 0.4 * lace);
+        let foam = max(mix(near * near * 0.4, broken, rippleLayerFade(f, footprint)), boil) * amount;
+        out.foam = out.foam + foam;
+        out.color = out.color + plunges.feet[i * 3u + 2u].rgb * foam;
+        // Rings: short waves leaving the foot at their own speed, dying with distance and uneven round the ring.
+        let waves = 2.6 / (0.55 + 0.45 * kick); // per metre
+        let turns = sqrt(9.81 * waves / 6.2831853);
+        let beat = 6.2831853 * (d * waves - fract(t * turns));
+        let uneven = 0.6 + 0.4 * noiseD(away * 2.3 + vec2<f32>(f32(i) * 7.1, 3.7)).x;
+        out.slope = out.slope + away * (cos(beat) * 0.3 * amount * uneven * exp(-1.6 * d / reach) *
+                                        smoothstep(0.15, 0.5, d / reach) * rippleLayerFade(waves, footprint));
+    }
+    out.color = out.color / max(out.foam, 1e-5);
+    out.foam = min(out.foam, 1.5);
+    return out;
+}
+
+// What a splashing falls does to the sheet it falls from: `share`, how much of the pattern is the falls' own (one speed
+// right across), and `white`, how much of the falls' white has formed.
+//
+// The river's lanes speed up all at once toward a lip, the middle most, and a pattern carried at a speed that changes along
+// its path folds: a sharp V before the drop, and another across the foot. So the falls' pattern, which has one speed, fades
+// in before the lip and out beyond the foot. And water goes over a lip whole and dark and tears into white as it drops,
+// sooner here than there. Where it tears belongs to the place across the falls; only the water moves through it.
+struct WaterFallsShape {
+    share: f32,
+    white: f32,
+};
+
+fn waterFallsAt(p: vec3<f32>) -> WaterFallsShape {
+    var out: WaterFallsShape;
+    out.share = 0.0;
+    out.white = 1.0;
+    let count = min(u32(plunges.head.x + 0.5), 16u);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let a = plunges.feet[i * 3u];
+        let b = plunges.feet[i * 3u + 1u];
+        let run = plunges.feet[i * 3u + 2u].w;
+        let rel = p.xz - a.xz;
+        let side = dot(rel, vec2<f32>(-b.y, b.x));
+        let ahead = dot(rel, b.xy);
+        let below = a.y + b.z - p.y; // metres under the lip
+        if (abs(side) > a.w + 0.6 || ahead > 1.0 || ahead < -run - 1.0 || below > b.z + 0.3 || below < -0.3) {
+            continue;
+        }
+        let within = (1.0 - smoothstep(a.w + 0.1, a.w + 0.6, abs(side))) * (1.0 - smoothstep(0.1, 0.3, max(-below, below - b.z)));
+        out.share = max(out.share, within * (1.0 - smoothstep(0.1, 1.0, -ahead - run)) * (1.0 - smoothstep(0.1, 1.0, ahead)));
+        let deep = min(0.25 * b.z, 0.3); // the deepest the dark water reaches
+        let place = noiseD(vec2<f32>(side * 3.7 + f32(i) * 5.3, 1.7)).x * 0.7 + noiseD(vec2<f32>(side * 9.1, 4.1 + f32(i))).x * 0.45;
+        let tears = deep * clamp(0.4 + 1.1 * place, 0.0, 1.0);
+        // Never bare: a little of the white is there from the lip, or the dark reads as a hole.
+        let formed = mix(0.25, 1.0, smoothstep(tears - 0.05, tears + 0.7 * deep, below));
+        out.white = min(out.white, mix(1.0, formed, within));
+    }
+    return out;
+}
+
+// ---- cinematic (ADR-1286) begin ----
+// How surely a hit of the march hides what is behind it: 1 inside a thing, 0 at its outline and past it. The march takes a
+// ray that slips close behind a thing for a hit on it, and its outline is as sharp as the depth's; against the falls' white both
+// showed as a hole with square corners. So the last hand's breadth inside the outline lets the falls through.
+fn waterHitHold(hit: vec3<f32>) -> f32 {
+    let wide = 0.08 / max(hit.z, 0.25) * vec2<f32>(frame.targetSize.y * frame.targetSize.z, 1.0);
+    var solid = 0.0;
+    for (var i = 0u; i < 12u; i = i + 1u) { // a spiral, so its rings do not show
+        let turn = f32(i) * 2.39996;
+        let at = hit.xy + vec2<f32>(cos(turn), sin(turn)) * wide * sqrt((f32(i) + 0.5) / 12.0);
+        solid = solid + select(0.0, 1.0 / 12.0, waterLinearDepthAt(at) < hit.z + 0.3);
+    }
+    return smoothstep(0.5, 1.0, solid);
+}
+
+// The falls a reflected ray from `p` along `r` meets: colour, and how much of it covers what the march found. Something found
+// nearer, at `until` metres and `hit` in the picture, hides it. Each falls is a leaning sheet from its foot to its lip, with the real one's strands. It has no edge
+// of its own: the sides thin out, the top is as torn as the lip's white, and the foot dissolves unevenly.
+fn waterFallsMirrored(p: vec3<f32>, r: vec3<f32>, until: f32, hit: vec3<f32>, t: f32, footprint: f32, spread: f32) -> vec4<f32> {
+    var out = vec4<f32>(0.0);
+    let count = min(u32(plunges.head.x + 0.5), 16u);
+    var nearest = 1.0e9;
+    var hold = -1.0; // how surely the hit hides what is behind it; read once, when it is needed
+    for (var i = 0u; i < count; i = i + 1u) {
+        let a = plunges.feet[i * 3u];
+        let b = plunges.feet[i * 3u + 1u];
+        let c = plunges.feet[i * 3u + 2u];
+        let rise = vec3<f32>(-b.x * c.w, b.z, -b.y * c.w); // foot to lip
+        let across = vec3<f32>(-b.y, 0.0, b.x);
+        let face = normalize(vec3<f32>(b.x * b.z, c.w, b.y * b.z)); // towards the pool
+        let toward = dot(r, face);
+        if (toward > -1e-3) {
+            continue; // along it, or from behind
+        }
+        let far = dot(a.xyz - p, face) / toward;
+        if (far <= 0.0 || far >= nearest) {
+            continue;
+        }
+        let q = p + r * far;
+        let side = dot(q - a.xyz, across);
+        let up = (q.y - a.y) / b.z;
+        if (abs(side) > a.w || up < 0.0 || up > 1.0) {
+            continue;
+        }
+        let wide = footprint + spread * far; // what one pixel sees of the falls
+        let ragged = noiseD(vec2<f32>(up * b.z * 3.1, 2.9 + f32(i) * 4.3)).x * 0.5 + 0.5;
+        let sides = 1.0 - smoothstep(a.w * (0.55 + 0.25 * ragged), a.w, abs(side));
+        let foot = smoothstep(0.0, 0.05 + 0.15 * (noiseD(vec2<f32>(side * 3.7, 8.1 + f32(i))).x * 0.5 + 0.5), up);
+        let top = 1.0 - smoothstep(0.85, 1.0, up);
+        var white = 0.0;
+        // ---- cascade (ADR-985) begin ----
+        let fall = max(water.params.y, 0.08) * water.ripples.z;
+        let at = cascadeDropPoint(q, b.xy);
+        white = cascadeVeil(at, b.xy, fall, t, flowDesync(at), wide);
+        // ---- cascade (ADR-985) end ----
+        let cover = clamp(white * 1.1 * sides * foot * top * waterFallsAt(q).white * min(b.w, 1.0), 0.0, 1.0);
+        if (far > until && hold < 0.0) {
+            hold = waterHitHold(hit);
+        }
+        out = vec4<f32>(c.rgb, cover * (1.0 - select(0.0, hold, far > until)));
+        nearest = far;
+    }
+    return out;
+}
+// ---- cinematic (ADR-1286) end ----
+// ---- plunge (ADR-3199) end ----
+
+// ---- contact ripples begin ----
+// ADR-3238: rings and a little foam where something touches the water: a foot, a hand, a hull. Each is a function of its
+// place and age. The slope joins the surface's before the reflection is taken, as a path wave's does.
+struct ContactRipple {
+    placeRadius: vec4<f32>, // xyz, w = metres the rings reach
+    ageLife: vec4<f32>,     // x = seconds since it was touched, y = its life, z = strength
+};
+struct ContactRipples {
+    head: vec4<f32>, // x = how many
+    items: array<ContactRipple, 64>,
+};
+@group(0) @binding(21) var<uniform> contactRipples: ContactRipples;
+
+// xy = the slope, z = how white the crests are: a ring is seen by its broken light where there is little to reflect.
+fn waterContactDisturb(worldPos: vec3<f32>) -> vec3<f32> {
+    var slope = vec3<f32>(0.0);
+    let pixel = 2.0 * distance(worldPos, frame.cameraPos.xyz) * frame.cameraUp.w * frame.targetSize.w;
+    for (var i = 0u; i < u32(contactRipples.head.x); i = i + 1u) {
+        let r = contactRipples.items[i];
+        let away = worldPos.xz - r.placeRadius.xz;
+        let d = length(away);
+        let reach = r.placeRadius.w;
+        if (d >= reach * 1.15 || abs(worldPos.y - r.placeRadius.y) > 1.0) {
+            continue;
+        }
+        let part = clamp(r.ageLife.x / r.ageLife.y, 0.0, 1.0);
+        let front = reach * (0.04 + 0.96 * (1.0 - (1.0 - part) * (1.0 - part) * 0.6 - (1.0 - part) * 0.4));
+        let wavelength = max(reach * 0.11, 0.08) * (0.7 + 0.5 * part);
+        // Three rings behind the front, each lower than the one outside it, and flat water in front.
+        let behind = (front - d) / wavelength;
+        let packet = smoothstep(-0.5, 0.15, behind) * exp(-max(behind, 0.0) * 0.75);
+        let spread = 1.0 / sqrt(1.0 + 4.0 * d / reach);
+        let dies = pow(1.0 - part, 1.4) * smoothstep(0.0, 0.03, part);
+        let seen = 1.0 - smoothstep(0.25, 0.6, pixel / wavelength); // finer than the picture: nothing
+        let high = packet * spread * dies * seen * r.ageLife.z;
+        let crest = pow(0.5 + 0.5 * cos((behind - 0.25) * 2.0 * PI), 3.0);
+        slope = slope + vec3<f32>(away / max(d, 1e-3) * (sin(behind * 2.0 * PI) * high * 0.8), crest * high * 0.45);
+    }
+    return slope;
+}
+
+fn waterContactFoam(worldPos: vec3<f32>) -> f32 {
+    var foam = 0.0;
+    for (var i = 0u; i < u32(contactRipples.head.x); i = i + 1u) {
+        let r = contactRipples.items[i];
+        let d = distance(worldPos, r.placeRadius.xyz) / (0.12 * r.placeRadius.w);
+        let part = clamp(r.ageLife.x / (0.35 * r.ageLife.y), 0.0, 1.0);
+        foam = max(foam, (1.0 - smoothstep(0.3, 1.0, d)) * (1.0 - part) * (1.0 - part) * 0.35 * min(r.ageLife.z, 1.0));
+    }
+    return foam;
+}
+// ---- contact ripples end ----
 
 @fragment
 fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut {
@@ -936,7 +1253,10 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     let faceCross = cross(vec3<f32>(dPdx.x, dpdx(in.worldPos.y), dPdx.y),
                           vec3<f32>(dPdy.x, dpdy(in.worldPos.y), dPdy.y));
     let faceSide = faceCross * inverseSqrt(max(dot(faceCross, faceCross), 1e-30));
-    let faceUp = select(faceSide, -faceSide, faceSide.y < 0.0);
+    var faceUp = select(faceSide, -faceSide, faceSide.y < 0.0);
+    if (faceUp.y < 0.02 && dot(faceUp.xz, dir) < 0.0) {
+        faceUp = -faceUp; // an upright sheet has no upper side: rounding chose one. Its face is the side its water runs to
+    }
     var steep = 0.0;
     if (faceUp.y < kCascadeFlatCos) {
         // The face's up leans toward its downhill side; a cascade's downhill is its flow.
@@ -948,6 +1268,23 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     if (steep > 0.0) {
         underwater = dot(toEye, cascadeUp) < 0.0;
     }
+    // ADR-3199: how much of the pattern is read in the drop's plane, and where, and a pixel's size there.
+    let dropShare = cascadeDropShare(faceUp, steep);
+    var patternShare = dropShare; // ...and of the ripples and the strands, which a splashing falls carries past its edges
+    var fallsWhite = 1.0;
+    // ---- plunge (ADR-3199) begin ----
+    if (plunges.head.x > 0.5 && !underwater) {
+        let falls = waterFallsAt(in.worldPos);
+        patternShare = max(patternShare, falls.share);
+        fallsWhite = falls.white;
+    }
+    // ---- plunge (ADR-3199) end ----
+    let dropAt = cascadeDropPoint(in.worldPos, dir);
+    let dropFootprint = (length(dPdx - dir * dpdx(in.worldPos.y)) + length(dPdy - dir * dpdy(in.worldPos.y))) * refScale;
+    let dropDesync = flowDesync(dropAt);
+    // The whole face falls at one speed. At the lanes' own (faster midstream than at the banks) the pattern sheared as it
+    // fell, and its strands bent into arrows.
+    let fallSpeed = max(water.params.y, 0.08) * water.ripples.z;
     // ---- cascade (ADR-985) end ----
     var rippleAmplitude = water.ripples.x;
     // ---- tears (ADR-916) begin ----
@@ -966,7 +1303,25 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         // ---- cascade (ADR-985) end ----
     }
     // ---- tears (ADR-916) end ----
-    let gradient = rippleGradient(in.worldPos.xz, dir, speed, t, lodFootprint, desync) * rippleAmplitude;
+    var gradient = rippleGradient(in.worldPos.xz, dir, speed, t, lodFootprint, desync) * rippleAmplitude;
+    // Where the whitewater reads its grain (ADR-3183): the surface seen from above, but for a falls' face.
+    var grainAt = in.worldPos.xz;
+    var grainFootprint = lodFootprint;
+    var grainDesync = desync;
+    var whitewaterShare = 1.0;
+    // ---- cascade (ADR-985) begin ----
+    if (patternShare > 0.0) {
+        whitewaterShare = 1.0 - dropShare * min(water.shore.w, 1.0); // the cascade is the face's white, where it is on
+        whitewaterShare = whitewaterShare * mix(1.0, fallsWhite, steep); // and over a lip the froth forms with it
+        gradient = mix(gradient, rippleGradient(dropAt, dir, fallSpeed, t, dropFootprint, dropDesync) * rippleAmplitude,
+                       patternShare);
+        if (dropShare > 0.5) {
+            grainAt = dropAt;
+            grainFootprint = dropFootprint;
+            grainDesync = dropDesync;
+        }
+    }
+    // ---- cascade (ADR-985) end ----
     var n = normalize(vec3<f32>(-gradient.x, 1.0, -gradient.y));
     // ---- cinematic (ADR-1286) begin ----
     // Calm and ruffled regions, and a broad swell under the ripples: a river surface is not one texture.
@@ -1009,6 +1364,30 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         }
     }
     // ---- path waves (ADR-1662) end ----
+    // ---- contact ripples begin ----
+    {
+        let touched = waterContactDisturb(in.worldPos).xy;
+        if (any(touched != vec2<f32>(0.0))) { // untouched otherwise, as above
+            n = normalize(n - vec3<f32>(touched.x, 0.0, touched.y));
+        }
+    }
+    // ---- contact ripples end ----
+    // ---- plunge (ADR-3199) begin ----
+    var plunge: WaterPlungeFoam;
+    plunge.foam = 0.0;
+    plunge.churn = 0.0;
+    if (plunges.head.x > 0.5 && !underwater) {
+        plunge = waterPlungeAt(in.worldPos, t, desync, lodFootprint);
+        // ---- cascade (ADR-985) begin ----
+        // The rings stay on the level water. The foam climbs the face as far as its height above the foot lets it.
+        plunge.slope = plunge.slope * (1.0 - steep);
+        plunge.churn = plunge.churn * (1.0 - steep);
+        // ---- cascade (ADR-985) end ----
+        if (any(plunge.slope != vec2<f32>(0.0))) {
+            n = normalize(n - vec3<f32>(plunge.slope.x, 0.0, plunge.slope.y));
+        }
+    }
+    // ---- plunge (ADR-3199) end ----
     if (underwater) {
         n = vec3<f32>(-n.x, -n.y, -n.z);
     }
@@ -1027,8 +1406,19 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     let refracted = in.worldPos + vec3<f32>(n.x, 0.0, n.z) * water.shore.z;
     let refractedClip = frame.viewProj * vec4<f32>(refracted, 1.0);
     let ndc = refractedClip.xy / max(refractedClip.w, 1e-4);
-    let distorted = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    let bed = bedDepthAt(distorted);
+    var distorted = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    var bed = bedDepthAt(distorted);
+    // ---- cascade (ADR-985) begin ----
+    // Down a falls the bent look behind the sheet can land on something in front of it (a rock at its foot), where there is
+    // no water to measure: the sheet was cut away there, in a pale outline of the rock that jumped with every ripple. What
+    // is in front of the water, or so little behind it that the sheet would fade as at a shore, is not what is behind this
+    // point, so there the look is straight (ADR-3199). Where the straight look is that shallow too, it is a real waterline.
+    if (steep > 0.0 && nearestBedAt(distorted) < viewDepth + water.shore.y) {
+        distorted = screenUv;
+        // this pixel's own depth, unfiltered: beside the rock a filtered one is half rock
+        bed = textureLoad(sceneLinearDepth, vec2<i32>(screenUv * vec2<f32>(textureDimensions(sceneLinearDepth, 0))), 0).r;
+    }
+    // ---- cascade (ADR-985) end ----
     // Thickness along the ray, floored at zero: where the bed is nearer than the surface the water
     // is behind something and contributes nothing, which the depth test has already handled.
     //
@@ -1129,7 +1519,10 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     // f0 is the one stylisation here that is a deliberate lie, and it is the one that turns the
     // surface back into a surface.
     let f0 = clamp(water.surface.x, 0.0, 1.0);
-    let fresnel = f0 + (1.0 - f0) * pow(1.0 - nDotV, 5.0);
+    var fresnel = f0 + (1.0 - f0) * pow(1.0 - nDotV, 5.0);
+    // ---- plunge (ADR-3199) begin ----
+    fresnel = fresnel * (1.0 - 0.75 * plunge.churn); // the dark underside of a rock showed as a blot between the foam
+    // ---- plunge (ADR-3199) end ----
     // ADR-1868: the reflected ray's spread across one pixel (radians), taken here in uniform control flow. The
     // ripple layers fade by their own wavelength on screen (rippleLayerFade), but what the eye sees is the REFLECTION
     // they bend: a ripple three pixels long still swings the reflected ray across a bank edge, a streak or the rim of
@@ -1271,6 +1664,8 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
         var peak = 0.0;
+        var hitAt = 1.0e9;
+        var hit = vec3<f32>(0.0);
         for (var k = 0u; k < rays; k = k + 1u) {
             let lone = rays == 1u; // ADR-3198
             let u = select((f32(k) + fract(jitter * 7.13 + f32(k) * 0.618)) / f32(rays) - 0.5, 0.0, lone);
@@ -1281,11 +1676,24 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
             acc = acc + ssr.rgb * ssr.w;
             wsum = wsum + ssr.w;
             peak = max(peak, dot(ssr.rgb * ssr.w, vec3<f32>(0.2126, 0.7152, 0.0722)));
+            if (waterSsrReach < hitAt) {
+                hitAt = waterSsrReach;
+                hit = waterSsrHit;
+            }
         }
         let cover = wsum / f32(rays);
         let ssrColor = acc / max(wsum, 1e-4);
         reflected = mix(reflected, ssrColor * water.cineB.w * water.cineD.rgb, // ADR-2021: the tint
                         clamp(cover * water.cineA.x, 0.0, 1.0));
+        // ---- plunge (ADR-3199) begin ----
+        // The march reads a picture taken before any water was drawn, so a falls is not in it and the pool showed the hill
+        // behind. This stands in for it, before whatever the ray meets beyond.
+        if (plunges.head.x > 0.5 && level > 0.0) {
+            let falls = waterFallsMirrored(in.worldPos, reflect(-v, nScreen), hitAt, hit, t,
+                                           lodFootprint, reflectSpread * refScale);
+            reflected = mix(reflected, falls.rgb, falls.a * level * clamp(water.cineA.x, 0.0, 1.0));
+        }
+        // ---- plunge (ADR-3199) end ----
         // Glints: the finest facets catch the bright things the reflection found, in their colour -- a cyan
         // organism gives cyan sparks, the violet falls violet ones. Nothing bright nearby, no glint.
         if (water.cineC.w > 0.0) {
@@ -1368,18 +1776,31 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     // ---- whitewater (ADR-3183) begin ----
     // The foam the current makes against what stands in it, and on fast water, in the foam's colour.
     if (water.emissive.w > 0.0 && !underwater) {
-        foam = foam + whitewaterAt(in.worldPos, dir, laneSpeed, laneSpeed * water.params.y, t, desync, lodFootprint,
-                                   vertical) * water.emissive.w;
+        foam = foam + whitewaterAt(in.worldPos, grainAt, dir, laneSpeed, laneSpeed * water.params.y, t, grainDesync,
+                                   grainFootprint, vertical) * water.emissive.w * whitewaterShare;
     }
     // ---- whitewater (ADR-3183) end ----
     // ---- cascade (ADR-985) begin ----
     // Whitewater on the slope, in the foam's colour and composited as foam is, thinning out where the
     // water does so the bank stays the shoreline's.
     if (steep > 0.0 && water.shore.w > 0.0 && !underwater) {
-        foam = foam + cascadeWhite(in.worldPos.xz, dir, speed, t, desync, lodFootprint) * water.shore.w * steep *
-                          shoreFade;
+        var white = 0.0;
+        if (patternShare < 1.0) {
+            white = cascadeWhite(in.worldPos.xz, dir, speed, t, desync, lodFootprint) * (1.0 - patternShare);
+        }
+        if (patternShare > 0.0) { // ADR-3199
+            white = white + cascadeVeil(dropAt, dir, fallSpeed, t, dropDesync, dropFootprint) * patternShare;
+        }
+        foam = foam + white * water.shore.w * steep * shoreFade * fallsWhite;
     }
     // ---- cascade (ADR-985) end ----
+    // ---- plunge (ADR-3199) begin ----
+    foam = foam + plunge.foam * shoreFade;
+    // ---- plunge (ADR-3199) end ----
+
+    // ---- contact ripples begin ----
+    foam = foam + waterContactFoam(in.worldPos) + waterContactDisturb(in.worldPos).z;
+    // ---- contact ripples end ----
 
     // ---- composite ------------------------------------------------------------------------------
     // Transmission first: how much of the bed survives. Beer-Lambert over the ray's thickness, so
@@ -1415,6 +1836,11 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
     }
     // ---- cinematic (ADR-1286) end ----
     var color = mix(body, reflected, fresnel) + glint + sparkle + water.foamColor.rgb * foam;
+    // ---- plunge (ADR-3199) begin ----
+    if (plunge.foam > 0.0) { // in the falls' own foam colour, whichever surface it lands in
+        color = color + (plunge.color - water.foamColor.rgb) * plunge.foam * shoreFade;
+    }
+    // ---- plunge (ADR-3199) end ----
     // ---- path waves (ADR-1662) begin ----
     // A path wave's light sits UNDER the reflection -- mixed into the body, so (1 - fresnel) of it shows -- with
     // a share on top so it reads at grazing distance: the mountains' reflections stay readable over the beam.

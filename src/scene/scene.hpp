@@ -3,6 +3,8 @@
 // The scene data model (ADR-004): value types in scene_types.hpp; this header adds the
 // particle, post and procedural components and the Scene container.
 
+#include "contact/press.hpp"
+#include "scene/contact_answers.hpp"
 #include "scene/detail_limits.hpp"
 #include "scene/animation.hpp"
 #include "scene/particles.hpp"
@@ -156,6 +158,15 @@ struct Scene {
     //   `pulses`       ADR-2124: a Shockwave's fronts through the world -- read by the vertex stages, the
     //                  surface shading and the cloud march (`count == 0` changes nothing)
     world::PulseFrame pulses;
+    //   `presses`      ADR-3235: what bodies press aside now, and what they did a frame ago -- drawn into the contact
+    //                  map, which the plants' vertex stages read (both empty changes nothing)
+    struct Presses {
+        std::vector<contact::Press> now;
+        std::vector<contact::Press> before;
+        [[nodiscard]] bool any() const { return !now.empty() || !before.empty(); }
+    } presses;
+    //   `answers`      ADR-3238: what the scene's rules make of its contacts, to be drawn (empty changes nothing)
+    ContactAnswers answers;
     //   `entityFx`     RenderStage::Material   -- ADR-703's per-entity lanes (FXL): Glow, Pulse, Bloom
     //                  Source; `entityFx.lights` is LIGHTMOD's pool (a Glow's spill light)
     world::EntityFxFrame entityFx;

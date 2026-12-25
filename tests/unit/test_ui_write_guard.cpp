@@ -16,6 +16,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <chrono>
+
 using namespace avgen;
 using Catch::Matchers::WithinAbs;
 using nlohmann::json;
@@ -135,7 +137,11 @@ TEST_CASE("The Session client refuses a mutating tool while the gate holds, and 
     auto s = api::Session::create(std::move(o), host);
     REQUIRE(s.has_value());
     (*s)->pump();
-    us::SessionClient client(**s);
+    // The client carries a call to the next frame once a frame's calls have taken 2 ms. What is tested here is who may
+    // write, so the clock stands still: on a busy machine the read below alone can take longer than that.
+    us::SessionClient::Options options;
+    options.now = [] { return std::chrono::steady_clock::time_point{}; };
+    us::SessionClient client(**s, options);
 
     std::string reason;
     client.setWriteGate([&] { return reason; });

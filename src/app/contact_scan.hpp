@@ -9,6 +9,7 @@
 
 #include "contact/contact_log.hpp"
 #include "contact/crowd_tally.hpp"
+#include "contact/rules.hpp"
 #include "contact/statics.hpp"
 #include "core/error.hpp"
 
@@ -52,6 +53,12 @@ struct ContactScan {
     std::vector<Body> bodies;
     contact::PlantField plants;
     contact::CrowdTally crowd;
+    std::vector<std::string> crowdGroups;   // by person
+    std::vector<std::string> crowdSurfaces; // as a crowd's footfalls index them
+    contact::Responder responder;           // the scene's rules (ADR-3238)
+    // Everything the rules made of the contacts that began in [from, to], oldest first, with what was held back and
+    // why. It names things in this scan, which must outlive it.
+    [[nodiscard]] std::vector<contact::Answer> answers(double from, double to) const;
 };
 
 // The latest scan of the session's project, shared by the job that makes it and everyone who reads it.

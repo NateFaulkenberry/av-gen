@@ -45,6 +45,7 @@
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
+#include "params/run_writes.hpp"
 #include "params/serialization.hpp"
 #include "params/timeline.hpp"
 #include "assets/asset_registry.hpp"
@@ -271,7 +272,8 @@ public:
     // parameter values; a scene edited as a DOCUMENT (`document.patch`: the background, a node's material, any key)
     // has nothing in the project to carry it. So a save writes the scene document itself, through the lossless
     // writer (ADR-2151), to `<project folder>/<project stem>.scene.json`, and the project then names that file:
-    //   - whenever the scene was edited as a document since its file was read or written (sceneDocumentEdited);
+    //   - whenever the scene was edited since its file was read or written in a way the project cannot carry
+    //     (sceneDocumentEdited);
     //   - always, with `writeScene` (`project.save_as`, so the new project owns a scene file of its own).
     // A different file already at that path is refused unless `overwriteScene`. An inline composition (a session
     // never saved) is already carried whole, so it is written only with `writeScene`.
@@ -287,8 +289,35 @@ public:
     // undid is not an edit.
     void noteSceneDocumentEdited(const nlohmann::json& before);
     // The composition differs from what it was when it was last read from or written to its file, AND the
-    // difference came through a document edit: the case a save must write the scene for.
+    // difference came through an edit the project cannot carry: the case a save must write the scene for.
     [[nodiscard]] bool sceneDocumentEdited() const;
+    // ADR-3276: the scene as it is before something that may edit it, and the comparison after. What a project carries
+    // for itself (parameter values, nodes added and removed, lights, heroes, effects, cameras, staging) is left out;
+    // any other difference is an edit a save must write the scene for. Both are cheap once such an edit is recorded,
+    // and for a scene without a file (a save carries it whole). Use SceneEditScope.
+    struct SceneMark {
+        bool taken = false;
+        std::uint64_t projectGeneration = 0;
+        nlohmann::json scene;
+        std::vector<std::pair<std::string, std::vector<float>>> bases;
+    };
+    [[nodiscard]] SceneMark markScene() const;
+    void noteSceneChanges(const SceneMark& before);
+    // Before nodes are removed with everything under them: all a removal needs, and cheap enough for a brush stroke.
+    void noteNodesRemoved(std::span<const std::string> names);
+    // Around every edit of the composition that may be more than a parameter value: the session puts one around each
+    // tool, a restore and the edit history around what they put back, and a panel around an edit it makes directly.
+    class SceneEditScope {
+    public:
+        explicit SceneEditScope(Engine& engine) : engine_(engine), before_(engine.markScene()) {}
+        ~SceneEditScope() { engine_.noteSceneChanges(before_); }
+        SceneEditScope(const SceneEditScope&) = delete;
+        SceneEditScope& operator=(const SceneEditScope&) = delete;
+
+    private:
+        Engine& engine_;
+        SceneMark before_;
+    };
     // ADR-2171: `project.save_as` into another folder. Every in-memory reference to a file under `from` (audio, clips,
     // stems, environment, shader layers, node assets, the light rig, and the references kept unresolved) is pointed
     // at the same relative path under `to`, where the caller has already copied those files. The decoded content is
@@ -326,7 +355,8 @@ public:
     //   assets_folder  the project's assets/ folder does not exist: create it
     //   relink         a reference to a missing file whose file is now found in the project folder (same name, size
     //                  and hash): point the reference at it
-    //   stem_offset    the stem-set check found one clear lag that lines the stem up with the mix: set the offset
+    //   stem_offset    the stem-set check found one clear place where the stems (target "*", all of them together) or a
+    //                  project's only stem line up with the mix: set the offsets
     struct ProjectFix {
         std::string id;      // kind:target, stable while the project does not change
         std::string kind;
@@ -1834,6 +1864,16 @@ private:
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
     double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
     double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
+    // ADR-3238: the events the scene's contact rules send, published as the staging beats are.
+    struct ContactSignalId {
+        std::string name;
+        signals::SignalId id = signals::kInvalidSignal;
+    };
+    std::vector<ContactSignalId> contactSignals_;
+    std::uint64_t contactSignalsRevision_ = ~std::uint64_t{0}; // of those the trigger clock has
+    void declareContactSignals();
+    // What the step before `renderTime` touched, by signal, and the hardest of it.
+    [[nodiscard]] std::vector<std::pair<signals::SignalId, float>> contactEventsBefore(double renderTime, double step);
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
     [[nodiscard]] std::vector<signals::SignalId> stagingEventsBefore(double renderTime, double step) const;
@@ -1938,8 +1978,14 @@ private:
         bool active = false;
         std::uint64_t projectGeneration = 0;
         nlohmann::json before; // the composition's document when the first edit since then was made
+        // ADR-3276: nodes of the scene file taken out since, as they were (null: before this session). The project
+        // records them by name, so another node that takes such a name would reopen as the file's.
+        std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
+    // under a `RunWrites::Authored`.
+    params::RunWrites runWrites_;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);

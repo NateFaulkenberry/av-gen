@@ -761,11 +761,7 @@
     "simBudget": 2000,
     "wake": {
       "enabled": true,
-      "radius": 1.8,
-      "strength": 8.0,
-      "maxStrength": 40.0,
-      "lead": 0.9,
-      "decay": 0.4
+      "radius": 1.8
     }
   }
 }

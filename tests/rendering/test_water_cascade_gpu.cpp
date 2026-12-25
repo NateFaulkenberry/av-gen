@@ -1,8 +1,8 @@
 // Water on a steep course is a cascade (ADR-985).
 //
 // What these hold the renderer to:
-//   * flat water is byte-identical to the shader with every cascade block removed, tears on or off and
-//     with the whitewater turned up -- on a synthetic sheet and on the QA scene's real river;
+//   * flat water is what the shader with every cascade block removed draws, tears on or off and with the
+//     whitewater turned up -- to the byte on a synthetic sheet, but for rounding on the QA scene's real river;
 //   * a steep sheet is shaded about its own plane: the part of it above the camera's height is drawn as
 //     the part below it is, not as a ceiling seen from under the water;
 //   * the tears fade out on a slope;
@@ -11,11 +11,13 @@
 // The comparison arm is the live shader with the `cascade (ADR-985)` blocks stripped
 // (water_shader_variant.hpp), so it guards exactly those blocks whatever else the file becomes.
 
+#include "support/half_float_steps.hpp"
 #include "support/water_bench.hpp"
 #include "support/water_shader_variant.hpp"
 
 #include "gpu/readback.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -28,6 +30,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace avgen;
@@ -114,7 +117,14 @@ struct View {
     glm::vec3 target;
 };
 
-scene::Scene slabScene(const Slab& slab, const scene::WaterSettings& settings, const View& view) {
+// A box standing in or before the sheet: a rock, or a bank.
+struct Block {
+    glm::vec3 centre;
+    glm::vec3 half;
+};
+
+scene::Scene slabScene(const Slab& slab, const scene::WaterSettings& settings, const View& view,
+                       const Block* block = nullptr) {
     scene::Scene s;
     s.environment.backgroundColor = {0.01f, 0.015f, 0.03f};
     s.camera.position = view.eye;
@@ -127,6 +137,14 @@ scene::Scene slabScene(const Slab& slab, const scene::WaterSettings& settings, c
     scene::Entity& bed = s.addEntity("bed", s.addMesh(slab.mesh(3.0f, false)));
     bed.material.baseColor = {0.02f, 0.03f, 0.03f};
     bed.material.roughness = 1.0f;
+    if (block != nullptr) {
+        scene::Entity& rock = s.addEntity("rock", s.addMesh(scene::makeCube(1.0f)));
+        rock.transform.position = block->centre;
+        rock.transform.scale = block->half;
+        rock.material.baseColor = {0.25f, 0.25f, 0.27f};
+        rock.material.roughness = 0.9f;
+        rock.castsShadow = false; // the bed beside it is then the bed without it
+    }
     scene::Entity& water = s.addEntity("sea", s.addMesh(slab.mesh(0.0f, true)));
     water.style = scene::MeshStyle::Water;
     water.material.program = "sea";
@@ -155,8 +173,8 @@ struct Bench {
     }
 
     gpu::ImageF render(Arm& a, const Slab& slab, const scene::WaterSettings& settings, const View& view,
-                       double seconds = 6.0, bool water = true) {
-        scene::Scene s = slabScene(slab, settings, view);
+                       double seconds = 6.0, bool water = true, const Block* block = nullptr) {
+        scene::Scene s = slabScene(slab, settings, view, block);
         auto toggles = waterQuantitativeToggles();
         toggles.water = water;
         a.renderer->setPassToggles(toggles);
@@ -268,8 +286,8 @@ TEST_CASE("flat water is byte-identical to the shader with no cascade code",
     CHECK(bench.ctx->errorCount() == 0);
 }
 
-TEST_CASE("the QA scene's river is byte-identical to the shader with no cascade code wherever it is flat",
-          "[gpu][renderer][water][cascade][identity]") {
+TEST_CASE("the QA scene's river is what the shader with no cascade code draws wherever it is flat, but for rounding",
+          "[gpu][renderer][water][cascade][rounding]") {
     // The shipped world's river is not flat everywhere: a few slivers of its mesh, at the bank, tilt 13-14
     // degrees across the flow. They no longer take the cascade path (it wants 20 degrees down the flow), but
     // whether some other face ever does is the world's business: a third arm -- the live shader painting
@@ -278,90 +296,110 @@ TEST_CASE("the QA scene's river is byte-identical to the shader with no cascade 
         SKIP("the water QA scene is not present");
     }
     const fs::path strippedDir = strippedCascadeDir();
-    std::string flagged = readWaterShaderSource();
+    const std::string now = readWaterShaderSource();
     const std::string anchor = "    out.color = vec4<f32>(color, alpha);\n";
-    const std::size_t at = flagged.find(anchor);
-    REQUIRE(at != std::string::npos);
-    flagged.insert(at + anchor.size(), "    if (steep > 0.0) { out.color = vec4<f32>(1.0e4, 0.0, 0.0, 1.0); }\n");
-    const fs::path flaggedDir = writeWaterShaderVariant("cascade-flagged", flagged);
+    const fs::path flaggedDir = writeWaterShaderVariant(
+        "cascade-flagged",
+        replaceOnce(now, anchor, anchor + "    if (steep > 0.0) { out.color = vec4<f32>(1.0e4, 0.0, 0.0, 1.0); }\n"));
+    // What cascade code that reaches flat water looks like: each has to break the rule below, or the rule proves nothing.
+    const std::vector<std::pair<std::string, std::string>> mistakes{
+        {"flat water 0.2% steep", replaceOnce(now, "    var steep = 0.0;\n", "    var steep = 0.002;\n")},
+        {"the straight look on flat water too", replaceOnce(now, "    if (steep > 0.0 && nearestBedAt(", "    if (nearestBedAt(")},
+        {"0.2% of a falls' pattern on flat water", replaceOnce(now, "    return select(0.0, 1.0 - smoothstep(kDropFullCos", "    return select(0.002, 1.0 - smoothstep(kDropFullCos")}};
 
     WaterBench bench = WaterBench::make(256, 176);
     WaterBench::Arm live = bench.arm();
     WaterBench::Arm none = bench.arm({strippedDir});
     WaterBench::Arm flag = bench.arm({flaggedDir});
+    std::vector<WaterBench::Arm> wrong;
+    for (std::size_t i = 0; i < mistakes.size(); ++i) {
+        wrong.push_back(bench.arm({writeWaterShaderVariant("cascade-mistake-" + std::to_string(i), mistakes[i].second)}));
+    }
+
+    // The two shaders round a few sums differently (ADR-3198, ADR-3199): at most 14 pixels of a frame, by one step, over
+    // these 20 frames. The mildest mistake above moves many times the limit.
+    constexpr float kMostSteps = 1.0f;
+    constexpr std::size_t kMostPixels = 30;
+    struct Moved {
+        std::vector<std::size_t> flat; // the flat pixels that differ, in order
+        std::vector<float> steps;      // by how much, in steps of a half float
+        std::size_t steep = 0;
+    };
+    const auto moved = [&](WaterBench::Arm& arm) {
+        const gpu::ImageF withCode = bench.render(arm);
+        const gpu::ImageF withoutCode = bench.render(none);
+        const gpu::ImageF steepPixels = bench.render(flag);
+        Moved m;
+        for (std::size_t p = 0; p < withCode.rgba.size(); p += 4) {
+            if (steepPixels.rgba[p] > 5000.0f) {
+                ++m.steep;
+                continue;
+            }
+            float most = 0.0f;
+            for (std::size_t c = 0; c < 4; ++c) {
+                most = std::max(most, halfFloatSteps(withCode.rgba[p + c], withoutCode.rgba[p + c]));
+            }
+            if (most > 0.0f) {
+                m.flat.push_back(p);
+                m.steps.push_back(most);
+            }
+        }
+        return m;
+    };
+    struct Difference {
+        std::size_t pixels = 0;
+        float steps = 0.0f;
+        std::size_t steep = 0;
+        [[nodiscard]] bool isRounding() const { return pixels <= kMostPixels && steps <= kMostSteps; }
+    };
+    // ADR-1563: one pair of renders is not a measurement of the code: about one render in several thousand has a few
+    // dozen sun-glint pixels a few percent off. What the code changes, it changes in every render, so a pixel counts
+    // when it differs in two independent pairs, by the smaller of the two.
+    const auto difference = [&](WaterBench::Arm& arm) {
+        const Moved first = moved(arm);
+        Difference d;
+        d.steep = first.steep;
+        if (first.flat.empty()) {
+            return d;
+        }
+        const Moved again = moved(arm);
+        for (std::size_t i = 0; i < first.flat.size(); ++i) {
+            const auto at = std::lower_bound(again.flat.begin(), again.flat.end(), first.flat[i]);
+            if (at != again.flat.end() && *at == first.flat[i]) {
+                ++d.pixels;
+                d.steps = std::max(d.steps, std::min(first.steps[i], again.steps[static_cast<std::size_t>(at - again.flat.begin())]));
+            }
+        }
+        return d;
+    };
+
     const std::array<View, 2> poses{{{{40.0f, 6.0f, -86.0f}, {12.0f, -1.0f, -108.0f}},
                                      {{20.0f, 34.0f, -96.0f}, {14.0f, 0.0f, -110.0f}}}};
-    std::size_t steepSeen = 0;
+    std::vector<bool> caught(mistakes.size(), false);
     for (const View& pose : poses) {
         bench.aim(pose.eye, pose.target);
-        for (const double seconds : {3.0, 181.0}) {
+        for (int moment = 0; moment < 10; ++moment) {
+            const double seconds = moment < 5 ? 3.0 + 0.5 * moment : 181.0 + 0.5 * (moment - 5);
             bench.hold(seconds);
             bench.scene().waters.at(0).settings.cascade = 1.5f;
-            // ADR-1563: one pair of renders is not a measurement of the code. The renderer is not bit-repeatable
-            // under GPU contention: about one render in several thousand comes back with a few dozen sun-glint
-            // pixels a few percent off what the same renderer draws for the same frame every other time (seen on
-            // the live, the stripped and the flagged arm alike). A pixel the cascade code changes is changed in
-            // every render; so a flat pixel counts against the code only when it differs in two independent
-            // renders of both shaders, and one that differs once is reported, not failed.
-            const auto flatDifferences = [&](std::size_t& moved, std::size_t& steep, std::string& detail) {
-                const gpu::ImageF withCode = bench.render(live);
-                const gpu::ImageF withoutCode = bench.render(none);
-                const gpu::ImageF steepPixels = bench.render(flag);
-                std::vector<std::size_t> flat;
-                moved = 0;
-                steep = 0;
-                for (std::size_t i = 0; i < static_cast<std::size_t>(withCode.width) * withCode.height; ++i) {
-                    const bool isSteep = steepPixels.rgba[i * 4] > 5000.0f;
-                    bool differs = false;
-                    for (int c = 0; c < 4; ++c) {
-                        differs = differs || withCode.rgba[i * 4 + c] != withoutCode.rgba[i * 4 + c];
-                    }
-                    steep += isSteep ? 1 : 0;
-                    moved += differs ? 1 : 0;
-                    if (differs && !isSteep) {
-                        flat.push_back(i);
-                        if (detail.size() < 400) {
-                            const float* a = &withCode.rgba[i * 4];
-                            const float* b = &withoutCode.rgba[i * 4];
-                            detail += fmt::format(" [{},{}: {:.6g},{:.6g},{:.6g} vs {:.6g},{:.6g},{:.6g}]",
-                                                  i % withCode.width, i / withCode.width, a[0], a[1], a[2], b[0], b[1],
-                                                  b[2]);
-                        }
-                    }
-                }
-                return flat;
-            };
-            std::size_t moved = 0;
-            std::size_t steep = 0;
-            std::string firstDetail;
-            const std::vector<std::size_t> firstFlat = flatDifferences(moved, steep, firstDetail);
-            std::size_t movedFlat = 0;
-            if (!firstFlat.empty()) {
-                std::size_t movedAgain = 0;
-                std::size_t steepAgain = 0;
-                std::string againDetail;
-                const std::vector<std::size_t> againFlat = flatDifferences(movedAgain, steepAgain, againDetail);
-                for (const std::size_t i : firstFlat) {
-                    movedFlat += std::binary_search(againFlat.begin(), againFlat.end(), i) ? 1 : 0;
-                }
-                if (movedFlat == 0) {
-                    WARN(fmt::format("pose ({:.0f},{:.0f},{:.0f}) at {} s: {} flat pixel(s) differed in one render and "
-                                     "not in a second (render noise, ADR-1563):{}",
-                                     pose.eye.x, pose.eye.y, pose.eye.z, seconds, firstFlat.size(), firstDetail));
-                }
-            }
-            INFO("flat pixels that moved in the first pair:" << firstDetail);
+            const Difference d = difference(live);
             const std::size_t water = countMask(waterMask(bench.render(live), bench.renderDry(live)));
-            steepSeen += steep;
-            INFO(fmt::format("pose ({:.0f},{:.0f},{:.0f}) at {} s: {} water pixels, {} on steep triangles, {} "
-                             "changed, {} of them flat",
-                             pose.eye.x, pose.eye.y, pose.eye.z, seconds, water, steep, moved, movedFlat));
+            INFO(fmt::format("pose ({:.0f},{:.0f},{:.0f}) at {} s: {} water pixels, {} of them steep; {} flat ones differ, "
+                             "the largest by {} steps of a half float",
+                             pose.eye.x, pose.eye.y, pose.eye.z, seconds, water, d.steep, d.pixels, d.steps));
             REQUIRE(water > 500);
-            CHECK(movedFlat == 0);
+            CHECK(d.isRounding());
+            for (std::size_t i = 0; moment == 0 && i < wrong.size(); ++i) {
+                const Difference m = difference(wrong[i]);
+                UNSCOPED_INFO(mistakes[i].first << ": " << m.pixels << " pixels, " << m.steps << " steps");
+                caught[i] = caught[i] || !m.isRounding();
+            }
         }
     }
-    // Whether the poses see any steep sliver is the world's business, not this test's; say which it was.
-    INFO(steepSeen << " steep pixels over the four frames");
+    for (std::size_t i = 0; i < mistakes.size(); ++i) {
+        INFO("a deliberate mistake, " << mistakes[i].first << ", has to break the rule");
+        CHECK(caught[i]);
+    }
     CHECK(bench.ctx->errorCount() == 0);
 }
 
@@ -429,6 +467,121 @@ TEST_CASE("past 30 degrees the tears reach nothing", "[gpu][renderer][water][cas
     INFO(fmt::format("what the tears change on a 35-degree sheet without the cascade code: {:.3g}", oldTears));
     CHECK(gpu::hashImage(liveTorn) == gpu::hashImage(liveTrace));
     CHECK(oldTears > 1e-4);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+TEST_CASE("the pattern on a face too steep for the plan view is not drawn out down it", "[gpu][renderer][water][cascade][drop]") {
+    // ADR-3199. The ripples are as long as they are wide, so on a sheet seen square on a pattern laid at its true size
+    // changes about as fast down the face as across it. Laid in plan on a 72-degree face it is three times as long.
+    const fs::path planDir = writeWaterShaderVariant(
+        "plan-only", replaceOnce(readWaterShaderSource(),
+                                 "    return select(0.0, 1.0 - smoothstep(kDropFullCos, kDropStartCos, up.y), steep >= 1.0);",
+                                 "    return 0.0;"));
+    Bench bench = makeBench();
+    Arm live = bench.arm();
+    Arm plan = bench.arm({planDir});
+    scene::WaterSettings w = cascadeSettings();
+    w.ripple = 0.4f;
+    w.specular = 0.0f;
+    const auto drawnOut = [&](Arm& a, float degrees, float cascade) {
+        Slab slab{};
+        slab.degrees = degrees;
+        w.cascade = cascade;
+        const View facing{slab.centre() + slab.up() * 12.0f, slab.centre()};
+        const std::vector<float> l = luminance(bench.render(a, slab, w, facing));
+        const std::uint32_t n = bench.size;
+        double across = 0.0;
+        double along = 0.0;
+        for (std::uint32_t y = 8; y + 9 < n; ++y) {
+            for (std::uint32_t x = 8; x + 9 < n; ++x) {
+                const float c = l[static_cast<std::size_t>(y) * n + x];
+                across += std::fabs(l[static_cast<std::size_t>(y) * n + x + 1] - c);
+                along += std::fabs(l[static_cast<std::size_t>(y + 1) * n + x] - c);
+            }
+        }
+        REQUIRE(along > 0.0);
+        return across / along;
+    };
+    const double level = drawnOut(live, 0.0f, 0.0f);
+    const double now = drawnOut(live, 72.0f, 0.0f), before = drawnOut(plan, 72.0f, 0.0f);
+    INFO("change across over change along: level " << level << ", steep " << now << ", steep laid in plan " << before);
+    CHECK(now < 1.5 * level);
+    CHECK(now > 0.5 * level);
+    CHECK(before > 1.8 * now); // the control
+    // The whitewater's strands do run down the face; they are strands, not the long rings of the plan view.
+    const double strands = drawnOut(live, 72.0f, 1.0f), rings = drawnOut(plan, 72.0f, 1.0f);
+    INFO("with the whitewater: " << strands << ", laid in plan " << rings);
+    CHECK(strands > 1.3);
+    CHECK(rings > 1.3 * strands);
+
+    // ADR-985's falls are not so steep, and draw what they drew.
+    Slab gentle{};
+    gentle.degrees = 44.0f;
+    w.cascade = 1.0f;
+    const View facing{gentle.centre() + gentle.up() * 12.0f, gentle.centre()};
+    CHECK(meanAbsDifference(bench.render(live, gentle, w, facing), bench.render(plan, gentle, w, facing)) < 1e-6);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+TEST_CASE("a rock before a falls, a rock in it and its bank cut no hole in the sheet", "[gpu][renderer][water][cascade][drop][refracted-foreground]") {
+    // ADR-3199. The refracted look behind the sheet can land on what stands in front of it, where there is no water to
+    // measure: the sheet vanished there, in an outline of the rock that changed with every ripple.
+    const fs::path oldDir = writeWaterShaderVariant(
+        "bent-foreground", replaceOnce(readWaterShaderSource(), "if (steep > 0.0 && nearestBedAt(distorted) < viewDepth + water.shore.y) {", "if (false) {"));
+    Bench bench = makeBench();
+    Arm live = bench.arm();
+    Arm before = bench.arm({oldDir});
+    Slab slab{};
+    slab.degrees = 72.0f;
+    slab.length = 12.0f;
+    const View facing{slab.centre() + slab.up() * 12.0f, slab.centre()};
+    const View aside{slab.centre() + slab.up() * 9.0f + glm::vec3(-9.0f, 0.0f, 0.0f), slab.centre()}; // along the bank
+    scene::WaterSettings w = cascadeSettings();
+    w.cascade = 1.0f;
+    w.ripple = 0.4f;
+    w.refraction = 0.4f;
+    w.edgeFade = 0.12f;
+    w.transmission = 0.7f;
+    scene::WaterSettings unbent = w;
+    unbent.refraction = 0.0f;
+
+    struct Case {
+        const char* name;
+        Block block;
+        View view;
+        std::size_t mostHoles;   // measured: 0 in all three
+        std::size_t leastBefore; // the control; measured: 114, 157 and 554
+    };
+    const std::array<Case, 3> cases{{{"a rock before the sheet", {slab.centre() + slab.up() * 1.5f, {1.2f, 1.2f, 0.4f}}, facing, 10, 60},
+                                     {"a rock half in the sheet", {slab.centre(), {1.2f, 1.2f, 0.8f}}, facing, 10, 80},
+                                     {"a bank up one side", {slab.centre() + glm::vec3(6.0f, 0.0f, 0.0f), {3.0f, 8.0f, 6.0f}}, aside, 10, 250}}};
+    for (const Case& c : cases) {
+        // The same water without the bend is there wherever the rock does not hide it; where only the bent one is not,
+        // it was cut away.
+        const auto holes = [&](Arm& a, double seconds) {
+            const gpu::ImageF wet = bench.render(a, slab, w, c.view, seconds, true, &c.block);
+            dumpWater(wet, fmt::format("foreground-{}-{}", &c - cases.data(), &a == &live ? "now" : "bent"));
+            const gpu::ImageF dry = bench.render(a, slab, w, c.view, seconds, false, &c.block);
+            const gpu::ImageF straight = bench.render(a, slab, unbent, c.view, seconds, true, &c.block);
+            std::size_t n = 0;
+            for (std::size_t p = 0; p < wet.rgba.size(); p += 4) {
+                const auto away = [&](const gpu::ImageF& x, const gpu::ImageF& y) {
+                    return std::fabs(x.rgba[p] - y.rgba[p]) + std::fabs(x.rgba[p + 1] - y.rgba[p + 1]) +
+                           std::fabs(x.rgba[p + 2] - y.rgba[p + 2]);
+                };
+                n += away(straight, dry) > 0.02f && away(wet, dry) < 0.2f * away(straight, dry) ? 1 : 0;
+            }
+            return n;
+        };
+        std::size_t now = 0, was = 0;
+        for (const double seconds : {6.0, 6.2, 6.4}) {
+            now = std::max(now, holes(live, seconds));
+            was = std::max(was, holes(before, seconds));
+        }
+        INFO(c.name << ": " << now << " px of the sheet missing beside it, " << was << " with the bent look");
+        CHECK(now <= c.mostHoles);
+        CHECK(was >= c.leastBefore); // the control
+    }
     CHECK(bench.ctx->errorCount() == 0);
 }
 

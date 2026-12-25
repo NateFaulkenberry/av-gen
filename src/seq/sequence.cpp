@@ -737,6 +737,72 @@ const char* clipPlaybackName(ClipPlayback playback) {
     return "auto";
 }
 
+namespace {
+json plannedContactsToJson(const std::vector<PlannedContact>& list) {
+    const auto vec = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
+    json out = json::array();
+    for (const PlannedContact& c : list) {
+        json e{{"from", c.from}, {"to", c.to}, {"joint", c.joint}, {"point", vec(c.point)},
+               {"with", {{"actor", c.withActor}, {"joint", c.withJoint}, {"point", vec(c.withPoint)}}}};
+        if (!c.part.empty()) {
+            e["part"] = c.part;
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+} // namespace
+
+Result<std::vector<PlannedContact>> plannedContactsFromJson(const json& list) {
+    const auto name = [](const json& e, const char* key, std::string& out) {
+        const auto it = e.find(key);
+        if (it == e.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
+            return false;
+        }
+        out = it->get<std::string>();
+        return true;
+    };
+    const auto point = [](const json& e, glm::vec3& out) {
+        const auto it = e.find("point");
+        if (it == e.end()) {
+            return true;
+        }
+        if (!it->is_array() || it->size() != 3 || !(*it)[0].is_number() || !(*it)[1].is_number() || !(*it)[2].is_number()) {
+            return false;
+        }
+        out = {(*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>()};
+        return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+    };
+    if (!list.is_array()) {
+        return fail("a clip cue's contacts must be a list");
+    }
+    std::vector<PlannedContact> out;
+    for (const json& e : list) {
+        PlannedContact c;
+        const auto number = [&](const char* key, double& to) {
+            const auto it = e.find(key);
+            if (it == e.end() || !it->is_number()) {
+                return false;
+            }
+            to = it->get<double>();
+            return std::isfinite(to) && to >= 0.0;
+        };
+        if (!e.is_object() || !number("from", c.from) || !number("to", c.to) || !(c.to > c.from)) {
+            return fail("a planned contact needs from and to, seconds of the clip, with from before to");
+        }
+        const auto with = e.find("with");
+        if (!name(e, "joint", c.joint) || !point(e, c.point) || with == e.end() || !with->is_object() ||
+            !name(*with, "actor", c.withActor) || !name(*with, "joint", c.withJoint) || !point(*with, c.withPoint)) {
+            return fail("a planned contact needs a joint, and with: the other's actor and joint; a point is three numbers in the joint's space");
+        }
+        if (const auto part = e.find("part"); part != e.end() && !name(e, "part", c.part)) {
+            return fail("a planned contact's part is a name");
+        }
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 const char* poseAdjustName(PoseAdjust adjust) {
     switch (adjust) {
     case PoseAdjust::Fit: return "fit";
@@ -2023,6 +2089,9 @@ json actorToJson(const Actor& a) {
         if (c.adjust != PoseAdjust::Fit) {
             e["adjust"] = poseAdjustName(c.adjust); // ADR-3280: absent is "fit"
         }
+        if (!c.contacts.empty()) {
+            e["contacts"] = plannedContactsToJson(c.contacts); // ADR-3284
+        }
         clips.push_back(std::move(e));
     }
     json j{{"id", a.id},
@@ -2122,6 +2191,13 @@ Result<Actor> actorFromJson(const json& j) {
                     log::warn("actor '{}': clip cue at {:.2f} s: adjust must be \"fit\", \"height\" or \"final\"; "
                               "\"fit\" is used",
                               a.id, c.timeSeconds);
+                }
+            }
+            if (const auto contacts = e.find("contacts"); contacts != e.end()) { // ADR-3284, and as `adjust`: said, not fatal
+                if (auto parsed = plannedContactsFromJson(*contacts)) {
+                    c.contacts = std::move(*parsed);
+                } else {
+                    log::warn("actor '{}': clip cue at {:.2f} s: {}; its contacts are left out", a.id, c.timeSeconds, parsed.error().message);
                 }
             }
             a.clips.push_back(c);

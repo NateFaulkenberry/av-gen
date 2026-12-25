@@ -18,9 +18,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -42,7 +44,8 @@ constexpr std::size_t kMostNames = 1000;
 constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
-const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "turn", "stretch", "floor", "reach", "loop", "length", "engine"};
+const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
+                                         "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -360,6 +363,8 @@ struct Character {
     json roles;
     std::vector<std::string> clips;
     std::vector<std::string> bones;
+    std::vector<std::string> shapes; // the face's
+    std::vector<std::string> skin;   // the meshes that are skin; empty: all of them
     float facing = 0.0f;
     float unit = 1.0f;
 };
@@ -377,6 +382,8 @@ Character character(const Project& project, const std::string& name) {
         c.roles = rolesIn(j.at("roles"));
         c.clips = namesIn(j.at("clips"));
         c.bones = namesIn(j.at("bones"));
+        c.shapes = namesIn(j.value("shapes", json::array()));
+        c.skin = namesIn(j.value("skin", json::array()));
         c.facing = static_cast<float>(numberIn(j.at("facing"), -360.0, 360.0));
         c.unit = static_cast<float>(numberIn(j.at("unit"), 1.0e-4, 1.0e4));
     } catch (const std::exception& e) {
@@ -389,7 +396,7 @@ Character character(const Project& project, const std::string& name) {
     return c;
 }
 
-json characterJob(const Character& c) { return json{{"name", c.name}, {"model", c.model.string()}, {"roles", c.roles}}; }
+json characterJob(const Character& c) { return json{{"name", c.name}, {"model", c.model.string()}, {"roles", c.roles}, {"skin", c.skin}}; }
 
 std::set<std::string> motionNames(const Project& project) {
     std::set<std::string> out;
@@ -432,6 +439,7 @@ struct Take {
     json spec;             // the performance
     std::string modelSha;
     json credit = json::array();
+    json stage; // null for one made alone
 };
 
 int lastTake(const Project& project, const fs::path& below) {
@@ -459,6 +467,7 @@ Take readTake(const Project& project, const std::string& who, const std::string&
     t.spec = j.value("performance", json::object());
     t.modelSha = j.value("modelSha256", std::string{});
     t.credit = j.value("credit", json::array());
+    t.stage = j.value("stage", json());
     auto made = readMadeTake(record(folder, "made.json", kMadeCap, "what the take holds"));
     if (!made) {
         refuse(ToolErrorCode::FailedPrecondition, made.error().message, "make the take again");
@@ -480,13 +489,19 @@ int takeArgument(const json& args) {
 }
 
 PerformanceReport measure(const fs::path& glb, const MadeTake& made, const json& spec) {
-    std::vector<double> strikes;
+    Meant meant;
     for (const json& p : spec.value("poses", json::array())) {
         if (p.is_object() && p.value("strike", false)) {
-            strikes.push_back(p.value("at", 0.0));
+            meant.strikes.push_back(p.value("at", 0.0));
         }
     }
-    auto r = checkTake(glb, made, strikes, spec.value("loop", false));
+    for (const json& l : spec.value("layers", json::array())) {
+        if (l.is_object() && l.contains("tremble")) {
+            meant.trembles.emplace_back(numberIn(l.at("tremble").at(0), 0.0, kPerformanceMaxSeconds), numberIn(l.at("tremble").at(1), 0.0, kPerformanceMaxSeconds));
+        }
+    }
+    meant.loop = spec.value("loop", false);
+    auto r = checkTake(glb, made, meant);
     if (!r) {
         refuse(ToolErrorCode::Internal, "the take cannot be read by the engine: " + r.error().message);
     }
@@ -517,12 +532,24 @@ api::CallResult answer(json value, std::string summary) {
 // ---- the tools ----
 
 api::CallResult inspectCharacter(const json& args, const Project& project, const CharacterRun& run) {
-    onlyKeys(args, {"model", "name", "roles"});
+    onlyKeys(args, {"model", "name", "roles", "skin"});
     const std::string name = plainName(args, "name");
     const fs::path model = projectFile(project, text(args, "model", 1000, true), {".glb"});
     const json roles = args.contains("roles") ? rolesArgument(args.at("roles")) : json::object();
+    std::vector<std::string> skin;
+    if (args.contains("skin")) {
+        if (!args.at("skin").is_array() || args.at("skin").empty() || args.at("skin").size() > 40) {
+            bad("`skin` is not a list of the model's meshes");
+        }
+        for (const json& s : args.at("skin")) {
+            if (!s.is_string() || s.get<std::string>().empty() || s.get<std::string>().size() > 200) {
+                bad("`skin` holds something that is not a mesh's name");
+            }
+            skin.push_back(s.get<std::string>());
+        }
+    }
     const RunFolder folder(project, fs::path("characters") / name);
-    json got = runJob(run, "character", json{{"name", name}, {"model", model.string()}, {"roles", roles}, {"picture", (folder.path() / "controls.png").string()}},
+    json got = runJob(run, "character", json{{"name", name}, {"model", model.string()}, {"roles", roles}, {"skin", skin}, {"picture", (folder.path() / "controls.png").string()}},
                       folder, 300);
     try {
         const std::vector<std::string> bones = namesIn(got.at("boneNames"));
@@ -538,7 +565,7 @@ api::CallResult inspectCharacter(const json& args, const Project& project, const
         for (const json& c : got.at("clips")) {
             clips.push_back(nameIn(c.at("name")));
         }
-        json keep{{"version", 1}, {"model", inProject(project, model)}, {"sha256", hashOf(model)}, {"roles", found}, {"clips", namesIn(json(clips))}, {"bones", bones},
+        json keep{{"version", 1}, {"model", inProject(project, model)}, {"sha256", hashOf(model)}, {"roles", found}, {"clips", namesIn(json(clips))}, {"bones", bones}, {"shapes", namesIn(got.value("shapes", json::array()))}, {"skin", skin},
                   {"facing", numberIn(got.at("facing"), -360.0, 360.0)}, {"unit", numberIn(got.at("unit"), 1.0e-4, 1.0e4)}};
         const std::string picture = name + "_controls.png";
         keepPicture(project, folder, "controls.png", picture);
@@ -618,58 +645,350 @@ api::CallResult addMotion(const json& args, const Project& project, const Charac
     return answer(std::move(got), fmt::format("added the motion '{}'", name));
 }
 
+// A take on a shared stage (ADR-3285): who else was in it and what their hands did. Kept in each of the takes.
+// Its record: `place` by character (at [x, z], heading, scale) and `meets` by name (from, to, hands [[who, side], [who, side]]).
+
+// Where a take's character stands, and one of its hands.
+Palm palmOf(const Take& take, const Character& who, const std::string& side, const json& place) {
+    Palm p;
+    p.glb = take.glb;
+    p.made = &take.made;
+    for (const auto& [part, bone] : who.roles.at("joints").items()) {
+        if (!part.ends_with("." + side)) {
+            continue;
+        }
+        const std::string limb = part.substr(0, part.size() - 2);
+        if (limb == "hand") {
+            p.joint = bone.get<std::string>();
+            p.joints.push_back(p.joint);
+        } else if (std::isdigit(static_cast<unsigned char>(limb.back())) != 0) { // index2
+            p.joints.push_back(bone.get<std::string>());
+        }
+    }
+    p.skin = who.skin;
+    p.at = glm::vec2(static_cast<float>(numberIn(place.at("at").at(0), -1.0e5, 1.0e5)), static_cast<float>(numberIn(place.at("at").at(1), -1.0e5, 1.0e5)));
+    p.turn = static_cast<float>(numberIn(place.at("heading"), -720.0, 720.0)) - take.made.facing;
+    p.scale = static_cast<float>(numberIn(place.at("scale"), 1.0e-4, 1.0e4));
+    return p;
+}
+
+// The arms, and what of the body they could go into.
+std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& who) {
+    std::map<std::string, BodyPart> arms;
+    std::map<std::string, BodyPart> body;
+    const auto put = [](std::map<std::string, BodyPart>& to, const std::string& name, const json& bone, bool first) {
+        BodyPart& p = to[name];
+        p.name = name;
+        p.joints.insert(first ? p.joints.begin() : p.joints.end(), bone.get<std::string>());
+    };
+    for (const auto& [part, bone] : who.roles.at("joints").items()) {
+        const bool sided = part.ends_with(".L") || part.ends_with(".R");
+        const std::string limb = sided ? part.substr(0, part.size() - 2) : part;
+        const std::string side = part.ends_with(".L") ? "left" : "right";
+        if (limb == "hand" || std::isdigit(static_cast<unsigned char>(limb.back())) != 0) {
+            put(arms, fmt::format("the {} hand", side), bone, limb == "hand");
+        } else if (limb == "forearm") {
+            put(arms, fmt::format("the {} forearm", side), bone, true);
+        } else if (limb == "thigh" || limb == "shin") {
+            put(body, fmt::format("the {} leg", side), bone, limb == "thigh");
+        } else if (limb == "head") {
+            put(body, "the head", bone, true);
+        } else if (limb == "hips") {
+            put(body, "the trunk", bone, true);
+        }
+    }
+    for (const json& bone : who.roles.at("spine")) {
+        put(body, "the trunk", bone, false);
+    }
+    std::pair<std::vector<BodyPart>, std::vector<BodyPart>> out;
+    for (auto& [name, p] : arms) {
+        out.first.push_back(std::move(p));
+    }
+    for (auto& [name, p] : body) {
+        out.second.push_back(std::move(p));
+    }
+    return out;
+}
+
+std::vector<ArmJoints> armsOf(const Character& who) {
+    const json& joints = who.roles.at("joints");
+    const json& spine = who.roles.at("spine");
+    const std::string chest = spine.empty() ? joints.value("hips", std::string{}) : spine.back().get<std::string>();
+    std::vector<ArmJoints> out;
+    for (const std::string side : {"L", "R"}) {
+        const auto of = [&](const std::string& part) { return joints.value(part + "." + side, std::string{}); };
+        const std::string middle = of("middle1");
+        out.push_back({side, of("upperarm"), of("forearm"), of("hand"), of("index1"), middle.empty() ? of("index1") : middle, of("pinky1"), chest});
+    }
+    return out;
+}
+
+StageBox boxOf(const json& t) {
+    const auto n = [](const json& v) { return static_cast<float>(numberIn(v, -1.0e5, 1.0e5)); };
+    return {.at = {n(t.at("at").at(0)), n(t.at("at").at(1))}, .size = {n(t.at("size").at(0)), n(t.at("size").at(1)), n(t.at("size").at(2))}, .up = n(t.at("up")),
+            .turn = n(t.at("heading"))};
+}
+
+struct Measured {
+    PerformanceReport report;
+    json contacts = json::array(); // each meeting this take is in: who, joints, points
+};
+
+// The take alone, and against the others of its stage.
+Measured measureTake(const Project& project, const Take& take, const std::string& who, const std::string& name) {
+    Measured out;
+    out.report = measure(take.glb, take.made, take.spec);
+    const Character body = character(project, who);
+    const auto [arms, rest] = bodyOf(body);
+    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest)) {
+        findInside(out.report, take.made, *inside);
+    } else {
+        out.report.notes.push_back(fmt::format("whether the arms go into the body cannot be measured: {}", inside.error().message));
+    }
+    if (const auto moves = measureArms(take.glb, take.made, armsOf(body))) {
+        findArms(out.report, take.made, *moves);
+    } else {
+        out.report.notes.push_back(fmt::format("how the arms turn cannot be measured: {}", moves.error().message));
+    }
+    const json& joints = body.roles.at("joints");
+    const json& spine = body.roles.at("spine");
+    if (const std::string head = joints.value("head", std::string{}); !head.empty() && !spine.empty()) {
+        if (const auto held = findHead(out.report, take.glb, take.made, head, spine.back().get<std::string>()); !held) {
+            out.report.notes.push_back(fmt::format("how the head moves cannot be measured: {}", held.error().message));
+        }
+    }
+    if (!take.stage.is_object()) {
+        return out;
+    }
+    const json things = take.stage.value("things", json::object());
+    json through = json::object();
+    for (const auto& [thing, box] : things.items()) { // a body leaning on a wall is not to be in it
+        constexpr float kThrough = 0.01f;
+        const auto deep = measureThrough(palmOf(take, character(project, who), "L", take.stage.at("place").at(who)), boxOf(box));
+        if (!deep) {
+            out.report.findings.push_back({"through", fmt::format("whether the body goes into '{}' cannot be measured: {}", thing, deep.error().message), 0.0, {}});
+            continue;
+        }
+        through[thing] = std::round(deep->inside * 1000.0f);
+        if (deep->inside > kThrough) {
+            out.report.findings.push_back({"through", fmt::format("the body goes {:.0f} mm into '{}'", deep->inside * 1000.0f, thing), deep->at, {}});
+        }
+    }
+    if (!through.empty()) {
+        out.report.measured["throughMm"] = std::move(through);
+    }
+    if (!take.stage.contains("meets") || take.stage.at("meets").empty()) {
+        return out;
+    }
+    const auto say = [&](std::string what, double at) { out.report.findings.push_back({"meet", std::move(what), at, {}}); };
+    json seen = json::array();
+    for (const auto& [meeting, m] : take.stage.at("meets").items()) {
+        const double from = numberIn(m.at("from"), 0.0, kPerformanceMaxSeconds);
+        const double to = numberIn(m.at("to"), 0.0, kPerformanceMaxSeconds);
+        const std::array<std::string, 2> whose{nameIn(m.at("hands").at(0).at(0)), nameIn(m.at("hands").at(1).at(0))};
+        if (whose[0] != who && whose[1] != who) {
+            continue;
+        }
+        const std::string& other = whose[0] == who ? whose[1] : whose[0];
+        if (!plainAssetName(other)) {
+            refuse(ToolErrorCode::FailedPrecondition, "the take's record names nobody", "build it again");
+        }
+        const Character me = character(project, who);
+        const bool thing = things.contains(other);
+        std::array<Palm, 2> palms;
+        std::optional<Take> theirs;
+        if (thing) {
+            palms[0] = palmOf(take, me, nameIn(m.at("hands").at(0).at(1)), take.stage.at("place").at(who));
+        } else {
+            theirs = readTake(project, other, name, take.number); // the same number: they were made together
+            const Character they = character(project, other);
+            for (std::size_t k = 0; k < 2; ++k) {
+                const bool mine = whose[k] == who;
+                palms[k] = palmOf(mine ? take : *theirs, mine ? me : they, nameIn(m.at("hands").at(k).at(1)), take.stage.at("place").at(whose[k]));
+            }
+        }
+        const auto met = thing ? measurePalm(palms[0], boxOf(things.at(other)), from, to) : measurePalms(palms[0], palms[1], from, to);
+        if (!met) {
+            say(fmt::format("the meeting '{}' cannot be measured: {}", meeting, met.error().message), from);
+            continue;
+        }
+        const float reach = palmReach(met->height);
+        const PalmMeeting::Moment* worst = &met->moments.front();
+        for (const PalmMeeting::Moment& x : met->moments) {
+            if (std::max(x.apart, x.inside) > std::max(worst->apart, worst->inside)) {
+                worst = &x;
+            }
+        }
+        if (std::max(worst->apart, worst->inside) > reach) {
+            const std::string side = thing ? fmt::format("'{}'", other) : std::string("the other");
+            say(worst->inside > worst->apart
+                    ? fmt::format("in '{}' one hand is {:.0f} mm inside {} at {:.2f} s", meeting, worst->inside * 1000.0f, side, worst->at)
+                    : fmt::format("in '{}' the hand is {:.0f} mm apart from {} at {:.2f} s: it cannot get there, bring the two closer or move the point",
+                                  meeting, worst->apart * 1000.0f, side, worst->at),
+                worst->at);
+        }
+        const auto slid = std::ranges::max_element(met->moments, {}, &PalmMeeting::Moment::moved);
+        const bool pushed = m.contains("push");
+        if (thing && !pushed && slid->moved > reach) {
+            say(fmt::format("in '{}' the hand slides {:.0f} mm on '{}' while it should lie still", meeting, slid->moved * 1000.0f, other), slid->at);
+        }
+        json moments = json::array();
+        for (const PalmMeeting::Moment& x : met->moments) {
+            moments.push_back({{"at", std::round(x.at * 1000.0) / 1000.0}, {"apartMm", std::round(x.apart * 10000.0f) / 10.0f}, {"insideMm", std::round(x.inside * 10000.0f) / 10.0f}});
+        }
+        seen.push_back({{"meet", meeting}, {"with", other}, {"allowedMm", std::round(reach * 10000.0f) / 10.0f}, {"moments", std::move(moments)}});
+        if (thing) {
+            seen.back()["movedMm"] = std::round(slid->moved * 10000.0f) / 10.0f;
+            continue; // the scene's contact log records touches between characters
+        }
+        const auto point = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
+        out.contacts.push_back({{"from", from}, {"to", to}, {"first", whose[0]}, {"second", whose[1]}, {"joint", palms[0].joint}, {"point", point(met->first)},
+                                {"otherJoint", palms[1].joint}, {"otherPoint", point(met->second)}});
+    }
+    out.report.measured["meets"] = std::move(seen);
+    return out;
+}
+
+// One character, or several on one clock and one stage. Each of them gets its own take, all with the same number.
 api::CallResult build(const json& args, const Project& project, const CharacterRun& run) {
-    onlyKeys(args, {"character", "name", "performance"});
-    const Character who = character(project, plainName(args, "character"));
+    onlyKeys(args, {"character", "name", "performance", "cast", "place", "meets", "things"});
     const std::string name = plainName(args, "name");
-    if (std::ranges::find(who.clips, name) != who.clips.end()) {
-        bad(fmt::format("the character came with a clip '{}'", name), "give the performance another name");
+    const bool together = args.contains("cast");
+    std::vector<std::pair<Character, json>> cast; // with the performance as it was given
+    if (together) {
+        if (args.contains("character") || args.contains("performance")) {
+            bad("give either `character` and `performance`, or `cast` with a performance for each");
+        }
+        const json& given = args.at("cast");
+        if (!given.is_object() || given.size() < (args.contains("things") ? 1U : 2U) || given.size() > 4) {
+            bad("`cast` is not an object with a performance for each of 2 to 4 characters, by name (or 1, with `things`)");
+        }
+        for (const auto& [who, performance] : given.items()) {
+            if (!plainAssetName(who)) {
+                bad("`cast` has a character with no plain name");
+            }
+            cast.emplace_back(character(project, who), performance);
+        }
+    } else {
+        if (args.contains("place") || args.contains("meets") || args.contains("things")) {
+            bad("`place`, `meets` and `things` are for a `cast`");
+        }
+        cast.emplace_back(character(project, plainName(args, "character")), args.value("performance", json()));
     }
-    PerformanceRules rules;
-    rules.motions = motionNames(project);
-    rules.ownClips = {who.clips.begin(), who.clips.end()};
-    rules.bones = {who.bones.begin(), who.bones.end()};
-    const CheckedPerformance p = checkPerformance(args.value("performance", json()), rules);
-    if (!p.problems.empty()) {
-        refuse(ToolErrorCode::InvalidArguments, fmt::format("the performance is not right: {}", fmt::join(p.problems, "; ")),
-               "the character-performance skill has every field", json{{"problems", p.problems}});
+    std::set<std::string> names;
+    double shortest = kPerformanceMaxSeconds;
+    for (const auto& [who, performance] : cast) {
+        names.insert(who.name);
+        if (std::ranges::find(who.clips, name) != who.clips.end()) {
+            bad(fmt::format("the character came with a clip '{}'", name), "give the performance another name");
+        }
+        if (performance.is_object() && performance.contains("seconds") && performance.at("seconds").is_number()) {
+            shortest = std::min(shortest, performance.at("seconds").get<double>());
+        }
     }
-    json motions = json::object();
-    json credit = json::array();
-    for (const std::string& c : p.clips) {
-        motions[c] = c.starts_with("own:") ? json{{"own", true}, {"clip", c.substr(4)}} : motionJob(project, c, credit);
+    std::vector<std::string> problems;
+    CheckedStage stage;
+    if (together) {
+        stage = checkStage(args.value("place", json()), args.value("meets", json()), args.value("things", json()), names, shortest);
+        problems = stage.problems;
+    } else {
+        stage.place[cast.front().first.name] = json{{"at", json::array({0.0, 0.0})}, {"heading", 0.0}, {"scale", 1.0}};
     }
-    const fs::path below = fs::path("performances") / who.name / name;
-    const int number = lastTake(project, below) + 1;
+    std::vector<CheckedPerformance> checked;
+    for (const auto& [who, performance] : cast) {
+        PerformanceRules rules;
+        rules.motions = motionNames(project);
+        rules.ownClips = {who.clips.begin(), who.clips.end()};
+        rules.bones = {who.bones.begin(), who.bones.end()};
+        rules.shapes = {who.shapes.begin(), who.shapes.end()};
+        rules.others = names;
+        rules.others.erase(who.name);
+        if (problems.empty()) {
+            for (const auto& [meeting, m] : stage.meets.items()) {
+                for (const json& hand : m.at("hands")) {
+                    if (hand.at(0) == who.name) {
+                        rules.meets[hand.at(1).get<std::string>()][meeting] = {m.at("from").get<double>(), m.at("to").get<double>()};
+                    }
+                }
+            }
+        }
+        checked.push_back(checkPerformance(performance, rules));
+        for (const std::string& p : checked.back().problems) {
+            problems.push_back(together ? who.name + ": " + p : p);
+        }
+    }
+    if (!problems.empty()) {
+        refuse(ToolErrorCode::InvalidArguments, fmt::format("the performance is not right: {}", fmt::join(problems, "; ")),
+               "the character-performance skill has every field", json{{"problems", problems}});
+    }
+    int number = 1;
+    for (const auto& [who, unused] : cast) {
+        number = std::max(number, lastTake(project, fs::path("performances") / who.name / name) + 1);
+    }
     if (number > kMostTakes) {
         refuse(ToolErrorCode::FailedPrecondition, "there are too many takes of this performance", "give it another name");
     }
-    RunFolder folder(project, below);
-    const json got = runJob(run, "take", json{{"character", who.name}, {"model", who.model.string()}, {"roles", who.roles}, {"performance", p.value},
-                                              {"motions", motions}, {"name", name}}, folder, 900);
-    (void)folder.file("made.json");
-    auto made = readMadeTake(record(folder.handle(), "made.json", kMadeCap, "what the run made"));
-    if (!made) {
-        refuse(ToolErrorCode::Internal, made.error().message);
-    }
-    if (made->clip != name) {
-        refuse(ToolErrorCode::Internal, "the run made another clip than it was asked for");
-    }
-    const PerformanceReport report = measure(folder.file("take.glb"), *made, p.value);
-    write(folder.handle(), "performance.json", json{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha},
-                                                    {"performance", p.value}, {"credit", credit}});
-    const std::string take = fmt::format("take-{:03d}", number);
-    (void)folder.file("performance.json");
-    folder.keepAs(take);
-    json out{{"character", who.name}, {"name", name}, {"take", number}, {"folder", "art/" + (below / take).generic_string()}, {"seconds", made->seconds},
-             {"check", reportJson(report)}, {"next", "look at it with performance.look"}};
-    for (const char* k : {"lowered", "travels"}) {
-        if (got.contains(k)) {
-            out[k] = got.at(k);
+    std::vector<std::unique_ptr<RunFolder>> folders;
+    std::vector<json> credits;
+    json jobs = json::array();
+    for (std::size_t i = 0; i < cast.size(); ++i) {
+        const Character& who = cast[i].first;
+        json motions = json::object();
+        json credit = json::array();
+        for (const std::string& c : checked[i].clips) {
+            motions[c] = c.starts_with("own:") ? json{{"own", true}, {"clip", c.substr(4)}} : motionJob(project, c, credit);
         }
+        credits.push_back(std::move(credit));
+        folders.push_back(std::make_unique<RunFolder>(project, fs::path("performances") / who.name / name));
+        json one{{"character", who.name}, {"model", who.model.string()}, {"roles", who.roles}, {"skin", who.skin}, {"performance", checked[i].value},
+                 {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}};
+        one.update(stage.place.at(who.name));
+        jobs.push_back(std::move(one));
     }
-    return answer(std::move(out), report.findings.empty() ? fmt::format("take {} of '{}': nothing measured is broken", number, name)
-                                                          : fmt::format("take {} of '{}': {} to mend", number, name, report.findings.size()));
+    const json got = runJob(run, "take", json{{"cast", jobs}, {"meets", stage.meets}, {"things", stage.things}}, *folders.front(), together ? 1800 : 900);
+    const std::string take = fmt::format("take-{:03d}", number);
+    for (std::size_t i = 0; i < cast.size(); ++i) {
+        const Character& who = cast[i].first;
+        const RunFolder& folder = *folders[i];
+        (void)folder.file("made.json");
+        const auto made = readMadeTake(record(folder.handle(), "made.json", kMadeCap, "what the run made"));
+        if (!made) {
+            refuse(ToolErrorCode::Internal, made.error().message);
+        }
+        if (made->clip != name) {
+            refuse(ToolErrorCode::Internal, "the run made another clip than it was asked for");
+        }
+        (void)measure(folder.file("take.glb"), *made, checked[i].value); // the engine can read it, before anything is kept
+        json keep{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha}, {"performance", checked[i].value}, {"credit", credits[i]}};
+        if (together) {
+            keep["stage"] = json{{"place", stage.place}, {"meets", stage.meets}, {"things", stage.things}};
+        }
+        write(folder.handle(), "performance.json", keep);
+        (void)folder.file("performance.json");
+    }
+    for (const auto& folder : folders) {
+        folder->keepAs(take);
+    }
+    json takes = json::array();
+    std::size_t open = 0;
+    for (const auto& [who, unused] : cast) {
+        const Measured m = measureTake(project, readTake(project, who.name, name, number), who.name, name);
+        open += m.report.findings.size();
+        json one{{"character", who.name}, {"name", name}, {"take", number}, {"folder", "art/" + (fs::path("performances") / who.name / name / take).generic_string()},
+                 {"check", reportJson(m.report)}};
+        if (const json about = got.value("cast", json::object()).value(who.name, json::object()); about.is_object()) {
+            for (const char* k : {"seconds", "lowered", "travels"}) {
+                if (about.contains(k) && about.at(k).is_number()) {
+                    one[k] = about.at(k);
+                }
+            }
+        }
+        takes.push_back(std::move(one));
+    }
+    json out = together ? json{{"name", name}, {"take", number}, {"takes", takes}} : takes.front();
+    out["next"] = together ? "look at it with performance.look: with one of the characters alone, or with `together` for all of them" : "look at it with performance.look";
+    return answer(std::move(out), open == 0 ? fmt::format("take {} of '{}': nothing measured is broken", number, name)
+                                            : fmt::format("take {} of '{}': {} to mend", number, name, open));
 }
 
 // The seconds to draw: every pose once its hands have come to rest, which is a little after the body has. For the outline also the middle of every
@@ -700,13 +1019,13 @@ std::vector<double> momentsOf(const json& spec, double from, double to, bool bet
 }
 
 api::CallResult look(const json& args, const Project& project, const CharacterRun& run) {
-    onlyKeys(args, {"character", "name", "take", "kind", "angle", "from", "to"});
+    onlyKeys(args, {"character", "name", "take", "kind", "angle", "from", "to", "every", "together"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     const Take take = readTake(project, who, name, takeArgument(args));
     const std::string kind = args.contains("kind") ? text(args, "kind", 20, true) : "poses";
-    if (kind != "poses" && kind != "motion" && kind != "outline" && kind != "film") {
-        bad("`kind` is not poses, motion, outline or film");
+    if (kind != "poses" && kind != "motion" && kind != "outline" && kind != "sequence" && kind != "film") {
+        bad("`kind` is not poses, motion, outline, sequence or film");
     }
     const double from = asked(args, "from", 0.0, take.made.seconds, 0.0);
     const double to = asked(args, "to", 0.0, take.made.seconds, take.made.seconds);
@@ -720,11 +1039,51 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
     const std::string ext = kind == "film" ? ".mp4" : ".png";
     json job{{"path", path}, {"kind", kind}, {"from", from}, {"to", to}, {"facing", take.made.facing}, {"angle", asked(args, "angle", -180.0, 180.0, 30.0)},
              {"count", kind == "outline" ? 8 : 16}, {"take", take.glb.string()}};
+    const json things = take.stage.is_object() ? take.stage.value("things", json::object()) : json::object();
+    const bool all = !things.empty() || (args.contains("together") && args.at("together").is_boolean() && args.at("together").get<bool>());
+    if (all) {
+        if (!take.stage.is_object()) {
+            bad("this take was made alone", "leave `together` out");
+        }
+        json cast = json::array();
+        for (const auto& [other, place] : take.stage.at("place").items()) {
+            if (!plainAssetName(other)) {
+                refuse(ToolErrorCode::FailedPrecondition, "the take's record names nobody", "build it again");
+            }
+            const Take one = readTake(project, other, name, take.number);
+            json steps = json::array();
+            for (const MadeTake::PathPoint& p : one.made.path) {
+                steps.push_back(json::array({p.time, p.at.x, p.at.y, p.turn}));
+            }
+            cast.push_back({{"take", one.glb.string()}, {"path", steps}, {"at", place.at("at")},
+                            {"turn", numberIn(place.at("heading"), -720.0, 720.0) - one.made.facing}, {"scale", numberIn(place.at("scale"), 1.0e-4, 1.0e4)}});
+        }
+        job["cast"] = cast;
+        job["things"] = things;
+        job["facing"] = 0.0; // the stage's own front
+        job["path"] = json::array();
+    }
     if (kind == "poses" || kind == "outline") {
         const std::vector<double> times = momentsOf(take.spec, from, to, kind == "outline");
         if (times.size() > 1) {
             job["times"] = times;
         }
+    }
+    std::optional<double> next; // a sequence goes on in another picture
+    if (kind == "sequence") {
+        // The timing itself, as black shapes: a shake, a hesitation or a sudden stop is not in any single pose.
+        const double every = asked(args, "every", 0.033, 1.0, 0.125);
+        constexpr std::size_t kCells = 32;
+        json times = json::array();
+        for (double t = from; t <= to + 1.0e-6; t = from + (every * static_cast<double>(times.size()))) {
+            if (times.size() == kCells) {
+                next = t;
+                break;
+            }
+            times.push_back(t);
+        }
+        job["times"] = times;
+        job["columns"] = 8;
     }
     const RunFolder folder(project, "preview");
     job["picture"] = (folder.path() / ("look" + ext)).string();
@@ -732,9 +1091,13 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
     // Another angle is another picture, so two can be compared.
     const double angle = job.at("angle").get<double>();
     const std::string side = args.contains("angle") ? fmt::format("_{:.0f}deg", angle) : std::string();
-    const std::string file = fmt::format("{}_{}_take{:03d}_{}{}{}", who, name, take.number, kind, side, ext);
+    const std::string file = fmt::format("{}_{}_take{:03d}_{}{}{}{}", all ? "together" : who, name, take.number, kind,
+                                         kind == "sequence" && from > 0.0 ? fmt::format("_from{:.0f}ms", from * 1000.0) : std::string(), side, ext);
     keepPicture(project, folder, "look" + ext, file);
     json out{{"picture", "art/preview/" + file}, {"take", take.number}, {"kind", kind}};
+    if (next) {
+        out["next"] = *next;
+    }
     if (got.contains("times") && got.at("times").is_array() && got.at("times").size() <= 400) {
         out["times"] = got.at("times");
     }
@@ -743,8 +1106,10 @@ api::CallResult look(const json& args, const Project& project, const CharacterRu
 
 api::CallResult check(const json& args, const Project& project) {
     onlyKeys(args, {"character", "name", "take"});
-    const Take take = readTake(project, plainName(args, "character"), plainName(args, "name"), takeArgument(args));
-    const PerformanceReport report = measure(take.glb, take.made, take.spec);
+    const std::string who = plainName(args, "character");
+    const std::string name = plainName(args, "name");
+    const Take take = readTake(project, who, name, takeArgument(args));
+    const PerformanceReport report = measureTake(project, take, who, name).report;
     json out = reportJson(report);
     out["take"] = take.number;
     return answer(std::move(out), report.findings.empty() ? "nothing measured is broken" : fmt::format("{} to mend", report.findings.size()));
@@ -801,7 +1166,7 @@ api::CallResult publish(const json& args, const Project& project, const Characte
         refuse(ToolErrorCode::FailedPrecondition, fmt::format("art/out/{}.glb is something else", asset), "give `asset` another name");
     }
     const Take take = readTake(project, who.name, name, takeArgument(args));
-    const PerformanceReport report = measure(take.glb, take.made, take.spec);
+    const PerformanceReport report = measureTake(project, take, who.name, name).report;
     std::vector<std::string> open;
     for (const PerformanceFinding& f : report.findings) {
         if (!accept.contains(f.code)) {
@@ -871,7 +1236,7 @@ api::CallResult publish(const json& args, const Project& project, const Characte
 }
 
 api::CallResult actor(const json& args, const Project& project) {
-    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id"});
+    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     int number = takeArgument(args);
@@ -902,8 +1267,20 @@ api::CallResult actor(const json& args, const Project& project) {
         }
     }
     // The model may stand turned in its own file: `heading` is where the character looks, the node's turn is what gets it there.
-    place.headingDegrees = static_cast<float>(asked(args, "heading", -360.0, 360.0, 0.0)) - take.made.facing;
+    const auto heading = static_cast<float>(asked(args, "heading", -360.0, 360.0, 0.0));
+    place.headingDegrees = heading - take.made.facing;
     place.scale = static_cast<float>(asked(args, "scale", 1.0e-3, 1.0e3, 1.0));
+    const glm::vec3 stageAt = place.position;
+    const float stageScale = place.scale;
+    if (take.stage.is_object()) { // `position` and `heading` are the stage's, the same for everyone on it
+        const json& own = take.stage.at("place").at(who);
+        const auto x = static_cast<float>(numberIn(own.at("at").at(0), -1.0e5, 1.0e5)) * place.scale;
+        const auto z = static_cast<float>(numberIn(own.at("at").at(1), -1.0e5, 1.0e5)) * place.scale;
+        const float a = glm::radians(heading);
+        place.position += glm::vec3((std::cos(a) * x) + (std::sin(a) * z), 0.0f, (std::cos(a) * z) - (std::sin(a) * x));
+        place.headingDegrees += static_cast<float>(numberIn(own.at("heading"), -720.0, 720.0));
+        place.scale *= static_cast<float>(numberIn(own.at("scale"), 1.0e-4, 1.0e4));
+    }
     place.speed = static_cast<float>(asked(args, "speed", 0.25, 4.0, 1.0));
     std::vector<seq::TravelPoint> points;
     for (const MadeTake::PathPoint& p : take.made.path) {
@@ -921,6 +1298,31 @@ api::CallResult actor(const json& args, const Project& project) {
     cue.blendSeconds = static_cast<float>(asked(args, "blend", 0.0, 5.0, place.startSeconds > 0.0 ? 0.3 : 0.0));
     cue.playback = take.spec.value("loop", false) ? seq::ClipPlayback::Loop : seq::ClipPlayback::Once;
     cue.adjust = seq::PoseAdjust::Final;
+    json partners = json::object(); // who else must be there, for the caller
+    for (const json& c : measureTake(project, take, who, name).contacts) { // ADR-3284: on the cue of the one named first
+        const std::string first = c.at("first").get<std::string>();
+        const std::string second = c.at("second").get<std::string>();
+        const std::string& other = first == who ? second : first;
+        const json ids = args.value("partners", json::object());
+        const std::string id = ids.is_object() && ids.contains(other) && ids.at(other).is_string() ? ids.at(other).get<std::string>() : other + "_" + name;
+        if (!args.contains("take")) {
+            const Published theirs = published(project, other);
+            const auto it = theirs.takes.find(name);
+            if (it == theirs.takes.end() || it->second != take.number) {
+                refuse(ToolErrorCode::FailedPrecondition, fmt::format("take {} of '{}' was made with '{}', whose published take is {}", take.number, name, other,
+                                                                      it == theirs.takes.end() ? std::string("none") : std::to_string(it->second)),
+                       fmt::format("performance.publish take {} for '{}' too", take.number, other));
+            }
+        }
+        partners[other] = id;
+        if (first != who) {
+            continue;
+        }
+        const auto vec = [](const json& v) { return glm::vec3(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()); };
+        cue.contacts.push_back({.from = c.at("from").get<double>(), .to = c.at("to").get<double>(), .joint = c.at("joint").get<std::string>(),
+                                .point = vec(c.at("point")), .part = {}, .withActor = id, .withJoint = c.at("otherJoint").get<std::string>(),
+                                .withPoint = vec(c.at("otherPoint"))});
+    }
     a.clips.push_back(cue);
     a.entrySeconds = cue.blendSeconds;
     const double until = place.startSeconds + (take.made.seconds / place.speed);
@@ -932,10 +1334,28 @@ api::CallResult actor(const json& args, const Project& project) {
     const json& one = whole.at("actors").at(0);
     json out{{"actor", one}, {"patch", json::array({json{{"op", "add"}, {"path", "/sequence/actors/-"}, {"value", one}}})},
              {"patchWithoutSequence", json::array({json{{"op", "add"}, {"path", "/sequence"}, {"value", whole}}})},
-             {"until", until},
+             {"until", until}, {"nodeScale", place.scale},
              {"note", "`patch` is for document.patch in a project that has a sequence with actors, `patchWithoutSequence` for one that has none. The keys "
                       "carry the feet: move or turn the whole performance by asking again with another position or heading, not by editing keys. The "
                       "ground under it should be level: the path keeps the height it starts at, except on terrain for a body the scene moves."}};
+    if (take.stage.is_object() && !take.stage.value("things", json::object()).empty()) {
+        json there = json::object();
+        for (const auto& [thing, t] : take.stage.at("things").items()) {
+            const StageBox b = boxOf(t);
+            const float turn = glm::radians(heading);
+            const glm::vec3 mid((std::cos(turn) * b.at.x) + (std::sin(turn) * b.at.y), b.up + (0.5f * b.size.y), (std::cos(turn) * b.at.y) - (std::sin(turn) * b.at.x));
+            const glm::vec3 at = stageAt + (mid * stageScale);
+            const glm::vec3 size = b.size * stageScale;
+            there[thing] = {{"middle", {at.x, at.y, at.z}}, {"size", {size.x, size.y, size.z}}, {"heading", b.turn + heading}};
+        }
+        out["things"] = there;
+        out["thingsNote"] = "the hands are right only where the scene has a surface where these boxes have theirs";
+    }
+    if (!partners.empty()) {
+        out["partners"] = partners;
+        out["together"] = "this was made with the others in `partners` (their actors' ids). Ask performance.actor for each of them with the same start, position, "
+                          "heading, scale and speed; the ids must be these.";
+    }
     return answer(std::move(out), fmt::format("'{}' from {:.2f} s to {:.2f} s", name, place.startSeconds, until));
 }
 
@@ -953,11 +1373,13 @@ const std::vector<CharacterToolSpec>& characterToolSpecs() {
          false, true},
         {"performance.build", "Make a take of a performance",
          "Turn a performance (poses with the second each is arrived at, clips, a path, layers of breath and laughter; the character-performance skill has every field) "
-         "into a new take on an inspected character, and measure it. Earlier takes stay.",
+         "into a new take on an inspected character, and measure it. Earlier takes stay. For 2 to 4 characters who look at or touch each other, give `cast`, `place` "
+         "and `meets` instead of `character` and `performance`: one clock, one stage, a take for each.",
          false, true},
         {"performance.look", "Look at a take",
          "Pictures of a take in art/preview/: `poses` (one per pose, the default), `motion` (evenly through it), `outline` (the body as a black shape, the test of "
-         "whether the acting can be read) or `film`.",
+         "whether the acting can be read), `sequence` (outlines, 32 to a picture, one `every` 0.125 s, to judge the timing; `next` in the answer is where to go on) or "
+         "`film`.",
          false, true},
         {"performance.check", "Measure a take",
          "Measure a take as the engine plays it: feet that slide, joints that snap, limbs that stretch, a body in the floor, hands that miss, a loop that jumps. It does "
@@ -988,7 +1410,8 @@ std::vector<Tool> characterToolDefinitions() {
     const std::map<std::string, json> schemas{
         {"character.inspect", schema::object({{"model", schema::string("The rigged GLB in the project (\"references/assets/robot.glb\")")},
                                               {"name", schema::string("What to call the character. Letters, digits, - and _.")},
-                                              {"roles", roles}},
+                                              {"roles", roles},
+                                              {"skin", schema::array(schema::string("A mesh of the model"), "Only for a model with fur or cards over its skin: the meshes that are skin, so that hands meet the body and not the fur")}},
                                              {"model", "name"})},
         {"motion.add", schema::object({{"file", schema::string("The motion file in the project: .glb, .fbx or .bvh")},
                                        {"clip", schema::string("Which clip, when the file has several")},
@@ -1000,13 +1423,19 @@ std::vector<Tool> characterToolDefinitions() {
                                        {"roles", roles}},
                                       {"file", "name", "source", "licence", "credit"})},
         {"performance.build", schema::object({{"character", who}, {"name", what},
-                                              {"performance", json{{"type", "object"}, {"description", "The performance: seconds, why, poses, clips, path, layers, style, loop, loose"}}}},
-                                             {"character", "name", "performance"})},
+                                              {"performance", json{{"type", "object"}, {"description", "The performance: seconds, why, poses, clips, path, layers, style, loop, loose"}}},
+                                              {"cast", json{{"type", "object"}, {"description", "Instead of character and performance: {\"<character>\": performance, ...} for 2 to 4 characters on one clock"}}},
+                                              {"place", json{{"type", "object"}, {"description", "With cast: where each stands. {\"<character>\": {\"at\": [x, z], \"heading\": 90, \"scale\": 1}}, metres and degrees as in performance.actor (0 looks along +Z, 90 along +X)"}}},
+                                              {"meets", json{{"type", "object"}, {"description", "With cast: {\"clap\": {\"from\": 2.3, \"to\": 2.43, \"hands\": [\"one.R\", \"two.L\"], \"point\": [x, y, z], \"normal\": [x, y, z]}}. The second may be one of `things`: [\"one.R\", \"wall\"]"}}},
+                                              {"things", json{{"type", "object"}, {"description", "With cast (then one character is enough): boxes hands can rest on. {\"wall\": {\"at\": [x, z], \"size\": [wide, high, deep], \"up\": 0, \"heading\": 0}}"}}}},
+                                             {"name"})},
         {"performance.look", schema::object({{"character", who}, {"name", what}, {"take", take},
-                                             {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "film"})},
+                                             {"kind", schema::string("What to draw (default poses)", {"poses", "motion", "outline", "sequence", "film"})},
                                              {"angle", schema::number("Degrees round the character from its front (default 30; 90 is its left side)", -180.0, 180.0)},
                                              {"from", schema::number("From this second", 0.0)},
-                                             {"to", schema::number("To this second", 0.0)}},
+                                             {"to", schema::number("To this second", 0.0)},
+                                             {"every", schema::number("For `sequence`: seconds from one outline to the next (default 0.125; 0.0667 or less to see a tremble)", 0.033, 1.0)},
+                                             {"together", schema::boolean("For a take made with others: all of them on their stage; `angle` is then round the stage, 0 seen from +Z")}},
                                             {"character", "name"})},
         {"performance.check", schema::object({{"character", who}, {"name", what}, {"take", take}}, {"character", "name"})},
         {"performance.publish", schema::object({{"character", who}, {"name", what}, {"take", take},
@@ -1021,7 +1450,8 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"scale", schema::number("The node's scale (default 1)", 0.001)},
                                               {"speed", schema::number("How fast it plays (default 1)", 0.25, 4.0)},
                                               {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3; 0 for one that begins at second 0)", 0.0, 5.0)},
-                                              {"id", schema::string("The actor's name in the sequence")}},
+                                              {"id", schema::string("The actor's name in the sequence (default <character>_<name>)")},
+                                              {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},
     };
     std::vector<Tool> out;

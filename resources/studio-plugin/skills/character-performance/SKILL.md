@@ -1,6 +1,6 @@
 ---
 name: character-performance
-description: How the art agent makes a supplied two-legged character act - an original performance written as poses and beats, a clip from a motion library retargeted and changed, or both mixed - with character.inspect, motion.add, performance.build, performance.look, performance.check, performance.publish and performance.actor. Every field of a performance, how to plan the acting, how to judge the pictures. Read before giving any person-shaped character a gesture, a reaction, a walk or an emotion.
+description: How the art agent makes a supplied two-legged character act - an original performance written as poses and beats, a clip from a motion library retargeted and changed, or both mixed - with character.inspect, motion.add, performance.build, performance.look, performance.check, performance.publish and performance.actor; also two to four characters who look at and touch each other, and faces with shapes. Every field of a performance, how to plan the acting, how to judge the pictures. Read before giving any person-shaped character a gesture, a reaction, a walk or an emotion.
 ---
 
 # Character performance
@@ -14,7 +14,7 @@ aliens and suits as well as people. Four legs, wings or no skeleton: use the cli
 ## The steps
 
 1. `character.inspect {model, name}` once per model (a GLB). Look at the picture it returns. Note what the hands can `touch`,
-   whether there are fingers, and the notes. A wrong or missing part: call it again with `roles`. A note that a joint does not bend cleanly: compare the
+   whether there are fingers, the face's `shapes`, and the notes. A model with fur or cards over its skin: name the meshes that are skin in `skin`, or its hands meet the fur. A wrong or missing part: call it again with `roles`. A note that a joint does not bend cleanly: compare the
    picture's elbows and knees; if they look right, go on.
 2. Plan the acting on paper (below) before you write a number.
 3. Only if a clip will help: find one, `motion.add` it with its source, licence and credit, and `character` to see it on yours. A
@@ -50,7 +50,13 @@ What makes a body look alive:
   foot, head, a look, again. Joy opens upwards and is quick. Before you go on, name the feeling a stranger would confuse yours with, and add the
   one thing that rules it out.
 - **A long hold still changes level.** Someone bent over laughing sinks, comes half up for air and goes down again. Give a hold
-  over 1.5 s a second pose that is lower, higher or turned.
+  over 1.5 s a second pose that is lower, higher or turned. Any hold over about 0.6 s with nothing in it looks like a shop dummy: let
+  something small go on (the head sinks, a hand creeps nearer, a visible breath, a tremble).
+  The opening counts: two seconds of standing before the first beat tell nothing. Fright that freezes still trembles.
+- **Fear gets smaller after the first shock.** The start may be big; what follows is closed. Hands come near the body and stay between
+  it and the thing, elbows in, head down between raised shoulders, knees soft, the trunk turned a little away while the head stays on
+  the thing. Arms that stay high or wide read as waving, cheering or a greeting. Leave a gap between the hands and the head as wide as a hand,
+  or the shape says headache.
 - **Arms leave the outline.** A hand in front of the chest or belly disappears from the front, and an arm along the body
   disappears in profile. On a bulky or furry body especially, take the elbows out, raise a hand beside the head, lean the
   trunk so a gap opens.
@@ -94,8 +100,10 @@ degrees. Left and right are the character's own. Three angles are always `[pitch
 | `strike` | true for a sudden move that is meant (a shock, a slap): the measuring then allows a snap there |
 | `lead` | seconds by which the head goes before the body (0 to 0.5): it notices, then turns |
 | `weight` | -1 all on its right foot, 0 on both, 1 all on its left. The hips move over the foot by themselves |
-| `hips` | `[left, forward, up]` from there. `[0, 0, -0.1]` bends the knees; a deep crouch is about -0.35 |
+| `hips` | `[left, forward, up]` from there. `[0, 0, -0.1]` bends the knees; a deep crouch is about -0.35 (on short legs, or with the hips going back too, that is a sit) |
 | `hips_turn`, `spine`, `head` | angles. The spine's are for the whole trunk; the head's are on top of the trunk's. Bending over is `hips_turn` 30 and `spine` 40 with the hips going back (`forward` -0.15) |
+| `look` | who or what the face is turned to, until another pose says otherwise: `"ahead"`, a place `[left, forward, up]` in metres from where it stands, or in a cast `"<character>"`, `"<character>.hand.L"`. The head follows it while either moves, and `head` is then added on top (a tilt). The eyes themselves do not move |
+| `face` | how much of each of the face's `shapes`, 0 to 1: `{"Smile": 0.8}`. One that is not named stays as it was; take it back with 0. `face_takes` is how long the change lasts (default 0.25, never longer than from the pose before) |
 | `shoulders` | `[up, forward]` degrees for both, or `{"L": [..], "R": [..]}` |
 | `hands` | `{"L": ..., "R": ...}`, below |
 | `curl` | 0 open hand, 1 fist; or per side |
@@ -111,24 +119,62 @@ or anywhere: `{"at": "shoulder", "place": [out, forward, up], "fingers": [0, 1, 
 middle on that hand's side, so both hands use the same signs. `at` is the landmark it is measured from: shoulder, hip, knee, head, chest, belly, root (add
 `*` for the other side's). `fingers` is where the fingers point and `palm` where the palm looks, both as directions `[out, forward, up]` and square to each other (fists over the head:
 `"fingers": [0, 0, 1], "palm": [0, 1, 0]`); give both or neither. A place longer than 1 is out of reach. `anchor` (root, hips, head,
-chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow points, also `[out, forward, up]`.
+chest, knee, thigh) is what the hand then rides on. `elbow` is the way the elbow points, also `[out, forward, up]`; left out, it is
+low and outside, behind on an arm that hangs. Between two poses the forearm turns the way a forearm can, and a hand that goes from the hip to over the shoulder goes round in front.
 
 **`clips`**: `{"clip": "<motion>", "at": 1, "until": 4}`: a clip from the project's motions, or `"own:<clip>"` for one the character came with. `at` and `until` are seconds of the performance, `from` is
 the second of the clip it begins on, `speed` how fast it runs. A clip shorter than its
-stretch starts again, as a walk or an idle should. Each clip you use from a library is its own `motion.add` with its own name. `parts` takes only some of the
-body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `time` bends its
+stretch starts again, as a walk or an idle should; one that travels goes on from where it is, and so does the clip after it. Each clip you use from a library is its own `motion.add` with its own name. `parts` takes only some of the
+body: `arms`, `legs`, `head`, `torso`; the poses play the rest. `exaggerate` makes parts bigger or smaller: `{"arms": 1.4, "torso": 1.3}`. `smooth` takes the
+shake off a filmed or captured clip without moving a beat: what goes to and fro faster than this many times a second goes (`"smooth": 6`, or by part, `{"legs": 4, "arms": 6}`; under 4 it
+starts to eat the acting; a clip made by hand needs none). `"ground": true` takes out a filmed clip's drifting floor, so standing feet stand. `"clear": true` moves an arm that passes through the
+body round it, the least that does (`"clear": true` beside `seconds` does so for the whole performance, posed hands too: a wide or furry body wants it). `parts` also takes one arm, `arm.L` or `arm.R`. `time` bends its
 timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
 each other, later over earlier.
 
-**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts. With a walk clip put
+**`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts, in the character's own lengths like
+everything else (above). `place` and `things` are in the scene's metres: to end at a place in the scene, divide the way there by the `unit` that `character.inspect` gives. With a walk clip put
 `"pace": "path"` in the CLIP's entry (`{"clip": "walk", "at": 0, "until": 4, "pace": "path"}`), so the feet match the ground covered; leave out its `speed`. Without a clip the character steps by itself, which is right for shuffles, turns
-and a few steps; for a real walk use a clip. A clip that travels needs no path: its own is used.
+and a few steps; for a real walk use a clip. A clip that travels needs no path: its own is used. Let the next clip begin 0.3 s before it ends (walk until 4.7, roar at 4.4): it takes over there. Poses alone would pull the body back to where it began.
 
 **`layers`**, on top of everything: `{"breath": [from, to], "every": 3.4}` (nearly always; quicker when upset), `{"laugh": [from, to], "size": 1}` (several bursts of 0.6 to 1.8 s with gaps, never
-one long one; `"kind": "held"` for one that is held in), `{"tremble": [from, to], "hz": 7}` (fear, cold, strain). `size` scales each.
+one long one; `"kind": "held"` for one that is held in), `{"tremble": [from, to], "hz": 7}` (fear, cold, strain). `size` scales each (0 to 4).
 
 **`style`**: `size` scales every angle of hips, spine and head (0.2 to 2). `spine_lag`, `head_lag`, `hand_lag` (seconds, 0 to 0.4) make a heavy or loose
 body arrive later. **`loose`**: `[{"bones": ["tail1", "tail2"], "hz": 2.5, "damping": 0.2}]` for antennae, tails, straps: they swing by themselves.
+
+**A face** is late and uneven. The eyes and the mouth change on the beat the body reacts to, or just after it, not with every move; hold it through the beat
+and let it go slowly (`face_takes` 0.6 to 1.5). A smile alone is a mask: raise the cheeks or narrow the eyes with it when there are shapes for that, and blink (a
+blink's shape to 1 and back to 0 in two poses 0.1 s apart) when the thought changes. Most characters have no shapes, and a face is small in the picture: the body
+must say it without one.
+
+## Two or more together
+
+`performance.build {name, cast: {"<character>": performance, ...}, place, meets}` makes one take for each, on one clock and one stage. Give all the performances the same `seconds`.
+
+- `place`: `{"<character>": {"at": [x, z], "heading": 90, "scale": 1}}`, seen from above, in metres; heading 0 looks along +Z and 90 along +X, as in the scene. Use
+  the scale each has in the scene.
+- `meets`, for hands that touch: `{"clap": {"from": 2.3, "to": 2.43, "hands": ["ann.R", "bo.L"], "point": [x, y, z], "normal": [1, 0, 0], "fingers": [0, 1, 0], "push":
+  [-0.05, 0, 0]}}`. `point` is where the palms meet on the stage (y is up), `normal` where the FIRST hand's palm looks (the other looks back at it), `fingers` where all
+  fingers point, `push` how far the point is moved while they touch.
+- In the poses, a hand in a meeting is `{"meet": "clap"}` in one pose at exactly `from` and in one at exactly `to`. `{"meet": "clap", "back": 0.4}` holds it that many arm
+  lengths short of the point: the offer before, or the wind-up.
+
+Studio then moves the two until their skins touch, and measures it on the skins as drawn: `meet` in the findings says how far apart, or one in the other, they are. When a
+hand cannot get there, bring the two closer, move the point nearer the shorter one, or let it lean, rise or step in. Start with two arm lengths of the shorter one between them.
+
+**A hand on a thing** (a wall, a table, a rock) is a meeting too, and then one character in the `cast` is enough. `things`: `{"wall": {"at": [x, z], "size": [wide, high, deep], "up": 0, "heading": 0}}`,
+a box where the scene has the surface; the meeting's `hands` are `["ann.L", "wall"]`, `point` is on the surface and `normal` points INTO it. The hand lies still from `from` to `to` while the body
+leans and ducks under it. Each hand has its own meeting; one a little later than the other, on and off, looks alive. Stand near: a hand rests with the elbow bent.
+Measured: how far the hand is from the thing, in it, and how far it slid (`meet`), and whether the body goes into the thing anywhere (`through`). `performance.actor` says where the boxes are in the scene.
+
+Acting for two: one leads and the other answers, 0.2 to 0.5 s later; never both on the same second except where they touch. **Whoever is acted on looks first**: at the
+hand that comes, then at the face. Eyes meet before a touch and after it. The touch moves both, the lighter one more. While one acts, the other listens: small
+and alive, turned toward it. Look at both with `"together": true`; `angle` goes round the stage, and 0 sees it from +Z. They hide each other from some sides: choose one where the
+gap between them and the touch can be seen.
+
+Publish the same take for each, then `performance.actor` for each with the SAME start, position, heading, scale and speed: those are the stage's, and each one's own place on it is added.
+Each answer names the others in `partners`. The first hand's cue lists the contacts, so the scene records the second at which the hands met: `contact.explain` says whether they did.
 
 ## A clip from a library
 
@@ -143,15 +189,22 @@ on poses of your own. The motion's source, licence and credit go into your repor
   in it?
 - `outline` (the poses and the middle of long holds): say what the character feels from the black shapes alone, as if you had never seen the plan. If you cannot, the pose is
   too small or hidden: push the spine, take the arms out of the body, or turn the character. Look from the side it will be
-  filmed from (`angle`). Then ask what ELSE it could be: tired for sad, cheering for frightened, dancing for angry. Mend the cell that says so.
+  filmed from (`angle`; at 90 it faces the left of the picture). Then ask what ELSE it could be: tired for sad, cheering for frightened, dancing for angry. Mend the cell that says so.
+- `sequence` (outlines, eight a second unless `every` says otherwise, numbered, 32 to a picture; ask again `from` the answer's `next`): the timing. Read it like a flick book. Does
+  something hurry, stop, hesitate or shake where you meant it to? A feeling often lives here and not in any pose: a sad body starts late,
+  moves slowly and gives up halfway; a frightened one is still, then too quick, then still again, and trembles. If every cell differs from
+  the last by the same amount, the timing is flat. A tremble is about as fast as this and hides from it: look at half a second of it with
+  `"every": 0.0667`. If the hands do not visibly differ from cell to cell there, raise its `size`.
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 
-The measuring finds broken things: feet that slide, snaps, stretched limbs, skin in the floor, hands that miss. **A clean measurement
+The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
 does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
-you publish.
+you publish. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
+show from there: turn `palm` or `fingers`, or give another `elbow`. A foot that jumps took a step in one frame: the source shuffled there, give the feet poses of their own or cut round it. A filmed clip that shakes wants
+`smooth`, one that hovers `ground`, one whose arm goes through it `clear`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
 
 ## In the scene
 

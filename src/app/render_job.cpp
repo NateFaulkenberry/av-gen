@@ -1,5 +1,9 @@
+#include "api/light_steps.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
+#include "gpu/pipeline_compile.hpp"
+
+#include <iterator>
 
 #include <fstream>
 #include <sstream>
@@ -201,6 +205,14 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() >= budgetSeconds;
     };
     for (;;) {
+        {
+            static const char* const names[] = {"start:setup",         "start:warm-renderer", "start:warm-engine",
+                                                "start:warm-submit",   "start:warm-wait",     "start:warm-compile",
+                                                "start:renderer",      "start:renderer-setup", "start:outputs",
+                                                "start:position",      "start:started"};
+            const auto index = static_cast<std::size_t>(stage_);
+            gpu::setPipelinePhase(index < std::size(names) ? names[index] : "start:?");
+        }
         switch (stage_) {
         case StartStage::Setup:
             if (started_) {
@@ -224,9 +236,26 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             if (++initPart_ < rendering::SceneRenderer::kInitParts) {
                 break;
             }
+            // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
+            // asks for (and so which ones this renderer compiles for the job's) depends on the tier.
+            {
+                rendering::QualityTier tier = rendering::QualityTier::Offline;
+                if (rendering::qualityTierFromName(settings_.tier, tier)) {
+                    warm_->setQuality(tier);
+                    if (settings_.supersample > 1.0f) {
+                        rendering::QualitySettings quality = warm_->qualitySettings();
+                        quality.renderScale = std::min(settings_.supersample, 2.0f);
+                        warm_->setQualitySettings(quality);
+                    }
+                }
+            }
             if (auto r = warm_->resize(settings_.width, settings_.height); !r) {
                 return std::unexpected(r.error());
             }
+            // The material programs the job's renderer will draw with are compiled in the background by this
+            // throwaway renderer, which draws the same first frame; `WarmCompile` waits for them, a step at a time,
+            // so the window goes on drawing instead of the job's first frame waiting for them on this thread.
+            warm_->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
@@ -266,10 +295,26 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 stage_ = StartStage::WarmSubmit;
                 break;
             }
+            warmCompileBegan_ = std::chrono::steady_clock::now();
+            stage_ = StartStage::WarmCompile;
+            break;
+        case StartStage::WarmCompile: {
+            // The variants the warm-up frame asked for, polled. They are retained by Dawn when they land, so the
+            // job's own renderer (Blocking, as ever) finds them built and its wait returns at once.
+            context_.processEvents();
+            const bool timedOut = std::chrono::steady_clock::now() - warmCompileBegan_ > std::chrono::minutes(10);
+            if (warm_->compiledMaterialsPending() > 0 && !timedOut) {
+                return false; // the window's frame goes next
+            }
+            if (timedOut) {
+                log::warn("render: the material programs were not compiled after 10 minutes; the job's renderer "
+                          "waits for them itself");
+            }
             warm_.reset();
             warmTarget_ = nullptr;
             stage_ = StartStage::Renderer;
             break;
+        }
         case StartStage::Renderer:
             // startRenderer(), its renderer's init a part per step
             if (!renderer_) {
@@ -779,7 +824,12 @@ Result<void> RenderJob::startOutputs() {
         vs.backend = settings_.backend;
         vs.quality = settings_.quality;
         if (settings_.muxAudio && engine_->hasAudio()) {
-            vs.audio = engine_->audioPath();
+            auto audio = RenderAudio::of(*engine_); // ADR-3240
+            if (!audio) {
+                return std::unexpected(audio.error());
+            }
+            videoAudio_ = std::move(*audio);
+            vs.audio = videoAudio_.file();
             vs.audioOffsetSeconds = settings_.startSeconds;
         }
         auto writer = assets::openVideoWriter(output_, vs);
@@ -1853,6 +1903,9 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
         errorsSeen_ = errors_.raised();
     }
     frameHashes_.push_back(lastHash_);
+    if (frame.format != gpu::ReadbackRing::Format::Rgba16Float) {
+        frameBrightness_.push_back(api::meanBrightness(frame.image.rgba)); // ADR-3206
+    }
     ++readBack_;
     log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
     // ADR-320, and it has to be HERE: after `resolveToOutput` (so a supersampled EXR frame is the
@@ -2198,6 +2251,7 @@ bool RenderJob::step(int maxFrames, double budgetSeconds) {
     if (!started_ || done_) {
         return true;
     }
+    gpu::setPipelinePhase("step");
     const auto begin = std::chrono::steady_clock::now();
     // Yielding: the job's previous frame is still on the GPU. Within the slice, look again shortly (the slice is the
     // host's to spend: the GPU's finishing a cheap frame should not cost a whole UI frame), past it, end the step.

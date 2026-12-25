@@ -21,6 +21,7 @@
 
 #include "support/gltf_fixture.hpp"
 #include "support/temp_dir.hpp"
+#include "support/half_float_steps.hpp"
 #include "support/water_bench.hpp"
 #include "support/water_shader_variant.hpp"
 
@@ -35,7 +36,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 #include <numeric>
 #include <string>
 #include <utility>
@@ -579,11 +579,7 @@ TEST_CASE("at their defaults the reflection's three new controls change no more 
                     continue;
                 }
                 differs = true;
-                // 10 stored bits: values in [2^(e-1), 2^e) are 2^(e-11) apart, and no closer than 2^-24
-                int exponent = 0;
-                static_cast<void>(std::frexp(std::max(std::fabs(x), std::fabs(y)), &exponent));
-                const float steps = std::fabs(x - y) / std::ldexp(1.0f, std::max(exponent, -13) - 11);
-                d.steps = std::isfinite(steps) ? std::max(d.steps, steps) : std::numeric_limits<float>::infinity();
+                d.steps = std::max(d.steps, halfFloatSteps(x, y));
             }
             d.pixels += differs ? 1 : 0;
         }

@@ -430,6 +430,7 @@ EditCommand deleteNodes(app::Engine& engine, std::span<const std::string> names)
     // ever added naming a parent that is not there yet) and detaches it backwards (children before
     // parents, so removing a parent never re-parents a child that is about to go anyway).
     const std::vector<std::string> doomed = withDescendants(*composition, topmostOf(*composition, names));
+    engine.noteNodesRemoved(doomed); // ADR-3276
     for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
         if (auto held = composition->detachNode(*it)) {
             command.removed.emplace_back(*it, std::move(held));
@@ -575,6 +576,7 @@ EditCommand pasteNodes(app::Engine& engine, const std::vector<scene::Composition
 EditCommand groupNodes(app::Engine& engine, std::span<const std::string> names, std::string groupName,
                        std::string* created) {
     EditCommand command;
+    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
     scene::Composition* composition = engine.composition();
     if (composition == nullptr) {
         return command;
@@ -642,6 +644,7 @@ EditCommand groupNodes(app::Engine& engine, std::span<const std::string> names, 
 EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
                         std::vector<std::string>* members) {
     EditCommand command;
+    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
     scene::Composition* composition = engine.composition();
     if (composition == nullptr) {
         return command;
@@ -690,6 +693,34 @@ EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
     engine.rebind();
     command.label = "Ungroup " + groupName;
     return command;
+}
+
+// ---- scene edits with no undo entry -------------------------------------------------------------
+
+bool giveWindBody(app::Engine& engine, const std::string& name) {
+    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
+    scene::Composition* composition = engine.composition();
+    if (composition == nullptr || !composition->setNodeWindBody(name, true)) {
+        return false;
+    }
+    // Structural: the parameters change shape, so the modulator and the timeline have to re-resolve or every route
+    // pointing into this node is left dangling.
+    engine.rebind();
+    engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
+    return true;
+}
+
+Result<void> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack) {
+    const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
+    scene::Composition* composition = engine.composition();
+    if (composition == nullptr) {
+        return fail("there is no composition to edit");
+    }
+    if (auto ok = composition->setNodeDeformers(name, std::move(stack)); !ok) {
+        return ok;
+    }
+    engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
+    return {};
 }
 
 // ---- heroes ------------------------------------------------------------------------------------

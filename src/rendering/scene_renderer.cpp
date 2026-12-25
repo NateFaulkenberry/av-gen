@@ -224,6 +224,8 @@ SceneRenderer::SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders)
       ecosystem_(std::make_unique<EcosystemRenderer>()),
       astral_(std::make_unique<AstralRenderer>()),
       clouds_(std::make_unique<CloudRenderer>()),
+      contactAnswers_(std::make_unique<ContactAnswersRenderer>()),
+      contactMap_(std::make_unique<ContactMap>()),
       meshWire_(std::make_unique<MeshWireRenderer>()),
       ribbons_(std::make_unique<RibbonRenderer>()),
       shells_(std::make_unique<ShellRenderer>()),
@@ -299,7 +301,7 @@ Result<void> SceneRenderer::initPart0() {
         // (ADR-033/034), and 11 is the shadow mask shaders/shadows.wgsl reads (ADR-087); a pass
         // whose shader does not mention them simply never reads them. ADR-918 adds 16 and 17, the
         // fog's sky map and its sampler.
-        std::array<wgpu::BindGroupLayoutEntry, 18> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 22> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -354,6 +356,20 @@ Result<void> SceneRenderer::initPart0() {
         entries[16].binding = 18; // ADR-1603: the refraction copy (a placeholder outside the refraction phase)
         entries[17] = entries[15];
         entries[17].binding = 19; // ADR-1603: its sampler, linear and clamped
+        entries[18].binding = 13; // ADR-3235: the contact map; the plants' vertex stages read it and nothing else does
+        entries[18].visibility = wgpu::ShaderStage::Vertex;
+        entries[18].texture.sampleType = wgpu::TextureSampleType::Float;
+        entries[18].texture.viewDimension = wgpu::TextureViewDimension::e2DArray;
+        entries[19].binding = 14;
+        entries[19].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        entries[19].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[20] = entries[18];
+        entries[20].binding = 20; // ADR-3238: the glow map; every lit surface reads it
+        entries[20].visibility = wgpu::ShaderStage::Fragment;
+        entries[21].binding = 21; // ADR-3238: the rings on the water
+        entries[21].visibility = wgpu::ShaderStage::Fragment;
+        entries[21].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[21].buffer.minBindingSize = ContactAnswersRenderer::kRipplesBytes;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "frame-layout";
         desc.entryCount = entries.size();
@@ -577,6 +593,12 @@ Result<void> SceneRenderer::initPart0() {
     if (auto r = ao_->init(frameLayout_); !r) {
         return r;
     }
+    if (auto r = contactMap_->init(context_, shaders_); !r) {
+        return r;
+    }
+    if (auto r = contactAnswers_->initMap(context_, shaders_); !r) {
+        return r;
+    }
     rebuildFrameBindGroups();
     return {};
 }
@@ -647,6 +669,9 @@ Result<void> SceneRenderer::initPart2() {
     }
     // ADR-703: RIBBON draws inside the scene pass with the scene's own frame group and nothing else.
     if (auto r = ribbons_->init(context_, shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
+        return r;
+    }
+    if (auto r = contactAnswers_->initBursts(shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
         return r;
     }
     if (auto r = meshWire_->init(context_, shaders_, kHdrFormat, kDepthFormat, frameLayout_); !r) {
@@ -1161,7 +1186,7 @@ void SceneRenderer::rebuildFrameBindGroups() {
                     const wgpu::TextureView& aoView, const wgpu::TextureView& depthView,
                     const wgpu::TextureView& maskView, const wgpu::TextureView& fogSkyView, const char* label,
                     const wgpu::TextureView* refraction = nullptr) {
-        std::array<wgpu::BindGroupEntry, 18> entries{};
+        std::array<wgpu::BindGroupEntry, 22> entries{};
         entries[0].binding = 0;
         entries[0].buffer = frameBuffer;
         entries[0].size = sizeof(FrameUniforms);
@@ -1203,6 +1228,15 @@ void SceneRenderer::rebuildFrameBindGroups() {
         entries[16].textureView = refraction != nullptr ? *refraction : fogSkyPlaceholder_.view;
         entries[17].binding = 19;
         entries[17].sampler = refractionSampler_;
+        entries[18].binding = 13; // ADR-3235
+        entries[18].textureView = contactMap_->view();
+        entries[19].binding = 14;
+        entries[19].sampler = contactMap_->sampler();
+        entries[20].binding = 20; // ADR-3238
+        entries[20].textureView = contactAnswers_->view();
+        entries[21].binding = 21;
+        entries[21].buffer = contactAnswers_->ripples();
+        entries[21].size = ContactAnswersRenderer::kRipplesBytes;
         wgpu::BindGroupDescriptor desc{};
         desc.label = label;
         desc.layout = frameLayout_;
@@ -2259,6 +2293,8 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
              q.aoHistoryInRenders = true;
          },
          "aoHistoryFrames=64, kept in renders (converged temporal AO, the reference for ADR-2218's stateless resolve)"},
+        {"noplantlean", [](QualitySettings& q) { q.plantsLean = false; },
+         "plantsLean=false (no contact map, and plants stand whatever passes; ADR-3235)"},
         {"volumequarter", [](QualitySettings& q) { q.volumeResolutionScale = 0.25f; },
          "volumeResolutionScale=0.25 (quarter-resolution march, authored step count)"},
         // Resolution held at the default and only the ray sampling halved: the axis that trades
@@ -2897,6 +2933,12 @@ Result<void> SceneRenderer::reloadEngineShaders() {
     }
     if (auto r = ribbons_->reload(shaders_); !r) {
         keep("ribbon.wgsl", r);
+    }
+    if (auto r = contactMap_->reload(shaders_); !r) {
+        keep("contact_map.wgsl", r);
+    }
+    if (auto r = contactAnswers_->reload(shaders_); !r) {
+        keep("contact_glow.wgsl, contact_burst.wgsl", r);
     }
     if (auto r = meshWire_->reload(shaders_); !r) {
         keep("mesh_wire.wgsl", r);
@@ -4242,6 +4284,15 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.corruption8 = corruption[8];
         frame.corruption9 = corruption[9];
         frame.portalClip = scene.portalClip; // Gate C 2
+        contactMap_->update(qualitySettings_.plantsLean ? scene.presses : scene::Scene::Presses{}, scene.camera.position); // ADR-3235: before the bind groups name its view
+        frame.contactMap = contactMap_->lane();
+        frame.contactBounds = contactMap_->bounds();
+        stats_.contactPresses = contactMap_->stats().presses;
+        contactAnswers_->update(scene.answers, scene.camera.position); // ADR-3238: likewise
+        frame.contactGlow = contactAnswers_->lane();
+        frame.contactGlowBounds = contactAnswers_->bounds();
+        stats_.contactGlows = contactAnswers_->stats().glows;
+        stats_.contactRipples = contactAnswers_->stats().ripples;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)
         frame.pulseInfo = glm::vec4(static_cast<float>(std::min<std::size_t>(scene.pulses.count, world::kMaxPulseFronts)),
@@ -4904,6 +4955,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             obj.windShape = glm::vec4(1.0f / std::max(w.radius, 1e-3f), w.strength, w.branch, w.foliage);
             obj.windTune = glm::vec4(w.trunk, w.flutter, w.lag, windPrevTime_);
         }
+        if (entity.press.give > 0.0f) { // ADR-3235
+            obj.press = glm::vec4(entity.press.give * entity.sway.motion.givesWay, obj.model[3].y + entity.press.rootAbove, entity.press.height, 0.0f);
+        }
         // A model swaying as one tree: the species response, once per draw, and the model's shared frame.
         if (entity.sway.active && entity.sway.motion.active() && scene.environment.wind.active()) {
             const scene::Entity::Sway& sw = entity.sway;
@@ -5394,6 +5448,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
         }
         water_->upload(queue, waterUniforms_, writesIds);
+        water_->uploadPlunges(queue, waterPlunges_.update(scene), flowTime, needsDepthPrepass); // ADR-3199
     }
 
 
@@ -5480,6 +5535,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         return {};
     }
 
+    contactMap_->encode(encoder, *timeline_); // ADR-3235
+    contactAnswers_->encode(encoder, *timeline_); // ADR-3238
+
     // ---- procedural geometry (ADR-023): mesh/instance uploads, per-frame uniforms, effector pass ----
     // The scene places its procedurals itself in this phase: identity object matrices.
     {
@@ -5491,6 +5549,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // change between frames and the cull pass reads this on every one.
         procedurals_->setLodHysteresisAllowed(qualitySettings_.lodHysteresisAllowed);
         procedurals_->setLiveLevers(qualitySettings_.lodBias, qualitySettings_.drawDistanceScale); // ADR-1094
+        procedurals_->setPlantsLean(qualitySettings_.plantsLean);                                  // ADR-3235
         procedurals_->setDraftCity(qualitySettings_.cityDraft);                                    // ADR-2421
         procedurals_->setDraftCityLights(draftCityLightsOn());                                     // ADR-2515
         // ADR-155: per-rung material tier for the scatter. Distant rungs shade flat; the foreground
@@ -6225,6 +6284,11 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 ++stats_.state.indexBufferBinds;
                 ++stats_.drawCalls;
             }
+            if (water_->drawSpray(rp) > 0) { // ADR-3199
+                ++stats_.state.pipelineBinds;
+                ++stats_.state.bindGroupBinds;
+                ++stats_.drawCalls;
+            }
             });
         }
         // ADR-1820: a glass in a frame with glossy reflections sees the reflections behind it (a glass sphere on a
@@ -6291,6 +6355,12 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         // Nothing at all -- no bind, no upload -- when the frame has no strip (the gate).
         ribbons_->draw(rp, frameBindGroup_, scene.ribbons);
         stats_.drawCalls += ribbons_->stats().draws;
+        // ADR-3238: the specks contacts throw. It binds a group 1 of its own.
+        if (contactAnswers_->draw(rp, frameBindGroup_, scene.answers.bursts, scene.camera.position, static_cast<float>(time.deltaTime))) {
+            stats_.drawCalls += contactAnswers_->stats().bursts;
+        }
+        stats_.contactBursts = contactAnswers_->stats().bursts;
+        stats_.contactSpecks = contactAnswers_->stats().specks;
         // ADR-1862: a mesh's own triangle edges, read from the buffers the lit pass just drew. Nothing at all -- no
         // bind, no upload -- unless the scene's mesh wire is active (the gate).
         meshWire_->draw(rp, frameBindGroup_, scene, [this](scene::MeshId id) {

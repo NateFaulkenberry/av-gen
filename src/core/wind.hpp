@@ -30,15 +30,11 @@ namespace avgen::wind {
 
 inline constexpr float kTau = 6.28318530718f;
 
-// How a body moving through vegetation disturbs it (ADR-056). The scene-file half of
-// wind::CameraWake, which lives in core/plant_chain.hpp with the rest of the disturbance model.
+// The camera pressing plants aside where it passes low among them (ADR-3235): it presses like any body, from where it
+// is and nothing else, so a frame is the same however it was reached.
 struct CameraWakeParams {
     bool enabled = false;
-    float radius = 1.6f;       // metres of vegetation the body shoves aside
-    float strength = 6.0f;     // m/s^2 per m/s of body speed
-    float maxStrength = 40.0f; // ceiling, so a teleporting camera does not flatten the valley
-    float lead = 0.8f;         // metres ahead of the body the push is centred
-    float decay = 0.4f;        // seconds the wake lingers once the body stops
+    float radius = 1.6f; // metres of vegetation it pushes aside
 };
 
 // ---- the field -------------------------------------------------------------------------------
@@ -144,6 +140,7 @@ struct VegetationMotion {
     float gustResponse = 1.0f;       // how much of a gust it takes on top of the steady flow
     float bendCurve = 1.8f;          // exponent of the height profile (1 = shear, 3 = tip only)
     float amplitudeVariance = 0.35f; // per-instance spread of amplitude, +-this fraction
+    float givesWay = 1.0f;           // how far it leans from what passes through it, x what its height says (ADR-3235)
     SimLod simulate;                 // ADR-056 Tier 1: which specimens are integrated, if any
 
     [[nodiscard]] bool active() const { return windSensitivity > 0.0f && tipAmplitude > 0.0f; }

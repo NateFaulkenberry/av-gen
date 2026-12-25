@@ -96,7 +96,7 @@ const std::set<std::string> kEnforced = {"type",     "properties", "required", "
                                          "minimum",  "maximum",    "minItems", "maxItems",             "items",
                                          "anyOf",    "const",      "$ref"};
 const std::set<std::string> kAnnotations = {"$schema", "$id", "$defs", "description", "title"};
-const std::set<std::string> kUnknownKeyPolicies = {"keep", "warn", "warn-drop", "drop"};
+const std::set<std::string> kUnknownKeyPolicies = {"keep", "warn", "warn-drop", "drop", "refuse"};
 
 void checkDocumentSchema(const json& schema, const json& root, const std::string& where,
                          std::vector<std::string>& problems) {
@@ -122,7 +122,7 @@ void checkDocumentSchema(const json& schema, const json& root, const std::string
     }
     if (const auto u = schema.find("x-avgen-unknownKeys"); u != schema.end()) {
         if (!u->is_string() || !kUnknownKeyPolicies.contains(u->get<std::string>())) {
-            problems.push_back(where + ": x-avgen-unknownKeys must be keep, warn, warn-drop or drop");
+            problems.push_back(where + ": x-avgen-unknownKeys must be keep, warn, warn-drop, drop or refuse");
         }
     }
     if (const auto r = schema.find("$ref"); r != schema.end()) {

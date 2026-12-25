@@ -349,10 +349,8 @@ TEST_CASE("a stream does not pulse: its brightness and contrast hold through a w
     // kFlowPeriod is 8 s; sixteen frames across it, offset so no frame sits on a cycle boundary, each phase averaged
     // over four cycles (each cycle re-seeds the pattern, so drift averages down and anything tied to the cycle does
     // not). Brightness and contrast must not swing at the 4 s harmonic, where a crossfade's breath would sit.
-    // What this was measured to catch, and not: on this bench a LINEAR crossfade with the desync removed swung no more
-    // than the real blend (breath 0.004 against 0.036 in contrast), likely because the sheen mixes three layers whose
-    // periods differ (8, 5 and 3.3 s) and hides one layer's dip. So this guards against gross pulsing (a cycle that
-    // resets visibly, a weight that drops out), not the subtle contrast loss the variance-preserving weights prevent.
+    // This holds the whole surface, whose three layers have periods of their own and hide each other's dips: gross
+    // pulsing. The blend itself is held one layer at a time in the next case.
     constexpr int kFrames = 16;
     constexpr int kCycles = 4;
     std::vector<double> means(kFrames, 0.0), deviations(kFrames, 0.0);
@@ -402,6 +400,56 @@ TEST_CASE("a stream does not pulse: its brightness and contrast hold through a w
     CHECK(meanBreath < 0.025);
     CHECK(deviationBreath < 0.04);
     CHECK(*dhi / *dlo < 1.5);
+}
+
+TEST_CASE("one ripple layer keeps its contrast while its two samples change places",
+          "[gpu][renderer][water][water-flow][pulse]") {
+    // The broad layer alone, every place in its cycle at once: so a frame is wholly in the middle of a crossfade (half
+    // of each sample) or wholly on one sample. Blended by plain weights, two unrelated patterns at a half each have
+    // 0.71 of the contrast of one, and the water would breathe twice a cycle.
+    std::string alone = replaceOnce(readWaterShaderSource(), "    // Layer 2: shorter, quicker, angled off the current",
+                                    "    return g;\n    // Layer 2: shorter, quicker, angled off the current");
+    alone = replaceOnce(alone, "    return noiseD(p * (1.0 / 80.0) + vec2<f32>(-71.3, 23.9)).x + 1.0;", "    return 0.0;");
+    const std::string linear = replaceOnce(
+        alone, "    out.weight = vec2<f32>(w0, w1) * inverseSqrt(w0 * w0 + w1 * w1);", "    out.weight = vec2<f32>(w0, w1);");
+    const fs::path aloneDir = writeWaterShaderVariant("one-layer", alone);
+    const fs::path linearDir = writeWaterShaderVariant("one-layer-linear", linear);
+    Bench bench = makeBench();
+    Arm live = bench.arm({aloneDir});
+    Arm plain = bench.arm({linearDir});
+    scene::WaterSettings w = sheenSettings();
+    w.ripple = 0.2f; // small, so what is seen goes as the slope
+    const Window win = waterWindow(kTop, -8.0f, 10.0f);
+    // How far each pixel strays from its own mean over many cycles, each of which is a new pattern. Taken pixel by pixel,
+    // so the sheen's own shape, which never moves, is no part of it.
+    constexpr int kCycles = 16;
+    const auto swing = [&](Arm& a, double into) {
+        std::vector<double> sum(static_cast<std::size_t>(kSize) * kSize, 0.0), squares(sum.size(), 0.0);
+        for (int c = 4; c < 4 + kCycles; ++c) {
+            const std::vector<float> lum = luminance(bench.render(a, w, 8.0 * c + into));
+            for (std::size_t i = 0; i < lum.size(); ++i) {
+                sum[i] += static_cast<double>(lum[i]);
+                squares[i] += static_cast<double>(lum[i]) * static_cast<double>(lum[i]);
+            }
+        }
+        double variance = 0.0;
+        for (int y = win.y0; y < win.y1; ++y) {
+            for (int x = win.x0; x < win.x1; ++x) {
+                const std::size_t i = static_cast<std::size_t>(y) * kSize + static_cast<std::size_t>(x);
+                variance += squares[i] / kCycles - (sum[i] / kCycles) * (sum[i] / kCycles);
+            }
+        }
+        return std::sqrt(std::max(variance, 0.0));
+    };
+    // A quarter through a cycle it is half and half; half way through, one sample alone.
+    const double singleLive = swing(live, 4.0);
+    REQUIRE(singleLive > 0.0);
+    const double held = swing(live, 2.0) / singleLive, dipped = swing(plain, 2.0) / swing(plain, 4.0);
+    INFO("contrast in the crossfade against one sample's: " << held << ", with plain weights " << dipped);
+    CHECK(held > 0.85);
+    CHECK(held < 1.18);
+    CHECK(dipped < 0.82); // the control: a blend that breathes is seen
+    CHECK(bench.ctx->errorCount() == 0);
 }
 
 TEST_CASE("whitewater gathers behind and before a post in the current, not in open water, and not on still water",
@@ -603,6 +651,14 @@ TEST_CASE("a stream made by scene.create_water plays to the frame a seek lands o
     const gpu::ImageF later = frameAt(3.0, false);
     dumpWater(seek, "flow-seek");
     dumpWater(play, "flow-play");
+    std::size_t differing = 0;
+    float most = 0.0f;
+    for (std::size_t i = 0; i < seek.rgba.size(); ++i) {
+        const float d = std::abs(seek.rgba[i] - play.rgba[i]);
+        differing += d > 0.0f ? 1 : 0;
+        most = std::max(most, d);
+    }
+    INFO(differing << " of " << seek.rgba.size() << " values differ, by up to " << most);
     CHECK(gpu::hashImage(seek) == gpu::hashImage(play));
     CHECK(gpu::hashImage(seek) != gpu::hashImage(later)); // the control: the water moves between the two seconds
     session.pump();

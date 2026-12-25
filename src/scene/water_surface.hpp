@@ -104,6 +104,11 @@ struct WaterSettings {
     // speed, so still water stays clean.
     float whitewater = 0.0f;
     float wakeLength = 3.0f;     // metres a wake trails behind what made it (0.5..20)
+    // ---- splash (ADR-3199) ---------------------------------------------------------------------------------
+    // What a falls does where it lands, set on the sheet that falls: a boil of foam and rings on whatever water lies
+    // there, and spray above it, in this sheet's foam colour. The foot is found from the sheet's own shape: any part of
+    // it steeper than 45 degrees and at least 0.15 m tall. The size goes with the drop. 0 (the default) draws none.
+    float splash = 0.0f;
 
     // ---- tears (ADR-916) ------------------------------------------------------------------------
     // Thin, stepped seams across the surface in which the ripples are compressed into dense parallel

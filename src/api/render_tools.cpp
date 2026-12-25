@@ -20,6 +20,7 @@
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "api/jobs.hpp"
+#include "api/light_steps.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/schema_types.hpp"
@@ -138,7 +139,10 @@ json jobRecordSchema(bool withTimedOut) {
                            "frame being traced (0-based). Null for a raster job")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
                                   "The files written, partial ones too when it failed or was cancelled")},
-        {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample "
+        {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
+                            "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
+                            "step}]}, times in the song; a cut is a large step too, so check the times against your own "
+                            "cuts; null for one frame or EXR), outputs, size, drawnSize and supersample "
                             "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
                             "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
@@ -755,6 +759,7 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
     }
     FixedStepClock clock(fps);
     clock.restartAt(seconds);
+    fresh->setSeekFrameRate(fps); // ADR-2239
     fresh->seekSeconds(seconds);
     const FrameTime t = fresh->tick(clock);
     fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
@@ -887,6 +892,9 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
                              {"provenance", provenance},
                              {"current", !scene.is_null() && scene == currentScene},
                              {"files", std::move(files)}});
+        if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
+            found.back()["lightSteps"] = *steps; // ADR-3206
+        }
     }
     // Newest first: by when the manifest was written (the job's end; finer than the records' whole seconds), then by
     // path for a stable order.
@@ -926,6 +934,12 @@ CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
     out.summary = timedOut ? fmt::format("{} still {} after the wait: {}", record.id, jobStateName(record.state),
                                          record.phase)
                            : fmt::format("{} {}", record.id, jobStateName(record.state));
+    // ADR-3206: a long film's frame hashes make the answer too large to send; the summary still arrives.
+    if (record.result.is_object()) {
+        if (const std::string line = lightStepsLine(record.result.value("lightSteps", json(nullptr))); !line.empty()) {
+            out.summary += "; " + line;
+        }
+    }
     out.job = record.id;
     return out;
 }
@@ -1004,7 +1018,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. "
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
-        "far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
+        "far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its "
+        "times against your own cuts. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
         "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
@@ -1186,7 +1201,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"current", schema::boolean("Its scene hash is the open scene's")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
                                                                                         "present, matches?}"),
-                                                                               "Its files")}},
+                                                                               "Its files")},
+                                                       {"lightSteps", anything("As the job's result; absent when it has none")}},
                                                       {"manifest", "job", "state", "current", "files"}, true),
                                        "Newest first")},
              {"truncated", schema::boolean("More were found than `limit`")}},

@@ -21965,12 +21965,8 @@
     "turbulenceScale": 13.0,
     "turbulenceSpeed": 0.699999988079071,
     "wake": {
-      "decay": 0.4000000059604645,
       "enabled": false,
-      "lead": 0.800000011920929,
-      "maxStrength": 40.0,
-      "radius": 1.600000023841858,
-      "strength": 6.0
+      "radius": 1.600000023841858
     }
   },
   "effects": [

@@ -320,6 +320,15 @@ private:
                 samplable_[id] = 1;
             }
         }
+        // ADR-3238: so is a contact's, from the contact log.
+        for (const ContactSignalId& signal : engine_.contactSignals_) {
+            if (signal.id < samplable_.size()) {
+                samplable_[signal.id] = 1;
+            }
+        }
+        if (const scene::Composition* comp = engine_.composition(); comp != nullptr && !engine_.contactSignals_.empty()) {
+            mix(comp->contactRulesKey());
+        }
         // ADR-1520: the stems are a pure function of the instant (`StemSignals::publishTrack`), so a route on one is
         // replayed like a route on an onset.
         for (const signals::StemSignals& stem : engine_.stemSignals_) {
@@ -422,6 +431,9 @@ private:
         // it (`runTo`, no track) it holds the whole replay, and the window picks the same step out.
         for (const signals::SignalId id : engine_.stagingEventsBefore(time.renderTime, time.deltaTime)) {
             sampling_.setEvent(id, true, 1.0f);
+        }
+        for (const auto& [id, strength] : engine_.contactEventsBefore(time.renderTime, time.deltaTime)) {
+            sampling_.setEvent(id, true, strength);
         }
         engine_.modulator_.advanceChains(sampling_, time.deltaTime, pick());
     }
@@ -682,6 +694,8 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     // a load happened to take with the body on its clips. A live one does not wait.
     if (auto* comp = dynamic_cast<scene::Composition*>(controller_.get()); comp != nullptr) {
         comp->setBlockingMotionLoads(mode_ == EngineMode::Offline);
+        comp->setRunWrites(&runWrites_);
+        comp->setSeekForRender(mode_ == EngineMode::Offline);
     }
     // Live only. An expensive procedural regeneration is allowed to wait for the slider driving it
     // to stop moving, rather than taking the frame away from the editor on every frame of a drag
@@ -889,6 +903,12 @@ Result<seq::InstallReport> Engine::installSequence() {
             }
         }
         comp->setPerformers(std::move(performers));
+        comp->setPlannedContacts(report ? seq::plannedContacts(sequence_, report->events.clips, *comp) : std::vector<contact::Plan>{});
+        std::vector<contact::ShotSpan> shots;
+        for (const seq::Shot& shot : sequence_.shots) {
+            shots.push_back({shot.name, shot.startSeconds, shot.endSeconds()});
+        }
+        comp->setContactShots(std::move(shots));
     }
     if (!report) {
         // The install left the timeline consistent (old tracks gone) even when the bake failed, so
@@ -1034,6 +1054,8 @@ void Engine::clearSequence() {
     ++sequenceRevision_; // ADR-2900
     if (scene::Composition* comp = composition()) {
         comp->setPerformers({}); // ADR-758: no sequence, no performances
+        comp->setPlannedContacts({});
+        comp->setContactShots({});
         comp->setDirectives({}); // ADR-824: and no scheduled orders
     }
     directedEvents_.clear();
@@ -1302,6 +1324,48 @@ void Engine::publishStagingSignals(const FrameTime& time) {
     for (const signals::SignalId id : stagingEventsBefore(time.renderTime, stagingStep_)) {
         bus_.setEvent(id, true, 1.0f);
     }
+    for (const auto& [id, strength] : contactEventsBefore(time.renderTime, stagingStep_)) {
+        bus_.setEvent(id, true, strength);
+    }
+}
+
+// ADR-3238: a rule's `signal` is a bus event, declared before the routes that name it bind.
+void Engine::declareContactSignals() {
+    contactSignals_.clear();
+    contactSignalsRevision_ = ~std::uint64_t{0};
+    const scene::Composition* comp = composition();
+    if (comp == nullptr) {
+        return;
+    }
+    for (std::string& name : comp->contactSignalNames()) {
+        const signals::SignalId id = bus_.declare(name, 0.0f, 1.0f, true);
+        bus_.setLabel(id, fmt::format("Contact: {}", std::string_view(name).substr(std::string_view("contact.").size())));
+        contactSignals_.push_back({std::move(name), id});
+    }
+}
+
+// As `stagingEventsBefore`: a frame carries what the frame before it touched, played or replayed.
+std::vector<std::pair<signals::SignalId, float>> Engine::contactEventsBefore(double renderTime, double step) {
+    std::vector<std::pair<signals::SignalId, float>> out;
+    scene::Composition* comp = composition();
+    if (contactSignals_.empty() || comp == nullptr || !(step > 0.0)) {
+        return out;
+    }
+    const auto& sent = comp->contactSignals(renderTime, step);
+    for (const ContactSignalId& signal : contactSignals_) {
+        const auto it = sent.find(signal.name);
+        if (it == sent.end()) {
+            continue;
+        }
+        float strength = 0.0f;
+        for (auto e = it->second.rbegin(); e != it->second.rend() && e->at > renderTime - 2.0 * step + 1e-6; ++e) {
+            strength = std::max(strength, std::max(e->strength, 0.01f)); // a light touch is still one
+        }
+        if (strength > 0.0f) {
+            out.emplace_back(signal.id, strength);
+        }
+    }
+    return out;
 }
 
 comp::TextLayer& Engine::addTextLayer(std::string text, double startSeconds, double endSeconds) {
@@ -1418,6 +1482,7 @@ void Engine::rebind() {
     // ADR-703: before the bind, so an `entity.<name>.*` source a route names is a declared signal
     // by the time the modulator resolves it.
     refreshHistorySubscriptions();
+    declareContactSignals();
     declareStagingSignals(); // ADR-930: likewise the staging beats, before the routes naming them bind
     if (auto* comp = composition()) {
         comp->publishFieldProbes(bus_); // ADR-1402: a resonance probe's signal, before a route naming it binds
@@ -1741,7 +1806,7 @@ void Engine::morphPresets(const std::string& a, const std::string& b, float t) {
 }
 
 bool Engine::goToState(const std::string& name, bool instant) {
-    return states_.go(name, params_, presets_, instant);
+    return states_.go(name, params_, presets_, instant, &runWrites_);
 }
 
 void Engine::ensureMacroKnob(const std::string& knob, float defaultValue) {
@@ -1993,6 +2058,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     if (comp == nullptr) {
         return fail("the current scene is not a composition (use New Composition or add a node first)");
     }
+    const params::RunWrites::Authored run(runWrites_, params_); // ADR-3276: what the author set, wherever the playhead is
     // Rebase every asset path on the scene file's folder so the file can move with its assets:
     // absolute first (against the current base), then relative to the new base.
     for (auto& node : comp->nodes()) {
@@ -2066,7 +2132,10 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         // The session works on the file it just wrote: its asset strings resolve against the new folder. The rebuild
         // clears the parameters and the routes, so the session's own are captured first and put back after (the way
         // document.patch does it), or the project would be saved with every authored value at its default.
-        const nlohmann::json overrides = params::overrideParameters(params_, parameterBasis_);
+        const nlohmann::json overrides = [&] {
+            const scene::Composition::AuthoredValues authored(*comp);
+            return params::overrideParameters(params_, parameterBasis_);
+        }();
         const nlohmann::json routes = params::saveProject(params_, modulator_).value("routes", nlohmann::json::array());
         if (auto r = setCompositionJson(*rewritten); !r) {
             return r;
@@ -2080,6 +2149,15 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         }
         compositionPath_ = path;
         sceneEdit_ = SceneDocumentEdit{};
+    }
+    // ADR-3276: the file now holds the values these parameters have, not the ones they opened with, so one set back to
+    // its opening value must be written or the file's would answer for it. A null origin equals no value.
+    const nlohmann::json written = [&] {
+        const scene::Composition::AuthoredValues authored(*composition());
+        return params::overrideParameters(params_, parameterBasis_);
+    }();
+    for (const auto& [parameter, value] : written.items()) {
+        parameterBasis_.origins[parameter] = nullptr;
     }
     return {};
 }
@@ -2430,9 +2508,16 @@ void Engine::refreshStemMixDiagnostics() {
                 }
             }
         }
+        const double tookMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         for (const audio::StemDiagnostic& d : stemSet_.set) {
-            log::info("{} ({:.0f} ms)", d.message,
-                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+            if (d.severity == audio::StemSeverity::Warning) {
+                log::warn("{}", d.message);
+                for (StemState& stem : stems_) {
+                    stem.mix.push_back(d); // ADR-3205: about the set, so each of its stems says it (noted once, below)
+                }
+            } else {
+                log::info("{} ({:.0f} ms)", d.message, tookMs);
+            }
         }
     }
     for (const StemState& stem : stems_) {
@@ -3645,7 +3730,7 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_);
+    states_.reset(params_, presets_, 0.0, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3708,7 +3793,7 @@ void Engine::replayControl(double target) {
         const double bpm = ctx.tempoBpm > 1.0f ? static_cast<double>(ctx.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(now, dt, scratch, beat, params_, presets_);
+        states_.update(now, dt, scratch, beat, params_, presets_, &runWrites_);
         scratch.set(stateProgressSignal_, states_.progress());
         scratch.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
         for (params::IParameter* p : targets) {
@@ -5025,10 +5110,10 @@ void Engine::applyCues() {
         return;
     }
     if (state.progress >= 1.0f) {
-        params::applyPreset(params_, *preset);
+        runWrites_.write(params_, *preset, [&] { params::applyPreset(params_, *preset); });
         cueApplied_ = true;
     } else {
-        params::applyPresetBlend(params_, cueFrom_, *preset, state.progress);
+        runWrites_.write(params_, *preset, [&] { params::applyPresetBlend(params_, cueFrom_, *preset, state.progress); });
     }
 }
 
@@ -5545,6 +5630,23 @@ void Engine::serviceSignalTriggers() {
         triggerClock_.resetSignals();
         signalDeriver_.clear();
         signalTriggerKey_ = key;
+        contactSignalsRevision_ = ~std::uint64_t{0};
+    }
+    if (auto* comp = composition(); comp != nullptr && !contactSignals_.empty()) {
+        // ADR-3238: a contact's events follow from the contact log, live or not.
+        const auto& sent = comp->contactSignals(timelineClock_.seconds, stagingStep_);
+        if (comp->contactSignalsRevision() != contactSignalsRevision_) {
+            contactSignalsRevision_ = comp->contactSignalsRevision();
+            for (const ContactSignalId& signal : contactSignals_) {
+                std::vector<world::TriggerOnset> onsets;
+                if (const auto it = sent.find(signal.name); it != sent.end()) {
+                    for (const auto& e : it->second) {
+                        onsets.push_back({e.at, e.strength});
+                    }
+                }
+                triggerClock_.setDerivedSignal(signal.name, std::move(onsets));
+            }
+        }
     }
     for (const std::string& name : triggerClock_.pendingSignals()) {
         if (!live) {
@@ -5939,7 +6041,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const double bpm = sourceContext_.tempoBpm > 1.0f ? static_cast<double>(sourceContext_.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_);
+        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
@@ -5962,6 +6064,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         publishStagingSignals(time); // ADR-930: last step's staging beats, as bus events
     }
     modulator_.applyRoutes(bus_, params_, time.deltaTime);
+    if (auto* comp = composition()) {
+        comp->applyContactPulses(params_, time.renderTime, time.deltaTime > 0.0 ? time.deltaTime : stagingStep_); // ADR-3238
+    }
     // ADR-1043: the palette, after the timeline and the routes that may move its three parameters, and
     // before anything reads the colours it writes.
     if (!palette_.empty()) {
