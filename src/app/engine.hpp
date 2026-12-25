@@ -2045,9 +2045,8 @@ private:
     struct SessionFiles;
     [[nodiscard]] SessionFiles sessionFiles();
     void restoreSessionFiles(SessionFiles&& files, bool rebuilt);
-    // The composition read again from `document`, with the parameter values and the routes given.
-    [[nodiscard]] Result<void> rebuildScene(const nlohmann::json& document, const nlohmann::json& overrides,
-                                            const nlohmann::json& routes);
+    // The composition read again from `document`, with the parameter values given; the routes stay and are bound again.
+    [[nodiscard]] Result<void> rebuildScene(const nlohmann::json& document, const nlohmann::json& overrides);
     // ADR-3276: the scene file now holds the values the parameters have.
     void sceneHoldsItsValues();
     // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
