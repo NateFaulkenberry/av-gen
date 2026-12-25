@@ -2014,7 +2014,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
 Result<void> Engine::rereadScene(const nlohmann::json& document) {
     std::vector<params::ModRoute> routes = modulator_.routes();
     const scene::SceneController* was = controller_.get();
-    auto read = setCompositionJson(document);
+    auto read = setCompositionJson(sceneFromHistory(document));
     if (controller_.get() != was) {
         for (params::ModRoute& route : routes) {
             route.targetParam = nullptr;
@@ -2096,41 +2096,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     if (!rigPath.empty()) {
         comp->rebaseLightRigPath(registry_.relativise(registry_.resolve(rigPath)));
     }
-    // Self-contained Save As: every `asset` string in the document (a procedural source, a scatter or ecology layer, a
-    // hero) that localizeReferences copied into the project is written as the copy's project-relative path.
-    std::optional<nlohmann::json> rewritten;
-    if (!sceneAssetRewrites_.empty()) {
-        nlohmann::json doc = comp->toJson();
-        bool changed = false;
-        std::function<void(nlohmann::json&)> walk = [&](nlohmann::json& v) {
-            if (v.is_array()) {
-                for (auto& item : v) {
-                    walk(item);
-                }
-            } else if (v.is_object()) {
-                for (auto& [key, child] : v.items()) {
-                    if ((key == "asset" || key == "template") && child.is_string()) {
-                        if (const auto it = sceneAssetRewrites_.find(child.get<std::string>()); it != sceneAssetRewrites_.end()) {
-                            child = it->second;
-                            changed = true;
-                        }
-                    } else {
-                        walk(child);
-                    }
-                }
-            }
-        };
-        walk(doc);
-        sceneAssetRewrites_.clear();
-        if (changed) {
-            rewritten = std::move(doc);
-        }
-    }
-    if (rewritten) {
-        if (auto r = avgen::api::writeFileAtomic(path, rewritten->dump(2) + "\n"); !r) {
-            return fail("cannot write scene file '{}': {}", path.string(), r.error().message);
-        }
-    } else if (auto r = comp->saveFile(path); !r) {
+    if (auto r = comp->saveFile(path); !r) {
         return r;
     }
     if (!environmentPath_.empty()) {
@@ -2141,28 +2107,11 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     }
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file now holds the document
-    if (rewritten) {
-        // The session works on the file it just wrote: its asset strings resolve against the new folder. The rebuild
-        // clears the parameters and the routes, so the session's own are captured first and put back after (the way
-        // document.patch does it), or the project would be saved with every authored value at its default.
-        const nlohmann::json overrides = [&] {
-            const scene::Composition::AuthoredValues authored(*comp);
-            return params::overrideParameters(params_, parameterBasis_);
-        }();
-        const nlohmann::json routes = params::saveProject(params_, modulator_).value("routes", nlohmann::json::array());
-        if (auto r = setCompositionJson(*rewritten); !r) {
-            return r;
-        }
-        nlohmann::json back{{"format", params::kProjectFormatName},
-                            {"version", params::kProjectFormatVersion},
-                            {"routes", routes.is_array() ? routes : nlohmann::json::array()},
-                            {"parameters", overrides}};
-        if (auto r = params::loadProject(back, params_, modulator_, nullptr, nullptr); !r) {
-            return std::unexpected(r.error());
-        }
-        compositionPath_ = path;
-        sceneEdit_ = SceneDocumentEdit{};
-    }
+    sceneHoldsItsValues();
+    return {};
+}
+
+void Engine::sceneHoldsItsValues() {
     // ADR-3276: the file now holds the values these parameters have, not the ones they opened with, so one set back to
     // its opening value must be written or the file's would answer for it. A null origin equals no value.
     const nlohmann::json written = [&] {
@@ -2172,7 +2121,6 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     for (const auto& [parameter, value] : written.items()) {
         parameterBasis_.origins[parameter] = nullptr;
     }
-    return {};
 }
 
 Result<scene::CompositionNode*> Engine::addNode(scene::CompositionNode node) {

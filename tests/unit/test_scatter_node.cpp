@@ -184,7 +184,8 @@ TEST_CASE("a scatter is saved inline with the scene, reopens, and survives Save 
             CHECK(n.at("procedural").at("distribution").at("points").size() == 3);
             const std::string asset = n.at("procedural").at("source").at("asset").get<std::string>();
             INFO(asset);
-            CHECK(fs::exists(fork / asset));
+            CHECK(asset == "asset://project/models/rock.glb"); // the id means the new project's own copy
+            CHECK(fs::exists(fork / "assets/models/rock.glb"));
         }
     }
     CHECK(found);

@@ -1,0 +1,55 @@
+# ADR-3278: A Save As is proved before it replaces anything
+
+Status: accepted. Extends ADR-2171 and ADR-2790.
+
+## Context
+
+`project.save_as` into another folder copied files, pointed the session at the copies, wrote the scene and wrote the project, in that order.
+It knew models and the light rig; an entity's profile file kept its old name, so the new project's scene did not open. The call either said it
+had worked, or failed after it had replaced files and moved the session: the title bar named a project that was not there, and a second try
+over an existing project had already lost that project's files.
+
+An ordinary save wrote a project that pointed at a scene file that was gone.
+
+## Decision
+
+- **Save As goes in five steps** (`Engine::saveProjectAs`): decide where every file goes; write them into a hidden folder beside the target;
+  open the new scene from there; rename each file into place, the project file last; move the session over. Nothing anybody can see changes
+  before the fourth step.
+- **"It opens" means whole.** The reader leaves out a node it cannot make and only warns, so the proof also asks for every node of the scene.
+  A refusal names the file that is missing, by its name and the folder it was in.
+- **No file is lost on the way, whatever names it.** The reader only warns about a missing picture and says nothing of a missing night map. So
+  every text of the scene that meant a file before the save has to mean one after it, or the save is refused by that name. This does not
+  use the list below, so it also covers a kind of reference that somebody adds and forgets to list.
+- **What was missing already does not stop a Save As**, unless the scene cannot open whole without it. The result lists it, and Studio says it
+  once. In that one case Save As is refused, and an ordinary Save still keeps the work: the scene goes on naming the file, and is whole again
+  when the file is back. If that save also moves the scene, the session cannot read it again; it keeps what it has loaded and writes the new
+  names (`scene::SceneFileNames`).
+- **A replaced file is kept in the hidden folder until the project is complete.** An error puts files and session back. After a crash or a
+  power cut the old files are still on the disk, in `.<project>.saving-XXXXXX/replaced/`.
+- **There is one list of the files a scene can name** (`scene::forEachSceneFile`), with the rule each is found by: from the scene's folder,
+  or from the folder of the file that names it.
+- **Every place is checked where it really is.** Each file to be written passes the session's own check just before the first one is written.
+  A link below the folders a session may write in is refused, by name; a link above them, such as a projects folder kept on another disk, is
+  the person's own arrangement and works. A link that leads nowhere is left alone.
+- **An ordinary save refuses to point a project at a scene file that is gone or cannot be read**, and says that Save As writes the scene that is
+  open. Save As works from that state.
+- **An ordinary save that has to write the scene into another folder than its own** goes the same way. The first scene file stays as it was,
+  nothing is copied, and the new one names every file from where it now is.
+- **The session keeps the path it was given.** Files are written to where a link of the person's leads, but the project stays in the folder
+  they named, or Recent would list it under another.
+- **An undo after the scene has moved** puts back a document that names its files from the old folder. The names are put right as it is read
+  (`Engine::sceneFromHistory`), so undo and redo work on both sides of a save.
+
+## Consequences
+
+- A Save As reads the new scene once more, so it takes as long as opening the scene does.
+- A picture under the project's `art/` goes to the same place in the new project. It used to be copied into `assets/textures/` as well. A
+  project saved that way is read as before.
+- There is no one place where a new kind of file reference must be declared: each reader names its own keys, and the published schema leaves
+  whole blocks untyped. No test can therefore ask for a row in the table; the comparison above is what guards it.
+- `project.save_as` that is refused leaves the folder, the project path, the unsaved mark and the undo history as they were.
+
+## Rejected
+
+- Writing over the files and putting them back after an error: a crash in between loses them.

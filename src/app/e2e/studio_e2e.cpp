@@ -363,6 +363,10 @@ ui::shell::StudioShell& Driver::shell() { return app_.shell_; }
 ui::workspace::CreateWorkspace* Driver::create() { return app_.create_.get(); }
 ui::inspect::InspectWorkspace* Driver::inspect() { return app_.inspect_.get(); }
 
+std::string Driver::problemText() const {
+    return app_.projectUi_ != nullptr && app_.projectUi_->failure() ? app_.projectUi_->failure()->error.message : std::string();
+}
+
 std::uint64_t Driver::worldFramesDrawn() const { return app_.worldFramesDrawn_; }
 
 bool Driver::worldUnwatched() const { return app_.viewportWasUnwatched_; }

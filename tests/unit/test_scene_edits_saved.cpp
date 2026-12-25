@@ -685,8 +685,13 @@ TEST_CASE("A save in the middle of the piece writes the scene as it was made, no
             SECTION("Save As") {
                 const fs::path other = rig.root / "other" / "other.json";
                 fs::create_directories(other.parent_path());
+                const auto values = [](const fs::path& project) {
+                    return json::parse(std::ifstream(project)).value("parameters", json::object());
+                };
+                const json before = values(rig.project());
                 rig.ok({"project.save_as", {{"path", other.string()}}});
                 expect(other, true);
+                CHECK(differences(before, values(other)) == ""); // no value of the scene's is pinned in the project
             }
             SECTION("a render's copy") {
                 const fs::path copy = rig.root / "scratch" / "copy.json";

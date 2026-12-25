@@ -13771,7 +13771,11 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     environmentDirty_ = true;
 }
 
-nlohmann::json Composition::toJson() const { return toJson(nullptr); }
+nlohmann::json Composition::toJson() const {
+    json scene = toJson(nullptr);
+    fileNames_.apply(scene);
+    return scene;
+}
 
 nlohmann::json Composition::nodeToJson(const std::string& name) const {
     const json scene = toJson(&name);
@@ -16248,6 +16252,8 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 file = registry.resolve(file);
             }
             g = graph::Graph::loadFile(file);
+        } else if (g) { // ADR-3278: the graph files a graph in the scene names are beside the scene
+            graph::setSourceDirectory(!scenePath.empty() ? scenePath.parent_path() : registry.resolve("."));
         }
         if (!g) {
             return fail("scene file '{}': graph: {}", scenePath.string(), g.error().message);
@@ -16477,6 +16483,18 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                     file = registry.resolve(file);
                 }
                 mp = MaterialProgram::loadFile(file);
+                if (mp) { // ADR-3278: a save writes the program into the scene, so its images are named from the scene
+                    std::error_code ec;
+                    const auto folder = std::filesystem::absolute(
+                        !scenePath.empty() ? scenePath.parent_path() : registry.resolve("."), ec);
+                    for (MaterialTexture& t : mp->textures) {
+                        if (std::filesystem::path(t.path).is_relative()) {
+                            const auto image = std::filesystem::absolute(t.resolvedPath, ec).lexically_normal();
+                            const auto rel = image.lexically_relative(folder.lexically_normal());
+                            t.path = (rel.empty() ? image : rel).generic_string();
+                        }
+                    }
+                }
             } else if (pj.is_object()) {
                 mp = MaterialProgram::fromJson(pj);
                 if (mp) { // ADR-1642: an inline program's images sit beside the scene file
