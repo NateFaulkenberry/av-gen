@@ -162,6 +162,11 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - Compare with the scene as it was, the same moments side by side and moving. Flicker should be lower. The amount
   happening should not be: count what moves in each, in every section. If yours is emptier, go back to the list of what
   you removed.
+- Measure the flicker. The result of `render.start` has `lightSteps`: how much the brightness of the whole frame jumps
+  from one frame to the next, on a scale of 255 (`median`, `p99`, `max`, how many are over 4, and the five largest with
+  their times in the song). Render the same clip of the scene as it was and compare the two. A cut or a planned flash
+  is a large step too: check each listed time against your own plan, and look at the frames of any you did not plan.
+  A low number says the light is calm, not that the picture is good: an empty frame scores 0.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
   another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
 - Go through each big moment frame by frame, from just before it until it settles. A still a second later looks fine
@@ -173,10 +178,9 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - Look for the usual failures: everything moves at once; the frame is empty; the picture pumps; the drop looks like the
   verse; the palette has left the direction; one part is answered three times.
 
-Say what you checked at which times, and what you could not. You cannot measure how much the brightness of the whole
-frame jumps from one frame to the next, so never say that a film is free of flicker or under a limit for it. Say that
-it was not measured. You judged stills and numbers, not motion, so ask the person to play the two or three places where
-motion matters most.
+Say what you checked at which times, and what you could not. Give the light steps you measured, over which times; if you
+rendered no clip, say that flicker was not measured, and never that there is none. You judged stills and numbers, not
+motion, so ask the person to play the two or three places where motion matters most.
 
 ## When you are done
 

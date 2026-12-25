@@ -11223,7 +11223,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass `camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is (nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
+      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its times against your own cuts. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass `camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is (nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -11837,7 +11837,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12018,7 +12018,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12199,7 +12199,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12322,6 +12322,9 @@
                 "kind": {
                   "description": "capture or sequence",
                   "type": "string"
+                },
+                "lightSteps": {
+                  "description": "As the job's result; absent when it has none"
                 },
                 "manifest": {
                   "description": "The manifest, absolute",
