@@ -17,6 +17,7 @@
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
 #include "api/session.hpp"
+#include "api/version.hpp"
 #include "app/camera_director.hpp"
 #include "app/engine.hpp"
 #include "app/world_builder.hpp"
@@ -84,6 +85,7 @@ using nlohmann::json;
 
 constexpr std::size_t kDefaultLimit = 40;
 constexpr std::size_t kMaxLimit = 200;
+constexpr std::size_t kMaxRoutesAtOnce = 512; // modulation.create_many
 // asset.list with source=project: the project's own files are never cut at the catalogue's cap.
 constexpr std::size_t kMaxProjectAssets = 5000;
 
@@ -678,7 +680,9 @@ json outputSchemaFor(std::string_view name) {
                              {"max", schema::number("Declared maximum")},
                              {"isEvent", schema::boolean("A momentary event")},
                              {"fired", schema::boolean("An event that fired in the last evaluated frame")},
-                             {"label", schema::string("What it is")}},
+                             {"label", schema::string("What it is")},
+                             {"cannotRun", schema::string("Why it holds still in this project as it stands; absent "
+                                                          "when it can move")}},
                             {"name", "value", "isEvent"});
     const json node = obj({{"name", schema::string("Canonical node name")}, {"kind", schema::string("Node kind")}},
                           {"name", "kind"});
@@ -721,6 +725,15 @@ json outputSchemaFor(std::string_view name) {
                     {"total", schema::integer("Routes in all")},
                     {"masterGain", schema::number("Multiplies every route's amount")}},
                    {"routes", "total"});
+    }
+    if (name == "modulation.create_many") {
+        return obj({{"added", schema::integer("Routes added")},
+                    {"firstIndex", schema::integer("The index of the first of them")},
+                    {"total", schema::integer("Routes in all")},
+                    {"live", schema::integer("How many of them are live")},
+                    {"notLive", schema::array(schema::object(json::object(), {}, true),
+                                              "{index, source, target, verdict, reason} for each that is not")}},
+                   {"added", "firstIndex", "total", "live", "notLive"});
     }
     if (name == "modulation.create" || name == "modulation.set_depth" || name == "modulation.set_route") {
         return route;
@@ -973,6 +986,9 @@ void add(ToolRegistry& r, std::string name, std::string title, std::string descr
         if (name == changed) {
             tool.definition.since = 3;
         }
+    }
+    if (name == "modulation.create_many") {
+        tool.definition.since = api::kApiLevel;
     }
     // ADR-2590: the tools added at API level 4.
     for (const std::string_view added : {"camera.direct", "camera.direct_disable", "camera.direct_resume", "camera.direct_discard"}) {
@@ -5858,7 +5874,8 @@ void registerAudioTools(ToolRegistry& registry) {
 
     add(registry, "signal.list", "List signals",
         "Every named control signal on the bus and its current value: audio bands, tempo, beat "
-        "phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. "
+        "phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in "
+        "this project as it stands says why in `cannotRun`. "
         "These are the sources a modulation route can be built from -- use the exact names here. `sources` lists "
         "the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, "
         "settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
@@ -5877,6 +5894,7 @@ void registerAudioTools(ToolRegistry& registry) {
             const std::vector<float>& frameEvents = engine.frameEvents();
             json list = json::array();
             std::size_t matched = 0;
+            const scene::SceneLivenessFacts facts(engine.livenessInputs()); // ADR-3320
             for (signals::SignalId id = 0; id < bus.size(); ++id) {
                 const signals::SignalInfo& info = bus.info(id);
                 if (eventsOnly && !info.isEvent) {
@@ -5888,7 +5906,15 @@ void registerAudioTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(signalJson(bus, id, &frameEvents));
+                    json entry = signalJson(bus, id, &frameEvents);
+                    // ADR-3320: a signal that cannot run in the project as it stands says so.
+                    const params::liveness::SignalFacts source = facts.signal(info.name);
+                    if (const std::string& why = source.silentBecause.empty() ? source.liveOnlyBecause
+                                                                              : source.silentBecause;
+                        !why.empty()) {
+                        entry["cannotRun"] = why;
+                    }
+                    list.push_back(std::move(entry));
                 }
             }
             json out;
@@ -6390,6 +6416,59 @@ void registerModulationTools(ToolRegistry& registry) {
             return ToolResult::ok(std::move(out), summary);
         });
 
+    // A route as `modulation.create` and `modulation.create_many` take one, checked before anything is added.
+    const auto readRoute = [readDepthSource](app::Engine& engine, const json& args) -> std::expected<params::ModRoute, ToolResult> {
+        const std::string source = args.at("source").get<std::string>();
+        const std::string target = args.at("target").get<std::string>();
+        if (!engine.signals().find(source)) {
+            return std::unexpected(ToolResult::failure(
+                ToolErrorCode::NotFound, fmt::format("no signal named '{}'", source),
+                "call signal.list to see the exact signal names on the bus"));
+        }
+        params::IParameter* param = engine.params().find(target);
+        if (param == nullptr) {
+            return std::unexpected(notFoundParameter(target));
+        }
+        if (!param->flags().modulatable) {
+            return std::unexpected(ToolResult::failure(
+                ToolErrorCode::Unsupported,
+                fmt::format("'{}' is not a modulation target", target),
+                "call parameter.search with modulatableOnly to find one that is"));
+        }
+        params::ModRoute route;
+        route.source = source;
+        route.target = target;
+        route.amount = static_cast<float>(args.value("amount", 1.0));
+        route.op = params::modOpFromName(args.value("op", std::string("add")))
+                       .value_or(params::ModOp::Add);
+        route.polarity = args.value("polarity", std::string("unipolar")) == "bipolar"
+                             ? params::Polarity::Bipolar
+                             : params::Polarity::Unipolar;
+        route.component = args.contains("component")
+                              ? static_cast<int>(args.at("component").get<double>())
+                              : -1;
+        if (args.contains("chain")) {
+            auto chain = params::chainFromJson(args.at("chain"));
+            if (!chain) {
+                return std::unexpected(ToolResult::failure(ToolErrorCode::InvalidArguments, chain.error().message,
+                                           "the chain takes a project file's route chain keys",
+                                           json{{"field", "chain"}}));
+            }
+            route.chain = *chain;
+        }
+        if (auto refused = readDepthSource(args, engine, route)) {
+            return std::unexpected(std::move(*refused));
+        }
+        if (route.component >= 0 && static_cast<std::size_t>(route.component) >= param->componentCount()) {
+            return std::unexpected(ToolResult::failure(
+                ToolErrorCode::OutOfRange,
+                fmt::format("component {} is out of range for '{}' ({} components)", route.component, target,
+                            param->componentCount()),
+                "omit component to drive all of them", json{{"field", "component"}}));
+        }
+        return route;
+    };
+
     add(registry, "modulation.create", "Create a modulation route",
         "Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output "
         "and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's "
@@ -6412,56 +6491,15 @@ void registerModulationTools(ToolRegistry& registry) {
              {"chain", chainSchema()}}),
             {"source", "target"}),
         as(mutating(), ExecutionClass::Rebind),
-        [routeJson, readDepthSource](const json& args, ToolContext& ctx) -> ToolResult {
+        [routeJson, readRoute](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const std::string source = args.at("source").get<std::string>();
             const std::string target = args.at("target").get<std::string>();
-            if (!engine.signals().find(source)) {
-                return ToolResult::failure(
-                    ToolErrorCode::NotFound, fmt::format("no signal named '{}'", source),
-                    "call signal.list to see the exact signal names on the bus");
+            auto read = readRoute(engine, args);
+            if (!read) {
+                return std::move(read.error());
             }
-            params::IParameter* param = engine.params().find(target);
-            if (param == nullptr) {
-                return notFoundParameter(target);
-            }
-            if (!param->flags().modulatable) {
-                return ToolResult::failure(
-                    ToolErrorCode::Unsupported,
-                    fmt::format("'{}' is not a modulation target", target),
-                    "call parameter.search with modulatableOnly to find one that is");
-            }
-            params::ModRoute route;
-            route.source = source;
-            route.target = target;
-            route.amount = static_cast<float>(args.value("amount", 1.0));
-            route.op = params::modOpFromName(args.value("op", std::string("add")))
-                           .value_or(params::ModOp::Add);
-            route.polarity = args.value("polarity", std::string("unipolar")) == "bipolar"
-                                 ? params::Polarity::Bipolar
-                                 : params::Polarity::Unipolar;
-            route.component = args.contains("component")
-                                  ? static_cast<int>(args.at("component").get<double>())
-                                  : -1;
-            if (args.contains("chain")) {
-                auto chain = params::chainFromJson(args.at("chain"));
-                if (!chain) {
-                    return ToolResult::failure(ToolErrorCode::InvalidArguments, chain.error().message,
-                                               "the chain takes a project file's route chain keys",
-                                               json{{"field", "chain"}});
-                }
-                route.chain = *chain;
-            }
-            if (auto refused = readDepthSource(args, engine, route)) {
-                return *refused;
-            }
-            if (route.component >= 0 && static_cast<std::size_t>(route.component) >= param->componentCount()) {
-                return ToolResult::failure(
-                    ToolErrorCode::OutOfRange,
-                    fmt::format("component {} is out of range for '{}' ({} components)", route.component, target,
-                                param->componentCount()),
-                    "omit component to drive all of them", json{{"field", "component"}});
-            }
+            params::ModRoute route = std::move(*read);
             // ADR-2429: bind first, keep it only if it bound. A route that did not resolve is taken out again, so a
             // refused create leaves the modulator as it was whatever host called it.
             engine.modulator().addRoute(std::move(route));
@@ -6495,6 +6533,85 @@ void registerModulationTools(ToolRegistry& registry) {
             ctx.changes().note(target, fmt::format("modulated by {} ({} {:.2f})", source,
                                                    params::modOpName(created.op), created.amount));
             return ToolResult::ok(std::move(out), fmt::format("{} -> {}", source, target));
+        });
+
+    json item = schema::object(withDepthSource({{"source", schema::string("Signal name from signal.list")},
+                                {"target", schema::string("Parameter path from parameter.search")},
+                                {"amount", schema::number("Depth; negative inverts", -8.0, 8.0)},
+                                {"op", schema::string("How it combines", {"add", "multiply", "replace", "min", "max"})},
+                                {"polarity", schema::string("Bipolar maps 0..1 to -1..1 first", {"unipolar", "bipolar"})},
+                                {"component", schema::integer("Drive only this component (0-based)", 0, 3)},
+                                {"chain", chainSchema()}}),
+                               {"source", "target"});
+    add(registry, "modulation.create_many", "Create many modulation routes",
+        "Create up to 512 routes in one call and one undo step, each written and checked as modulation.create does it. "
+        "All or nothing: if one is refused, none is added and the answer names it. The answer is short: how many were "
+        "added, the index of the first, and only the routes that are not live, with why.",
+        schema::object({{"routes", schema::array(std::move(item), "The routes, in the order they apply")}}, {"routes"}),
+        as(mutating(), ExecutionClass::Rebind),
+        [readRoute](const json& args, ToolContext& ctx) -> ToolResult {
+            app::Engine& engine = ctx.engine();
+            const json& list = args.at("routes");
+            if (list.empty() || list.size() > kMaxRoutesAtOnce) {
+                return ToolResult::failure(ToolErrorCode::OutOfRange,
+                                           fmt::format("{} routes; one call takes 1 to {}", list.size(),
+                                                       kMaxRoutesAtOnce),
+                                           "split the list", json{{"field", "routes"}});
+            }
+            const auto named = [](ToolResult result, std::size_t i) {
+                result.error->message = fmt::format("route {} of the list: {}. No route was added", i,
+                                                    result.error->message);
+                return result;
+            };
+            std::vector<params::ModRoute> wanted;
+            wanted.reserve(list.size());
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                auto read = readRoute(engine, list[i]);
+                if (!read) {
+                    return named(std::move(read.error()), i);
+                }
+                wanted.push_back(std::move(*read));
+            }
+            auto& routes = engine.modulator().routes();
+            const std::size_t first = routes.size();
+            for (params::ModRoute& route : wanted) {
+                engine.modulator().addRoute(std::move(route));
+            }
+            engine.rebind();
+            for (std::size_t i = first; i < routes.size(); ++i) {
+                if (routes[i].targetParam == nullptr || routes[i].sourceId == signals::kInvalidSignal) {
+                    const std::size_t at = i - first;
+                    routes.erase(routes.begin() + static_cast<std::ptrdiff_t>(first), routes.end());
+                    engine.rebind();
+                    return named(ToolResult::failure(ToolErrorCode::Conflict, "the route did not bind and would do nothing",
+                                                     "check both names with signal.list and parameter.search"),
+                                 at);
+                }
+            }
+            const scene::SceneLivenessFacts facts(bindLivenessInputs(engine));
+            json notLive = json::array();
+            for (std::size_t i = first; i < routes.size(); ++i) {
+                const json liveness = routeLiveness(routes[i], facts);
+                if (liveness.at("verdict") != "live") {
+                    std::string why;
+                    for (const json& f : liveness.at("findings")) {
+                        if (f.at("verdict") != "live") {
+                            why += (why.empty() ? "" : " ") + f.at("reason").get<std::string>();
+                        }
+                    }
+                    notLive.push_back(json{{"index", i}, {"source", routes[i].source}, {"target", routes[i].target},
+                                           {"verdict", liveness.at("verdict")}, {"reason", std::move(why)}});
+                }
+                ctx.changes().note(routes[i].target, "modulated by " + routes[i].source);
+            }
+            if (!notLive.empty()) {
+                ctx.warn("route.dead", fmt::format("{} of the routes added are not live; see notLive", notLive.size()),
+                         "/routes");
+            }
+            const std::size_t added = routes.size() - first;
+            json out{{"added", added}, {"firstIndex", first}, {"total", routes.size()},
+                     {"live", added - notLive.size()}, {"notLive", std::move(notLive)}};
+            return ToolResult::ok(std::move(out), fmt::format("added {} route(s)", added));
         });
 
     add(registry, "modulation.set_depth", "Change a route's depth",

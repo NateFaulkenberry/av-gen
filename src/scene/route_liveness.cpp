@@ -363,6 +363,25 @@ params::liveness::SignalFacts SceneLivenessFacts::signal(std::string_view name) 
     } else if (in_.judgeSilence && !in_.hasAudio && !in_.hasTempo && startsWith("beat.")) {
         facts.silentBecause = fmt::format("the project has no audio and no tempo, so '{}' never moves", name);
     }
+    const bool notes = startsWith("notes.");
+    if (in_.judgeLiveSignals && (notes || startsWith("response.") || startsWith("sonic.") || startsWith("timbre.")) &&
+        !in_.liveInputRunning && !(notes ? in_.hasSongNotes : in_.hasSongCharacter)) {
+        const std::string_view source = notes ? "MIDI notes" : "the live audio input";
+        if (!in_.projectLive) {
+            facts.silentBecause = fmt::format(
+                "'{}' never moves in this project: it is not a live project and has no {} behind it. Make it live "
+                "(project.set_live_mode) and it follows {}",
+                name, notes ? "song notes" : "song analysis", source);
+        } else if (in_.offline) {
+            facts.liveOnlyBecause = fmt::format("'{}' moves only while the project is played live in Studio, from {}: "
+                                                "a render has no live input, so it holds still",
+                                                name, source);
+        } else {
+            facts.liveOnlyBecause = fmt::format("'{}' holds still while live input is off: switch it on in Show setup "
+                                                "(Live sonic input)",
+                                                name);
+        }
+    }
     const auto median = [](std::vector<float>& v) {
         if (v.empty()) {
             return 0.0f;

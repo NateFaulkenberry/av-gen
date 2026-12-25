@@ -67,6 +67,14 @@ struct LivenessInputs {
     // bind: the engine binds before a project's audio is installed, and an editor session binds with
     // no audio at all, so a bind asks with this off and a load's report and the audit with it on.
     bool judgeSilence = true;
+    // ADR-3320: what moves `response.*`, `sonic.*`, `timbre.*` and `notes.*`: live input, or the project's `sonic`
+    // block over its song (notes: over its MIDI file). `judgeLiveSignals` off (the engine's bind, where the song is not
+    // installed yet) says nothing about them.
+    bool judgeLiveSignals = true;
+    bool liveInputRunning = false;
+    bool projectLive = false;      // `sonic.live`
+    bool hasSongCharacter = false; // a `sonic` block and an analysed track
+    bool hasSongNotes = false;     // a `sonic` block with notes
     // The project's routes and tracks, for the rules that ask whether anything drives a parameter a
     // target depends on (ADR-916: a tear setting is read only while the water's tear amount can be
     // above 0). Null = unknown, and those rules then say nothing rather than guess.

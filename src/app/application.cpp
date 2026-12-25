@@ -11414,7 +11414,12 @@ void Application::serviceLiveSonic() {
     if (panel_ == nullptr) {
         return;
     }
-    const bool on = engine_->liveSonic();
+    // ADR-3320: live input an edit switched on (the assistant's live mode, or its undo) is signals only: no MIDI input is
+    // chosen, no transport started and no capture device opened. A person's own switch still does all three.
+    if (engine_->liveSonicFromEdit() && !liveSonicWasOn_) {
+        engine_->setLiveSonicSmoothing(settings_.live.smoothing);
+    }
+    const bool on = engine_->liveSonic() && !engine_->liveSonicFromEdit();
     if (on && !liveSonicWasOn_) {
         // Just turned on (by the panel, a live project or --live): this machine's rig. The MIDI filter goes into
         // the hub's map, where the Control tab shows it too; --midi overrides it for the run.

@@ -42,6 +42,14 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"camera.check_route", LiveShow::Paused}, // walks every instance: would stall the live frame
     {"modulation.set_depth", LiveShow::Paused},
     {"modulation.create", LiveShow::Paused},
+    {"modulation.create_many", LiveShow::Paused}, // ADR-3320
+    {"project.set_live_mode", LiveShow::Never},
+    {"midi.add_mapping", LiveShow::Never},
+    {"midi.add_key_mappings", LiveShow::Never},
+    {"midi.set_mapping", LiveShow::Never},
+    {"midi.remove_mapping", LiveShow::Never},
+    {"midi.set_channel", LiveShow::Never},
+    {"midi.remove_channel", LiveShow::Never},
     {"modulation.set_route", LiveShow::Paused}, // ADR-2429
     {"modulation.remove", LiveShow::Paused},
     {"signal.create_source", LiveShow::Paused},

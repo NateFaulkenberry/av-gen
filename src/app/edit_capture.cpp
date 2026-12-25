@@ -46,7 +46,7 @@ std::map<std::string, std::string> captureParents(Engine& engine) {
 constexpr std::string_view kCapturedBlocks[] = {"live",      "feeds",           "assets.stems", "assets.audio",
                                                 "transport", "render",          "pathtrace",    "cameraShotSpans", "parkedDirector", "autoDirector",
                                                 "timelineGroups", "shaders", "creativeDirection", "songAnalysis",
-                                                "cameraAimFollow", "cameraContinuousTake"};
+                                                "cameraAimFollow", "cameraContinuousTake", "sonic", "midiMappings"};
 
 // The scene file's keys another record holds.
 constexpr std::string_view kRecordedKeys[] = {"format", "version", "nodes", "lights", "effects", "cameraDirection", "staging", "contacts"};

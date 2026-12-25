@@ -201,6 +201,9 @@ public:
     [[nodiscard]] ui::SequencePanel* sequencePanel();
     // The live engine, for a cleanup that puts view state back (never for a verdict: those read the documents).
     [[nodiscard]] Engine* engine();
+    // This machine's saved live audio input (Show setup's choice), for a case about who may open it. Scratch settings
+    // only: a run has its own preferences folder.
+    void setSavedAudioInput(const std::string& name);
     [[nodiscard]] ContactSoundPreview::State contactSounds() const; // ADR-3241
     // The edit history's undo stack, labels oldest first, and who made the newest entry ("" is the person).
     [[nodiscard]] std::vector<std::string> historyLabels() const;

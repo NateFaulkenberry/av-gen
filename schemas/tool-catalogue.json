@@ -5239,7 +5239,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
+      "description": "Every named control signal on the bus and its current value: audio bands, tempo, beat phase, musical events, time, MIDI/OSC control channels and any LFO or macro sources. One that cannot move in this project as it stands says why in `cannotRun`. These are the sources a modulation route can be built from -- use the exact names here. `sources` lists the signal sources in the project (lfo, noise, random, envelope, timeline, macro) with their kind, outputs, settings and parameter values; signal.create_source, signal.set_source and signal.remove_source change them.",
       "domain": "signal",
       "inputSchema": {
         "additionalProperties": false,
@@ -5275,6 +5275,10 @@
             "items": {
               "additionalProperties": true,
               "properties": {
+                "cannotRun": {
+                  "description": "Why it holds still in this project as it stands; absent when it can move",
+                  "type": "string"
+                },
                 "fired": {
                   "description": "An event that fired in the last evaluated frame",
                   "type": "boolean"
@@ -6379,6 +6383,293 @@
       },
       "since": 3,
       "title": "Create a modulation route"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "paused",
+        "liveShowWhy": "each edit costs a whole-document snapshot, which stalls the live frame",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Create up to 512 routes in one call and one undo step, each written and checked as modulation.create does it. All or nothing: if one is refused, none is added and the answer names it. The answer is short: how many were added, the index of the first, and only the routes that are not live, with why.",
+      "domain": "modulation",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "routes": {
+            "description": "The routes, in the order they apply",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "description": "Depth; negative inverts",
+                  "maximum": 8.0,
+                  "minimum": -8.0,
+                  "type": "number"
+                },
+                "chain": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attackMs": {
+                      "description": "attackMs",
+                      "type": "number"
+                    },
+                    "clampEnabled": {
+                      "description": "Turn the stage on",
+                      "type": "boolean"
+                    },
+                    "clampMax": {
+                      "description": "clampMax",
+                      "type": "number"
+                    },
+                    "clampMin": {
+                      "description": "clampMin",
+                      "type": "number"
+                    },
+                    "curve": {
+                      "description": "The shaping curve",
+                      "enum": [
+                        "linear",
+                        "power",
+                        "log",
+                        "exp",
+                        "scurve"
+                      ],
+                      "type": "string"
+                    },
+                    "curveAmount": {
+                      "description": "curveAmount",
+                      "type": "number"
+                    },
+                    "decayMs": {
+                      "description": "decayMs",
+                      "type": "number"
+                    },
+                    "delayMs": {
+                      "description": "Read the signal as it was this long ago, milliseconds (the first stage)",
+                      "maximum": 4000.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "envelope": {
+                      "description": "Turn an event into a falling envelope",
+                      "enum": [
+                        "none",
+                        "peakhold",
+                        "linearfall"
+                      ],
+                      "type": "string"
+                    },
+                    "envelopeFallPerSecond": {
+                      "description": "envelopeFallPerSecond",
+                      "type": "number"
+                    },
+                    "envelopeHoldMs": {
+                      "description": "envelopeHoldMs",
+                      "type": "number"
+                    },
+                    "envelopeRearm": {
+                      "description": "envelopeRearm",
+                      "type": "number"
+                    },
+                    "envelopeRefractoryMs": {
+                      "description": "envelopeRefractoryMs",
+                      "type": "number"
+                    },
+                    "gain": {
+                      "description": "gain",
+                      "type": "number"
+                    },
+                    "integrate": {
+                      "description": "Turn the stage on",
+                      "type": "boolean"
+                    },
+                    "integrateMax": {
+                      "description": "integrateMax",
+                      "type": "number"
+                    },
+                    "integrateMin": {
+                      "description": "integrateMin",
+                      "type": "number"
+                    },
+                    "normalizeFloor": {
+                      "description": "normalizeFloor",
+                      "type": "number"
+                    },
+                    "normalizeSeconds": {
+                      "description": "normalizeSeconds",
+                      "type": "number"
+                    },
+                    "normalizeSmoothMs": {
+                      "description": "normalizeSmoothMs",
+                      "type": "number"
+                    },
+                    "offset": {
+                      "description": "offset",
+                      "type": "number"
+                    },
+                    "remapEnabled": {
+                      "description": "Turn the stage on",
+                      "type": "boolean"
+                    },
+                    "remapInMax": {
+                      "description": "remapInMax",
+                      "type": "number"
+                    },
+                    "remapInMin": {
+                      "description": "remapInMin",
+                      "type": "number"
+                    },
+                    "remapOutMax": {
+                      "description": "remapOutMax",
+                      "type": "number"
+                    },
+                    "remapOutMin": {
+                      "description": "remapOutMin",
+                      "type": "number"
+                    },
+                    "springDamping": {
+                      "description": "springDamping",
+                      "type": "number"
+                    },
+                    "springHz": {
+                      "description": "springHz",
+                      "type": "number"
+                    },
+                    "threshold": {
+                      "description": "gate: below thresholdLevel reads 0; binary: 0 or 1; subtract: the excess over thresholdLevel, rescaled to 0..1",
+                      "enum": [
+                        "none",
+                        "gate",
+                        "binary",
+                        "subtract"
+                      ],
+                      "type": "string"
+                    },
+                    "thresholdLevel": {
+                      "description": "thresholdLevel",
+                      "type": "number"
+                    },
+                    "trendFastMs": {
+                      "description": "trendFastMs",
+                      "type": "number"
+                    },
+                    "trendFloor": {
+                      "description": "trendFloor",
+                      "type": "number"
+                    },
+                    "trendSeconds": {
+                      "description": "trendSeconds",
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "component": {
+                  "description": "Drive only this component (0-based)",
+                  "maximum": 3.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "op": {
+                  "description": "How it combines",
+                  "enum": [
+                    "add",
+                    "multiply",
+                    "replace",
+                    "min",
+                    "max"
+                  ],
+                  "type": "string"
+                },
+                "polarity": {
+                  "description": "Bipolar maps 0..1 to -1..1 first",
+                  "enum": [
+                    "unipolar",
+                    "bipolar"
+                  ],
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Signal name from signal.list",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "Parameter path from parameter.search",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "routes"
+        ],
+        "type": "object"
+      },
+      "mcpName": "modulation_create_many",
+      "name": "modulation.create_many",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "description": "Routes added",
+            "type": "integer"
+          },
+          "firstIndex": {
+            "description": "The index of the first of them",
+            "type": "integer"
+          },
+          "live": {
+            "description": "How many of them are live",
+            "type": "integer"
+          },
+          "notLive": {
+            "description": "{index, source, target, verdict, reason} for each that is not",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Routes in all",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "firstIndex",
+          "total",
+          "live",
+          "notLive"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Create many modulation routes"
     },
     {
       "annotations": {
@@ -19073,6 +19364,849 @@
       },
       "since": 4,
       "title": "List the shader layers"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Make the open project a live project (`live: true`) or an ordinary one again. A live project follows live audio and MIDI: response.* and notes.* move from what is played. Studio switches live input on at once and every time the project is opened. This never opens a microphone or an audio input, never changes which device is used and never starts playback or a show: the person chooses the audio input in Show setup (Live sonic input). One undo step; saved with the project.",
+      "domain": "project",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "live": {
+            "description": "Whether the project is made to be played live",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "live"
+        ],
+        "type": "object"
+      },
+      "mcpName": "project_set_live_mode",
+      "name": "project.set_live_mode",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "audioInput": {
+            "description": "The audio input that is open, if the person opened one",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed": {
+            "description": "This call changed it",
+            "type": "boolean"
+          },
+          "live": {
+            "description": "What the project is now",
+            "type": "boolean"
+          },
+          "liveInputRunning": {
+            "description": "Live signals are being computed in this session",
+            "type": "boolean"
+          },
+          "next": {
+            "description": "What the person still has to do, if anything",
+            "type": "string"
+          }
+        },
+        "required": [
+          "live",
+          "changed",
+          "liveInputRunning",
+          "audioInput",
+          "next"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Make the project live"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "safe",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The project's and the scene's MIDI mappings and named control channels. `madeBy` is person (theirs: learned or edited), assistant, scene (built in) or rig (their controller setup); `state` says whether a mapping applies now. Also whether the project is live.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "midi_list_mappings",
+      "name": "midi.list_mappings",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "audioInput": {
+            "description": "The audio input that is open",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channels": {
+            "description": "Declared control channels: {name, signal, rest, pickup, mappings}",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "live": {
+            "description": "The project is a live project",
+            "type": "boolean"
+          },
+          "liveInputRunning": {
+            "description": "Live signals are being computed in this session",
+            "type": "boolean"
+          },
+          "mappings": {
+            "description": "Every mapping",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mappings",
+          "channels",
+          "live",
+          "liveInputRunning",
+          "audioInput"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "List MIDI mappings and control channels"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Map a controller, note, note range, pitch wheel or pressure to a parameter, a macro knob (macros/<name>) or a control channel. It shows in the MIDI panel like any other, listens to every device, saves with the project and is one undo step. It is refused if it would take over from a mapping the person made. Refused during a live show.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "component": {
+            "description": "One component of a vector parameter; omit for all",
+            "maximum": 15.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "control": {
+            "description": "The control channel it drives, without 'control.'; routes read control.<name>. Give this or `parameter`",
+            "type": "string"
+          },
+          "curve": {
+            "description": "How the travel maps",
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s-curve"
+            ],
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether it applies",
+            "type": "boolean"
+          },
+          "encoder": {
+            "description": "How an endless knob sends its turns",
+            "enum": [
+              "absolute",
+              "relative-2c",
+              "relative-offset",
+              "relative-sign"
+            ],
+            "type": "string"
+          },
+          "invert": {
+            "description": "Run the travel backwards",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "What moves it: a controller, a note held (a gate), a note hit (a pulse), the pitch wheel or pressure. A new mapping defaults to cc",
+            "enum": [
+              "cc",
+              "note",
+              "noteEvent",
+              "pitchBend",
+              "pressure",
+              "polyPressure"
+            ],
+            "type": "string"
+          },
+          "max": {
+            "description": "The value at the top (default: the parameter's soft maximum, 1 for a channel)",
+            "type": "number"
+          },
+          "midiChannel": {
+            "description": "The MIDI channel, 1 to 16; omit for any",
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "min": {
+            "description": "The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel)",
+            "type": "number"
+          },
+          "number": {
+            "description": "The controller or note number (60 is middle C). Required for cc; omit for any note",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "numberHigh": {
+            "description": "Notes and poly pressure: the top of a range that starts at `number`",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Added to the travel, before the range",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          },
+          "parameter": {
+            "description": "The parameter it sets (parameter.search); a macro knob is macros/<name>. Give this or `control`",
+            "type": "string"
+          },
+          "pickup": {
+            "description": "Ignore the knob until it reaches the value it controls, so nothing jumps",
+            "type": "boolean"
+          },
+          "replaces": {
+            "description": "Ids of the person's mappings this one may take over from. Only when they asked",
+            "items": {
+              "description": "A mapping id",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "project (the default) or scene (only while this scene is open)",
+            "type": "string"
+          },
+          "sensitivity": {
+            "description": "Multiplies the travel (a relative encoder: the step size)",
+            "maximum": 16.0,
+            "minimum": -16.0,
+            "type": "number"
+          },
+          "smoothMs": {
+            "description": "Glide time in milliseconds",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "toggle": {
+            "description": "A note flips between min and max instead of holding",
+            "type": "boolean"
+          },
+          "velocity": {
+            "description": "A note's level follows how hard it is played (default true)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "midi_add_mapping",
+      "name": "midi.add_mapping",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The mapping",
+            "type": "string"
+          },
+          "mapping": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "mapping"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Add a MIDI mapping"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Change a project or scene mapping; what is not named stays. One the person made (madeBy person) is theirs: change it only when they asked. The scene's built-in mappings, the controller rig and app actions cannot be changed.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "component": {
+            "description": "One component of a vector parameter; omit for all",
+            "maximum": 15.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "control": {
+            "description": "The control channel it drives, without 'control.'; routes read control.<name>. Give this or `parameter`",
+            "type": "string"
+          },
+          "curve": {
+            "description": "How the travel maps",
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s-curve"
+            ],
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether it applies",
+            "type": "boolean"
+          },
+          "encoder": {
+            "description": "How an endless knob sends its turns",
+            "enum": [
+              "absolute",
+              "relative-2c",
+              "relative-offset",
+              "relative-sign"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "The mapping (midi.list_mappings)",
+            "type": "string"
+          },
+          "invert": {
+            "description": "Run the travel backwards",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "What moves it: a controller, a note held (a gate), a note hit (a pulse), the pitch wheel or pressure. A new mapping defaults to cc",
+            "enum": [
+              "cc",
+              "note",
+              "noteEvent",
+              "pitchBend",
+              "pressure",
+              "polyPressure"
+            ],
+            "type": "string"
+          },
+          "max": {
+            "description": "The value at the top (default: the parameter's soft maximum, 1 for a channel)",
+            "type": "number"
+          },
+          "midiChannel": {
+            "description": "The MIDI channel, 1 to 16; omit for any",
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "min": {
+            "description": "The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel)",
+            "type": "number"
+          },
+          "number": {
+            "description": "The controller or note number (60 is middle C). Required for cc; omit for any note",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "numberHigh": {
+            "description": "Notes and poly pressure: the top of a range that starts at `number`",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Added to the travel, before the range",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "type": "number"
+          },
+          "parameter": {
+            "description": "The parameter it sets (parameter.search); a macro knob is macros/<name>. Give this or `control`",
+            "type": "string"
+          },
+          "pickup": {
+            "description": "Ignore the knob until it reaches the value it controls, so nothing jumps",
+            "type": "boolean"
+          },
+          "replaces": {
+            "description": "Ids of the person's mappings this one may take over from. Only when they asked",
+            "items": {
+              "description": "A mapping id",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "project (the default) or scene (only while this scene is open)",
+            "type": "string"
+          },
+          "sensitivity": {
+            "description": "Multiplies the travel (a relative encoder: the step size)",
+            "maximum": 16.0,
+            "minimum": -16.0,
+            "type": "number"
+          },
+          "smoothMs": {
+            "description": "Glide time in milliseconds",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "toggle": {
+            "description": "A note flips between min and max instead of holding",
+            "type": "boolean"
+          },
+          "velocity": {
+            "description": "A note's level follows how hard it is played (default true)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "midi_set_mapping",
+      "name": "midi.set_mapping",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The mapping",
+            "type": "string"
+          },
+          "mapping": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "mapping"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Change a MIDI mapping"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Delete a project or scene mapping by id. One the person made (madeBy person) is theirs: remove it only when they asked. The scene's built-in mappings, the controller rig and app actions cannot be removed.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The mapping (midi.list_mappings)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "midi_remove_mapping",
+      "name": "midi.remove_mapping",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "remaining": {
+            "description": "Project and scene mappings left",
+            "type": "integer"
+          },
+          "removed": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "removed",
+          "remaining"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove a MIDI mapping"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Give every note from `from` to `to` its own mapping to its own target, in one call: {note} in `parameter` or `control` is the note number. A piano's 88 keys are notes 21 to 108. All or nothing: if one target is missing or a mapping of the person's would be taken over, none is added. One undo step; saved with the project.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "description": "The control channel each key drives, with {note} where the number goes, e.g. key_{note}; the call declares them. Give this or `parameter`",
+            "type": "string"
+          },
+          "curve": {
+            "description": "How the travel maps",
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s-curve"
+            ],
+            "type": "string"
+          },
+          "from": {
+            "description": "The lowest note (21 is the bottom key of a piano)",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "invert": {
+            "description": "Run the travel backwards",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "note: held while the key is down (the default). noteEvent: a pulse when it is hit",
+            "enum": [
+              "note",
+              "noteEvent",
+              "polyPressure"
+            ],
+            "type": "string"
+          },
+          "max": {
+            "description": "The value at the top (default: the parameter's soft maximum, 1 for a channel)",
+            "type": "number"
+          },
+          "midiChannel": {
+            "description": "The MIDI channel, 1 to 16; omit for any",
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "min": {
+            "description": "The value at the bottom of the control's travel (default: the parameter's soft minimum, 0 for a channel)",
+            "type": "number"
+          },
+          "parameter": {
+            "description": "The parameter each key sets, with {note} where the note number goes, e.g. macros/key_{note}. Each must exist. Give this or `control`",
+            "type": "string"
+          },
+          "replaces": {
+            "description": "Ids of the person's mappings this one may take over from. Only when they asked",
+            "items": {
+              "description": "A mapping id",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "project (the default) or scene (only while this scene is open)",
+            "type": "string"
+          },
+          "smoothMs": {
+            "description": "Glide time in milliseconds",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "The highest note (108 is the top key of a piano)",
+            "maximum": 127.0,
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "toggle": {
+            "description": "A note flips between min and max instead of holding",
+            "type": "boolean"
+          },
+          "velocity": {
+            "description": "A note's level follows how hard it is played (default true)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "mcpName": "midi_add_key_mappings",
+      "name": "midi.add_key_mappings",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "description": "Mappings added",
+            "type": "integer"
+          },
+          "mappings": {
+            "description": "{note, id, to} for each",
+            "items": {
+              "additionalProperties": true,
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "mappings"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Map a note range, key by key"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Declare a named control channel, or change its rest. The signal is control.<name> (0 to 1): a route can read it, and a mapping (midi.add_mapping with `control`) or OSC drives it. Until something does, it holds its rest. Saved with the project; one undo step.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The channel, without 'control.'",
+            "type": "string"
+          },
+          "pickup": {
+            "description": "Hold the knob until it reaches the channel's value",
+            "type": "boolean"
+          },
+          "rest": {
+            "description": "Its value until a knob first moves (default 0; 0.5 for a knob that cuts as well as boosts)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "midi_set_channel",
+      "name": "midi.set_channel",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "additionalProperties": true,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Declare a control channel"
+    },
+    {
+      "annotations": {
+        "destructive": true,
+        "deterministic": false,
+        "executionClass": "rebind",
+        "expensive": false,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "it changes what the audience's hardware and music drive",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Remove a declared control channel. Refused while a mapping drives it or a route reads it, naming them.",
+      "domain": "midi",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The channel, without 'control.'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "midi_remove_channel",
+      "name": "midi.remove_channel",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "description": "The channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Remove a control channel"
     }
   ],
   "version": 1
