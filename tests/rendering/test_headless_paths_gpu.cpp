@@ -34,7 +34,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include <cstdlib>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
