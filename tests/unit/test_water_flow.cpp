@@ -153,6 +153,81 @@ TEST_CASE("a step down stays a step, pours steeply, and churns below", "[water-f
     CHECK(far < 1.2f * above + 0.1f); // ...which the pool calms
 }
 
+TEST_CASE("the whole face of a falls carries its patterns one way, and a winding chute keeps its bends", "[water-flow][geometry][drop]") {
+    // A metre's fall on a line that is turning as it goes over (ADR-3199).
+    const auto falls = scene::buildWaterChannel(pts({{0.9f, 1, -9, 2.4f}, {0.4f, 1, -4, 2}, {0, 1, -1.6f, 1.8f}, {0, 0, -1.15f, 2}, {-0.1f, 0, 1.2f, 3.4f}}));
+    REQUIRE(falls.has_value());
+    const auto lane = [](const scene::WaterChannelMesh& m, std::size_t k) { return glm::vec2(m.normals[k * kLanes].x, m.normals[k * kLanes].z); };
+    const auto steep = [](const scene::WaterChannelMesh& m, std::size_t k) {
+        return m.samples[k].position.y - m.samples[k + 1].position.y > m.samples[k + 1].along - m.samples[k].along;
+    };
+    std::size_t steps = 0;
+    float turned = 1.0f; // the least agreement of the curve's own directions down the face: the control
+    for (std::size_t k = 0; k + 1 < falls->samples.size(); ++k) {
+        if (steep(*falls, k)) {
+            ++steps;
+            CHECK(glm::length(lane(*falls, k) - lane(*falls, k + 1)) < 1e-5f);
+            turned = std::min(turned, glm::dot(falls->samples[k].direction, falls->samples[k + 1].direction));
+        }
+    }
+    CHECK(steps >= 3);
+    CHECK(turned < 0.9999f);
+
+    // A steep chute that swings right round goes on following its line.
+    const auto chute = scene::buildWaterChannel(pts({{0, 40, 0, 1}, {10, 25, 0, 1}, {14, 12, 6, 1}, {14, 0, 14, 1}}));
+    REQUIRE(chute.has_value());
+    for (std::size_t k = 0; k < chute->samples.size(); ++k) {
+        CHECK(glm::length(lane(*chute, k) - chute->samples[k].direction) < 1e-5f);
+    }
+}
+
+TEST_CASE("a falls bends over its lip and into its pool over several rows, and a river without one keeps its mesh", "[water-flow][geometry][drop][foot]") {
+    // The shader takes a face from river to falls between 20 and 30 degrees. In one row that is a hard line (ADR-3199).
+    const auto pitch = [](const scene::WaterChannelMesh& m, std::size_t k) { // of the row from sample k to the next
+        return glm::degrees(std::atan2(m.samples[k].position.y - m.samples[k + 1].position.y, m.samples[k + 1].along - m.samples[k].along));
+    };
+    const std::vector<glm::vec4> brook{{0.9f, 1, -9, 2.4f}, {0.4f, 1, -4, 2}, {0, 1, -1.6f, 1.8f}, {0, 0, -1.15f, 2}, {-0.1f, 0, 1.2f, 3.4f}};
+    for (const float drop : {1.0f, 0.4f, 6.0f}) {
+        std::vector<scene::WaterChannelPoint> line;
+        for (const glm::vec4& p : brook) {
+            line.push_back({glm::vec3(p.x, p.y * drop, p.z), p.w});
+        }
+        const auto falls = scene::buildWaterChannel(line);
+        REQUIRE(falls.has_value());
+        INFO("a fall of " << drop << " m");
+        std::size_t foot = 0;
+        for (std::size_t k = 0; k + 1 < falls->samples.size(); ++k) {
+            foot = pitch(*falls, k) > 45.0f ? k : foot;
+        }
+        REQUIRE(foot > 0);
+        for (std::size_t k = 0; k < foot && pitch(*falls, k) < 45.0f; ++k) { // over the lip
+            INFO("row " << k << " at " << pitch(*falls, k) << " degrees, the next at " << pitch(*falls, k + 1));
+            CHECK(pitch(*falls, k + 1) - pitch(*falls, k) < 5.0f);
+            CHECK(falls->samples[k + 1].position.y <= drop + 1e-5f);
+        }
+        float turning = 0.0f; // metres over which the face goes from 30 degrees to 20
+        for (std::size_t k = foot; k + 2 < falls->samples.size(); ++k) {
+            INFO("row " << k << " at " << pitch(*falls, k) << " degrees, the next at " << pitch(*falls, k + 1));
+            CHECK(pitch(*falls, k) - pitch(*falls, k + 1) < 5.0f);
+            CHECK(falls->samples[k].along < falls->samples[k + 1].along);
+            CHECK(falls->samples[k + 1].position.y >= -1e-5f);
+            if (pitch(*falls, k) > 19.0f && pitch(*falls, k) < 31.0f) {
+                turning += falls->samples[k + 1].along - falls->samples[k].along;
+            }
+        }
+        CHECK(turning > 0.03f); // at a metre's fall no row lay in it before
+    }
+
+    // Eight rows a segment and no more: a riffle, a rapid that eases off, and a step too low to be a falls.
+    for (const auto& line : {pts({{0, 1, 0, 3}, {8, 0.9f, 2, 3}, {16, 0.2f, 0, 3}, {24, 0.1f, 0, 3}}),
+                             pts({{0, 4, 0, 3}, {8, 4, 0, 3}, {14, 1, 0, 3}, {20, 0, 0, 3}, {30, 0, 0, 3}}),
+                             pts({{0, 0.1f, 0, 1}, {4, 0.1f, 0, 1}, {4.1f, 0, 0, 1}, {8, 0, 0, 1}})}) {
+        const auto river = scene::buildWaterChannel(line);
+        REQUIRE(river.has_value());
+        CHECK(river->samples.size() == 8 * (line.size() - 1) + 1);
+    }
+}
+
 TEST_CASE("a path that climbs is reported, and a fold is refused as before", "[water-flow][geometry]") {
     const auto up = scene::buildWaterChannel(pts({{0, 0, 0, 2}, {10, 0.5f, 0, 2}}));
     REQUIRE(up.has_value());

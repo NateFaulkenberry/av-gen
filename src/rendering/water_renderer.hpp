@@ -24,6 +24,7 @@
 
 #include "core/error.hpp"
 #include "scene/scene_types.hpp"
+#include "scene/water_plunge.hpp"
 #include "scene/water_surface.hpp"
 
 #include <glm/glm.hpp>
@@ -129,6 +130,12 @@ public:
     // geometry's identifier stays (ADR-035), as it always has.
     void upload(const wgpu::Queue& queue, const std::vector<WaterUniforms>& materials,
                 std::span<const bool> writesIds = {});
+    // ADR-3199: the feet of this frame's falls, which every surface reads for the churn and `drawSpray` for the spray.
+    void uploadPlunges(const wgpu::Queue& queue, std::span<const scene::WaterPlunge> plunges, float seconds,
+                       bool linearDepthValid);
+    // Draws the spray over the water, inside the scene pass, with the frame's group bound at 0. Nothing without a falls.
+    // Leaves group 1 bound to its own; returns how many instances it drew.
+    std::uint32_t drawSpray(const wgpu::RenderPassEncoder& pass) const;
     [[nodiscard]] std::uint32_t offset(std::size_t slot) const {
         return static_cast<std::uint32_t>(slot) * kStride;
     }
@@ -193,6 +200,7 @@ private:
     [[nodiscard]] std::array<const wgpu::RenderPipeline*, kVariants> pipelines() const {
         return {&pipeline_, &plainPipeline_, &cinePipeline_, &streaksPipeline_, &mirrorPipeline_};
     }
+    [[nodiscard]] Result<wgpu::RenderPipeline> buildSprayPipeline(gpu::ShaderLibrary& shaders);
     // ADR-2021: the identifier-writing twins, built the first time a surface asks (most scenes never do).
     void ensureIdPipelines();
 
@@ -220,6 +228,17 @@ private:
     std::array<wgpu::ShaderModule, kVariants> modules_{};
     std::array<wgpu::RenderPipeline, kVariants> idPipelines_{};
     bool idPipelinesFailed_ = false;
+    // ADR-3199: mirrors `WaterPlunges` in water.wgsl and water_spray.wgsl.
+    struct PlungeUniforms {
+        glm::vec4 head{0.0f};
+        std::array<glm::vec4, scene::kMaxWaterPlunges * 3> feet{};
+    };
+    wgpu::Buffer plungeBuffer_;
+    wgpu::BindGroupLayout sprayLayout_;
+    wgpu::PipelineLayout sprayPipelineLayout_;
+    wgpu::BindGroup sprayBindGroup_;
+    wgpu::RenderPipeline sprayPipeline_;
+    std::uint32_t plunges_ = 0;
     wgpu::Buffer uniforms_;
     wgpu::BindGroup bindGroup_;
     std::uint32_t uploaded_ = 0;

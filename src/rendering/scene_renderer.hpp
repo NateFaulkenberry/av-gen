@@ -1683,6 +1683,7 @@ private:
     void pollCompressedTextures();
     void retainCompressedKeys();
     std::vector<std::uint8_t> objectStaging_;
+    scene::WaterPlungeFinder waterPlunges_; // ADR-3199
     std::vector<WaterUniforms> waterUniforms_; // ADR-099; rebuilt each frame from Scene::waters
     // Previous-frame model matrices by entity name, so velocity survives reordering (ADR-035).
     std::unordered_map<std::string, glm::mat4> prevModels_;

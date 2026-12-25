@@ -144,6 +144,225 @@ constexpr float kSlopeFloor = 0.003f;  // a flat channel still has the drop that
 constexpr float kSlowest = 0.3f;       // a pool keeps some current
 constexpr float kChurnCarry = 2.5f;    // the most of a falls' speed the water below it carries on
 constexpr float kChurnWidths = 3.0f;   // ...decaying over this many channel widths
+constexpr float kFallsStraight = 0.9f; // a falls whose line stays within 25 degrees of straight falls one way
+constexpr float kFootFlat = 0.17633f;  // a face lands where the water gets flatter than 10 degrees...
+constexpr float kFootTurn = 30.0f;     // ...and has a foot to round if the arc meets it steeper than this, all falls to the shader
+constexpr float kFootDrop = 0.15f;     // metres of fall below which a step is left as it is
+constexpr float kFootRadius = 0.3f;    // metres, the foot's radius...
+constexpr float kLipRadius = 0.25f;    // ...and the lip's...
+constexpr float kFallsRound = 0.75f;   // ...or this share of a lower fall
+constexpr float kFootRow = 3.0f;       // degrees each row of a rounded lip or foot turns
+constexpr float kLipPast = 3.0f;       // degrees past the steepest of the face the lip turns, to come back to it...
+constexpr float kLipMost = 88.5f;      // ...but short of upright
+
+// The row `at` metres along, between two rows either side of it.
+WaterChannelSample between(const WaterChannelSample& a, const WaterChannelSample& b, float at) {
+    const float t = std::clamp((at - a.along) / std::max(b.along - a.along, 1e-6f), 0.0f, 1.0f);
+    WaterChannelSample row;
+    row.position = glm::mix(a.position, b.position, t);
+    row.direction = glm::normalize(glm::mix(a.direction, b.direction, t));
+    row.width = glm::mix(a.width, b.width, t);
+    row.speed = glm::mix(a.speed, b.speed, t);
+    row.along = at;
+    return row;
+}
+
+// Puts `rows` in place of the rows between `first` and `last` (both kept), their patterns all carried `way`. Returns the
+// index of the last one.
+std::size_t replaceRows(std::vector<WaterChannelSample>& samples, std::vector<glm::vec2>& carried, std::size_t first,
+                        std::size_t last, const std::vector<WaterChannelSample>& rows, glm::vec2 way) {
+    const auto from = static_cast<std::ptrdiff_t>(first) + 1;
+    const auto to = static_cast<std::ptrdiff_t>(last);
+    samples.erase(samples.begin() + from, samples.begin() + to);
+    samples.insert(samples.begin() + from, rows.begin(), rows.end());
+    carried.erase(carried.begin() + from, carried.begin() + to);
+    carried.insert(carried.begin() + from, rows.size(), way);
+    for (std::size_t i = first + 1; i <= first + rows.size(); ++i) {
+        const WaterChannelSample& a = samples[i - 1];
+        const WaterChannelSample& b = samples[std::min(i + 1, samples.size() - 1)];
+        samples[i].slope = std::max(0.0f, (a.position.y - b.position.y) / std::max(b.along - a.along, 1e-4f));
+    }
+    return first + rows.size();
+}
+
+// Rounds the lip of every falls (ADR-3199): the water goes on past the edge and bends over it on an arc, and meets the old
+// face further down. Like the foot it only ever lifts the water.
+void roundFallsLips(std::vector<WaterChannelSample>& samples, std::vector<glm::vec2>& carried, std::size_t mostRows) {
+    const auto slopeAfter = [&](std::size_t k) {
+        return (samples[k].position.y - samples[k + 1].position.y) / std::max(samples[k + 1].along - samples[k].along, 1e-6f);
+    };
+    for (std::size_t k = 1; k + 1 < samples.size(); ++k) {
+        if (slopeAfter(k - 1) >= kFootFlat || slopeAfter(k) <= kFootFlat) {
+            continue;
+        }
+        std::size_t foot = k + 1;
+        float steepest = slopeAfter(k);
+        while (foot + 1 < samples.size() && slopeAfter(foot) > kFootFlat) {
+            steepest = std::max(steepest, slopeAfter(foot));
+            ++foot;
+        }
+        const float lipAt = samples[k].along;
+        const float lipY = samples[k].position.y;
+        const float drop = lipY - samples[foot].position.y;
+        if (drop < kFootDrop || steepest < 1.0f) {
+            continue;
+        }
+        const float radius = std::min(kLipRadius, kFallsRound * drop);
+        const float level = std::max(slopeAfter(k - 1), 0.0f);
+        const float turn = std::min(glm::degrees(std::atan(steepest)) + kLipPast, kLipMost);
+        const float end = glm::radians(turn);
+        const float bend = radius * std::sin(end);
+        const auto over = [&](float at) { // the arc, then straight on down
+            const float out = at - lipAt;
+            const float fall = out < bend ? radius - std::sqrt(std::max(radius * radius - out * out, 0.0f))
+                                          : radius * (1.0f - std::cos(end)) + (out - bend) * std::tan(end);
+            return lipY - level * out - fall;
+        };
+        const auto face = [&](float at) {
+            std::size_t j = k;
+            while (j + 1 < foot && samples[j + 1].along < at) {
+                ++j;
+            }
+            const float t = (at - samples[j].along) / std::max(samples[j + 1].along - samples[j].along, 1e-6f);
+            return glm::mix(samples[j].position.y, samples[j + 1].position.y, std::clamp(t, 0.0f, 1.0f));
+        };
+        float meets = lipAt; // where the new line comes back to the old face
+        const float limit = samples[foot].along;
+        for (int i = 1; i <= 400; ++i) {
+            const float at = glm::mix(lipAt, limit, static_cast<float>(i) / 400.0f);
+            if (over(at) <= face(at)) {
+                break;
+            }
+            meets = at;
+        }
+        if (meets <= lipAt || meets >= limit) {
+            continue; // the face bends away more gently than the arc, or there is no room for one
+        }
+        std::vector<float> rows;
+        const int steps = static_cast<int>(std::ceil(turn / kFootRow));
+        for (int i = 1; i <= steps; ++i) {
+            const float at = lipAt + radius * std::sin(end * static_cast<float>(i) / static_cast<float>(steps));
+            if (at < meets) {
+                rows.push_back(at);
+            }
+        }
+        rows.push_back(meets);
+        for (std::size_t j = k + 1; j < foot && samples[j].along < meets; ++j) {
+            std::erase_if(rows, [&](float at) { return std::abs(at - samples[j].along) < 0.002f; });
+            rows.push_back(samples[j].along);
+        }
+        std::sort(rows.begin(), rows.end());
+        std::size_t last = k + 1; // the first old row past them
+        while (samples[last].along <= rows.back()) {
+            ++last;
+        }
+        if (samples.size() - (last - k - 1) + rows.size() > mostRows) {
+            continue;
+        }
+        std::vector<WaterChannelSample> arc;
+        std::size_t j = k;
+        for (const float at : rows) {
+            while (samples[j + 1].along < at) {
+                ++j;
+            }
+            WaterChannelSample row = between(samples[j], samples[j + 1], at);
+            row.position.y = std::max(row.position.y, over(at));
+            arc.push_back(row);
+        }
+        const glm::vec2 way = carried[k + 1];
+        k = replaceRows(samples, carried, k, last, arc, way);
+    }
+}
+
+// Rounds the foot of every falls (ADR-3199). The shader takes a face from river to falls between 20 and 30 degrees, and a
+// curve through a few waypoints passed through those within millimetres: one mesh row was all falls and the next all pool,
+// a hard line across the water. Each foot becomes an arc that rests against the face and lies down into the pool. It only
+// ever lifts the water, so no bed comes through, and the plan is not touched. A channel with no such foot is not changed.
+void roundFallsFeet(std::vector<WaterChannelSample>& samples, std::vector<glm::vec2>& carried, std::size_t mostRows) {
+    const auto slopeAfter = [&](std::size_t k) {
+        return (samples[k].position.y - samples[k + 1].position.y) / std::max(samples[k + 1].along - samples[k].along, 1e-6f);
+    };
+    for (std::size_t k = 1; k + 1 < samples.size(); ++k) {
+        if (slopeAfter(k - 1) <= kFootFlat || slopeAfter(k) >= kFootFlat) {
+            continue;
+        }
+        std::size_t top = k - 1;
+        while (top > 0 && slopeAfter(top - 1) > kFootFlat) {
+            --top;
+        }
+        const float footAt = samples[k].along;
+        const float footY = samples[k].position.y;
+        const float drop = samples[top].position.y - footY;
+        if (drop < kFootDrop) {
+            continue;
+        }
+        const float radius = std::min(kFootRadius, kFallsRound * drop);
+        const float poolSlope = slopeAfter(k);
+        const auto pool = [&](float at) { return footY - poolSlope * (at - footAt); };
+        // Where the arc lies down: as near the face as a circle of this radius fits in the corner.
+        float restsAt = footAt;
+        float touches = footAt;
+        for (std::size_t j = top; j < k; ++j) {
+            for (int i = 0; i <= 32; ++i) {
+                const float t = static_cast<float>(i) / 32.0f;
+                const float at = glm::mix(samples[j].along, samples[j + 1].along, t);
+                const float height = glm::mix(samples[j].position.y, samples[j + 1].position.y, t) - pool(at);
+                if (height < 0.0f || height > radius) {
+                    continue;
+                }
+                const float reach = at + std::sqrt(std::max(radius * radius - (radius - height) * (radius - height), 0.0f));
+                if (reach > restsAt) {
+                    restsAt = reach;
+                    touches = at;
+                }
+            }
+        }
+        if (restsAt <= footAt || restsAt >= samples.back().along) {
+            continue;
+        }
+        const float turn = std::asin(std::min((restsAt - touches) / radius, 1.0f));
+        if (glm::degrees(turn) < kFootTurn) {
+            continue; // it eases into the pool already
+        }
+        // The old rows from where the arc touches to where it lies down, and new ones every few degrees between them.
+        std::vector<float> rows;
+        const int steps = std::max(1, static_cast<int>(std::ceil(glm::degrees(turn) / kFootRow)));
+        for (int i = steps; i >= 0; --i) {
+            rows.push_back(restsAt - radius * std::sin(turn * static_cast<float>(i) / static_cast<float>(steps)));
+        }
+        std::size_t first = k; // the last old row before the arc
+        while (first > 0 && samples[first].along >= touches) {
+            --first;
+        }
+        std::size_t last = k; // the first old row past it
+        while (samples[last].along <= restsAt) {
+            ++last;
+        }
+        for (std::size_t j = first + 1; j < last; ++j) { // an old row takes the place of a new one it nearly meets
+            std::erase_if(rows, [&](float at) { return std::abs(at - samples[j].along) < 0.002f; });
+            rows.push_back(samples[j].along);
+        }
+        std::sort(rows.begin(), rows.end());
+        if (samples.size() - (last - first - 1) + rows.size() > mostRows) {
+            continue;
+        }
+        std::vector<WaterChannelSample> arc;
+        std::size_t j = first;
+        for (const float at : rows) {
+            while (samples[j + 1].along < at) {
+                ++j;
+            }
+            WaterChannelSample row = between(samples[j], samples[j + 1], at);
+            const float gap = std::max(restsAt - at, 0.0f);
+            const float lift = gap < radius ? radius - std::sqrt(radius * radius - gap * gap) : radius;
+            row.position.y = std::max(row.position.y, (at < footAt ? pool(at) : row.position.y) + lift);
+            arc.push_back(row);
+        }
+        // The face's patterns go on falling its way round the foot.
+        const glm::vec2 way = carried[k - 1];
+        k = replaceRows(samples, carried, first, last, arc, way);
+    }
+}
 
 } // namespace
 
@@ -202,7 +421,7 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
     if (samples.size() > perSide) {
         return fail("the centreline has too many points ({}); a channel takes at most {}", line.size(), perSide / 2);
     }
-    const std::size_t n = samples.size();
+    std::size_t n = samples.size();
     for (std::size_t k = 0; k < n; ++k) {
         const glm::vec3& before = samples[k == 0 ? 0 : k - 1].position;
         const glm::vec3& after = samples[k + 1 < n ? k + 1 : k].position;
@@ -224,6 +443,35 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
         samples[k].slope = std::max(0.0f, (a.position.y - b.position.y) / run);
     }
     mesh.runsUphill = line.back().position.y > line.front().position.y + 1e-4f;
+
+    // Which way the surface's patterns are carried: along the channel, but one way down the whole of a falls (ADR-3199).
+    // The curve is still turning a little between the lip and the foot, and a face a metre tall is a few samples long:
+    // carried each its own way, strands that should hang straight bent into arrows.
+    std::vector<glm::vec2> carried(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        carried[k] = samples[k].direction;
+    }
+    const auto steep = [&](std::size_t k) { // the step from sample k to the next is past 45 degrees
+        return samples[k].position.y - samples[k + 1].position.y > samples[k + 1].along - samples[k].along;
+    };
+    for (std::size_t k = 0; k + 1 < n; ++k) {
+        if (!steep(k)) {
+            continue;
+        }
+        std::size_t end = k + 1;
+        while (end + 1 < n && steep(end)) {
+            ++end;
+        }
+        const glm::vec2 chord = glm::vec2(samples[end].position.x - samples[k].position.x, samples[end].position.z - samples[k].position.z);
+        const glm::vec2 way = chord / std::max(glm::length(chord), 1e-6f);
+        // A long chute that winds keeps its bends: one way would carry the water into its banks.
+        const bool straight = std::all_of(samples.begin() + static_cast<std::ptrdiff_t>(k), samples.begin() + static_cast<std::ptrdiff_t>(end) + 1,
+                                          [&](const WaterChannelSample& s) { return glm::dot(s.direction, way) > kFallsStraight; });
+        if (straight) {
+            std::fill(carried.begin() + static_cast<std::ptrdiff_t>(k), carried.begin() + static_cast<std::ptrdiff_t>(end) + 1, way);
+        }
+        k = end;
+    }
 
     // Speed: the root of the slope (Manning, at a fixed depth and roughness) and the inverse of the width (the same
     // water through a narrower gap), each against the channel's own typical value, so an even stream runs at 1
@@ -256,6 +504,10 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
         mesh.fastest = std::max(mesh.fastest, samples[k].speed);
     }
 
+    roundFallsLips(samples, carried, perSide);
+    roundFallsFeet(samples, carried, perSide);
+    n = samples.size();
+
     // The strip: kWaterChannelLanes vertices across each sample.
     std::vector<glm::vec3> left, right;
     for (std::size_t k = 0; k < n; ++k) {
@@ -266,7 +518,7 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
             const float offset = 0.5f * s.width * r;
             const glm::vec3 p(s.position.x + side.x * offset, s.position.y, s.position.z + side.y * offset);
             mesh.positions.push_back(p);
-            mesh.normals.emplace_back(s.direction.x, s.speed * waterChannelShear(r), s.direction.y);
+            mesh.normals.emplace_back(carried[k].x, s.speed * waterChannelShear(r), carried[k].y);
             // uv.x is the bed depth the shader uses only where it has no depth of the scene; uv.y is the across
             // coordinate the river's glow and streaks read (1 at the centreline, 0 at the bank).
             mesh.uvs.emplace_back(0.4f * (1.0f - r * r), 1.0f - std::abs(r));
@@ -518,6 +770,27 @@ Result<std::vector<std::uint8_t>> buildWaterMeshGlb(std::span<const glm::vec3> p
     u32(0x004E4942u); // BIN
     glb.insert(glb.end(), bin.begin(), bin.end());
     return glb;
+}
+
+bool laneModelledSheet(MeshData& mesh) {
+    bool sloping = false;
+    for (const Vertex& v : mesh.vertices) {
+        if (!(std::abs(glm::length(v.normal) - 1.0f) < 1e-3f)) {
+            return false; // lanes, or nothing to go by
+        }
+        sloping = sloping || std::abs(v.normal.y) < 0.99f;
+    }
+    if (!sloping) {
+        return false;
+    }
+    for (Vertex& v : mesh.vertices) {
+        const glm::vec2 lean(v.normal.x, v.normal.z);
+        const float length = glm::length(lean);
+        // Turned to face up first, so that a sheet modelled inside out still runs down.
+        const glm::vec2 way = length > 1e-3f ? lean * ((v.normal.y < -1e-3f ? -1.0f : 1.0f) / length) : glm::vec2(0.0f);
+        v.normal = glm::vec3(way.x, 1.0f, way.y);
+    }
+    return true;
 }
 
 } // namespace avgen::scene

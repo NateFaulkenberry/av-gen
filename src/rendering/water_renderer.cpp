@@ -79,7 +79,9 @@ WaterUniforms waterUniformsFrom(const scene::WaterSettings& s, float flowTime, f
                              // ADR-2021
                              s.ssrBlur, s.ssrEdgeFade,
                              // ADR-3182, ADR-3183
-                             s.flow, s.whitewater, s.wakeLength};
+                             s.flow, s.whitewater, s.wakeLength,
+                             // ADR-3199
+                             s.splash};
     bool ok = finite3(s.shallowColor) && finite3(s.deepColor) && finite3(s.foamColor) &&
               finite3(s.glowColor) && finite3(s.sparkleColor) && finite3(s.reflectionTint) &&
               finite3(s.emissiveColor) && finite3(s.absorption) && finite3(s.reflectionTint2) &&
@@ -169,17 +171,55 @@ Result<void> WaterRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
     depthFormat_ = depthFormat;
     const wgpu::Device& device = context.device();
 
+    // ADR-3199: the feet of the falls, read by every water pipeline at group 2 binding 3 and by the spray's own group.
+    static_assert(scene::kMaxWaterPlunges * 3 == 48, "water.wgsl and water_spray.wgsl declare 48 vec4s");
+    wgpu::BindGroupLayoutEntry plungeEntry{};
+    plungeEntry.binding = 3;
+    plungeEntry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+    plungeEntry.buffer.type = wgpu::BufferBindingType::Uniform;
+    plungeEntry.buffer.minBindingSize = sizeof(PlungeUniforms);
     {
-        wgpu::BindGroupLayoutEntry entry{};
+        wgpu::BufferDescriptor desc{};
+        desc.label = "water-plunges";
+        desc.size = sizeof(PlungeUniforms);
+        desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+        plungeBuffer_ = device.CreateBuffer(&desc);
+        wgpu::BindGroupLayoutEntry own = plungeEntry;
+        own.binding = 0;
+        wgpu::BindGroupLayoutDescriptor layout{};
+        layout.label = "water-spray-layout";
+        layout.entryCount = 1;
+        layout.entries = &own;
+        sprayLayout_ = device.CreateBindGroupLayout(&layout);
+        const std::array<wgpu::BindGroupLayout, 2> groups = {frameLayout, sprayLayout_};
+        wgpu::PipelineLayoutDescriptor pdesc{};
+        pdesc.label = "water-spray-pipeline-layout";
+        pdesc.bindGroupLayoutCount = groups.size();
+        pdesc.bindGroupLayouts = groups.data();
+        sprayPipelineLayout_ = device.CreatePipelineLayout(&pdesc);
+        wgpu::BindGroupEntry entry{};
         entry.binding = 0;
-        entry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
-        entry.buffer.type = wgpu::BufferBindingType::Uniform;
-        entry.buffer.hasDynamicOffset = true;
-        entry.buffer.minBindingSize = sizeof(WaterUniforms);
+        entry.buffer = plungeBuffer_;
+        entry.size = sizeof(PlungeUniforms);
+        wgpu::BindGroupDescriptor bg{};
+        bg.label = "water-spray-bind-group";
+        bg.layout = sprayLayout_;
+        bg.entryCount = 1;
+        bg.entries = &entry;
+        sprayBindGroup_ = device.CreateBindGroup(&bg);
+    }
+    {
+        std::array<wgpu::BindGroupLayoutEntry, 2> entries{};
+        entries[0].binding = 0;
+        entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[0].buffer.hasDynamicOffset = true;
+        entries[0].buffer.minBindingSize = sizeof(WaterUniforms);
+        entries[1] = plungeEntry;
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "water-layout";
-        desc.entryCount = 1;
-        desc.entries = &entry;
+        desc.entryCount = entries.size();
+        desc.entries = entries.data();
         waterLayout_ = device.CreateBindGroupLayout(&desc);
     }
     {
@@ -193,7 +233,7 @@ Result<void> WaterRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
     }
     // ADR-1286: the cinematic layout -- the same uniforms, plus the copy of the lit frame and a sampler.
     {
-        std::array<wgpu::BindGroupLayoutEntry, 3> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, 4> entries{};
         entries[0].binding = 0;
         entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
         entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -206,6 +246,7 @@ Result<void> WaterRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
         entries[2].binding = 2;
         entries[2].visibility = wgpu::ShaderStage::Fragment;
         entries[2].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[3] = plungeEntry; // ADR-3199
         wgpu::BindGroupLayoutDescriptor desc{};
         desc.label = "water-cinematic-layout";
         desc.entryCount = entries.size();
@@ -233,15 +274,18 @@ Result<void> WaterRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
         uniforms_ = device.CreateBuffer(&desc);
         staging_.assign(static_cast<std::size_t>(desc.size), 0);
 
-        wgpu::BindGroupEntry entry{};
-        entry.binding = 0;
-        entry.buffer = uniforms_;
-        entry.size = sizeof(WaterUniforms);
+        std::array<wgpu::BindGroupEntry, 2> entries{};
+        entries[0].binding = 0;
+        entries[0].buffer = uniforms_;
+        entries[0].size = sizeof(WaterUniforms);
+        entries[1].binding = 3; // ADR-3199
+        entries[1].buffer = plungeBuffer_;
+        entries[1].size = sizeof(PlungeUniforms);
         wgpu::BindGroupDescriptor bg{};
         bg.label = "water-bind-group";
         bg.layout = waterLayout_;
-        bg.entryCount = 1;
-        bg.entries = &entry;
+        bg.entryCount = entries.size();
+        bg.entries = entries.data();
         bindGroup_ = device.CreateBindGroup(&bg);
     }
     return createPipeline(shaders);
@@ -364,6 +408,11 @@ Result<void> WaterRenderer::createPipeline(gpu::ShaderLibrary& shaders) {
     if (!plain) {
         return std::unexpected(plain.error());
     }
+    auto spray = buildSprayPipeline(shaders); // ADR-3199
+    if (!spray) {
+        return std::unexpected(spray.error());
+    }
+    sprayPipeline_ = *spray;
     pipeline_ = *torn;
     plainPipeline_ = *plain;
     modules_[Torn] = *module;
@@ -507,12 +556,93 @@ void WaterRenderer::upload(const wgpu::Queue& queue, const std::vector<WaterUnif
     gpu::writeBuffer(queue, uniforms_, 0, staging_.data(), static_cast<std::size_t>(uploaded_) * kStride);
 }
 
+Result<wgpu::RenderPipeline> WaterRenderer::buildSprayPipeline(gpu::ShaderLibrary& shaders) {
+    auto module = shaders.load("water_spray.wgsl");
+    if (!module) {
+        return std::unexpected(module.error());
+    }
+    wgpu::BlendState over{};
+    over.color.operation = wgpu::BlendOperation::Add;
+    over.color.srcFactor = wgpu::BlendFactor::SrcAlpha;
+    over.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+    over.alpha.operation = wgpu::BlendOperation::Add;
+    over.alpha.srcFactor = wgpu::BlendFactor::One;
+    over.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+    const auto formats = sceneTargetFormats(hdrFormat_);
+    std::array<wgpu::ColorTargetState, kSceneTargetCount> targets{};
+    for (std::uint32_t i = 0; i < kSceneTargetCount; ++i) {
+        targets[i].format = formats[i];
+        targets[i].writeMask = i == 0 ? wgpu::ColorWriteMask::All : wgpu::ColorWriteMask::None;
+    }
+    targets[0].blend = &over;
+    wgpu::FragmentState fragment{};
+    fragment.module = *module;
+    fragment.entryPoint = "fs_spray";
+    fragment.targetCount = kSceneTargetCount;
+    fragment.targets = targets.data();
+    wgpu::DepthStencilState depth{};
+    depth.format = depthFormat_;
+    depth.depthWriteEnabled = wgpu::OptionalBool::False;
+    depth.depthCompare = wgpu::CompareFunction::Less;
+    wgpu::RenderPipelineDescriptor desc{};
+    desc.label = "water-spray";
+    desc.layout = sprayPipelineLayout_;
+    desc.vertex.module = *module;
+    desc.vertex.entryPoint = "vs_spray";
+    desc.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+    desc.primitive.cullMode = wgpu::CullMode::None;
+    desc.depthStencil = &depth;
+    desc.multisample.count = 1;
+    desc.multisample.mask = 0xFFFFFFFFu;
+    desc.fragment = &fragment;
+    const wgpu::Device& device = context_->device();
+    device.PushErrorScope(wgpu::ErrorFilter::Validation);
+    wgpu::RenderPipeline pipeline = gpu::createRenderPipeline(device, &desc);
+    std::string error;
+    auto future = device.PopErrorScope(wgpu::CallbackMode::WaitAnyOnly,
+                                       [&](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView msg) {
+                                           if (type != wgpu::ErrorType::NoError) {
+                                               error = std::string(msg.data, msg.length);
+                                           }
+                                       });
+    context_->instance().WaitAny(future, UINT64_MAX);
+    if (!error.empty()) {
+        return fail("water-spray pipeline: {}", error);
+    }
+    return pipeline;
+}
+
+void WaterRenderer::uploadPlunges(const wgpu::Queue& queue, std::span<const scene::WaterPlunge> plunges, float seconds,
+                                  bool linearDepthValid) {
+    plunges_ = static_cast<std::uint32_t>(std::min(plunges.size(), scene::kMaxWaterPlunges));
+    PlungeUniforms u;
+    u.head = glm::vec4(static_cast<float>(plunges_), seconds, linearDepthValid ? 1.0f : 0.0f, 0.0f);
+    for (std::uint32_t i = 0; i < plunges_; ++i) {
+        const scene::WaterPlunge& p = plunges[i];
+        u.feet[i * 3] = glm::vec4(p.center, p.halfWidth);
+        u.feet[i * 3 + 1] = glm::vec4(p.outward, p.drop, p.amount);
+        u.feet[i * 3 + 2] = glm::vec4(p.color, p.run);
+    }
+    gpu::writeBuffer(queue, plungeBuffer_, 0, &u, sizeof(u));
+}
+
+std::uint32_t WaterRenderer::drawSpray(const wgpu::RenderPassEncoder& pass) const {
+    if (plunges_ == 0 || !sprayPipeline_) {
+        return 0;
+    }
+    constexpr std::uint32_t kPerFoot = 640; // water_spray.wgsl: kDrops + kMist
+    pass.SetPipeline(sprayPipeline_);
+    pass.SetBindGroup(1, sprayBindGroup_);
+    pass.Draw(4, plunges_ * kPerFoot);
+    return plunges_ * kPerFoot;
+}
+
 void WaterRenderer::setSceneColor(const wgpu::TextureView& view) {
     if (context_ == nullptr || !view) {
         cineBindGroup_ = nullptr;
         return;
     }
-    std::array<wgpu::BindGroupEntry, 3> entries{};
+    std::array<wgpu::BindGroupEntry, 4> entries{};
     entries[0].binding = 0;
     entries[0].buffer = uniforms_;
     entries[0].size = sizeof(WaterUniforms);
@@ -520,6 +650,9 @@ void WaterRenderer::setSceneColor(const wgpu::TextureView& view) {
     entries[1].textureView = view;
     entries[2].binding = 2;
     entries[2].sampler = cineSampler_;
+    entries[3].binding = 3; // ADR-3199
+    entries[3].buffer = plungeBuffer_;
+    entries[3].size = sizeof(PlungeUniforms);
     wgpu::BindGroupDescriptor bg{};
     bg.label = "water-cinematic-bind-group";
     bg.layout = cineLayout_;

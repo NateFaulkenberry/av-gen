@@ -13,7 +13,10 @@
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "scene/composition.hpp"
+#include "scene/mesh_generators.hpp"
+#include "scene/water_plunge.hpp"
 #include "scene/water_sheet.hpp"
+#include "support/gltf_fixture.hpp"
 #include "support/temp_dir.hpp"
 #include "ui/edit_history.hpp"
 
@@ -21,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -421,6 +425,101 @@ TEST_CASE("scene.set_water changes the look and the level, and refuses what is n
         REQUIRE_FALSE(notWater.success);
         CHECK(code(notWater) == "INVALID_ARGUMENTS");
     }
+}
+
+TEST_CASE("scene.set_water turns an imported model's own water into the engine's", "[api][water-tools][model-water]") {
+    Rig rig("model");
+    std::array<testsupport::GlbMesh, 2> meshes;
+    meshes[0].node = "falls";
+    meshes[0].material = "River Water";
+    meshes[0].color = {0.1f, 0.35f, 0.3f};
+    meshes[0].roughness = 0.12f;
+    // A curtain standing at z = 0, facing +Z, two metres tall.
+    meshes[0].positions = {{-1, 0, 0}, {1, 0, 0}, {1, 2, 0}, {-1, 2, 0}};
+    meshes[0].normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    meshes[0].indices = {0, 1, 2, 0, 2, 3};
+    meshes[1].node = "rock";
+    meshes[1].material = "Rock";
+    testsupport::appendBox(meshes[1], {-1, 0, -2}, {1, 2, -1});
+    const fs::path made = testsupport::writeMeshesGlb("set_water_model", meshes);
+    fs::create_directories(rig.folder / "assets");
+    fs::copy_file(made, rig.folder / "assets" / "falls.glb");
+    const auto placed = rig.call("scene.create_node", json{{"name", "cliff"}, {"kind", "gltf"}, {"asset", "assets/falls.glb"}});
+    INFO(code(placed));
+    REQUIRE(placed.success);
+
+    // It says which materials there are, and refuses one there is not.
+    const auto unnamed = rig.call("scene.set_water", json{{"name", "cliff"}, {"look", "stream"}});
+    REQUIRE_FALSE(unnamed.success);
+    CHECK(unnamed.error->recovery.find("River Water") != std::string::npos);
+    CHECK(code(rig.call("scene.set_water", json{{"name", "cliff"}, {"material", "Lake"}})) == "NOT_FOUND");
+    CHECK(rig.node("cliff")->waterMaterials.empty());
+
+    const auto dry = rig.call("scene.set_water", json{{"name", "cliff"}, {"material", "River Water"}, {"dryRun", true}});
+    INFO(code(dry));
+    REQUIRE(dry.success);
+    CHECK(rig.node("cliff")->waterMaterials.empty());
+
+    const auto r = rig.call("scene.set_water", json{{"name", "cliff"}, {"material", "River Water"}, {"look", "stream"},
+                                                    {"flow", 0.8}, {"water", {{"foam", 0.7}}}});
+    INFO(code(r));
+    REQUIRE(r.success);
+    CHECK(r.result.at("fromModel") == json::array({"shallowColor", "deepColor", "roughness"}));
+    REQUIRE(rig.node("cliff")->waterMaterials.size() == 1);
+    const scene::WaterSettings& w = rig.node("cliff")->waterMaterials.at(0).settings;
+    CHECK(w.shallowColor.g == Approx(0.35f));
+    CHECK(w.roughness == Approx(0.12f));
+    CHECK(w.splash == 1.0f); // the look's
+    CHECK(w.foam == Approx(0.7f)); // and what was given over it
+    CHECK(w.flow == Approx(0.8f));
+
+    // It is drawn as water that falls: lanes at the sheet's own speed, and a foot.
+    rig.frames();
+    const scene::Scene& s = rig.engine.scene();
+    REQUIRE(s.waters.size() == 1);
+    std::size_t sheets = 0;
+    for (const scene::Entity& e : s.entities) {
+        if (e.style != scene::MeshStyle::Water) {
+            continue;
+        }
+        ++sheets;
+        for (const scene::Vertex& v : s.meshes[e.mesh].vertices) {
+            CHECK(v.normal.y == 1.0f);
+            CHECK(v.normal.z == Approx(1.0f));
+        }
+    }
+    CHECK(sheets == 1);
+    scene::WaterPlungeFinder finder;
+    REQUIRE(finder.update(s).size() == 1);
+
+    // From here it is edited as any water is, and the model's colour is not laid on again.
+    const auto again = rig.call("scene.set_water", json{{"name", "cliff"}, {"water", {{"shallowColor", {0.2, 0.2, 0.2}}}}});
+    REQUIRE(again.success);
+    CHECK_FALSE(again.result.contains("fromModel"));
+    CHECK(rig.node("cliff")->waterMaterials.at(0).settings.shallowColor.g == Approx(0.2f));
+    CHECK(rig.node("cliff")->waterMaterials.at(0).settings.foam == Approx(0.7f));
+}
+
+TEST_CASE("only a modelled sheet that slopes is given lanes", "[scene][water][model-water]") {
+    scene::MeshData level = scene::makePlane(2.0f, 1);
+    CHECK_FALSE(scene::laneModelledSheet(level));
+    scene::MeshData lanes = level;
+    for (scene::Vertex& v : lanes.vertices) {
+        v.normal = {0.6f, 1.5f, 0.8f}; // a path's own: a direction, and a speed
+    }
+    CHECK_FALSE(scene::laneModelledSheet(lanes));
+    scene::MeshData slope = level;
+    for (scene::Vertex& v : slope.vertices) {
+        v.normal = {0.6f, 0.8f, 0.0f};
+    }
+    scene::MeshData insideOut = slope;
+    for (scene::Vertex& v : insideOut.vertices) {
+        v.normal = -v.normal;
+    }
+    CHECK(scene::laneModelledSheet(slope));
+    CHECK(scene::laneModelledSheet(insideOut));
+    CHECK(slope.vertices[0].normal == glm::vec3(1.0f, 1.0f, 0.0f));
+    CHECK(insideOut.vertices[0].normal == glm::vec3(1.0f, 1.0f, 0.0f));
 }
 
 // ---- flow (ADR-3182) ---------------------------------------------------------------------------------------------
