@@ -227,6 +227,8 @@ struct FrameUniforms {
     contactBounds: vec4<f32>, // ADR-3235: the world xz (low, high) outside which nothing is pressed, now or a frame ago
     contactGlow: vec4<f32>, // ADR-3238: xy = the glow map's middle (world xz), z = 1 / its wide layer's metres across, w = 1 when drawn
     contactGlowBounds: vec4<f32>, // ADR-3238: the world xz (low, high) outside which nothing glows
+    contactMarks: vec4<f32>, // ADR-3247: xy = the mark maps' middle (world xz), z = 1 / the widest's metres across, w = how many storeys were drawn
+    contactMarkBounds: vec4<f32>, // ADR-3247: the world xz (low, high) outside which nothing is marked
     portalClip: vec4<f32>, // Gate C 2: n.p + w < 0 is behind a portal's exit wall (not drawn by camera passes)
 };
 
@@ -765,6 +767,10 @@ fn pulseCloud(p: vec3<f32>) -> vec4<f32> {
 // ADR-3238: where the ground lights up from being touched, from above (contact_glow.wgsl): layer 0 near and fine, layer 1
 // four times as wide. Read through `contactGlow`, and only when `frame.contactGlow.w` says it was drawn.
 @group(0) @binding(20) var contactGlowTex: texture_2d_array<f32>;
+// ADR-3247: what contacts have left in the ground, from above (contact_marks.wgsl): three levels, each four times as wide as
+// the one before, for the lower storey and then for the upper. Read through `contactMark`.
+@group(0) @binding(22) var contactMarkTex: texture_2d_array<f32>;
+@group(0) @binding(23) var contactStainTex: texture_2d_array<f32>;
 
 // ADR-055's wind field, and ADR-360's reason for hoisting it here from procedural.wgsl: the mesh
 // vertex stage below now deforms too, and wind.wgsl needs `frame`, so it has to come after the
@@ -964,6 +970,111 @@ fn contactGlow(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, figure: bool) -> v
     let lies = (1.0 - smoothstep(0.35, 0.9, above)) * (0.35 + 0.65 * max(n.y, 0.0));
     let grain = mix(1.0, 0.45 + 0.75 * glowGrain(p.xz * 11.0) + 0.3 * glowGrain(p.xz * 29.0), fine);
     return t.rgb * (vec3<f32>(0.2) + 0.8 * albedo) * (lies * grain);
+}
+
+struct GroundMark {
+    slope: vec2<f32>, // how the ground climbs along x and z, for the print
+    dent: f32,        // metres pressed in
+    wet: f32,
+    shade: f32,       // how much of the key light the print's own edge keeps from here
+    stain: vec4<f32>, // colour times how much, and how much
+};
+
+const kMarkTexel0: f32 = 0.01171875; // metres: rendering/contact_marks_view.hpp markTexel(0)
+
+fn markRead(at: vec2<f32>, level: i32, storey: i32) -> vec4<f32> {
+    let rel = (at - frame.contactMarks.xy) * frame.contactMarks.z * exp2(f32(4 - 2 * level));
+    return textureSampleLevel(contactMarkTex, contactMapSampler, rel + vec2<f32>(0.5), storey * 3 + level, 0.0);
+}
+fn markRelief(at: vec2<f32>, level: i32, storey: i32) -> f32 {
+    let t = markRead(at, level, storey);
+    return t.g - t.r;
+}
+
+fn markAtLevel(p: vec3<f32>, view: vec3<f32>, level: i32, storey: i32) -> GroundMark {
+    var out: GroundMark;
+    let texel = kMarkTexel0 * exp2(f32(2 * level));
+    var t = markRead(p.xz, level, storey);
+    // Only the ground it was made in: not what lies over or under it.
+    let near = 1.0 - smoothstep(0.22, 0.4, abs(p.y - frame.cameraPos.y - t.a));
+    if (near <= 0.0) {
+        return out;
+    }
+    var at = p.xz;
+    if (level == 0) { // the far wall of a hole is nearer to the eye than its floor
+        let slant = view.xz / max(view.y, 0.2);
+        at = at - slant * (0.8 * t.r);
+        let deeper = markRead(at, level, storey);
+        at = p.xz - slant * (0.5 * (t.r + deeper.r));
+        t = markRead(at, level, storey);
+    }
+    out.dent = t.r * near;
+    out.wet = t.b * near;
+    out.stain = textureSampleLevel(contactStainTex, contactMapSampler,
+                                   (at - frame.contactMarks.xy) * frame.contactMarks.z * exp2(f32(4 - 2 * level)) + vec2<f32>(0.5), storey * 3 + level, 0.0) * near;
+    let dx = vec2<f32>(texel, 0.0);
+    out.slope = vec2<f32>(markRelief(at + dx, level, storey) - markRelief(at - dx, level, storey),
+                          markRelief(at + dx.yx, level, storey) - markRelief(at - dx.yx, level, storey)) * (near / (2.0 * texel));
+    out.slope = out.slope / (1.0 + 0.45 * length(out.slope));
+    let sun = frame.keyLightDirection.xyz;
+    if (level < 2 && t.r > 0.002 && frame.keyLightDirection.w > 0.5 && sun.y > 0.01) { // a low sun leaves the near side of a print dark
+        let here = t.g - t.r;
+        let way = sun.xz / max(length(sun.xz), 1e-4);
+        let climb = sun.y / max(length(sun.xz), 1e-4);
+        var most = 0.0;
+        for (var i = 1; i <= 4; i = i + 1) {
+            let far = f32(i) * max(1.2 * texel, 0.022);
+            most = max(most, (markRelief(at + way * far, level, storey) - here - far * climb) / (0.012 + 0.25 * far));
+        }
+        out.shade = clamp(most, 0.0, 1.0) * near;
+    }
+    return out;
+}
+
+fn markMore(a: GroundMark, b: GroundMark, by: f32) -> GroundMark {
+    var out: GroundMark;
+    out.slope = mix(a.slope, b.slope, by);
+    out.dent = mix(a.dent, b.dent, by);
+    out.wet = mix(a.wet, b.wet, by);
+    out.shade = mix(a.shade, b.shade, by);
+    out.stain = mix(a.stain, b.stain, by);
+    return out;
+}
+
+fn contactMark(p: vec3<f32>, n: vec3<f32>, view: vec3<f32>) -> GroundMark {
+    var out: GroundMark;
+    if (any(p.xz < frame.contactMarkBounds.xy) || any(p.xz > frame.contactMarkBounds.zw) || n.y < 0.25) {
+        return out;
+    }
+    let rel = abs(p.xz - frame.contactMarks.xy) * frame.contactMarks.z;
+    let edge = max(rel.x, rel.y);
+    // The finest that reaches here and is no finer than the picture; the next takes over a little at a time.
+    let pixel = 2.0 * distance(p, frame.cameraPos.xyz) * frame.cameraUp.w * frame.targetSize.w;
+    let wanted = max(smoothstep(0.024, 0.0295, edge) + smoothstep(0.1, 0.118, edge), 0.5 * log2(max(0.8 * pixel / kMarkTexel0, 1.0)));
+    let level = clamp(wanted, 0.0, 2.0);
+    let first = i32(floor(level));
+    let by = smoothstep(0.55, 1.0, level - f32(first));
+    let whole = (1.0 - smoothstep(0.42, 0.485, edge)) * smoothstep(0.25, 0.5, n.y);
+    if (whole <= 0.0) {
+        return out;
+    }
+    for (var storey = 0; storey < i32(frame.contactMarks.w); storey = storey + 1) {
+        var m = markAtLevel(p, view, first, storey);
+        if (by > 0.0 && first < 2) {
+            m = markMore(m, markAtLevel(p, view, first + 1, storey), by);
+        }
+        out.slope = out.slope + m.slope * whole;
+        out.dent = max(out.dent, m.dent * whole);
+        out.wet = max(out.wet, m.wet * whole);
+        out.shade = max(out.shade, m.shade * whole);
+        out.stain = max(out.stain, m.stain * whole);
+    }
+    return out;
+}
+
+fn markedNormal(n: vec3<f32>, slope: vec2<f32>) -> vec3<f32> {
+    let climb = vec3<f32>(slope.x, 0.0, slope.y);
+    return normalize(n - climb + n * dot(climb, n));
 }
 
 const kPressOver: f32 = 1.35; // radians

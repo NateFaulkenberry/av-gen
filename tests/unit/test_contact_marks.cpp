@@ -254,6 +254,42 @@ TEST_CASE("what a whole piece of marks costs to look back over", "[.][mark-cost]
     }
 }
 
+TEST_CASE("grass that was trodden stays down behind a walker, the same after a scrub", "[contact][seek][determinism][adr3246]") {
+    json doc = test::contacts::clearing();
+    doc["contacts"] = json::parse(R"json({"rules": [{"name": "trodden", "do": [{"mark": {"shape": "trail", "depth": 0, "flatten": 0.8}}]}]})json");
+    const fs::path file = written(doc, "trodden");
+    const auto pressed = [](Show& show) {
+        const scene::Scene& scene = show.engine.composition()->scene();
+        std::vector<float> out;
+        std::size_t behind = 0;
+        for (const contact::Press& p : scene.presses.now) {
+            out.insert(out.end(), {p.at.x, p.at.y, p.along.x, p.along.y, p.radius, p.amount});
+            bool alone = true;
+            for (const char* name : {"ash", "birch", "cedar"}) {
+                const scene::CompositionNode* node = show.engine.composition()->findNode(name);
+                REQUIRE(node != nullptr);
+                const glm::vec3 at = show.engine.composition()->nodeWorldTransform(*node).position;
+                alone = alone && glm::length(glm::vec2(at.x, at.z) - p.at) > 1.5f;
+            }
+            behind += alone && p.amount > 0.7f ? 1u : 0u;
+        }
+        return std::pair{out, behind};
+    };
+    Show play(file);
+    std::map<long long, std::vector<float>> played;
+    for (int f = 0; f <= 600; ++f) {
+        play.tick();
+        played[f] = pressed(play).first;
+    }
+    CHECK(pressed(play).second > 5); // where nobody is any more
+    Show scrub(file);
+    for (const long long to : {500LL, 120LL, 600LL}) {
+        scrub.seekTo(to);
+        INFO("frame " << to);
+        CHECK(pressed(scrub).first == played.at(to));
+    }
+}
+
 TEST_CASE("a mark lies on the ground alone, and a trail follows a body and not its feet", "[contact][adr3246]") {
     Made prints(rulesOf(json::object()));
     for (const With with : {With::Water, With::Plant, With::Character, With::Object}) {

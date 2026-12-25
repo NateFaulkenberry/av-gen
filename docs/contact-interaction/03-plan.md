@@ -181,6 +181,8 @@ Measured on the lab at 1080p: drawing the glow map takes 0.06 ms of GPU a frame 
 Near map; `mark` with footprints for snow, sand and mud; wetness, flattened grass, glowing trails; how long each lasts.
 **Seen:** a snowfield with a trail behind the alien, identical when scrubbed to any second.
 
+**Built** (ADR-3246, ADR-3247): `mark` rules, the maps, prints in snow, sand and mud, dents, trails, trodden grass and ground a crowd wears. The scene is `examples/labs/contact/contact-snow.json`.
+
 ### S. Sound (small for renders, medium with live voices; needs the owner's decision)
 `sound` response, event list mixed for preview and render, kept out of music analysis.
 **Seen and heard:** the M2 scene with generated footsteps and splashes.
@@ -253,10 +255,10 @@ Rigid-body physics, cloth and soft bodies, stacking and toppling; ragdolls; grou
 
 1. **Sound.** Build footsteps and splashes as playable sound? Recommended: yes for renders and preview after M2, live voices later.
 2. **Existing films.** Accept that range renders and scrubs change to match the full render? Recommended: yes.
-3. **How long marks last by default.** Recommended: 60 seconds, with "whole piece" available per rule within the budget.
+3. **How long marks last by default.** Decided: prints, dents and trails the whole piece; wetness and glow 60 seconds.
 
 ## 11. Where the spec is costly
 
 - Hands, carrying, sitting and character-to-character contact (M4, M5) are the largest work for the fewest seconds on screen, and depend on suitable clips.
 - "Nothing is just scenery" is affordable for ground, plants and water. Per-object reactions on every prop need rules that agents write scene by scene.
-- Permanent marks for a large crowd exceed the budget in minutes; the oldest fade first.
+- Single prints of a large crowd exceed the budget in minutes, so a crowd wears the ground and only its newest prints show.

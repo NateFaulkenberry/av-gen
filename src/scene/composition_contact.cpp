@@ -452,10 +452,20 @@ void Composition::refreshContacts() {
 
     for (Entity& entity : scene_.entities) {
         entity.press = {};
+        entity.unmarked = false;
     }
     for (ProceduralGeometry& pg : scene_.procedurals) {
         pg.pressGive = 0.0f;
+        pg.unmarked = false;
     }
+    const auto takesNoMarks = [&](const NodeRange& range) { // ADR-3247
+        for (std::size_t e = 0; e < range.entityCount; ++e) {
+            scene_.entities[range.firstEntity + e].unmarked = true;
+        }
+        for (std::size_t k = 0; range.proceduralIndex >= 0 && k <= range.proceduralSubCount; ++k) {
+            scene_.procedurals[static_cast<std::size_t>(range.proceduralIndex) + k].unmarked = true;
+        }
+    };
 
     // ---- the bodies ----
     std::vector<contact::Body> bodies;
@@ -484,10 +494,12 @@ void Composition::refreshContacts() {
     for (std::size_t i = 0; i < nodes_.size() && i < ranges_.size(); ++i) {
         CompositionNode& node = *nodes_[i];
         if (crowd.contains(node.name) || !node.animation.crowd.empty() || !shown(i)) {
+            takesNoMarks(ranges_[i]);
             continue;
         }
         const RigId rig = node.rigs.empty() ? kInvalidRig : node.rigs.front();
         if (rig != kInvalidRig && rig < scene_.rigs.size() && scene_.rigs[rig].skeleton.valid()) {
+            takesNoMarks(ranges_[i]);
             const SkinnedRig& r = scene_.rigs[rig];
             contact::Body body;
             body.name = sinkOf[i] != nullptr ? sinkOf[i]->entityName() : node.name;
@@ -509,6 +521,7 @@ void Composition::refreshContacts() {
         const Growth nodeGrowth = growthOf(node, node.asset);
         if (mover >= 0 && nodeGrowth != Growth::Plant) {
             // Part of a moving thing: its box, in the space of whatever moves.
+            takesNoMarks(range);
             const auto m = static_cast<std::size_t>(mover);
             // Worked out from what each node is to its parent, so that it is the same wherever the thing is just now.
             glm::mat4 local(1.0f);
@@ -557,6 +570,7 @@ void Composition::refreshContacts() {
                 for (const std::size_t e : meshes) {
                     Entity& entity = scene_.entities[e];
                     entity.press = {1.0f, box.lo.y - entity.transform.matrix()[3].y, std::max(box.size().y, 1e-3f)};
+                    entity.unmarked = true;
                 }
             };
             for (std::size_t e = 0; e < range.entityCount; ++e) {
@@ -660,6 +674,7 @@ void Composition::refreshContacts() {
                 }
                 for (std::size_t k = first; k < first + count; ++k) {
                     scene_.procedurals[k].pressGive = 1.0f;
+                    scene_.procedurals[k].unmarked = true;
                 }
                 return;
             }
