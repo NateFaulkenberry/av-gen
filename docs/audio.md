@@ -156,8 +156,10 @@ source has the role; seek-replayed like the stems.
 **The stem-set check (ADR-1632).** At load, and whenever the mix or a stem changes, `audio::checkStemSet` compares the
 stems with the mix from a 4 kHz probe of each (box-averaged mono, kept per stem: 3.4 MB for 210 s): channels (info),
 the residual of the mix fitted as a weighted sum of the stems at their offsets (info: a set may be incomplete), and
-each stem's lag within +-0.5 s against what the other stems leave of the mix. A lag is a project warning naming the
-offset that aligns the stem; nothing is corrected. Rate and length are `mixDiagnostics`' checks, as before.
+where the stems belong, within +-10 s: first the set added together, then each stem against what the others leave of
+the mix. Stems of one export share one start, so a clear shared move is one project warning with one repair that moves
+them all (ADR-3205). A stem that disagrees with its set, a match that several places share, and a set that fits nowhere
+are warnings with no repair. Nothing is corrected by itself. Rate and length are `mixDiagnostics`' checks, as before.
 
 ## Live input sources (ADR-1521, ADR-1522)
 

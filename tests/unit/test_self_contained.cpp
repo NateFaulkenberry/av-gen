@@ -307,6 +307,36 @@ TEST_CASE("A stem that lines up with the mix at another offset gets a repair; on
             CHECK(f.at("kind") != "stem_offset");
         }
     }
+    SECTION("stems that start together seconds before the mix get one repair that moves them all") {
+        std::vector<audio::StemSource> stems;
+        std::vector<float> mix;
+        for (const std::uint32_t seed : {21u, 22u, 23u}) {
+            const std::vector<float> part = noise(20.0, seed);
+            mix.resize(part.size(), 0.0f);
+            for (std::size_t k = 0; k < part.size(); ++k) mix[k] += 0.3f * part[k];
+            audio::StemSource stem;
+            stem.key = stem.label = "part" + std::to_string(seed);
+            stem.file = rig.outside / (stem.key + ".wav");
+            writeWav(stem.file, noise(20.0, seed, 1.89));
+            stems.push_back(stem);
+        }
+        writeWav(rig.outside / "Whole.wav", mix);
+        REQUIRE(rig.engine.loadAudio(rig.outside / "Whole.wav").has_value());
+        rig.engine.setStems(stems);
+        std::vector<json> offers;
+        for (const json& f : rig.s->call("project.list_fixes", json::object()).result.at("fixes")) {
+            if (f.at("kind") == "stem_offset") offers.push_back(f);
+        }
+        REQUIRE(offers.size() == 1);
+        CHECK(offers[0].at("target") == "*");
+        REQUIRE(rig.s->call("project.apply_fix", json{{"ids", json::array({offers[0].at("id")})}}).success);
+        for (const auto& s : rig.engine.stems()) {
+            CHECK(std::abs(s.source.offsetSeconds + 1.89) < 0.001);
+        }
+        for (const json& f : rig.s->call("project.list_fixes", json::object()).result.at("fixes")) {
+            CHECK(f.at("kind") != "stem_offset");
+        }
+    }
     SECTION("no clear match, no repair") {
         audio::StemSource stem;
         stem.key = "other";
