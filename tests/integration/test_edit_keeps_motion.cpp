@@ -16,8 +16,10 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -101,6 +103,45 @@ struct Playing {
             vec("glow of " + e.name, e.material.emissiveColor * e.material.emissiveIntensity);
             put("glow of " + e.name, e.visible ? 1.0f : 0.0f);
         }
+        // In the order they are drawn in: where two surfaces lie at one depth, the first is seen.
+        const auto raw = [&](const std::string& name, const void* from, std::size_t bytes) {
+            const auto* b = static_cast<const unsigned char*>(from);
+            std::uint64_t h = bytes;
+            for (std::size_t i = 0; i < bytes; i += sizeof(std::uint64_t)) {
+                std::uint64_t word = 0;
+                std::memcpy(&word, b + i, std::min(bytes - i, sizeof(word)));
+                h = (h ^ word) * 1099511628211ull;
+                h ^= h >> 29;
+            }
+            mix(name, h);
+        };
+        const auto look = [&](const std::string& name, const scene::Material& m) {
+            vec(name, m.baseColor);
+            vec(name, m.emissiveColor);
+            vec(name, {m.emissiveIntensity, m.roughness, m.metallic});
+            vec(name, {m.opacity, m.normalScale, m.heightDepth});
+            raw(name, m.program.data(), m.program.size());
+        };
+        for (std::size_t i = 0; i < scene.entities.size(); ++i) {
+            const scene::Entity& e = scene.entities[i];
+            const std::string at = fmt::format("drawn {}: ", i);
+            raw(at + "name", e.name.data(), e.name.size());
+            mix(at + "mesh", e.mesh);
+            look(at + "look of " + e.name, e.material);
+        }
+        for (std::size_t i = 0; i < scene.meshes.size(); ++i) {
+            const scene::MeshData& m = scene.meshes[i];
+            raw(fmt::format("mesh {}", i), m.vertices.data(), m.vertices.size() * sizeof(m.vertices[0]));
+            raw(fmt::format("mesh {}", i), m.indices.data(), m.indices.size() * sizeof(m.indices[0]));
+        }
+        for (std::size_t i = 0; i < scene.procedurals.size(); ++i) {
+            const scene::ProceduralGeometry& g = scene.procedurals[i];
+            const std::string at = fmt::format("copies {} ", i);
+            raw(at + "name", g.name.data(), g.name.size());
+            look(at + "look of " + g.name, g.material);
+            raw(at + "of " + g.name, g.instances.data(), g.instances.size() * sizeof(g.instances[0]));
+            mix(at + "mesh of " + g.name, g.meshHash);
+        }
         for (const scene::ParticleSystem& p : scene.particles) {
             vec("particles " + p.name, p.position);
             vec("particles " + p.name, p.extent);
@@ -173,7 +214,9 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
             const auto same = [&](const std::string& when) {
                 auto want = left.drawn();
                 if (std::string_view(name) == "a plant deleted") {
-                    std::erase_if(want, [&](const auto& e) { return e.first.find(goes) != std::string::npos; });
+                    std::erase_if(want, [&](const auto& e) { return e.first.find(goes) != std::string::npos || e.first.starts_with("drawn ") || e.first.starts_with("mesh ") ||
+                               e.first.starts_with("copies "); // the rest move up a place
+                    });
                 }
                 const std::string differ = changes(want, right.drawn());
                 INFO(when);
