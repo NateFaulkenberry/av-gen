@@ -14987,8 +14987,8 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
     if (graph_) {
         j["graph"] = graph_->toJson();
     }
-    if (!crowdDesc_.empty()) {
-        j["crowd"] = crowd::crowdToJson(crowdDesc_); // ADR-2225
+    if (nlohmann::json block = crowd::crowdToJson(crowdDesc_); !block.empty()) { // ADR-2225; settings chosen before anybody walks too
+        j["crowd"] = std::move(block);
     }
     if (!contactRules_.empty()) {
         j["contacts"] = contact::rulesToJson(contactRules_); // ADR-3238

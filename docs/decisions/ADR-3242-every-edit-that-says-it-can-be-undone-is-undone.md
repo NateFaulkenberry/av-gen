@@ -45,6 +45,8 @@ back only part. Every one of these tools said in its contract that it can be und
 - After the scene was read again, by a patch, an undo or a redo, the next frame replays the characters to the playhead as a
   scrub does. The signals run on. That replay costs what a scrub there costs.
 - A background colour is changed where the scene stands (`Composition::takeInPlace`). Other keys can join it there.
+- Crowd settings chosen in a scene where nobody walks yet are written with the scene; they were dropped, so a save lost
+  them and an undo had no step.
 - `nav.build` and `project.create_snapshot` change nothing in the project, so they are not undoable and say so.
 - An effect's timing keeps the number its author wrote while its parameter still holds it to a float.
 - A terrain's ground settings (`groundGlow`, its colour, scale and coverage, `groundMottle`) are written with the scene. They

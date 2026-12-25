@@ -1220,9 +1220,9 @@ Output schema: `{"additionalProperties":true,"properties":{"navigation":{"descri
 
 ### `nav.build`: Build the navigation mesh again
 
-MCP name `nav_build`. Class `job`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+MCP name `nav_build`. Class `job`. Permissions: none. Requires: `composition`. Since API 4. Flags: readOnly, idempotent.
 
-Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show.
+Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show. The mesh is made from the project and is no part of it, so a build leaves no undo step.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1534,9 +1534,9 @@ Output schema: `{"additionalProperties":true,"properties":{"assetRoot":{"descrip
 
 ### `project.create_snapshot`: Create rollback point
 
-MCP name `project_create_snapshot`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent, undoable.
+MCP name `project_create_snapshot`. Class `read`. Permissions: none. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-Capture a restorable snapshot of the parameter domain (parameter values, modulation routes, presets and the timeline). Take one before substantial work. The AI task wrapper already takes one automatically; this is for a checkpoint inside a long task.
+Capture a restorable snapshot of the parameter domain (parameter values, modulation routes, presets and the timeline). Take one before substantial work. The AI task wrapper already takes one automatically; this is for a checkpoint inside a long task. It changes nothing, so it leaves no undo step.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
