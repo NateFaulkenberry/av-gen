@@ -404,6 +404,9 @@ TEST_CASE("A tool's edit undone and redone in Studio after a save is saved again
             studio.save();
             const std::size_t entries = studio.edits.history().undoSize();
             studio.ok(e.step);
+            if (std::string_view(e.step.tool).starts_with("contact.")) {
+                CHECK(studio.edits.history().undoSize() == entries + 1);
+            }
             if (studio.edits.history().undoSize() == entries) {
                 studio.keeps("the edit, which the history does not hold");
             } else {
