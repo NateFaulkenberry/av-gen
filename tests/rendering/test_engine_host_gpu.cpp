@@ -13,6 +13,7 @@
 #include "app/hybrid_trace.hpp"
 #include "app/offline_render.hpp"
 #include "app/render_job.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "assets/image.hpp"
 #include "audio/audio_file.hpp"
 #include "core/hash.hpp"
@@ -27,7 +28,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <thread>
@@ -93,7 +96,8 @@ struct GpuRig {
 
     // `yielding`: the host as Studio makes it (the capture-freeze fix): the snapshot prepared on a worker, the job's
     // start and frames submitted a stage at a time and polled.
-    explicit GpuRig(const std::string& name, bool yielding = false, const char* scene = nullptr) {
+    explicit GpuRig(const std::string& name, bool yielding = false, const char* scene = nullptr,
+                    const fs::path& shaderDir = {}) {
         static bool logInit = false;
         if (!logInit) {
             log::init(log::Level::Warn);
@@ -109,7 +113,7 @@ struct GpuRig {
         }
         api::EngineHostOptions o;
         app::GpuBackendOptions gpuOptions;
-        gpuOptions.shaderSearchDirs = {fs::path(AVGEN_SHADER_SOURCE_DIR)};
+        gpuOptions.shaderSearchDirs = {shaderDir.empty() ? fs::path(AVGEN_SHADER_SOURCE_DIR) : shaderDir};
         gpuOptions.pipelineCache = false;
         gpuOptions.yieldingJobs = yielding;
         o.prepareOnWorker = yielding;
@@ -700,4 +704,123 @@ TEST_CASE("engine host: a yielding job writes the blocking job's frames, and its
     // submitted and polled, the renderer, the outputs, the position): at least five steps for each of the three jobs.
     CHECK(blocking.startSteps == 3);
     CHECK(yielding.startSteps >= 15);
+}
+
+namespace {
+// A copy of the shaders with a constant changed, so no cache on the machine holds a program built from them.
+fs::path coldShaderCopy(const std::string& tag) {
+    const fs::path dir = freshDir("cold-" + tag);
+    fs::copy(fs::path(AVGEN_SHADER_SOURCE_DIR), dir, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    const fs::path common = dir / "common.wgsl";
+    std::ifstream in(common);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const auto at = text.find("const PI: f32 = 3.14159265;");
+    REQUIRE(at != std::string::npos);
+    const long long ticks = std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
+    text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
+    std::ofstream(common) << text;
+    return dir;
+}
+
+std::size_t filesUnder(const fs::path& dir) {
+    std::size_t n = 0;
+    std::error_code ec;
+    if (fs::exists(dir, ec)) {
+        for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
+            n += e.is_regular_file(ec) ? 1 : 0;
+        }
+    }
+    return n;
+}
+} // namespace
+
+// A job stopped, replaced, closed or quit while its renderer's material programs are still compiling: nothing hangs,
+// nothing is left half written, the window's steps stay short, and the next render starts as usual. The shaders are a
+// cold copy, so the programs really are in flight; Studio's own renderer is made first, as it is there.
+TEST_CASE("engine host: a job cancelled, closed or quit while its material programs compile leaves nothing behind",
+          "[gpu][api][jobs][first-render]") {
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const fs::path shaders = coldShaderCopy("cancel");
+    GpuRig rig("cancel-cold", true, nullptr, shaders);
+    REQUIRE(rig.host->ensureDevice().has_value());
+    auto* gpu = dynamic_cast<app::GpuRenderBackend*>(rig.host->backend());
+    REQUIRE(gpu != nullptr);
+    auto live = std::make_unique<rendering::SceneRenderer>(gpu->context(), gpu->shaders());
+    REQUIRE(live->init().has_value());
+    double worstStep = 0.0;
+    const auto step = [&] {
+        const auto t0 = Clock::now();
+        (void)rig.host->stepJobs();
+        worstStep = std::max(worstStep, since(t0));
+    };
+    // Steps the host until the job has been preparing for `ms`; the job must still be preparing (the compile in flight).
+    const auto prepareFor = [&](const std::string& id, double ms) {
+        const auto began = Clock::now();
+        while (since(began) < ms) {
+            step();
+            const auto rec = rig.session->jobs().get(id);
+            REQUIRE(rec.has_value());
+            REQUIRE((rec->state == api::JobState::Queued || rec->state == api::JobState::Preparing));
+        }
+    };
+    const auto startSequence = [&](const std::string& path) {
+        return *rig.require("render.start", json{{"range", "0:1"}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                                 {"output", "png"}, {"path", path}}).job;
+    };
+    SECTION("cancel, then a new render at once") {
+        const std::string id = startSequence("seq-a");
+        prepareFor(id, 1500.0);
+        REQUIRE(rig.session->call("job.cancel", json{{"id", id}}).success);
+        const auto cancelled = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            REQUIRE(since(cancelled) < 30'000.0);
+        }
+        CHECK(rig.session->jobs().get(id)->state == api::JobState::Cancelled);
+        CHECK(since(cancelled) < 5000.0); // the cancel lands within a few steps, not after the compile
+        CHECK(filesUnder(rig.root / "seq-a") == 0);
+        // the next render, started at once
+        const auto second = Clock::now();
+        const api::CallResult next = rig.require("render.capture", json{{"frame", 3}, {"fps", 24}, {"width", 160}, {"height", 90},
+                                                                       {"history", "seek"}, {"path", "after-cancel.png"}});
+        REQUIRE(next.job.has_value());
+        while (!api::jobFinished(rig.session->jobs().get(*next.job)->state)) {
+            step();
+            REQUIRE(since(second) < 600'000.0);
+        }
+        CHECK(rig.session->jobs().get(*next.job)->state == api::JobState::Succeeded);
+        CHECK(fs::exists(rig.root / "after-cancel.png"));
+        WARN("second render after a cancel took " << since(second) << " ms; worst step " << worstStep << " ms");
+    }
+    SECTION("the project closed") {
+        const std::string id = startSequence("seq-b");
+        prepareFor(id, 1500.0);
+        const api::CallResult closed = rig.session->call("project.close", json::object());
+        INFO(closed.toWire().dump());
+        const auto began = Clock::now();
+        for (int i = 0; i < 200 && !api::jobFinished(rig.session->jobs().get(id)->state) && since(began) < 30'000.0; ++i) {
+            step();
+        }
+        const auto rec = rig.session->jobs().get(id);
+        REQUIRE(rec.has_value());
+        INFO(rec->toJson().dump());
+        CHECK(filesUnder(rig.root / "seq-b") == 0);
+        WARN("project.close during a compile: " << closed.success << ", job state " << static_cast<int>(rec->state));
+    }
+    SECTION("the host quits") {
+        const std::string id = startSequence("seq-c");
+        prepareFor(id, 1500.0);
+        const auto began = Clock::now();
+        rig.session->close();
+        rig.session.reset();
+        live.reset(); // Studio's renderer goes before its device
+        rig.host.reset(); // the compile is still in flight
+        CHECK(since(began) < 30'000.0);
+        CHECK(filesUnder(rig.root / "seq-c") == 0);
+        WARN("quit during a compile took " << since(began) << " ms");
+    }
+    CHECK(worstStep < 1000.0);
+    WARN("worst host step " << worstStep << " ms");
 }
