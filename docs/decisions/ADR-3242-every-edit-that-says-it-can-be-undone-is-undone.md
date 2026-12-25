@@ -32,8 +32,8 @@ back only part. Every one of these tools said in its contract that it can be und
   before an edit that may register it again; without it a value somebody had set would read as the default and leave the project.
 - **A reference to a missing file can come back.** An undo puts a stem's or a song's reference back as the document had it,
   although an edit may not name a file that is not there.
-- The person's own direct edits (Add node, Delete, lock, wind body, deformers, the World Builder) are measured the same way
-  and are steps of the same history.
+- The person's own direct edits (Add node, Delete, wind body, deformers, the World Builder) are measured the same way
+  and are steps of the same history. Locking stays what it was: how somebody works, not a step.
 
 ## Consequences
 

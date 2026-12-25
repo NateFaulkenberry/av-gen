@@ -416,6 +416,8 @@ namespace {
 struct HandEdit {
     const char* name;
     std::function<void(Studio&)> make;
+    std::function<void(Studio&)> first = {};
+    bool step = true;
 };
 
 // Through the calls the panels make.
@@ -424,11 +426,12 @@ const std::vector<HandEdit>& handEdits() {
     static const std::vector<HandEdit> all = {
         {"grouped", [](Studio& s) { s.edits.history().push(ui::groupNodes(s.engine, b, "set")); }},
         {"ungrouped", [](Studio& s) {
+             s.edits.history().push(ui::ungroupNode(s.engine, "a"));
+             REQUIRE(s.engine.composition()->findNode("b")->parent.empty());
+         }, [](Studio& s) {
              s.ok({"scene.set_parent", {{"name", "b"}, {"parent", "a"}}});
              s.ok({"project.save_as", {{"path", s.project().string()}, {"ifExists", "overwrite"}}});
              REQUIRE_FALSE(s.engine.sceneDocumentEdited());
-             s.edits.history().push(ui::ungroupNode(s.engine, "a"));
-             REQUIRE(s.engine.composition()->findNode("b")->parent.empty());
          }},
         {"deleted", [](Studio& s) { s.edits.history().push(ui::deleteNodes(s.engine, b)); }},
         {"locked", [](Studio& s) {
@@ -437,7 +440,7 @@ const std::vector<HandEdit>& handEdits() {
              editor.attachEdits(s.edits);
              editor.setNodesLocked(s.engine, b, true);
              s.edits.removeContext(editor);
-         }},
+         }, {}, false},
         {"given a wind body", [](Studio& s) { s.edits.history().push(ui::giveWindBody(s.engine, "a")); }},
         {"given a deformer", [](Studio& s) {
              scene::Deformer bend;
@@ -463,11 +466,18 @@ TEST_CASE("What a person edits by hand in the scene is there after a save and a 
     for (const HandEdit& e : handEdits()) {
         DYNAMIC_SECTION(e.name) {
             Studio studio;
+            if (e.first) {
+                e.first(studio);
+            }
             const json before = studio.scene();
             e.make(studio);
             CHECK(studio.scene() != before);
             SECTION("Save") {
-                studio.keepsUndoAndRedo(before);
+                if (e.step) {
+                    studio.keepsUndoAndRedo(before);
+                } else {
+                    studio.keeps("the edit");
+                }
             }
             SECTION("Save As") {
                 const fs::path other = studio.root / "other" / "other.json";
@@ -477,6 +487,25 @@ TEST_CASE("What a person edits by hand in the scene is there after a save and a 
             }
         }
     }
+}
+
+TEST_CASE("An undo leaves a padlock set since as it is", "[project][undo][adr3242]") {
+    Studio studio;
+    studio.ok({"document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "add"}, {"path", "/nodes/1/tags"}, {"value", {"hero"}}}})}}});
+    const std::string name = studio.scene().at("scene").at("nodes").at(1).at("name");
+    ui::Selection selection;
+    ui::WorldEditor editor(selection);
+    editor.attachEdits(studio.edits);
+    editor.setNodesLocked(studio.engine, std::vector<std::string>{name}, true);
+    studio.edits.removeContext(editor);
+    const std::size_t steps = studio.edits.history().undoSize();
+    REQUIRE(studio.edits.history().undo(studio.engine).ok());
+    CHECK(studio.edits.history().undoSize() == steps - 1);
+    CHECK_FALSE(studio.scene().at("scene").at("nodes").at(1).contains("tags"));
+    CHECK(studio.engine.composition()->findNode(name)->locked);
+    REQUIRE(studio.edits.history().redo(studio.engine).ok());
+    CHECK(studio.scene().at("scene").at("nodes").at(1).contains("tags"));
+    CHECK(studio.engine.composition()->findNode(name)->locked);
 }
 
 TEST_CASE("A delete undone leaves nothing for a save to write to the scene file", "[project][undo][adr3276]") {

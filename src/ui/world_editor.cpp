@@ -1486,32 +1486,33 @@ void WorldEditor::setNodesLocked(app::Engine& engine, std::span<const std::strin
     if (composition == nullptr) {
         return;
     }
-    const std::string what = names.size() == 1 ? names.front() : std::to_string(names.size()) + " objects";
-    EditCommand command = measuredEdit(engine, (locked ? "Lock " : "Unlock ") + what, [&] {
+    {
+        const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
+        bool changed = false;
         for (const std::string& name : names) {
             if (scene::CompositionNode* node = composition->findNode(name)) {
+                changed = changed || node->locked != locked;
                 node->locked = locked;
             }
         }
-    });
-    command.selectionBefore = selection.nodes();
+        if (changed) {
+            engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
+        }
+    }
+    if (!locked) {
+        return;
+    }
     // Something that has stopped answering the pointer should not still be held by it. Leaving a
     // locked object selected leaves its gizmo up and the arrow keys still moving it, which is the
     // one thing a lock is for.
     std::vector<std::string> keep;
     for (const std::string& held : selection.nodes()) {
-        if (!locked || !nodeLocked(*composition, held)) {
+        if (!nodeLocked(*composition, held)) {
             keep.push_back(held);
         }
     }
     if (keep.size() != selection.size()) {
         selection.set(std::move(keep));
-    }
-    command.selectionAfter = selection.nodes();
-    if (hasEdits()) {
-        history().push(std::move(command));
-    } else if (!command.empty()) {
-        engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
     }
 }
 

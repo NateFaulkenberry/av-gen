@@ -304,6 +304,17 @@ public:
             for (const auto& [name, document] : forward ? change->nodesAfter : change->nodesBefore) {
                 nlohmann::json node = document;
                 moveFile(engine_, node, "asset", change->base);
+                // A padlock set by hand since is how somebody works, not a step: it stays unless this edit moved it.
+                const auto& other = forward ? change->nodesBefore : change->nodesAfter;
+                const auto was = other.find(name);
+                if (const scene::CompositionNode* live = comp().findNode(name);
+                    live != nullptr && was != other.end() && was->second.value("locked", false) == node.value("locked", false)) {
+                    if (live->locked) {
+                        node["locked"] = true;
+                    } else {
+                        node.erase("locked");
+                    }
+                }
                 if (!replace(name, node)) {
                     contents.emplace(name, std::move(node));
                 }
