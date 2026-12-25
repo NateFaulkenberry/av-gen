@@ -177,6 +177,19 @@ void CrowdWorld::setInputs(InputFn fn, std::uint64_t key) {
     }
 }
 
+void CrowdWorld::setFeet(FeetFn fn, std::uint64_t key) {
+    const bool same = key == feetKey_ && static_cast<bool>(fn) == static_cast<bool>(feetFn_);
+    feetFn_ = std::move(fn);
+    feetKey_ = key;
+    if (same) {
+        return;
+    }
+    checkpoints_.clear();
+    if (!agents_.empty()) {
+        reset();
+    }
+}
+
 // The agent's cruise speed this step: its drawn speed times its group's scale (never past what avoidance may use, when
 // the scale raises it). Scale 1 is the drawn speed exactly.
 float CrowdWorld::cruiseOf(std::size_t i) const {
@@ -1094,6 +1107,10 @@ void CrowdWorld::stepOnce() {
         state_.clipRate[i] = rate;
     }
     state_.step = k;
+    if (feetFn_) {
+        feetFn_(*this, state_.feet);
+        state_.feet.trim(std::size_t{1} << 20); // two hundred people walking for three quarters of an hour
+    }
     if (checkpointsOn_ && k % kStepsPerSecond == 0) {
         recordCheckpoint();
     }
@@ -1231,6 +1248,7 @@ std::size_t CrowdWorld::checkpointBytes() const {
         for (const auto& p : s.path) {
             bytes += p.size() * sizeof(glm::vec2);
         }
+        bytes += s.feet.snapshotBytes();
     }
     return bytes;
 }

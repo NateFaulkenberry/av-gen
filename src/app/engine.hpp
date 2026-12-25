@@ -1864,6 +1864,16 @@ private:
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
     double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
     double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
+    // ADR-3238: the events the scene's contact rules send, published as the staging beats are.
+    struct ContactSignalId {
+        std::string name;
+        signals::SignalId id = signals::kInvalidSignal;
+    };
+    std::vector<ContactSignalId> contactSignals_;
+    std::uint64_t contactSignalsRevision_ = ~std::uint64_t{0}; // of those the trigger clock has
+    void declareContactSignals();
+    // What the step before `renderTime` touched, by signal, and the hardest of it.
+    [[nodiscard]] std::vector<std::pair<signals::SignalId, float>> contactEventsBefore(double renderTime, double step);
     void declareStagingSignals();
     void publishStagingSignals(const FrameTime& time);
     [[nodiscard]] std::vector<signals::SignalId> stagingEventsBefore(double renderTime, double step) const;

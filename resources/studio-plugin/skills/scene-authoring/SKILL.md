@@ -19,7 +19,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 2. `parameter.search` finds a parameter by a fragment of its path or label. **Never guess a path.** `parameter.get`
    returns the current value, the default, and the hard and soft range a set is clamped to.
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
-   engine supports.
+   engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
 
 ## Build
 
@@ -221,6 +221,27 @@ landing. Ask instead of judging from a picture; nothing has to be set up first.
   alike; a tall tree hardly moves. `contact.responses` says which bent and how far. To change one, give its `motion` block
   `givesWay`: 0 stands firm, 1 is what its height says, more bends further. A low camera pushes them aside too when the
   scene's `wind` block has `"wake": {}`.
+
+## Make the world answer
+
+Things can happen where something is touched, at the moment it is. Say it once as a rule, and it holds for every character,
+crowd and shot; do not key lights or particles to single steps by hand.
+
+- `contact.set_rule` adds one: `{"name": "footlights", "when": {"kind": "foot", "surface": "moss"}, "do": [{"glow":
+  {"color": [0.2, 1, 0.8]}}, {"burst": {"look": "spores"}}]}`. `do` can hold `glow` (the ground lights up and fades),
+  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `signal` and `pulse`.
+- Look at `contact.summary` first: a rule can only answer surfaces and names that are there. If moss is called "ground",
+  name it with `contact.set_surface`: `{"name": "moss", "match": {"node": "forest floor"}}`.
+- A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
+  Do not let a character's own reactions listen to one. A `pulse` moves a parameter for a moment, and `{other}` in its path
+  is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
+- Then ask `contact.responses` for the shot. It says what each rule did, and why anything did nothing: `too_light` (lower
+  `minIntensity`), `budget` (newer ones took its place: `contact.set_tier` allows more), `off`, or `no_parameter`.
+- For one shot, `contact.set_override` changes a rule instead of a second rule: `{"rule": "footlights", "shot": "close-up",
+  "set": {"glow.radius": 1.5, "burst.count": 80}}`, or `"enabled": false`.
+- Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
+  asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
+- One frame does not show motion: capture several close together, over a few steps, and compare them in order.
 
 ## Route audio to ideas, not to everything
 

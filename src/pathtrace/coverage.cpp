@@ -50,6 +50,7 @@ constexpr std::array kScene{
     CoverageRow{"distortion", D::Unsupported, "screen-space"},
     CoverageRow{"pulses", D::Unsupported, "Shockwave fronts move vertices and light in the raster's shaders"},
     CoverageRow{"presses", D::Unsupported, "what bodies press aside leans plants in the raster's vertex stages"},
+    CoverageRow{"answers", D::Unsupported, "the glows, specks and water rings where something is touched are left out"},
     CoverageRow{"entityFx", D::Unsupported, "Glow, Pulse and Bloom Source lanes; its effect-light pool IS traced, as "
                                          "unshadowed point lights (ADR-2248)"},
     CoverageRow{"ribbons", D::Unsupported, "camera-facing strips"},

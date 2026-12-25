@@ -47,6 +47,30 @@ ContactScans::Running ContactScans::running() const {
     return running_;
 }
 
+std::vector<contact::Answer> ContactScan::answers(double from, double to) const {
+    std::vector<contact::Answer> out;
+    if (responder.idle()) {
+        return out;
+    }
+    // Those after `to` can take an answer's place, so they are asked about too.
+    const double last = to + responder.longest();
+    std::vector<contact::Cause> causes;
+    for (std::uint32_t i = 0; i < log.records().size(); ++i) {
+        const contact::Record& r = log.records()[i];
+        if (r.state == contact::State::Touched && r.begin >= from && r.begin <= last) {
+            causes.push_back(contact::causeOf(log, i, responder.rules()));
+        }
+    }
+    for (const crowd::Footfall& f : crowd.feet) {
+        if (f.at >= from && f.at <= last) {
+            causes.push_back(contact::causeOf(f, crowdGroups[f.agent], crowdSurfaces[f.surface]));
+        }
+    }
+    responder.all(causes, out);
+    std::erase_if(out, [&](const contact::Answer& a) { return a.cause.at > to; });
+    return out;
+}
+
 Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::path& project, const ContactScanKey& key,
                                                         double seconds, const ContactScanProgress& progress) {
     const auto started = std::chrono::steady_clock::now();
@@ -91,6 +115,11 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         if (stopped) {
             return std::shared_ptr<const ContactScan>{};
         }
+        for (const auto& person : composition->navigatedCrowd().agents()) {
+            scan->crowdGroups.push_back(composition->crowdDesc().groups[static_cast<std::size_t>(person.group)].name);
+        }
+        scan->crowdSurfaces = composition->crowdSurfaces();
+        scan->responder = composition->contactResponder();
         const contact::Recorder& recorder = *composition->contacts();
         scan->log = recorder.log();
         for (const auto& entity : composition->entityWorld().entities()) {

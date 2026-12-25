@@ -268,14 +268,15 @@ do. At run time, `capability.list_tools` and `avgen --describe tools` report the
 
 ## What is not exposed, and why
 
-`capability.list` reports these at runtime with the same reasons.
+`capability.list` reports these at runtime with the same reasons. It also says in a line what every other domain is for, and
+names its tools: those that only read under `reads`, the rest under `edits`. With `domain` it gives one domain with each
+tool described.
 
 | Domain | Why not |
 |---|---|
-| Terrain, water, navigation | Being reworked concurrently; their parameter surfaces are in flux. Whatever the current scene registers is still visible to `parameter.search`. |
+| Terrain | Being reworked concurrently; its parameter surface is in flux. Whatever the current scene registers is still visible to `parameter.search`. |
 | Adding or removing a light | Authored scene lights already register `lights/<id>/*` parameters (`enabled`, `intensity`, `position`, `color`, ...), so editing one is `parameter.set`. Adding or removing one is a scene-document change, which has no tool yet. |
-| Rendering to a file | An external side effect; needs a separately designed capability with explicit consent, not a tool. |
-| Seeing the rendered frame | The agent inspects structured renderer and performance state. Faking visual verification would be worse than not having it. |
+| Watching the piece run, or the person's screen | An assistant can look: `render.capture` writes a frame as a PNG in the project folder, and Studio's three roles can all read it there. A tool's answer carries the path and never the picture. No tool plays a video or shows the screen, so motion is judged from frames in order. |
 
 ## Roles and delegation (ADR-2413)
 

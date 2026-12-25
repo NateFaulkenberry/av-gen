@@ -26,6 +26,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <unistd.h>
 
 using namespace avgen;
@@ -681,15 +682,10 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
             if (domain.at("id") != "parameter") {
                 continue;
             }
-            REQUIRE(domain.contains("operations"));
-            bool sawSet = false;
-            for (const auto& op : domain.at("operations")) {
-                if (op.at("name") == "parameter.set") {
-                    sawSet = true;
-                    CHECK_FALSE(op.at("readOnly").get<bool>());
-                }
-            }
-            CHECK(sawSet);
+            const auto names = [&](const char* key) { return domain.at(key).get<std::set<std::string>>(); };
+            CHECK(names("edits").count("parameter.set") == 1);
+            CHECK(names("reads").count("parameter.set") == 0);
+            CHECK(names("reads").count("parameter.get") == 1);
         }
         // ADR-3101: one domain asked for gives each operation whole.
         const auto one = f.call("capability.list", json{{"domain", "parameter"}});

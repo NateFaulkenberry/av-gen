@@ -2422,6 +2422,487 @@
       "description": "The 2D composition layer (CompositionData::fromJson).",
       "x-avgen-untyped": true
     },
+    "contacts": {
+      "additionalProperties": true,
+      "description": "ADR-3238: what answers a contact. Contacts are noted without it; plants bend without it.",
+      "properties": {
+        "budgets": {
+          "additionalProperties": true,
+          "properties": {
+            "burst": {
+              "additionalProperties": true,
+              "properties": {
+                "crowd": {
+                  "description": "at once, for crowds",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "featured": {
+                  "description": "at once, for characters",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
+            },
+            "glow": {
+              "additionalProperties": true,
+              "properties": {
+                "crowd": {
+                  "description": "at once, for crowds",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "featured": {
+                  "description": "at once, for characters",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
+            },
+            "ripple": {
+              "additionalProperties": true,
+              "properties": {
+                "crowd": {
+                  "description": "at once, for crowds",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "featured": {
+                  "description": "at once, for characters",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-avgen-unknownKeys": "refuse"
+            }
+          },
+          "type": "object",
+          "x-avgen-unknownKeys": "refuse"
+        },
+        "crowd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Characters that count as a crowd; a crowd group's people always do"
+        },
+        "overrides": {
+          "description": "Later ones win",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "description": "On or off there",
+                "type": "boolean"
+              },
+              "entity": {
+                "description": "Only for this one",
+                "type": "string"
+              },
+              "from": {
+                "description": "seconds",
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "rule": {
+                "description": "The rule it changes",
+                "type": "string"
+              },
+              "set": {
+                "description": "{\"glow.radius\": 2}: a response and a setting of it",
+                "x-avgen-untyped": true
+              },
+              "shot": {
+                "description": "A shot of the sequence; or from and to",
+                "type": "string"
+              },
+              "to": {
+                "description": "seconds",
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "refuse"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "do": {
+                "description": "One response each",
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "burst": {
+                      "additionalProperties": true,
+                      "description": "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
+                      "properties": {
+                        "color": {
+                          "description": "Their colour, red green blue, 0 to 1",
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "count": {
+                          "description": "Specks for a hard contact; a light one throws fewer",
+                          "maximum": 200.0,
+                          "minimum": 1.0,
+                          "type": "number"
+                        },
+                        "fall": {
+                          "description": "Of a stone's weight: 1 falls, 0 hangs, under 0 rises",
+                          "maximum": 2.0,
+                          "minimum": -1.0,
+                          "type": "number"
+                        },
+                        "glow": {
+                          "description": "Light of their own; 0 is lit by the scene",
+                          "maximum": 50.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "life": {
+                          "description": "Seconds",
+                          "maximum": 12.0,
+                          "minimum": 0.10000000149011612,
+                          "type": "number"
+                        },
+                        "look": {
+                          "description": "What they are",
+                          "enum": [
+                            "spores",
+                            "dust",
+                            "splash",
+                            "sparks",
+                            "petals"
+                          ],
+                          "type": "string"
+                        },
+                        "size": {
+                          "description": "Metres across",
+                          "maximum": 1.0,
+                          "minimum": 0.0020000000949949026,
+                          "type": "number"
+                        },
+                        "speed": {
+                          "description": "Metres a second as they leave",
+                          "maximum": 20.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "spread": {
+                          "description": "0 straight up, 1 every way",
+                          "maximum": 1.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    },
+                    "glow": {
+                      "additionalProperties": true,
+                      "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                      "properties": {
+                        "color": {
+                          "description": "Its colour, red green blue, 0 to 1",
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "fade": {
+                          "description": "Seconds until it is dark again",
+                          "maximum": 30.0,
+                          "minimum": 0.10000000149011612,
+                          "type": "number"
+                        },
+                        "grow": {
+                          "description": "Metres it spreads by as it fades",
+                          "maximum": 10.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "intensity": {
+                          "description": "How bright: 1 is about as bright as a lit surface",
+                          "maximum": 50.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        },
+                        "radius": {
+                          "description": "Metres",
+                          "maximum": 10.0,
+                          "minimum": 0.05000000074505806,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    },
+                    "pulse": {
+                      "additionalProperties": true,
+                      "description": "Adds to a parameter for a moment, as a route does. {entity} and {other} in the path are the names of what touched and what was touched.",
+                      "properties": {
+                        "amount": {
+                          "description": "Added at its height",
+                          "maximum": 1000.0,
+                          "minimum": -1000.0,
+                          "type": "number"
+                        },
+                        "fade": {
+                          "description": "Seconds",
+                          "maximum": 30.0,
+                          "minimum": 0.05000000074505806,
+                          "type": "number"
+                        },
+                        "parameter": {
+                          "description": "The parameter's path",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    },
+                    "ripple": {
+                      "additionalProperties": true,
+                      "description": "Rings spread over the water from where it was touched. Only contacts with water make them.",
+                      "properties": {
+                        "life": {
+                          "description": "Seconds",
+                          "maximum": 12.0,
+                          "minimum": 0.20000000298023224,
+                          "type": "number"
+                        },
+                        "radius": {
+                          "description": "Metres they reach",
+                          "maximum": 20.0,
+                          "minimum": 0.20000000298023224,
+                          "type": "number"
+                        },
+                        "strength": {
+                          "description": "How high they stand",
+                          "maximum": 3.0,
+                          "minimum": 0.0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    },
+                    "signal": {
+                      "additionalProperties": true,
+                      "description": "Sends a signal that effects, routes and triggers can use, as they use a beat.",
+                      "properties": {
+                        "name": {
+                          "description": "Its name, which begins with 'contact.': contact.moss",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object",
+                      "x-avgen-unknownKeys": "refuse"
+                    }
+                  },
+                  "type": "object",
+                  "x-avgen-unknownKeys": "refuse"
+                },
+                "type": "array"
+              },
+              "enabled": {
+                "description": "false keeps the rule and stops it",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "The rule's name",
+                "type": "string"
+              },
+              "when": {
+                "additionalProperties": true,
+                "properties": {
+                  "entity": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "Who touches; 'visitor*' is every name that begins so"
+                  },
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "foot, hand, body, object, landing"
+                  },
+                  "minIntensity": {
+                    "description": "only as hard as this",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "other": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "What is touched, by node"
+                  },
+                  "surface": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "What it is made of"
+                  },
+                  "with": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "ground, water, plant, character, object"
+                  }
+                },
+                "type": "object",
+                "x-avgen-unknownKeys": "refuse"
+              }
+            },
+            "required": [
+              "name",
+              "do"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "refuse"
+          },
+          "type": "array"
+        },
+        "surfaces": {
+          "description": "The first whose match fits names what is touched",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "match": {
+                "additionalProperties": true,
+                "properties": {
+                  "material": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "A word of the material's name"
+                  },
+                  "node": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "A word of the node's name"
+                  },
+                  "tag": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "A tag of the node"
+                  }
+                },
+                "type": "object",
+                "x-avgen-unknownKeys": "refuse"
+              },
+              "name": {
+                "description": "The surface's name, as rules use it",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "match"
+            ],
+            "type": "object",
+            "x-avgen-unknownKeys": "refuse"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "refuse"
+    },
     "corruption": {
       "description": "ADR-1873.",
       "x-avgen-untyped": true

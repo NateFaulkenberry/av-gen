@@ -84,8 +84,14 @@ TEST_CASE("Studio's agents: every default listing, and every page of one, fits o
         const api::CallResult all = s.call("capability.list");
         REQUIRE(all.success);
         for (const json& d : all.result.at("domains")) {
-            for (const json& op : d.value("operations", json::array())) {
-                CHECK_FALSE(op.contains("description"));
+            CHECK_FALSE(d.contains("operations"));
+            INFO(d.at("id").get<std::string>());
+            // What a domain is for is how an agent picks one: a new domain needs a line in ai/capabilities.cpp.
+            CHECK((d.contains("description") || d.contains("unsupportedReason")));
+            for (const char* key : {"reads", "edits"}) {
+                for (const json& op : d.value(key, json::array())) {
+                    CHECK(op.is_string());
+                }
             }
         }
         const api::CallResult one = s.call("capability.list", json{{"domain", "asset"}});
