@@ -171,6 +171,8 @@ StepResult dragRow(Driver& d, const std::string& from, const std::string& to, fl
 
 // The Sequence panel opens in a short bottom dock; the tests make it taller (and put it back afterwards).
 constexpr float kTaller = 330.0f;
+// Room for seven track rows at once, under the fixed lanes: a drag from a group's child to a track two groups below it.
+constexpr float kTallerForSevenRows = 400.0f;
 
 bool rowsDrawn(Driver& d) { return panel(d) != nullptr && !panel(d)->rowRects().empty(); }
 
@@ -580,7 +582,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                   })
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("the Sequence tab", [](Driver& d) { return clickDockTab(d, kSequence, kSequence); })
-            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTaller); })
+            .step("a taller Sequence panel", [](Driver& d) { return dragDockTopEdge(d, kSequence, -kTallerForSevenRows); })
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .step("actor 5 and Band in view", [](Driver& d) { return showRows(d, {actorId(5), "d0000002"}); })
             .step("drag actor 5 onto Band", [](Driver& d) { return dragRow(d, actorId(5), "d0000002", 0.5f); })
@@ -634,7 +636,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .check("nothing open", nothingOpen)
             .check("no error logged", noErrorsLogged)
             .cleanup("put the cast back", restore)
-            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTaller); })
+            .cleanup("the panel's height back", [](Driver& d) { return dragDockTopEdge(d, kSequence, kTallerForSevenRows); })
             .take());
 
     out.push_back(
