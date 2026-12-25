@@ -4429,17 +4429,26 @@ std::vector<Engine::ProjectFix> Engine::projectFixes() const {
                            "Points the reference at " + relativeTo(*found, dir) + "."});
         }
     }
-    for (std::size_t i = 0; i < stems_.size(); ++i) {
-        if (i >= stemSet_.lagSeconds.size() || i >= stemSet_.match.size() || stemSet_.lagSeconds[i] == 0.0 ||
-            stemSet_.match[i] < 0.5f) {
-            continue; // no lag found, or no clear match: a stem of another song gets no offered fix
-        }
-        std::string warning;
-        for (const audio::StemDiagnostic& d : stems_[i].mix) {
-            if (d.severity == audio::StemSeverity::Warning && d.message.find("lines up with the mix") != std::string::npos) {
-                warning = d.message;
+    // The stem-set check's offered moves (ADR-3205). Stems that start together move together: one repair for the set.
+    const auto warningWith = [](const std::vector<audio::StemDiagnostic>& list, std::string_view words) {
+        for (const audio::StemDiagnostic& d : list) {
+            if (d.severity == audio::StemSeverity::Warning && d.message.find(words) != std::string::npos) {
+                return d.message;
             }
         }
+        return std::string{};
+    };
+    if (stemSet_.sharedOffer) {
+        if (std::string warning = warningWith(stemSet_.set, "the stems start together"); !warning.empty()) {
+            out.push_back({"stem_offset:*", "stem_offset", "Set the Offsets", std::move(warning), "*",
+                           fmt::format("Moves all {} stems by the same start, to line up with the mix.", stems_.size())});
+        }
+    }
+    for (std::size_t i = 0; !stemSet_.sharedOffer && i < stems_.size(); ++i) {
+        if (i >= stemSet_.offer.size() || !stemSet_.offer[i]) {
+            continue; // aligned, unsure, or a stem of another song: no offered fix
+        }
+        std::string warning = warningWith(stems_[i].mix, "lines up with the mix");
         if (warning.empty()) {
             continue;
         }
@@ -4467,7 +4476,7 @@ Result<std::vector<std::string>> Engine::applyProjectFixes(const std::vector<std
             std::vector<audio::StemSource> list;
             for (std::size_t i = 0; i < stems_.size(); ++i) {
                 list.push_back(stems_[i].source);
-                if (stems_[i].source.key == fix.target) {
+                if ((fix.target == "*" || stems_[i].source.key == fix.target) && i < stemSet_.lagSeconds.size()) {
                     list.back().offsetSeconds += stemSet_.lagSeconds[i];
                 }
             }
