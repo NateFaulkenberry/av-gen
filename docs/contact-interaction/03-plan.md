@@ -174,6 +174,8 @@ Known limits:
 - A character that reacts to a contact signal may react differently after a scrub, as it may with a staging beat.
 - A rule added while paused shows after the next scrub or play.
 
+Measured on the lab at 1080p: drawing the glow map takes 0.06 ms of GPU a frame live and 0.10 to 0.13 ms offline. The whole frame's time with and without the answers differs by less than it varies from run to run.
+
 **Seen:** moss lights underfoot, mushrooms release spores, water rings spread, and a 200-strong crowd crosses the same ground.
 
 ### M3. The world remembers (medium)
