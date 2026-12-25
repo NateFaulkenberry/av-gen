@@ -797,17 +797,21 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
     SECTION("the project closed") {
         const std::string id = startSequence("seq-b");
         prepareFor(id, 1500.0);
-        const api::CallResult closed = rig.session->call("project.close", json::object());
+        // The rig has unsaved changes (its modulation route), so the close names its discard.
+        const api::CallResult closed = rig.session->call("project.close", json{{"ifDirty", "discard"}});
         INFO(closed.toWire().dump());
+        REQUIRE(closed.success);
+        // The job runs on its own snapshot of the project: closing it neither hangs nor harms the job. Step on while the
+        // compile is in flight, then stop it and check that nothing was left behind.
+        prepareFor(id, 1000.0);
+        REQUIRE(rig.session->call("job.cancel", json{{"id", id}}).success);
         const auto began = Clock::now();
-        for (int i = 0; i < 200 && !api::jobFinished(rig.session->jobs().get(id)->state) && since(began) < 30'000.0; ++i) {
+        while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
             step();
+            REQUIRE(since(began) < 30'000.0);
         }
-        const auto rec = rig.session->jobs().get(id);
-        REQUIRE(rec.has_value());
-        INFO(rec->toJson().dump());
+        CHECK(rig.session->jobs().get(id)->state == api::JobState::Cancelled);
         CHECK(filesUnder(rig.root / "seq-b") == 0);
-        WARN("project.close during a compile: " << closed.success << ", job state " << static_cast<int>(rec->state));
     }
     SECTION("the host quits") {
         const std::string id = startSequence("seq-c");
