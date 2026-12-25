@@ -2447,9 +2447,16 @@ void Engine::refreshStemMixDiagnostics() {
                 }
             }
         }
+        const double tookMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         for (const audio::StemDiagnostic& d : stemSet_.set) {
-            log::info("{} ({:.0f} ms)", d.message,
-                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+            if (d.severity == audio::StemSeverity::Warning) {
+                log::warn("{}", d.message);
+                for (StemState& stem : stems_) {
+                    stem.mix.push_back(d); // ADR-3205: about the set, so each of its stems says it (noted once, below)
+                }
+            } else {
+                log::info("{} ({:.0f} ms)", d.message, tookMs);
+            }
         }
     }
     for (const StemState& stem : stems_) {
