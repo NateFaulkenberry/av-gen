@@ -130,6 +130,7 @@ struct Row {
     std::function<json(const std::string&)> scene; // `at` + a file's name is that file's path, as the scene writes it
     std::vector<Named> named;
     const char* keeps = nullptr; // a pointer whose string must stay as it is
+    bool stays = false;          // a save that moves it does not read the scene again
 };
 
 json with(json scene, const char* key, json value) {
@@ -153,7 +154,7 @@ const std::vector<Row>& rows() {
     static const std::vector<Row> kRows{
         {"an entity's profile file",
          [](const std::string& at) { return with(withNode(group("craft")), "entities", json::array({craft(at + "craft.profile.json")})); },
-         {{"/entities/0/profile", true}}},
+         {{"/entities/0/profile", true}}, nullptr, true},
         {"a profile library, and a name in it",
          [](const std::string& at) {
              return with(with(withNode(group("craft")), "entities", json::array({craft("hoverer")})), "entityProfiles", at + "cast.json");
@@ -161,7 +162,7 @@ const std::vector<Row>& rows() {
          {{"/entityProfiles", true}},
          "/entities/0/profile"},
         {"a light rig", [](const std::string& at) { return with(emptyScene(), "lightRig", at + "warm.rig.json"); },
-         {{"/environment/lightRig", false}}},
+         {{"/environment/lightRig", false}}, nullptr, true},
         {"an environment map", [](const std::string& at) { return with(emptyScene(), "environment", {{"map", at + "day.hdr"}}); },
          {{"/environment/map", false}}},
         {"the maps of day and night",
@@ -177,7 +178,7 @@ const std::vector<Row>& rows() {
          [](const std::string& at) { return with(emptyScene(), "materialPrograms", json::array({material(at + "grain.png")})); },
          {{"/materialPrograms/0/textures/0/path", true}}},
         {"a model", [](const std::string& at) { return withNode({{"name", "tri"}, {"kind", "gltf"}, {"asset", at + "tri.glb"}}); },
-         {{"/nodes/0/asset", false}}},
+         {{"/nodes/0/asset", false}}, nullptr, true},
         {"a model with files of its own",
          [](const std::string& at) { return withNode({{"name", "tri"}, {"kind", "gltf"}, {"asset", at + "tri.gltf"}}); },
          {{"/nodes/0/asset", false}}},
@@ -199,7 +200,7 @@ const std::vector<Row>& rows() {
                               {"procedural", {{"source", {{"kind", "mesh"}, {"asset", at + "tri.glb"}}},
                                               {"distribution", {{"kind", "single"}}}}}});
          },
-         {{"/nodes/0/procedural/source/asset", false}}},
+         {{"/nodes/0/procedural/source/asset", false}}, nullptr, true},
         {"a terrain's height image and scattered models",
          [](const std::string& at) {
              return withNode({{"name", "land"},
@@ -208,6 +209,14 @@ const std::vector<Row>& rows() {
                               {"scatter", json::array({json{{"name", "stones"}, {"asset", at + "tri.glb"}, {"densities", {{"meadow", 0.05}}}}})}});
          },
          {{"/nodes/0/world/heightImage", false}, {"/nodes/0/scatter/0/asset", false}}},
+        {"scattered models",
+         [](const std::string& at) {
+             return withNode({{"name", "land"},
+                              {"kind", "terrain"},
+                              {"world", {{"size", {64.0, 64.0}}}},
+                              {"scatter", json::array({json{{"name", "stones"}, {"asset", at + "tri.glb"}, {"densities", {{"meadow", 0.05}}}}})}});
+         },
+         {{"/nodes/0/scatter/0/asset", false}}, nullptr, true},
         {"a city's library of parts",
          [](const std::string& at) { return withNode({{"name", "town"}, {"kind", "city"}, {"cityLibrary", at + "kit.json"}}); },
          {{"/nodes/0/cityLibrary", false}}},
@@ -289,9 +298,19 @@ TEST_CASE("A Save As into another folder keeps every kind of file a scene names"
                     REQUIRE(opened.success);
                     REQUIRE_FALSE(opened.result.contains("unresolved"));
                     CHECK(complaints(log) == ""); // the row itself is sound
+                    // Stopped after the session took the new names: every one is as it was.
+                    const json before = rig.engine.composition()->toJson();
+                    app::Engine::SaveAsOptions stopped;
+                    stopped.checkpoint = [](std::string_view step) { return step == "session" ? fail("stopped here") : Result<void>{}; };
+                    REQUIRE_FALSE(rig.engine.saveProjectAs(root / "new" / "new.json", stopped).has_value());
+                    CHECK(rig.engine.composition()->toJson() == before);
+                    const scene::Composition* open = rig.engine.composition();
                     const auto saved = rig.call("project.save_as", json{{"path", (root / "new" / "new.json").string()}});
                     INFO(saved.toWire().dump());
                     REQUIRE(saved.success);
+                    if (row.stays) { // reading it again would lose what runs in it
+                        CHECK(rig.engine.composition() == open);
+                    }
                     if (rig.engine.composition()->toJson().contains("graph")) { // the open graph finds its files from here on
                         CHECK(fs::weakly_canonical(graph::sourceDirectory()) == fs::weakly_canonical(root / "new"));
                     }

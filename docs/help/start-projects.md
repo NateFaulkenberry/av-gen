@@ -63,16 +63,20 @@ is reported as missing and **the rest of the project still loads**.
 
 **File ▸ Export Bundle...** produces a self-contained folder:
 
-1. `project.json` at the top.
-2. `assets/` holding a copy of every referenced file. Name collisions between different sources are
-   suffixed `_2`, `_3` and so on.
-3. For a `.gltf` scene, plausible sidecars from the same directory are copied too — `.bin`, `.png`,
-   `.jpg`, `.jpeg`, `.ktx2`, `.webp`.
-4. Scene files are rewritten so their own references point inside the bundle, recursing through
-   nested scenes.
-5. A composition that had never been saved to a file is written out as `assets/composition.json`.
+1. `project.json` and its scene, `project.scene.json`, at the top. They hold what is open now, unsaved
+   changes included.
+2. A copy of every file the project uses. A file from the project's own folder keeps its place; one
+   from anywhere else goes into `audio/`, `shaders/` or `assets/`. Two different files with one name
+   are kept apart: the second is suffixed `-2`, and so on.
+3. Every model brings the pictures and data files it names, in the folders it names them in.
+4. Scene files are rewritten so their own references point inside the bundle, nested scenes included.
 
-This is what to hand to someone else, or to archive.
+The new scene is opened once before the bundle is put in place. If a file is missing or cannot be
+copied, nothing is written and the message names it. A picture that one of your models was already
+without does not stop the export; the status line says how many there are.
+
+The project you have open stays open, and stays unsaved if it was. This is what to hand to someone
+else, or to archive.
 
 ## What AV Gen can open
 

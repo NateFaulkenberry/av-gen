@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "app/engine.hpp"
+#include "assets/asset_registry.hpp"
 #include "support/gltf_fixture.hpp"
 
 namespace fs = std::filesystem;
@@ -161,8 +162,8 @@ TEST_CASE("Save As takes its own copies and stops writing back to the original",
         app::Engine engine{app::EngineMode::Offline};
         REQUIRE(engine.loadProject(source).has_value());
         REQUIRE(engine.composition() != nullptr);
-        auto saved = engine.saveProjectAsCopy(copy);
-        INFO("saveProjectAsCopy: " << (saved ? std::string("ok") : saved.error().message));
+        auto saved = engine.saveProjectAs(copy, {});
+        INFO("saveProjectAs: " << (saved ? std::string("ok") : saved.error().message));
         REQUIRE(saved.has_value());
 
         // The session belongs to the copy now, not to where it came from.
@@ -183,8 +184,7 @@ TEST_CASE("Save As takes its own copies and stops writing back to the original",
     // was found by a person looking at a render, because a scene with no trees loads cleanly, warns
     // about nothing, and is perfectly valid as far as the engine is concerned.
     {
-        const auto bundled = copy.parent_path() / (copy.stem().string() + "_assets") /
-                             "glowmere-valley-2-multicam.scene.json";
+        const auto bundled = copy.parent_path() / "rebuild.scene.json";
         REQUIRE(fs::is_regular_file(bundled));
         std::ifstream sin(bundled);
         const nlohmann::json sd = nlohmann::json::parse(sin);
@@ -200,7 +200,7 @@ TEST_CASE("Save As takes its own copies and stops writing back to the original",
             for (const auto& [k, child] : v.items()) {
                 if (k == "asset" && child.is_string()) {
                     ++refs;
-                    const auto r = (sbase / child.get<std::string>()).lexically_normal();
+                    const auto r = assets::AssetRegistry(sbase).resolve(child.get<std::string>());
                     if (!fs::exists(r)) { ++absent; if (firstAbsent.empty()) firstAbsent = child.get<std::string>(); }
                 } else {
                     walk(child);
