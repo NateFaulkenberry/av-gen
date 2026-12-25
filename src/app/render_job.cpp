@@ -193,17 +193,6 @@ Result<void> RenderJob::start() {
 }
 
 // The capture-freeze fix: the stages of `start()`, one per call, with the warm-up's frames submitted and polled.
-namespace {
-// Test switch: AVGEN_TEST_WARM_COMPILE=0 starts the job as before the polled compile stage existed (before/after runs).
-bool warmCompileWanted() {
-    static const bool on = [] {
-        const char* v = std::getenv("AVGEN_TEST_WARM_COMPILE");
-        return v == nullptr || v[0] != '0';
-    }();
-    return on;
-}
-} // namespace
-
 Result<bool> RenderJob::startSlice(double budgetSeconds) {
     const gpu::WorkScope scope(context_, gpu::WorkDomain::Render); // ADR-3274
     if (!yielding_) {
@@ -247,9 +236,8 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 break;
             }
             // The job's tier and supersampling, set as `startRendererSetup` sets them: which material programs a frame
-            // asks for (and so which ones this renderer compiles for the job's) depends on the tier. Test switch
-            // AVGEN_TEST_WARM_MATCH=0 keeps the earlier behaviour for a before/after run.
-            if (const char* match = std::getenv("AVGEN_TEST_WARM_MATCH"); match == nullptr || match[0] != '0') {
+            // asks for (and so which ones this renderer compiles for the job's) depends on the tier.
+            {
                 rendering::QualityTier tier = rendering::QualityTier::Offline;
                 if (rendering::qualityTierFromName(settings_.tier, tier)) {
                     warm_->setQuality(tier);
@@ -266,9 +254,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             // The material programs the job's renderer will draw with are compiled in the background by this
             // throwaway renderer, which draws the same first frame; `WarmCompile` waits for them, a step at a time,
             // so the window goes on drawing instead of the job's first frame waiting for them on this thread.
-            if (warmCompileWanted()) {
-                warm_->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
-            }
+            warm_->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
@@ -309,12 +295,6 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 break;
             }
             warmCompileBegan_ = std::chrono::steady_clock::now();
-            if (!warmCompileWanted()) {
-                warm_.reset();
-                warmTarget_ = nullptr;
-                stage_ = StartStage::Renderer;
-                break;
-            }
             stage_ = StartStage::WarmCompile;
             break;
         case StartStage::WarmCompile: {
