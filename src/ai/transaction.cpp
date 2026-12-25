@@ -394,6 +394,12 @@ void SnapshotTransactionSink::beginValues(const std::string& label, const std::v
     log::info("ai: values transaction '{}' opened ({} parameter(s))", label, valuesBefore_.size());
 }
 
+const nlohmann::json* SnapshotTransactionSink::sceneAtBegin() const {
+    const ProjectSnapshot* snapshot = store_ != nullptr && !openId_.empty() ? store_->find(openId_) : nullptr;
+    const auto scene = snapshot != nullptr ? snapshot->document.find("composition") : nlohmann::json::const_iterator{};
+    return snapshot != nullptr && scene != snapshot->document.end() ? &*scene : nullptr;
+}
+
 void SnapshotTransactionSink::commit(const std::string& label) {
     valuesBefore_.clear();
     // Nothing to do but let go of the rollback point: the changes are already in the engine, and

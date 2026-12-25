@@ -1815,6 +1815,10 @@ public:
     // The one the scene makes for a terrain's ground.
     [[nodiscard]] static std::string groundProgramName(const std::string& terrain);
     void removeGroundProgram(const std::string& terrain);
+    void ensureBuilt(); // rebuild() when dirty
+    // Takes the scene file `to` where it stands when it differs from `from`, the scene as it is, in nothing but what a
+    // running scene can change (ADR-3242). False, and nothing changed: it has to be read again.
+    [[nodiscard]] bool takeInPlace(const nlohmann::json& from, const nlohmann::json& to);
     [[nodiscard]] const std::vector<MaterialProgram>& materialPrograms() const { return materialPrograms_; }
     void setCameraSpline(std::string name) { cameraSplineSetting_ = std::move(name); }
     // ---- viewport (ADR-046) ----
@@ -1913,7 +1917,6 @@ public:
 private:
     [[nodiscard]] nlohmann::json toJson(const std::string* onlyNode) const; // null: every node
     void rebuild();          // flattens nodes into scene_ (meshes/textures/entities/particles)
-    void ensureBuilt();      // rebuild() when dirty
     void applyParameters();
     void applyDayNight();
     void resolveEnvironmentMap();  // ADR-346; runs alone, without a rebuild

@@ -1640,12 +1640,14 @@ void registerProjectTools(ToolRegistry& registry) {
     add(registry, "project.create_snapshot", "Create rollback point",
         "Capture a restorable snapshot of the parameter domain (parameter values, modulation "
         "routes, presets and the timeline). Take one before substantial work. The AI task wrapper "
-        "already takes one automatically; this is for a checkpoint inside a long task.",
+        "already takes one automatically; this is for a checkpoint inside a long task. It changes "
+        "nothing, so it leaves no undo step.",
         schema::object({{"label", schema::string("Why this point is being kept")}}),
         [] {
             ToolAnnotations a = mutating();
             a.mutatesProject = false; // it records state, it does not change it
             a.readOnly = true;
+            a.undoable = false; // there is nothing to undo
             return withLive(a, LiveShow::Never, kLiveWhyWholeDocument);
         }(),
         [](const json& args, ToolContext& ctx) -> ToolResult {

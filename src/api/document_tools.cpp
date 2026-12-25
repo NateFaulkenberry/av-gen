@@ -868,8 +868,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     const json routes = params::saveProject(engine.params(), engine.modulator()).value("routes", json::array());
     const json snapshot = ai::SnapshotStore::captureDocument(engine);
 
-    // 5. The rebuild.
-    if (auto r = engine.setCompositionJson(patched); !r) {
+    // 5. The rebuild, unless the scene can take the change where it stands.
+    const bool inPlace = comp->takeInPlace(before, patched);
+    if (auto r = inPlace ? Result<void>{} : engine.setCompositionJson(patched); !r) {
         if (engine.composition() != comp) {
             // The install had begun: put the pre-patch project back, so a failure changes nothing.
             if (auto restored = ai::SnapshotStore::applyDocument(engine, snapshot); !restored) {
@@ -886,13 +887,26 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     }
 
     // 6. Routes, then overrides.
-    auto outcome = reapplyOverrides(engine, overrides, routes);
+    auto outcome = [&]() -> Result<OverrideOutcome> {
+        if (!inPlace) {
+            return reapplyOverrides(engine, overrides, routes);
+        }
+        OverrideOutcome untouched;
+        for (const auto& [path, value] : overrides.items()) {
+            untouched.kept.push_back(path);
+        }
+        return untouched;
+    }();
     if (!outcome) {
         (void)ai::SnapshotStore::applyDocument(engine, snapshot);
         return ToolResult::failure(ToolErrorCode::Internal,
                                    fmt::format("the session's parameters did not re-apply after the rebuild: {}",
                                                outcome.error().message),
                                    "nothing was changed; report this");
+    }
+
+    if (!inPlace) {
+        engine.settleRereadScene(); // ADR-3242: the characters stay where the playhead has them
     }
 
     // 7. What changed.

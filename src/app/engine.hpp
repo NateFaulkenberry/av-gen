@@ -250,6 +250,8 @@ public:
     // ADR-3242: the same for an undo or a redo: the modulation routes, which are not the scene's, stay with the state they
     // run in. The caller puts the parameters' values back and rebinds.
     [[nodiscard]] Result<void> rereadScene(const nlohmann::json& document);
+    // After it: the next frame puts the characters where a scrub to the playhead puts them, once however often it was read.
+    void settleRereadScene() { rereadUnderPlayhead_ = true; }
     [[nodiscard]] Result<void> saveComposition(const std::filesystem::path& path);
     [[nodiscard]] scene::Composition* composition() { return dynamic_cast<scene::Composition*>(controller_.get()); }
     [[nodiscard]] const scene::Composition* composition() const {
@@ -319,6 +321,8 @@ public:
             }
             run_.emplace(engine.runWrites_, engine.params_);
         }
+        // A cue or a scene state holds a value that is not its author's.
+        [[nodiscard]] bool changed() const { return run_->changed(); }
 
     private:
         std::optional<scene::Composition::AuthoredValues> scene_;
@@ -1627,6 +1631,10 @@ private:
     class ReplaySignals;
     void updateImpl(const FrameTime& time, bool driversOnly); // update() and updateDrivers()
     std::unique_ptr<ReplaySignals> replaySignals_;
+    // The part of a seek that takes the characters, the scenarios and the camera's events to `seconds`.
+    void replayComposition(double seconds, ReplaySignals* signalReplay);
+    void replayRereadScene();
+    bool rereadUnderPlayhead_ = false;
     // ADR-1998: the moving ground's music over the whole song, for the composition (`setTileMotionSeries`). Offline,
     // the routes on the ground's parameters are run once over the song on a fixed 60 Hz grid (a signal replay from
     // zero), their outputs recorded, and composed onto the parameters' bases and timeline keys; a route, a source, the

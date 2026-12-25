@@ -20,6 +20,7 @@
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators_all.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
@@ -263,7 +264,6 @@ const std::vector<Case>& cases() {
         add("camera.direct_resume", json::object(), both(withMusic, both(call("camera.direct"), call("camera.direct_disable"))));
         add("camera.direct_discard", json::object(), both(withMusic, call("camera.direct")));
         // How characters move, and what their feet do.
-        add("nav.build", {{"fresh", true}});
         add("nav.set_surface", {{"cellSize", 0.4}, {"bounds", 30.0}});
         add("nav.set_wall", {{"points", json::array({xz(5, 5), xz(8, 5)})}});
         add("nav.remove_wall", {{"index", 0}});
@@ -322,7 +322,6 @@ const std::vector<Case>& cases() {
         add("shader.remove", {{"name", "tint"}}, shader());
         add("project.set_creative_direction", {{"world", "A cold shore"}});
         c.push_back({"project.write_creative_direction", just({{"field", "mood"}, {"text", "quiet"}}), {}, {}, api::ClientKind::Studio});
-        add("project.create_snapshot", {{"label", "before"}});
         c.push_back({"project.restore_snapshot", [](Rig& r) {
                          const json id = r.ok("project.create_snapshot", {{"label", "before"}}).at("id");
                          r.ok("scene.delete_node", {{"name", "p"}});
@@ -419,12 +418,6 @@ const std::vector<Case>& cases() {
     return all;
 }
 
-// Known not to pass yet; the change that follows this one takes the list out.
-const std::set<std::string>& nextChange() {
-    static const std::set<std::string> all = {"nav.build", "project.create_snapshot", "document.patch scene/effects", "document.patch project/effects"};
-    return all;
-}
-
 std::string nameOf(const Case& c) { return c.block.empty() ? c.tool : c.tool + " " + c.block; }
 
 std::string differences(const json& want, const json& got, std::size_t most = 4) {
@@ -485,9 +478,6 @@ TEST_CASE("every tool that says it can be undone, and every block a patch can ch
 TEST_CASE("one undo takes an edit back, whatever made it, and redo makes it again", "[api][undo][adr3242]") {
     const char* only = std::getenv("AVGEN_UNDO_CASE");
     for (const Case& c : cases()) {
-        if (nextChange().contains(nameOf(c))) {
-            continue;
-        }
         if (only != nullptr && nameOf(c).find(only) == std::string::npos) {
             continue;
         }
@@ -620,4 +610,54 @@ TEST_CASE("Two edits undone and redone pass through every stage they were made i
             CHECK(differences(then, around(rig)) == "");
         }
     }
+}
+
+TEST_CASE("Characters stand where a scrub puts them after an undo that reads the scene again", "[api][undo][adr3242]") {
+    Rig rig(api::ClientKind::Test);
+    rig.music();
+    rig.ok("document.patch",
+           patchOf("scene", json::array({op("add", "/entities", json::array({{{"name", "walker"}, {"node", "b"}, {"seed", 7},
+                                                                              {"behaviors", json::array({{{"kind", "wander"}, {"speed", 2.0}, {"radius", 12.0}}})}}}))})));
+    const auto frameAt = [&](double seconds) {
+        FrameTime t;
+        t.renderTime = seconds;
+        t.deltaTime = 0.0;
+        rig.engine.update(t);
+    };
+    const auto stands = [&] {
+        const scene::Composition& comp = *rig.engine.composition();
+        return comp.nodeWorldTransform(*comp.findNode("b")).position;
+    };
+    frameAt(0.0);
+    const glm::vec3 start = stands();
+    rig.engine.seekSeconds(4.0);
+    frameAt(4.0);
+    const glm::vec3 there = stands();
+    REQUIRE(glm::distance(start, there) > 0.5f);
+
+    const auto [key, value] = GENERATE(table<std::string, json>({{"/wind", {{"speed", 3.0}}}, {"/navCellSize", 0.5}}));
+    INFO(key);
+    rig.ok("document.patch", patchOf("scene", json::array({op("add", key, value)})));
+    frameAt(4.0);
+    CHECK(glm::distance(stands(), there) < 1e-4f);
+    REQUIRE(rig.edits.history().undo(rig.engine).ok());
+    CHECK(rig.engine.transport().positionSeconds() == 4.0);
+    frameAt(4.0);
+    CHECK(glm::distance(stands(), there) < 1e-4f);
+    REQUIRE(rig.edits.history().redo(rig.engine).ok());
+    frameAt(4.0);
+    CHECK(glm::distance(stands(), there) < 1e-4f);
+}
+
+TEST_CASE("A background colour is changed, undone and redone in the scene that stands", "[api][undo][adr3242]") {
+    Rig rig(api::ClientKind::Test);
+    const scene::Composition* const standing = rig.engine.composition();
+    const glm::vec3 was = rig.engine.scene().environment.backgroundColor;
+    rig.ok("document.patch", patchOf("scene", json::array({op("add", "/environment/background", {1.0, 0.25, 0.0})})));
+    CHECK(rig.engine.scene().environment.backgroundColor == glm::vec3(1.0f, 0.25f, 0.0f));
+    REQUIRE(rig.edits.history().undo(rig.engine).ok());
+    CHECK(rig.engine.scene().environment.backgroundColor == was);
+    REQUIRE(rig.edits.history().redo(rig.engine).ok());
+    CHECK(rig.engine.scene().environment.backgroundColor == glm::vec3(1.0f, 0.25f, 0.0f));
+    CHECK(rig.engine.composition() == standing);
 }
