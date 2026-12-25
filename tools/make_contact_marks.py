@@ -15,10 +15,13 @@ BRIDGE = (-20.0, 6.0, 1.9, 1.5)  # x of its middle, z, height, and half its widt
 
 
 def height(x, z):
-    """Soft drifts, level where the crowd walks and under the bridge."""
+    """Soft drifts, level where somebody walks."""
     drift = 0.16 * math.sin(0.33 * x + 0.6) * math.cos(0.41 * z) + 0.07 * math.sin(0.9 * x - 0.5 * z)
     level = min(1.0, max(0.0, (z + 9.0) / 5.0))
-    return drift * level * level * (1.0 if x < 7.0 else max(0.25, 1.0 - 0.25 * (x - 7.0)))
+    # A script moves the visitor and the one below at one height, so their ways are level or they would hover over the snow.
+    way = min(abs(z - 0.6), math.hypot(x + 20.0, max(abs(z - 6.0) - 6.5, 0.0)))
+    beside = min(1.0, max(0.0, (way - 0.6) / 2.2))
+    return drift * level * level * beside * beside * (3.0 - 2.0 * beside) * (1.0 if x < 7.0 else max(0.25, 1.0 - 0.25 * (x - 7.0)))
 
 
 def ground():
