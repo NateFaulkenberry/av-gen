@@ -720,6 +720,16 @@ fs::path coldShaderCopy(const std::string& tag) {
     const long long ticks = std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
     text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
     std::ofstream(common) << text;
+    // The lit shading's own constant too: a material program is generated from this file, and one that did not read
+    // the changed PI could stay warm in the machine's cache.
+    const fs::path shade = dir / "pbr_shade.wgsl";
+    std::ifstream shadeIn(shade);
+    std::string shadeText((std::istreambuf_iterator<char>(shadeIn)), std::istreambuf_iterator<char>());
+    shadeIn.close();
+    const auto d = shadeText.find("PI * d * d + 1e-7");
+    REQUIRE(d != std::string::npos);
+    shadeText.replace(d, 17, fmt::format("PI * d * d + 1.{:06d}e-7", ticks));
+    std::ofstream(shade) << shadeText;
     return dir;
 }
 
@@ -772,6 +782,7 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
             step();
             const auto rec = rig.session->jobs().get(id);
             REQUIRE(rec.has_value());
+            INFO("the job: " << rec->toJson().dump());
             REQUIRE((rec->state == api::JobState::Queued || rec->state == api::JobState::Preparing));
         }
     };

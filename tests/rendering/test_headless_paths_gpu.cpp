@@ -371,6 +371,15 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         WARN("PI ticks " << ticks);
         text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
         std::ofstream(common) << text;
+        // The lit shading's own constant too: a material program is generated from this file.
+        const fs::path shade = shaderDir / "pbr_shade.wgsl";
+        std::ifstream shadeIn(shade);
+        std::string shadeText((std::istreambuf_iterator<char>(shadeIn)), std::istreambuf_iterator<char>());
+        shadeIn.close();
+        const auto d = shadeText.find("PI * d * d + 1e-7");
+        REQUIRE(d != std::string::npos);
+        shadeText.replace(d, 17, fmt::format("PI * d * d + 1.{:06d}e-7", ticks));
+        std::ofstream(shade) << shadeText;
     }
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {shaderDir});
