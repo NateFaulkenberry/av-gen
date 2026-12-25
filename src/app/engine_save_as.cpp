@@ -346,6 +346,71 @@ struct Plan {
     }
 };
 
+// Every text in a document with the text that took its place in the rewritten one: a rewriting changes no other part. A `_`
+// key is somebody's note.
+void eachText(const json& before, const json& after, const std::function<void(const std::string&, const std::string&)>& visit) {
+    if (before.is_string() && after.is_string()) {
+        visit(before.get_ref<const std::string&>(), after.get_ref<const std::string&>());
+    } else if (before.is_object() && after.is_object()) {
+        for (const auto& [key, value] : before.items()) {
+            if (const auto it = after.find(key); it != after.end() && !key.starts_with('_')) {
+                eachText(value, *it, visit);
+            }
+        }
+    } else if (before.is_array() && after.is_array()) {
+        for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i) {
+            eachText(before[i], after[i], visit);
+        }
+    }
+}
+
+// For a scene that cannot be read again: what it is to write for each file name it holds. `held` are the names it writes in
+// place of its own already.
+scene::SceneFileNames namesFrom(json before, json after, const fs::path& oldFolder, const fs::path& newFolder, scene::SceneFileNames held) {
+    using Name = std::pair<scene::SceneFileRef::Base, std::string>;
+    const auto namesOf = [](json& scene, const fs::path& folder) {
+        std::vector<Name> names;
+        scene::forEachSceneFile(scene, folder, [&](const scene::SceneFileRef& ref) { names.emplace_back(ref.base, ref.value.get<std::string>()); });
+        return names;
+    };
+    const auto was = namesOf(before, oldFolder);
+    const auto now = namesOf(after, newFolder);
+    std::map<Name, std::string> step;
+    for (std::size_t i = 0; i < std::min(was.size(), now.size()); ++i) {
+        step.emplace(was[i], now[i].second);
+    }
+    for (auto& [own, written] : held.names) {
+        if (const auto it = step.find({own.first, written}); it != step.end()) {
+            written = it->second;
+        }
+    }
+    if (held.names.empty()) {
+        held.folder = oldFolder;
+    }
+    held.names.insert(step.begin(), step.end());
+    return held;
+}
+
+// What the things in a document are called: a node is often called after the file it came from.
+void eachName(const json& doc, std::set<std::string>& names) {
+    if (doc.is_object()) {
+        if (const auto it = doc.find("name"); it != doc.end() && it->is_string()) {
+            names.insert(it->get<std::string>());
+        }
+    }
+    if (doc.is_structured()) {
+        for (const json& child : doc) {
+            eachName(child, names);
+        }
+    }
+}
+
+// Whether a text can be the name of a file: a name with an extension. Prose and a library's name for a thing are not.
+bool mayBeFile(const std::string& text) {
+    return !text.empty() && text.size() < 1024 && text.find('\n') == std::string::npos && !text.starts_with("asset://builtin/") &&
+           fs::path(text).has_extension();
+}
+
 // ---- 2 and 4. the hidden folder, and the swap -----------------------------------------------------------------------
 
 class Swap {
@@ -535,6 +600,7 @@ struct Engine::SessionFiles {
     bool baselineValid = false;
     ProjectRevisions revisions;
     fs::path graphs;
+    scene::SceneFileNames fileNames;
     json scene; // the composition's document, its parameters' values and its routes: for a session that was rebuilt
     json overrides;
     json routes;
@@ -562,6 +628,7 @@ Engine::SessionFiles Engine::sessionFiles() {
     if (scene::Composition* comp = composition()) {
         for (const auto& node : comp->nodes()) s.nodeAssets.push_back(node->asset);
         s.rig = comp->lightRigPath();
+        s.fileNames = comp->fileNames();
         s.sceneEnvironment = comp->environmentMap();
         const params::RunWrites::Authored run(runWrites_, params_);
         s.scene = comp->toJson();
@@ -597,6 +664,7 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
         for (std::size_t i = 0; i < s.nodeAssets.size(); ++i) comp->nodes()[i]->asset = s.nodeAssets[i];
         if (!s.rig.empty()) comp->rebaseLightRigPath(s.rig);
         comp->setEnvironmentMap(s.sceneEnvironment);
+        comp->setFileNames(std::move(s.fileNames));
     }
     projectPath_ = std::move(s.project);
     compositionPath_ = std::move(s.composition);
@@ -651,7 +719,16 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (sonic_) {
         project(sonic_->notesPath, "audio");
     }
+    // What the project could not find when it was opened: written on as it was read, and named.
+    for (const UnresolvedReference& r : unresolvedReferences()) {
+        const fs::path file = realPath(kept_.dir / r.path);
+        if (!r.path.empty() && !r.path.starts_with("asset://") && !isFile(file) &&
+            std::find(plan.missing.begin(), plan.missing.end(), file) == plan.missing.end()) {
+            plan.missing.push_back(file);
+        }
+    }
     json document;
+    json original; // `document` with the names as they are now
     std::vector<fs::path> missingInScene;
     if (scene::Composition* comp = composition()) {
         const params::RunWrites::Authored run(runWrites_, params_); // ADR-3276
@@ -664,6 +741,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 document["environment"]["map"] = registry_.resolve(environmentPath_).generic_string();
             }
         }
+        original = document;
         const std::size_t known = plan.missing.size();
         plan.rewriteScene(document, compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path(),
                           plan.to, 0);
@@ -744,6 +822,48 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             proof = plan.to / (swap.folder().filename().string() + ".scene.json");
             if (auto r = api::copyFileAtomic(swap.staged(sceneFile), proof); !r) return refuse(r.error().message);
         }
+        // No file is lost on the way, whatever the key that names it: the reader only warns about some, and says nothing
+        // of others. This does not use the list of what a scene can name, so a name that is missing in that list is found
+        // here.
+        const fs::path sceneFolder = compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path();
+        std::vector<std::string> lost;
+        const auto compare = [&](const json& before, const json& after, const fs::path& oldFolder, const fs::path& newFolder) {
+            std::set<std::string> names;
+            eachName(before, names);
+            eachText(before, after, [&](const std::string& was, const std::string& now) {
+                if (!mayBeFile(was) || names.contains(was)) {
+                    return;
+                }
+                const bool id = was.starts_with("asset://");
+                if (!isFile(registry_.resolve(was)) && (id || !isFile(oldFolder / was))) {
+                    return; // not a file, or one that was missing already
+                }
+                const auto there = [&](const fs::path& at) {
+                    const fs::path place = at.lexically_normal();
+                    return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
+                };
+                if (!there(assets::AssetRegistry(plan.to).resolve(now)) && (now.starts_with("asset://") || !there(newFolder / now)) &&
+                    std::find(lost.begin(), lost.end(), was) == lost.end()) {
+                    lost.push_back(was);
+                }
+            });
+        };
+        compare(original, document, sceneFolder, plan.to);
+        for (const Plan::File& f : plan.files) {
+            if (plan.walked.contains(f.from) && f.from.extension() == ".json") {
+                const json before = json::parse(readAll(f.from), nullptr, false);
+                compare(before, f.text ? json::parse(*f.text, nullptr, false) : before, f.from.parent_path(), f.to.parent_path());
+            }
+        }
+        if (!lost.empty()) {
+            std::string names;
+            for (const std::string& name : lost) {
+                names += fmt::format("{}'{}'", names.empty() ? "" : ", ", name);
+            }
+            return refuse(fmt::format("The project was not saved, and nothing was changed: the scene uses {}, and would not find {} from "
+                                      "the new folder.", names, lost.size() == 1 ? "it" : "them"),
+                          lost.front());
+        }
         assets::AssetRegistry fresh(options.copyFiles ? swap.folder() / "new" : plan.to);
         // Where a graph's own files are looked for is one setting for the program: the proof sets it, and it goes back.
         const fs::path graphs = graph::sourceDirectory();
@@ -754,16 +874,20 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             fs::remove(proof, ec);
         }
         graph::setSourceDirectory(graphs);
-        // A node the reader cannot make is left out with a warning, so an open scene is not enough: it has them all.
-        std::string lost;
+        // A node the reader cannot make is left out with a warning, so an open scene is not enough: it has every node this
+        // session has. (One that was left out when this scene was opened is written as it was, and is left out again.)
+        std::string leftOut;
         if (opened && document.contains("nodes")) {
             for (const json& node : document["nodes"]) {
-                if (const std::string name = node.value("name", std::string{}); (*opened)->findNode(name) == nullptr) {
-                    lost += fmt::format("{}'{}'", lost.empty() ? "" : ", ", name);
+                if (const std::string name = node.value("name", std::string{});
+                    composition()->findNode(name) != nullptr && (*opened)->findNode(name) == nullptr) {
+                    leftOut += fmt::format("{}'{}'", leftOut.empty() ? "" : ", ", name);
                 }
             }
         }
-        if (!opened || !lost.empty()) {
+        // An ordinary save keeps the work whatever is missing: the scene names the file still, and is whole when it is back.
+        const bool keeps = !options.copyFiles && !missingInScene.empty();
+        if ((!opened || !leftOut.empty()) && !keeps) {
             const bool one = missingInScene.size() == 1;
             if (!missingInScene.empty()) {
                 std::string names;
@@ -772,11 +896,12 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                                          m.parent_path().string());
                 }
                 return refuse(fmt::format("The project was not saved, and nothing was changed. The scene uses {} missing: {}. "
-                                          "Put {} back, or take out what uses {}, and save again.",
-                                          one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them"),
+                                          "Put {} back, or take out what uses {}, and save again.{}",
+                                          one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
+                                          projectPath_.empty() ? "" : " Save still works, and keeps your changes in the open project."),
                               missingInScene.front());
             }
-            std::string why = opened ? fmt::format("it would open without {}", lost) : opened.error().message;
+            std::string why = opened ? fmt::format("it would open without {}", leftOut) : opened.error().message;
             const std::string hidden = (swap.folder() / "new").string();
             for (auto at = why.find(hidden); at != std::string::npos; at = why.find(hidden)) {
                 why.replace(at, hidden.size(), plan.to.string());
@@ -830,6 +955,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         kept_.dir = plan.to;
     }
     if (scene::Composition* comp = composition()) {
+        const fs::path registryBefore = registry_.resolve(".");
         MovedScene was;
         was.projectGeneration = projectGeneration_;
         was.base = registry_.resolve(".");
@@ -861,7 +987,13 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }();
         if (!agrees) { // some name changed that only a reading of the document changes in the session
             rebuilt = true;
-            if (auto r = rebuildScene(document, before.overrides, before.routes); !r) return giveUp(r.error().message);
+            if (auto r = rebuildScene(document, before.overrides, before.routes); !r) {
+                // With a file missing it cannot be read again. It stays as it is, and writes the new names.
+                rebuilt = composition() != comp;
+                if (options.copyFiles || missingInScene.empty() || rebuilt) return giveUp(r.error().message);
+                comp->setFileNames(namesFrom(original, document, before.composition.empty() ? registryBefore : realPath(before.composition).parent_path(),
+                                             plan.to, comp->fileNames()));
+            }
         } else if (!environmentPath_.empty()) {
             comp->setEnvironmentMap(environmentPath_);
         }
@@ -870,6 +1002,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }
         compositionPath_ = sceneFile;
         sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file holds the document
+        const params::RunWrites::Authored run(runWrites_, params_); // the file has what the author set, not the playhead's values
         sceneHoldsItsValues();
     }
     if (auto r = step("session"); !r) return giveUp(r.error().message);
@@ -884,6 +1017,10 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project; // ADR-2154
     report.skipped = std::move(plan.skipped);
+    report.missing = std::move(plan.missing);
+    for (const fs::path& gone : report.missing) {
+        log::warn("save: '{}' was missing before the save, and still is", gone.string());
+    }
     return report;
 }
 

@@ -58,6 +58,7 @@
 #include "nav/navmesh.hpp"
 #include "entity/obstacles.hpp"
 #include "scene/scene_controller.hpp"
+#include "scene/scene_files.hpp"
 #include "world/city.hpp"
 #include "world/ecology.hpp"
 #include "world/effects/effect_instance.hpp"
@@ -1842,6 +1843,9 @@ public:
 
     // ---- files ----
     [[nodiscard]] nlohmann::json toJson() const;
+    // ADR-3278: the names toJson writes for files whose own names were read in another folder. Gone with the composition.
+    [[nodiscard]] const SceneFileNames& fileNames() const { return fileNames_; }
+    void setFileNames(SceneFileNames names) { fileNames_ = std::move(names); }
     // ADR-3276: while this lives, a parameter that a scenario or a look has written as the piece plays holds its authored
     // value. `toJson` puts one around itself; anything else that writes base values to a document needs one. The
     // parameters must not be registered again while it lives.
@@ -3015,6 +3019,7 @@ private:
     // file: `toJson` writes them after the live nodes. Whatever `addNode` refused it for, the next load refuses it the
     // same way, so the file is stable rather than shortened.
     std::vector<nlohmann::json> skippedNodes_;
+    SceneFileNames fileNames_;
     std::vector<std::pair<params::IParameter*, std::vector<float>>> lookOriginals_;
     int appliedLook_ = -2;
     [[nodiscard]] int lookIndexAt(double t) const; // -1 = authored; -2 = not yet decidable

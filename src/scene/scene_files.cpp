@@ -219,4 +219,15 @@ void forEachSceneFile(json& scene, const std::filesystem::path& namingFolder, co
     }
 }
 
+void SceneFileNames::apply(nlohmann::json& scene) const {
+    if (names.empty()) {
+        return;
+    }
+    forEachSceneFile(scene, folder, [&](const SceneFileRef& ref) {
+        if (const auto it = names.find({ref.base, ref.value.get<std::string>()}); it != names.end()) {
+            ref.value = it->second;
+        }
+    });
+}
+
 } // namespace avgen::scene

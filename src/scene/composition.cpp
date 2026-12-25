@@ -13753,7 +13753,11 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     environmentDirty_ = true;
 }
 
-nlohmann::json Composition::toJson() const { return toJson(nullptr); }
+nlohmann::json Composition::toJson() const {
+    json scene = toJson(nullptr);
+    fileNames_.apply(scene);
+    return scene;
+}
 
 nlohmann::json Composition::nodeToJson(const std::string& name) const {
     const json scene = toJson(&name);

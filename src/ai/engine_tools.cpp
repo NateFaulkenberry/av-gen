@@ -1956,6 +1956,9 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"notCopied", schema::array(schema::string("path"),
                                                     "ADR-2208: links left behind -- a link out of the folders this "
                                                     "session may read is never copied as content")},
+                        {"missing", schema::array(schema::string("path"),
+                                                  "Files the project names that were already missing before the save, where "
+                                                  "they were looked for; the new project names them still")},
                         {"previous", anything("The project file the session held before, or null")}},
                        {"name", "file", "exists", "copied"}, true),
         3,
@@ -2004,9 +2007,14 @@ void registerParameterTools(ToolRegistry& registry) {
                     skippedLinks.push_back(left.string());
                 }
             }
+            json missing = json::array();
+            for (const auto& gone : saved->missing) {
+                missing.push_back(gone.string());
+            }
             return ToolResult::ok(json{{"name", target->name},
                                        {"file", file.string()},
                                        {"exists", std::filesystem::exists(file, ec)},
+                                       {"missing", std::move(missing)},
                                        {"scene", savedSceneJson(sceneFile)},
                                        {"copied", std::move(copied)},
                                        {"notCopied", skippedLinks},
