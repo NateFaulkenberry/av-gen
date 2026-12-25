@@ -393,6 +393,8 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     double longest = 0.0;
+    double over100 = 0.0; // the total of every call over 100 ms: the hitches a window would show
+    double firstFrameMs = -1.0;
     const auto began = Clock::now();
     bool started = false;
     int calls = 0;
@@ -401,6 +403,7 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         auto r = job.startSlice(0.01);
         const double took = ms(t0);
         longest = std::max(longest, took);
+        over100 += took > 100.0 ? took : 0.0;
         if (took > 250.0) {
             WARN("startSlice call " << calls << " took " << took << " ms");
         }
@@ -415,14 +418,21 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
         done = job.step(1, 0.01);
         const double took = ms(t0);
         longest = std::max(longest, took);
+        over100 += took > 100.0 ? took : 0.0;
+        if (firstFrameMs < 0.0 && job.progress().framesRendered >= 1) {
+            firstFrameMs = ms(began);
+        }
         if (took > 250.0) {
             WARN("step call " << calls << " took " << took << " ms");
         }
         ++calls;
     }
     INFO("start " << startMs << " ms, longest call " << longest << " ms");
-    WARN("start " << startMs << " ms, longest call " << longest << " ms");
+    WARN("start " << startMs << " ms, first frame " << firstFrameMs << " ms, longest call " << longest
+                  << " ms, calls over 100 ms total " << over100 << " ms");
     CHECK(startMs > 500.0); // the compile was cold: if this fails the test proves nothing
-    CHECK(longest < 1000.0); // a compile is seconds; a stage that builds a renderer is a few hundred ms
+    // A guard against a compile on the calling thread and nothing more: a cold compile holds a call for seconds, while a
+    // stage that builds a renderer is a few hundred ms, which a window still shows as a hitch.
+    CHECK(longest < 1000.0);
     CHECK(ctx->errorCount() == 0);
 }
