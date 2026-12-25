@@ -315,6 +315,7 @@ void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& bu
             status_ = installed.error().message;
             log::warn("world builder: {}", status_);
         } else {
+            engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
             status_ = "'" + world.recipe.world + "': " +
                       std::to_string(world.composed.layers.size()) + " layer(s) in " +
                       std::to_string(world.composeSeconds) + " s";

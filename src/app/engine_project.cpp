@@ -850,6 +850,12 @@ nlohmann::json Engine::shotSpansJson() const {
 nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { return projectDocumentImpl(path, false); }
 
 nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
+    // ADR-3276: what the author set, wherever the playhead is.
+    std::optional<scene::Composition::AuthoredValues> authored;
+    if (const scene::Composition* comp = composition(); comp != nullptr) {
+        authored.emplace(*comp);
+    }
+    const params::RunWrites::Authored run(runWrites_, params_);
     // ADR-2132: the overrides, not every registered value (params::ParameterBasis has the rule and the measurement).
     nlohmann::json doc = params::saveProject(params_, modulator_, &sources_, &presets_, &parameterBasis_);
     const auto dir = std::filesystem::absolute(path).parent_path();
@@ -1243,72 +1249,8 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
             }
         }
     }
-    // The same argument, for the bodies a staging scenario moves (ADR-264).
-    //
-    // A scenario hides an animal once it has abducted it and shows the beam while it fires, so the
-    // `visible` and the transform such a node has at the instant somebody presses save are a
-    // photograph of a run. A project's `parameters` are applied *over* its scene at load, so saving
-    // them means the next load opens with an invisible goat and a beam that never switches off --
-    // and the beam's saved scale once ran it at 3.07 m against the 7.8 m the scene authors, which is
-    // narrower than the animals it lifts.
-    //
-    // Four consecutive saves of Glowmere re-introduced exactly this while the fix for the last one
-    // was being written, which is what moved it from a cleanup script to the save itself. A script
-    // that has to be run after every save is a script somebody will forget to run.
-    //
-    // The scene keeps saying where these bodies start and whether they are visible; that is
-    // authorship and it is not touched. What goes is only the project's copy of where the run left
-    // them.
-    if (doc.contains("parameters") && doc["parameters"].is_object()) {
-        if (const scene::Composition* comp = composition(); comp != nullptr && !comp->staging().empty()) {
-            const std::vector<entity::EntityDesc>& descs = comp->entities();
-            std::vector<std::string> names;
-            names.reserve(descs.size());
-            for (const entity::EntityDesc& d : descs) {
-                names.push_back(d.name);
-            }
-            const auto nodeOf = [&](const std::string& name) {
-                for (const entity::EntityDesc& d : descs) {
-                    if (d.name == name) {
-                        return d.node.empty() ? d.name : d.node;
-                    }
-                }
-                return name;
-            };
-            const auto tagsOf = [&](const std::string& name) {
-                for (const entity::EntityDesc& d : descs) {
-                    if (d.name == name) {
-                        return d.tags;
-                    }
-                }
-                return std::vector<std::string>{};
-            };
-            const std::set<std::string> owned =
-                stage::scenarioOwnedNodes(comp->staging(), nodeOf, tagsOf, names);
-            std::vector<std::string> doomed;
-            for (const auto& [path, value] : doc["parameters"].items()) {
-                const std::size_t first = path.find('/');
-                const std::size_t second = path.find('/', first + 1);
-                if (first == std::string::npos || second == std::string::npos) {
-                    continue;
-                }
-                if (path.compare(0, first, "nodes") != 0) {
-                    continue;
-                }
-                const std::string body = path.substr(first + 1, second - first - 1);
-                const std::string field = path.substr(second + 1);
-                if (owned.count(body) == 0) {
-                    continue;
-                }
-                if (field == "visible" || field == "position" || field == "rotation" || field == "scale") {
-                    doomed.push_back(path);
-                }
-            }
-            for (const std::string& path : doomed) {
-                doc["parameters"].erase(path);
-            }
-        }
-    }
+    // The bodies a staging scenario moves need no such care: what it hides and shows was put back to the authored value at
+    // the top of this function, so what is here is the scene's, or the author's own move of one (ADR-264, ADR-3276).
     if (hasSequence()) {
         doc["sequence"] = sequence_.toJson();
     }
@@ -1518,6 +1460,7 @@ void Engine::captureParameterOrigins() {
 void Engine::resetProjectBasis() {
     parameterBasis_ = params::ParameterBasis{};
     projectExtras_ = nlohmann::json::object();
+    runWrites_.clear();
     captureParameterOrigins();
     // ADR-2154: the project now holds another world (a scene, a glTF or the orb opened on its own, a new
     // composition) -- an authored change to it, as the ADR-440 comparison always counted it. A project load
@@ -1566,22 +1509,142 @@ std::filesystem::path normalAbsolute(const std::filesystem::path& p) {
     return (ec ? p : abs).lexically_normal();
 }
 
+std::map<std::string, const nlohmann::json*> nodesByName(const nlohmann::json& scene) {
+    std::map<std::string, const nlohmann::json*> out;
+    if (const auto nodes = scene.find("nodes"); nodes != scene.end() && nodes->is_array()) {
+        for (const nlohmann::json& node : *nodes) {
+            out.emplace(node.value("name", std::string{}), &node);
+        }
+    }
+    return out;
+}
+
+// The scene's document less the lists `projectDocumentImpl` compares with the scene file and records (kSceneOwnedKeys).
+nlohmann::json withoutWhatTheProjectCarries(nlohmann::json scene) {
+    for (const char* key : {"nodes", "lights", "heroes", "effects", "cameraDirection", "staging"}) {
+        scene.erase(key);
+    }
+    return scene;
+}
+
 } // namespace
 
 void Engine::noteSceneDocumentEdited(const nlohmann::json& before) {
     if (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_) {
         return; // the first edit since the file was read or written keeps the document as it was then
     }
-    sceneEdit_ = SceneDocumentEdit{true, projectGeneration_, before};
+    sceneEdit_.active = true;
+    sceneEdit_.projectGeneration = projectGeneration_;
+    sceneEdit_.before = before;
 }
 
 bool Engine::sceneDocumentEdited() const {
     const scene::Composition* comp = composition();
-    if (!sceneEdit_.active || sceneEdit_.projectGeneration != projectGeneration_ || comp == nullptr) {
+    if (comp == nullptr || (!sceneEdit_.active && sceneEdit_.removed.empty())) {
         return false;
     }
+    const nlohmann::json now = comp->toJson();
     // A patch a rollback undid leaves the document as it was: not an edit.
-    return comp->toJson() != sceneEdit_.before;
+    if (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_ && now != sceneEdit_.before) {
+        return true;
+    }
+    // ADR-3276: a removed node that came back is not an edit; another one under its name is.
+    const auto live = nodesByName(now);
+    return std::any_of(sceneEdit_.removed.begin(), sceneEdit_.removed.end(), [&](const auto& entry) {
+        const auto it = live.find(entry.first);
+        return it != live.end() && *it->second != entry.second;
+    });
+}
+
+// ---- ADR-3276: an edit the project cannot carry, found by comparison --------------------------------------------
+
+Engine::SceneMark Engine::markScene() const {
+    SceneMark mark;
+    const scene::Composition* comp = composition();
+    if (comp == nullptr || compositionPath_.empty() ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return mark;
+    }
+    mark.taken = true;
+    mark.projectGeneration = projectGeneration_;
+    mark.scene = comp->toJson();
+    mark.bases.reserve(params_.size());
+    for (const params::IParameter* p : params_.ordered()) {
+        std::vector<float>& base = mark.bases.emplace_back(p->path(), std::vector<float>(p->componentCount())).second;
+        for (std::size_t i = 0; i < base.size(); ++i) {
+            base[i] = p->baseComponent(i);
+        }
+    }
+    return mark;
+}
+
+void Engine::noteNodesRemoved(std::span<const std::string> names) {
+    const scene::Composition* comp = composition();
+    if (comp == nullptr || compositionPath_.empty() ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return;
+    }
+    for (const std::string& name : names) {
+        if (!sceneEdit_.removed.contains(name)) {
+            sceneEdit_.removed.emplace(name, comp->nodeToJson(name));
+        }
+    }
+}
+
+void Engine::noteSceneChanges(const SceneMark& before) {
+    const scene::Composition* comp = composition();
+    if (!before.taken || comp == nullptr || compositionPath_.empty() ||
+        before.projectGeneration != projectGeneration_ ||
+        (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
+        return;
+    }
+    if (comp->toJson() == before.scene) {
+        return;
+    }
+    // The scene as it would be had no parameter moved: the document is written from the parameters' own bases, so
+    // putting the old ones in for the length of the write is exact, whatever key a parameter lands in.
+    struct Moved {
+        params::IParameter* parameter;
+        std::vector<float> now;
+    };
+    std::vector<Moved> moved;
+    for (const auto& [path, base] : before.bases) {
+        params::IParameter* p = params_.find(path);
+        if (p == nullptr || p->componentCount() != base.size()) {
+            continue;
+        }
+        std::vector<float> now(base.size());
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            now[i] = p->baseComponent(i);
+        }
+        if (now != base) {
+            for (std::size_t i = 0; i < base.size(); ++i) {
+                p->setBaseComponent(i, base[i]);
+            }
+            moved.push_back(Moved{p, std::move(now)});
+        }
+    }
+    const nlohmann::json after = comp->toJson();
+    for (const Moved& m : moved) {
+        for (std::size_t i = 0; i < m.now.size(); ++i) {
+            m.parameter->setBaseComponent(i, m.now[i]);
+        }
+    }
+
+    const auto was = nodesByName(before.scene);
+    const auto is = nodesByName(after);
+    bool edited = false;
+    for (const auto& [name, node] : was) {
+        const auto it = is.find(name);
+        if (it == is.end()) {
+            sceneEdit_.removed.emplace(name, *node); // the first removal is the file's node
+        } else if (*it->second != *node) {
+            edited = true;
+        }
+    }
+    if (edited || withoutWhatTheProjectCarries(after) != withoutWhatTheProjectCarries(before.scene)) {
+        noteSceneDocumentEdited(before.scene);
+    }
 }
 
 std::filesystem::path Engine::sceneFileForSave(const std::filesystem::path& projectFile, bool writeScene) const {
@@ -2904,7 +2967,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         director_ = WorldDirector{};
     }
     applyWorldMacros();
-    states_.reset(params_, presets_);
+    states_.reset(params_, presets_, 0.0, &runWrites_);
     if (doc.contains("render")) {
         auto r = RenderSettings::fromJson(doc["render"]);
         if (!r) {
@@ -3130,6 +3193,14 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     if (!kept_.list.empty()) {
         log::warn("project: {} reference(s) did not resolve; each is kept as written and saved unchanged",
                   kept_.list.size());
+    }
+    if (const auto nodes = doc.find("sceneNodes"); nodes != doc.end() && nodes->is_object()) {
+        // ADR-3276: what an earlier session took out of the scene file; a node that takes such a name is an edit.
+        for (const auto& name : nodes->value("removed", nlohmann::json::array())) {
+            if (name.is_string()) {
+                sceneEdit_.removed.emplace(name.get<std::string>(), nlohmann::json());
+            }
+        }
     }
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();

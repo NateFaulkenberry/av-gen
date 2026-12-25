@@ -106,15 +106,34 @@ int StateMachine::currentIndex() const {
     return -1;
 }
 
+namespace {
+
+void applyState(params::ParameterSet& params, const params::Preset& preset, params::RunWrites* writes) {
+    if (writes != nullptr) {
+        writes->write(params, preset, [&] { params::applyPreset(params, preset); });
+    } else {
+        params::applyPreset(params, preset);
+    }
+}
+
+} // namespace
+
 void StateMachine::beginTransition(const SceneState& state, params::ParameterSet& params,
-                                   const params::PresetBank& presets, double seconds, bool instant) {
+                                   const params::PresetBank& presets, double seconds, bool instant, bool byRun,
+                                   params::RunWrites* writes) {
     const params::Preset* preset = presets.find(state.preset);
     if (preset == nullptr) {
         log::warn("state '{}': preset '{}' not found", state.name, state.preset);
         return;
     }
+    pendingByRun_ = byRun;
+    if (writes != nullptr && !byRun) {
+        for (const auto& [path, values] : preset->values) {
+            writes->keep(path);
+        }
+    }
     if (instant || state.transition.seconds <= 0.0) {
-        params::applyPreset(params, *preset);
+        applyState(params, *preset, byRun ? writes : nullptr);
         current_ = state.name;
         enteredSeconds_ = seconds;
         pending_.clear();
@@ -131,7 +150,12 @@ void StateMachine::beginTransition(const SceneState& state, params::ParameterSet
 }
 
 bool StateMachine::go(std::string_view name, params::ParameterSet& params, const params::PresetBank& presets,
-                      bool instant) {
+                      bool instant, params::RunWrites* writes) {
+    return start(name, params, presets, instant, false, writes);
+}
+
+bool StateMachine::start(std::string_view name, params::ParameterSet& params, const params::PresetBank& presets,
+                         bool instant, bool byRun, params::RunWrites* writes) {
     const SceneState* state = find(name);
     if (state == nullptr || presets.find(state->preset) == nullptr) {
         return false;
@@ -139,13 +163,15 @@ bool StateMachine::go(std::string_view name, params::ParameterSet& params, const
     if (!instant && state->transition.quantize != TransitionQuantize::None) {
         // Deferred: update() starts it on the next beat/bar.
         pendingQuantized_ = std::string(name);
+        quantizedByRun_ = byRun;
         return true;
     }
-    beginTransition(*state, params, presets, lastSeconds_, instant);
+    beginTransition(*state, params, presets, lastSeconds_, instant, byRun, writes);
     return true;
 }
 
-void StateMachine::reset(params::ParameterSet& params, const params::PresetBank& presets, double seconds) {
+void StateMachine::reset(params::ParameterSet& params, const params::PresetBank& presets, double seconds,
+                         params::RunWrites* writes) {
     lastSeconds_ = seconds;
     startSeconds_ = seconds;
     enteredSeconds_ = seconds;
@@ -162,12 +188,12 @@ void StateMachine::reset(params::ParameterSet& params, const params::PresetBank&
     lastSectionPhase_ = 0.0f;
     lastSignal_.assign(0, 0.0f);
     if (!initial.empty()) {
-        go(initial, params, presets, true);
+        start(initial, params, presets, true, true, writes);
     }
 }
 
 void StateMachine::update(double seconds, double dt, const signals::SignalBus& bus, const BeatInfo& beat,
-                          params::ParameterSet& params, const params::PresetBank& presets) {
+                          params::ParameterSet& params, const params::PresetBank& presets, params::RunWrites* writes) {
     (void)dt;
     lastSeconds_ = seconds;
     // Beat / bar edges.
@@ -197,7 +223,7 @@ void StateMachine::update(double seconds, double dt, const signals::SignalBus& b
             if (start) {
                 const std::string name = pendingQuantized_;
                 pendingQuantized_.clear();
-                beginTransition(*state, params, presets, seconds, false);
+                beginTransition(*state, params, presets, seconds, false, quantizedByRun_, writes);
             }
         }
     }
@@ -267,7 +293,7 @@ void StateMachine::update(double seconds, double dt, const signals::SignalBus& b
         }
     }
     if (!fire.empty()) {
-        go(fire, params, presets, false);
+        start(fire, params, presets, false, true, writes);
     }
     // Advance the running transition.
     if (!pending_.empty()) {
@@ -281,7 +307,7 @@ void StateMachine::update(double seconds, double dt, const signals::SignalBus& b
         const double elapsed = seconds - startSeconds_;
         const float t = state->transition.seconds > 0.0 ? static_cast<float>(elapsed / state->transition.seconds) : 1.0f;
         if (t >= 1.0f) {
-            params::applyPreset(params, *preset);
+            applyState(params, *preset, pendingByRun_ ? writes : nullptr);
             current_ = pending_;
             enteredSeconds_ = seconds;
             pending_.clear();
@@ -294,7 +320,8 @@ void StateMachine::update(double seconds, double dt, const signals::SignalBus& b
             // began. The general blend also re-applied every captured parameter the target does not name (its
             // value at the start, every frame) and rebuilt the union of both presets' paths per frame: ~3,900
             // parameters a frame on DIGITAL MOSH, 0.7 ms, which a seek's control replay pays thousands of times.
-            if (blendFor_ != pending_ || blendSet_ != &params || blendParams_ != params.size()) {
+            if (blendFor_ != pending_ || blendSet_ != &params || blendParams_ != params.size() ||
+                blendRemovals_ != params.removals()) {
                 blend_.clear();
                 for (const auto& [path, target] : preset->values) {
                     params::IParameter* param = params.find(path);
@@ -310,15 +337,25 @@ void StateMachine::update(double seconds, double dt, const signals::SignalBus& b
                                                                                                     : target[i]);
                         item.to.push_back(target[i]);
                     }
+                    if (writes != nullptr && pendingByRun_) {
+                        item.write = writes->before(*param);
+                    }
                     blend_.push_back(std::move(item));
                 }
                 blendFor_ = pending_;
                 blendSet_ = &params;
                 blendParams_ = params.size();
+                blendRemovals_ = params.removals();
             }
             for (const BlendItem& item : blend_) {
                 for (std::size_t i = 0; i < item.to.size(); ++i) {
+                    if (item.write != nullptr && item.param->baseComponent(i) != item.write->last[i]) {
+                        item.write->authored[i] = item.param->baseComponent(i); // set by somebody since the last frame
+                    }
                     item.param->setBaseComponent(i, item.from[i] + (item.to[i] - item.from[i]) * eased);
+                    if (item.write != nullptr) {
+                        item.write->last[i] = item.param->baseComponent(i);
+                    }
                 }
             }
         }

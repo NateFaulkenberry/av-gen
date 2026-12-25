@@ -694,6 +694,7 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
     // a load happened to take with the body on its clips. A live one does not wait.
     if (auto* comp = dynamic_cast<scene::Composition*>(controller_.get()); comp != nullptr) {
         comp->setBlockingMotionLoads(mode_ == EngineMode::Offline);
+        comp->setRunWrites(&runWrites_);
         comp->setSeekForRender(mode_ == EngineMode::Offline);
     }
     // Live only. An expensive procedural regeneration is allowed to wait for the slider driving it
@@ -1805,7 +1806,7 @@ void Engine::morphPresets(const std::string& a, const std::string& b, float t) {
 }
 
 bool Engine::goToState(const std::string& name, bool instant) {
-    return states_.go(name, params_, presets_, instant);
+    return states_.go(name, params_, presets_, instant, &runWrites_);
 }
 
 void Engine::ensureMacroKnob(const std::string& knob, float defaultValue) {
@@ -2057,6 +2058,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     if (comp == nullptr) {
         return fail("the current scene is not a composition (use New Composition or add a node first)");
     }
+    const params::RunWrites::Authored run(runWrites_, params_); // ADR-3276: what the author set, wherever the playhead is
     // Rebase every asset path on the scene file's folder so the file can move with its assets:
     // absolute first (against the current base), then relative to the new base.
     for (auto& node : comp->nodes()) {
@@ -2130,7 +2132,10 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         // The session works on the file it just wrote: its asset strings resolve against the new folder. The rebuild
         // clears the parameters and the routes, so the session's own are captured first and put back after (the way
         // document.patch does it), or the project would be saved with every authored value at its default.
-        const nlohmann::json overrides = params::overrideParameters(params_, parameterBasis_);
+        const nlohmann::json overrides = [&] {
+            const scene::Composition::AuthoredValues authored(*comp);
+            return params::overrideParameters(params_, parameterBasis_);
+        }();
         const nlohmann::json routes = params::saveProject(params_, modulator_).value("routes", nlohmann::json::array());
         if (auto r = setCompositionJson(*rewritten); !r) {
             return r;
@@ -2144,6 +2149,15 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
         }
         compositionPath_ = path;
         sceneEdit_ = SceneDocumentEdit{};
+    }
+    // ADR-3276: the file now holds the values these parameters have, not the ones they opened with, so one set back to
+    // its opening value must be written or the file's would answer for it. A null origin equals no value.
+    const nlohmann::json written = [&] {
+        const scene::Composition::AuthoredValues authored(*composition());
+        return params::overrideParameters(params_, parameterBasis_);
+    }();
+    for (const auto& [parameter, value] : written.items()) {
+        parameterBasis_.origins[parameter] = nullptr;
     }
     return {};
 }
@@ -3709,7 +3723,7 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_);
+    states_.reset(params_, presets_, 0.0, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3772,7 +3786,7 @@ void Engine::replayControl(double target) {
         const double bpm = ctx.tempoBpm > 1.0f ? static_cast<double>(ctx.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(now, dt, scratch, beat, params_, presets_);
+        states_.update(now, dt, scratch, beat, params_, presets_, &runWrites_);
         scratch.set(stateProgressSignal_, states_.progress());
         scratch.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
         for (params::IParameter* p : targets) {
@@ -5089,10 +5103,10 @@ void Engine::applyCues() {
         return;
     }
     if (state.progress >= 1.0f) {
-        params::applyPreset(params_, *preset);
+        runWrites_.write(params_, *preset, [&] { params::applyPreset(params_, *preset); });
         cueApplied_ = true;
     } else {
-        params::applyPresetBlend(params_, cueFrom_, *preset, state.progress);
+        runWrites_.write(params_, *preset, [&] { params::applyPresetBlend(params_, cueFrom_, *preset, state.progress); });
     }
 }
 
@@ -6020,7 +6034,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const double bpm = sourceContext_.tempoBpm > 1.0f ? static_cast<double>(sourceContext_.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_);
+        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
