@@ -240,6 +240,9 @@ void retainPipeline(const wgpu::Device& device, const wgpu::RenderPipeline& pipe
     }
     const std::lock_guard lock(gRetainedMutex);
     auto& list = retained();
+    // A pipeline kept again (each capture asks for the same few) moves to the newest end instead of taking a second
+    // slot, so the cap counts distinct pipelines and what is still being asked for is the last to go.
+    std::erase_if(list, [&](const Retained& r) { return r.device == device.Get() && r.pipeline.Get() == pipeline.Get(); });
     list.push_back(Retained{device.Get(), pipeline});
     while (list.size() > kRetainedPipelines) {
         list.pop_front();

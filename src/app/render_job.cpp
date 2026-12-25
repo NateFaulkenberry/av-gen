@@ -313,6 +313,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
                 log::warn("render: the material programs were not compiled after 10 minutes; the job's renderer "
                           "waits for them itself");
             }
+            warm_->retainOnDemandPipelines(); // the job's own renderer asks for the same ones
             warm_.reset();
             warmTarget_ = nullptr;
             stage_ = StartStage::Renderer;

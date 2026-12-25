@@ -1089,6 +1089,8 @@ public:
     void setInteractivePipelineDeferral(bool on);
     // The on-demand pipelines a frame under that deferral started that are still compiling (zero when none were).
     [[nodiscard]] std::size_t onDemandPipelinesPending() const;
+    // Keeps the finished ones alive on the device past this renderer, for the next renderer's identical request.
+    void retainOnDemandPipelines();
     // ADR-1070, live only. A sky whose colours a performance routes (a chord painting the dusk)
     // moves on every frame, and each move past ADR-1022's tolerance used to cost the whole blocking
     // IBL chain inside a frame -- 7-17 ms, several times a second, each one a dropped frame. With
