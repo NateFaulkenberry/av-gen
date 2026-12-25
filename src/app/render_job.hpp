@@ -197,6 +197,9 @@ public:
     [[nodiscard]] double resolvedEndSeconds() const { return end_; }
     // Per-frame hashes of the frames read back so far, in frame order (determinism checks).
     [[nodiscard]] const std::vector<std::uint64_t>& frameHashes() const { return frameHashes_; }
+    // ADR-3206: each of those frames' mean brightness as written, 0..255. Empty for EXR, which is the picture before the
+    // tone curve and not what a viewer sees.
+    [[nodiscard]] const std::vector<double>& frameBrightness() const { return frameBrightness_; }
     // A number no other job in this process has had. The editor needs to know when the job it is
     // showing frames from has been replaced, and the pointer will not tell it: a queue starts the
     // next job in the same UI frame the last one finished, and `new` can hand back the address the
@@ -453,6 +456,7 @@ private:
     std::vector<std::uint8_t> noiseCeilings_; // ADR-2471: per submitted frame, the most its grain and dither alone can write
     float lastMeanSample_ = 0.0f; // ADR-2421: a coarse mean of the last frame written, to catch a silent black frame
     std::vector<std::uint64_t> frameHashes_;
+    std::vector<double> frameBrightness_;
     // ADR-320. `previewScratch_` is where the copy is built, outside the lock and reusing last
     // frame's allocation; `preview_` is what a caller takes. One frame of each, because the drop
     // policy is "keep the newest" -- a queue would grow whenever the UI is slower than the render,
