@@ -36,6 +36,7 @@ struct Range {
     float hi = 1.0f;
     float fade = 0.1f;
     [[nodiscard]] float membership(float v) const;
+    [[nodiscard]] bool operator==(const Range&) const = default;
 };
 
 struct BiomeRule {
@@ -43,6 +44,7 @@ struct BiomeRule {
     Range slope;      // 0 flat .. 1 vertical
     Range moisture;   // 0 dry .. 1 at the water's edge
     float weight = 1.0f; // multiplies the product; how strongly this biome claims what it matches
+    [[nodiscard]] bool operator==(const BiomeRule&) const = default;
 };
 
 // An explicit place a biome is, whatever the rules say. This is how a fungal grove ends up
@@ -52,6 +54,7 @@ struct BiomeRegion {
     float width = 40.0f;
     float falloff = 1.0f;
     float strength = 1.0f;       // added to this biome's score at the centre
+    [[nodiscard]] bool operator==(const BiomeRegion&) const = default;
 };
 
 struct Biome {
@@ -63,6 +66,7 @@ struct Biome {
     float roughness = 0.9f;
 
     [[nodiscard]] Result<void> validate() const;
+    [[nodiscard]] bool operator==(const Biome&) const = default;
 };
 
 // A normalised blend. `count` is the set's size, so `axis` knows what to divide by.
@@ -85,6 +89,7 @@ struct BiomeSet {
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] std::uint64_t structuralHash() const;
     [[nodiscard]] bool empty() const { return biomes.empty(); }
+    [[nodiscard]] bool operator==(const BiomeSet&) const = default;
 };
 
 // The biomes of the shipped world, in gradient order: the wet floor of the basin, its meadows, the

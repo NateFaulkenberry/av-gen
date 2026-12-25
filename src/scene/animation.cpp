@@ -590,6 +590,33 @@ std::uint32_t SkinnedRig::analyse(const ContactSettings& settings) {
     return cyclic;
 }
 
+std::uint32_t SkinnedRig::analyse(const ContactSettings& settings,
+                                  const std::vector<std::shared_ptr<const RigAnalysis>>& before,
+                                  std::vector<std::shared_ptr<const RigAnalysis>>& now) {
+    std::shared_ptr<const RigAnalysis> found;
+    for (const auto* list : {&std::as_const(now), &before}) {
+        const auto it = std::find_if(list->begin(), list->end(), [&](const auto& kept) {
+            return kept->answers(skeleton, clips, contactJoints, settings);
+        });
+        if (it != list->end()) {
+            found = *it;
+            clipPhases = found->phases;
+            clipContacts = found->contacts;
+            if (list == &now) {
+                return found->cyclic;
+            }
+            break;
+        }
+    }
+    if (found == nullptr) {
+        const std::uint32_t cyclic = analyse(settings);
+        found = std::make_shared<const RigAnalysis>(
+            RigAnalysis{skeleton, clips, contactJoints, settings, clipPhases, clipContacts, cyclic});
+    }
+    now.push_back(found);
+    return found->cyclic;
+}
+
 void SkinnedRig::addDefaultStates(float blendSeconds) {
     for (std::size_t i = 0; i < clips.size(); ++i) {
         AnimationState state;

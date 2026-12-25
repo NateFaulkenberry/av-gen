@@ -46,6 +46,14 @@ struct TextMeshSpec {
 // The same, memoised on everything that decides the geometry (bounds and culling ask every frame).
 // Thread-safe. A failure is not cached, so installing a font and reloading recovers.
 [[nodiscard]] Result<std::shared_ptr<const MeshData>> cachedTextMesh(const TextMeshSpec& spec);
+// That mesh's box and its farthest reach from the origin along each axis, measured once and kept with it. Nothing for a
+// text that has no glyphs or could not be made.
+struct TextMeshExtent {
+    glm::vec3 lo{0.0f};
+    glm::vec3 hi{0.0f};
+    glm::vec3 reach{0.0f};
+};
+[[nodiscard]] std::optional<TextMeshExtent> cachedTextExtent(const TextMeshSpec& spec);
 
 // The trace on its own, for a test: one field (row 0 at the top, inside > 0.5) as a mesh in texel
 // units, x right and y up, with the field's centre texel at (0.5, 0.5).

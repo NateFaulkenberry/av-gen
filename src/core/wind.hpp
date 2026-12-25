@@ -125,6 +125,7 @@ struct SimLod {
     float release = 0.3f;          // seconds spent handing the pose back to Tier 0 on the way down
     float sleepSpeed = 0.015f;     // plant heights per second that counts as still
     float sleepSeconds = 0.5f;     // how long it must be still before it stops being integrated
+    [[nodiscard]] bool operator==(const SimLod&) const = default;
 };
 
 // Per-species physical parameters. These are the plant, not the wind: the same field moves grass
@@ -144,6 +145,7 @@ struct VegetationMotion {
     SimLod simulate;                 // ADR-056 Tier 1: which specimens are integrated, if any
 
     [[nodiscard]] bool active() const { return windSensitivity > 0.0f && tipAmplitude > 0.0f; }
+    [[nodiscard]] bool operator==(const VegetationMotion&) const = default;
 };
 
 // A whole tree as one body: a slow lean (resonance ~0.4 Hz, so a gust front passes above it and only
