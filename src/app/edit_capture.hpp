@@ -18,7 +18,7 @@
 //   plans            the project's Director Plans (ADR-755), so provenance and content undo together
 //   effects          the effect list (ADR-702), every owner's, with the sliders' bases captured
 //   staging          the staging description (ADR-929): the scenarios set pieces compile into
-//   contacts         ADR-3238: the rules for what answers a contact
+//   contacts         ADR-3238: the rules for what answers a contact, and the switch of their sounds
 //   lights           ADR-2422: the authored lights as structure (which exist, of what kind), so a light added, removed,
 //                    renamed or duplicated by `document.patch` is one undo entry (the Lights panel records its own)
 //   blocks           ADR-2397 (U-14): the project blocks no record above holds -- live, feeds, stems, audio, transport,
