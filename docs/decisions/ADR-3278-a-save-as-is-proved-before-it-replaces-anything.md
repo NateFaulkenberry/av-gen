@@ -1,0 +1,38 @@
+# ADR-3278: A Save As is proved before it replaces anything
+
+Status: accepted. Extends ADR-2171 and ADR-2790.
+
+## Context
+
+`project.save_as` into another folder copied files, pointed the session at the copies, wrote the scene and wrote the project, in that order.
+It knew models and the light rig; an entity's profile file kept its old name, so the new project's scene did not open. The call either said it
+had worked, or failed after it had replaced files and moved the session: the title bar named a project that was not there, and a second try
+over an existing project had already lost that project's files.
+
+An ordinary save wrote a project that pointed at a scene file that was gone.
+
+## Decision
+
+- **Save As goes in five steps** (`Engine::saveProjectAs`): decide where every file goes; write them into a hidden folder beside the target;
+  open the new scene from there; rename each file into place, the project file last; move the session over. Nothing anybody can see changes
+  before the fourth step.
+- **"It opens" means whole.** The reader leaves out a node it cannot make and only warns, so the proof also asks for every node of the scene.
+  A refusal names the file that is missing, by its name and the folder it was in.
+- **A replaced file is kept in the hidden folder until the project is complete.** An error puts files and session back. After a crash or a
+  power cut the old files are still on the disk, in `.<project>.saving-XXXXXX/replaced/`.
+- **There is one list of the files a scene can name** (`scene::forEachSceneFile`), with the rule each is found by: from the scene's folder,
+  or from the folder of the file that names it.
+- **Every place is checked where it really is.** Each file to be written passes the session's own check just before the first one is written.
+  A link below the folders a session may write in is refused, by name; a link above them, such as a projects folder kept on another disk, is
+  the person's own arrangement and works. A link that leads nowhere is left alone.
+- **An ordinary save refuses to point a project at a scene file that is gone or cannot be read**, and says that Save As writes the scene that is
+  open. Save As works from that state.
+
+## Consequences
+
+- A Save As reads the new scene once more, so it takes as long as opening the scene does.
+- `project.save_as` that is refused leaves the folder, the project path, the unsaved mark and the undo history as they were.
+
+## Rejected
+
+- Writing over the files and putting them back after an error: a crash in between loses them.

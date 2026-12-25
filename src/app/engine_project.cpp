@@ -1666,14 +1666,25 @@ std::filesystem::path Engine::sceneFileForSave(const std::filesystem::path& proj
     return file.parent_path() / (file.stem().string() + ".scene.json");
 }
 
-Result<void> Engine::saveProject(const std::filesystem::path& path) { return saveProject(path, ProjectSaveOptions{}); }
+std::string Engine::sceneFileProblem() const {
+    if (composition() == nullptr || compositionPath_.empty()) {
+        return {}; // carried in the project itself
+    }
+    const std::string name = compositionPath_.filename().string();
+    std::ifstream in(compositionPath_);
+    if (!in) {
+        return fmt::format("its scene file '{}' is missing from '{}'", name, normalAbsolute(compositionPath_).parent_path().string());
+    }
+    const auto scene = nlohmann::json::parse(in, nullptr, false);
+    return scene.is_object() ? std::string{} : fmt::format("its scene file '{}' cannot be read as a scene", name);
+}
 
-Result<void> Engine::saveProject(const std::filesystem::path& path, const ProjectSaveOptions& options) {
-    if (const auto sceneFile = sceneFileForSave(path, options.writeScene); !sceneFile.empty()) {
+Result<void> Engine::saveProject(const std::filesystem::path& path) {
+    if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
         std::error_code ec;
         const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
                                                            std::filesystem::equivalent(compositionPath_, sceneFile, ec));
-        if (!ownFile && std::filesystem::exists(sceneFile, ec) && !options.overwriteScene) {
+        if (!ownFile && std::filesystem::exists(sceneFile, ec)) {
             return fail("the scene must be written to '{}' and a different file is already there", sceneFile.string());
         }
         // The lossless writer, rebasing node and environment paths on the scene's folder (Engine::saveComposition).
@@ -1681,6 +1692,9 @@ Result<void> Engine::saveProject(const std::filesystem::path& path, const Projec
         if (auto r = saveComposition(sceneFile); !r) {
             return r;
         }
+    } else if (const auto why = sceneFileProblem(); !why.empty()) {
+        return fail("The project was not saved, and nothing was changed: {}. Save As writes the scene that is open to a new project.",
+                    why);
     }
     nlohmann::json doc = projectDocument(path);
     // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
@@ -1694,28 +1708,6 @@ Result<void> Engine::saveProject(const std::filesystem::path& path, const Projec
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project; // ADR-2154
     return {};
-}
-
-void Engine::relocateProjectFiles(const std::filesystem::path& from, const std::filesystem::path& to) {
-    const auto fromDir = normalAbsolute(from);
-    const auto toDir = normalAbsolute(to);
-    if (fromDir.empty() || fromDir == toDir) {
-        return;
-    }
-    rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
-        if (p.empty()) {
-            return std::nullopt;
-        }
-        const auto rel = normalAbsolute(p).lexically_relative(fromDir);
-        if (rel.empty() || rel.native().starts_with("..")) {
-            return std::nullopt;
-        }
-        return toDir / rel;
-    });
-    // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
-    if (normalAbsolute(kept_.dir) == fromDir) {
-        kept_.dir = toDir;
-    }
 }
 
 void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved) {
@@ -4235,12 +4227,10 @@ std::filesystem::path chooseDestination(const std::filesystem::path& dir, const 
 } // namespace
 
 Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std::filesystem::path>& only,
-                                                          const std::filesystem::path& folderArg, bool scene,
                                                           const std::function<bool(const std::filesystem::path&)>& canRead) {
     std::error_code ec;
     const std::filesystem::path folder =
-        !folderArg.empty() ? folderArg
-                           : (projectPath_.empty() ? std::filesystem::path{} : normalAbsolute(projectPath_).parent_path());
+        projectPath_.empty() ? std::filesystem::path{} : normalAbsolute(projectPath_).parent_path();
     if (folder.empty()) {
         return fail("this session has no project to import into");
     }
@@ -4259,7 +4249,6 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
     std::vector<Source> sources;
     std::set<std::filesystem::path> seen;
     LocalizeReport report;
-    std::map<std::string, std::filesystem::path> docAssets; // scene `asset` string as written -> its source file
     const auto consider = [&](const std::string& kind, const std::string& pointer, const std::filesystem::path& file) {
         if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
             return; // missing: the report's unresolved[], not an import
@@ -4287,47 +4276,6 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
             consider(r.kind, r.pointer, r.file);
         }
     }
-    if (scene) {
-        if (const auto* comp = composition(); comp != nullptr) {
-            for (const auto& node : comp->nodes()) {
-                if (!node->asset.empty()) {
-                    consider("scene", "/scene/nodes/" + node->name, registry_.resolve(node->asset));
-                }
-            }
-            if (!comp->lightRigPath().empty()) {
-                consider("scene", "/scene/lightRig", registry_.resolve(comp->lightRigPath()));
-            }
-            // EVERY `asset` string in the scene document, wherever it sits (a procedural source, a scatter or ecology
-            // layer, a hero): the node's own `asset` is not the only place a mesh is named (see bundleScene).
-            nlohmann::json doc = comp->toJson();
-            std::function<void(const nlohmann::json&, const std::string&)> walk = [&](const nlohmann::json& v, const std::string& at) {
-                if (v.is_array()) {
-                    for (std::size_t i = 0; i < v.size(); ++i) {
-                        walk(v[i], at + "/" + std::to_string(i));
-                    }
-                } else if (v.is_object()) {
-                    for (const auto& [key, child] : v.items()) {
-                        if ((key == "asset" || key == "template") && child.is_string() && !child.get<std::string>().empty()) {
-                            const std::string written = child.get<std::string>();
-                            const auto file = registry_.resolve(written);
-                            std::string ext = file.extension().string();
-                            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                            if ((ext != ".json" || key == "template") && std::filesystem::is_regular_file(file, ec)) {
-                                const std::size_t before = sources.size();
-                                consider("scene", at + "/asset", file);
-                                if (sources.size() > before || seen.contains(canon(file))) {
-                                    docAssets.emplace(written, normalAbsolute(file));
-                                }
-                            }
-                        } else {
-                            walk(child, at + "/" + key);
-                        }
-                    }
-                }
-            };
-            walk(doc, "/scene");
-        }
-    }
     if (sources.empty()) {
         return report;
     }
@@ -4339,25 +4287,8 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
         if (!hash) {
             return fail("cannot read '{}': {}", s.file.string(), hash.error().message);
         }
-        // The project's own layout: audio (the music, its clips, the stems) in <project>/audio, models in assets/models.
-        std::filesystem::path where = s.kind == "scene" ? std::filesystem::path("assets") / "models" : std::filesystem::path("audio");
-        const bool isGltfSource = s.kind == "scene" && [&] {
-            std::string e = s.file.extension().string();
-            std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return e == ".gltf";
-        }();
-        if (s.kind == "scene") { // a material map named by a node's materialTextures: the project's own textures folder
-            std::string e = s.file.extension().string();
-            std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga") {
-                where = std::filesystem::path("assets") / "textures";
-            }
-        }
-        if (isGltfSource) {
-            where /= s.file.stem(); // ADR-2396: a .gltf is imported into its own folder, so its sidecars keep their URI paths
-        }
         bool existing = false;
-        const auto target = chooseDestination(folder / where, s.file, *hash, planned, existing);
+        const auto target = chooseDestination(folder / "audio", s.file, *hash, planned, existing);
         mapping[s.file] = target;
         if (!existing) {
             toCopy.emplace_back(s.file, target);
@@ -4373,56 +4304,6 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
             return fail("cannot copy '{}' into the project: {}", from.string(), copied.error().message);
         }
         report.created.push_back(to);
-        std::string ext = from.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (ext == ".gltf") {
-            // The buffers and images the glTF names, each at the relative path its URI gives, beneath the copy's folder.
-            std::ifstream gin(from);
-            const nlohmann::json gdoc = nlohmann::json::parse(gin, nullptr, false);
-            std::vector<std::string> uris;
-            if (gdoc.is_object()) {
-                for (const char* list : {"buffers", "images"}) {
-                    if (gdoc.contains(list) && gdoc[list].is_array()) {
-                        for (const auto& item : gdoc[list]) {
-                            if (item.is_object() && item.contains("uri") && item["uri"].is_string()) {
-                                uris.push_back(item["uri"].get<std::string>());
-                            }
-                        }
-                    }
-                }
-            }
-            for (const std::string& uri : uris) {
-                if (uri.starts_with("data:")) {
-                    continue;
-                }
-                std::string decoded;
-                for (std::size_t i = 0; i < uri.size(); ++i) {
-                    if (uri[i] == '%' && i + 2 < uri.size() + 0 && std::isxdigit(static_cast<unsigned char>(uri[i + 1])) &&
-                        std::isxdigit(static_cast<unsigned char>(uri[i + 2]))) {
-                        decoded.push_back(static_cast<char>(std::stoi(uri.substr(i + 1, 2), nullptr, 16)));
-                        i += 2;
-                    } else {
-                        decoded.push_back(uri[i]);
-                    }
-                }
-                const std::filesystem::path rel = std::filesystem::path(decoded).lexically_normal();
-                if (rel.empty() || rel.is_absolute() || *rel.begin() == "..") {
-                    for (const auto& made : report.created) {
-                        std::filesystem::remove(made, ec);
-                    }
-                    return fail("the glTF '{}' names a resource outside its own folder: {}", from.string(), uri);
-                }
-                const auto side = to.parent_path() / rel;
-                if (!std::filesystem::exists(side, ec)) {
-                    std::filesystem::create_directories(side.parent_path(), ec);
-                    if (auto copiedSide = api::copyFileAtomic(from.parent_path() / rel, side); copiedSide) {
-                        report.created.push_back(side);
-                    } else {
-                        log::warn("localize: sidecar '{}' not copied: {}", uri, copiedSide.error().message);
-                    }
-                }
-            }
-        }
     }
     rewriteProjectFiles([&](const std::filesystem::path& p) -> std::optional<std::filesystem::path> {
         if (p.empty()) {
@@ -4433,13 +4314,6 @@ Result<Engine::LocalizeReport> Engine::localizeReferences(const std::vector<std:
         }
         return std::nullopt;
     });
-    if (scene) {
-        for (const auto& [written, file] : docAssets) {
-            if (const auto it = mapping.find(file); it != mapping.end()) {
-                sceneAssetRewrites_[written] = it->second.lexically_relative(folder).generic_string();
-            }
-        }
-    }
     log::info("localized {} file(s) into '{}'", report.files.size(), folder.string());
     return report;
 }

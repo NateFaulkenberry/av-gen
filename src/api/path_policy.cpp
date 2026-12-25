@@ -93,9 +93,9 @@ fs::path leadsTo(const fs::path& lexical) {
     return ec ? p : full;
 }
 
-// True when a component of `lexical` below whichever root it is named under is a symbolic link. A write never goes
-// through one: not as its leaf (dangling or not), not as an intermediate folder.
-bool linkBelowRoot(const fs::path& lexical, const std::vector<fs::path>& roots) {
+// The first component of `lexical`, below whichever root it is named under, that is a symbolic link; empty when none is.
+// A write never goes through one: not as its leaf (dangling or not), not as an intermediate folder.
+fs::path linkBelowRoot(const fs::path& lexical, const std::vector<fs::path>& roots) {
     const fs::path a = lexical.lexically_normal();
     for (const fs::path& root : roots) {
         for (const fs::path& b : {root.lexically_normal(), canonicalOrEmpty(root)}) {
@@ -111,14 +111,14 @@ bool linkBelowRoot(const fs::path& lexical, const std::vector<fs::path>& roots) 
                 walk /= part;
                 std::error_code ec;
                 if (fs::is_symlink(fs::symlink_status(walk, ec))) {
-                    return true;
+                    return walk;
                 }
             }
-            return false;
+            return {};
         }
     }
     std::error_code ec;
-    return fs::is_symlink(fs::symlink_status(a, ec)); // named under no root: the leaf alone
+    return fs::is_symlink(fs::symlink_status(a, ec)) ? a : fs::path{}; // named under no root: the leaf alone
 }
 
 ai::ToolError noRootsRefusal(std::string_view what) {
@@ -542,10 +542,11 @@ PathResult PathPolicy::forWrite(std::string_view given) const {
         if (permissions_.openProjectFolder && !projectFolder().empty()) {
             roots.push_back(projectFolder());
         }
-        if (linkBelowRoot(*resolved, roots)) {
+        if (const fs::path link = linkBelowRoot(*resolved, roots); !link.empty()) {
             return std::unexpected(refusal(
                 ai::ToolErrorCode::PermissionDenied,
-                fmt::format("'{}' goes through a symbolic link; a write never does", given),
+                fmt::format("'{}' is a link to '{}', so nothing was written {}", link.string(), leadsTo(link).string(),
+                            link == *resolved ? std::string("there") : fmt::format("to '{}'", given)),
                 "write to the real folder, or replace the link with a folder",
                 nlohmann::json{{"field", "sandbox"}, {"path", std::string(given)}, {"link", true},
                                {"resolved", leadsTo(*resolved).string()}}));

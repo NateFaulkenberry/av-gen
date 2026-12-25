@@ -277,14 +277,9 @@ public:
     // writer (ADR-2151), to `<project folder>/<project stem>.scene.json`, and the project then names that file:
     //   - whenever the scene was edited since its file was read or written in a way the project cannot carry
     //     (sceneDocumentEdited);
-    //   - always, with `writeScene` (`project.save_as`, so the new project owns a scene file of its own).
-    // A different file already at that path is refused unless `overwriteScene`. An inline composition (a session
-    // never saved) is already carried whole, so it is written only with `writeScene`.
-    struct ProjectSaveOptions {
-        bool writeScene = false;
-        bool overwriteScene = false;
-    };
-    [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path, const ProjectSaveOptions& options);
+    //   - always, for `project.save_as` (`writeScene`), so the new project owns a scene file of its own.
+    // A different file already at that path is refused. An inline composition (a session
+    // never saved) is already carried whole.
     // The scene file a save to `projectFile` would write (empty: none), by the rule above.
     [[nodiscard]] std::filesystem::path sceneFileForSave(const std::filesystem::path& projectFile, bool writeScene) const;
     // ADR-2170: `document.patch` reports a rebuild from a patched document. `before` is the document as it was before
@@ -337,22 +332,46 @@ public:
         Engine& engine_;
         SceneMark before_;
     };
-    // ADR-2171: `project.save_as` into another folder. Every in-memory reference to a file under `from` (audio, clips,
-    // stems, environment, shader layers, node assets, the light rig, and the references kept unresolved) is pointed
-    // at the same relative path under `to`, where the caller has already copied those files. The decoded content is
-    // the same bytes, so nothing is reloaded; the next save writes the references against the new folder.
-    void relocateProjectFiles(const std::filesystem::path& from, const std::filesystem::path& to);
-    // Every in-memory file reference (as relocateProjectFiles lists them) that `moved` answers for is pointed at the
-    // answer. Nothing is reloaded: the caller promises the bytes are the same.
+    // ADR-2171, ADR-2790, ADR-3278: `project.save_as`. The session is written as a new, self-contained project at `path`,
+    // with its scene as <stem>.scene.json beside it, and goes on working there. A file the project or its scene uses from
+    // its own folder is copied to the same place in the new one; a file from anywhere else goes into the new project's
+    // audio/, shaders/ or assets/ folder. Everything is written into a hidden folder beside the target and the new scene
+    // is opened from there first, so a failure leaves the target folder and this session exactly as they were; a file
+    // that is replaced is kept until the new project is complete. A link that leads nowhere is never replaced.
+    struct SaveAsOptions {
+        bool overwrite = false; // a file already at a path this writes is replaced; else it is a conflict
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
+        std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
+        std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
+        // For tests: called after each step that changes something ("files", "session", "project"); an error is a failure
+        // at that point.
+        std::function<Result<void>(const char*)> checkpoint;
+    };
+    struct SaveAsReport {
+        std::vector<std::filesystem::path> created;     // files where there was nothing
+        std::vector<std::filesystem::path> overwritten; // files that replaced another
+        std::vector<std::filesystem::path> copied;      // those of both that are not the project or its scene
+        std::vector<std::filesystem::path> skipped;     // files `canRead` refused
+    };
+    struct SaveAsFailure {
+        std::string message;
+        std::filesystem::path path; // the file it is about, or empty
+        bool conflict = false;      // something stands where a file has to go
+        bool denied = false;        // `refusesWrite` refused it
+    };
+    [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> saveProjectAs(const std::filesystem::path& path,
+                                                                           const SaveAsOptions& options);
+    // Every in-memory file reference (audio, clips, stems, environment, sonic notes, shader layers, node assets, the
+    // light rig) that `moved` answers for is pointed at the answer. Nothing is reloaded: the caller promises the bytes
+    // are the same.
     void rewriteProjectFiles(const std::function<std::optional<std::filesystem::path>(const std::filesystem::path&)>& moved);
 
     // ---- self-contained projects (owner, 2026-12-14) ----------------------------------------------------------
     // Copies the files the project names from outside the project folder -- the music, its clips, the stems -- into
-    // <project folder>/audio and points every reference at the copy (scene models: assets/models). COPY, never
+    // <project folder>/audio and points every reference at the copy. COPY, never
     // move: the original stays. A name taken by a file with the same bytes is reused; by different bytes, the copy
     // is <stem>-<n><ext>. `only` limits it to those files (absolute, or relative to the project folder); empty is
-    // every one. `folder` is the project folder to copy into (default: the open project's), `scene` also takes the
-    // scene's node assets (Save As does; the report does not list those). A failure removes what this call copied.
+    // every one. A failure removes what this call copied.
     struct LocalizedFile {
         std::string kind;
         std::string pointer;
@@ -366,8 +385,6 @@ public:
         std::vector<std::filesystem::path> skipped; // outside `canRead`: left where they are, still referenced
     };
     [[nodiscard]] Result<LocalizeReport> localizeReferences(const std::vector<std::filesystem::path>& only = {},
-                                                            const std::filesystem::path& folder = {},
-                                                            bool scene = false,
                                                             const std::function<bool(const std::filesystem::path&)>& canRead = {});
 
     // One repair AV Gen can make without a creative judgement, as `project.list_fixes` reports it. Kinds:
@@ -1944,9 +1961,6 @@ private:
     std::unique_ptr<scene::SceneController> controller_;
     std::filesystem::path environmentPath_;
     std::filesystem::path compositionPath_;
-    // Save As / localize: scene-document `asset` strings (as written, resolved against the old scene folder) -> the
-    // project-relative path of the copy made in assets/models. Applied once, by the next saveComposition.
-    std::map<std::string, std::string> sceneAssetRewrites_;
     std::filesystem::path projectPath_;
     // ADR-440. `projectBaseline_` is the document a save would have written at the moment this
     // project last agreed with the disk; `projectBaselineValid_` is false only before the first
@@ -2009,6 +2023,17 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
+    [[nodiscard]] std::string sceneFileProblem() const;
+    // ADR-3278: what a Save As that fails late puts back.
+    struct SessionFiles;
+    [[nodiscard]] SessionFiles sessionFiles();
+    void restoreSessionFiles(SessionFiles&& files, bool rebuilt);
+    // The composition read again from `document`, with the parameter values and the routes given.
+    [[nodiscard]] Result<void> rebuildScene(const nlohmann::json& document, const nlohmann::json& overrides,
+                                            const nlohmann::json& routes);
+    // ADR-3276: the scene file now holds the values the parameters have.
+    void sceneHoldsItsValues();
     // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
     // under a `RunWrites::Authored`.
     params::RunWrites runWrites_;
