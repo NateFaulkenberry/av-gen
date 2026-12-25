@@ -524,9 +524,11 @@ json saveProject(const ParameterSet& params, const Modulator& modulator, const s
         doc["parameters"] = overrideParameters(params, *basis);
     } else {
         json parameters = json::object();
+        json::object_t& entries = parameters.get_ref<json::object_t&>();
+        auto last = entries.end(); // neighbours are mostly registered in order
         for (const IParameter* param : params.ordered()) {
             if (param->flags().serialized) {
-                parameters[param->path()] = parameterToJson(*param);
+                last = entries.emplace_hint(last == entries.end() ? last : std::next(last), param->path(), parameterToJson(*param));
             }
         }
         doc["parameters"] = std::move(parameters);

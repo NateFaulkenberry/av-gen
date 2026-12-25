@@ -43,6 +43,7 @@
 // each end. Measured on the Glowmere multicam project in test_director_undo.cpp; it is an
 // operation-boundary cost, never a per-frame one.
 
+#include "params/base_record.hpp"
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
 #include "scene/camera_rig.hpp"
@@ -52,6 +53,7 @@
 #include <nlohmann/json.hpp>
 
 #include <map>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <string>
@@ -73,7 +75,7 @@ class EditCapture {
 public:
     // Snapshots every domain. Calling it again restarts the capture.
     // `scene` is the scene written a moment ago, when somebody has it.
-    void begin(Engine& engine, const nlohmann::json* scene = nullptr);
+    void begin(Engine& engine, std::shared_ptr<const nlohmann::json> scene = nullptr);
     // ADR-2409 (E40): measures only the parameter bases of `paths`, so a slider gesture's begin and commit cost
     // O(paths), not O(document). `finish` then returns a command holding only those parameters' changes.
     void beginValues(Engine& engine, const std::vector<std::string>& paths);
@@ -89,8 +91,9 @@ private:
     void finishScene(Engine& engine, ui::EditCommand& command); // ADR-3242
 
     bool open_ = false;
-    bool valuesOnly_ = false; // ADR-2409: `bases_` holds only the named paths and nothing else was captured
-    std::unordered_map<std::string, std::vector<float>> bases_;
+    bool valuesOnly_ = false; // ADR-2409: `named_` holds the named paths and nothing else was captured
+    std::unordered_map<std::string, std::vector<float>> named_; // ADR-2409: what `beginValues` read
+    params::BaseRecord bases_;
     seq::Sequence sequence_;
     nlohmann::json sequenceJson_;
     scene::CameraDirection cameras_;    // with bases captured into the rigs: what undo installs
@@ -112,7 +115,7 @@ private:
     contact::RuleSet contacts_;
     nlohmann::json materialTextures_ = nlohmann::json::object(); // every model node's material textures at `begin`
     std::map<std::string, nlohmann::json> blocks_; // ADR-2397: the captured project blocks as `begin` saw them
-    nlohmann::json scene_; // ADR-3242: the scene file, as `begin` saw it
+    std::shared_ptr<const nlohmann::json> scene_; // ADR-3242: the scene file, as `begin` saw it
 };
 
 } // namespace avgen::app
