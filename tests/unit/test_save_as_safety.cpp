@@ -613,6 +613,28 @@ TEST_CASE("Undo and redo still work after a save has moved the scene", "[saveas]
     CHECK(red() == original);
 }
 
+TEST_CASE("The routes still drive their parameters after a save has read the scene again", "[saveas][api][adr3278]") {
+    Rig rig("routes_after");
+    params::ModRoute route;
+    route.source = "audio.rms";
+    route.target = "camera/exposure/compensation";
+    rig.engine.modulator().addRoute(route);
+    rig.engine.rebind();
+    const auto bound = [&] {
+        REQUIRE(rig.engine.modulator().routes().size() == 1);
+        const params::IParameter* parameter = rig.engine.params().find("camera/exposure/compensation");
+        REQUIRE(parameter != nullptr);
+        return rig.engine.modulator().routes().front().targetParam == parameter;
+    };
+    REQUIRE(bound());
+    rig.ok("project.save_as", json{{"path", (rig.work / "moved" / "copy.json").string()}});
+    CHECK(bound());
+    app::Engine::SaveAsOptions late; // and after one that failed once the scene had been read again
+    late.checkpoint = [](std::string_view step) { return step == "session" ? fail("stopped here") : Result<void>{}; };
+    REQUIRE_FALSE(rig.engine.saveProjectAs(rig.work / "third" / "third.json", late).has_value());
+    CHECK(bound());
+}
+
 TEST_CASE("Save leaves a scene in another folder alone when the project can hold the edit", "[saveas][api][adr3278]") {
     Rig rig("no_scene_write");
     const auto before = tree(rig.work);

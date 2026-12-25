@@ -601,9 +601,8 @@ struct Engine::SessionFiles {
     ProjectRevisions revisions;
     fs::path graphs;
     scene::SceneFileNames fileNames;
-    json scene; // the composition's document, its parameters' values and its routes: for a session that was rebuilt
+    json scene; // the composition's document and its parameters' values: for a session that was rebuilt
     json overrides;
-    json routes;
 };
 
 Engine::SessionFiles Engine::sessionFiles() {
@@ -634,29 +633,35 @@ Engine::SessionFiles Engine::sessionFiles() {
         s.scene = comp->toJson();
         const scene::Composition::AuthoredValues authored(*comp);
         s.overrides = params::overrideParameters(params_, parameterBasis_);
-        s.routes = params::saveProject(params_, modulator_).value("routes", json::array());
     }
     return s;
 }
 
-Result<void> Engine::rebuildScene(const json& document, const json& overrides, const json& routes) {
-    if (auto r = setCompositionJson(document); !r) {
-        return r;
+// The routes are the project's: they keep the state they run in, and are bound to the parameters of the scene that was read.
+// The characters go back to where they stood: the piece may be playing.
+Result<void> Engine::rebuildScene(const json& document, const json& overrides) {
+    std::vector<params::ModRoute> routes = modulator_.routes();
+    const scene::SceneController* was = controller_.get();
+    auto read = setCompositionJson(document);
+    if (read) {
+        const json values{{"format", params::kProjectFormatName}, {"version", params::kProjectFormatVersion}, {"parameters", overrides}};
+        read = params::loadProject(values, params_, modulator_, nullptr, nullptr);
     }
-    const json back{{"format", params::kProjectFormatName},
-                    {"version", params::kProjectFormatVersion},
-                    {"routes", routes.is_array() ? routes : json::array()},
-                    {"parameters", overrides}};
-    if (auto r = params::loadProject(back, params_, modulator_, nullptr, nullptr); !r) {
-        return std::unexpected(r.error());
+    if (controller_.get() != was) {
+        for (params::ModRoute& route : routes) {
+            route.targetParam = nullptr;
+        }
+        modulator_.routes() = std::move(routes);
+        rebind();
+        settleRereadScene();
     }
-    return {};
+    return read;
 }
 
 void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     registry_.setBaseDirectory(s.registryBase);
     if (rebuilt) {
-        if (auto r = rebuildScene(s.scene, s.overrides, s.routes); !r) {
+        if (auto r = rebuildScene(s.scene, s.overrides); !r) {
             log::error("save as: the open scene could not be read again: {}", r.error().message);
         }
     }
@@ -993,7 +998,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }();
         if (!agrees) { // some name changed that only a reading of the document changes in the session
             rebuilt = true;
-            if (auto r = rebuildScene(document, before.overrides, before.routes); !r) {
+            if (auto r = rebuildScene(document, before.overrides); !r) {
                 // With a file missing it cannot be read again. It stays as it is, and writes the new names.
                 rebuilt = composition() != comp;
                 if (options.copyFiles || missingInScene.empty() || rebuilt) return giveUp(r.error().message);
