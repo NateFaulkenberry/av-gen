@@ -297,7 +297,8 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
   `notes.release` (a key let go, stronger the longer it was held) move only in a live project.
 - **All keys at once must still read.** Add what every key can push a shared setting by, and keep the worst case in
   range: use `op: "max"` where several keys drive one target, or a small `amount`, and capture with every knob at 1.
-- **Put the knobs back to 0 before saving**, and do not save while a key is held: the save keeps the value it has.
+- **Put the knobs you set by hand back to 0 before saving.** A key held during a save is no trouble: the file keeps
+  the value from before the key. A tap too quick to span a frame still shows for one frame.
 
 ## Files you can read
 

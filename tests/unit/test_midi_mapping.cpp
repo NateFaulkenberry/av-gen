@@ -469,6 +469,7 @@ TEST_CASE("notes: gate over a range, velocity, note-off and velocity 0, toggle, 
     CHECK_THAT(rig.targets.signals["gate"], WithinAbs(64.0 / 127.0, 1e-6));
     CHECK(rig.targets.signals["flat"] == 1.0f);
     rig.send(noteOn(38, 127)); // a second key of the range
+    rig.mapper.beginFrame(rig.targets); // the releases below come a frame later (a tap inside one frame: ADR-3320)
     rig.send(noteOff(36));
     CHECK(rig.targets.signals["gate"] == 1.0f); // still held by 38
     CHECK(rig.mapper.status("d0")->held == 1);

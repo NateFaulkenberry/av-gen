@@ -5,6 +5,7 @@
 // A cue, a scene state and a staging scenario write parameter *bases*: the same values the author sets and a save
 // records. So each write keeps what it wrote over (`authored`) and what it left (`last`), and a document is written with
 // the authored value. A component that no longer holds `last` was set by somebody since: that value is theirs.
+// A MIDI key held down writes a base the same way, for as long as it is held (ADR-3320).
 
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
@@ -81,8 +82,34 @@ public:
         }
     }
     // What `path` holds is the author's from here on.
-    void keep(std::string_view path) { writes_.erase(std::string(path)); }
-    void clear() { writes_.clear(); }
+    void keep(std::string_view path) {
+        writes_.erase(std::string(path));
+        keys_.erase(std::string(path));
+    }
+    void clear() {
+        writes_.clear();
+        keys_.clear();
+    }
+
+    // A held key: `keyDown` before each write a press makes, `keyWrote` after every write while a key holds the
+    // parameter, `keyUp` when the last one lets go. Kept apart from the run's writes: it is over at the release, and it
+    // is no part of what `held` carries through the history.
+    void keyDown(const IParameter& param) {
+        std::shared_ptr<RunWrite>& write = keys_[param.path()];
+        std::vector<float> now = baseOf(param);
+        if (write == nullptr || write->last.size() != now.size()) {
+            write = std::make_shared<RunWrite>(RunWrite{now, now});
+        } else {
+            write->authored = authoredOf(param, write->authored, write->last);
+            write->last = std::move(now);
+        }
+    }
+    void keyWrote(const IParameter& param) {
+        if (const auto it = keys_.find(param.path()); it != keys_.end()) {
+            it->second->last = baseOf(param);
+        }
+    }
+    void keyUp(const std::string& path) { keys_.erase(path); }
 
     // {path: what the author set} for every parameter that holds something else.
     [[nodiscard]] nlohmann::json held(const ParameterSet& params) const {
@@ -118,8 +145,24 @@ public:
     class Authored {
     public:
         Authored(const RunWrites& writes, ParameterSet& params) : params_(params) {
-            for (const auto& [path, write] : writes.writes_) {
-                IParameter* p = params.find(path);
+            apply(writes.keys_); // a key was pressed on top of whatever the run had written
+            apply(writes.writes_);
+        }
+        ~Authored() {
+            for (auto it = run_.rbegin(); it != run_.rend(); ++it) {
+                if (IParameter* p = params_.find(it->first); p != nullptr) {
+                    setBaseOf(*p, it->second);
+                }
+            }
+        }
+        [[nodiscard]] bool changed() const { return !run_.empty(); }
+        Authored(const Authored&) = delete;
+        Authored& operator=(const Authored&) = delete;
+
+    private:
+        void apply(const std::map<std::string, std::shared_ptr<RunWrite>>& writes) {
+            for (const auto& [path, write] : writes) {
+                IParameter* p = params_.find(path);
                 if (p == nullptr || p->componentCount() != write->last.size()) {
                     continue;
                 }
@@ -131,24 +174,14 @@ public:
                 }
             }
         }
-        ~Authored() {
-            for (const auto& [path, values] : run_) {
-                if (IParameter* p = params_.find(path); p != nullptr) {
-                    setBaseOf(*p, values);
-                }
-            }
-        }
-        [[nodiscard]] bool changed() const { return !run_.empty(); }
-        Authored(const Authored&) = delete;
-        Authored& operator=(const Authored&) = delete;
 
-    private:
         ParameterSet& params_;
         std::vector<std::pair<std::string, std::vector<float>>> run_;
     };
 
 private:
     std::map<std::string, std::shared_ptr<RunWrite>> writes_;
+    std::map<std::string, std::shared_ptr<RunWrite>> keys_;
 };
 
 } // namespace avgen::params

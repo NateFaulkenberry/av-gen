@@ -40,7 +40,7 @@ void MidiMapper::rebuild(const ControlMap& map, std::string_view sceneKey, MidiT
     // A gate whose mapping is leaving is released first (while its status row is still its own), so leaving a scene or
     // disabling a mapping never strands a held note.
     for (Entry& old : entries_) {
-        if (old.rt.heldCount == 0 && !old.rt.heldOverflow) {
+        if (!gateOpen(old.rt)) {
             continue;
         }
         const bool stays = std::any_of(resolved.begin(), resolved.end(), [&](const ResolvedMapping& r) {
@@ -308,15 +308,42 @@ void MidiMapper::pulse(Entry& e, float y, MidiTargets& targets, double nowSecond
     s.lastSeconds = nowSeconds;
 }
 
+void MidiMapper::noteKeyWrite(const Entry& e, MidiTargets& targets) const {
+    const std::string& path = e.binding.target.parameter;
+    if (path.empty()) {
+        return;
+    }
+    const bool held = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& other) {
+        return other.binding.kind == MidiBindKind::Note && !other.binding.toggle &&
+               other.binding.target.parameter == path && gateOpen(other.rt);
+    });
+    if (held) {
+        targets.keyWrote(path);
+    } else {
+        targets.keyUp(path);
+    }
+}
+
 void MidiMapper::releaseGate(Entry& e, MidiTargets& targets) {
     e.rt.heldCount = 0;
     e.rt.heldOverflow = false;
+    e.rt.releasePending = false;
     write(e, shape(e, 0.0f), targets, statuses_[e.status].lastSeconds);
+    noteKeyWrite(e, targets);
+}
+
+void MidiMapper::beginFrame(MidiTargets& targets) {
+    for (Entry& e : entries_) {
+        e.rt.pressed = false;
+        if (e.rt.releasePending) {
+            releaseGate(e, targets);
+        }
+    }
 }
 
 void MidiMapper::releaseAll(MidiTargets& targets) {
     for (Entry& e : entries_) {
-        if (e.rt.heldCount > 0 || e.rt.heldOverflow) {
+        if (gateOpen(e.rt)) {
             releaseGate(e, targets);
         }
     }
@@ -450,7 +477,13 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
                         e.rt.heldOverflow = true;
                     }
                 }
+                e.rt.releasePending = false; // pressed again: the key is down
+                e.rt.pressed = true;
+                if (!b.target.parameter.empty()) {
+                    targets.keyDown(b.target.parameter);
+                }
                 write(e, shape(e, b.velocity ? *raw : 1.0f), targets, nowSeconds);
+                noteKeyWrite(e, targets);
             } else {
                 std::uint8_t kept = 0;
                 for (std::uint8_t i = 0; i < e.rt.heldCount; ++i) {
@@ -461,8 +494,13 @@ int MidiMapper::apply(const MidiMessage& m, MidiTargets& targets, double nowSeco
                 e.rt.heldCount = kept;
                 if (kept == 0) {
                     // Every note of the range is up: the gate closes (a velocity-0 note-on arrives here as a NoteOff).
+                    // A tap whose press and release are in one frame closes on the next, so that it shows.
                     e.rt.heldOverflow = false;
-                    write(e, shape(e, 0.0f), targets, nowSeconds);
+                    if (e.rt.pressed) {
+                        e.rt.releasePending = true;
+                    } else {
+                        releaseGate(e, targets);
+                    }
                 }
                 s.held = e.rt.heldCount;
             }
