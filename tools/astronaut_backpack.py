@@ -9,10 +9,15 @@ the pack swings with the right leg, stands off the back and shrinks whenever the
 - gives every point of the pack to `spine_03` alone, so it is rigid and stays on the upper back;
 - eases the hose's weights from the pack to the waist, where it still joins the suit, and adds rings along its one
   straight run so that it can bend;
-- sets the pack 40 mm lower with a lid 20 mm flatter, so that the helmet can tip back over it.
+- sets the pack 40 mm lower with a lid 20 mm flatter, so that the helmet can tip back over it;
+- turns the shading normals of the pack's face towards the back straight down. That narrow gap is nearly
+  always in shade, but light that slipped between the arm's contact shadow and its shadow map landed there as a ragged
+  white patch. Facing down, it keeps the suit's colour and takes no light from above;
+- brings one point at the front of the pelvis 23 mm forward, level with the suit beside it. The step there cast a dark
+  scratch, and the file's own normals already shade it as level.
 
-Nothing else changes: nodes, skin, clips, materials and every other point keep their own bytes. The new attributes are
-appended to the file. `tools/make_astronaut_musicians.py` runs this on each astronaut it exports.
+Nothing else changes: nodes, skin, clips and every other point keep their own bytes. The new attributes are appended to
+the file. `tools/make_astronaut_musicians.py` runs this on each astronaut it exports.
 """
 import json
 import struct
@@ -24,6 +29,8 @@ CHEST = "spine_03"
 ON_PACK = (-0.211, 1.381, -0.204)  # a point on the pack's side; its weights are the pack's weights
 DOWN, TRIM, LID = 0.04, 0.02, 1.4955  # metres: how far the pack drops, how much its lid loses, where the lid starts
 EASE = (0.20, 0.56)  # metres down the hose: held by the pack up to the first, by the waist from the second
+FRONT = ((-0.215, 1.03, -0.0965), (0.215, 1.513, -0.0785))  # the pack's face towards the back, once it is lowered
+STEP, LEVEL = (0.0, 1.0, 0.066), 0.023  # the point at the front of the pelvis, and how far it comes forward
 RINGS = 14  # pieces the hose's straight run is cut into
 
 TYPES = {5121: "u1", 5123: "u2", 5125: "u4", 5126: "f4"}
@@ -147,6 +154,23 @@ def fix(source, target):
     height -= DOWN * carried
     data["NORMAL"][count:] /= np.linalg.norm(data["NORMAL"][count:], axis=1, keepdims=True)
 
+    # --- the step at the front of the pelvis, and the pack's face towards the back
+    place = data["POSITION"]
+    step = np.abs(place - np.array(STEP)).max(1) < 0.0015
+    place[step, 2] += LEVEL
+    corners = place[faces]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    facing = ((corners > FRONT[0]) & (corners < FRONT[1])).all((1, 2))
+    facing &= across[:, 2] > 0.2 * np.linalg.norm(across, axis=1)
+    if step.sum() != 4 or facing.sum() != 32:
+        raise SystemExit(f"{source}: {step.sum()} points at the pelvis step (4 expected), "
+                         f"{facing.sum()} faces on the pack's front (32 expected)")
+    corners = faces[facing].ravel()  # these faces get corners of their own, so that no neighbour's shading changes
+    faces[facing] = np.arange(corners.size).reshape(-1, 3) + len(place)
+    data = {name: np.concatenate([values, values[corners]]) for name, values in data.items()}
+    data["NORMAL"][-corners.size:] = 0, -1, 0
+    weights = np.concatenate([weights, weights[corners]])
+
     # --- four weights a point, and the untouched points' own numbers put back exactly
     joints = np.argsort(-weights, 1)[:, :4]
     values = np.take_along_axis(weights, joints, 1)
@@ -182,7 +206,8 @@ def fix(source, target):
     with open(target, "wb") as out:
         out.write(b"glTF" + struct.pack("<II", 2, 28 + len(text) + len(blob)))
         out.write(struct.pack("<I", len(text)) + b"JSON" + text + struct.pack("<I", len(blob)) + b"BIN\0" + bytes(blob))
-    return {"pack_points": int(solid.sum()), "hose_points": int((hose | stub).sum()), "added_points": len(added_weights)}
+    return {"pack_points": int(solid.sum()), "hose_points": int((hose | stub).sum()), "added_points": len(added_weights),
+            "shaded_faces": int(facing.sum())}
 
 
 if __name__ == "__main__":

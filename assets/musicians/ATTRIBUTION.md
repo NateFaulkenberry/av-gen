@@ -57,6 +57,8 @@ two FBX files).
     weights hold it with 45 % right thigh and 13 % chest, so it swung with the right leg and stood off the back.
     - The pack is now 100 % `spine_03`, sits 40 mm lower and has a lid 20 mm flatter, to clear the helmet.
     - Its hose bends from the pack to the waist, with 312 points added along its straight run.
+    - The pack's face towards the back is shaded as if it faced down (24 of its faces and 8 of the lid's), so that no
+      light spot shows in the gap, and one point at the front of the pelvis is 23 mm further forward.
     - `--no-backpack-fix` leaves it as supplied. A GLB exported before this fix is corrected in place of a rebuild with
       `python3 tools/astronaut_backpack.py old.glb new.glb`.
   - The skeleton and the mesh geometry are otherwise unchanged.
