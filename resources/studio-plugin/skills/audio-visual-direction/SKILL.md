@@ -62,6 +62,8 @@ happening in it for half a minute, the plan is too thin.
 
 - **Every main part can be seen.** Its response is clear at normal viewing size, where the eye already rests. A faint
   or distant one counts as missing.
+  So does one that only changes the brightness of a background or the texture of a surface: it is easily missed. Give a
+  main part a change of shape, position or size.
 - **When one part rests, another carries the picture.** Go through the song section by section and name what is moving
   in each. No section may answer "nothing", unless holding still is the point there.
 
@@ -111,9 +113,17 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
 - **Range**: decide the least and the most the target may be, by eye, then set gain, offset and clamp to stay inside.
   Some parameters have a hard top (lights do): a larger gain past it changes nothing, so check that the loud end moves.
   The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
+- **Threshold, then size.** `gain` runs before `threshold`, so raising it raises what gets through: multiply a `gate`'s
+  `thresholdLevel` by the same amount. `subtract` only works below a level of 1. For a large response to the top of a
+  signal, keep the threshold within 0-1 and set the size with `remap`.
+- **Silence is not zero.** A stem's bands (its bass, treble and the rest) are measured against the stem's own recent
+  level, so they still read something when it stops. The stem's `level` and `rms` do read 0: use one of those, or put
+  its `level` in `depthSource` so that the response closes when the part does.
 - **A burst grows.** Particles or shapes that all appear in one frame read as a flat patch or a flash. Let the number
   climb over several frames, start them small, and give them room to spread. A burst never covers what it celebrates:
   start it behind or beside the main subject, or keep it thin enough to see through.
+- **A lens or warp moves the whole picture.** An effect that bends the image on the screen shifts everything in it at
+  once, so a small quick change is a jump. Change it slowly, and compare neighbouring frames while it changes.
 - **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
 - A phase signal (the position within the beat) runs up and then jumps back to zero. On something that moves or shines
   steadily, that jump shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
@@ -152,9 +162,16 @@ You cannot watch it play. These checks catch most of what goes wrong.
 
 - `render.capture {history: "play"}` in the quietest passage, the loudest, and just before and just after each planned
   moment. The before and after must differ in the way you planned; the quiet frame must be good on its own.
+- Read what your responses do over the whole song before you render any of it: `sequencer.set_playhead` to 0, then
+  `transport.step` a second or less at a time, with `parameter.get` on what you drive. It plays every frame without
+  drawing, so a whole song takes seconds. Look for a value that sits at an end, never moves, or moves in silence. Where
+  stepping is not offered, look at more frames instead.
 - If you moved the camera or changed its path: a frame every few seconds along the whole path. A small sideways change
   can take it through a column, and the picture is then black for seconds between two good moments.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
+- Before you finish, render the planned biggest moment and the two next strongest passages at the same settings and
+  compare them. The biggest must clearly win on how much of the picture changes, not only contain something new. If it
+  doesn't, hold the others back or enlarge it.
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
 - Find each main part's response in a rendered clip at its final size, without zooming in. Thin shapes far away, or seen
