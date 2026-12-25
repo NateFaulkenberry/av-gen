@@ -1161,13 +1161,16 @@ Output schema: `{"additionalProperties":true,"properties":{"masterGain":{"descri
 
 MCP name `modulation_create`. Class `rebind`. Permissions: none. Requires: nothing. Since API 3. Flags: mutatesProject, idempotent, undoable.
 
-Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's value: add adds amount x signal, multiply multiplies the value by it, replace overwrites it, min and max bound it. Every route on one parameter applies in op order -- replace, multiply, add, min, max -- and in creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project file's route has under "chain" (docs/api/README.md, "Stems, signals and modulation"). The route is bound immediately and the result says whether it resolved.
+Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's value: add adds amount x signal, multiply multiplies the value by it, replace overwrites it, min and max bound it. Every route on one parameter applies in op order -- replace, multiply, add, min, max -- and in creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project file's route has under "chain" (docs/api/README.md, "Stems, signals and modulation"). The route is bound immediately and the result says whether it resolved. Subtract rescales by 1 - thresholdLevel, and from a level of 1 up it only switches, like binary: keep the thresholded signal within 0..1 and make it large with remap. 'depthSource' lets a second signal open and close the route.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `amount` | number |  | >= -8.0, <= 8.0 | Depth; negative inverts |
 | `chain` | object |  |  |  |
 | `component` | integer |  | >= 0.0, <= 3.0 | Drive only this component (0-based) |
+| `depthMax` | number |  |  | The effect's share when depthSource reads 1 (default 1) |
+| `depthMin` | number |  |  | The effect's share when depthSource reads 0 (default 0) |
+| `depthSource` | string |  |  | A signal the route's effect follows: it is scaled by depthMin + (depthMax - depthMin) x this signal, so a second part can open or close the first. Empty: always full depth |
 | `op` | string, one of `add`, `multiply`, `replace`, `min`, `max` |  |  | How it combines |
 | `polarity` | string, one of `unipolar`, `bipolar` |  |  | Bipolar maps 0..1 to -1..1 first |
 | `source` | string | yes |  | Signal name from signal.list, e.g. 'audio.bass' |
@@ -1193,12 +1196,15 @@ Output schema: `{"additionalProperties":true,"properties":{"amount":{"descriptio
 
 MCP name `modulation_set_route`. Class `rebind`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
 
-Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.
+Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source`, `target` or `depthSource` with its range (an empty depthSource removes it). Only the fields you pass change. Fixed depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `chain` | object |  |  |  |
 | `component` | integer |  | >= -1.0, <= 3.0 | Drive only this component (0-based); -1 drives all |
+| `depthMax` | number |  |  | The effect's share when depthSource reads 1 (default 1) |
+| `depthMin` | number |  |  | The effect's share when depthSource reads 0 (default 0) |
+| `depthSource` | string |  |  | A signal the route's effect follows: it is scaled by depthMin + (depthMax - depthMin) x this signal, so a second part can open or close the first. Empty: always full depth |
 | `index` | integer | yes | >= 0.0 | Route index from modulation.list |
 | `op` | string, one of `add`, `multiply`, `replace`, `min`, `max` |  |  | How it combines |
 | `polarity` | string, one of `unipolar`, `bipolar` |  |  | Bipolar maps 0..1 to -1..1 first |
@@ -2172,6 +2178,7 @@ Key a parameter at a time, creating the track if it does not exist. Times are se
 |---|---|---|---|---|
 | `component` | integer |  | >= 0.0, <= 3.0 | Key only this component (0-based) |
 | `interp` | string, one of `step`, `linear`, `smooth`, `easein`, `easeout`, `easeinout`, `bezier` |  |  | Interpolation leaving this key |
+| `loopLength` | number |  | >= 0.0 | Repeat the whole track after this long, in its time base; 0 plays it once. Omit to leave the track's loop as it is |
 | `mode` | string, one of `replace`, `add`, `multiply` |  |  | How the track meets the base value |
 | `target` | string | yes |  | Parameter path to animate |
 | `time` | number | yes |  | Key time, in the chosen time base |

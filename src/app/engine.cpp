@@ -3228,6 +3228,13 @@ void Engine::seekSeconds(double seconds) {
     // while the playhead sat somewhere else is how a seek past the end used to leave the two
     // disagreeing about where the piece was.
     const double target = transport_.seek(seconds);
+    // ADR-3208: a host that runs no frames reads and steps from the instant it holds. Offline that instant is the
+    // playhead (the transport follows renderTime), so left behind it put the playhead back where it had been on the
+    // next read or step. Live, the world clock is its own; what the frame publishes is still out of date.
+    if (mode_ == EngineMode::Offline) {
+        lastRenderTime_ = target;
+    }
+    settledOnce_ = false;
     if (player_) {
         player_->seekSeconds(target);
     }
