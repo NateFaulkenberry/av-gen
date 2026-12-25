@@ -779,7 +779,12 @@ Result<void> RenderJob::startOutputs() {
         vs.backend = settings_.backend;
         vs.quality = settings_.quality;
         if (settings_.muxAudio && engine_->hasAudio()) {
-            vs.audio = engine_->audioPath();
+            auto audio = RenderAudio::of(*engine_); // ADR-3240
+            if (!audio) {
+                return std::unexpected(audio.error());
+            }
+            videoAudio_ = std::move(*audio);
+            vs.audio = videoAudio_.file();
             vs.audioOffsetSeconds = settings_.startSeconds;
         }
         auto writer = assets::openVideoWriter(output_, vs);
