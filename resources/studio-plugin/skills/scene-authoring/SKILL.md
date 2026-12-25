@@ -255,6 +255,50 @@ slow attack and release; bass to structural scale, treble to emission, spectral 
 envelope to impulses, `beat.pulse` and `beat.bar` to cyclic motion. Every route is an ordinary route, so the same map
 drives the live window and an offline render identically.
 
+## A live scene
+
+A live scene reacts to what is played into it: audio from an input, and MIDI from a controller or keyboard.
+
+1. **Make the project live.** `project.set_live_mode {live: true}`. Until then `response.*` and `notes.*` never move, and
+   a route from them says so (`dead`). It opens no microphone or input and starts nothing: tell the person to choose the
+   audio input in Show setup (Live sonic input) and to press play.
+2. **Use the signals that are made for it.** `response.level`, `response.levelSlow` and `response.intensity` for energy,
+   `response.bass` for weight, `response.onset` for hits, `response.sustain` for held sound; `notes.velocity`,
+   `notes.active`, `notes.pitch` and `notes.noteOn` for what is played on a keyboard. They follow the loudness of
+   whatever comes in, so they need no tuning for the level of an input. `signal.list` gives `cannotRun` for a signal
+   that holds still in this project.
+3. **Give the person knobs.** A macro knob (`signal.create_source` kind `macro`, with `settings: {knobs: [{name}]}`; each
+   knob is the parameter `macros/<name>` and the signal `macro.<name>`) is one control that routes fan out to many
+   targets. `midi.add_mapping {number: 1, parameter: "macros/<name>"}` puts it on controller 1. A named control
+   channel (`midi.set_channel`, then `midi.add_mapping` with
+   `control`) is read by routes as `control.<name>` and can rest at a value until the knob moves. Notes, note ranges,
+   the pitch wheel and pressure map the same way (`kind`).
+4. **The person's mappings are theirs.** `midi.list_mappings` shows who made each. Add your own beside them; change or
+   remove one of theirs only when they ask. Devices, OSC, app actions and their controller rig are not yours to set:
+   say what you would like and leave it to them.
+5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
+   the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
+6. **Check without a live input.** Read `modulation.list`: every route should be `live` (a headless session reports
+   `hazard`, "only while played live", which is expected). For each response route, set the target by hand to what the
+   signal at 0 and at its peak would make it (the base, and base plus `amount`) and `render.capture` both, to see that
+   the difference is visible and not too much. Put the values back. Say plainly that you have not heard it: only the
+   person, with sound and hardware, can judge the timing.
+
+### Playing a scene from a keyboard
+
+- **One knob per key.** Make a macro knob for each key (`signal.create_source` kind `macro`, all the knobs in one
+  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to, parameter: "macros/key_{note}"}` puts each note on its
+  own knob (a piano's 88 keys are notes 21 to 108). Each effect can then be tried with `parameter.set` on its knob and
+  captured, without a keyboard.
+- **Wire them in one call.** `modulation.create_many` takes the whole list of routes. Read `notLive` in the answer.
+- **Tap and hold on one key.** Give the knob two routes: a quick one (no smoothing, or a short `decayMs` for a tail) that
+  answers a tap, and one with a slow `chain.attackMs` (a second or more) to another target that only a held key reaches.
+- **Chords and length.** `notes.polyphony` (how many are down), `notes.held` (how long the longest has been down) and
+  `notes.release` (a key let go, stronger the longer it was held) move only in a live project.
+- **All keys at once must still read.** Add what every key can push a shared setting by, and keep the worst case in
+  range: use `op: "max"` where several keys drive one target, or a small `amount`, and capture with every knob at 1.
+- **Put the knobs back to 0 before saving**, and do not save while a key is held: the save keeps the value it has.
+
 ## Files you can read
 
 - The project folder: list it (Glob), search it (Grep) and Read any file in it. The person's attachments are in

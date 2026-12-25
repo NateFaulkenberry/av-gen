@@ -1305,17 +1305,8 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     if (nlohmann::json feeds = feeds_.toJson(); !feeds.empty()) {
         doc["feeds"] = std::move(feeds);
     }
-    // ADR-1020: the `sonic` block as it was loaded, with its notes path written relative to this file.
-    if (sonic_) {
-        nlohmann::json block = sonic_->document;
-        if (!sonic_->notesPath.empty()) {
-            const std::string rel = relativeTo(sonic_->notesPath, dir);
-            if (block.contains("notes") && block["notes"].is_object()) { // ADR-1667: the object form, kept
-                block["notes"]["path"] = rel;
-            } else {
-                block["notes"] = rel;
-            }
-        }
+    // ADR-1020: the `sonic` block (`sonicBlockJson`).
+    if (nlohmann::json block = sonicBlockJson(dir); !block.is_null()) {
         doc["sonic"] = std::move(block);
     }
     // ADR-1084, ADR-1100: the live block, each field only when stated (`liveBlockJson`).
@@ -3336,8 +3327,10 @@ constexpr std::string_view kPatchableBlocks[] = {"live",      "feeds",   "assets
 // (`project.set_creative_direction` and the person's own route own it, behind the rule that an agent never changes the
 // person's text).
 // The director's aim table and its continuous take (ADR-3242) ride with the cut: camera.direct and its siblings own them.
-constexpr std::string_view kSnapshotOnlyBlocks[] = {"shaders", "creativeDirection", "songAnalysis", "cameraAimFollow",
-                                                   "cameraContinuousTake"};
+// ADR-3320: the `sonic` block (project.set_live_mode owns it) and the assistant-editable part of the control map (the
+// midi.* tools own it; the OSC settings, the devices, the scene's defaults and the rig are never part of it).
+constexpr std::string_view kSnapshotOnlyBlocks[] = {"sonic", "shaders", "creativeDirection", "songAnalysis",
+                                                   "cameraAimFollow", "cameraContinuousTake", "midiMappings"};
 
 // The file an `assets.*` entry names, resolved against the project's folder. Empty when it names none.
 std::filesystem::path blockFile(const nlohmann::json& item, const std::filesystem::path& dir) {
@@ -3430,6 +3423,23 @@ Result<std::vector<audio::StemSource>> readStemsBlock(const nlohmann::json& valu
 
 } // namespace
 
+nlohmann::json Engine::sonicBlockJson(const std::filesystem::path& dir) const {
+    if (!sonic_) {
+        return nlohmann::json();
+    }
+    // As it was loaded, with its notes path written relative to the project.
+    nlohmann::json block = sonic_->document;
+    if (!sonic_->notesPath.empty()) {
+        const std::string rel = relativeTo(sonic_->notesPath, dir);
+        if (block.contains("notes") && block["notes"].is_object()) { // ADR-1667: the object form, kept
+            block["notes"]["path"] = rel;
+        } else {
+            block["notes"] = rel;
+        }
+    }
+    return block;
+}
+
 std::span<const std::string_view> Engine::patchableProjectBlocks() { return kPatchableBlocks; }
 std::span<const std::string_view> Engine::snapshotOnlyProjectBlocks() { return kSnapshotOnlyBlocks; }
 
@@ -3492,6 +3502,12 @@ nlohmann::json Engine::projectBlock(std::string_view key) const {
     }
     if (key == "shaders") {
         return shadersBlockJson(dir); // ADR-3186
+    }
+    if (key == "sonic") {
+        return sonicBlockJson(dir); // ADR-3320
+    }
+    if (key == "midiMappings") {
+        return control::midiMappingsBlock(controlHub_.map()); // ADR-3320
     }
     if (key == "creativeDirection") {
         return creativeDirection_.toJson(); // ADR-3203: null when no field has text
@@ -3628,6 +3644,17 @@ Result<void> Engine::checkProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return checkShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "sonic") {
+        if (value.is_null()) {
+            return {};
+        }
+        auto r = sonic::SonicSetup::fromJson(value, dir); // ADR-3320
+        return r ? Result<void>{} : std::unexpected(r.error());
+    }
+    if (key == "midiMappings") {
+        control::ControlMap scratch;
+        return control::applyMidiMappingsBlock(scratch, value); // ADR-3320
     }
     if (key == "creativeDirection") {
         auto r = params::CreativeDirection::fromJson(value); // ADR-3203
@@ -3808,6 +3835,36 @@ Result<void> Engine::applyProjectBlock(std::string_view key, const nlohmann::jso
     }
     if (key == "shaders") {
         return applyShadersBlock(value, dir); // ADR-3186
+    }
+    if (key == "sonic") {
+        return applySonicBlock(value, dir); // ADR-3320
+    }
+    if (key == "midiMappings") {
+        control::ControlMap& map = controlHub_.map(); // ADR-3320: in place, so no device is closed or reopened
+        if (control::midiMappingsBlock(map) == value) {
+            return {};
+        }
+        const std::vector<control::ControlMap::Channel> was = map.channels();
+        if (auto r = control::applyMidiMappingsBlock(map, value); !r) {
+            return r;
+        }
+        controlHub_.mappingsChanged();
+        // A channel nothing declares or drives any more leaves the control source too, so an undone declaration is
+        // not saved.
+        const std::vector<control::ControlMap::Channel> now = map.channels();
+        for (const auto& c : was) {
+            if (std::none_of(now.begin(), now.end(), [&](const auto& n) { return n.name == c.name; })) {
+                controlSource().removeChannel(c.name);
+            }
+        }
+        ensureControlSource();
+        for (const auto& c : now) {
+            if (!c.event && map.restFor(c.name) == nullptr) {
+                controlSource().setRest(c.name, 0.0f); // a rest that was taken away
+            }
+        }
+        rebind(); // a new channel is on the bus, and routes from it bind
+        return {};
     }
     if (key == "creativeDirection") {
         auto parsed = params::CreativeDirection::fromJson(value); // ADR-3203

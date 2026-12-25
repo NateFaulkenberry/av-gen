@@ -144,6 +144,10 @@ struct MidiBinding {
     MidiEncoder encoder = MidiEncoder::Absolute; // ControlChange only
     BindingTarget target;
 
+    // ADR-3320: set on a mapping the assistant made: a fingerprint of the mapping as it wrote it. Empty, or no longer
+    // matching (the person edited, re-learned, duplicated or switched it), means the mapping is the person's.
+    std::string assistant;
+
     // A user record that could not be read: kept verbatim (and written back verbatim) and never applied.
     std::string invalidRaw;
     std::string invalidReason;
@@ -235,6 +239,24 @@ struct ControlMap {
 [[nodiscard]] nlohmann::json midiBindingToJson(const MidiBinding& binding);
 [[nodiscard]] Result<MidiBinding> midiBindingFromJson(const nlohmann::json& json, MidiScope defaultScope,
                                                       std::vector<std::string>* warnings);
+
+// ADR-3320: who a user mapping belongs to. A mapping carries the assistant's fingerprint only while nothing has
+// changed since the assistant wrote it.
+[[nodiscard]] std::string midiAssistantStamp(const MidiBinding& binding);
+[[nodiscard]] bool midiMadeByAssistant(const MidiBinding& binding);
+
+// ADR-3320: the part of a control map the project's editing tools write -- {"mappings": [...], "channels": [...]}, null
+// when both are empty. The OSC settings, the devices, the scene's defaults and the rig are not in it, so restoring it
+// cannot change them.
+[[nodiscard]] nlohmann::json midiMappingsBlock(const ControlMap& map);
+// Puts `block` into `map` (read by ControlMap::fromJson, so an unreadable record is kept and never applied).
+[[nodiscard]] Result<void> applyMidiMappingsBlock(ControlMap& map, const nlohmann::json& block);
+// An undo or redo step from `from` to `to`, applied to what the map holds now: only the mappings and channels that the
+// step changed move, and one changed by hand since is left as it is.
+[[nodiscard]] nlohmann::json mergeMidiMappingsBlock(const nlohmann::json& live, const nlohmann::json& from,
+                                                    const nlohmann::json& to);
+// A rollback to `target`: the person's mappings made since (and the channels they use) are kept.
+[[nodiscard]] nlohmann::json keepPersonsMidiMappings(const nlohmann::json& live, const nlohmann::json& target);
 
 // ADR-1700: the state of every mapping in a map for one scene, and the active ones in the order they apply.
 enum class MidiMappingState : std::uint8_t {

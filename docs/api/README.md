@@ -202,6 +202,17 @@ influences per vertex, skinned animation only; no morph targets, no node animati
 name your materials. The whole contract, and what each unsupported feature does to an import:
 [api/gltf-export.md](api/gltf-export.md). An export is right when `asset.import`'s `import.warnings` is empty.
 
+## Live scenes
+
+`project.set_live_mode {live: true}` makes the open project follow live audio and MIDI (`response.*`, `notes.*`).
+It opens no device and starts nothing: the person chooses the audio input in Show setup. `midi.add_mapping` maps a
+controller, note, pitch wheel or pressure to a parameter, a macro knob or a control channel (`midi.set_channel`
+declares one, and routes read it as `control.<name>`). `midi.add_key_mappings` maps a note range key by key, each
+note to its own target, and `modulation.create_many` creates up to 512 routes at once; both are one undo step and all or
+nothing. `midi.list_mappings` says whose each mapping is; the person's are
+changed only by id, and devices, OSC, app actions and the controller rig are not reachable. A route from a signal that
+cannot run in the project is `dead` or `hazard`, with the reason.
+
 ## Stems, signals and modulation
 
 The music drives the picture through **signals** and **routes**.

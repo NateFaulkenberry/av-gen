@@ -444,6 +444,56 @@ void addModulationTests(std::vector<TestDef>& out) {
             .cleanup("no routes", [](Driver& d) { return arrange(d, {}); })
             .take());
 
+    // The live tools as the assistant calls them (ADR-3320), in the running Studio: the signals go live, the mapping is
+    // the MIDI panel's, and nothing of the machine's is opened or started. The saved input is a name no device has, so an
+    // attempt to open it would say so in the status line.
+    out.push_back(
+        T("modulation.assistant-live-mode", "modulation", "Live mode switched on by the assistant opens no audio input and starts nothing")
+            .screen("Advanced")
+            .component("live input")
+            .expect("after project.set_live_mode live: true, live signals are computed, the saved audio input has not been "
+                    "opened, the transport has not started, and undo switches them off")
+            .step("project", needProject, 20.0)
+            .step("a saved input, and the assistant makes the project live",
+                  [](Driver& d) {
+                      d.setSavedAudioInput("no-such-input (e2e)");
+                      d.advancedPanel()->setStatus("");
+                      std::string err;
+                      (void)d.callAssistantTool("project.set_live_mode", {{"live", true}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("project.set_live_mode: " + err);
+                  })
+            .frames("the application looks at it", 20)
+            .check("live, and nothing opened or started",
+                   [](Driver& d) -> std::optional<std::string> {
+                       Engine& engine = *d.engine();
+                       if (!engine.liveSonic()) {
+                           return "live input is not running";
+                       }
+                       if (engine.hasLiveInput()) {
+                           return "an audio input is open";
+                       }
+                       if (d.advancedPanel()->statusMessage().find("no-such-input") != std::string::npos) {
+                           return "the saved audio input was opened: " + d.advancedPanel()->statusMessage();
+                       }
+                       if (engine.isPlaying()) {
+                           return "the transport started";
+                       }
+                       return std::nullopt;
+                   })
+            .step("undo", [](Driver& d) { return d.key("Cmd+Z"); })
+            .frames("settle", 6)
+            .check("live input is off again",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.engine()->liveSonic() ? std::optional<std::string>("still live after undo") : std::nullopt;
+                   })
+            .check("no error logged", noErrorsLogged)
+            .cleanup("no saved input",
+                     [](Driver& d) {
+                         d.setSavedAudioInput("");
+                         return StepResult::done();
+                     })
+            .take());
+
     // A source an agent makes with signal.create_source is the rack the Sources tab draws: it shows there, with its signal,
     // and the tab's own x takes it away again. The source is made by the tool; the tab is opened and read with the pointer.
     out.push_back(
