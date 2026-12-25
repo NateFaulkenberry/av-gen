@@ -13651,10 +13651,10 @@
         "idempotent": true,
         "liveShow": "never",
         "liveShowWhy": "a navigation mesh build is a long job, and the crowd is installed again afterwards",
-        "mutatesProject": false,
+        "mutatesProject": true,
         "mutatesSession": false,
         "permissions": [],
-        "readOnly": true,
+        "readOnly": false,
         "requirements": [
           "composition"
         ],

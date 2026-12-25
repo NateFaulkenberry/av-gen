@@ -1220,7 +1220,7 @@ Output schema: `{"additionalProperties":true,"properties":{"navigation":{"descri
 
 ### `nav.build`: Build the navigation mesh again
 
-MCP name `nav_build`. Class `job`. Permissions: none. Requires: `composition`. Since API 4. Flags: readOnly, idempotent.
+MCP name `nav_build`. Class `job`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent.
 
 Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show. The mesh is made from the project and is no part of it, so a build leaves no undo step.
 

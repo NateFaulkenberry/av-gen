@@ -199,7 +199,7 @@ MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `do
 | `view_get_state` | `view.get_state` | yes |  | yes |
 | `view_set_mode` | `view.set_mode` |  |  | yes |
 | `nav_get_state` | `nav.get_state` | yes |  | yes |
-| `nav_build` | `nav.build` | yes |  | yes |
+| `nav_build` | `nav.build` |  |  | yes |
 | `nav_set_surface` | `nav.set_surface` |  |  | yes |
 | `nav_set_wall` | `nav.set_wall` |  |  | yes |
 | `nav_remove_wall` | `nav.remove_wall` |  |  | yes |

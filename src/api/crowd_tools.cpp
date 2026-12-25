@@ -215,9 +215,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
         [] {
             ai::ToolAnnotations a = editAnn();
             a.executionClass = ai::ExecutionClass::Job;
-            a.mutatesProject = false; // the mesh is made from the project and no part of it
-            a.readOnly = true;
-            a.undoable = false;
+            a.undoable = false; // the mesh is made from the project and no part of it; who may build it is who may edit
             return ai::withLive(a, ai::LiveShow::Never, kWhyBuild);
         }(),
         schema::object({{"navigation", anything("The surface after the build")}, {"wallMs", schema::number("Wall time, ms")}},

@@ -47,7 +47,8 @@ back only part. Every one of these tools said in its contract that it can be und
 - A background colour is changed where the scene stands (`Composition::takeInPlace`). Other keys can join it there.
 - Crowd settings chosen in a scene where nobody walks yet are written with the scene; they were dropped, so a save lost
   them and an undo had no step.
-- `nav.build` and `project.create_snapshot` change nothing in the project, so they are not undoable and say so.
+- `nav.build` and `project.create_snapshot` leave nothing to undo, so they are not undoable and say so. Building the mesh still
+  counts as an edit for permissions: only who may change the project may run it.
 - An effect's timing keeps the number its author wrote while its parameter still holds it to a float.
 - A terrain's ground settings (`groundGlow`, its colour, scale and coverage, `groundMottle`) are written with the scene. They
   were read and never written, so a saved generated world lost its ground glow.
