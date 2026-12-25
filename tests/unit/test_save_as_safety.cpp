@@ -8,9 +8,11 @@
 #include "api/session.hpp"
 #include "app/edit_capture.hpp"
 #include "app/engine.hpp"
+#include "assets/image.hpp"
 #include "audio/audio_file.hpp"
 #include "graph/graph.hpp"
 #include "scene/composition.hpp"
+#include "support/gltf_fixture.hpp"
 #include "support/height_png.hpp"
 #include "ui/edit_history.hpp"
 
@@ -337,7 +339,143 @@ TEST_CASE("Save As refuses when the new scene would open without one of its node
     INFO(messageOf(r));
     CHECK_FALSE(r.success);
     CHECK(messageOf(r).find("hills.png") != std::string::npos);
+    CHECK(messageOf(r).find("Save still works") != std::string::npos);
     CHECK(tree(rig.work) == folder);
+}
+
+// The scene file is in another folder than the project here, so an edit the project cannot hold makes the save write a new
+// one; without such an edit only the project is written.
+TEST_CASE("Save keeps the work while a file the scene needs is missing", "[saveas][api][adr3278]") {
+    for (const bool sceneEdited : {false, true}) {
+        for (const bool profile : {false, true}) {
+            DYNAMIC_SECTION((profile ? "a profile" : "a height image") << (sceneEdited ? ", with the scene to write" : ", project only")) {
+                Rig rig("keeps_work");
+                const fs::path image = rig.work / "tide" / "hills.png";
+                testsupport::writeHeightPng16(image, 9, 9, [](auto, auto) { return 0.5; });
+                json scene = json::parse(readText(rig.scene));
+                scene["nodes"].push_back(json{{"name", "land"},
+                                              {"kind", "terrain"},
+                                              {"position", {1.0, 2.0, 3.0}},
+                                              {"world", {{"heightImage", "../hills.png"}, {"size", {64.0, 64.0}}}}});
+                put(rig.scene, scene.dump());
+                rig.ok("project.open", json{{"path", rig.project.string()}});
+                const json land = rig.engine.composition()->toJson().at("nodes").at(1);
+                const fs::path file = profile ? rig.profile : image;
+                const fs::path away = rig.root / "away";
+                if (sceneEdited) {
+                    rig.ok("document.patch", json{{"document", "scene"},
+                                                  {"patch", json::array({json{{"op", "add"}, {"path", "/environment/background"}, {"value", {0.125, 0.0, 0.0}}}})}});
+                }
+                fs::rename(file, away);
+                rig.ok("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.5}});
+                rig.ok("project.save", json::object());
+                rig.ok("project.save", json::object()); // twice, in the session that still holds what is missing
+                if (sceneEdited) {                      // and it writes the names the new scene file has
+                    CHECK(rig.engine.composition()->toJson() == json::parse(readText(rig.work / "tide" / "tide.scene.json")));
+                }
+
+                // Opened, edited and saved while it is missing.
+                rig.ok("project.open", json{{"path", rig.project.string()}});
+                rig.ok("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 1.25}});
+                rig.ok("project.save", json::object());
+
+                fs::rename(away, file);
+                const auto opened = rig.ok("project.open", json{{"path", rig.project.string()}, {"ifDirty", "discard"}});
+                CHECK_FALSE(opened.result.contains("unresolved"));
+                REQUIRE(rig.engine.composition() != nullptr);
+                CHECK(rig.engine.composition()->findNode("land") != nullptr);
+                json now = rig.engine.composition()->toJson();
+                CHECK(now.at("entities").size() == 1);
+                json back = now.at("nodes").at(1);
+                back["world"]["heightImage"] = land.at("world").at("heightImage"); // the same file, named from the scene's folder
+                CHECK(back == land);
+                if (sceneEdited) {
+                    CHECK(now.at("environment").at("background").at(0) == 0.125);
+                }
+                CHECK(rig.engine.params().find("camera/exposure/compensation")->baseComponent(0) == 1.25f);
+            }
+        }
+    }
+}
+
+// The reader keeps a node whose model is missing as it was written, with a key this build does not know: that stands in for a
+// kind of file reference nobody has listed yet.
+TEST_CASE("Save As refuses to lose a file named by something it does not know", "[saveas][api][adr3278]") {
+    Rig rig("unknown_kind");
+    put(rig.work / "tide" / "reels" / "sea.film", "a film");
+    json scene = json::parse(readText(rig.scene));
+    scene["nodes"].push_back(json{{"name", "screen"}, {"kind", "gltf"}, {"asset", "../gone.glb"}, {"film", "../reels/sea.film"}});
+    put(rig.scene, scene.dump());
+    rig.ok("project.open", json{{"path", rig.project.string()}});
+    const auto folder = tree(rig.work);
+    const json before = rig.session();
+    const json to{{"path", (rig.work / "moved" / "copy.json").string()}};
+    const auto r = rig.call("project.save_as", to);
+    INFO(messageOf(r));
+    CHECK_FALSE(r.success);
+    CHECK(messageOf(r).find("../reels/sea.film") != std::string::npos);
+    CHECK(tree(rig.work) == folder);
+    CHECK(rig.session() == before);
+
+    // Missing before the save, it does not stop one.
+    fs::remove(rig.work / "tide" / "reels" / "sea.film");
+    rig.ok("project.save_as", to);
+}
+
+TEST_CASE("Save As goes ahead when a file was missing already, and names it", "[saveas][api][adr3278]") {
+    Rig rig("missing_already");
+    const fs::path image = rig.work / "tide" / "grain.png";
+    json scene = json::parse(readText(rig.scene));
+    scene["materialPrograms"] = json::array(
+        {json{{"name", "stone"},
+              {"ops", json::array({json{{"kind", "constant"}, {"dst", 0}, {"constant", {0.5, 0.5, 0.5, 1.0}}}})},
+              {"baseColor", 0},
+              {"textures", json::array({json{{"name", "grain"}, {"path", "../grain.png"}, {"colorSpace", "srgb"}}})}}});
+    // A node left out when the scene was opened is not a reason either.
+    scene["nodes"].push_back(json{{"name", "stone"}, {"kind", "gltf"}, {"asset", "../gone.glb"}});
+    put(rig.scene, scene.dump());
+    fs::remove(rig.work / "tide" / "audio" / "song.wav");
+    rig.ok("project.open", json{{"path", rig.project.string()}});
+    REQUIRE(rig.engine.composition() != nullptr);
+    const auto r = rig.ok("project.save_as", json{{"path", (rig.work / "moved" / "copy.json").string()}});
+    const std::string missing = r.result.at("missing").dump();
+    INFO(missing);
+    CHECK(r.result.at("missing").size() == 3);
+    CHECK(missing.find("song.wav") != std::string::npos);
+    CHECK(missing.find("grain.png") != std::string::npos);
+    CHECK(missing.find("gone.glb") != std::string::npos);
+}
+
+TEST_CASE("A project whose pictures an older Save As put in assets/textures opens and saves", "[saveas][api][adr3278]") {
+    Rig rig("older_layout");
+    const std::vector<std::uint8_t> px(4 * 4 * 4, 200);
+    for (const char* at : {"assets/textures", "art/materials"}) { // the older one kept both
+        fs::create_directories(rig.work / "tide" / at);
+        REQUIRE(assets::writePng(rig.work / "tide" / at / "grain.png", 4, 4, px).has_value());
+    }
+    fs::copy_file(testsupport::writeTriangleGlb("older_" + std::to_string(getpid())), rig.work / "tide" / "assets" / "tri.glb");
+    json scene = json::parse(readText(rig.scene));
+    scene["nodes"].push_back(json{{"name", "tri"},
+                                  {"kind", "gltf"},
+                                  {"asset", "assets/tri.glb"},
+                                  {"materialTextures", {{"material0", {{"baseColor", {{"asset", "assets/textures/grain.png"}}}}}}}});
+    scene["entities"][0]["profile"] = "entities/craft.profile.json";
+    put(rig.work / "tide" / "tide.scene.json", scene.dump());
+    json project = json::parse(readText(rig.project));
+    project["assets"]["scene"]["path"] = "tide.scene.json";
+    put(rig.project, project.dump());
+    const auto whole = [&](const fs::path& folder, const std::string& name) {
+        const auto opened = rig.ok("project.open", json{{"path", (folder / (name + ".json")).string()}, {"ifDirty", "discard"}});
+        CHECK_FALSE(opened.result.contains("unresolved"));
+        rig.ok("project.save", json::object());
+        const json saved = json::parse(readText(folder / (name + ".scene.json")));
+        CHECK(saved.at("nodes").at(1).at("materialTextures").at("material0").at("baseColor").at("asset") == "assets/textures/grain.png");
+        CHECK(fs::is_regular_file(folder / "assets/textures/grain.png"));
+    };
+    whole(rig.work / "tide", "tide");
+    const auto forked = rig.ok("project.save_as", json{{"path", (rig.work / "moved" / "moved.json").string()}});
+    CHECK(forked.result.at("missing").empty());
+    whole(rig.work / "moved", "moved");
 }
 
 TEST_CASE("Save As does not write through a link inside its folder", "[saveas][api][adr3278]") {

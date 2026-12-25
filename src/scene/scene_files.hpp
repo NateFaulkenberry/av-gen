@@ -7,6 +7,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <string>
+#include <utility>
 
 namespace avgen::scene {
 
@@ -29,6 +32,15 @@ using SceneFileVisitor = std::function<void(const SceneFileRef&)>;
 // `namingFolder` is the folder the document is in; the entity profile library is read from there, because an entity's
 // `profile` is a name of that library before it is a file, and a name is not visited.
 void forEachSceneFile(nlohmann::json& scene, const std::filesystem::path& namingFolder, const SceneFileVisitor& visit);
+
+// Names to write in place of those a scene was read with, where it cannot be read again under the new ones: a save has moved
+// it and a file it needs is missing.
+struct SceneFileNames {
+    std::filesystem::path folder; // where the names it was read with are found from
+    std::map<std::pair<SceneFileRef::Base, std::string>, std::string> names;
+
+    void apply(nlohmann::json& scene) const;
+};
 
 // The same for the other documents that name files. A graph's `subgraph` that is a library name is visited too; the
 // caller finds no such file and leaves it.

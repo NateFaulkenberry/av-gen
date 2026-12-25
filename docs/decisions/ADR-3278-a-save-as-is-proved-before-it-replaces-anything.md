@@ -18,6 +18,13 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
   before the fourth step.
 - **"It opens" means whole.** The reader leaves out a node it cannot make and only warns, so the proof also asks for every node of the scene.
   A refusal names the file that is missing, by its name and the folder it was in.
+- **No file is lost on the way, whatever names it.** The reader only warns about a missing picture and says nothing of a missing night map. So
+  every text of the scene that meant a file before the save has to mean one after it, or the save is refused by that name. This does not
+  use the list below, so it also covers a kind of reference that somebody adds and forgets to list.
+- **What was missing already does not stop a Save As**, unless the scene cannot open whole without it. The result lists it, and Studio says it
+  once. In that one case Save As is refused, and an ordinary Save still keeps the work: the scene goes on naming the file, and is whole again
+  when the file is back. If that save also moves the scene, the session cannot read it again; it keeps what it has loaded and writes the new
+  names (`scene::SceneFileNames`).
 - **A replaced file is kept in the hidden folder until the project is complete.** An error puts files and session back. After a crash or a
   power cut the old files are still on the disk, in `.<project>.saving-XXXXXX/replaced/`.
 - **There is one list of the files a scene can name** (`scene::forEachSceneFile`), with the rule each is found by: from the scene's folder,
@@ -37,6 +44,8 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
 - A Save As reads the new scene once more, so it takes as long as opening the scene does.
 - A picture under the project's `art/` goes to the same place in the new project. It used to be copied into `assets/textures/` as well. A
   project saved that way is read as before.
+- There is no one place where a new kind of file reference must be declared: each reader names its own keys, and the published schema leaves
+  whole blocks untyped. No test can therefore ask for a row in the table; the comparison above is what guards it.
 - `project.save_as` that is refused leaves the folder, the project path, the unsaved mark and the undo history as they were.
 
 ## Rejected

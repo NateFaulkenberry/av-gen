@@ -318,6 +318,19 @@ private:
 
 // ---- Save / Save As ----
 
+// A Save As goes ahead when the project already had files missing, and says which.
+std::vector<std::string> missingNotice(const json& result) {
+    const auto it = result.find("missing");
+    if (it == result.end() || !it->is_array() || it->empty()) {
+        return {};
+    }
+    std::string names;
+    for (const json& file : *it) {
+        names += (names.empty() ? "" : ", ") + fs::path(file.get<std::string>()).filename().string();
+    }
+    return {std::string(it->size() == 1 ? "Saved. This file was already missing: " : "Saved. These files were already missing: ") + names};
+}
+
 FlowStep existsQuestion(const fs::path& file, bool projectThere) {
     Ask ask;
     ask.kind = AskKind::ProjectExists;
@@ -403,6 +416,7 @@ public:
             done.file = f->get<std::string>();
             done.folder = done.file.parent_path();
         }
+        done.notices = missingNotice(o.result);
         return doneStep(std::move(done));
     }
 
@@ -462,6 +476,7 @@ public:
         FlowDone done;
         done.file = file_;
         done.folder = file_.parent_path();
+        done.notices = missingNotice(o.result);
         return doneStep(std::move(done));
     }
 
@@ -590,6 +605,7 @@ public:
                                   file_);
             }
             readWhere(o.result);
+            notices_ = missingNotice(o.result);
             return music();
         case Stage::ImportingMusic:
             if (!o.ok()) {

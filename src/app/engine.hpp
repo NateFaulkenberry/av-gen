@@ -358,6 +358,7 @@ public:
         std::vector<std::filesystem::path> overwritten; // files that replaced another
         std::vector<std::filesystem::path> copied;      // those of both that are not the project or its scene
         std::vector<std::filesystem::path> skipped;     // files `canRead` refused
+        std::vector<std::filesystem::path> missing;     // files the project names that were not there before the save either
     };
     struct SaveAsFailure {
         std::string message;
