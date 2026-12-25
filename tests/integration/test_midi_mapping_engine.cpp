@@ -321,6 +321,9 @@ TEST_CASE("a CC flood from several devices costs the frame little, stays bounded
     CHECK(stats.dropped == 0);       // drained every frame: nothing near the queue's bound
     CHECK(stats.droppedNotes == 0);
     CHECK(mean - baseMean < 2.0);    // the MIDI work per frame (about 400 messages) is a small part of the 33 ms
+    // The last tap's press and release were in one frame: it shows for that frame and closes on the next (ADR-3320).
+    CHECK_THAT(engine.controlSource().value("gate"), WithinAbs(100.0 / 127.0, 1e-5));
+    engine.update(engine.tick(clock));
     CHECK(engine.controlSource().value("gate") == 0.0f); // every on had its off, in order
 }
 
