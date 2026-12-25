@@ -23,6 +23,7 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <thread>
 #include <set>
@@ -38,6 +39,17 @@
 #include <map>
 
 namespace avgen::rendering {
+
+namespace {
+// The measurement arm for keeping the on-demand pipelines alive past their renderer (AVGEN_NO_PIPELINE_RETAIN=1): each
+// renderer then makes its own, as it did before the keeping.
+void retainOnDemand(const wgpu::Device& device, const wgpu::RenderPipeline& pipeline) {
+    static const bool off = std::getenv("AVGEN_NO_PIPELINE_RETAIN") != nullptr;
+    if (!off) {
+        gpu::retainPipeline(device, pipeline);
+    }
+}
+} // namespace
 
 namespace {
 
@@ -1164,6 +1176,21 @@ std::size_t ProceduralRenderer::pendingCompiles() const {
     return impl_->materialVariant && impl_->materialVariant->pending > 0 ? 1 : 0;
 }
 
+void ProceduralRenderer::retainOnDemandPipelines() {
+    // What the background builds have finished (the unlit fast path's, refraction's): kept alive on the device past this
+    // renderer, so the next renderer's identical request (a render job's own, after its warm-up renderer is gone) is
+    // Dawn's at once instead of a compile on the calling thread.
+    const auto keep = [&](const auto& slots) {
+        for (const auto& slot : slots) {
+            if (slot && slot->done && !slot->failed) {
+                retainOnDemand(impl_->context.device(), slot->pipeline);
+            }
+        }
+    };
+    keep(impl_->unlitBackground);
+    keep(impl_->refractBackground);
+}
+
 std::size_t ProceduralRenderer::pendingPipelines() const {
     std::size_t n = 0;
     for (const auto& slot : impl_->unlitBackground) {
@@ -1291,6 +1318,9 @@ Result<void> ProceduralRenderer::reload() {
     impl_->materialVariant.reset(); // a reload changes the source every variant was spliced into
     impl_->materialVariants.clear();
     impl_->materialVariantOrder.clear();
+    // The pipelines kept alive for the next renderer were made from the source this reload replaced: let them go now
+    // rather than at the cap (any still wanted is made again from the new source).
+    gpu::releaseRetainedPipelines(impl_->context.device());
     auto points = impl_->shaders.load("points.wgsl");
     if (!points) {
         return std::unexpected(points.error());
@@ -1705,6 +1735,9 @@ bool ProceduralRenderer::Impl::ensureUnlitPipelines() {
     pipelineUnlitNoCull = *noCull;
     pipelineUnlitCullPlain = *cullPlain;
     pipelineUnlitNoCullPlain = *noCullPlain;
+    for (const auto& p : {pipelineUnlitCull, pipelineUnlitNoCull, pipelineUnlitCullPlain, pipelineUnlitNoCullPlain}) {
+        retainOnDemand(context.device(), p); // the next renderer's identical pipeline is Dawn's at once
+    }
     return true;
 }
 
@@ -1769,6 +1802,8 @@ bool ProceduralRenderer::Impl::ensureRefractPipelines() {
     }
     pipelineRefractCull = *cull;
     pipelineRefractNoCull = *noCull;
+    retainOnDemand(context.device(), pipelineRefractCull);
+    retainOnDemand(context.device(), pipelineRefractNoCull);
     context.device().PushErrorScope(wgpu::ErrorFilter::Validation);
     pipelineRefractDepth = gpu::createRenderPipeline(context.device(), &desc);
     std::string error;

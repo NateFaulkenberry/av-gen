@@ -84,7 +84,8 @@ void startComputePipeline(const wgpu::Device& device, const wgpu::ComputePipelin
 // pipelines again on Dawn's workers while the frame loop waited for them (100-300 ms a capture under load). Dawn hands
 // back a live pipeline for an identical descriptor at once, so the newest variants' pipelines are kept alive here (at
 // most `kRetainedPipelines`, the oldest let go first). Nothing reads them: Dawn's own content cache decides what is
-// identical, so a pipeline is only ever reused for exactly the descriptor it was made from. Thread-safe.
+// identical, so a pipeline is only ever reused for exactly the descriptor it was made from. Thread-safe. A pipeline kept
+// again moves to the newest end (the cap counts distinct pipelines); at the cap the one least recently kept goes first.
 inline constexpr std::size_t kRetainedPipelines = 128;
 void retainPipeline(const wgpu::Device& device, const wgpu::RenderPipeline& pipeline);
 [[nodiscard]] std::size_t retainedPipelines();
