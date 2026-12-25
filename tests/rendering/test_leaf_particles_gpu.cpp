@@ -13,6 +13,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_renderer.hpp"
+#include "scene/mesh_generators.hpp"
 #include "scene/scene.hpp"
 #include "support/image_diff.hpp"
 
@@ -168,35 +169,71 @@ TEST_CASE("Particles ignore the wind unless they are told to catch it", "[gpu][p
 TEST_CASE("A leaf in front of something bright never takes the light below zero", "[gpu][particles][leaf][adr3207]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
-    const auto lowest = [&](const scene::Scene& s) {
+    // Large still leaves before a glowing wall that fills the view, or before nothing. No lens, bloom or fog.
+    const auto range = [&](bool wall, float opacity) {
+        scene::Scene s;
+        s.environment.backgroundColor = {0.0f, 0.0f, 0.0f};
+        s.camera.position = {0.0f, 0.0f, 6.0f};
+        s.camera.target = {0.0f, 0.0f, 0.0f};
+        if (wall) {
+            scene::Entity e;
+            e.name = "glow";
+            e.mesh = s.addMesh(scene::makePlane(20.0f, 1));
+            e.transform.position = {0.0f, 0.0f, -2.0f};
+            e.transform.rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+            e.material.baseColor = {0.0f, 0.0f, 0.0f};
+            e.material.emissiveColor = {1.0f, 0.6f, 0.4f};
+            e.material.emissiveIntensity = 20.0f;
+            e.castsShadow = false;
+            s.entities.push_back(std::move(e));
+        }
+        scene::ParticleSystem p;
+        p.name = "leaves";
+        p.capacity = 24;
+        p.seed = 43;
+        p.shape = scene::EmitterShape::Box;
+        p.extent = {2.0f, 1.5f, 0.1f};
+        p.spawnRate = 600.0f;
+        p.lifetimeMin = p.lifetimeMax = 100.0f;
+        p.speedMin = p.speedMax = 0.0f;
+        p.spread = 0.0f;
+        p.gravity = {0.0f, 0.0f, 0.0f};
+        p.drag = 0.0f;
+        p.turbulence = 0.0f;
+        p.sizeStart = p.sizeEnd = 0.6f;
+        p.colorStart = p.colorEnd = {1.0f, 0.15f, 0.12f, opacity};
+        p.emissive = 1.0f;
+        p.blend = scene::ParticleBlend::Alpha;
+        p.shape2d = scene::ParticleShape::Leaf;
+        s.particles.push_back(std::move(p));
         rendering::SceneRenderer renderer(*ctx, shaders);
         REQUIRE(renderer.init().has_value());
         FixedStepClock clock(60.0);
         gpu::ImageF last;
-        for (int i = 0; i < 60; ++i) {
-            auto img = renderer.renderToImageFloat(s, clock.tick(), 128, 128);
-            REQUIRE(img.has_value());
-            last = std::move(*img);
+        for (int i = 0; i < 12; ++i) {
+            REQUIRE(renderer.renderToImageFloat(s, clock.tick(), 256, 256).has_value());
         }
-        float low = 1e9f;
-        float high = -1e9f;
+        // The light the particles were blended into, before the post chain (which may clamp).
+        const wgpu::Texture& hdr = renderer.sceneHdrTexture();
+        auto img = gpu::readTextureF16(*ctx, hdr, hdr.GetWidth(), hdr.GetHeight());
+        REQUIRE(img.has_value());
+        last = std::move(*img);
+        std::pair<float, float> out{1e9f, -1e9f};
         for (std::size_t i = 0; i + 3 < last.rgba.size(); i += 4) {
-            low = std::min({low, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
-            high = std::max({high, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+            out.first = std::min({out.first, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
+            out.second = std::max({out.second, last.rgba[i], last.rgba[i + 1], last.rgba[i + 2]});
         }
-        return std::pair{low, high};
+        return out;
     };
-    scene::Scene bright = shedding(scene::ParticleShape::Leaf, 0.0f, wind::WindParams{});
-    bright.environment.backgroundColor = {40.0f, 30.0f, 20.0f};
-    const auto [low, high] = lowest(bright);
-    INFO("lowest " << low << ", highest " << high);
-    CHECK(high > 30.0f); // the background is there, and is bright
+    const auto [low, high] = range(true, 0.95f);
+    INFO("before the glow: lowest " << low << ", highest " << high);
+    CHECK(high > 10.0f); // the glow is there, and is bright
     CHECK(low >= 0.0f);
 
-    // The control: over black the rib is still brighter than the leaf's own colour (0.8 x 2), so it still shows.
-    const auto [darkLow, darkHigh] = lowest(shedding(scene::ParticleShape::Leaf, 0.0f, wind::WindParams{}));
-    INFO("over black: lowest " << darkLow << ", highest " << darkHigh);
+    // The control: before nothing, the rib is still brighter than the leaf's own colour, which is 1.
+    const auto [darkLow, darkHigh] = range(false, 0.95f);
+    INFO("before nothing: lowest " << darkLow << ", highest " << darkHigh);
     CHECK(darkLow >= 0.0f);
-    CHECK(darkHigh > 1.6f * 1.2f);
+    CHECK(darkHigh > 1.15f);
     CHECK(ctx->errorCount() == 0);
 }

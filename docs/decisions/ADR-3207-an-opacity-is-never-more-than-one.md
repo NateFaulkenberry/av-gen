@@ -31,5 +31,6 @@ next fault like this one.
 ## Consequences
 
 - Scenes with leaves, snow or ash above 0.74 opacity change where a rib crosses something brighter: the dark line along
-  it is gone.
+  it is gone. In the shipped scenes the largest change is in the tree island, where leaves before the green glow made
+  small false-green spots; snow, pollen and ash change by a few levels.
 - An authored opacity over 1, on any particle shape, now brightens the colour in the same way.
