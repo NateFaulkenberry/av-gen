@@ -119,6 +119,7 @@ struct QualitySettings {
     bool softShadows = true;               // percentage-closer soft shadows for the key light
     std::uint32_t contactSteps = 12;       // screen-space contact-shadow march
     bool contactShadows = true;
+    bool plantsLean = true;                // ADR-3235: plants bend aside from what passes. No tier turns it off; an arm does
     std::uint32_t aoSlices = 3;            // GTAO direction slices
     std::uint32_t aoStepsPerSlice = 6;
     bool ambientOcclusion = true;

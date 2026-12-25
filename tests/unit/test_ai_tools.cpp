@@ -26,6 +26,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <unistd.h>
 
 using namespace avgen;
@@ -681,15 +682,10 @@ TEST_CASE("The capability registry reports what is missing and why", "[ai][tools
             if (domain.at("id") != "parameter") {
                 continue;
             }
-            REQUIRE(domain.contains("operations"));
-            bool sawSet = false;
-            for (const auto& op : domain.at("operations")) {
-                if (op.at("name") == "parameter.set") {
-                    sawSet = true;
-                    CHECK_FALSE(op.at("readOnly").get<bool>());
-                }
-            }
-            CHECK(sawSet);
+            const auto names = [&](const char* key) { return domain.at(key).get<std::set<std::string>>(); };
+            CHECK(names("edits").count("parameter.set") == 1);
+            CHECK(names("reads").count("parameter.set") == 0);
+            CHECK(names("reads").count("parameter.get") == 1);
         }
         // ADR-3101: one domain asked for gives each operation whole.
         const auto one = f.call("capability.list", json{{"domain", "parameter"}});
@@ -1519,6 +1515,35 @@ TEST_CASE("The frame probe uses the whole bounding box, not the centre", "[ai][t
     INFO("visible " << probe.value["visible"].size() << ", offScreen "
                     << probe.value["offScreen"].get<std::size_t>());
     CHECK(anythingSeen);
+}
+
+TEST_CASE("The frame probe at a film's frame rate sees the body where that film draws it", "[ai][tools][probe][seek][adr2239]") {
+    // A body integrates its walk a frame at a time, so where it stands depends on the frames' length. The probe seeks a
+    // private engine; on the default 60 Hz grid it answered for a film nobody renders at 24 frames a second.
+    const json scene = {
+        {"format", "avgen-scene"}, {"version", 1}, {"name", "probe rate"},
+        {"nodes", {{{"name", "walker"}, {"kind", "orb"}, {"position", {0.0, 0.0, 0.0}}}}},
+        {"entities", {{{"name", "walker"}, {"node", "walker"}, {"seed", 5u},
+                       {"gait", {{"walkSpeed", 1.2}, {"accel", 1.5}, {"decel", 1.5}}},
+                       {"behaviors", {{{"kind", "wander"}, {"speed", 1.2}, {"minRange", 2.0}, {"maxRange", 6.0},
+                                       {"pauseMin", 0.3}, {"pauseMax", 0.6}}}}}}}};
+    for (const double fps : {24.0, 30.0, 60.0}) {
+        Fixture played;
+        REQUIRE(played.engine.setCompositionJson(scene).has_value());
+        REQUIRE(played.call("camera.set", json{{"position", {0.0, 6.0, 14.0}}, {"target", {0.0, 0.0, 0.0}}}).success);
+        const int frame = static_cast<int>(6.0 * fps) + 1;
+        for (int k = 0; k <= frame; ++k) {
+            played.engine.update(FrameTime{k / fps, k == 0 ? 0.0 : 1.0 / fps, static_cast<std::uint64_t>(k)});
+        }
+        const auto film = played.call("render.probe", json{{"node", "walker"}});
+        const auto asked = played.call("render.probe", json{{"node", "walker"}, {"frame", frame}, {"fps", fps}});
+        INFO(fps << " frames a second\nfilm  " << film.value.dump() << "\nprobe " << asked.value.dump());
+        REQUIRE(film.success);
+        REQUIRE(asked.success);
+        REQUIRE(asked.value["camera"] == film.value["camera"]);
+        CHECK(asked.value["node"]["distance"].get<double>() == film.value["node"]["distance"].get<double>());
+        CHECK(asked.value["node"]["frame"] == film.value["node"]["frame"]);
+    }
 }
 
 // ---- making and unmaking objects ----------------------------------------------------------------

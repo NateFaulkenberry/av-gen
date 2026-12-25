@@ -4,6 +4,7 @@
 #include <fmt/ranges.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -20,7 +21,7 @@ const std::vector<std::string> kPlaces{"side", "front", "offer", "stop", "point"
 const std::vector<std::string> kTouches{"knee", "thigh", "hip", "belly", "chest", "chin", "mouth", "brow", "head_side", "head_back"};
 const std::vector<std::string> kLandmarks{"shoulder", "hip", "knee", "head", "chest", "belly", "root"};
 const std::vector<std::string> kAnchors{"root", "hips", "head", "chest", "knee", "thigh"};
-const std::vector<std::string> kParts{"arms", "legs", "head", "torso"};
+const std::vector<std::string> kParts{"arms", "arm.L", "arm.R", "legs", "head", "torso"};
 
 class Reader {
 public:
@@ -167,8 +168,21 @@ bool parallel(const json& a, const json& b) {
     return ab * ab > 0.995 * aa * bb;
 }
 
-json hand(Reader& r, const json& h, const std::string& where) {
+json hand(Reader& r, const json& h, const std::string& where, const std::map<std::string, std::pair<double, double>>* meets) {
     json out = json::object();
+    if (h.is_object() && h.contains("meet")) {
+        if (r.object(h, where, {"meet", "back", "elbow"})) {
+            const std::string name = h["meet"].is_string() ? h["meet"].get<std::string>() : std::string{};
+            if (meets == nullptr || !meets->contains(name)) {
+                r.problem(where + ".meet", fmt::format("'{}' is not a meeting this hand is in", shortText(name, 60)));
+                return out;
+            }
+            out["meet"] = name;
+            r.numberInto(out, h, "back", where, 0.0, 2.0);
+            r.directionInto(out, h, "elbow", where);
+        }
+        return out;
+    }
     const bool on = h.is_object() && h.contains("on");
     if (!r.object(h, where, on ? std::vector<std::string>{"on", "fingers", "palm", "elbow", "side"}
                                : std::vector<std::string>{"at", "place", "anchor", "fingers", "palm", "elbow"})) {
@@ -228,10 +242,10 @@ void bothSides(Reader& r, json& to, const json& from, const char* key, const std
     to[key] = std::move(out);
 }
 
-json pose(Reader& r, const json& p, const std::string& where, double seconds, double& last) {
+json pose(Reader& r, const json& p, const std::string& where, double seconds, double& last, const PerformanceRules& rules) {
     json out = json::object();
     if (!r.object(p, where, {"at", "say", "takes", "lead", "strike", "hips", "hips_turn", "spine", "head", "shoulders", "weight", "hands",
-                             "curl", "feet"})) {
+                             "curl", "feet", "look", "face", "face_takes"})) {
         return out;
     }
     if (!p.contains("at")) {
@@ -269,7 +283,44 @@ json pose(Reader& r, const json& p, const std::string& where, double seconds, do
     } else {
         r.numberInto(out, p, "curl", where, 0.0, 1.0);
     }
-    bothSides(r, out, p, "hands", where, [&](const json& v, const std::string& w) { return hand(r, v, w); });
+    bothSides(r, out, p, "hands", where, [&](const json& v, const std::string& w) {
+        const auto it = rules.meets.find(w.substr(w.size() - 1));
+        return hand(r, v, w, it == rules.meets.end() ? nullptr : &it->second);
+    });
+    if (const auto it = p.find("look"); it != p.end()) {
+        if (it->is_string()) {
+            const auto look = it->get<std::string>();
+            const std::string who = look.substr(0, look.find('.'));
+            const std::string part = look.size() > who.size() ? look.substr(who.size()) : std::string{};
+            if (look != "ahead" && (!rules.others.contains(who) || (!part.empty() && part != ".hand.L" && part != ".hand.R"))) {
+                r.problem(where + ".look", fmt::format("'{}' is not \"ahead\", a place [left, forward, up], or somebody on the same stage{}, with .hand.L or .hand.R "
+                                                       "for a hand", shortText(look, 60),
+                                                       rules.others.empty() ? std::string(" (nobody is)") : fmt::format(" ({})", fmt::join(rules.others, ", "))));
+            } else {
+                out["look"] = look;
+            }
+        } else if (auto place = r.numbers(*it, where + ".look", 3, -100.0, 100.0)) {
+            out["look"] = std::move(*place);
+        }
+    }
+    r.numberInto(out, p, "face_takes", where, 0.03, 5.0);
+    if (const auto it = p.find("face"); it != p.end()) {
+        if (!it->is_object() || it->size() > 40) {
+            r.problem(where + ".face", "is not an object of the face's shapes and how much of each, 0 to 1");
+        } else {
+            json face = json::object();
+            for (const auto& [shape, v] : it->items()) {
+                if (!rules.shapes.contains(shape)) {
+                    r.problem(where + ".face", fmt::format("'{}' is not a shape of this character's face; {}", shortText(shape, 60),
+                                                           rules.shapes.empty() ? std::string("it has none")
+                                                                                : fmt::format("it has {}", fmt::join(rules.shapes, ", "))));
+                } else if (const auto x = r.number(v, where + ".face." + shape, 0.0, 1.0)) {
+                    face[shape] = *x;
+                }
+            }
+            out["face"] = std::move(face);
+        }
+    }
     bothSides(r, out, p, "feet", where, [&](const json& v, const std::string& w) { return foot(r, v, w); });
     return out;
 }
@@ -312,7 +363,7 @@ void curveInto(Reader& r, json& to, const json& from, const char* key, const std
 json clip(Reader& r, const json& c, const std::string& where, double seconds, const PerformanceRules& rules, std::set<std::string>& used,
           bool hasPath) {
     json out = json::object();
-    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "exaggerate", "hold"})) {
+    if (!r.object(c, where, {"clip", "at", "until", "parts", "influence", "speed", "from", "time", "pace", "smooth", "clear", "ground", "exaggerate", "hold"})) {
         return out;
     }
     const std::string name = c.contains("clip") && c["clip"].is_string() ? c["clip"].get<std::string>() : std::string{};
@@ -361,9 +412,22 @@ json clip(Reader& r, const json& c, const std::string& where, double seconds, co
     r.numberInto(out, c, "speed", where, 0.1, 5.0);
     r.numberInto(out, c, "from", where, 0.0, 600.0);
     r.flagInto(out, c, "hold", where);
+    r.flagInto(out, c, "clear", where);
+    r.flagInto(out, c, "ground", where);
     r.wordInto(out, c, "pace", where, {"path"});
     if (out.contains("pace") && !hasPath) {
         r.problem(where + ".pace", "needs a `path` to follow");
+    }
+    if (const auto it = c.find("smooth"); it != c.end() && it->is_object()) {
+        json calm = json::object();
+        if (r.object(*it, where + ".smooth", kParts)) {
+            for (const std::string& p : kParts) {
+                r.numberInto(calm, *it, p.c_str(), where + ".smooth", 1.0, 14.0);
+            }
+        }
+        out["smooth"] = std::move(calm);
+    } else {
+        r.numberInto(out, c, "smooth", where, 1.0, 14.0);
     }
     if (const auto it = c.find("exaggerate"); it != c.end() && r.object(*it, where + ".exaggerate", kParts)) {
         json more = json::object();
@@ -421,6 +485,110 @@ std::string shortText(std::string_view text, std::size_t most) {
     return std::string(text.substr(0, most)) + "...";
 }
 
+namespace {
+bool plainWord(const std::string& name) {
+    return !name.empty() && name.size() <= 64 && std::ranges::all_of(name, [](unsigned char c) { return std::isalnum(c) != 0 || c == '_' || c == '-'; });
+}
+} // namespace
+
+CheckedStage checkStage(const json& place, const json& meets, const json& things, const std::set<std::string>& cast, double seconds) {
+    CheckedPerformance problems;
+    Reader r(problems);
+    CheckedStage out;
+    const std::vector<std::string> names(cast.begin(), cast.end());
+    if (r.object(place, "place", names)) {
+        for (const std::string& who : names) {
+            const std::string where = "place." + who;
+            json one{{"at", json::array({0.0, 0.0})}, {"heading", 0.0}, {"scale", 1.0}};
+            if (!place.contains(who)) {
+                r.problem("place", fmt::format("does not say where {} stands", who));
+            } else if (r.object(place[who], where, {"at", "heading", "scale"})) {
+                r.numbersInto(one, place[who], "at", where, 2, -100.0, 100.0);
+                r.numberInto(one, place[who], "heading", where, -360.0, 360.0);
+                r.numberInto(one, place[who], "scale", where, 1.0e-3, 1.0e3);
+            }
+            out.place[who] = std::move(one);
+        }
+    }
+    if (!things.is_null() && (!things.is_object() || things.size() > 8)) {
+        r.problem("things", "is not an object of at most 8 boxes by name");
+    } else if (things.is_object()) {
+        for (const auto& [name, t] : things.items()) {
+            const std::string where = "things." + shortText(name, 40);
+            json one{{"at", json::array({0.0, 0.0})}, {"up", 0.0}, {"heading", 0.0}};
+            if (!plainWord(name) || cast.contains(name)) {
+                r.problem("things", fmt::format("'{}' is not a plain name, or is one of the cast", shortText(name, 40)));
+                continue;
+            }
+            if (!r.object(t, where, {"at", "size", "up", "heading"})) {
+                continue;
+            }
+            if (!t.contains("size")) {
+                r.problem(where, "has no `size`");
+            }
+            r.numbersInto(one, t, "at", where, 2, -100.0, 100.0);
+            r.numbersInto(one, t, "size", where, 3, 0.01, 100.0);
+            r.numberInto(one, t, "up", where, -10.0, 100.0);
+            r.numberInto(one, t, "heading", where, -360.0, 360.0);
+            out.things[name] = std::move(one);
+        }
+    }
+    if (!meets.is_null() && !meets.is_object()) {
+        r.problem("meets", "is not an object of meetings by name");
+    } else if (meets.is_object() && meets.size() > 20) {
+        r.problem("meets", "holds more than 20");
+    } else if (meets.is_object()) {
+        for (const auto& [name, m] : meets.items()) {
+            const std::string where = "meets." + shortText(name, 40);
+            json one = json::object();
+            if (!plainWord(name)) {
+                r.problem("meets", fmt::format("'{}' is not a plain name", shortText(name, 40)));
+                continue;
+            }
+            if (!r.object(m, where, {"from", "to", "hands", "point", "push", "normal", "fingers"})) {
+                continue;
+            }
+            for (const char* k : {"from", "to", "hands", "point", "normal"}) {
+                if (!m.contains(k)) {
+                    r.problem(where, fmt::format("has no `{}`", k));
+                }
+            }
+            r.numberInto(one, m, "from", where, 0.0, seconds);
+            r.numberInto(one, m, "to", where, 0.0, seconds);
+            if (one.contains("from") && one.contains("to") && one["to"].get<double>() - one["from"].get<double>() < 0.0999) {
+                r.problem(where, "lasts under 0.1 s: nobody would see it");
+            }
+            r.numbersInto(one, m, "point", where, 3, -100.0, 100.0);
+            r.numbersInto(one, m, "push", where, 3, -2.0, 2.0);
+            r.directionInto(one, m, "normal", where);
+            r.directionInto(one, m, "fingers", where);
+            if (one.contains("normal") && parallel(one["normal"], one.contains("fingers") ? one["fingers"] : json::array({0.0, 1.0, 0.0}))) {
+                r.problem(where, "`normal` and `fingers` point along the same line; the palm looks across the fingers");
+            }
+            json hands = json::array();
+            for (const json& h : m.contains("hands") && m["hands"].is_array() ? m["hands"] : json::array()) {
+                const std::string hand = h.is_string() ? h.get<std::string>() : std::string{};
+                if (hands.size() == 1 && out.things.contains(hand)) { // the other side is a thing, which has no hands
+                    hands.push_back(json::array({hand, ""}));
+                    continue;
+                }
+                if (hand.size() < 3 || !cast.contains(hand.substr(0, hand.size() - 2)) || (!hand.ends_with(".L") && !hand.ends_with(".R"))) {
+                    r.problem(where + ".hands", fmt::format("'{}' is not one of the cast with .L or .R", shortText(hand, 60)));
+                    continue;
+                }
+                hands.push_back(json::array({hand.substr(0, hand.size() - 2), hand.substr(hand.size() - 1)}));
+            }
+            if (hands.size() != 2 || hands[0][0] == hands[1][0]) {
+                r.problem(where + ".hands", "is not two hands of two characters, [\"one.R\", \"two.L\"], or a hand and one of `things`, [\"one.R\", \"wall\"]");
+            }
+            one["hands"] = std::move(hands);
+            out.meets[name] = std::move(one);
+        }
+    }
+    out.problems = std::move(problems.problems);
+    return out;
+}
+
 CheckedPerformance checkPerformance(const json& given, const PerformanceRules& rules) {
     CheckedPerformance result;
     Reader r(result);
@@ -430,7 +598,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
         r.problem("the performance", fmt::format("is more than {} KB", kPerformanceMaxBytes >> 10));
         return result;
     }
-    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose"})) {
+    if (!r.object(given, "the performance", {"seconds", "why", "reference", "loop", "style", "poses", "clips", "path", "layers", "loose", "clear"})) {
         return result;
     }
     const auto seconds = given.contains("seconds") ? r.number(given["seconds"], "seconds", 0.3, kPerformanceMaxSeconds) : std::nullopt;
@@ -447,6 +615,7 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
     }
     r.textInto(out, given, "reference", "the performance");
     r.flagInto(out, given, "loop", "the performance");
+    r.flagInto(out, given, "clear", "the performance");
     if (const auto it = given.find("style");
         it != given.end() && r.object(*it, "style", {"size", "spine_lag", "head_lag", "hand_lag", "laugh"})) {
         json style = json::object();
@@ -495,10 +664,25 @@ CheckedPerformance checkPerformance(const json& given, const PerformanceRules& r
     if (const json* list = r.list(given, "poses", "", kPerformanceMaxPoses)) {
         double last = -1.0;
         for (std::size_t i = 0; i < list->size(); ++i) {
-            poses.push_back(pose(r, (*list)[i], fmt::format("poses[{}]", i), *seconds, last));
+            poses.push_back(pose(r, (*list)[i], fmt::format("poses[{}]", i), *seconds, last, rules));
         }
         if (!poses.empty() && poses[0].value("at", 0.0) > 1e-6) {
             r.problem("poses[0].at", "is not 0: say how the character stands when it begins");
+        }
+    }
+    // A hand that meets another is there for the whole of it: a pose as it begins and a pose as it ends say so.
+    for (const auto& [side, names] : rules.meets) {
+        for (const auto& [name, span] : names) {
+            const auto touches = [&](double at) {
+                return std::ranges::any_of(poses, [&](const json& p) {
+                    const json h = p.value("hands", json::object()).value(side, json::object());
+                    return std::abs(p.value("at", -1.0) - at) < 1.0e-3 && h.value("meet", std::string{}) == name && h.value("back", 0.0) == 0.0;
+                });
+            };
+            if (!touches(span.first) || !touches(span.second)) {
+                r.problem("poses", fmt::format("the {} hand is in the meeting '{}': give it {{\"meet\": \"{}\"}} in a pose at {} s, where it begins, and in one at {} s, where it ends",
+                                               side == "L" ? "left" : "right", name, name, span.first, span.second));
+            }
         }
     }
     out["poses"] = std::move(poses);

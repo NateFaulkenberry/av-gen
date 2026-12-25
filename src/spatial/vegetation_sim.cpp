@@ -283,7 +283,6 @@ void VegetationSim::update(const Frame& f) {
     }
 
     // ---- integrate ----------------------------------------------------------------------------
-    const bool disturbed = f.disturbances != nullptr && !f.disturbances->empty();
     activeCount_ = 0;
     for (std::size_t slot = 0; slot < active_.size(); ++slot) {
         Active& a = active_[slot];
@@ -293,12 +292,9 @@ void VegetationSim::update(const Frame& f) {
         ++activeCount_;
         const Plant& r = records_[a.record];
         const glm::vec3 world = glm::vec3(model * glm::vec4(r.position, 1.0f));
-        const bool poked = disturbed && f.disturbances->reaches(world);
         // A sleeper is not integrated and is not even asked what the wind is doing, except on one
-        // frame in four -- and a disturbance always wakes it, because that test is two subtractions
-        // and a compare rather than nine transcendentals.
-        if (a.chain.asleep && !poked &&
-            (frame_ + static_cast<std::uint32_t>(a.poll)) % kSleepPoll != 0u) {
+        // frame in four.
+        if (a.chain.asleep && (frame_ + static_cast<std::uint32_t>(a.poll)) % kSleepPoll != 0u) {
             continue;
         }
         const wind::WindSample sample =
@@ -307,16 +303,13 @@ void VegetationSim::update(const Frame& f) {
         if (a.chain.asleep) {
             // Wake when the field has moved away from where the plant is standing, which is the
             // only thing that could make it move.
-            if (!poked && glm::length(drive - a.chain.bend()) < lod.sleepSpeed) {
+            if (glm::length(drive - a.chain.bend()) < lod.sleepSpeed) {
                 continue;
             }
             a.chain.asleep = false;
             a.chain.quiet = 0.0f;
         }
-        const glm::vec3 push =
-            disturbed ? f.disturbances->accelerationAt(world) * std::max(f.motion.windSensitivity, 0.0f)
-                      : glm::vec3(0.0f);
-        wind::stepChain(a.chain, tuning_, drive, push, cp.height, cp.maxLean, dt);
+        wind::stepChain(a.chain, tuning_, drive, glm::vec3(0.0f), cp.height, cp.maxLean, dt);
         ++awakeCount_;
 
         glm::vec2 bend = a.chain.bend();
@@ -326,7 +319,7 @@ void VegetationSim::update(const Frame& f) {
             // shader's switch changes nothing.
             const float u = std::clamp(a.release / std::max(lod.release, 1e-3f), 0.0f, 1.0f);
             bend = glm::mix(bend, drive, u);
-        } else if (!poked && a.chain.speed() < lod.sleepSpeed &&
+        } else if (a.chain.speed() < lod.sleepSpeed &&
                    glm::length(bend - drive) < lod.sleepSpeed) {
             a.chain.quiet += dt;
             if (a.chain.quiet >= std::max(lod.sleepSeconds, 0.0f)) {

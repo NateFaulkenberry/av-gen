@@ -1485,9 +1485,17 @@ void WorldEditor::setNodesLocked(app::Engine& engine, std::span<const std::strin
     if (composition == nullptr) {
         return;
     }
-    for (const std::string& name : names) {
-        if (scene::CompositionNode* node = composition->findNode(name)) {
-            node->locked = locked;
+    {
+        const app::Engine::SceneEditScope sceneEdit(engine); // ADR-3276
+        bool changed = false;
+        for (const std::string& name : names) {
+            if (scene::CompositionNode* node = composition->findNode(name)) {
+                changed = changed || node->locked != locked;
+                node->locked = locked;
+            }
+        }
+        if (changed) {
+            engine.noteAuthoredWriteWithoutUndo(app::RevisionScope::Scene);
         }
     }
     if (!locked) {

@@ -11,6 +11,8 @@
 #include "api/version.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "contact/press.hpp"
+#include "contact/rules.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -18,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -293,6 +296,61 @@ json contactJson(const ContactScan& scan, std::size_t index) {
     return out;
 }
 
+// How a brushed plant leant: the most of it while it was touched, 0 upright and 1 flat, and when it stood again.
+struct Lean {
+    float most = 0.0f;
+    double upright = 0.0;
+    float height = 0.0f;
+    float givesWay = 1.0f;
+};
+
+class Leans {
+public:
+    explicit Leans(const ContactScan& scan) : scan_(scan) {
+        for (std::uint32_t p = 0; p < scan.plants.size(); ++p) {
+            const contact::Plant& plant = scan.plants[p];
+            byName_[{scan.plants.kind(plant).node, plant.instance}] = p;
+        }
+    }
+    [[nodiscard]] Lean of(const Record& r) {
+        Lean out;
+        const auto it = byName_.find({scan_.log.name(r.other), r.instance});
+        if (it == byName_.end()) {
+            return out;
+        }
+        const contact::Plant& plant = scan_.plants[it->second];
+        out.height = plant.height;
+        out.givesWay = scan_.plants.kind(plant).givesWay;
+        const float gives = contact::plantGive(plant.height) * out.givesWay;
+        const double end = std::min(r.end, scan_.seconds);
+        const auto& path = scan_.log.path();
+        // The body's own samples, each at the moment it was there: the nearest of them leant on the plant the hardest.
+        for (std::size_t i = firstAt(r.begin - 1.0); i < path.size() && path[i].at <= end; ++i) {
+            if (path[i].entity == r.entity) {
+                const contact::Press p = contact::pressFrom(path[i]);
+                out.most = std::max(out.most, glm::length(contact::pushAt({&p, 1}, {plant.root.x, plant.root.z})) * gives);
+            }
+        }
+        out.most = std::min(out.most, 1.0f);
+        out.upright = end + contact::kSpringBackSeconds;
+        return out;
+    }
+
+private:
+    [[nodiscard]] std::size_t firstAt(double t) const {
+        std::size_t lo = 0;
+        std::size_t hi = scan_.log.path().size();
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            scan_.log.path()[mid].at < t ? lo = mid + 1 : hi = mid;
+        }
+        return lo;
+    }
+    const ContactScan& scan_;
+    std::map<std::pair<std::string, std::int32_t>, std::uint32_t> byName_;
+};
+constexpr float kLeantAtAll = 0.02f; // under this nobody sees it
+
 json crowdJson(const ContactScan& scan, const Range& range) {
     const contact::CrowdTotals totals = scan.crowd.between(range.from, range.to);
     std::map<std::string, std::size_t> kinds;
@@ -463,13 +521,24 @@ ToolResult query(const json& args, ai::ToolContext& ctx) {
     }
     if (with == With::Plant) {
         std::map<std::string, std::set<std::int32_t>> plants;
+        std::map<std::string, Lean> leant;
+        Leans leans(scan);
         for (const std::size_t i : found) {
             const Record& r = scan.log.records()[i];
             plants[scan.log.name(r.other)].insert(r.instance);
+            if (r.state == State::Touched) {
+                const Lean lean = leans.of(r);
+                Lean& most = leant[scan.log.name(r.other)];
+                most.most = std::max(most.most, lean.most);
+                most.upright = std::max(most.upright, lean.upright);
+            }
         }
         json byName = json::array();
         for (const auto& [name, instances] : plants) {
-            json row{{"node", name}, {"plants", instances.size()}};
+            json row{{"node", name}, {"plants", instances.size()}, {"bend", rounded(leant[name].most, 100.0)}};
+            if (leant[name].most >= kLeantAtAll) {
+                row["uprightAt"] = rounded(leant[name].upright);
+            }
             if (*instances.begin() >= 0) {
                 std::vector<std::int32_t> some(instances.begin(), instances.end());
                 some.resize(std::min<std::size_t>(some.size(), 100));
@@ -695,6 +764,33 @@ std::optional<Nearest> nearestTo(const ContactScan& scan, const Range& range, Na
     return any ? std::optional<Nearest>(best) : std::nullopt;
 }
 
+// A hand somebody planned a contact for (ADR-3284), in a sentence.
+std::string plannedSentence(const ContactScan& scan, const Record& r) {
+    const std::string& other = scan.log.name(r.other);
+    const std::string& part = scan.log.name(r.part);
+    switch (r.reason) {
+    case contact::Reason::NotThere:
+        return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not in the scene then.", part, other, r.begin);
+    case contact::Reason::OutOfReach:
+        return fmt::format("Its {} was to meet {} at {:.2f} s and stopped {} away.", part, other, r.begin, centimetres(r.gap));
+    case contact::Reason::NotMeasured:
+        return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not drawing its performance exactly as made then, so whether "
+                           "they met is not known.", part, other, r.begin);
+    default:
+        return fmt::format("Its {} meets {} from {:.2f} s, {} apart.", part, other, r.begin, centimetres(r.gap));
+    }
+}
+
+// What to do about one that failed.
+std::string plannedAdvice(const Record& r) {
+    switch (r.reason) {
+    case contact::Reason::NotThere: return "show both characters at that second, and check that the contact names the other by the id of its sequence actor";
+    case contact::Reason::OutOfReach: return "place both with performance.actor from the same position, heading, start and speed";
+    case contact::Reason::NotMeasured: return "let both cues play with adjust final, blended in before the contact";
+    default: return {};
+    }
+}
+
 ToolResult explainTarget(const ContactScan& scan, const Range& range, const std::string& entity, const std::string& part,
                          const std::string& target) {
     json out = head(scan, range);
@@ -726,6 +822,19 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         const std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
         out["detail"] = detail;
         return ToolResult::ok(std::move(out), detail);
+    }
+    for (std::size_t i = 0; i < scan.log.records().size(); ++i) {
+        const Record& r = scan.log.records()[i];
+        if (r.origin == contact::Origin::Authored && r.state != State::Touched && within(r, range) && r.entity == who &&
+            scan.log.name(r.other) == target && (part.empty() || scan.log.name(r.part) == part)) {
+            const std::string detail = plannedSentence(scan, r);
+            out["answer"] = "attempted";
+            out["reason"] = contact::reasonName(r.reason);
+            out["contact"] = contactJson(scan, i);
+            out["detail"] = detail;
+            out["suggest"] = plannedAdvice(r);
+            return ToolResult::ok(std::move(out), detail);
+        }
     }
     std::string detail;
     if (!part.empty() && part.find("hand") != std::string::npos) {
@@ -796,6 +905,34 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
         if (std::find(body->parts.begin(), body->parts.end(), part) != body->parts.end()) {
             return explainFoot(scan, range, entity, part, at);
         }
+        const NameId hand = scan.log.findName(part);
+        const NameId owner = scan.log.findName(entity);
+        bool planned = false;
+        for (std::size_t i = 0; hand != contact::kNoName && i < scan.log.records().size(); ++i) {
+            const Record& r = scan.log.records()[i];
+            if (r.entity != owner || r.part != hand || r.kind != Kind::Hand) {
+                continue;
+            }
+            planned = true;
+            if (r.begin <= at && r.end >= at) {
+                const std::string detail = plannedSentence(scan, r);
+                json out{{"answer", r.state == State::Touched ? "yes" : "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)},
+                         {"contact", contactJson(scan, i)}, {"detail", detail}};
+                if (r.state != State::Touched) {
+                    out["state"] = contact::stateName(r.state);
+                    out["reason"] = contact::reasonName(r.reason);
+                    out["suggest"] = plannedAdvice(r);
+                }
+                return ToolResult::ok(std::move(out), detail);
+            }
+        }
+        if (planned) {
+            json out{{"answer", "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)}};
+            out.update(lastAndNext(scan, owner, hand, at));
+            const std::string detail = fmt::format("This hand meets nothing at {:.2f} s.", at);
+            out["detail"] = detail;
+            return ToolResult::ok(std::move(out), detail);
+        }
         if (part.find("hand") != std::string::npos) {
             json out{{"answer", "not attempted"}, {"entity", entity}, {"part", part}, {"at", at}};
             const std::string detail = "Nothing asked this hand to touch anything.";
@@ -846,8 +983,14 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
     }
     const ContactScan& scan = *asked.scan;
     const std::string surface = args.value("surface", std::string{});
+    const auto limit = static_cast<std::size_t>(args.value("limit", std::int64_t{40}));
     std::size_t touched = 0;
+    std::size_t fired = 0;
+    std::size_t held = 0;
+    json answers = json::array();
+    Leans leans(scan);
     std::optional<std::size_t> nearest;
+    json ruleRows = json::array();
     std::map<std::string, std::size_t> surfaces;
     for (std::size_t i = 0; i < scan.log.records().size(); ++i) {
         const Record& r = scan.log.records()[i];
@@ -862,24 +1005,146 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             continue;
         }
         touched += r.state == State::Touched ? 1u : 0u;
+        if (r.state == State::Touched && r.with == With::Plant) {
+            const Lean lean = leans.of(r);
+            const bool did = lean.most >= kLeantAtAll;
+            ++(did ? fired : held);
+            if (answers.size() < limit) {
+                json one{{"contact", scan.log.idOf(r)}, {"do", "bend"}, {"other", scan.log.name(r.other)}, {"at", rounded(r.begin)}, {"fired", did}};
+                if (r.instance >= 0) {
+                    one["instance"] = r.instance;
+                }
+                if (did) {
+                    one["bend"] = rounded(lean.most, 100.0);
+                    one["uprightAt"] = rounded(lean.upright);
+                } else if (lean.givesWay <= 0.0f) {
+                    one["reason"] = "stands_firm";
+                    one["detail"] = "Its motion says givesWay 0.";
+                } else if (contact::plantGive(lean.height) * lean.givesWay < 2.0f * kLeantAtAll) {
+                    one["reason"] = "too_tall";
+                    one["detail"] = fmt::format("A plant {:.1f} m tall hardly gives way to a body. A motion block with a higher givesWay makes it.", lean.height);
+                } else {
+                    one["reason"] = "too_light";
+                    one["detail"] = "The body only grazed its edge.";
+                }
+                answers.push_back(std::move(one));
+            }
+        }
         if (r.state != State::Touched && r.reason != contact::Reason::NoGround &&
             (!nearest || r.gap < scan.log.records()[*nearest].gap)) {
             nearest = i;
         }
     }
+    std::string detail = fmt::format("{} plant(s) bent aside{}.", fired, held > 0 ? fmt::format(", and {} brushed did not", held) : "");
+    // What the scene's rules did.
+    const std::vector<contact::Rule>& rules = scan.responder.rules().rules;
+    struct Counted {
+        std::size_t fired = 0, held = 0;
+    };
+    std::map<std::pair<std::string, std::string>, Counted> crowd; // by rule and response
+    std::vector<Counted> counted(rules.size());
+    std::map<std::string, std::size_t> crowdHeld;
+    json signals = json::object();
+    std::size_t signalled = 0;
+    const std::vector<contact::Answer> ruled = scan.answers(range.from, range.to);
+    for (const contact::Answer& a : ruled) {
+        if (!surface.empty() && a.cause.surface != surface) {
+            continue;
+        }
+        const char* const what = contact::responseDesc(a.what.kind).name;
+        const std::string pulsed = a.what.kind == contact::Do::Pulse ? contact::pulsePath(a.what.text, a.cause) : std::string{};
+        const bool nothing = !pulsed.empty() && ctx.engine().params().find(pulsed) == nullptr;
+        // One whose place was taken had been going until then.
+        const bool did = !nothing && (a.held == contact::Held::No || (a.held == contact::Held::Budget && a.until > a.cause.at));
+        const std::string why = nothing ? "no_parameter" : a.held != contact::Held::No ? contact::heldName(a.held) : "";
+        ++(did ? counted[a.rule].fired : counted[a.rule].held);
+        ++(did ? fired : held);
+        if (did && a.what.kind == contact::Do::Signal) {
+            json& times = signals[a.what.text];
+            if (times.is_null()) {
+                times = json::array();
+            }
+            ++signalled;
+            if (times.size() < limit) {
+                times.push_back(rounded(a.cause.at));
+            }
+        }
+        if (a.cause.crowd && a.cause.index < scan.crowd.people && scan.log.findName(std::string(a.cause.entity)) == contact::kNoName) {
+            Counted& c = crowd[{rules[a.rule].name, what}];
+            ++(did ? c.fired : c.held);
+            if (!did) {
+                ++crowdHeld[why];
+            }
+            continue;
+        }
+        if (answers.size() >= limit) {
+            continue;
+        }
+        json one{{"rule", rules[a.rule].name}, {"do", what}, {"entity", a.cause.entity}, {"other", a.cause.other},
+                 {"surface", a.cause.surface}, {"at", rounded(a.cause.at)}, {"fired", did}};
+        if (a.cause.index < scan.log.records().size()) {
+            one["contact"] = scan.log.idOf(scan.log.records()[a.cause.index]);
+        }
+        if (did && a.what.seconds() > 0.0) {
+            one["until"] = rounded(a.until);
+        }
+        if (!a.what.text.empty()) {
+            one[a.what.kind == contact::Do::Signal ? "signal" : "parameter"] = pulsed.empty() ? a.what.text : pulsed;
+        }
+        if (!why.empty()) {
+            one["reason"] = why;
+            one["detail"] = nothing ? fmt::format("There is no parameter '{}'. parameter.list has the paths.", pulsed)
+                            : a.held == contact::Held::Budget
+                                ? fmt::format("Newer {}s took its place{}. contact.set_tier allows more of them.", what, did ? " before it was done" : "")
+                            : a.held == contact::Held::TooLight
+                                ? fmt::format("It was touched too lightly: {:.2f}, and the rule's minIntensity is {:.2f}.", a.cause.intensity,
+                                              rules[a.rule].when.minIntensity)
+                                : "The rule is off here: disabled, or an override turns it off.";
+        }
+        answers.push_back(std::move(one));
+    }
+    if (rules.empty()) {
+        detail += " The scene has no contact rules, so nothing else answers: contact.set_rule adds one.";
+    } else {
+        json list = json::array();
+        std::vector<std::string> silent;
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            list.push_back({{"rule", rules[i].name}, {"fired", counted[i].fired}, {"suppressed", counted[i].held}});
+            if (counted[i].fired + counted[i].held == 0) {
+                silent.push_back(rules[i].name);
+            }
+        }
+        ruleRows = std::move(list);
+        detail += fmt::format(" The scene's rules made {} response(s) in this range.",
+                              std::count_if(ruled.begin(), ruled.end(), [](const contact::Answer& a) { return a.held == contact::Held::No; }));
+        if (!silent.empty() && touched > 0) {
+            detail += fmt::format(" Nothing touched here is what these look for: {}. 'surfaces' has what was touched.", listed(silent));
+        }
+    }
     json out = head(scan, range);
-    out["fired"] = 0;
-    out["suppressed"] = 0;
-    out["responses"] = json::array();
+    out["fired"] = fired;
+    out["suppressed"] = held;
+    out["responses"] = std::move(answers);
     out["contacts"] = touched;
-    std::string detail = "Contacts are recorded, and nothing answers them yet: no plant bends, no mark is left and no sound plays because of one.";
-    if (touched == 0) {
+    out["rules"] = std::move(ruleRows);
+    out["surfaces"] = surfaces;
+    if (signalled > 0) {
+        out["signals"] = std::move(signals);
+    }
+    if (!crowd.empty()) {
+        json rows = json::array();
+        for (const auto& [key, c] : crowd) {
+            rows.push_back({{"rule", key.first}, {"do", key.second}, {"fired", c.fired}, {"suppressed", c.held}});
+        }
+        out["crowd"] = {{"responses", std::move(rows)}, {"suppressedBecause", crowdHeld}, {"detail", "A crowd's responses are counted, not listed."}};
+    }
+    out["sound"] = "Contacts make no sound yet: nothing here plays one.";
+    if (touched == 0 && ruled.empty()) {
         detail = surface.empty() ? "Nothing was touched in this range, so there was nothing to answer."
                                  : fmt::format("Nothing made of {} was touched in this range, so there was nothing to answer.", surface);
         if (nearest) {
             out["nearest"] = contactJson(scan, *nearest);
         }
-        out["surfaces"] = surfaces;
     }
     out["detail"] = detail;
     return ToolResult::ok(std::move(out), detail);
@@ -911,6 +1176,188 @@ ToolResult summary(const json& args, ai::ToolContext& ctx) {
     }
     return ToolResult::ok(std::move(out), fmt::format("{} thing(s) that move{}", total,
                                                      scan.crowd.people > 0 ? fmt::format(" and a crowd of {}", scan.crowd.people) : ""));
+}
+
+// ---- editing the rules (ADR-3238) ---------------------------------------------------------------
+
+json responseSchema() {
+    json kinds = json::object();
+    for (const contact::ResponseDesc& d : contact::responseKinds()) {
+        json fields = json::object();
+        for (const contact::FieldDesc& f : d.fields) {
+            switch (f.kind) {
+                case contact::FieldKind::Number: fields[f.name] = schema::number(f.docs, f.least, f.most); break;
+                case contact::FieldKind::Color: fields[f.name] = schema::array(schema::number("", 0.0, 1.0), f.docs, 3, 3); break;
+                case contact::FieldKind::Choice: fields[f.name] = schema::string(f.docs, {f.choices.begin(), f.choices.end()}); break;
+                case contact::FieldKind::Text: fields[f.name] = schema::string(f.docs); break;
+            }
+        }
+        kinds[d.name] = schema::object(fields);
+        kinds[d.name]["description"] = d.docs;
+    }
+    json out = schema::object(kinds);
+    out["description"] = "One of these, with only the settings to change from the usual: {\"glow\": {\"color\": [0.2, 1, 0.8]}}";
+    return out;
+}
+
+json budgetSchema(std::int64_t most) {
+    return schema::object({{"featured", schema::integer("At once, for characters", 0, most)}, {"crowd", schema::integer("At once, for crowds", 0, most)}});
+}
+
+json contactsBlock(const scene::Composition& comp) {
+    json j = contact::rulesToJson(comp.contactRules());
+    for (const char* key : {"surfaces", "rules", "overrides"}) {
+        if (!j.contains(key)) {
+            j[key] = json::array();
+        }
+    }
+    return j;
+}
+
+ToolResult noScene() {
+    return refused(ToolErrorCode::FailedPrecondition, "this project has no scene, so nothing in it can touch",
+                   "create a project with a scene, or open one that has a scene");
+}
+
+// Checks the block as a scene file's is, puts it in, and answers with it.
+ToolResult commit(ai::ToolContext& ctx, const json& block, const std::string& what) {
+    auto rules = contact::rulesFromJson(block);
+    if (!rules) {
+        std::string message = rules.error().message;
+        if (message.starts_with("contacts: ")) {
+            message.erase(0, 10);
+        }
+        return refused(ToolErrorCode::InvalidArguments, message, "nothing was changed: correct that and call this again");
+    }
+    ctx.engine().composition()->setContactRules(std::move(*rules));
+    ctx.engine().rebind(); // a rule can send a signal routes name
+    ctx.changes().note("contacts", what);
+    return ToolResult::ok(json{{"contacts", contact::rulesToJson(ctx.engine().composition()->contactRules())},
+                               {"next", "contact.responses says what the rules do in the piece"}},
+                          what);
+}
+
+json* rowNamed(json& list, const std::string& name) {
+    for (json& one : list) {
+        if (one.value("name", std::string{}) == name) {
+            return &one;
+        }
+    }
+    return nullptr;
+}
+
+ToolResult notThere(const json& list, const char* what, const std::string& name) {
+    std::vector<std::string> names;
+    for (const json& one : list) {
+        names.push_back(one.value("name", std::string{}));
+    }
+    return refused(ToolErrorCode::NotFound, fmt::format("there is no {} named '{}'", what, name),
+                   names.empty() ? fmt::format("the scene has no {}s", what) : fmt::format("there is {}", listed(names)), "name");
+}
+
+// A rule or a surface: made, changed where `args` says, or taken away.
+ToolResult setNamed(const json& args, ai::ToolContext& ctx, const char* list, const char* what) {
+    if (ctx.engine().composition() == nullptr) {
+        return noScene();
+    }
+    json block = contactsBlock(*ctx.engine().composition());
+    const std::string name = args.at("name").get<std::string>();
+    json* row = rowNamed(block[list], name);
+    if (args.value("remove", false)) {
+        if (row == nullptr) {
+            return notThere(block[list], what, name);
+        }
+        std::erase_if(block[list].get_ref<json::array_t&>(), [&](const json& one) { return one.value("name", std::string{}) == name; });
+        if (std::string_view(list) == "rules") { // and what changes it
+            std::erase_if(block["overrides"].get_ref<json::array_t&>(), [&](const json& one) { return one.value("rule", std::string{}) == name; });
+        }
+        return commit(ctx, block, fmt::format("{} '{}' removed", what, name));
+    }
+    const bool made = row == nullptr;
+    if (made) {
+        block[list].push_back(json{{"name", name}});
+        row = &block[list].back();
+    }
+    for (const auto& [key, value] : args.items()) {
+        if (key != "remove") {
+            (*row)[key] = value;
+        }
+    }
+    return commit(ctx, block, fmt::format("{} '{}' {}", what, name, made ? "added" : "changed"));
+}
+
+ToolResult setOverride(const json& args, ai::ToolContext& ctx) {
+    if (ctx.engine().composition() == nullptr) {
+        return noScene();
+    }
+    json block = contactsBlock(*ctx.engine().composition());
+    const std::string rule = args.at("rule").get<std::string>();
+    if (rowNamed(block["rules"], rule) == nullptr) {
+        return notThere(block["rules"], "rule", rule);
+    }
+    if (args.contains("shot") && ctx.engine().sequence().shotNamed(args.at("shot").get<std::string>()) == nullptr) {
+        std::vector<std::string> names;
+        for (const seq::Shot& s : ctx.engine().sequence().shots) {
+            names.push_back(s.name);
+        }
+        return refused(ToolErrorCode::NotFound, fmt::format("there is no shot named '{}'", args.at("shot").get<std::string>()),
+                       names.empty() ? "this project has no shots: pass from and to, in seconds" : fmt::format("the shots are {}", listed(names)), "shot");
+    }
+    const auto same = [&](const json& one) {
+        constexpr std::array kWhich{"rule", "shot", "from", "to", "entity"};
+        return std::all_of(kWhich.begin(), kWhich.end(),
+                           [&](const char* key) { return one.value(key, json()) == args.value(key, json()); });
+    };
+    const std::size_t replaced = std::erase_if(block["overrides"].get_ref<json::array_t&>(), same);
+    if (args.value("remove", false)) {
+        if (replaced == 0) {
+            return refused(ToolErrorCode::NotFound, fmt::format("nothing changes '{}' there", rule),
+                           "pass the rule, shot or seconds, and entity it was made with");
+        }
+        return commit(ctx, block, fmt::format("'{}' is as it is elsewhere again", rule));
+    }
+    json one = args;
+    one.erase("remove");
+    block["overrides"].push_back(std::move(one));
+    return commit(ctx, block, fmt::format("'{}' changed there", rule));
+}
+
+ToolResult setTier(const json& args, ai::ToolContext& ctx) {
+    if (ctx.engine().composition() == nullptr) {
+        return noScene();
+    }
+    json block = contactsBlock(*ctx.engine().composition());
+    if (args.contains("crowd")) {
+        block["crowd"] = args.at("crowd");
+    }
+    for (const auto& [kind, b] : args.value("budgets", json::object()).items()) {
+        for (const auto& [key, n] : b.items()) {
+            block["budgets"][kind][key] = n;
+        }
+    }
+    return commit(ctx, block, "shares changed");
+}
+
+void addEdit(ai::ToolRegistry& r, std::string name, std::string title, std::string description, json input, ai::ToolFn fn) {
+    ai::Tool tool;
+    tool.definition.name = std::move(name);
+    tool.definition.title = std::move(title);
+    tool.definition.description = std::move(description);
+    tool.definition.inputSchema = std::move(input);
+    tool.definition.outputSchema = schema::object({{"contacts", anything("The scene's contacts block as it now is")},
+                                                   {"next", schema::string("What to do next")}},
+                                                  {}, true);
+    ai::ToolAnnotations a;
+    a.mutatesProject = true;
+    a.idempotent = true;
+    a.undoable = true;
+    a.requiresMainThread = true;
+    a.requirements = {"composition"};
+    a.executionClass = ai::ExecutionClass::Structural;
+    tool.definition.annotations = ai::withLive(a, ai::LiveShow::Never, "changes the scene's rules, which its contacts are then worked out again for");
+    tool.definition.since = kApiLevel;
+    tool.execute = std::move(fn);
+    r.add(std::move(tool));
 }
 
 json answerSchema(json properties) {
@@ -948,7 +1395,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"nearMisses", schema::integer("Steps that should have touched and did not")},
                       {"contacts", anything("[{id, kind, with, other, surface, begin, end, point, intensity}], in order")},
                       {"nextOffset", schema::integer("Pass as offset for the next page")},
-                      {"plants", anything("With with: 'plant': [{node, plants, instances}]")},
+                      {"plants", anything("With with: 'plant': [{node, plants, instances, bend, uprightAt}]: bend is the most any of them leant, 0 upright and 1 flat; uprightAt is the second the last of them stands straight again")},
                       {"crowd", anything("What the crowd touched, counted")},
                       {"why", schema::string("Why nothing matched")}}),
         query);
@@ -975,17 +1422,81 @@ void registerContactTools(ai::ToolRegistry& registry) {
 
     json responseArgs = rangeSchema();
     responseArgs["surface"] = schema::string("Only contacts with this surface");
+    responseArgs["limit"] = schema::integer("Most responses listed (default 40)", 0, 500);
     add(registry, "contact.responses", "What answered the contacts",
         "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. "
-        "Contacts are recorded in every scene; an answer of none says how many there were and what they were with.",
+        "Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules "
+        "did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there "
+        "were and what they were with.",
         schema::object(responseArgs),
         answerSchema({{"fired", schema::integer("Responses that happened")},
                       {"suppressed", schema::integer("Responses held back")},
-                      {"responses", anything("Each response, with its contact")},
+                      {"responses", anything("[{contact, do, rule, entity, other, surface, instance, at, until, fired, bend, uprightAt, signal, parameter, reason, detail}]: plants first, then the rules' in order")},
+                      {"rules", anything("[{rule, fired, suppressed}]: every rule of the scene")},
+                      {"signals", anything("{name: [seconds]}: what the rules sent")},
+                      {"crowd", anything("What a crowd's feet set off, counted")},
+                      {"sound", schema::string("What contacts do for sound")},
                       {"contacts", schema::integer("Contacts that could have been answered")},
                       {"nearest", anything("The nearest miss, when nothing touched")},
                       {"surfaces", anything("What was touched in the range, by surface")}}),
         responses);
+
+    // ---- the rules (ADR-3238) ----
+    const json names = json{{"anyOf", json::array({schema::string("One name"), schema::array(schema::string("A name"), "Any of these")})}};
+    const auto namesWith = [&](const char* docs) {
+        json n = names;
+        n["description"] = docs;
+        return n;
+    };
+    const json remove = schema::boolean("Take it away instead");
+    addEdit(registry, "contact.set_rule", "Say what answers a contact",
+            "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and "
+            "bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and "
+            "a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says "
+            "what it does in the piece.",
+            schema::object({{"name", schema::string("The rule's name")},
+                            {"when", schema::object({{"kind", namesWith("foot, hand, body, object, landing")},
+                                                     {"with", namesWith("ground, water, plant, character, object")},
+                                                     {"surface", namesWith("moss, sand, water, ...: as contact.summary lists them, or contact.set_surface names them")},
+                                                     {"entity", namesWith("Who touches: a character, an entity or a crowd's group. 'visitor*' is every name that begins so")},
+                                                     {"other", namesWith("What is touched, by node")},
+                                                     {"minIntensity", schema::number("Only as hard as this: a step is about 0.2 to 0.5, a landing up to 1", 0.0, 1.0)}})},
+                            {"do", schema::array(responseSchema(), "What to do, one response each")},
+                            {"enabled", schema::boolean("false keeps the rule and stops it")},
+                            {"remove", remove}},
+                           {"name"}),
+            [](const json& args, ai::ToolContext& ctx) { return setNamed(args, ctx, "rules", "rule"); });
+    addEdit(registry, "contact.set_surface", "Name a surface",
+            "Name what is touched, for rules and answers: everything whose material or node has one of these words in its name, "
+            "or whose node has the tag. Surfaces are named from materials by themselves; use this where that name is wrong or "
+            "too general.",
+            schema::object({{"name", schema::string("The surface, as rules use it: moss, sand, metal")},
+                            {"match", schema::object({{"material", namesWith("A word of the material's name")},
+                                                      {"node", namesWith("A word of the node's name")},
+                                                      {"tag", namesWith("A tag of the node")}})},
+                            {"remove", remove}},
+                           {"name"}),
+            [](const json& args, ai::ToolContext& ctx) { return setNamed(args, ctx, "surfaces", "surface"); });
+    addEdit(registry, "contact.set_override", "Change a rule for one shot",
+            "Change a rule for one shot, or for seconds from and to, and for one character if named: turn it on or off, or set "
+            "any of its settings, as {\"glow.radius\": 2, \"burst.count\": 80}. The same rule, shot and entity again replaces it.",
+            schema::object({{"rule", schema::string("The rule it changes")},
+                            {"shot", schema::string("A shot of the sequence")},
+                            {"from", schema::number("Seconds, without a shot", 0.0)},
+                            {"to", schema::number("Seconds, without a shot", 0.0)},
+                            {"entity", schema::string("Only for this one")},
+                            {"enabled", schema::boolean("On or off there")},
+                            {"set", json{{"type", "object"}, {"description", "{\"response.setting\": value}"}}},
+                            {"remove", remove}},
+                           {"rule"}),
+            setOverride);
+    addEdit(registry, "contact.set_tier", "Share out the detail",
+            "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd "
+            "never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a "
+            "crowd. Contacts themselves are the same whatever is set here.",
+            schema::object({{"crowd", namesWith("Characters that count as a crowd; 'extra*' is every name that begins so. [] is none")},
+                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}})}}),
+            setTier);
 
     json summaryArgs = rangeSchema();
     summaryArgs["limit"] = schema::integer("Most entities listed (default 50)", 0, 500);

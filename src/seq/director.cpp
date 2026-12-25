@@ -310,6 +310,80 @@ std::optional<AnimationCue> actorCueAt(const Actor& actor, std::span<const Sched
 
 } // namespace
 
+std::vector<contact::Plan> plannedContacts(const Sequence& sequence, std::span<const ScheduledClip> scheduled,
+                                           const scene::Composition& composition) {
+    std::vector<contact::Plan> out;
+    // The second this actor is next asked for a clip after `t`.
+    const auto nextAfter = [&](const Actor& actor, double t) {
+        double next = std::numeric_limits<double>::infinity();
+        for (const ClipCue& c : actor.clips) {
+            next = c.timeSeconds > t ? std::min(next, c.timeSeconds) : next;
+        }
+        for (const ScheduledClip& c : scheduled) {
+            next = c.actor == actor.id && c.timeSeconds > t ? std::min(next, c.timeSeconds) : next;
+        }
+        return next;
+    };
+    // Whether what this actor draws at `t` is its clip, whole and as made.
+    const auto asMade = [&](const Actor& actor, double t) {
+        const ClipCue* const cue = actor.clipAt(t);
+        if (cue == nullptr || cue->adjust != PoseAdjust::Final || outsidePerformance(composition, actor.nodeName(), t)) {
+            return false;
+        }
+        constexpr double kOwnBlend = 0.3; // a cue without a blend takes the body's own
+        const double blend = cue->blendSeconds < 0.0f ? kOwnBlend : static_cast<double>(cue->blendSeconds);
+        const ClipLookup lookup = clipLookupFor(composition, actor.nodeName());
+        return t >= cue->timeSeconds + blend && lookup && lookup(cue->clip) != nullptr &&
+               std::none_of(scheduled.begin(), scheduled.end(), [&](const ScheduledClip& s) {
+                   return s.actor == actor.id && s.timeSeconds >= cue->timeSeconds && s.timeSeconds <= t;
+               });
+    };
+    for (const Actor& actor : sequence.actors) {
+        for (const ClipCue& cue : actor.clips) {
+            if (cue.contacts.empty() || cue.clip.empty() || cue.speed <= 0.0f) {
+                continue;
+            }
+            const double speed = static_cast<double>(cue.speed);
+            const double origin = cue.timeSeconds - static_cast<double>(cue.offsetSeconds) / speed;
+            const double cut = nextAfter(actor, cue.timeSeconds);
+            const ClipLookup lookup = clipLookupFor(composition, actor.nodeName());
+            const scene::ClipSemantics* const clip = lookup ? lookup(cue.clip) : nullptr;
+            const bool loops = clip != nullptr && clip->length > 0.0f &&
+                               (cue.playback == ClipPlayback::Loop || (cue.playback == ClipPlayback::Auto && clip->loops));
+            const double round = loops ? static_cast<double>(clip->length) / speed : 0.0;
+            const double last = std::min(cut, std::max(sequence.duration(), cue.timeSeconds));
+            for (const PlannedContact& c : cue.contacts) {
+                const auto with = std::find_if(sequence.actors.begin(), sequence.actors.end(), [&](const Actor& o) { return o.id == c.withActor; });
+                const bool known = with != sequence.actors.end();
+                constexpr int kMostRounds = 10'000;
+                for (int k = 0; k < kMostRounds; ++k) {
+                    const double from = origin + c.from / speed + k * round;
+                    if (from >= cut || (k > 0 && from >= last)) {
+                        break;
+                    }
+                    if (from >= cue.timeSeconds) {
+                        contact::Plan plan;
+                        plan.who = {actor.nodeName(), c.joint, c.point};
+                        plan.with = {known ? with->nodeName() : c.withActor, c.withJoint, c.withPoint};
+                        plan.part = c.part;
+                        plan.from = from;
+                        plan.to = std::min(origin + c.to / speed + k * round, cut);
+                        if (known) {
+                            plan.to = std::min(plan.to, nextAfter(*with, from));
+                        }
+                        plan.exact = known && asMade(actor, from) && asMade(*with, from);
+                        out.push_back(std::move(plan));
+                    }
+                    if (!loops) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
 bool adjusts(const Actor& actor) {
     return std::any_of(actor.clips.begin(), actor.clips.end(), [](const ClipCue& c) { return c.adjust != PoseAdjust::Fit; });
 }

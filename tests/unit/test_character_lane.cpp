@@ -3,6 +3,10 @@
 
 #include "ai/art_lane.hpp"
 #include "ai/character_lane.hpp"
+#include "app/engine.hpp"
+#include "contact/recorder.hpp"
+#include "core/time.hpp"
+#include "scene/composition.hpp"
 #include "seq/sequence.hpp"
 #include "support/made_up_take.hpp"
 
@@ -72,10 +76,13 @@ struct Desk {
                     put(args.at("picture").get<std::string>(), "png");
                 }
             } else if (job == "take") {
-                const std::string clip = args.at("name");
-                fs::rename(writeRigGlb("take_" + name, biped::joints(), {clipOf(clip, pose, 61)}), folder / "take.glb");
-                put(folder / "made.json", notesOf(clip, pose, 61).dump());
-                answer = {{"lowered", 0.0}};
+                for (const json& c : args.at("cast")) {
+                    const std::string clip = c.at("name");
+                    const fs::path own = c.at("folder").get<std::string>();
+                    fs::rename(writeRigGlb("take_" + name, biped::joints(), {clipOf(clip, pose, 61)}), own / "take.glb");
+                    put(own / "made.json", notesOf(clip, pose, 61).dump());
+                }
+                answer = {{"cast", {{"body", {{"lowered", 0.0}}}}}};
             } else if (job == "look") {
                 put(args.at("picture").get<std::string>(), "png");
                 answer = {{"times", {0.0, 1.0}}};
@@ -208,6 +215,155 @@ TEST_CASE("what an agent sends is checked before anything runs", "[ai][character
     // The model is another one now.
     std::ofstream(d.project / "references/body.glb", std::ios::app) << "x";
     NO(d.build(), "has changed");
+    d.tidy();
+}
+
+TEST_CASE("a take can be looked at eight times a second, a few seconds a picture", "[ai][character][adr3283]") {
+    Desk d("sequence");
+    OK(d.inspect());
+    OK(d.build());
+    const fs::path notes = d.project / "art/performances/body/wait/take-001/made.json";
+    json made = readJson(notes);
+    made["seconds"] = 5.0;
+    put(notes, made.dump());
+    json job;
+    d.after = [&](const std::string&, const json& args) { job = args; };
+    const auto first = d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}});
+    OK(first);
+    REQUIRE(job.at("times").size() == 32);
+    CHECK(job.at("times")[1] == 0.125);
+    OK(d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}, {"from", 1}, {"to", 1.4}, {"every", 0.1}}));
+    CHECK(job.at("times").size() == 5);
+    CHECK(first.result.at("next") == 4.0);
+    const auto rest = d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"kind", "sequence"}, {"from", first.result.at("next")}});
+    OK(rest);
+    CHECK(job.at("times").front() == 4.0);
+    CHECK(job.at("times").back() == 5.0);
+    CHECK_FALSE(rest.result.contains("next"));
+    CHECK(rest.result.at("picture") != first.result.at("picture")); // both are there to be read one after the other
+}
+
+TEST_CASE("two characters made together, and the scene records that their hands met", "[ai][character][contact][adr3284][adr3285]") {
+    Desk d("cast");
+    d.pose = [](double) { return stand(Stander{}); };
+    OK(d.inspect());
+    OK(d.call("character.inspect", {{"model", "references/body.glb"}, {"name", "other"}}));
+    // Face to face, the two right hands are where each other are; a hand of the made-up body is a box 6 cm across.
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    const json met{{"at", json::array({2.0 * hand.x, (2.0 * hand.z) + 0.06})}, {"heading", 180}};
+    json p = Desk::performance();
+    p["poses"] = json::array({{{"at", 0}, {"look", "ahead"}}, {{"at", 0.5}, {"hands", {{"R", {{"meet", "clap"}}}}}}, {{"at", 1.0}, {"hands", {{"R", {{"meet", "clap"}}}}}}});
+    json q = p;
+    p["poses"][1]["look"] = "other.hand.R";
+    q["poses"][1]["look"] = "body";
+    const json meets{{"clap", {{"from", 0.5}, {"to", 1.0}, {"hands", {"body.R", "other.R"}}, {"point", {hand.x, hand.y, hand.z}}, {"normal", {0, 0, 1}}}}};
+    const auto together = [&](const json& there) {
+        return d.call("performance.build", {{"name", "clap"}, {"cast", {{"body", p}, {"other", q}}}, {"place", {{"body", {{"at", {0, 0}}}}, {"other", there}}}, {"meets", meets}});
+    };
+    json job;
+    d.after = [&](const std::string&, const json& args) { job = args; };
+    // Too far apart: each of them is told.
+    json far = met;
+    far["at"][1] = met["at"][1].get<double>() + 0.1;
+    const auto missed = together(far);
+    OK(missed);
+    REQUIRE(job.at("cast").size() == 2);
+    CHECK(job.at("cast")[1].at("heading") == 180);
+    for (const json& one : missed.result.at("takes")) {
+        CHECK(one.at("take") == 1);
+        REQUIRE(one.at("check").at("findings").size() == 1);
+        CHECK(one.at("check").at("findings")[0].at("code") == "meet");
+    }
+    NO(d.call("performance.publish", {{"character", "body"}, {"name", "clap"}}), "100 mm apart");
+    const auto made = together(met);
+    OK(made);
+    CHECK(made.result.at("take") == 2);
+    for (const json& one : made.result.at("takes")) {
+        INFO(one.dump(1));
+        CHECK(one.at("check").at("clean") == true);
+    }
+    OK(d.call("performance.look", {{"character", "other"}, {"name", "clap"}, {"together", true}}));
+    CHECK(job.at("cast").size() == 2);
+    CHECK(fs::exists(d.project / "art/preview/together_clap_take002_poses.png"));
+
+    OK(d.call("performance.publish", {{"character", "body"}, {"name", "clap"}}));
+    const json where{{"name", "clap"}, {"start", 1.0137}, {"position", {4, 0, -2}}, {"heading", 90}, {"scale", 1.5}, {"blend", 0.1}};
+    const auto actorOf = [&](const char* who, const char* node) {
+        json a = where;
+        a["character"] = who;
+        a["node"] = node;
+        return d.call("performance.actor", a);
+    };
+    NO(actorOf("body", "one"), "whose published take is none");
+    OK(d.call("performance.publish", {{"character", "other"}, {"name", "clap"}}));
+    const auto first = actorOf("body", "one");
+    const auto second = actorOf("other", "two");
+    OK(first);
+    OK(second);
+    CHECK(first.result.at("partners").at("other") == "other_clap");
+    CHECK(first.result.at("actor").at("clips")[0].at("contacts").size() == 1);
+    CHECK_FALSE(second.result.at("actor").at("clips")[0].contains("contacts"));
+
+    // In the scene, wherever the two were put, turned and sized together.
+    const double sized = first.result.at("nodeScale").get<double>();
+    CHECK(sized == 1.5);
+    const auto node = [&](const char* name, const std::string& file) {
+        return json{{"name", name}, {"kind", "gltf"}, {"asset", (d.project / file).string()}, {"scale", {sized, sized, sized}}, {"animation", {{"state", "Idle"}, {"cullDistance", 0.0}}}};
+    };
+    app::Engine engine{app::EngineMode::Offline};
+    const auto scene = engine.setCompositionJson(json{{"format", "avgen-scene"}, {"version", 1}, {"name", "cast"},
+                                                     {"nodes", {node("one", "art/out/body_performance.glb"), node("two", "art/out/other_performance.glb")}}});
+    INFO((scene ? std::string{} : scene.error().message));
+    REQUIRE(scene.has_value());
+    const auto piece = seq::Sequence::fromJson(json{{"duration", 4.0}, {"actors", {first.result.at("actor"), second.result.at("actor")}}});
+    REQUIRE(piece.has_value());
+    REQUIRE(engine.setSequence(*piece).has_value());
+    engine.composition()->setContactRecording(true);
+    for (int f = 0; f <= 150; ++f) {
+        engine.update(FrameTime{f / 60.0, f == 0 ? 0.0 : 1.0 / 60.0, static_cast<std::uint64_t>(f)});
+    }
+    std::vector<contact::Record> hands;
+    const contact::ContactLog& log = engine.composition()->contacts()->log();
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        if (log.records()[i].kind == contact::Kind::Hand) {
+            hands.push_back(log.records()[i]);
+        }
+    }
+    REQUIRE(hands.size() == 1);
+    CHECK(hands[0].state == contact::State::Touched);
+    CHECK(hands[0].begin == 1.0137 + 0.5);
+    CHECK(hands[0].gap < 0.001f);
+    d.tidy();
+}
+
+TEST_CASE("a cast is checked before anything runs", "[ai][character][adr3285]") {
+    Desk d("cast_bad");
+    OK(d.inspect());
+    const json one = Desk::performance();
+    const json place{{"body", {{"at", {0, 0}}}}};
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}}}}), "2 to 4");
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}, {"../y", one}}}}), "plain name");
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}, {"ghost", one}}}}), "no character 'ghost'");
+    NO(d.call("performance.build", {{"name", "x"}, {"character", "body"}, {"performance", one}, {"place", place}}), "are for a `cast`");
+    NO(d.call("performance.build", {{"name", "x"}, {"character", "body"}, {"cast", {{"body", one}, {"b", one}}}}), "either");
+    CHECK(d.runs == 1);
+    OK(d.call("character.inspect", {{"model", "references/body.glb"}, {"name", "other"}}));
+    json bad = one;
+    bad["poses"][0]["look"] = "nobody";
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}, {"other", bad}}}, {"place", {{"body", json::object()}, {"other", json::object()}}}}), "other: poses[0].look");
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}, {"other", one}}}, {"place", place}}), "other");
+    CHECK(d.runs == 2);
+    // One of the two runs' folders is a lie: neither take is kept.
+    d.after = [](const std::string& job, const json& a) {
+        if (job == "take") {
+            fs::remove(fs::path(a.at("cast")[1].at("folder").get<std::string>()) / "take.glb");
+        }
+    };
+    NO(d.call("performance.build", {{"name", "x"}, {"cast", {{"body", one}, {"other", one}}}, {"place", {{"body", json::object()}, {"other", json::object()}}}}), "no usable take.glb");
+    CHECK_FALSE(fs::exists(d.project / "art/performances"));
+    d.after = [](const std::string&, const json&) {};
+    OK(d.build());
+    NO(d.call("performance.look", {{"character", "body"}, {"name", "wait"}, {"together", true}}), "made alone");
     d.tidy();
 }
 
@@ -354,7 +510,8 @@ TEST_CASE("a take with findings is published only when they are accepted by name
     CHECK(made.result.at("check").at("clean") == false);
     NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}}), "not fit to publish");
     NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"floor"}}}), "not fit to publish");
-    OK(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn"}}}));
+    NO(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn"}}}), "not fit to publish"); // one of the two things a snap of the head is
+    OK(d.call("performance.publish", {{"character", "body"}, {"name", "wait"}, {"accept", {"turn", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part"}}})); // every code can be named
 }
 
 TEST_CASE("the tools are the art lane's, under Blender", "[ai][character][adr3283]") {

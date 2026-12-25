@@ -80,7 +80,7 @@ struct ParticleUniforms {
     // ---- ADR-520 ----
     glm::vec4 volume;   // volumeFollow.xyz (per-axis 0..1), w = 1 when the box wraps
     glm::vec4 collide;  // response (0 none, 1 kill, 2 bounce, 3 splash), height, restitution, splashSize
-    glm::vec4 collide2; // splashLifetime, ringThickness, dragSizeBias, 0
+    glm::vec4 collide2; // splashLifetime, ringThickness, dragSizeBias, radians one pixel subtends (0 = unknown)
     glm::vec4 pulse;    // rate (Hz, 0 = off), depth, sync, sharpness
     glm::vec4 cluster;  // clusterCount (0 = off), clusterRadius, pauseRate, pauseFraction
     glm::vec4 scatter;  // scatterStrength, HG anisotropy, sizeVariance, sizeSkew
@@ -159,7 +159,7 @@ struct ParticleFrameContext {
     // one. 0 = no limit. Spline- and scatter-anchored emitters are never culled: they have no single position.
     float cullDistance = 0.0f;
     glm::mat4 prevViewProj{1.0f};   // ADR-035, for the velocity target
-    float pixelAngle = 0.0f;        // ADR-1147: radians one pixel subtends (vertical); 0 = unknown (no shards)
+    float pixelAngle = 0.0f;        // ADR-1147: radians one pixel subtends (vertical); 0 = unknown (no shards, and thin rings as they fall)
     glm::vec3 cameraPosition{0.0f}; // ribbons face it; the fog coupling marches from it
     float shutterSeconds = 0.0f;    // shutterAngle / 360 * frame duration (ADR-037)
     // The volumetric atmosphere the particles sit in (scene::Environment). Density 0 = no fog

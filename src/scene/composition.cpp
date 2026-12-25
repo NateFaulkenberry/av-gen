@@ -1,9 +1,11 @@
 #include "api/open_for_write.hpp"
 #include "scene/composition.hpp"
+#include "scene/water_sheet.hpp"
 
 #include "scene/ecology_lights.hpp"
 #include "scene/follow_reference.hpp"
 
+#include "params/run_writes.hpp"
 #include "params/timeline.hpp"
 
 #include "core/color.hpp"
@@ -71,7 +73,7 @@ constexpr std::string_view kSceneKeys[] = {
     "wind",       "post",           "environment",    "composition",   "heroes",
     "effects", "entityProfiles", "entities", "fields",
     "staging",    "graph",          "grids",          "materialPrograms", "nodes",
-    "worldEvents", "ecosystem", "astral", "clouds", "attractorWorld", "flight", "meshWire", "corruption", "lunarWorld", "portal", "portals", "looks", "crowd"};
+    "worldEvents", "ecosystem", "astral", "clouds", "attractorWorld", "flight", "meshWire", "corruption", "lunarWorld", "portal", "portals", "looks", "crowd", "contacts"};
 constexpr std::string_view kEnvironmentKeys[] = {
     "map", "lightRig", "intensity", "stylized", "rotation", "skyIntensity",
     "dayNight",
@@ -3580,6 +3582,22 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
         }
     }
 
+    // ADR-3236. How high a knee is, in the world: what is above it is not something to stand on.
+    const float knee = 0.27f * motion_.restHeight * glm::length(glm::vec3(world[1]));
+    // No terrain under the body, or none it answers to: a model may be. Not for one an actor performs, whose feet are
+    // the performance's.
+    const entity::DirectorMotion& directed = entity_.directorMotion();
+    if (!haveGround && !(directed.active && directed.performance)) {
+        GroundSample under;
+        owner_.standOnModels(glm::vec3(world[3]) + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
+        if (under.valid) {
+            localGround = glm::vec3(inverse * glm::vec4(under.point, 1.0f));
+            const glm::vec3 n = glm::transpose(glm::mat3(world)) * under.normal;
+            localNormal = glm::length(n) > 1e-6f ? glm::normalize(n) : localNormal;
+            haveGround = true;
+        }
+    }
+
     for (const RigId id : node->rigs) {
         if (id >= owner_.scene_.rigs.size()) {
             continue;
@@ -3727,7 +3745,9 @@ void Composition::AnimationSink::driveLayers(const entity::LocomotionState& stat
                             poseToModel(rig.skeleton, rig.pose, model);
                             const glm::vec3 tipLocal(model[static_cast<std::size_t>(chain.z)][3]);
                             const glm::vec3 tipWorld = glm::vec3(world * glm::vec4(tipLocal, 1.0f));
-                            const GroundSample under = ground.sampleAt(tipWorld);
+                            GroundSample under = ground.sampleAt(tipWorld);
+                            // ADR-3236: and a model it stands on, where that is higher: the first surface below the knee.
+                            owner_.standOnModels(tipWorld + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under);
                             // An invalid sample is "no answer", not "no ground" -- off the edge of
                             // a height field, or a scene with no terrain at all. The body's plane
                             // remains, which is the behaviour every scene had before this.
@@ -4041,7 +4061,9 @@ void Composition::applyPerformers(double now, double dt) {
                 motion.limited = true;
                 motion.rotation = glm::vec3(e->heldGroundTilt().x, 0.0f, e->heldGroundTilt().y) * fit.groundLock;
                 if (fit.ground > 0.0f && e->standsOnGround()) {
-                    const GroundSample under = groundQuery().sampleAt(pose.position);
+                    GroundSample under = groundQuery().sampleAt(pose.position);
+                    const float knee = kneeOf(*e);
+                    standOnModels(pose.position + glm::vec3(0.0f, knee, 0.0f), 1.6f * knee, under); // ADR-3236
                     motion.hasGroundPlane = under.valid;
                     motion.groundPoint = under.point;
                     motion.groundNormal = under.normal;
@@ -4136,6 +4158,8 @@ void Composition::updateBehaviour(const FrameTime& time, const signals::SignalBu
             seekLandedSeconds_ = -1.0; // the playhead has left the instant; a later return is a new frame
             staging_.update(stageCtx);
             raiseDirectorBeats(time.renderTime);
+        } else {
+            staging_.holdBack(*params_); // ADR-3237
         }
     }
     applyPerformers(time.renderTime, time.deltaTime); // ADR-758: after the director, before the step
@@ -4327,8 +4351,10 @@ public:
                 if (r.lagging) {
                     // The foot under the last pose is right to a millimetre after two; the rest is for a leg
                     // at full reach, whose foot also moves with the ground it was given. That error shrinks by
-                    // a factor a step: eight steps left some micrometres of it, sixteen none.
-                    tail_ = std::max<std::uint64_t>(tail_, 32);
+                    // a factor a step. At 32 steps a few poses in a thousand still differ by millionths, at 64 none did
+                    // (180 seconds of a 23-character piece). Twice the steps nearly doubles a short scrub, so only a
+                    // render, which seeks once, takes them.
+                    tail_ = std::max<std::uint64_t>(tail_, comp.seekForRender_ ? 64 : 32);
                 }
                 if (r.stance) {
                     tail_ = std::max<std::uint64_t>(tail_, 1); // the landing pose itself, solved in its stance
@@ -4762,7 +4788,11 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
     // tests/unit/test_crowd_world.cpp ("crowd lab 804") is what holds the two seeks equal until then.
+    if (contacts_ != nullptr || contactsStale_) {
+        prepareContacts(); // a crowd's footfalls ask what they are on
+    }
     syncCrowdInputs();
+    syncCrowdFeet();
     crowd_.advanceTo(seconds);
     // ADR-3230: as a played frame does before its bodies step. A seek in a fresh process replayed every step with
     // no providers, and landed on a body that had only just begun to move.
@@ -4798,9 +4828,10 @@ void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
     poses.reset();
     // ADR-3231: and what touches what, from the same bodies and clips, last on each step.
     const world::HistoryAutomation* const automation = historyBank_ != nullptr ? historyBank_->automation() : nullptr;
+    if (contacts_ != nullptr || contactsStale_) {
+        prepareContacts();
+    }
     if (contacts_ != nullptr) {
-        params.resetFinals(); // as authored, not as the last frame shown left it
-        refreshContacts();
         contacts_->reset();
     }
     const auto contactsNow = [&]() -> std::shared_ptr<const contact::Recorder::Snapshot> {
@@ -7782,6 +7813,8 @@ constexpr ScatterSwayControl kScatterSway[] = {
      8.0f, 1.0f, 4.0f, true},
     {"amplitudeVariance", "difference between plants (+- of its sway)",
      &wind::VegetationMotion::amplitudeVariance, 0.0f, 1.0f, 0.0f, 1.0f, true},
+    {"givesWay", "gives way to what passes (0 = stands firm)", &wind::VegetationMotion::givesWay, 0.0f, 4.0f, 0.0f,
+     1.5f, true},
 };
 static_assert(std::size(kScatterSway) ==
               std::tuple_size_v<decltype(CompositionNode::ScatterLayerParameters::sway)>);
@@ -8471,6 +8504,7 @@ Importance Composition::importanceOfNode(const CompositionNode& node) const {
 
 void Composition::rebuild() {
     contactsStale_ = true;
+    contactsSettled_ = false;
     ++flattens_;
     // Captured before anything clears the table, because `Scene::addTexture` moves the counter on
     // its own and the decision below is about the whole of this rebuild, not about the last writer.
@@ -8861,6 +8895,7 @@ void Composition::rebuild() {
             };
             std::vector<WaterTally> waterTally(node.waterMaterials.size());
             std::map<std::pair<MeshId, std::uint64_t>, MeshId> tiledMeshes; // a tiled material's UV-scaled copies
+            std::map<MeshId, MeshId> lanedMeshes; // ADR-3199: modelled water with a current, and its copy with lanes
             for (const Entity& src : asset.scene.entities) {
                 Entity e = src;
                 offsetEntityIds(e, meshOffset, 0);
@@ -8915,11 +8950,25 @@ void Composition::rebuild() {
                                 prefixed(sanitise(prefix_), gltfWaterProgramName(node.name, wm->material));
                             e.material.surfaceClass = SurfaceClass::Water; // ADR-256
                             e.castsShadow = false;
+                            if (wm->settings.flow > 0.0f) { // ADR-3199: a current needs lanes, which a model has not
+                                auto laned = lanedMeshes.find(e.mesh);
+                                if (laned == lanedMeshes.end()) {
+                                    MeshData copy = mesh; // another node may draw the same model as something else
+                                    MeshId id = e.mesh;
+                                    if (laneModelledSheet(copy)) {
+                                        id = static_cast<MeshId>(scene_.meshes.size());
+                                        scene_.meshes.push_back(std::move(copy));
+                                    }
+                                    laned = lanedMeshes.emplace(e.mesh, id).first;
+                                }
+                                e.mesh = laned->second;
+                            }
                             ++tally.entities;
-                            tally.triangles += mesh.indices.size() / 3;
+                            const MeshData& drawn = scene_.meshes[e.mesh];
+                            tally.triangles += drawn.indices.size() / 3;
                             if (!node.waterMaterialsLogged) {
                                 const glm::mat4 m = e.transform.matrix();
-                                for (const Vertex& v : mesh.vertices) {
+                                for (const Vertex& v : drawn.vertices) {
                                     const float y = (m * glm::vec4(v.position, 1.0f)).y;
                                     tally.yLo = std::min(tally.yLo, y);
                                     tally.yHi = std::max(tally.yHi, y);
@@ -10205,6 +10254,7 @@ void Composition::update(const FrameTime& time) {
         if (node.kind != NodeKind::Scene || !node.child) {
             continue;
         }
+        node.child->setContactResponses(false); // the world the bodies are in answers for all of it
         node.child->update(time);
         const Scene& cs = node.child->scene();
         if (i >= ranges_.size() || cs.meshVersion != ranges_[i].childMeshVersion ||
@@ -10251,10 +10301,12 @@ void Composition::update(const FrameTime& time) {
     // frame's -- a raft that has moved out of frame must be culled on where it is now.
     updateFloaters(time.renderTime);
     updateCharacters(time);
-    if (contacts_ != nullptr) { // ADR-3231: once every body and clip is where this frame has it
-        if (contactsStale_ || !contacts_->begun()) { // the first frame finishes building the scene
-            refreshContacts();
-        }
+    // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+        prepareContacts();
+        contactsSettled_ = true;
+    }
+    if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);
     }
     groundCharactersOnTiles(); // ADR-1991: after the rigs are posed, before anything culls or draws them
@@ -10265,6 +10317,8 @@ void Composition::update(const FrameTime& time) {
     // ADR-1879: a portal's destination is placed by its source (its own camera logic ran above), before anything culls
     // against the camera; the destination world updates after this one's camera is final
     applyCameraOverride();
+    pressPlants(time);        // ADR-3235: the camera is one of what presses
+    answerContacts(time);     // ADR-3238
     updateTileDynamics(time); // ADR-1953: after the camera is final (a ring can land ahead of it)
     cullEntityNodes();
     if (legs_.size() > 1) activateLeg(std::min(legForTime(currentTime_), static_cast<int>(legs_.size()) - 1)); // ADR-1895
@@ -10865,6 +10919,9 @@ void Composition::driveNavigatedCrowd(double seconds) {
         return;
     }
     syncCrowdInputs();
+    if (seconds > currentTime_) { // while nothing plays, an edit need not walk the crowd from the start again
+        syncCrowdFeet();
+    }
     crowd_.advanceTo(seconds);
     const crowd::CrowdState& st = crowd_.state();
     for (std::size_t i = 0; i < crowd_.size(); ++i) {
@@ -12395,44 +12452,7 @@ void Composition::applyParameters() {
     for (std::size_t i = 0; i < authoredLights_.size() && i < authoredLightParams_.size(); ++i) {
         const AuthoredLightParams& p = authoredLightParams_[i];
         PunctualLight& rest = authoredLights_[i].light;
-        if (p.enabled != nullptr) rest.enabled = p.enabled->base();
-        if (p.intensity != nullptr) rest.intensity = p.intensity->base();
-        if (p.color != nullptr) rest.color = p.color->base();
-        if (p.angularSize != nullptr) rest.softness = p.angularSize->base();
-        if (p.shadowStrength != nullptr) rest.shadowStrength = p.shadowStrength->base();
-        // Only when somebody actually moved the angles.
-        //
-        // This guard is not an optimisation. `lightAngles` and `lightDirectionFromAngles` are a
-        // lossy pair -- a direction taken to azimuth/elevation and back lands about 6e-8 away --
-        // so rewriting the direction unconditionally rewrote it *differently* on every load, and
-        // `authoredLightsAgainst` then saw an edit in a scene nobody had touched. Every project
-        // whose scene has a directional or a spot light would have started writing a `lights` key
-        // on every save, which is precisely the byte-stability the record depends on not having.
-        // Measured: (-0.35320863, -0.88302159, -0.30905756) parsed, against
-        // (-0.35320857, -0.88302159, -0.30905750) after one angle round trip.
-        //
-        // The comparison is against the seed rather than the previous frame, because the seed is
-        // exactly "what the file said" -- so an untouched light keeps the file's own floats and a
-        // moved one is recomputed from the angles the user set.
-        const bool aimMoved = p.azimuth != nullptr && p.elevation != nullptr &&
-                              (p.azimuth->base() != p.azimuth->defaultComponent(0) ||
-                               p.elevation->base() != p.elevation->defaultComponent(0));
-        if (aimMoved) {
-            rest.direction = lightDirectionFromAngles(p.azimuth->base(), p.elevation->base());
-        }
-        if (p.position != nullptr) rest.position = p.position->base();
-        if (p.temperature != nullptr) rest.temperature = p.temperature->base();
-        if (p.tint != nullptr) rest.tint = p.tint->base();
-        if (p.castsShadow != nullptr) rest.castsShadow = p.castsShadow->base();
-        if (p.contactShadow != nullptr) rest.contactShadow = p.contactShadow->base();
-        if (p.shadowBias != nullptr) rest.shadowBias = p.shadowBias->base();
-        if (p.volumetric != nullptr) rest.volumetricStrength = p.volumetric->base();
-        if (p.range != nullptr) rest.range = p.range->base();
-        if (p.innerCone != nullptr) rest.innerConeAngle = glm::radians(p.innerCone->base());
-        if (p.outerCone != nullptr) rest.outerConeAngle = glm::radians(p.outerCone->base());
-        if (p.width != nullptr) rest.width = p.width->base();
-        if (p.height != nullptr) rest.height = p.height->base();
-        if (p.radius != nullptr) rest.radius = p.radius->base();
+        bakeLight(p, rest);
         const std::size_t lightIndex = authoredLightFirst_ + i;
         if (lightIndex >= scene_.lights.size()) {
             continue;
@@ -13675,7 +13695,67 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     environmentDirty_ = true;
 }
 
-nlohmann::json Composition::toJson() const {
+nlohmann::json Composition::toJson() const { return toJson(nullptr); }
+
+nlohmann::json Composition::nodeToJson(const std::string& name) const {
+    const json scene = toJson(&name);
+    for (const json& node : scene.at("nodes")) {
+        if (node.value("name", std::string{}) == name) {
+            return node;
+        }
+    }
+    return {};
+}
+
+// ADR-358: what a light's parameters say, into the light a save writes and a rebuild starts from.
+void Composition::bakeLight(const AuthoredLightParams& p, PunctualLight& rest) {
+    if (p.enabled != nullptr) rest.enabled = p.enabled->base();
+    if (p.intensity != nullptr) rest.intensity = p.intensity->base();
+    if (p.color != nullptr) rest.color = p.color->base();
+    if (p.angularSize != nullptr) rest.softness = p.angularSize->base();
+    if (p.shadowStrength != nullptr) rest.shadowStrength = p.shadowStrength->base();
+    // Only when somebody actually moved the angles.
+    //
+    // This guard is not an optimisation. `lightAngles` and `lightDirectionFromAngles` are a
+    // lossy pair -- a direction taken to azimuth/elevation and back lands about 6e-8 away --
+    // so rewriting the direction unconditionally rewrote it *differently* on every load, and
+    // `authoredLightsAgainst` then saw an edit in a scene nobody had touched. Every project
+    // whose scene has a directional or a spot light would have started writing a `lights` key
+    // on every save, which is precisely the byte-stability the record depends on not having.
+    // Measured: (-0.35320863, -0.88302159, -0.30905756) parsed, against
+    // (-0.35320857, -0.88302159, -0.30905750) after one angle round trip.
+    //
+    // The comparison is against the seed rather than the previous frame, because the seed is
+    // exactly "what the file said" -- so an untouched light keeps the file's own floats and a
+    // moved one is recomputed from the angles the user set.
+    const bool aimMoved = p.azimuth != nullptr && p.elevation != nullptr &&
+                          (p.azimuth->base() != p.azimuth->defaultComponent(0) ||
+                           p.elevation->base() != p.elevation->defaultComponent(0));
+    if (aimMoved) {
+        rest.direction = lightDirectionFromAngles(p.azimuth->base(), p.elevation->base());
+    }
+    if (p.position != nullptr) rest.position = p.position->base();
+    if (p.temperature != nullptr) rest.temperature = p.temperature->base();
+    if (p.tint != nullptr) rest.tint = p.tint->base();
+    if (p.castsShadow != nullptr) rest.castsShadow = p.castsShadow->base();
+    if (p.contactShadow != nullptr) rest.contactShadow = p.contactShadow->base();
+    if (p.shadowBias != nullptr) rest.shadowBias = p.shadowBias->base();
+    if (p.volumetric != nullptr) rest.volumetricStrength = p.volumetric->base();
+    if (p.range != nullptr) rest.range = p.range->base();
+    if (p.innerCone != nullptr) rest.innerConeAngle = glm::radians(p.innerCone->base());
+    if (p.outerCone != nullptr) rest.outerConeAngle = glm::radians(p.outerCone->base());
+    if (p.width != nullptr) rest.width = p.width->base();
+    if (p.height != nullptr) rest.height = p.height->base();
+    if (p.radius != nullptr) rest.radius = p.radius->base();
+}
+
+nlohmann::json Composition::toJson(const std::string* onlyNode) const {
+    // ADR-3276: written in the middle of the piece, it is still the scene and not the moment.
+    const AuthoredValues authored(*this);
+    std::optional<params::RunWrites::Authored> run;
+    if (runWrites_ != nullptr && params_ != nullptr) {
+        run.emplace(*runWrites_, *params_);
+    }
     json j;
     j["format"] = kFormatName;
     j["version"] = kFormatVersion;
@@ -14124,7 +14204,21 @@ nlohmann::json Composition::toJson() const {
     // authors none is byte-identical to one written before this key was read.
     if (!authoredLights_.empty()) {
         json lights = json::array();
-        for (const AuthoredLight& a : authoredLights_) {
+        for (std::size_t i = 0; i < authoredLights_.size(); ++i) {
+            AuthoredLight a = authoredLights_[i];
+            if (i < authoredLightParams_.size()) { // the parameters', not the last frame's (ADR-3276)
+                const AuthoredLightParams& p = authoredLightParams_[i];
+                if (p.azimuth != nullptr && p.elevation != nullptr && i < authoredLightsRest_.size()) {
+                    // A light turned and turned back has the file's own direction again.
+                    float azimuth = 0.0f;
+                    float elevation = 0.0f;
+                    lightAngles(authoredLightsRest_[i].light.direction, azimuth, elevation);
+                    if (azimuth == p.azimuth->defaultComponent(0) && elevation == p.elevation->defaultComponent(0)) {
+                        a.light.direction = authoredLightsRest_[i].light.direction;
+                    }
+                }
+                bakeLight(p, a.light);
+            }
             lights.push_back(authoredLightToJson(a));
         }
         j["lights"] = std::move(lights);
@@ -14177,6 +14271,9 @@ nlohmann::json Composition::toJson() const {
     json nodes = json::array();
     for (const auto& nodePtr : nodes_) {
         const CompositionNode& node = *nodePtr;
+        if (onlyNode != nullptr && node.name != *onlyNode) {
+            continue;
+        }
         // Graph-installed nodes are re-emitted by the graph on load; only hand-made nodes are written.
         if (std::find(graphNodes_.begin(), graphNodes_.end(), node.name) != graphNodes_.end()) {
             continue;
@@ -14212,7 +14309,7 @@ nlohmann::json Composition::toJson() const {
                                                                              : *node.journeyAnchor}};
         }
         
-        n["visible"] = node.visible;
+        n["visible"] = node.visibleParam != nullptr ? node.visibleParam->base() : node.visible;
         if (!node.castsShadow) {
             n["castsShadow"] = false; // ADR-1547: written only when off
         }
@@ -14224,8 +14321,9 @@ nlohmann::json Composition::toJson() const {
         }
         if (node.kind == NodeKind::Gltf && !node.morph.empty()) {
             json morph = json::object();
-            for (const auto& [target, weight] : node.morph) {
-                morph[target] = weight;
+            for (std::size_t k = 0; k < node.morph.size(); ++k) {
+                const bool live = k < node.morphParams.size() && node.morphParams[k] != nullptr;
+                morph[node.morph[k].first] = live ? node.morphParams[k]->base() : node.morph[k].second;
             }
             n["morph"] = std::move(morph);
         }
@@ -14247,10 +14345,11 @@ nlohmann::json Composition::toJson() const {
         if (!node.tags.empty()) { // ADR-833: additive, written only when authored
             n["tags"] = node.tags;
         }
-        n["emissiveBoost"] = node.emissiveBoost;
-        n["roughnessScale"] = node.roughnessScale;
-        if (node.opacityScale != 1.0f) { // ADR-2040: additive, written only when the node is faded
-            n["opacity"] = node.opacityScale;
+        n["emissiveBoost"] = node.emissiveParam != nullptr ? node.emissiveParam->base() : node.emissiveBoost;
+        n["roughnessScale"] = node.roughnessParam != nullptr ? node.roughnessParam->base() : node.roughnessScale;
+        if (const float opacity = node.opacityParam != nullptr ? node.opacityParam->base() : node.opacityScale;
+            opacity != 1.0f) { // ADR-2040: additive, written only when the node is faded
+            n["opacity"] = opacity;
         }
         // ADR-360. Written only when the node declares a wind body, so nothing else grows a key,
         // and written from the parameters' BASE so a session's edits survive the save -- the
@@ -14338,15 +14437,18 @@ nlohmann::json Composition::toJson() const {
             n["lod"] = std::move(lod);
         }
         if (node.kind == NodeKind::Gltf && node.animation.authored()) { // ADR-086
+            // ADR-3276: the clip the file asked for, not the one a cue, a crowd or a behaviour is playing.
+            const CompositionNode::AuthoredClip clip = node.animationAuthored.value_or(
+                CompositionNode::AuthoredClip{node.animation.state, node.animation.blend, node.animation.speed});
             json anim = json::object();
-            if (!node.animation.state.empty()) {
-                anim["state"] = node.animation.state;
+            if (!clip.state.empty()) {
+                anim["state"] = clip.state;
             }
-            if (node.animation.blend >= 0.0f) {
-                anim["blend"] = node.animation.blend;
+            if (clip.blend >= 0.0f) {
+                anim["blend"] = clip.blend;
             }
-            if (node.animation.speed != 1.0f) {
-                anim["speed"] = node.animation.speed;
+            if (clip.speed != 1.0f) {
+                anim["speed"] = clip.speed;
             }
             if (node.animation.phase != 0.0f) {
                 anim["phase"] = node.animation.phase; // ADR-2116
@@ -14538,7 +14640,9 @@ nlohmann::json Composition::toJson() const {
                 }
                 anim["rootMotion"] = std::move(rm);
             }
-            n["animation"] = anim;
+            if (!anim.empty()) {
+                n["animation"] = std::move(anim);
+            }
         }
         if (node.kind == NodeKind::Particles) {
             n["particles"] = particlesToJson(node.particles);
@@ -14708,6 +14812,9 @@ nlohmann::json Composition::toJson() const {
                 if (w.wakeLength != d.wakeLength) {
                     n["terrain"]["water"]["wakeLength"] = w.wakeLength;
                 }
+                if (w.splash != d.splash) {
+                    n["terrain"]["water"]["splash"] = w.splash; // ADR-3199
+                }
             }
         }
         // ADR-2151: an orb draws its authored `material` too (the reader says which kinds use it), and the block was
@@ -14801,6 +14908,9 @@ nlohmann::json Composition::toJson() const {
     }
     if (!crowdDesc_.empty()) {
         j["crowd"] = crowd::crowdToJson(crowdDesc_); // ADR-2225
+    }
+    if (!contactRules_.empty()) {
+        j["contacts"] = contact::rulesToJson(contactRules_); // ADR-3238
     }
     if (astral_.enabled) {
         j["astral"] = astralToJson(astral_); // ADR-1221
@@ -14954,7 +15064,7 @@ Result<void> readWaterSettings(const json& wj, const std::string& where, WaterSe
           WaterFloat{"cascade", &w.cascade},
           // ADR-3182, ADR-3183: a sheet's current and the foam it makes
           WaterFloat{"flow", &w.flow}, WaterFloat{"whitewater", &w.whitewater},
-          WaterFloat{"wakeLength", &w.wakeLength},
+          WaterFloat{"wakeLength", &w.wakeLength}, WaterFloat{"splash", &w.splash},
           WaterFloat{"tears", &w.tears}, WaterFloat{"tearShear", &w.tearShear},
           WaterFloat{"tearCoverage", &w.tearCoverage},
           WaterFloat{"tearCell", &w.tearCell},
@@ -16035,6 +16145,14 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
             return fail("scene file '{}': {}", scenePath.string(), crowd.error().message);
         }
         comp->crowdDesc_ = std::move(*crowd);
+    }
+    if (j.contains("contacts")) {
+        // ADR-3238: what answers a contact.
+        auto rules = contact::rulesFromJson(j.at("contacts"));
+        if (!rules) {
+            return fail("scene file '{}': {}", scenePath.string(), rules.error().message);
+        }
+        comp->setContactRules(std::move(*rules));
     }
     if (j.contains("graph")) {
         const json& gj = j.at("graph");

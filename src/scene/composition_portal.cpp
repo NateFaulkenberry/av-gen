@@ -1,6 +1,7 @@
 // ADR-1879/1880/1882: the Composition's lunar world and its portal to another world (scene/composition.hpp).
 
 #include "core/log.hpp"
+#include "params/run_writes.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -233,6 +234,34 @@ int Composition::lookIndexAt(double t) const {
         }
     }
     return best;
+}
+
+Composition::AuthoredValues::AuthoredValues(const Composition& composition) {
+    if (composition.params_ == nullptr) return;
+    auto authored = composition.staging_.authoredValues(*composition.params_);
+    if (composition.appliedLook_ >= 0) {
+        for (const auto& [path, v] : composition.looks_[static_cast<std::size_t>(composition.appliedLook_)].values) {
+            params::IParameter* p = composition.params_->find(composition.prefix_ + path);
+            const auto original = std::find_if(composition.lookOriginals_.begin(), composition.lookOriginals_.end(),
+                                               [&](const auto& o) { return o.first == p; });
+            if (p == nullptr || original == composition.lookOriginals_.end()) continue;
+            std::vector<float> last = original->second;
+            for (std::size_t c = 0; c < last.size() && c < v.size(); ++c) last[c] = std::clamp(v[c], p->hardMin(c), p->hardMax(c));
+            authored.emplace_back(p, params::authoredOf(*p, original->second, last));
+        }
+    }
+    for (const auto& [p, v] : authored) {
+        std::vector<float> run(p->componentCount());
+        for (std::size_t c = 0; c < run.size(); ++c) run[c] = p->baseComponent(c);
+        run_.emplace_back(p, std::move(run));
+        for (std::size_t c = 0; c < run_.back().second.size() && c < v.size(); ++c) p->setBaseComponent(c, v[c]);
+    }
+}
+
+Composition::AuthoredValues::~AuthoredValues() {
+    for (auto it = run_.rbegin(); it != run_.rend(); ++it) {
+        for (std::size_t c = 0; c < it->second.size(); ++c) it->first->setBaseComponent(c, it->second[c]);
+    }
 }
 
 void Composition::applyLook(int index) {

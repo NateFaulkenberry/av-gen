@@ -2,6 +2,7 @@
 
 #include "app/engine.hpp"
 #include "assets/exr.hpp"
+#include "app/render_audio.hpp"
 #include "assets/video_writer.hpp"
 #include "core/log.hpp"
 #include "core/time.hpp"
@@ -118,6 +119,7 @@ public:
         // sequence is the same picture as a single trace: one update at dt 0 and one at a frame's
         // worth, both at the start time. It is not a step -- it lets anything that reacts to being
         // placed somewhere settle before the first frame is measured.
+        engine_.setSeekFrameRate(range.fps); // ADR-2239: a range starts where a sequence from zero at this rate is
         engine_.seekSeconds(range.startSeconds);
         engine_.update(FrameTime{range.startSeconds, 0.0, 0});
         engine_.update(FrameTime{range.startSeconds, 1.0 / std::max(range.fps, 1e-6), 1});
@@ -295,6 +297,7 @@ struct TraceSequence::Impl {
     std::unique_ptr<Engine> engine;
     std::unique_ptr<TraceFrameSource> source;
     std::unique_ptr<FrameSequenceDriver> driver;
+    RenderAudio videoAudio; // before the writer, which reads it until it is done
     std::unique_ptr<assets::VideoWriter> video;
     std::filesystem::path outputDir;
     std::string pattern;
@@ -355,7 +358,12 @@ Result<void> TraceSequence::start() {
         vs.backend = impl_->request.backend;
         vs.quality = impl_->request.quality;
         if (impl_->request.muxAudio && impl_->engine->hasAudio()) {
-            vs.audio = impl_->engine->audioPath();
+            auto audio = RenderAudio::of(*impl_->engine); // ADR-3240
+            if (!audio) {
+                return std::unexpected(audio.error());
+            }
+            impl_->videoAudio = std::move(*audio);
+            vs.audio = impl_->videoAudio.file();
             vs.audioOffsetSeconds = range.startSeconds;
         }
         auto opened = assets::openVideoWriter(impl_->request.output, vs);

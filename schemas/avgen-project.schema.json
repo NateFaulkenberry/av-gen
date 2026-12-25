@@ -384,6 +384,11 @@
           "minimum": 0.0,
           "type": "number"
         },
+        "givesWay": {
+          "description": "How far it leans from a body passing through it: 1 (the default) as far as a plant of its height would, 0 not at all.",
+          "minimum": 0.0,
+          "type": "number"
+        },
         "gustResponse": {
           "description": "How much of a gust it takes on top of the steady flow.",
           "minimum": 0.0,
@@ -1948,6 +1953,39 @@
                     "clip": {
                       "description": "A clip name on the node's model. Empty: the model is left alone from here.",
                       "type": "string"
+                    },
+                    "contacts": {
+                      "description": "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes them, on one of the two actors.",
+                      "items": {
+                        "properties": {
+                          "from": {
+                            "type": "number"
+                          },
+                          "joint": {
+                            "type": "string"
+                          },
+                          "part": {
+                            "description": "What contact answers call it; absent, from the joint's name.",
+                            "type": "string"
+                          },
+                          "point": {
+                            "description": "Where on the joint, in its own space.",
+                            "items": {
+                              "type": "number"
+                            },
+                            "type": "array"
+                          },
+                          "to": {
+                            "type": "number"
+                          },
+                          "with": {
+                            "description": "The other: actor (its id), joint and point.",
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "offset": {
                       "description": "Where in the clip it starts, in seconds.",

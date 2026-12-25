@@ -465,12 +465,7 @@ struct StagingDesc {
 // Every composition node a scenario can move: its actors, their parts, and everything its queries
 // can bind -- by name, or by a tag any entity carries.
 //
-// This exists so a *save* can leave those nodes alone (ADR-264). A scenario hides an animal it has
-// abducted and shows a beam while it fires, so the value such a node has at the moment somebody
-// presses save is a photograph of a run rather than anything an author wrote -- and a project's
-// `parameters` block is applied over its scene, so saving it means the next load starts with an
-// invisible goat and a beam that is always on. That is not hypothetical: it is what four
-// consecutive saves of Glowmere did while this was being written.
+// For a caller that must leave those nodes to the scenario: the reactive catalogue offers no motion of its own on them.
 //
 // `tagsOf` is a callback rather than a container because the two callers hold their entity
 // descriptors differently, and copying every tag list to ask one question is a poor trade.
@@ -608,6 +603,10 @@ public:
     // Whether this director has written `path`'s base since its last reset (ADR-929). The cheap half
     // of `writersOf`, for a caller asking of every parameter.
     [[nodiscard]] bool wrote(std::string_view path) const;
+    // ADR-3276: what a save writes for the parameters this director has written that hold something else: the
+    // authored value, which is what somebody has set since where they have.
+    [[nodiscard]] std::vector<std::pair<params::IParameter*, std::vector<float>>> authoredValues(
+        params::ParameterSet& params) const;
 
     // ---- the API the sequencer calls -------------------------------------------------------------
     //
@@ -697,6 +696,10 @@ public:
     };
     [[nodiscard]] Checkpoint checkpoint(const params::ParameterSet& params) const;
     void restore(const Checkpoint& checkpoint, params::ParameterSet& params);
+    // A frame rebuilds its finals from the bases before the director writes them, so a play shows what the director wrote
+    // at one frame on the next. A frame drawn again at the instant a seek landed on has the new bases already: this puts
+    // its finals back to what the play's frame showed (ADR-3237).
+    void holdBack(params::ParameterSet& params) const;
     // Bumped by everything that changes what a replay would compute other than a parameter base:
     // the description and the parameter registration.
     [[nodiscard]] std::uint64_t epoch() const { return epoch_; }
@@ -718,6 +721,14 @@ private:
     Staging& operator=(const Staging&) = default;
 
     std::uint64_t epoch_ = 1;
+
+    struct Late { // a base the last update changed, and what it was
+        std::string path;
+        std::size_t component = 0;
+        float before = 0.0f;
+    };
+    std::vector<Late> late_;
+    void writeBase(params::IParameter& p, std::size_t component, float v);
 
     struct Claim {
         std::string entity;
@@ -781,6 +792,7 @@ private:
     struct Written {
         std::string path;
         std::vector<float> base; // what it held before this director first wrote it
+        std::vector<float> last; // what this director left in it (ADR-3276)
         std::string scenario;    // which scenario reached this path
         std::string role;        // the role whose entity resolved it, empty for an absolute path
         // *Which body* the role resolved to at the moment of the write. The role is not enough:

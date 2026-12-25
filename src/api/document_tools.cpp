@@ -861,7 +861,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     }
 
     // 4. The session's overrides and the routes, which the rebuild clears.
-    const json overrides = params::overrideParameters(engine.params(), engine.parameterBasis());
+    const json overrides = [&] {
+        const scene::Composition::AuthoredValues authored(*engine.composition()); // ADR-3276: not what a scenario left
+        return params::overrideParameters(engine.params(), engine.parameterBasis());
+    }();
     const json routes = params::saveProject(engine.params(), engine.modulator()).value("routes", json::array());
     const json snapshot = ai::SnapshotStore::captureDocument(engine);
 

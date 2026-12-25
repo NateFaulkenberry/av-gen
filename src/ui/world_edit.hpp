@@ -220,6 +220,15 @@ bool setNodeVisible(app::Engine& engine, const std::string& node, bool value);
 [[nodiscard]] EditCommand ungroupNode(app::Engine& engine, const std::string& groupName,
                                       std::vector<std::string>* members = nullptr);
 
+// ---- scene edits with no undo entry (ADR-3276) -----------------------------------------------
+//
+// Each changes the scene directly, says the project is unsaved, and has the next save write the scene.
+
+// Gives a group a wind body (ADR-375). False when there is no such group or it has one.
+bool giveWindBody(app::Engine& engine, const std::string& name);
+// Replaces a procedural object's deformer stack.
+[[nodiscard]] Result<void> setDeformers(app::Engine& engine, const std::string& name, std::vector<scene::Deformer> stack);
+
 // ---- heroes (ADR-072/074) --------------------------------------------------------------------
 //
 // A hero is what the camera director travels towards and what a reaction profile answers the music

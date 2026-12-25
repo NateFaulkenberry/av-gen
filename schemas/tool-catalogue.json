@@ -24,7 +24,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain lists its operations by name; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
+      "description": "The capability registry: every engine domain, whether it is reachable from here, what this particular session actually contains, and -- importantly -- the domains that are NOT exposed and why, `features`: the scene keys, node kinds, effect kinds, render outputs and AOVs this build can parse, and `renderers`: raster, pathtrace and hybrid, which of them render jobs take, and whether this build can denoise a trace (render.renderers has their settings). Each domain names its operations, those that only read under `reads` and the rest under `edits`; pass `domain` for one domain with every operation described. Call this before planning anything ambitious; it will save you from trying to do something this build cannot do.",
       "domain": "capability",
       "inputSchema": {
         "additionalProperties": false,
@@ -564,7 +564,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Write the open project back to its own file. Fails when the session has never been saved, which is when project.create or project.save_as is the tool you want. When the scene was edited as a document (document.patch) since its file was read or written, the save also writes the scene document to <project stem>.scene.json beside the project and the project names that file (`scene` says which); a different file already there is refused with CONFLICT. Reports the path and confirms it exists afterwards, because a save that silently wrote nothing is the failure worth catching.",
+      "description": "Write the open project back to its own file. Fails when the session has never been saved, which is when project.create or project.save_as is the tool you want. When the scene was edited since its file was read or written in a way the project file cannot hold (document.patch, a crowd, a wall, a field, a node's parent), the save also writes the scene document to <project stem>.scene.json beside the project and the project names that file (`scene` says which); a different file already there is refused with CONFLICT. Reports the path and confirms it exists afterwards, because a save that silently wrote nothing is the failure worth catching.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -11223,7 +11223,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass `camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is (nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
+      "description": "Render a range of the project as it is in this session (unsaved edits included; nothing is saved) to a PNG or EXR sequence in a folder (frame_000000.png, numbered from the range's first frame) or to a video file. `range` is \"start:end\" in seconds, end exclusive, as --range is. Every frame is hashed in order as it is read back, before any encoder, so a video and a PNG sequence of one range report the same frame hashes. `history` as render.capture: play (the default) renders and discards the frames before a range that does not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its times against your own cuts. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU (render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass `camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is (nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -11837,7 +11837,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12018,7 +12018,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12199,7 +12199,7 @@
             "description": "The normalised request: time range, size, fps, format, history, output path"
           },
           "result": {
-            "description": "When it ended: frameHashes, sequenceHash, frameHash, outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
+            "description": "When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, step}]}, times in the song; a cut is a large step too, so check the times against your own cuts; null for one frame or EXR), outputs, size, drawnSize and supersample (the size it was drawn at inside: the project's render supersample multiplies both sides), timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace (hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, denoiseSeconds, interruptions, coverage: render.coverage's {rows, caveats, findings} for the first traced frame}; null for raster); null before"
           },
           "state": {
             "description": "Where it is in its life",
@@ -12322,6 +12322,9 @@
                 "kind": {
                   "description": "capture or sequence",
                   "type": "string"
+                },
+                "lightSteps": {
+                  "description": "As the job's result; absent when it has none"
                 },
                 "manifest": {
                   "description": "The manifest, absolute",
@@ -14779,7 +14782,7 @@
             "type": "integer"
           },
           "plants": {
-            "description": "With with: 'plant': [{node, plants, instances}]"
+            "description": "With with: 'plant': [{node, plants, instances, bend, uprightAt}]: bend is the most any of them leant, 0 upright and 1 flat; uprightAt is the second the last of them stands straight again"
           },
           "range": {
             "description": "[start, end] in seconds"
@@ -14958,7 +14961,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Contacts are recorded in every scene; an answer of none says how many there were and what they were with.",
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there were and what they were with.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -14967,6 +14970,12 @@
             "description": "Seconds; the end of the piece when omitted",
             "minimum": 0.0,
             "type": "number"
+          },
+          "limit": {
+            "description": "Most responses listed (default 40)",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "type": "integer"
           },
           "shot": {
             "description": "A shot of the sequence, by name: its whole length",
@@ -14992,6 +15001,9 @@
           "contacts": {
             "description": "Contacts that could have been answered",
             "type": "integer"
+          },
+          "crowd": {
+            "description": "What a crowd's feet set off, counted"
           },
           "detail": {
             "description": "The answer in a sentence",
@@ -15020,7 +15032,17 @@
             "description": "[start, end] in seconds"
           },
           "responses": {
-            "description": "Each response, with its contact"
+            "description": "[{contact, do, rule, entity, other, surface, instance, at, until, fired, bend, uprightAt, signal, parameter, reason, detail}]: plants first, then the rules' in order"
+          },
+          "rules": {
+            "description": "[{rule, fired, suppressed}]: every rule of the scene"
+          },
+          "signals": {
+            "description": "{name: [seconds]}: what the rules sent"
+          },
+          "sound": {
+            "description": "What contacts do for sound",
+            "type": "string"
           },
           "state": {
             "description": "'scanning': the piece is being read; job.wait the job, then ask again. In an explanation, how it stood",
@@ -15038,6 +15060,685 @@
       },
       "since": 4,
       "title": "What answered the contacts"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "do": {
+            "description": "What to do, one response each",
+            "items": {
+              "additionalProperties": false,
+              "description": "One of these, with only the settings to change from the usual: {\"glow\": {\"color\": [0.2, 1, 0.8]}}",
+              "properties": {
+                "burst": {
+                  "additionalProperties": false,
+                  "description": "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
+                  "properties": {
+                    "color": {
+                      "description": "Their colour, red green blue, 0 to 1",
+                      "items": {
+                        "description": "",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "count": {
+                      "description": "Specks for a hard contact; a light one throws fewer",
+                      "maximum": 200.0,
+                      "minimum": 1.0,
+                      "type": "number"
+                    },
+                    "fall": {
+                      "description": "Of a stone's weight: 1 falls, 0 hangs, under 0 rises",
+                      "maximum": 2.0,
+                      "minimum": -1.0,
+                      "type": "number"
+                    },
+                    "glow": {
+                      "description": "Light of their own; 0 is lit by the scene",
+                      "maximum": 50.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "life": {
+                      "description": "Seconds",
+                      "maximum": 12.0,
+                      "minimum": 0.10000000149011612,
+                      "type": "number"
+                    },
+                    "look": {
+                      "description": "What they are",
+                      "enum": [
+                        "spores",
+                        "dust",
+                        "splash",
+                        "sparks",
+                        "petals"
+                      ],
+                      "type": "string"
+                    },
+                    "size": {
+                      "description": "Metres across",
+                      "maximum": 1.0,
+                      "minimum": 0.0020000000949949026,
+                      "type": "number"
+                    },
+                    "speed": {
+                      "description": "Metres a second as they leave",
+                      "maximum": 20.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "spread": {
+                      "description": "0 straight up, 1 every way",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "glow": {
+                  "additionalProperties": false,
+                  "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock.",
+                  "properties": {
+                    "color": {
+                      "description": "Its colour, red green blue, 0 to 1",
+                      "items": {
+                        "description": "",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "fade": {
+                      "description": "Seconds until it is dark again",
+                      "maximum": 30.0,
+                      "minimum": 0.10000000149011612,
+                      "type": "number"
+                    },
+                    "grow": {
+                      "description": "Metres it spreads by as it fades",
+                      "maximum": 10.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "intensity": {
+                      "description": "How bright: 1 is about as bright as a lit surface",
+                      "maximum": 50.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "radius": {
+                      "description": "Metres",
+                      "maximum": 10.0,
+                      "minimum": 0.05000000074505806,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "pulse": {
+                  "additionalProperties": false,
+                  "description": "Adds to a parameter for a moment, as a route does. {entity} and {other} in the path are the names of what touched and what was touched.",
+                  "properties": {
+                    "amount": {
+                      "description": "Added at its height",
+                      "maximum": 1000.0,
+                      "minimum": -1000.0,
+                      "type": "number"
+                    },
+                    "fade": {
+                      "description": "Seconds",
+                      "maximum": 30.0,
+                      "minimum": 0.05000000074505806,
+                      "type": "number"
+                    },
+                    "parameter": {
+                      "description": "The parameter's path",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ripple": {
+                  "additionalProperties": false,
+                  "description": "Rings spread over the water from where it was touched. Only contacts with water make them.",
+                  "properties": {
+                    "life": {
+                      "description": "Seconds",
+                      "maximum": 12.0,
+                      "minimum": 0.20000000298023224,
+                      "type": "number"
+                    },
+                    "radius": {
+                      "description": "Metres they reach",
+                      "maximum": 20.0,
+                      "minimum": 0.20000000298023224,
+                      "type": "number"
+                    },
+                    "strength": {
+                      "description": "How high they stand",
+                      "maximum": 3.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "signal": {
+                  "additionalProperties": false,
+                  "description": "Sends a signal that effects, routes and triggers can use, as they use a beat.",
+                  "properties": {
+                    "name": {
+                      "description": "Its name, which begins with 'contact.': contact.moss",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "false keeps the rule and stops it",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The rule's name",
+            "type": "string"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          },
+          "when": {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Who touches: a character, an entity or a crowd's group. 'visitor*' is every name that begins so"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "foot, hand, body, object, landing"
+              },
+              "minIntensity": {
+                "description": "Only as hard as this: a step is about 0.2 to 0.5, a landing up to 1",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "other": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "What is touched, by node"
+              },
+              "surface": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "moss, sand, water, ...: as contact.summary lists them, or contact.set_surface names them"
+              },
+              "with": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "ground, water, plant, character, object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_rule",
+      "name": "contact.set_rule",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Say what answers a contact"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Name what is touched, for rules and answers: everything whose material or node has one of these words in its name, or whose node has the tag. Surfaces are named from materials by themselves; use this where that name is wrong or too general.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "match": {
+            "additionalProperties": false,
+            "properties": {
+              "material": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A word of the material's name"
+              },
+              "node": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A word of the node's name"
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "description": "One name",
+                    "type": "string"
+                  },
+                  {
+                    "description": "Any of these",
+                    "items": {
+                      "description": "A name",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "A tag of the node"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "The surface, as rules use it: moss, sand, metal",
+            "type": "string"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_surface",
+      "name": "contact.set_surface",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Name a surface"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "Change a rule for one shot, or for seconds from and to, and for one character if named: turn it on or off, or set any of its settings, as {\"glow.radius\": 2, \"burst.count\": 80}. The same rule, shot and entity again replaces it.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "On or off there",
+            "type": "boolean"
+          },
+          "entity": {
+            "description": "Only for this one",
+            "type": "string"
+          },
+          "from": {
+            "description": "Seconds, without a shot",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "remove": {
+            "description": "Take it away instead",
+            "type": "boolean"
+          },
+          "rule": {
+            "description": "The rule it changes",
+            "type": "string"
+          },
+          "set": {
+            "description": "{\"response.setting\": value}",
+            "type": "object"
+          },
+          "shot": {
+            "description": "A shot of the sequence",
+            "type": "string"
+          },
+          "to": {
+            "description": "Seconds, without a shot",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "rule"
+        ],
+        "type": "object"
+      },
+      "mcpName": "contact_set_override",
+      "name": "contact.set_override",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Change a rule for one shot"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "structural",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "changes the scene's rules, which its contacts are then worked out again for",
+        "mutatesProject": true,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": true
+      },
+      "description": "How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.",
+      "domain": "contact",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "budgets": {
+            "additionalProperties": false,
+            "properties": {
+              "burst": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 256.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 256.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "glow": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 4096.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 4096.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "ripple": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 32.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 32.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "crowd": {
+            "anyOf": [
+              {
+                "description": "One name",
+                "type": "string"
+              },
+              {
+                "description": "Any of these",
+                "items": {
+                  "description": "A name",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Characters that count as a crowd; 'extra*' is every name that begins so. [] is none"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "contact_set_tier",
+      "name": "contact.set_tier",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "contacts": {
+            "description": "The scene's contacts block as it now is"
+          },
+          "next": {
+            "description": "What to do next",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Share out the detail"
     },
     {
       "annotations": {
@@ -17431,7 +18132,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Put the engine's real water in the scene: a pond, a lake, or a stream that flows. Use this, never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the surface meets the ground, colour that deepens with depth, and it reflects the trees and sky around it. Give the shape one of three ways. `outline`: the bank as [x, z] points in metres, in order round the water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centreline of [x, z] or [x, y, z] points with a `width` in metres, for a stream or river, given from upstream to downstream: it is smoothed into a bending channel and a bend tighter than the width is refused. A point may carry its own width as [x, y, z, width] for a stream that narrows and widens. y per point lets the surface step down along the run, and the height between points never rises before a drop. A path's water flows: ripples and foam travel down the channel at `flow` metres per second (default 0.5; 0.2 a lazy brook, 1 to 1.5 a lively stream, 2 and up a torrent; 0 still), faster where the path is steeper or the channel narrower, slower at the banks. `level` is the water's height in world metres (y), for an outline or an ellipse and for a path whose points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m over the bed), and below the banks: where the ground rises through the surface the water ends, softly, so the outline only has to be roughly right and may run under the bank (make it wider than the visible pool by a metre or two). The ground must dip below the level there, or no water shows: shape the terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colours and ripples (pond: green-brown and calm; lake: clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors (scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of water; sky: the sky alone, the cheapest). `water` overrides any of these settings: absorption, cascade, chop, clarity, deepColor, edgeFade, emissiveColor, emissiveIntensity, enabled, flow, foam, foamColor, foamWidth, fresnel, glow, glowColor, glowCoverage, glowDepth, glowScale, maxOpacity, reflectBlended, reflection, reflectionRays, reflectionTint, refraction, ripple, rippleScale, rippleSpeed, roughness, roughnessVariation, shallow, shallowColor, skyMirror, sparkle, sparkleColor, specular, ssr, ssrBlur, ssrDistance, ssrEdgeFade, ssrGain, ssrSteps, ssrTint, swell, transmission, undulation, undulationScale, wakeLength, whitewater. Colours are linear [r, g, b]; clarity is metres of water the bed shows through; ripple and rippleScale (cycles per metre) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for `wakeLength` metres, and the froth on fast water; `cascade` whitens any reach steeper than about 20 degrees. For a small falls, give the path two points close together (half a metre to a metre apart) with the second lower by the drop, over ground that steps down there too: the water pours down the face white and churns at its foot. Still water has no whitewater whatever it is set to. A scene draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a model and adds a node for it at the surface's centre; change it later with scene.set_water, move it with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one undo step and saves with the project. `dryRun` checks and reports and changes nothing.",
+      "description": "Put the engine's real water in the scene: a pond, a lake, or a stream that flows. Use this, never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the surface meets the ground, colour that deepens with depth, and it reflects the trees and sky around it. Give the shape one of three ways. `outline`: the bank as [x, z] points in metres, in order round the water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centreline of [x, z] or [x, y, z] points with a `width` in metres, for a stream or river, given from upstream to downstream: it is smoothed into a bending channel and a bend tighter than the width is refused. A point may carry its own width as [x, y, z, width] for a stream that narrows and widens. y per point lets the surface step down along the run, and the height between points never rises before a drop. A path's water flows: ripples and foam travel down the channel at `flow` metres per second (default 0.5; 0.2 a lazy brook, 1 to 1.5 a lively stream, 2 and up a torrent; 0 still), faster where the path is steeper or the channel narrower, slower at the banks. `level` is the water's height in world metres (y), for an outline or an ellipse and for a path whose points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m over the bed), and below the banks: where the ground rises through the surface the water ends, softly, so the outline only has to be roughly right and may run under the bank (make it wider than the visible pool by a metre or two). The ground must dip below the level there, or no water shows: shape the terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colours and ripples (pond: green-brown and calm; lake: clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors (scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of water; sky: the sky alone, the cheapest). `water` overrides any of these settings: absorption, cascade, chop, clarity, deepColor, edgeFade, emissiveColor, emissiveIntensity, enabled, flow, foam, foamColor, foamWidth, fresnel, glow, glowColor, glowCoverage, glowDepth, glowScale, maxOpacity, reflectBlended, reflection, reflectionRays, reflectionTint, refraction, ripple, rippleScale, rippleSpeed, roughness, roughnessVariation, shallow, shallowColor, skyMirror, sparkle, sparkleColor, specular, splash, ssr, ssrBlur, ssrDistance, ssrEdgeFade, ssrGain, ssrSteps, ssrTint, swell, transmission, undulation, undulationScale, wakeLength, whitewater. Colours are linear [r, g, b]; clarity is metres of water the bed shows through; ripple and rippleScale (cycles per metre) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for `wakeLength` metres, and the froth on fast water; `cascade` whitens any reach steeper than about 20 degrees; `splash` (0 none, 1 the stream look, up to 4) is what a falls does where it lands: foam and rings spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a metre to a metre apart) with the second lower by the drop, over ground that steps down there too: the water pours down the face white, boils at its foot and throws up spray. Still water has no whitewater whatever it is set to. A scene draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a model and adds a node for it at the surface's centre; change it later with scene.set_water, move it with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one undo step and saves with the project. `dryRun` checks and reports and changes nothing.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
@@ -17639,7 +18340,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Change the look of water made by scene.create_water, or of any glTF node's water material (scene.get_node shows a `water` entry on a material that is drawn as water). Only what you give changes: `flow` sets how fast the current runs, metres per second (0 still; a stream made from a path keeps its direction and its faster and slower reaches, all scaled together; water with no path drifts one way), `water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves the whole surface to a new world height; the shape does not change (to reshape it, delete the node and create it again). `material` names the glTF material when the node has more than one water material (the water made by scene.create_water has one, \"Water\"). The edit is one undo step and saves with the project. `dryRun` checks and changes nothing.",
+      "description": "Change the look of water made by scene.create_water, or of any glTF node's water material (scene.get_node shows a `water` entry on a material that is drawn as water). To turn an imported model's own water into the engine's, pass the node and `material`, the name of the model's water material: it starts from `look` (pond by default) in the model's own colour, roughness and clearness where the material states them (`fromModel` in the answer lists which), and anything you give goes over that. Then, only what you give changes: `flow` sets how fast the current runs, metres per second (0 still; a stream made from a path keeps its direction and its faster and slower reaches, all scaled together; a model's sheet runs downhill where it slopes; level water with no path drifts one way), `water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves the whole surface to a new world height; the shape does not change (to reshape it, delete the node and create it again). `material` names the glTF material when the node has more than one water material (the water made by scene.create_water has one, \"Water\"). The edit is one undo step and saves with the project. `dryRun` checks and changes nothing.",
       "domain": "scene",
       "inputSchema": {
         "additionalProperties": false,
@@ -17670,11 +18371,11 @@
             "type": "string"
           },
           "material": {
-            "description": "The glTF material, when the node has several water materials",
+            "description": "The glTF material: which one, when the node has several water materials, or the one to turn into water",
             "type": "string"
           },
           "name": {
-            "description": "The water node",
+            "description": "The water node, or a model with water in it",
             "type": "string"
           },
           "reflections": {
@@ -17706,6 +18407,14 @@
           "dryRun": {
             "description": "Nothing was changed",
             "type": "boolean"
+          },
+          "fromModel": {
+            "description": "Settings taken from the model's material, when this call turned it into water",
+            "items": {
+              "description": "setting",
+              "type": "string"
+            },
+            "type": "array"
           },
           "level": {
             "description": "The node's y, when this call moved it",

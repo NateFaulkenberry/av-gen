@@ -200,7 +200,8 @@ std::uint32_t PlantField::addKind(Kind kind) {
 
 void PlantField::add(const Plant& p) {
     plants_.push_back(p);
-    grid_.add({p.root.x - p.radius, p.root.z - p.radius}, {p.root.x + p.radius, p.root.z + p.radius});
+    const float r = std::max(p.radius, p.spread);
+    grid_.add({p.root.x - r, p.root.z - r}, {p.root.x + r, p.root.z + r});
 }
 
 void PlantField::build() { grid_.build(1.5f); }

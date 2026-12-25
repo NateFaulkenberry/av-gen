@@ -51,6 +51,7 @@
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
 #include "contact/recorder.hpp"
+#include "contact/rules.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "nav/grid_surface.hpp"
@@ -81,11 +82,16 @@
 #include <functional>
 #include <future>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
+
+namespace avgen::params {
+class RunWrites;
+}
 
 namespace avgen::analysis {
 class AnalysisTrack;
@@ -458,7 +464,7 @@ struct CompositionNode {
     // apart from "wrote the defaults".
     wind::VegetationMotion motion;
     bool motionAuthored = false;
-    std::array<params::Parameter<float>*, 9> swayParams{};
+    std::array<params::Parameter<float>*, 10> swayParams{};
     LimbWindSettings limbs;
     bool limbsAuthored = false;
     params::Parameter<float>* limbStrengthParam = nullptr;
@@ -695,7 +701,7 @@ struct CompositionNode {
         params::Parameter<float>* emissionGain = nullptr;
         params::Parameter<float>* hueOffset = nullptr;
         params::Parameter<float>* emissiveFieldAmount = nullptr;
-        std::array<params::Parameter<float>*, 9> sway{};
+        std::array<params::Parameter<float>*, 10> sway{};
     };
     std::vector<ScatterLayerParameters> scatterParams;
 };
@@ -1051,10 +1057,40 @@ public:
     };
     class PoseReplay; // composition.cpp
     // ADR-3231: what touches what, recorded at the end of every step -- a play's frame, and each step a seek
-    // replays -- and carried in the seek's checkpoints. Off until something reads contacts, and then a scene costs
-    // nothing for them.
+    // replays -- and carried in the seek's checkpoints. A scene records when it has plants and something that moves,
+    // because the plants lean (ADR-3235); this asks for it whatever the scene has. A scene that needs neither pays
+    // nothing.
     void setContactRecording(bool on);
+    // Whether seeks are a render's, which seeks once and then owns every frame, rather than somebody scrubbing.
+    void setSeekForRender(bool on) { seekForRender_ = on; }
+    // Whether the scene answers what is touched. On, except where only the record is wanted.
+    void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
+    void setPlannedContacts(std::vector<contact::Plan> plans);
+    // ---- ADR-3238: what answers a contact ----
+    // The scene's "contacts" block, checked by `contact::rulesFromJson`.
+    void setContactRules(contact::RuleSet rules);
+    [[nodiscard]] const contact::RuleSet& contactRules() const { return contactRules_; }
+    // The shots an override may name.
+    void setContactShots(std::vector<contact::ShotSpan> shots);
+    [[nodiscard]] const contact::Responder& contactResponder() const { return responder_; }
+    // What the rules made of the contacts at the last frame, newest first.
+    [[nodiscard]] const std::vector<contact::Answer>& contactAnswers() const { return answers_; }
+    // The names a crowd's footfalls index by `surface`.
+    [[nodiscard]] const std::vector<std::string>& crowdSurfaces() const { return crowdSurfaces_; }
+    // What the rules' `pulse`s add to the parameters at `now`: after the routes, which they are like. A frame knows the
+    // contacts up to the one before it, `step` seconds ago, and a frame a seek lands on is held to the same.
+    void applyContactPulses(params::ParameterSet& params, double now, double step);
+    // The signals the rules can send, and each one sent up to `now` - `step`, oldest first.
+    struct ContactSignal {
+        double at = 0.0;
+        float strength = 0.0f;
+    };
+    [[nodiscard]] std::vector<std::string> contactSignalNames() const;
+    [[nodiscard]] const std::map<std::string, std::vector<ContactSignal>>& contactSignals(double now, double step);
+    [[nodiscard]] std::uint64_t contactSignalsRevision() const { return sentRevision_; } // another number when they changed
+    [[nodiscard]] std::uint64_t contactRulesKey() const { return std::hash<std::string>{}(contactRulesText_) ^ contactShotsKey_; }
     // Also work out, in a seek, how far each foot was drawn from the ground it was put on. It poses those characters
     // at every step replayed, so only a scan asks for it. By record.
     void setContactMeasuring(bool on);
@@ -1351,6 +1387,7 @@ public:
         params::Parameter<float>* shadowBias = nullptr;
         params::Parameter<float>* volumetric = nullptr;
     };
+    static void bakeLight(const AuthoredLightParams& params, PunctualLight& light);
     // Where a light's source sits, as the two angles above, given the direction it travels.
     // Free functions rather than methods because the inverse pair has to be checkable without a
     // composition, and because the editor and the tests both want them.
@@ -1794,6 +1831,24 @@ public:
 
     // ---- files ----
     [[nodiscard]] nlohmann::json toJson() const;
+    // ADR-3276: while this lives, a parameter that a scenario or a look has written as the piece plays holds its authored
+    // value. `toJson` puts one around itself; anything else that writes base values to a document needs one. The
+    // parameters must not be registered again while it lives.
+    class AuthoredValues {
+    public:
+        explicit AuthoredValues(const Composition& composition);
+        ~AuthoredValues();
+        AuthoredValues(const AuthoredValues&) = delete;
+        AuthoredValues& operator=(const AuthoredValues&) = delete;
+
+    private:
+        std::vector<std::pair<params::IParameter*, std::vector<float>>> run_; // what the run had left in each
+    };
+    // What the host's cues and scene states have written over, which `toJson` leaves out in the same way. Must outlive
+    // this composition; null for none.
+    void setRunWrites(const params::RunWrites* writes) { runWrites_ = writes; }
+    // One node as `toJson` writes it, without the cost of the others; null when there is no such node.
+    [[nodiscard]] nlohmann::json nodeToJson(const std::string& name) const;
     static Result<std::unique_ptr<Composition>> fromJson(const nlohmann::json& j, assets::AssetRegistry& registry,
                                                          int depth = 0);
     [[nodiscard]] Result<void> saveFile(const std::filesystem::path& path) const;
@@ -1845,6 +1900,7 @@ public:
     static void addDefaultRoutes(params::Modulator& modulator);
 
 private:
+    [[nodiscard]] nlohmann::json toJson(const std::string* onlyNode) const; // null: every node
     void rebuild();          // flattens nodes into scene_ (meshes/textures/entities/particles)
     void ensureBuilt();      // rebuild() when dirty
     void applyParameters();
@@ -2556,19 +2612,56 @@ private:
     std::unique_ptr<contact::Recorder> contacts_;
     std::vector<ContactSlot> contactSlots_;
     std::vector<contact::BodyStep> contactBodies_;
+    std::vector<contact::Plan> plannedContacts_;
     bool contactMeasuring_ = false;
+    bool seekForRender_ = false;
+    bool contactsWanted_ = false;   // somebody asked for the record
+    bool contactResponses_ = true;  // the scene may answer
+    bool contactsRespond_ = false;  // and has something that does
+    bool contactsSettled_ = false;  // looked at in a drawn frame since the last flatten
+    std::vector<contact::Present> present_;
+    double pressedAt_ = -1.0; // the second scene_.presses.now is for
     std::vector<contact::DrawnFoot> drawnFeet_;
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
+    contact::RuleSet contactRules_;
+    std::vector<contact::ShotSpan> contactShots_;
+    contact::Responder responder_;
+    std::vector<contact::Cause> causes_;     // scratch
+    std::vector<contact::Answer> answers_;
+    std::vector<contact::Answer> pulses_;    // scratch
+    std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
+    std::vector<std::string> crowdSurfaces_; // only ever added to
+    std::map<std::string, std::vector<ContactSignal>> sent_;
+    std::string contactRulesText_;
+    std::uint64_t contactShotsKey_ = 0;
+    std::uint64_t sentRevision_ = 0;
+    std::uint64_t sentFrom_ = 0;  // the log's generation when `sent_` was begun
+    std::size_t sentRecords_ = 0; // of it that `sent_` has
+    double sentTo_ = -1.0;        // and the second up to which it has a crowd's
+    [[nodiscard]] std::string surfaceNamed(const CompositionNode& node, std::string_view material, std::string_view name,
+                                           std::string_view fallback) const;
+    // The contacts that began in [from, to], in no order.
+    void contactCauses(double from, double to, std::vector<contact::Cause>& out) const;
+    void answerContacts(const FrameTime& time);
+    [[nodiscard]] std::vector<contact::CrowdMember> crowdMembers() const;
+    // Has the crowd note its footfalls when a rule could answer one. Another world under it starts it again.
+    void syncCrowdFeet();
+    void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
+    void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.
     [[nodiscard]] bool shownForContacts(const CompositionNode& node, const world::HistoryAutomation* automation, double now,
                                         const CompositionNode* within = nullptr) const;
     // `automation` as `recordHistory` takes it: null when the finals already carry the timeline.
     void recordContacts(double now, const world::HistoryAutomation* automation);
+    // `under` becomes the first surface of a model that stays, below `from`, when that is the higher of the two.
+    // How high the knee of a body is, from its shape in the contact world; 0 when that has no such body.
+    [[nodiscard]] float kneeOf(const entity::Entity& body) const;
+    void standOnModels(const glm::vec3& from, float reach, GroundSample& under) const;
     [[nodiscard]] contact::Ground contactGround(const glm::vec3& from, float reach) const;
     [[nodiscard]] static Transform composed(const Transform& outer, const Transform& inner);
     std::vector<std::unique_ptr<AnimationSink>> animationSinks_;
@@ -3136,6 +3229,7 @@ private:
     std::uint32_t viewportHeight_ = 900;   // reference lens terrain LOD was authored against
 
     params::ParameterSet* params_ = nullptr;
+    const params::RunWrites* runWrites_ = nullptr;
     params::Modulator* modulator_ = nullptr;
     std::string prefix_;
     params::Parameter<float>* cameraDistance_ = nullptr;

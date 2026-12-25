@@ -50,6 +50,9 @@ const char* reasonName(Reason reason) {
     case Reason::AboveGround: return "above_ground";
     case Reason::LegAtFullReach: return "leg_at_full_reach";
     case Reason::NoGround: return "no_ground";
+    case Reason::NotThere: return "not_there";
+    case Reason::OutOfReach: return "out_of_reach";
+    case Reason::NotMeasured: return "not_measured";
     }
     return "none";
 }
