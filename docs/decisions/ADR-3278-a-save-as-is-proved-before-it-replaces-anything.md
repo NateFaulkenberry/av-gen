@@ -51,6 +51,11 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
   they named, or Recent would list it under another.
 - **An undo after the scene has moved** puts back a document that names its files from the old folder. The names are put right as it is read
   (`Engine::sceneFromHistory`), so undo and redo work on both sides of a save.
+- **The open scene stays wherever its new names can be given to it as it is**: its models, the models of its procedurals and scatter layers,
+  its light rig, and the profiles of its entities, which are taken in when the scene is read and not opened again. The test is that the scene
+  then writes exactly the new file. So it keeps the positions stored for the scrubber, which a new reading loses: the first frame after a
+  save at two minutes of Glowmere Valley 3 took 2.7 s, and takes 3 ms. Any other name, such as a material's picture, still has the
+  scene read again. Stored positions are never carried into the new reading, because they hold on to parts of the scene they were taken in.
 - **A save does not show in what is open.** When the scene has to be read again, the routes keep the state they run in and are bound to the
   new parameters, and the next frame puts the characters where a scrub to the playhead puts them. The same holds when a refused Save As puts
   the session back. `test_session_after_save.cpp` plays two sessions alike, saves in one, and compares every frame after it.
