@@ -256,6 +256,7 @@ TEST_CASE("what a whole piece of marks costs to look back over", "[.][mark-cost]
 
 TEST_CASE("grass that was trodden stays down behind a walker, the same after a scrub", "[contact][seek][determinism][adr3246]") {
     json doc = test::contacts::clearing();
+    doc["camera"] = {{"mode", 1}, {"position", {0.0, 2.4, 9.0}}, {"target", {0.0, 0.4, 0.0}}, {"fov", 45.0}, {"orbitSpeed", 0.0}};
     doc["contacts"] = json::parse(R"json({"rules": [{"name": "trodden", "do": [{"mark": {"shape": "trail", "depth": 0, "flatten": 0.8}}]}]})json");
     const fs::path file = written(doc, "trodden");
     const auto pressed = [](Show& show) {

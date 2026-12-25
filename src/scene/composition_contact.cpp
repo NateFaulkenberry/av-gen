@@ -922,12 +922,14 @@ void Composition::pressPlants(const FrameTime& time) {
     growMarks(time.renderTime);
     for (const contact::MarkNow& n : marksNow_) { // ADR-3246: grass that stays down
         const contact::Mark& m = *n.mark;
-        if (n.flatten > 0.0f && glm::length(glm::vec2(m.point.x - scene_.camera.position.x, m.point.z - scene_.camera.position.z)) < 80.0f) {
+        const float far = glm::length(glm::vec2(m.point.x - scene_.camera.position.x, m.point.z - scene_.camera.position.z));
+        const float lies = n.flatten * (1.0f - glm::smoothstep(60.0f, 80.0f, far));
+        if (lies > 0.0f) {
             contact::Press p;
             p.at = glm::vec2(m.point.x, m.point.z);
             p.along = 0.8f * glm::vec2(m.direction.x, m.direction.z);
             p.radius = std::max(0.75f * std::max(m.length, m.width), 0.5f);
-            p.amount = n.flatten;
+            p.amount = lies;
             out.now.push_back(p);
         }
     }
