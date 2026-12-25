@@ -1,5 +1,6 @@
 #include "audio/stem_source.hpp"
 
+#include "analysis/fft.hpp"
 #include "audio/audio_file.hpp"
 
 #include <fmt/format.h>
@@ -7,7 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <numeric>
+#include <optional>
 
 namespace avgen::audio {
 
@@ -222,12 +225,227 @@ std::vector<double> solve(std::vector<double> a, std::vector<double> b, std::siz
     return x;
 }
 
-double energy(std::span<const float> v) {
-    double e = 0.0;
-    for (const float x : v) {
-        e += static_cast<double>(x) * static_cast<double>(x);
+// Sums in single precision over short runs, eight at a time, so the compiler can use its vector registers; the runs add
+// up in double.
+double dot(std::span<const float> x, std::span<const float> y) {
+    constexpr std::size_t kLanes = 8;
+    constexpr std::size_t kRun = 4096;
+    const std::size_t n = std::min(x.size(), y.size());
+    double total = 0.0;
+    for (std::size_t from = 0; from < n; from += kRun) {
+        const std::size_t to = std::min(n, from + kRun);
+        float lanes[kLanes] = {};
+        std::size_t k = from;
+        for (; k + kLanes <= to; k += kLanes) {
+            for (std::size_t l = 0; l < kLanes; ++l) {
+                lanes[l] += x[k + l] * y[k + l];
+            }
+        }
+        for (; k < to; ++k) {
+            lanes[0] += x[k] * y[k];
+        }
+        for (const float lane : lanes) {
+            total += static_cast<double>(lane);
+        }
     }
-    return e;
+    return total;
+}
+
+double energy(std::span<const float> v) {
+    return dot(v, v);
+}
+
+// ---- where one probe sits in another (ADR-3205) ---------------------------------------------------------------
+
+constexpr std::size_t kLagCoarse = 4;         // the coarse pass runs at a quarter of the probe's rate
+constexpr double kOtherPlaceSeconds = 0.06;   // a second match nearer than this is the same place
+constexpr double kClearMatch = 0.5;           // a match below this is not an answer
+constexpr double kClearMargin = 0.1;          // nor is one that beats the next place by less than this
+constexpr double kStayMargin = 0.02;          // the current place wins unless another beats it by this
+constexpr double kWeakMatch = 0.2;            // below this nothing was found at all
+constexpr double kSetFits = 0.15;             // stems added together fit their own mix better than this, however it was
+                                              // processed (0.4 on heavily processed ones), and another song's far worse
+                                              // (0.03 at most in six real pairs)
+constexpr double kCleanMix = 0.8;             // a match this good means the mix did little to it, so a stray stem is worth a warning
+constexpr double kLoudShare = 0.05;           // ... if it is loud enough to be missed: this share of the stems' energy
+constexpr double kMinOverlapEnergy = 0.4;     // a place must keep this share of the stem inside the mix
+
+struct Place {
+    std::int64_t lag = 0; // probe samples to move `x` later
+    double r = 0.0;       // normalised correlation over what overlaps there
+};
+
+struct LagSearch {
+    Place here;   // at lag 0
+    Place best;
+    Place second; // the best place that is not `best`
+    [[nodiscard]] bool stays() const { return here.r >= best.r - kStayMargin; }
+    [[nodiscard]] bool clear() const { return best.r >= kClearMatch && best.r - second.r >= kClearMargin; }
+};
+
+std::vector<float> boxed(std::span<const float> v, std::size_t factor) {
+    std::vector<float> out(v.size() / factor, 0.0f);
+    for (std::size_t c = 0; c < out.size(); ++c) {
+        float sum = 0.0f;
+        for (std::size_t k = 0; k < factor; ++k) {
+            sum += v[c * factor + k];
+        }
+        out[c] = sum / static_cast<float>(factor);
+    }
+    return out;
+}
+
+// The stretches a match is read on: the loudest second of `x` in each of kReadSpans equal spans, so the whole song has a
+// say and a long one costs no more than a short one.
+constexpr std::size_t kReadSpans = 48;
+
+std::vector<std::span<const float>> readStretches(std::span<const float> x, double rate) {
+    const auto block = static_cast<std::size_t>(std::llround(rate));
+    const std::size_t blocks = std::max<std::size_t>(1, x.size() / block);
+    const std::size_t spans = std::min(kReadSpans, blocks);
+    std::vector<std::span<const float>> out;
+    for (std::size_t s = 0; s < spans; ++s) {
+        std::span<const float> loudest;
+        double most = 0.0;
+        for (std::size_t b = s * blocks / spans; b < (s + 1) * blocks / spans; ++b) {
+            const auto v = x.subspan(b * block, std::min(block, x.size() - b * block));
+            if (const double e = energy(v); e > most) {
+                most = e;
+                loudest = v;
+            }
+        }
+        if (!loudest.empty()) {
+            out.push_back(loudest);
+        }
+    }
+    return out;
+}
+
+// Normalised correlation of those stretches of `x`, moved `lag` samples later, against `y`, over what overlaps it.
+double matchAt(std::span<const float> x, const std::vector<std::span<const float>>& stretches, std::span<const float> y,
+               std::int64_t lag) {
+    double xy = 0.0;
+    double xx = 0.0;
+    double yy = 0.0;
+    double all = 0.0;
+    for (const auto& v : stretches) {
+        const std::int64_t start = (v.data() - x.data()) + lag;
+        const double e = energy(v);
+        all += e;
+        if (start < 0 || start + static_cast<std::int64_t>(v.size()) > static_cast<std::int64_t>(y.size())) {
+            continue;
+        }
+        const auto ys = y.subspan(static_cast<std::size_t>(start), v.size());
+        xy += dot(v, ys);
+        xx += e;
+        yy += energy(ys);
+    }
+    return xx > kMinOverlapEnergy * all && yy > 1e-12 ? xy / std::sqrt(xx * yy) : 0.0;
+}
+
+// The places within +-maxLag at which `x` best matches `y`: every lag at a quarter of the rate through one FFT (the
+// whole song at once, so ten seconds each way costs no more than half a second did), then sample by sample round the
+// two best and round 0. Nothing when either is silent.
+std::optional<LagSearch> searchLag(std::span<const float> x, std::span<const float> y, std::int64_t maxLag, double rate) {
+    if (!(energy(x) > 1e-12) || !(energy(y) > 1e-12)) {
+        return std::nullopt;
+    }
+    const std::vector<std::span<const float>> stretches = readStretches(x, rate);
+    const std::vector<float> cx = boxed(x, kLagCoarse);
+    const std::vector<float> cy = boxed(y, kLagCoarse);
+    const std::int64_t span = maxLag / static_cast<std::int64_t>(kLagCoarse);
+    std::size_t size = 2;
+    while (size < std::max(cx.size(), cy.size()) + static_cast<std::size_t>(span) + 1) {
+        size *= 2;
+    }
+    // c[lag] = sum x[k] y[k + lag], as the inverse transform of conj(X) Y. With only a forward real transform, that
+    // inverse at n and -n is Re F +- Im F of the real sequence Re C + Im C (C is Hermitian).
+    analysis::RealFFT fft(size);
+    std::vector<float> time(size, 0.0f);
+    std::vector<std::complex<float>> fx(fft.binCount());
+    std::vector<std::complex<float>> fy(fft.binCount());
+    std::copy(cx.begin(), cx.end(), time.begin());
+    fft.forward(time, fx);
+    std::fill(time.begin(), time.end(), 0.0f);
+    std::copy(cy.begin(), cy.end(), time.begin());
+    fft.forward(time, fy);
+    for (std::size_t k = 0; k < fft.binCount(); ++k) {
+        const std::complex<float> c = std::conj(fx[k]) * fy[k];
+        time[k] = c.real() + c.imag();
+        if (k != 0 && k != size / 2) {
+            time[size - k] = c.real() - c.imag();
+        }
+    }
+    fft.forward(time, fx);
+    // Energies of the overlaps, from running sums.
+    const auto running = [](const std::vector<float>& v) {
+        std::vector<double> sum(v.size() + 1, 0.0);
+        for (std::size_t k = 0; k < v.size(); ++k) {
+            sum[k + 1] = sum[k] + static_cast<double>(v[k]) * static_cast<double>(v[k]);
+        }
+        return sum;
+    };
+    const std::vector<double> ex = running(cx);
+    const std::vector<double> ey = running(cy);
+    std::vector<double> r(static_cast<std::size_t>(2 * span + 1), 0.0);
+    for (std::int64_t lag = -span; lag <= span; ++lag) {
+        const std::int64_t from = std::max<std::int64_t>(0, -lag);
+        const std::int64_t to =
+            std::min(static_cast<std::int64_t>(cx.size()), static_cast<std::int64_t>(cy.size()) - lag);
+        if (to <= from) {
+            continue;
+        }
+        const double xx = ex[static_cast<std::size_t>(to)] - ex[static_cast<std::size_t>(from)];
+        const double yy = ey[static_cast<std::size_t>(to + lag)] - ey[static_cast<std::size_t>(from + lag)];
+        if (!(xx > kMinOverlapEnergy * ex.back()) || !(yy > 1e-12)) {
+            continue;
+        }
+        const std::complex<float> f = fx[static_cast<std::size_t>(std::abs(lag))];
+        const double xy = static_cast<double>(lag >= 0 ? f.real() + f.imag() : f.real() - f.imag()) /
+                          static_cast<double>(size);
+        r[static_cast<std::size_t>(lag + span)] = xy / std::sqrt(xx * yy);
+    }
+    // The coarse best, and the best that is another place.
+    const auto apart = static_cast<std::int64_t>(std::llround(kOtherPlaceSeconds * rate / static_cast<double>(kLagCoarse)));
+    const auto top = [&](std::optional<std::int64_t> not_) {
+        std::int64_t best = 0;
+        double value = -2.0;
+        for (std::int64_t lag = -span; lag <= span; ++lag) {
+            const double v = r[static_cast<std::size_t>(lag + span)];
+            if (v > value && (!not_ || std::abs(lag - *not_) > apart)) {
+                value = v;
+                best = lag;
+            }
+        }
+        return best;
+    };
+    const auto refine = [&](std::int64_t coarse) {
+        const std::int64_t centre = coarse * static_cast<std::int64_t>(kLagCoarse);
+        Place out{centre, -2.0};
+        for (std::int64_t lag = centre - static_cast<std::int64_t>(kLagCoarse); lag <= centre + static_cast<std::int64_t>(kLagCoarse); ++lag) {
+            const double v = matchAt(x, stretches, y, lag);
+            if (v > out.r) {
+                out = {lag, v};
+            }
+        }
+        return out;
+    };
+    LagSearch found;
+    found.here = {0, matchAt(x, stretches, y, 0)};
+    const std::int64_t first = top(std::nullopt);
+    found.best = refine(first);
+    found.second = refine(top(first));
+    if (found.second.r > found.best.r) {
+        std::swap(found.best, found.second);
+    }
+    if (found.here.r >= found.best.r) {
+        found.best = found.here;
+    }
+    return found;
+}
+
+std::string laterOrEarlier(double seconds) {
+    return fmt::format("{:.1f} ms {}", std::abs(seconds) * 1000.0, seconds > 0.0 ? "later" : "earlier");
 }
 
 } // namespace
@@ -239,6 +457,7 @@ StemSetCheck checkStemSet(std::span<const StemSetMember> members, const MixProbe
     out.gains.assign(n, 0.0f);
     out.lagSeconds.assign(n, 0.0);
     out.match.assign(n, 0.0f);
+    out.offer.assign(n, false);
     const auto add = [&](std::size_t i, StemSeverity s, std::string m) { out.perStem[i].push_back({s, std::move(m)}); };
     const auto nameOf = [&](std::size_t i) {
         return fmt::format("stem '{}' ({})", members[i].source->label, members[i].source->file.filename().string());
@@ -276,46 +495,70 @@ StemSetCheck checkStemSet(std::span<const StemSetMember> members, const MixProbe
     if (!(mixEnergy > 1e-9)) {
         return out; // a silent mix: nothing to align against
     }
-    // Each stem placed on the mix's probe timeline at its offset.
-    std::vector<std::vector<float>> placed(part.size(), std::vector<float>(length, 0.0f));
-    for (std::size_t p = 0; p < part.size(); ++p) {
-        const StemSetMember& m = members[part[p]];
-        const auto shift = static_cast<std::int64_t>(std::llround(m.source->offsetSeconds * rate));
-        for (std::size_t k = 0; k < m.probe.size(); ++k) {
-            const std::int64_t at = static_cast<std::int64_t>(k) + shift;
-            if (at >= 0 && at < static_cast<std::int64_t>(length)) {
-                placed[p][static_cast<std::size_t>(at)] = m.probe[k];
-            }
-        }
-    }
-    // The gains: least squares, mix ~ sum g_p placed_p (a mix has faders). A small ridge keeps a silent stem at 0.
     const std::size_t np = part.size();
-    std::vector<double> a(np * np, 0.0);
-    std::vector<double> b(np, 0.0);
-    for (std::size_t p = 0; p < np; ++p) {
-        for (std::size_t q = p; q < np; ++q) {
-            double dot = 0.0;
-            for (std::size_t k = 0; k < length; ++k) {
-                dot += static_cast<double>(placed[p][k]) * static_cast<double>(placed[q][k]);
+    const auto toSamples = [&](double seconds) { return static_cast<std::int64_t>(std::llround(seconds * rate)); };
+    // The search's timeline: the mix's, with the search's reach on each side, so a stem's audio from beyond the mix's
+    // ends can come into it.
+    const std::int64_t maxLag = toSamples(kStemProbeMaxLagSeconds);
+    const auto reach = static_cast<std::size_t>(maxLag);
+    std::vector<float> wideMix(length + 2 * reach, 0.0f);
+    std::copy(mix.probe.begin(), mix.probe.end(), wideMix.begin() + static_cast<std::ptrdiff_t>(reach));
+    // Member p on that timeline at `offsetSeconds`.
+    const auto placeAt = [&](std::size_t p, double offsetSeconds) {
+        std::vector<float> v(wideMix.size(), 0.0f);
+        const std::span<const float> probe = members[part[p]].probe;
+        const std::int64_t shift = toSamples(offsetSeconds) + maxLag;
+        for (std::size_t k = 0; k < probe.size(); ++k) {
+            const std::int64_t at = static_cast<std::int64_t>(k) + shift;
+            if (at >= 0 && at < static_cast<std::int64_t>(v.size())) {
+                v[static_cast<std::size_t>(at)] = probe[k];
             }
-            a[p * np + q] = a[q * np + p] = dot;
         }
-        a[p * np + p] += 1e-9 * mixEnergy;
-        double dot = 0.0;
-        for (std::size_t k = 0; k < length; ++k) {
-            dot += static_cast<double>(placed[p][k]) * static_cast<double>(mix.probe[k]);
+        return v;
+    };
+    // The mix fitted as a weighted sum of the stems at given offsets (least squares: a mix has faders; a small ridge
+    // keeps a silent stem at 0), and what is left of it.
+    struct Fit {
+        std::vector<std::vector<float>> placed;
+        std::vector<double> gains;
+        std::vector<float> residual;
+        double residualDb = 0.0;
+    };
+    const auto fitAt = [&](const std::vector<double>& offsets) {
+        Fit fit;
+        for (std::size_t p = 0; p < np; ++p) {
+            fit.placed.push_back(placeAt(p, offsets[p]));
         }
-        b[p] = dot;
+        const auto within = [&](const std::vector<float>& v) { return std::span<const float>(v).subspan(reach, length); };
+        std::vector<double> a(np * np, 0.0);
+        std::vector<double> b(np, 0.0);
+        for (std::size_t p = 0; p < np; ++p) {
+            for (std::size_t q = p; q < np; ++q) {
+                a[p * np + q] = a[q * np + p] = dot(within(fit.placed[p]), within(fit.placed[q]));
+            }
+            a[p * np + p] += 1e-9 * mixEnergy;
+            b[p] = dot(within(fit.placed[p]), mix.probe);
+        }
+        fit.gains = solve(a, b, np);
+        fit.residual = wideMix;
+        for (std::size_t p = 0; p < np; ++p) {
+            for (std::size_t k = reach; k < reach + length; ++k) {
+                fit.residual[k] -= static_cast<float>(fit.gains[p]) * fit.placed[p][k];
+            }
+        }
+        fit.residualDb = 10.0 * std::log10(std::max(energy(within(fit.residual)), 1e-20) / mixEnergy);
+        return fit;
+    };
+
+    std::vector<double> offsets;
+    for (const std::size_t i : part) {
+        offsets.push_back(members[i].source->offsetSeconds);
     }
-    const std::vector<double> g = solve(a, b, np);
-    std::vector<float> residual(mix.probe.begin(), mix.probe.end());
+    Fit fit = fitAt(offsets);
     for (std::size_t p = 0; p < np; ++p) {
-        out.gains[part[p]] = static_cast<float>(g[p]);
-        for (std::size_t k = 0; k < length; ++k) {
-            residual[k] -= static_cast<float>(g[p]) * placed[p][k];
-        }
+        out.gains[part[p]] = static_cast<float>(fit.gains[p]);
     }
-    out.residualDb = 10.0 * std::log10(std::max(energy(residual), 1e-20) / mixEnergy);
+    out.residualDb = fit.residualDb;
     out.measured = true;
     out.set.push_back({StemSeverity::Info,
                        fmt::format("stems: {} of {} sum to the mix with a residual {:.1f} dB below it{}", np, n,
@@ -324,120 +567,205 @@ StemSetCheck checkStemSet(std::span<const StemSetMember> members, const MixProbe
                                                             "misaligned one leaves its stems)"
                                                           : "")});
 
-    // The lag: each stem against what the others leave of the mix (the residual plus its own fitted part), over the
-    // loudest 1 s blocks of the stem, normalised cross-correlation within +-kStemProbeMaxLagSeconds.
-    const auto maxLag = static_cast<std::int64_t>(std::llround(kStemProbeMaxLagSeconds * rate));
-    const auto block = static_cast<std::size_t>(std::llround(rate));
-    constexpr std::size_t kBlocks = 16;
+    std::vector<std::size_t> heard; // the members that sound
     for (std::size_t p = 0; p < np; ++p) {
-        const std::size_t i = part[p];
-        const std::vector<float>& x = placed[p];
-        std::vector<float> target = residual;
-        for (std::size_t k = 0; k < length; ++k) {
-            target[k] += static_cast<float>(g[p]) * x[k];
+        if (energy(members[part[p]].probe) > 1e-12) {
+            heard.push_back(p);
         }
-        // The loudest blocks of this stem, clear of the edges by the lag.
-        std::vector<std::pair<double, std::size_t>> blocks;
-        for (std::size_t start = static_cast<std::size_t>(maxLag); start + block + static_cast<std::size_t>(maxLag) <= length;
-             start += block) {
-            blocks.emplace_back(energy(std::span<const float>(x).subspan(start, block)), start);
-        }
-        std::sort(blocks.begin(), blocks.end(), [](const auto& l, const auto& r) { return l.first > r.first; });
-        if (blocks.size() > kBlocks) {
-            blocks.resize(kBlocks);
-        }
-        double xx = 0.0;
-        for (const auto& [e, start] : blocks) {
-            xx += e;
-        }
-        if (blocks.empty() || !(xx > 1e-12)) {
-            continue; // a silent stem: checkStem has said so
-        }
-        // The normalised correlation of the blocks against the target `lag` probe samples later.
-        const auto correlate = [&](std::int64_t lag) {
-            double xy = 0.0;
-            double yy = 0.0;
-            for (const auto& [e, start] : blocks) {
-                const float* xs = x.data() + start;
-                const float* ys = target.data() + static_cast<std::int64_t>(start) + lag;
-                for (std::size_t k = 0; k < block; ++k) {
-                    xy += static_cast<double>(xs[k]) * static_cast<double>(ys[k]);
-                    yy += static_cast<double>(ys[k]) * static_cast<double>(ys[k]);
+    }
+
+    // The set first: stems of one export share one start, so the stems added together are looked for as one signal --
+    // moved as they stand, or all at one offset when their offsets differ. It is the strongest evidence there is: what
+    // one stem leaves open (a loop, a held note) another settles.
+    bool moved = false;       // the set fits clearly at `offsets`, which are not the members' own
+    bool stopThere = false;   // the set has said what there is to say
+    double shared = 0.0;      // the move the members have in common, or the one offset they share
+    bool sharedIsOffset = false;
+    double setMatch = 0.0;
+    double setHere = 0.0;
+    if (heard.size() >= 2) {
+        const auto sumOf = [&](const std::vector<double>& at) {
+            std::vector<float> sum(wideMix.size(), 0.0f);
+            for (const std::size_t p : heard) {
+                const std::vector<float> v = placeAt(p, at[p]);
+                for (std::size_t k = 0; k < sum.size(); ++k) {
+                    sum[k] += v[k];
                 }
             }
-            return yy > 1e-12 ? xy / std::sqrt(xx * yy) : 0.0;
+            return sum;
         };
-        // Coarse: the same blocks box-averaged by kCoarse, every kCoarse-th lag.
-        constexpr std::int64_t kCoarse = 8;
-        const std::size_t coarseBlock = block / static_cast<std::size_t>(kCoarse);
-        const auto coarseOf = [&](const std::vector<float>& v, std::int64_t from, std::size_t n) {
-            std::vector<float> out(n, 0.0f);
-            for (std::size_t c = 0; c < n; ++c) {
-                double sum = 0.0;
-                for (std::int64_t k = 0; k < kCoarse; ++k) {
-                    const std::int64_t at = from + static_cast<std::int64_t>(c) * kCoarse + k;
-                    sum += at >= 0 && at < static_cast<std::int64_t>(v.size()) ? static_cast<double>(v[static_cast<std::size_t>(at)]) : 0.0;
+        const auto asTheyStand = searchLag(sumOf(offsets), wideMix, maxLag, rate);
+        const bool differ = std::any_of(heard.begin(), heard.end(), [&](std::size_t p) {
+            return toSamples(offsets[p]) != toSamples(offsets[heard.front()]);
+        });
+        std::optional<LagSearch> together;
+        if (differ && asTheyStand && !asTheyStand->stays()) {
+            together = searchLag(sumOf(std::vector<double>(np, 0.0)), wideMix, maxLag, rate);
+        }
+        if (asTheyStand) {
+            setHere = asTheyStand->here.r;
+            const bool useTogether = together && together->clear() && together->best.r > asTheyStand->best.r + kStayMargin;
+            const LagSearch& found = useTogether ? *together : *asTheyStand;
+            setMatch = found.best.r;
+            if (!useTogether && found.stays()) {
+                // Where they are is as good a place as any.
+            } else if (found.clear()) {
+                const double move = static_cast<double>(found.best.lag) / rate;
+                std::vector<double> there = offsets;
+                for (double& o : there) {
+                    o = useTogether ? move : o + move;
                 }
-                out[c] = static_cast<float>(sum / static_cast<double>(kCoarse));
+                // The stems weighed one by one must agree with their sum: one stem out of place pulls the sum's best
+                // place towards its own (all the way, when it is the loudest). Moving them all has to explain more of
+                // the mix than leaving them, and than moving any one of them alone.
+                Fit then = fitAt(there);
+                bool allMove = then.residualDb < fit.residualDb;
+                for (std::size_t k = 0; allMove && k < heard.size(); ++k) {
+                    std::vector<double> one = offsets;
+                    one[heard[k]] = there[heard[k]];
+                    allMove = then.residualDb < fitAt(one).residualDb;
+                }
+                if (allMove) {
+                    moved = true;
+                    sharedIsOffset = useTogether;
+                    shared = move;
+                    offsets = std::move(there);
+                    fit = std::move(then);
+                }
+            } else if (found.best.r >= kSetFits &&
+                       std::abs(static_cast<double>(found.best.lag) / rate) > kOtherPlaceSeconds) {
+                stopThere = true;
+                out.set.push_back(
+                    {StemSeverity::Warning,
+                     fmt::format("the stems may not line up with the mix, and AV Gen is not sure where they belong: {:.3f} s "
+                                 "and {:.3f} s from where they are fit about equally well (match {:.2f} and {:.2f}, {:.2f} "
+                                 "where they are). Check their offsets by ear",
+                                 static_cast<double>(found.best.lag) / rate, static_cast<double>(found.second.lag) / rate,
+                                 found.best.r, found.second.r, setHere)});
             }
-            return out;
-        };
-        const std::int64_t coarseLags = maxLag / kCoarse;
-        std::vector<std::vector<float>> cx;
-        std::vector<std::vector<float>> cy; // each block's target, from -maxLag to +maxLag around it
-        double cxx = 0.0;
-        for (const auto& [e, start] : blocks) {
-            cx.push_back(coarseOf(x, static_cast<std::int64_t>(start), coarseBlock));
-            cy.push_back(coarseOf(target, static_cast<std::int64_t>(start) - coarseLags * kCoarse,
-                                  coarseBlock + static_cast<std::size_t>(2 * coarseLags)));
-            cxx += energy(cx.back());
         }
-        std::int64_t coarseBest = 0;
-        double coarseR = -2.0;
-        for (std::int64_t c = -coarseLags; c <= coarseLags; ++c) {
-            double xy = 0.0;
-            double yy = 0.0;
-            for (std::size_t bl = 0; bl < cx.size(); ++bl) {
-                const float* ys = cy[bl].data() + (c + coarseLags);
-                for (std::size_t k = 0; k < coarseBlock; ++k) {
-                    xy += static_cast<double>(cx[bl][k]) * static_cast<double>(ys[k]);
-                    yy += static_cast<double>(ys[k]) * static_cast<double>(ys[k]);
+    }
+
+    // Then each stem, against what the others leave of the mix there (the residual plus its own fitted part).
+    struct Finding {
+        std::size_t p = 0;
+        LagSearch search;
+    };
+    std::vector<Finding> elsewhere; // clearly fits at another place
+    std::vector<Finding> open;      // seems to belong elsewhere, but not clearly
+    std::vector<Finding> nowhere;   // fits nothing
+    if (!stopThere) {
+        for (const std::size_t p : heard) {
+            std::vector<float> target = fit.residual;
+            for (std::size_t k = reach; k < reach + length; ++k) {
+                target[k] += static_cast<float>(fit.gains[p]) * fit.placed[p][k];
+            }
+            const auto found = searchLag(fit.placed[p], target, maxLag, rate);
+            if (!found) {
+                continue;
+            }
+            out.match[part[p]] = static_cast<float>(std::max(found->best.r, 0.0));
+            const bool near = std::abs(static_cast<double>(found->best.lag) / rate) <= kOtherPlaceSeconds;
+            if (found->best.r < kWeakMatch) {
+                nowhere.push_back({p, *found});
+            } else if (found->stays() || std::abs(found->best.lag) < 2) {
+                continue;
+            } else if (found->clear() || (near && found->best.r >= kClearMatch)) {
+                elsewhere.push_back({p, *found});
+            } else if (found->best.r - found->here.r >= kClearMargin && found->best.r >= kClearMatch) {
+                open.push_back({p, *found});
+            } else if (found->here.r < kWeakMatch) {
+                nowhere.push_back({p, *found});
+            }
+        }
+    }
+
+    // The sum: stems that fit nowhere, together or alone, are not this mix's.
+    if (!moved && !stopThere && heard.size() >= 2 && elsewhere.empty() && setMatch < kSetFits) {
+        out.set.push_back({StemSeverity::Warning,
+                           fmt::format("the stems added together do not fit the mix (match {:.2f}) anywhere within "
+                                       "{:.0f} s of their offsets: they may belong to another song or another version "
+                                       "of this one, or start further away than that",
+                                       std::max(setMatch, 0.0), kStemProbeMaxLagSeconds)});
+        return out;
+    }
+
+    if (moved) {
+        const bool agreed = std::none_of(elsewhere.begin(), elsewhere.end(), [&](const Finding& f) {
+            return std::abs(static_cast<double>(f.search.best.lag) / rate) > kOtherPlaceSeconds;
+        });
+        std::string where;
+        if (sharedIsOffset) {
+            where = fmt::format("the stems start together, and all of them fit the mix at the offset {:.4f} s (match {:.2f} "
+                                "there, {:.2f} at the offsets they have now)",
+                                shared, setMatch, setHere);
+        } else {
+            where = fmt::format("the stems start together, and they fit the mix {} than their offsets put them (match {:.2f} "
+                                "there, {:.2f} where they are now)",
+                                laterOrEarlier(shared), setMatch, setHere);
+        }
+        if (agreed) {
+            // One export, one start: a stem the check could not hear (silent, another rate) moves with its set.
+            for (std::size_t i = 0; i < n; ++i) {
+                if (members[i].source != nullptr) {
+                    out.lagSeconds[i] = sharedIsOffset ? shared - members[i].source->offsetSeconds : shared;
                 }
             }
-            const double r = yy > 1e-12 && cxx > 1e-12 ? xy / std::sqrt(cxx * yy) : 0.0;
-            if (r > coarseR) {
-                coarseR = r;
-                coarseBest = c;
-            }
+            out.offer.assign(n, true);
+            out.sharedOffer = true;
         }
-        // Fine: around the coarse peak, and at 0.
-        const double atZero = correlate(0);
-        double best = atZero;
-        std::int64_t bestLag = 0;
-        for (std::int64_t lag = std::max(-maxLag, coarseBest * kCoarse - 2 * kCoarse);
-             lag <= std::min(maxLag, coarseBest * kCoarse + 2 * kCoarse); ++lag) {
-            const double r = correlate(lag);
-            if (r > best) {
-                best = r;
-                bestLag = lag;
-            }
+        out.set.push_back({StemSeverity::Warning, where});
+    }
+    for (const Finding& f : elsewhere) {
+        const std::size_t i = part[f.p];
+        const double lagSeconds = static_cast<double>(f.search.best.lag) / rate;
+        if (heard.size() > 1 && f.search.best.r < kCleanMix && std::abs(lagSeconds) <= kOtherPlaceSeconds) {
+            add(i, StemSeverity::Info,
+                fmt::format("{}: it sits {} than the other stems do in this mix; the effects on a mix can do that",
+                            nameOf(i), laterOrEarlier(lagSeconds)));
+            continue;
         }
-        out.match[i] = static_cast<float>(std::max(best, 0.0));
-        const double lagSeconds = static_cast<double>(bestLag) / rate;
-        if (best < 0.2) {
-            add(i, StemSeverity::Warning,
-                fmt::format("{}: it does not match the mix within +-{:.0f} ms of its offset (correlation {:.2f}): "
-                            "another song's stem, or an offset further out; check its offset",
-                            nameOf(i), kStemProbeMaxLagSeconds * 1000.0, best));
-        } else if (std::abs(bestLag) >= 2 && best > atZero + 0.02) {
+        const double aligned = offsets[f.p] + lagSeconds;
+        const bool alone = heard.size() == 1;
+        if (!moved) {
             out.lagSeconds[i] = lagSeconds;
-            const double aligned = members[i].source->offsetSeconds + lagSeconds;
-            add(i, StemSeverity::Warning,
-                fmt::format("{}: it lines up with the mix {:.1f} ms {} than its offset puts it (correlation {:.2f} "
-                            "there, {:.2f} at its offset); the offset that aligns it is {:.4f} s",
-                            nameOf(i), std::abs(lagSeconds) * 1000.0, lagSeconds > 0.0 ? "later" : "earlier", best,
-                            atZero, aligned));
+            out.offer[i] = alone; // one stem against the rest of its set is a question for a person
         }
+        add(i, StemSeverity::Warning,
+            fmt::format("{}: it lines up with the mix {} than {} (correlation {:.2f} there, {:.2f} at {}); the offset that "
+                        "aligns it is {:.4f} s{}",
+                        nameOf(i), laterOrEarlier(lagSeconds), moved ? "the other stems do" : "its offset puts it",
+                        f.search.best.r, f.search.here.r, moved ? "theirs" : "its offset", aligned,
+                        alone ? ""
+                              : ". It disagrees with the others: stems of one export start together, so check that this "
+                                "one is the right file before you move it"));
+    }
+    for (const Finding& f : open) {
+        const std::size_t i = part[f.p];
+        add(i, StemSeverity::Warning,
+            fmt::format("{}: it may not line up with the mix, and AV Gen is not sure where it belongs: {:.3f} s and {:.3f} "
+                        "s from {} fit about equally well (correlation {:.2f} and {:.2f}). Check its offset by ear",
+                        nameOf(i), static_cast<double>(f.search.best.lag) / rate,
+                        static_cast<double>(f.search.second.lag) / rate,
+                        moved ? "where the other stems belong" : "its offset", f.search.best.r, f.search.second.r));
+    }
+    for (const Finding& f : nowhere) {
+        const std::size_t i = part[f.p];
+        double all = 0.0;
+        for (const std::size_t p : heard) {
+            all += energy(members[part[p]].probe);
+        }
+        if (heard.size() > 1 && (setMatch < kCleanMix || energy(members[i].probe) < kLoudShare * all)) {
+            add(i, StemSeverity::Info,
+                fmt::format("{}: too quiet in this mix, or too changed by it, to be checked on its own (correlation {:.2f}); "
+                            "it is taken to start with the other stems",
+                            nameOf(i), std::max(f.search.best.r, 0.0)));
+            continue;
+        }
+        add(i, StemSeverity::Warning,
+            fmt::format("{}: it does not match the mix within +-{:.0f} s of its offset (correlation {:.2f}): another "
+                        "song's stem, or an offset further out; check its offset",
+                        nameOf(i), kStemProbeMaxLagSeconds, std::max(f.search.best.r, 0.0)));
     }
     return out;
 }
