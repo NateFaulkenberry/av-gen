@@ -1687,6 +1687,13 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
         if (!ownFile && std::filesystem::exists(sceneFile, ec)) {
             return fail("the scene must be written to '{}' and a different file is already there", sceneFile.string());
         }
+        // ADR-3278: into another folder, every file the scene names is named from there, and the scene is opened before
+        // anything is replaced.
+        if (std::filesystem::weakly_canonical(compositionPath_, ec).parent_path() !=
+            std::filesystem::weakly_canonical(sceneFile, ec).parent_path()) {
+            const auto saved = saveProjectAs(path, SaveAsOptions{.copyFiles = false});
+            return saved ? Result<void>{} : fail("{}", saved.error().message);
+        }
         // The lossless writer, rebasing node and environment paths on the scene's folder (Engine::saveComposition).
         // The session now works in that file; the overlays below are computed against it, so they are empty.
         if (auto r = saveComposition(sceneFile); !r) {

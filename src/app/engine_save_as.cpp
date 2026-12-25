@@ -137,6 +137,7 @@ struct Plan {
     };
     fs::path from;   // the old project's folder; empty when the session has none, or it is the same folder
     fs::path to;     // the new project's folder
+    bool copies = true;  // false: every file stays where it is and only its name in the scene changes
     std::function<bool(const fs::path&)> canRead;
     const assets::AssetRegistry* registry = nullptr;
 
@@ -198,6 +199,10 @@ struct Plan {
                 missing.push_back(source);
             }
             return inOld ? to / *inOld : source;
+        }
+        if (!copies) {
+            placed.emplace(source, source);
+            return source;
         }
         if (canRead && !canRead(file)) {
             if (std::find(skipped.begin(), skipped.end(), file) == skipped.end()) {
@@ -333,7 +338,7 @@ struct Plan {
             ref.value = "asset://project/" + inAssets->generic_string();
         } else if (!id && !path.is_absolute() && (base / path).lexically_normal() == dest) {
             return; // it says the same thing from the new place
-        } else if (below(dest, to)) {
+        } else if (below(dest, to) || !copies) {
             ref.value = dest.lexically_relative(base).generic_string();
         } else {
             ref.value = dest.generic_string();
@@ -522,6 +527,7 @@ struct Engine::SessionFiles {
     std::vector<fs::path> nodeAssets;
     fs::path rig;
     fs::path sceneEnvironment;
+    std::vector<MovedScene> moved;
     KeptReferences kept;
     SceneDocumentEdit sceneEdit;
     params::ParameterBasis basis;
@@ -546,6 +552,7 @@ Engine::SessionFiles Engine::sessionFiles() {
     if (sonic_) s.notes = sonic_->notesPath;
     s.registryBase = registry_.baseDirectory();
     s.kept = kept_;
+    s.moved = movedScenes_;
     s.sceneEdit = sceneEdit_;
     s.basis = parameterBasis_;
     s.baseline = projectBaseline_;
@@ -600,6 +607,7 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     for (std::size_t i = 0; i < s.shaders.size(); ++i) shaderLayers_.layers()[i]->path = s.shaders[i];
     if (sonic_) sonic_->notesPath = std::move(s.notes);
     kept_ = std::move(s.kept);
+    movedScenes_ = std::move(s.moved);
     sceneEdit_ = std::move(s.sceneEdit);
     parameterBasis_ = std::move(s.basis);
     projectBaseline_ = std::move(s.baseline);
@@ -621,10 +629,11 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     plan.to = file.parent_path();
     if (!projectPath_.empty()) {
         plan.from = realPath(fs::absolute(projectPath_).parent_path());
-        if (plan.from == plan.to) {
+        if (plan.from == plan.to || !options.copyFiles) {
             plan.from.clear();
         }
     }
+    plan.copies = options.copyFiles;
     plan.canRead = options.canRead;
     plan.registry = &registry_;
     for (const auto& [from, to] : options.copies) {
@@ -632,7 +641,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     using Body = scene::SceneFileRef::Body;
     const auto project = [&](const fs::path& p, const char* folder) {
-        if (!p.empty()) {
+        if (!p.empty() && options.copyFiles) {
             plan.place(p, Body::Plain, folder, 0);
         }
     };
@@ -728,11 +737,22 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             if (auto r = swap.show(there); !r) return refuse(r.error().message);
         }
         if (auto r = swap.write(sceneFile, document.dump(2) + "\n"); !r) return refuse(r.error().message);
-        assets::AssetRegistry fresh(swap.folder() / "new");
+        // With nothing copied, the files it names are where it will find them, so it is opened from its own folder under
+        // a hidden name.
+        fs::path proof = swap.staged(sceneFile);
+        if (!options.copyFiles) {
+            proof = plan.to / (swap.folder().filename().string() + ".scene.json");
+            if (auto r = api::copyFileAtomic(swap.staged(sceneFile), proof); !r) return refuse(r.error().message);
+        }
+        assets::AssetRegistry fresh(options.copyFiles ? swap.folder() / "new" : plan.to);
         // Where a graph's own files are looked for is one setting for the program: the proof sets it, and it goes back.
         const fs::path graphs = graph::sourceDirectory();
         graph::setSourceDirectory({});
-        auto opened = scene::Composition::loadFile(swap.staged(sceneFile), fresh);
+        auto opened = scene::Composition::loadFile(proof, fresh);
+        if (!options.copyFiles) {
+            std::error_code ec;
+            fs::remove(proof, ec);
+        }
         graph::setSourceDirectory(graphs);
         // A node the reader cannot make is left out with a warning, so an open scene is not enough: it has them all.
         std::string lost;
@@ -810,6 +830,14 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         kept_.dir = plan.to;
     }
     if (scene::Composition* comp = composition()) {
+        MovedScene was;
+        was.projectGeneration = projectGeneration_;
+        was.base = registry_.resolve(".");
+        was.folder = before.composition.empty() ? was.base : realPath(before.composition).parent_path();
+        was.placed = plan.placed;
+        if (was.base != plan.to || was.folder != plan.to) {
+            movedScenes_.push_back(std::move(was));
+        }
         if (!environmentPath_.empty()) {
             environmentPath_ = registry_.resolve(environmentPath_);
         }
@@ -857,6 +885,32 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     revisions_.savedAt = revisions_.project; // ADR-2154
     report.skipped = std::move(plan.skipped);
     return report;
+}
+
+json Engine::sceneFromHistory(json document) const {
+    for (auto it = movedScenes_.rbegin(); it != movedScenes_.rend(); ++it) {
+        if (it->projectGeneration != projectGeneration_) {
+            continue;
+        }
+        const fs::path here = registry_.resolve(".");
+        scene::forEachSceneFile(document, here, [&](const scene::SceneFileRef& ref) {
+            const std::string written = ref.value.get<std::string>();
+            if (written.starts_with("asset://builtin/") || isFile(registry_.resolve(written))) {
+                return;
+            }
+            const bool byRegistry = ref.base == scene::SceneFileRef::Base::Registry || written.starts_with("asset://");
+            fs::path source = realPath(byRegistry ? assets::AssetRegistry(it->base).resolve(written) : it->folder / written);
+            if (ref.body == scene::SceneFileRef::Body::Graph && !isFile(source)) {
+                source += ".graph.json"; // a graph may be named without its extension
+            }
+            const auto moved = it->placed.find(source);
+            const fs::path now = moved != it->placed.end() ? moved->second : source;
+            if (isFile(now)) {
+                ref.value = now.lexically_relative(here).generic_string();
+            }
+        });
+    }
+    return document;
 }
 
 } // namespace avgen::app

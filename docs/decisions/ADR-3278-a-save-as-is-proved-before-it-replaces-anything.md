@@ -27,10 +27,16 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
   the person's own arrangement and works. A link that leads nowhere is left alone.
 - **An ordinary save refuses to point a project at a scene file that is gone or cannot be read**, and says that Save As writes the scene that is
   open. Save As works from that state.
+- **An ordinary save that has to write the scene into another folder than its own** goes the same way. The first scene file stays as it was,
+  nothing is copied, and the new one names every file from where it now is.
+- **An undo after the scene has moved** puts back a document that names its files from the old folder. The names are put right as it is read
+  (`Engine::sceneFromHistory`), so undo and redo work on both sides of a save.
 
 ## Consequences
 
 - A Save As reads the new scene once more, so it takes as long as opening the scene does.
+- A picture under the project's `art/` goes to the same place in the new project. It used to be copied into `assets/textures/` as well. A
+  project saved that way is read as before.
 - `project.save_as` that is refused leaves the folder, the project path, the unsaved mark and the undo history as they were.
 
 ## Rejected

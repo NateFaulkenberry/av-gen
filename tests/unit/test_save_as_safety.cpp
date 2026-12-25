@@ -393,6 +393,82 @@ TEST_CASE("Save As works where the person's projects folder is itself a link", "
     CHECK_FALSE(opened.result.contains("unresolved"));
 }
 
+TEST_CASE("Save that writes the scene into the project's folder names its files from there", "[saveas][api][adr3278]") {
+    Rig rig("scene_moves");
+    const std::string original = readText(rig.scene);
+    const auto redden = [&](double r) {
+        rig.ok("document.patch", json{{"document", "scene"},
+                                      {"patch", json::array({json{{"op", "add"}, {"path", "/environment/background"},
+                                                                  {"value", {r, 0.0, 0.0}}}})}});
+    };
+    ui::EditHistory history;
+    app::EditCapture capture;
+    capture.begin(rig.engine);
+    redden(1.0);
+    history.push(capture.finish(rig.engine, "Background"));
+    REQUIRE(history.undoSize() == 1);
+    const auto names = tree(rig.work);
+    rig.ok("project.save", json::object());
+    CHECK(readText(rig.scene) == original);
+    // One new file, nothing copied, nothing hidden left.
+    auto expected = names;
+    expected["tide/tide.scene.json"];
+    auto now = tree(rig.work);
+    REQUIRE(now.size() == expected.size());
+    for (const auto& [name, bytes] : now) CHECK(expected.contains(name));
+
+    redden(0.5);
+    rig.ok("project.save", json::object()); // twice in a row
+    CHECK(tree(rig.work).size() == expected.size());
+    rig.ok("project.open", json{{"path", rig.project.string()}});
+    REQUIRE(rig.engine.composition() != nullptr);
+    CHECK(rig.engine.composition()->toJson().at("entities").at(0).at("profile") == "entities/craft.profile.json");
+    CHECK(rig.engine.composition()->toJson().at("environment").at("background").at(0) == 0.5);
+}
+
+TEST_CASE("Undo and redo still work after a save has moved the scene", "[saveas][api][adr3278]") {
+    Rig rig("undo_after");
+    ui::EditHistory history;
+    const auto edit = [&](double red) {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        rig.ok("document.patch",
+               json{{"document", "scene"},
+                    {"patch", json::array({json{{"op", "add"}, {"path", "/environment/background"}, {"value", {red, 0.0, 0.0}}}})}});
+        history.push(capture.finish(rig.engine, "Edit"));
+    };
+    const auto red = [&] {
+        REQUIRE(rig.engine.composition() != nullptr);
+        const json doc = rig.engine.composition()->toJson();
+        REQUIRE(doc.at("entities").size() == 1);
+        return doc.at("environment").at("background").at(0).get<double>();
+    };
+    const double original = red();
+    edit(0.25); // before the save
+    SECTION("an ordinary save") { rig.ok("project.save", json::object()); }
+    SECTION("a Save As") { rig.ok("project.save_as", json{{"path", (rig.work / "moved" / "copy.json").string()}}); }
+    edit(0.75); // and after it
+    REQUIRE(history.undoSize() == 2);
+
+    // Each step, and that what it leaves can be saved and opened.
+    const auto step = [&](const ui::EditApply& outcome, double expected) {
+        INFO("to " << expected << ": " << (outcome.problems.empty() ? std::string() : outcome.problems.front()));
+        CHECK(outcome.ok());
+        CHECK(red() == expected);
+        CHECK(rig.engine.composition()->toJson().at("entities").at(0).at("profile") == "entities/craft.profile.json");
+    };
+    step(history.undo(rig.engine), 0.25);
+    step(history.undo(rig.engine), original);
+    step(history.redo(rig.engine), 0.25);
+    step(history.redo(rig.engine), 0.75);
+    step(history.undo(rig.engine), 0.25);
+    step(history.undo(rig.engine), original);
+    rig.ok("project.save", json::object());
+    const auto opened = rig.ok("project.open", json{{"path", rig.engine.projectPath().string()}});
+    REQUIRE_FALSE(opened.result.contains("unresolved"));
+    CHECK(red() == original);
+}
+
 TEST_CASE("Save leaves a scene in another folder alone when the project can hold the edit", "[saveas][api][adr3278]") {
     Rig rig("no_scene_write");
     const auto before = tree(rig.work);
