@@ -4747,6 +4747,11 @@
             ],
             "type": "string"
           },
+          "loopLength": {
+            "description": "Repeat the whole track after this long, in its time base; 0 plays it once. Omit to leave the track's loop as it is",
+            "minimum": 0.0,
+            "type": "number"
+          },
           "mode": {
             "description": "How the track meets the base value",
             "enum": [
@@ -6076,7 +6081,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's value: add adds amount x signal, multiply multiplies the value by it, replace overwrites it, min and max bound it. Every route on one parameter applies in op order -- replace, multiply, add, min, max -- and in creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project file's route has under \"chain\" (docs/api/README.md, \"Stems, signals and modulation\"). The route is bound immediately and the result says whether it resolved.",
+      "description": "Connect a signal to a parameter so it moves with the music. 'amount' (-8..8) scales the chain's output and may be negative to invert; a larger depth is chain.gain. 'op' says how it meets the parameter's value: add adds amount x signal, multiply multiplies the value by it, replace overwrites it, min and max bound it. Every route on one parameter applies in op order -- replace, multiply, add, min, max -- and in creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project file's route has under \"chain\" (docs/api/README.md, \"Stems, signals and modulation\"). The route is bound immediately and the result says whether it resolved. Subtract rescales by 1 - thresholdLevel, and from a level of 1 up it only switches, like binary: keep the thresholded signal within 0..1 and make it large with remap. 'depthSource' lets a second signal open and close the route.",
       "domain": "modulation",
       "inputSchema": {
         "additionalProperties": false,
@@ -6250,6 +6255,18 @@
             "maximum": 3.0,
             "minimum": 0.0,
             "type": "integer"
+          },
+          "depthMax": {
+            "description": "The effect's share when depthSource reads 1 (default 1)",
+            "type": "number"
+          },
+          "depthMin": {
+            "description": "The effect's share when depthSource reads 0 (default 0)",
+            "type": "number"
+          },
+          "depthSource": {
+            "description": "A signal the route's effect follows: it is scaled by depthMin + (depthMax - depthMin) x this signal, so a second part can open or close the first. Empty: always full depth",
+            "type": "string"
           },
           "op": {
             "description": "How it combines",
@@ -6495,7 +6512,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.",
+      "description": "Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), its `op`, `polarity`, `component`, `source`, `target` or `depthSource` with its range (an empty depthSource removes it). Only the fields you pass change. Fixed depth and on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it was. A route owned by a procedural graph or an entity's reactions cannot be edited here.",
       "domain": "modulation",
       "inputSchema": {
         "additionalProperties": false,
@@ -6663,6 +6680,18 @@
             "maximum": 3.0,
             "minimum": -1.0,
             "type": "integer"
+          },
+          "depthMax": {
+            "description": "The effect's share when depthSource reads 1 (default 1)",
+            "type": "number"
+          },
+          "depthMin": {
+            "description": "The effect's share when depthSource reads 0 (default 0)",
+            "type": "number"
+          },
+          "depthSource": {
+            "description": "A signal the route's effect follows: it is scaled by depthMin + (depthMax - depthMin) x this signal, so a second part can open or close the first. Empty: always full depth",
+            "type": "string"
           },
           "index": {
             "description": "Route index from modulation.list",

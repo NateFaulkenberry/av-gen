@@ -5356,7 +5356,9 @@ void registerSequencerTools(ToolRegistry& registry) {
                                         "bezier"})},
              {"timeBase", schema::string("Clock for 'time'", {"seconds", "beats"})},
              {"mode", schema::string("How the track meets the base value",
-                                     {"replace", "add", "multiply"})}},
+                                     {"replace", "add", "multiply"})},
+             {"loopLength", schema::number("Repeat the whole track after this long, in its time base; 0 plays it once. "
+                                           "Omit to leave the track's loop as it is", 0.0)}},
             {"target", "time"}),
         as(mutating(), ExecutionClass::Rebind),
         [](const json& args, ToolContext& ctx) -> ToolResult {
@@ -5402,6 +5404,9 @@ void registerSequencerTools(ToolRegistry& registry) {
                     track->mode = *mode;
                 }
             }
+            if (args.contains("loopLength")) {
+                track->loopLength = args.at("loopLength").get<double>();
+            }
             std::string valueNote = "current value";
             if (args.contains("value")) {
                 const std::size_t count = component >= 0 ? 1 : param->componentCount();
@@ -5433,6 +5438,9 @@ void registerSequencerTools(ToolRegistry& registry) {
             out["interp"] = params::keyInterpName(interp);
             out["mode"] = params::trackModeName(track->mode);
             out["keys"] = track->keys.size();
+            if (track->loopLength > 0.0) {
+                out["loopLength"] = track->loopLength;
+            }
             out["bound"] = bound != nullptr && bound->param != nullptr;
             out["value"] = valueNote;
             if (!out["bound"].get<bool>()) {
@@ -6315,6 +6323,11 @@ void registerModulationTools(ToolRegistry& registry) {
         } else if (route.fromEntity) {
             j["owner"] = "entity reaction";
         }
+        if (!route.depthSource.empty()) {
+            j["depthSource"] = route.depthSource;
+            j["depthMin"] = route.depthMin;
+            j["depthMax"] = route.depthMax;
+        }
         j["chain"] = params::chainToJson(route.chain); // ADR-2175: the project document's own chain
         if (facts != nullptr) {
             j["liveness"] = routeLiveness(route, *facts);
@@ -6346,6 +6359,44 @@ void registerModulationTools(ToolRegistry& registry) {
             }
         }
         return schema::object(std::move(props));
+    };
+
+    // ADR-3208: the depth follows a signal (ADR-900): the project file's three keys, in both tools.
+    const auto withDepthSource = [](json props) {
+        props["depthSource"] = schema::string("A signal the route's effect follows: it is scaled by depthMin + (depthMax - "
+                                              "depthMin) x this signal, so a second part can open or close the first. "
+                                              "Empty: always full depth");
+        props["depthMin"] = schema::number("The effect's share when depthSource reads 0 (default 0)");
+        props["depthMax"] = schema::number("The effect's share when depthSource reads 1 (default 1)");
+        return props;
+    };
+    // Reads them into `route`; the failure to return, or nothing.
+    const auto readDepthSource = [](const json& args, app::Engine& engine,
+                                    params::ModRoute& route) -> std::optional<ToolResult> {
+        if (args.contains("depthSource")) {
+            route.depthSource = args.at("depthSource").get<std::string>();
+            route.depthDefault.reset(); // it stood in for the old signal
+            if (route.depthSource.empty()) {
+                route.depthMin = 0.0f;
+                route.depthMax = 1.0f;
+            } else if (!engine.signals().find(route.depthSource)) {
+                return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("no signal named '{}'", route.depthSource),
+                                           "call signal.list to see the exact signal names on the bus",
+                                           json{{"field", "depthSource"}});
+            }
+        }
+        for (const auto& [key, share] : {std::pair{"depthMin", &route.depthMin}, std::pair{"depthMax", &route.depthMax}}) {
+            if (!args.contains(key)) {
+                continue;
+            }
+            if (route.depthSource.empty()) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                           fmt::format("'{}' does nothing without a depthSource", key),
+                                           "pass depthSource too, or use amount for a fixed depth", json{{"field", key}});
+            }
+            *share = args.at(key).get<float>();
+        }
+        return std::nullopt;
     };
 
     add(registry, "modulation.list", "List modulation routes",
@@ -6386,8 +6437,10 @@ void registerModulationTools(ToolRegistry& registry) {
         "creation order within one op. 'chain' processes the signal first, in a fixed order: delayMs, gain, "
         "offset, curve, clamp, threshold, attackMs/decayMs smoothing, envelope, remap -- the same keys a project "
         "file's route has under \"chain\" (docs/api/README.md, \"Stems, signals and modulation\"). The route is bound immediately and the "
-        "result says whether it resolved.",
-        schema::object(
+        "result says whether it resolved. Subtract rescales by 1 - thresholdLevel, and from a level of 1 up it only "
+        "switches, like binary: keep the thresholded signal within 0..1 and make it large with remap. 'depthSource' "
+        "lets a second signal open and close the route.",
+        schema::object(withDepthSource(
             {{"source", schema::string("Signal name from signal.list, e.g. 'audio.bass'")},
              {"target", schema::string("Parameter path from parameter.search")},
              {"amount", schema::number("Depth; negative inverts", -8.0, 8.0)},
@@ -6395,10 +6448,10 @@ void registerModulationTools(ToolRegistry& registry) {
              {"polarity", schema::string("Bipolar maps 0..1 to -1..1 first",
                                          {"unipolar", "bipolar"})},
              {"component", schema::integer("Drive only this component (0-based)", 0, 3)},
-             {"chain", chainSchema()}},
+             {"chain", chainSchema()}}),
             {"source", "target"}),
         as(mutating(), ExecutionClass::Rebind),
-        [routeJson](const json& args, ToolContext& ctx) -> ToolResult {
+        [routeJson, readDepthSource](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             const std::string source = args.at("source").get<std::string>();
             const std::string target = args.at("target").get<std::string>();
@@ -6437,6 +6490,9 @@ void registerModulationTools(ToolRegistry& registry) {
                                                json{{"field", "chain"}});
                 }
                 route.chain = *chain;
+            }
+            if (auto refused = readDepthSource(args, engine, route)) {
+                return *refused;
             }
             if (route.component >= 0 && static_cast<std::size_t>(route.component) >= param->componentCount()) {
                 return ToolResult::failure(
@@ -6512,20 +6568,21 @@ void registerModulationTools(ToolRegistry& registry) {
     add(registry, "modulation.set_route", "Edit a route's chain, operation, polarity, source or target",
         "Change an existing modulation route in place, as ONE edit: its processor `chain` (replaced whole, in a "
         "project file's route-chain keys, checked by the same reader the file load uses; `{}` is the default chain), "
-        "its `op`, `polarity`, `component`, `source` or `target`. Only the fields you pass change. Depth and "
-        "on/off are modulation.set_depth. The edit is bound before it is kept: a source or target that does not "
+        "its `op`, `polarity`, `component`, `source`, `target` or `depthSource` with its range (an empty depthSource "
+        "removes it). Only the fields you pass change. Fixed depth and on/off are modulation.set_depth. The edit is "
+        "bound before it is kept: a source or target that does not "
         "resolve, a component out of range, or a chain this target refuses is refused and the route is exactly as it "
         "was. A route owned by a procedural graph or an entity's reactions cannot be edited here.",
-        schema::object({{"index", schema::integer("Route index from modulation.list", 0)},
+        schema::object(withDepthSource({{"index", schema::integer("Route index from modulation.list", 0)},
                         {"source", schema::string("Signal name from signal.list")},
                         {"target", schema::string("Parameter path from parameter.search")},
                         {"op", schema::string("How it combines", {"add", "multiply", "replace", "min", "max"})},
                         {"polarity", schema::string("Bipolar maps 0..1 to -1..1 first", {"unipolar", "bipolar"})},
                         {"component", schema::integer("Drive only this component (0-based); -1 drives all", -1, 3)},
-                        {"chain", chainSchema()}},
+                        {"chain", chainSchema()}}),
                        {"index"}),
         as(mutating(), ExecutionClass::Rebind),
-        [routeJson](const json& args, ToolContext& ctx) -> ToolResult {
+        [routeJson, readDepthSource](const json& args, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             auto& routes = engine.modulator().routes();
             const auto index = static_cast<std::size_t>(args.at("index").get<double>());
@@ -6544,12 +6601,14 @@ void registerModulationTools(ToolRegistry& registry) {
                     "change the graph, the entity's reactions or the macro instead");
             }
             bool any = false;
-            for (const char* k : {"source", "target", "op", "polarity", "component", "chain"}) {
+            for (const char* k : {"source", "target", "op", "polarity", "component", "chain", "depthSource", "depthMin",
+                                  "depthMax"}) {
                 any = any || args.contains(k);
             }
             if (!any) {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
-                                           "nothing to change: pass source, target, op, polarity, component or chain",
+                                           "nothing to change: pass source, target, op, polarity, component, chain or "
+                                           "depthSource",
                                            "modulation.set_depth changes depth and on/off");
             }
             params::ModRoute edited = routes[index];
@@ -6613,6 +6672,9 @@ void registerModulationTools(ToolRegistry& registry) {
                                                json{{"field", "chain"}});
                 }
                 edited.chain = *chain;
+            }
+            if (auto refused = readDepthSource(args, engine, edited)) {
+                return *refused;
             }
             // The edited route starts its chain's memory afresh: a smoother or a delay line fed by the old chain
             // would otherwise answer for the new one.

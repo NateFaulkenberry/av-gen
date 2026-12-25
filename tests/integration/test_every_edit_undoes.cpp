@@ -285,6 +285,12 @@ const std::vector<Case>& cases() {
         add("sequence.add_shot", {{"name", "Establish"}, {"start", 0.0}, {"duration", 12.0}});
         add("sequence.add_overlay", {{"text", "HELLO"}, {"start", 4.0}, {"end", 8.0}});
         add("sequencer.add_keyframe", kKey);
+        {
+            json looped = kKey;
+            looped["loopLength"] = 8.0;
+            add("sequencer.add_keyframe", looped);
+            add("sequencer.add_keyframe", looped, call("sequencer.add_keyframe", kKey)); // on a track already there
+        }
         add("sequencer.remove_track", {{"target", "nodes/a/position"}}, call("sequencer.add_keyframe", kKey));
         add("sequencer.move_key", {{"target", "nodes/a/position"}, {"time", 2.0}, {"newTime", 3.0}}, call("sequencer.add_keyframe", kKey));
         add("sequencer.delete_key", {{"target", "nodes/a/position"}, {"time", 2.0}}, both(call("sequencer.add_keyframe", kKey), call("sequencer.add_keyframe", kKey2)));
@@ -314,6 +320,14 @@ const std::vector<Case>& cases() {
         };
         c.push_back({"modulation.set_depth", last({{"amount", 0.25}}), routed});
         c.push_back({"modulation.set_route", last({{"op", "multiply"}}), routed});
+        {
+            json followed = kRoute;
+            followed["depthSource"] = "audio.bass";
+            followed["depthMin"] = 0.2;
+            add("modulation.create", followed);
+            c.push_back({"modulation.set_route", last({{"depthSource", "audio.bass"}, {"depthMax", 0.5}}), routed});
+            c.push_back({"modulation.set_route", last({{"depthSource", ""}}), call("modulation.create", followed)});
+        }
         c.push_back({"modulation.remove", last(json::object()), routed});
         add("signal.create_source", kLfo);
         add("signal.set_source", {{"name", "breath"}, {"settings", {{"shape", "square"}}}}, call("signal.create_source", kLfo));
