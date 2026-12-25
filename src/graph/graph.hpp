@@ -210,4 +210,9 @@ struct LibraryEntry {
 };
 [[nodiscard]] std::vector<LibraryEntry> scanGraphLibrary(const std::vector<std::filesystem::path>& dirs);
 
+// The folder a relative `subgraph` is looked for in before the library: that of the graph file read last, or of the scene
+// file a graph is written in (ADR-3278).
+[[nodiscard]] std::filesystem::path sourceDirectory();
+void setSourceDirectory(std::filesystem::path dir);
+
 } // namespace avgen::graph

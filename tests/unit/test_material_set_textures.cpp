@@ -375,7 +375,7 @@ TEST_CASE("Save As copies the override's images into the new project and points 
     for (const char* slot : {"baseColor", "orm", "normal"}) {
         const std::string written = block.at(slot).at("asset").get<std::string>();
         INFO(slot << " -> " << written);
-        CHECK(written.rfind("assets/textures/", 0) == 0);
+        CHECK(written.rfind("art/materials/rock/", 0) == 0); // from its own folder to the same place (ADR-3278)
         CHECK(fs::exists(fork / written));
     }
     CHECK(fs::exists(rig.folder / "art/materials/rock/rock_orm.png")); // copied, not moved
@@ -669,7 +669,7 @@ TEST_CASE("material.set_textures sets a terrain's ground and rock, saves, undoes
             if (v.is_object() && v.contains("asset")) {
                 const std::string written = v.at("asset").get<std::string>();
                 INFO(set << "." << slot << " -> " << written);
-                CHECK(written.rfind("assets/textures/", 0) == 0);
+                CHECK(written.rfind("art/materials/", 0) == 0); // from its own folder to the same place (ADR-3278)
                 CHECK(fs::exists(fork / written));
             }
         }

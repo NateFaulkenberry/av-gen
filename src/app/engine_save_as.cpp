@@ -1,0 +1,1062 @@
+// ADR-3278: Save As. Decide, prepare, prove, swap, move over -- in that order.
+//
+//   1. decide    every file the project and its scene name gets a place in the new project; nothing is written;
+//   2. prepare   the copies and the new scene are written into a hidden folder beside the target, laid out as they will be;
+//   3. prove     that scene is opened from there;
+//   4. swap      each file is renamed into place, the project file last; a file that was there is kept until the end;
+//   5. move over the session is pointed at the new files.
+//
+// Up to (4) nothing anybody can see has changed. After it, a failure puts back the files and the session.
+
+#include "app/engine.hpp"
+
+#include "api/asset_root.hpp"
+#include "api/open_for_write.hpp"
+#include "assets/asset_probe.hpp"
+#include "core/hash.hpp"
+#include "core/log.hpp"
+#include "graph/graph.hpp"
+#include "params/serialization.hpp"
+#include "scene/composition.hpp"
+#include "scene/scene_files.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <set>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace avgen::app {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+using Failure = Engine::SaveAsFailure;
+
+namespace {
+
+fs::path realPath(const fs::path& p) {
+    std::error_code ec;
+    auto out = fs::weakly_canonical(p, ec);
+    if (ec) {
+        out = fs::absolute(p, ec).lexically_normal();
+    }
+    return out;
+}
+
+std::optional<fs::path> below(const fs::path& file, const fs::path& dir) {
+    if (dir.empty()) {
+        return std::nullopt;
+    }
+    const auto rel = file.lexically_relative(dir);
+    if (rel.empty() || *rel.begin() == ".." || rel == ".") {
+        return std::nullopt;
+    }
+    return rel;
+}
+
+bool isFile(const fs::path& p) {
+    std::error_code ec;
+    return fs::is_regular_file(p, ec);
+}
+
+// Something stands at `p`, a link that leads nowhere included.
+bool occupied(const fs::path& p) {
+    std::error_code ec;
+    return fs::exists(fs::symlink_status(p, ec));
+}
+
+bool sameBytes(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (!isFile(a) || !isFile(b) || fs::file_size(a, ec) != fs::file_size(b, ec)) {
+        return false;
+    }
+    const auto ha = sha256File(a);
+    const auto hb = sha256File(b);
+    return ha && hb && *ha == *hb;
+}
+
+std::string readAll(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// The files a model names beside itself, as paths relative to its folder. Nothing for one that cannot be read.
+std::vector<fs::path> modelFiles(const fs::path& model) {
+    std::vector<fs::path> out;
+    const auto doc = assets::readGltfDocument(model);
+    if (!doc) {
+        return out;
+    }
+    for (const char* list : {"buffers", "images"}) {
+        const auto it = doc->find(list);
+        if (it == doc->end() || !it->is_array()) {
+            continue;
+        }
+        for (const json& item : *it) {
+            if (!item.is_object() || !item.contains("uri") || !item["uri"].is_string()) {
+                continue;
+            }
+            const std::string uri = item["uri"].get<std::string>();
+            if (uri.starts_with("data:")) {
+                continue;
+            }
+            std::string decoded;
+            for (std::size_t i = 0; i < uri.size(); ++i) {
+                if (uri[i] == '%' && i + 2 < uri.size() && std::isxdigit(static_cast<unsigned char>(uri[i + 1])) &&
+                    std::isxdigit(static_cast<unsigned char>(uri[i + 2]))) {
+                    decoded.push_back(static_cast<char>(std::stoi(uri.substr(i + 1, 2), nullptr, 16)));
+                    i += 2;
+                } else {
+                    decoded.push_back(uri[i]);
+                }
+            }
+            const auto rel = fs::path(decoded).lexically_normal();
+            if (!rel.empty() && std::find(out.begin(), out.end(), rel) == out.end()) {
+                out.push_back(rel);
+            }
+        }
+    }
+    return out;
+}
+
+// ---- 1. decide ---------------------------------------------------------------------------------------------------
+
+struct Plan {
+    struct File {
+        fs::path from;
+        fs::path to;
+        std::optional<std::string> text; // a document whose references change is written, not copied
+    };
+    fs::path from;   // the old project's folder; empty when the session has none, or it is the same folder
+    fs::path to;     // the new project's folder
+    bool copies = true;  // false: every file stays where it is and only its name in the scene changes
+    std::function<bool(const fs::path&)> canRead;
+    const assets::AssetRegistry* registry = nullptr;
+
+    std::map<fs::path, fs::path> placed; // canonical source -> its place
+    std::map<fs::path, std::size_t> fileAt; // place -> index in `files`
+    std::vector<File> files;
+    std::vector<fs::path> inPlace; // already in the new project's folder; the proof needs them too
+    std::set<fs::path> walked;     // sources whose own references have been handled
+    std::vector<fs::path> missing;
+    std::vector<fs::path> skipped;
+    std::optional<std::string> refusal;
+
+    void add(const fs::path& source, const fs::path& dest) {
+        placed.emplace(source, dest);
+        if (fileAt.emplace(dest, files.size()).second) {
+            files.push_back({source, dest, std::nullopt});
+        }
+    }
+
+    // Where a file of this name can go in `dir`: a name that is free, or taken by the same bytes. With `beside`, the
+    // files a model names have to fit too, so the choice is of a folder.
+    fs::path choose(const fs::path& dir, const fs::path& source, const std::vector<fs::path>& beside) {
+        const auto fits = [&](const fs::path& file, const fs::path& at) {
+            if (const auto it = fileAt.find(at); it != fileAt.end()) {
+                return sameBytes(files[it->second].from, file);
+            }
+            return !occupied(at) || sameBytes(file, at);
+        };
+        for (int n = 1;; ++n) {
+            const std::string suffix = n == 1 ? std::string{} : fmt::format("-{}", n);
+            if (beside.empty()) {
+                const auto at = dir / (source.stem().string() + suffix + source.extension().string());
+                if (fits(source, at)) {
+                    return at;
+                }
+                continue;
+            }
+            const auto folder = dir / (source.stem().string() + suffix);
+            if (fits(source, folder / source.filename()) && std::all_of(beside.begin(), beside.end(), [&](const fs::path& rel) {
+                    return fits(source.parent_path() / rel, folder / rel);
+                })) {
+                return folder / source.filename();
+            }
+        }
+    }
+
+    // The place of `file` in the new project, or its own path when it stays where it is.
+    fs::path place(const fs::path& file, scene::SceneFileRef::Body body, const fs::path& importFolder, int depth) {
+        using Body = scene::SceneFileRef::Body;
+        const fs::path source = realPath(file);
+        if (const auto it = placed.find(source); it != placed.end()) {
+            follow(source, it->second, body, depth);
+            return it->second;
+        }
+        const auto inOld = from.empty() ? std::nullopt : below(source, from);
+        if (!isFile(source)) {
+            // Without an extension it may be a library's name for a thing rather than a file.
+            if (source.has_extension() && std::find(missing.begin(), missing.end(), source) == missing.end()) {
+                missing.push_back(source);
+            }
+            return inOld ? to / *inOld : source;
+        }
+        if (!copies) {
+            placed.emplace(source, source);
+            return source;
+        }
+        if (canRead && !canRead(file)) {
+            if (std::find(skipped.begin(), skipped.end(), file) == skipped.end()) {
+                skipped.push_back(file);
+            }
+            return source;
+        }
+        // A project kept in a folder of the old project's is still its own folder.
+        const bool toInsideFrom = !from.empty() && below(to, from).has_value();
+        if (below(source, to) && (!inOld || toInsideFrom)) {
+            placed.emplace(source, source);
+            inPlace.push_back(source);
+            follow(source, source, body, depth);
+            return source;
+        }
+        fs::path dest;
+        if (inOld) {
+            dest = to / *inOld;
+        } else {
+            std::vector<fs::path> beside;
+            if (body == Body::Model) {
+                for (const auto& rel : modelFiles(source)) {
+                    if (rel.is_absolute() || *rel.begin() == "..") {
+                        refusal = fmt::format("the model '{}' names a file outside its own folder ({}), so it cannot be copied into "
+                                              "the project",
+                                              source.string(), rel.string());
+                        return source;
+                    }
+                    if (isFile(source.parent_path() / rel)) {
+                        beside.push_back(rel);
+                    }
+                }
+                std::string ext = source.extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (ext == ".gltf" && beside.empty()) {
+                    beside.push_back(source.filename()); // ADR-2396: a .gltf has a folder of its own either way
+                }
+            }
+            dest = choose(to / importFolder, source, beside);
+        }
+        add(source, dest);
+        follow(source, dest, body, depth);
+        return dest;
+    }
+
+    // What `source` names comes too, and `source` is written again when a name in it changes.
+    void follow(const fs::path& source, const fs::path& dest, scene::SceneFileRef::Body body, int depth) {
+        using Body = scene::SceneFileRef::Body;
+        if (body == Body::Plain || depth > scene::Composition::kMaxNestingDepth || !walked.insert(source).second) {
+            return;
+        }
+        if (body == Body::Model) {
+            for (const auto& rel : modelFiles(source)) {
+                const auto side = realPath(source.parent_path() / rel);
+                if (rel.is_absolute() || placed.contains(side) || !isFile(side)) {
+                    continue; // a model says when it opens that a file is missing
+                }
+                if (canRead && !canRead(side)) {
+                    skipped.push_back(side);
+                    continue;
+                }
+                const auto at = (dest.parent_path() / rel).lexically_normal();
+                if (at == side) {
+                    placed.emplace(side, side);
+                    inPlace.push_back(side);
+                } else if (below(at, to)) {
+                    add(side, at);
+                }
+            }
+            return;
+        }
+        json doc = json::parse(readAll(source), nullptr, false);
+        if (!doc.is_object()) {
+            return; // the proof says what is wrong with it
+        }
+        const json before = doc;
+        if (body == Body::Scene) {
+            rewriteScene(doc, source.parent_path(), dest.parent_path(), depth + 1);
+        } else {
+            const auto visit = [&](const scene::SceneFileRef& ref) {
+                rewrite(ref, source.parent_path(), dest.parent_path(), depth + 1);
+            };
+            if (body == Body::Graph) {
+                scene::forEachGraphFile(doc, visit);
+            } else if (body == Body::Material) {
+                scene::forEachMaterialFile(doc, visit);
+            } else {
+                scene::forEachAssetListFile(doc, visit);
+            }
+        }
+        if (doc == before) {
+            return;
+        }
+        if (const auto it = fileAt.find(dest); it != fileAt.end()) {
+            files[it->second].text = doc.dump(2) + "\n";
+        }
+    }
+
+    void rewriteScene(json& doc, const fs::path& oldFolder, const fs::path& newFolder, int depth) {
+        scene::forEachSceneFile(doc, oldFolder,
+                                [&](const scene::SceneFileRef& ref) { rewrite(ref, oldFolder, newFolder, depth); });
+    }
+
+    void rewrite(const scene::SceneFileRef& ref, const fs::path& oldFolder, const fs::path& newFolder, int depth) {
+        using Base = scene::SceneFileRef::Base;
+        const std::string written = ref.value.get<std::string>();
+        const fs::path path(written);
+        const bool id = written.starts_with("asset://");
+        fs::path source = ref.base == Base::Registry || id ? registry->resolve(path)
+                          : path.is_absolute()             ? path
+                                                           : oldFolder / path;
+        if (written.starts_with("asset://builtin/")) {
+            return;
+        }
+        if (ref.body == scene::SceneFileRef::Body::Graph) {
+            // A graph read from a file is in the scene's document afterwards, and what it names is still beside that file.
+            // A name found in neither place is the graph library's, which is found the same way from anywhere.
+            for (const fs::path& at : {source, fs::path(source.string() + ".graph.json"), graph::sourceDirectory() / path,
+                                       fs::path((graph::sourceDirectory() / path).string() + ".graph.json")}) {
+                if (isFile(at)) {
+                    source = at;
+                    break;
+                }
+            }
+            if (!isFile(source)) {
+                return;
+            }
+        }
+        const fs::path dest = place(source, ref.body, fs::path("assets") / ref.kind, depth);
+        const fs::path& base = ref.base == Base::Registry ? to : newFolder;
+        const auto inAssets = below(dest, to / "assets");
+        if ((ref.nodeAsset || id) && inAssets && ref.base == Base::Registry) {
+            ref.value = "asset://project/" + inAssets->generic_string();
+        } else if (!id && !path.is_absolute() && (base / path).lexically_normal() == dest) {
+            return; // it says the same thing from the new place
+        } else if (below(dest, to) || !copies) {
+            ref.value = dest.lexically_relative(base).generic_string();
+        } else {
+            ref.value = dest.generic_string();
+        }
+    }
+};
+
+// Every text in a document with the text that took its place in the rewritten one: a rewriting changes no other part. A `_`
+// key is somebody's note.
+void eachText(const json& before, const json& after, const std::function<void(const std::string&, const std::string&)>& visit) {
+    if (before.is_string() && after.is_string()) {
+        visit(before.get_ref<const std::string&>(), after.get_ref<const std::string&>());
+    } else if (before.is_object() && after.is_object()) {
+        for (const auto& [key, value] : before.items()) {
+            if (const auto it = after.find(key); it != after.end() && !key.starts_with('_')) {
+                eachText(value, *it, visit);
+            }
+        }
+    } else if (before.is_array() && after.is_array()) {
+        for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i) {
+            eachText(before[i], after[i], visit);
+        }
+    }
+}
+
+// For a scene that cannot be read again: what it is to write for each file name it holds. `held` are the names it writes in
+// place of its own already.
+scene::SceneFileNames namesFrom(json before, json after, const fs::path& oldFolder, const fs::path& newFolder, scene::SceneFileNames held) {
+    using Name = std::pair<scene::SceneFileRef::Base, std::string>;
+    const auto namesOf = [](json& scene, const fs::path& folder) {
+        std::vector<Name> names;
+        scene::forEachSceneFile(scene, folder, [&](const scene::SceneFileRef& ref) { names.emplace_back(ref.base, ref.value.get<std::string>()); });
+        return names;
+    };
+    const auto was = namesOf(before, oldFolder);
+    const auto now = namesOf(after, newFolder);
+    std::map<Name, std::string> step;
+    for (std::size_t i = 0; i < std::min(was.size(), now.size()); ++i) {
+        step.emplace(was[i], now[i].second);
+    }
+    for (auto& [own, written] : held.names) {
+        if (const auto it = step.find({own.first, written}); it != step.end()) {
+            written = it->second;
+        }
+    }
+    if (held.names.empty()) {
+        held.folder = oldFolder;
+    }
+    held.names.insert(step.begin(), step.end());
+    return held;
+}
+
+// What the things in a document are called: a node is often called after the file it came from.
+void eachName(const json& doc, std::set<std::string>& names) {
+    if (doc.is_object()) {
+        if (const auto it = doc.find("name"); it != doc.end() && it->is_string()) {
+            names.insert(it->get<std::string>());
+        }
+    }
+    if (doc.is_structured()) {
+        for (const json& child : doc) {
+            eachName(child, names);
+        }
+    }
+}
+
+// Whether a text can be the name of a file: a name with an extension. Prose and a library's name for a thing are not.
+bool mayBeFile(const std::string& text) {
+    return !text.empty() && text.size() < 1024 && text.find('\n') == std::string::npos && !text.starts_with("asset://builtin/") &&
+           fs::path(text).has_extension();
+}
+
+// ---- 2 and 4. the hidden folder, and the swap -----------------------------------------------------------------------
+
+class Swap {
+public:
+    explicit Swap(fs::path target) : target_(std::move(target)) {}
+    Swap(const Swap&) = delete;
+    Swap& operator=(const Swap&) = delete;
+    // Not finished: everything goes back. A process that stops here instead leaves `folder()`, with every file that was
+    // replaced under `replaced/`.
+    ~Swap() {
+        if (!finished_) {
+            undo();
+        }
+        std::error_code ec;
+        if (!stage_.empty()) {
+            fs::remove_all(stage_, ec);
+        }
+        if (!finished_) {
+            for (auto it = made_.rbegin(); it != made_.rend(); ++it) {
+                fs::remove(*it, ec); // only when empty
+            }
+        }
+    }
+
+    Result<void> open(const std::string& stem) {
+        if (auto r = makeFolders(target_); !r) {
+            return r;
+        }
+        const std::string pattern = (target_ / fmt::format(".{}.saving-XXXXXX", stem)).string();
+        std::vector<char> name(pattern.begin(), pattern.end());
+        name.push_back('\0');
+        if (::mkdtemp(name.data()) == nullptr) {
+            return fail("cannot write in '{}': {}", target_.string(), std::strerror(errno));
+        }
+        stage_ = name.data();
+        return {};
+    }
+
+    [[nodiscard]] const fs::path& folder() const { return stage_; }
+    [[nodiscard]] fs::path staged(const fs::path& dest) const { return stage_ / "new" / dest.lexically_relative(target_); }
+
+    Result<void> copy(const fs::path& from, const fs::path& dest) {
+        std::error_code ec;
+        fs::create_directories(staged(dest).parent_path(), ec);
+        return api::copyFileAtomic(from, staged(dest));
+    }
+    Result<void> write(const fs::path& dest, const std::string& text) {
+        std::error_code ec;
+        fs::create_directories(staged(dest).parent_path(), ec);
+        return api::writeFileAtomic(staged(dest), text);
+    }
+    // A file that is in the new project already, seen from the hidden folder too.
+    Result<void> show(const fs::path& file) {
+        std::error_code ec;
+        const auto at = staged(file);
+        if (fs::exists(at, ec)) {
+            return {};
+        }
+        fs::create_directories(at.parent_path(), ec);
+        fs::create_hard_link(file, at, ec);
+        return ec ? api::copyFileAtomic(file, at) : Result<void>{};
+    }
+
+    // `dest` becomes the file prepared for it. What was there is kept in the hidden folder.
+    Result<void> put(const fs::path& dest) {
+        if (auto r = makeFolders(dest.parent_path()); !r) {
+            return r;
+        }
+        std::error_code ec;
+        Done done{dest, {}};
+        if (occupied(dest)) {
+            done.kept = stage_ / "replaced" / dest.lexically_relative(target_);
+            fs::create_directories(done.kept.parent_path(), ec);
+            // A second name for the old file first, so there is no moment without one. A link has no second name.
+            if (!fs::is_symlink(fs::symlink_status(dest, ec))) {
+                fs::create_hard_link(dest, done.kept, ec);
+            } else {
+                fs::rename(dest, done.kept, ec);
+            }
+            if (ec) {
+                ec.clear();
+                fs::rename(dest, done.kept, ec);
+            }
+            if (ec) {
+                return fail("cannot replace '{}': {}", dest.string(), ec.message());
+            }
+            replaced_ = true;
+            sync(staged(dest));
+        }
+        done_.push_back(done);
+        fs::rename(staged(dest), dest, ec);
+        if (ec) {
+            return fail("cannot write '{}': {}", dest.string(), ec.message());
+        }
+        return {};
+    }
+
+    void finish() {
+        if (replaced_) { // the new files are on the disk before the old ones go
+            if (const int fd = ::open(target_.c_str(), O_RDONLY); fd >= 0) {
+#ifdef F_FULLFSYNC
+                ::fcntl(fd, F_FULLFSYNC);
+#else
+                ::fsync(fd);
+#endif
+                ::close(fd);
+            }
+        }
+        finished_ = true;
+    }
+
+private:
+    struct Done {
+        fs::path dest;
+        fs::path kept; // empty: nothing was there
+    };
+
+    static void sync(const fs::path& file) {
+        if (const int fd = ::open(file.c_str(), O_RDONLY); fd >= 0) {
+            ::fsync(fd);
+            ::close(fd);
+        }
+    }
+
+    Result<void> makeFolders(const fs::path& dir) {
+        std::vector<fs::path> need;
+        std::error_code ec;
+        for (fs::path at = dir; !at.empty() && !fs::exists(at, ec); at = at.parent_path()) {
+            need.push_back(at);
+        }
+        for (auto it = need.rbegin(); it != need.rend(); ++it) {
+            if (!fs::create_directory(*it, ec) || ec) {
+                return fail("cannot make the folder '{}': {}", it->string(), ec ? ec.message() : std::string("something is in its place"));
+            }
+            made_.push_back(*it);
+        }
+        return {};
+    }
+
+    void undo() {
+        std::error_code ec;
+        for (auto it = done_.rbegin(); it != done_.rend(); ++it) {
+            if (!it->kept.empty()) {
+                fs::rename(it->kept, it->dest, ec);
+                if (ec) {
+                    log::error("save as: '{}' was not put back: {}; it is kept at '{}'", it->dest.string(), ec.message(),
+                               it->kept.string());
+                    stage_.clear(); // and stays there
+                }
+            } else {
+                fs::remove(it->dest, ec);
+            }
+        }
+        done_.clear();
+    }
+
+    fs::path target_;
+    fs::path stage_;
+    std::vector<fs::path> made_;
+    std::vector<Done> done_;
+    bool replaced_ = false;
+    bool finished_ = false;
+};
+
+} // namespace
+
+// ---- 5. the session, to go back to ----------------------------------------------------------------------------------
+
+struct Engine::SessionFiles {
+    fs::path project;
+    fs::path composition;
+    fs::path environment;
+    fs::path audio;
+    std::vector<fs::path> clips;
+    std::vector<fs::path> stems;
+    std::vector<fs::path> shaders;
+    fs::path notes;
+    fs::path registryBase;
+    std::vector<fs::path> nodeAssets;
+    fs::path rig;
+    fs::path sceneEnvironment;
+    std::vector<MovedScene> moved;
+    KeptReferences kept;
+    SceneDocumentEdit sceneEdit;
+    params::ParameterBasis basis;
+    json baseline;
+    bool baselineValid = false;
+    ProjectRevisions revisions;
+    fs::path graphs;
+    scene::SceneFileNames fileNames;
+    json scene; // the composition's document, its parameters' values and its routes: for a session that was rebuilt
+    json overrides;
+    json routes;
+};
+
+Engine::SessionFiles Engine::sessionFiles() {
+    SessionFiles s;
+    s.project = projectPath_;
+    s.composition = compositionPath_;
+    s.environment = environmentPath_;
+    s.audio = audioPath_;
+    for (const auto& clip : audioClips_) s.clips.push_back(clip.file);
+    for (const auto& stem : stems_) s.stems.push_back(stem.source.file);
+    for (const auto& layer : shaderLayers_.layers()) s.shaders.push_back(layer->path);
+    if (sonic_) s.notes = sonic_->notesPath;
+    s.registryBase = registry_.baseDirectory();
+    s.kept = kept_;
+    s.moved = movedScenes_;
+    s.sceneEdit = sceneEdit_;
+    s.basis = parameterBasis_;
+    s.baseline = projectBaseline_;
+    s.baselineValid = projectBaselineValid_;
+    s.revisions = revisions_;
+    s.graphs = graph::sourceDirectory();
+    if (scene::Composition* comp = composition()) {
+        for (const auto& node : comp->nodes()) s.nodeAssets.push_back(node->asset);
+        s.rig = comp->lightRigPath();
+        s.fileNames = comp->fileNames();
+        s.sceneEnvironment = comp->environmentMap();
+        const params::RunWrites::Authored run(runWrites_, params_);
+        s.scene = comp->toJson();
+        const scene::Composition::AuthoredValues authored(*comp);
+        s.overrides = params::overrideParameters(params_, parameterBasis_);
+        s.routes = params::saveProject(params_, modulator_).value("routes", json::array());
+    }
+    return s;
+}
+
+Result<void> Engine::rebuildScene(const json& document, const json& overrides, const json& routes) {
+    if (auto r = setCompositionJson(document); !r) {
+        return r;
+    }
+    const json back{{"format", params::kProjectFormatName},
+                    {"version", params::kProjectFormatVersion},
+                    {"routes", routes.is_array() ? routes : json::array()},
+                    {"parameters", overrides}};
+    if (auto r = params::loadProject(back, params_, modulator_, nullptr, nullptr); !r) {
+        return std::unexpected(r.error());
+    }
+    return {};
+}
+
+void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
+    registry_.setBaseDirectory(s.registryBase);
+    if (rebuilt) {
+        if (auto r = rebuildScene(s.scene, s.overrides, s.routes); !r) {
+            log::error("save as: the open scene could not be read again: {}", r.error().message);
+        }
+    }
+    if (scene::Composition* comp = composition(); comp != nullptr && comp->nodes().size() == s.nodeAssets.size()) {
+        for (std::size_t i = 0; i < s.nodeAssets.size(); ++i) comp->nodes()[i]->asset = s.nodeAssets[i];
+        if (!s.rig.empty()) comp->rebaseLightRigPath(s.rig);
+        comp->setEnvironmentMap(s.sceneEnvironment);
+        comp->setFileNames(std::move(s.fileNames));
+    }
+    projectPath_ = std::move(s.project);
+    compositionPath_ = std::move(s.composition);
+    environmentPath_ = std::move(s.environment);
+    audioPath_ = std::move(s.audio);
+    for (std::size_t i = 0; i < s.clips.size(); ++i) audioClips_[i].file = s.clips[i];
+    for (std::size_t i = 0; i < s.stems.size(); ++i) stems_[i].source.file = s.stems[i];
+    for (std::size_t i = 0; i < s.shaders.size(); ++i) shaderLayers_.layers()[i]->path = s.shaders[i];
+    if (sonic_) sonic_->notesPath = std::move(s.notes);
+    kept_ = std::move(s.kept);
+    movedScenes_ = std::move(s.moved);
+    sceneEdit_ = std::move(s.sceneEdit);
+    parameterBasis_ = std::move(s.basis);
+    projectBaseline_ = std::move(s.baseline);
+    projectBaselineValid_ = s.baselineValid;
+    revisions_ = s.revisions;
+    graph::setSourceDirectory(std::move(s.graphs));
+}
+
+std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
+    const auto refuse = [](std::string message, fs::path at = {}, bool conflict = false) {
+        return std::unexpected(SaveAsFailure{std::move(message), std::move(at), conflict});
+    };
+    const fs::path file = realPath(fs::absolute(path).parent_path()) / path.filename();
+    // The folder may be reached through a link of the person's: the files are written to where it leads, and the session keeps
+    // the path it was given.
+    const auto asGiven = [real = file.parent_path(), given = fs::absolute(path).parent_path()](const fs::path& p) {
+        const auto rel = below(p, real);
+        return rel ? given / *rel : p == real ? given : p;
+    };
+    const std::string stem = file.stem().string();
+    const fs::path sceneFile = sceneFileForSave(file, true);
+
+    // ---- decide
+    Plan plan;
+    plan.to = file.parent_path();
+    if (!projectPath_.empty()) {
+        plan.from = realPath(fs::absolute(projectPath_).parent_path());
+        if (plan.from == plan.to || !options.copyFiles) {
+            plan.from.clear();
+        }
+    }
+    plan.copies = options.copyFiles;
+    plan.canRead = options.canRead;
+    plan.registry = &registry_;
+    for (const auto& [from, to] : options.copies) {
+        plan.add(realPath(from), plan.to / to);
+    }
+    using Body = scene::SceneFileRef::Body;
+    const auto project = [&](const fs::path& p, const char* folder) {
+        if (!p.empty() && options.copyFiles) {
+            plan.place(p, Body::Plain, folder, 0);
+        }
+    };
+    for (const FileReference& r : fileReferences()) {
+        project(r.file, r.kind == "environment" ? "assets/environments" : r.kind == "shader" ? "shaders" : "audio");
+    }
+    if (sonic_) {
+        project(sonic_->notesPath, "audio");
+    }
+    // What the project could not find when it was opened: written on as it was read, and named.
+    for (const UnresolvedReference& r : unresolvedReferences()) {
+        const fs::path file = realPath(kept_.dir / r.path);
+        if (!r.path.empty() && !r.path.starts_with("asset://") && !isFile(file) &&
+            std::find(plan.missing.begin(), plan.missing.end(), file) == plan.missing.end()) {
+            plan.missing.push_back(file);
+        }
+    }
+    json document;
+    json original; // `document` with the names as they are now
+    std::vector<fs::path> missingInScene;
+    if (scene::Composition* comp = composition()) {
+        const params::RunWrites::Authored run(runWrites_, params_); // ADR-3276
+        document = comp->toJson();
+        if (document.contains("environment")) {
+            // The session's own map, not the one the day and night cycle has bound at this moment.
+            if (environmentPath_.empty()) {
+                document["environment"].erase("map");
+            } else {
+                document["environment"]["map"] = registry_.resolve(environmentPath_).generic_string();
+            }
+        }
+        original = document;
+        const std::size_t known = plan.missing.size();
+        plan.rewriteScene(document, compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path(),
+                          plan.to, 0);
+        missingInScene.assign(plan.missing.begin() + static_cast<std::ptrdiff_t>(known), plan.missing.end());
+    }
+    if (plan.refusal) {
+        return refuse(*plan.refusal);
+    }
+
+    // What stands where the new files go.
+    const auto blocked = [&](const fs::path& dest, const char* what, const fs::path& own) -> std::optional<SaveAsFailure> {
+        std::error_code ec;
+        for (fs::path at = dest.parent_path(); !at.empty(); at = at.parent_path()) {
+            if (occupied(at)) {
+                if (!fs::is_directory(at, ec)) {
+                    return SaveAsFailure{fmt::format("'{}' is in the way: a folder has to go there", at.string()), at, true};
+                }
+                break;
+            }
+        }
+        if (occupied(dest) && !fs::exists(dest, ec)) {
+            return SaveAsFailure{fmt::format("'{}' is a link to a file that is not there; it was left alone", dest.string()), dest, true};
+        }
+        if (const std::string why = options.refusesWrite ? options.refusesWrite(dest) : std::string{}; !why.empty()) {
+            return SaveAsFailure{fmt::format("The project was not saved, and nothing was changed: {}", why), dest, false, true};
+        }
+        if (!occupied(dest)) {
+            return std::nullopt;
+        }
+        if (!fs::is_regular_file(dest, ec)) {
+            return SaveAsFailure{fmt::format("'{}' is in the way: a file has to go there", dest.string()), dest, true};
+        }
+        if (!options.overwrite && (own.empty() || !fs::equivalent(dest, own, ec))) {
+            return SaveAsFailure{fmt::format("{} already exists at '{}'", what, dest.string()), dest, true};
+        }
+        return std::nullopt;
+    };
+    if (auto b = blocked(file, "a project", projectPath_)) return std::unexpected(*b);
+    if (!sceneFile.empty()) {
+        if (auto b = blocked(sceneFile, "a scene", compositionPath_)) return std::unexpected(*b);
+    }
+    std::vector<const Plan::File*> toCopy;
+    for (const Plan::File& f : plan.files) {
+        if (f.to == file || f.to == sceneFile) {
+            return refuse(fmt::format("the project already has a file of its own named '{}'; choose another name",
+                                      f.to.filename().string()),
+                          f.to, true);
+        }
+        std::error_code ec;
+        const bool same = f.text ? isFile(f.to) && readAll(f.to) == *f.text : sameBytes(f.from, f.to);
+        if (same) {
+            plan.inPlace.push_back(f.to);
+            continue;
+        }
+        if (auto b = blocked(f.to, "a different file", {})) return std::unexpected(*b);
+        toCopy.push_back(&f);
+    }
+
+    // ---- prepare
+    const auto step = [&](const char* name) -> Result<void> { return options.checkpoint ? options.checkpoint(name) : Result<void>{}; };
+    Swap swap(plan.to);
+    if (auto r = swap.open(stem); !r) return refuse(r.error().message);
+    for (const Plan::File* f : toCopy) {
+        if (auto r = f->text ? swap.write(f->to, *f->text) : swap.copy(f->from, f->to); !r) {
+            return refuse(fmt::format("'{}' could not be copied into the new project: {}", f->from.string(), r.error().message));
+        }
+    }
+    // ---- prove
+    if (!sceneFile.empty()) {
+        for (const fs::path& there : plan.inPlace) {
+            if (auto r = swap.show(there); !r) return refuse(r.error().message);
+        }
+        if (auto r = swap.write(sceneFile, document.dump(2) + "\n"); !r) return refuse(r.error().message);
+        // With nothing copied, the files it names are where it will find them, so it is opened from its own folder under
+        // a hidden name.
+        fs::path proof = swap.staged(sceneFile);
+        if (!options.copyFiles) {
+            proof = plan.to / (swap.folder().filename().string() + ".scene.json");
+            if (auto r = api::copyFileAtomic(swap.staged(sceneFile), proof); !r) return refuse(r.error().message);
+        }
+        // No file is lost on the way, whatever the key that names it: the reader only warns about some, and says nothing
+        // of others. This does not use the list of what a scene can name, so a name that is missing in that list is found
+        // here.
+        const fs::path sceneFolder = compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path();
+        std::vector<std::string> lost;
+        const auto compare = [&](const json& before, const json& after, const fs::path& oldFolder, const fs::path& newFolder) {
+            std::set<std::string> names;
+            eachName(before, names);
+            eachText(before, after, [&](const std::string& was, const std::string& now) {
+                if (!mayBeFile(was) || names.contains(was)) {
+                    return;
+                }
+                const bool id = was.starts_with("asset://");
+                if (!isFile(registry_.resolve(was)) && (id || !isFile(oldFolder / was))) {
+                    return; // not a file, or one that was missing already
+                }
+                const auto there = [&](const fs::path& at) {
+                    const fs::path place = at.lexically_normal();
+                    return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
+                };
+                if (!there(assets::AssetRegistry(plan.to).resolve(now)) && (now.starts_with("asset://") || !there(newFolder / now)) &&
+                    std::find(lost.begin(), lost.end(), was) == lost.end()) {
+                    lost.push_back(was);
+                }
+            });
+        };
+        compare(original, document, sceneFolder, plan.to);
+        for (const Plan::File& f : plan.files) {
+            if (plan.walked.contains(f.from) && f.from.extension() == ".json") {
+                const json before = json::parse(readAll(f.from), nullptr, false);
+                compare(before, f.text ? json::parse(*f.text, nullptr, false) : before, f.from.parent_path(), f.to.parent_path());
+            }
+        }
+        if (!lost.empty()) {
+            std::string names;
+            for (const std::string& name : lost) {
+                names += fmt::format("{}'{}'", names.empty() ? "" : ", ", name);
+            }
+            return refuse(fmt::format("The project was not saved, and nothing was changed: the scene uses {}, and would not find {} from "
+                                      "the new folder.", names, lost.size() == 1 ? "it" : "them"),
+                          lost.front());
+        }
+        assets::AssetRegistry fresh(options.copyFiles ? swap.folder() / "new" : plan.to);
+        // Where a graph's own files are looked for is one setting for the program: the proof sets it, and it goes back.
+        const fs::path graphs = graph::sourceDirectory();
+        graph::setSourceDirectory({});
+        auto opened = scene::Composition::loadFile(proof, fresh);
+        if (!options.copyFiles) {
+            std::error_code ec;
+            fs::remove(proof, ec);
+        }
+        graph::setSourceDirectory(graphs);
+        // A node the reader cannot make is left out with a warning, so an open scene is not enough: it has every node this
+        // session has. (One that was left out when this scene was opened is written as it was, and is left out again.)
+        std::string leftOut;
+        if (opened && document.contains("nodes")) {
+            for (const json& node : document["nodes"]) {
+                if (const std::string name = node.value("name", std::string{});
+                    composition()->findNode(name) != nullptr && (*opened)->findNode(name) == nullptr) {
+                    leftOut += fmt::format("{}'{}'", leftOut.empty() ? "" : ", ", name);
+                }
+            }
+        }
+        // An ordinary save keeps the work whatever is missing: the scene names the file still, and is whole when it is back.
+        const bool keeps = !options.copyFiles && !missingInScene.empty();
+        if ((!opened || !leftOut.empty()) && !keeps) {
+            const bool one = missingInScene.size() == 1;
+            if (!missingInScene.empty()) {
+                std::string names;
+                for (const fs::path& m : missingInScene) {
+                    names += fmt::format("{}'{}' (it was in '{}')", names.empty() ? "" : ", ", m.filename().string(),
+                                         m.parent_path().string());
+                }
+                return refuse(fmt::format("The project was not saved, and nothing was changed. The scene uses {} missing: {}. "
+                                          "Put {} back, or take out what uses {}, and save again.{}",
+                                          one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
+                                          projectPath_.empty() ? "" : " Save still works, and keeps your changes in the open project."),
+                              missingInScene.front());
+            }
+            std::string why = opened ? fmt::format("it would open without {}", leftOut) : opened.error().message;
+            const std::string hidden = (swap.folder() / "new").string();
+            for (auto at = why.find(hidden); at != std::string::npos; at = why.find(hidden)) {
+                why.replace(at, hidden.size(), plan.to.string());
+            }
+            return refuse(fmt::format("The project was not saved, and nothing was changed: the new copy of the scene does not open "
+                                      "whole: {}", why));
+        }
+    }
+
+    // ---- swap
+    SaveAsReport report;
+    const auto put = [&](const fs::path& dest) -> Result<void> {
+        const bool existed = occupied(dest);
+        if (auto r = swap.put(dest); !r) return r;
+        (existed ? report.overwritten : report.created).push_back(dest);
+        return {};
+    };
+    SessionFiles before = sessionFiles();
+    bool rebuilt = false;
+    const auto giveUp = [&](const std::string& why) {
+        restoreSessionFiles(std::move(before), rebuilt);
+        return refuse(fmt::format("The project was not saved, and nothing was changed: {}", why));
+    };
+    for (const Plan::File* f : toCopy) {
+        if (auto r = put(f->to); !r) return giveUp(r.error().message);
+        report.copied.push_back(f->to);
+    }
+    if (!sceneFile.empty()) {
+        if (auto r = put(sceneFile); !r) return giveUp(r.error().message);
+    }
+    if (auto r = step("files"); !r) return giveUp(r.error().message);
+
+    // ---- move over
+    rewriteProjectFiles([&](const fs::path& p) -> std::optional<fs::path> {
+        if (p.empty()) {
+            return std::nullopt;
+        }
+        const fs::path source = realPath(p);
+        if (const auto it = plan.placed.find(source); it != plan.placed.end()) {
+            return asGiven(it->second);
+        }
+        if (!isFile(source)) {
+            if (const auto rel = below(source, plan.from)) {
+                return asGiven(plan.to / *rel);
+            }
+        }
+        return std::nullopt;
+    });
+    // A reference kept unresolved (ADR-2164) is written as it was read, relative to its folder: the folder moved.
+    if (!plan.from.empty() && realPath(kept_.dir) == plan.from) {
+        kept_.dir = asGiven(plan.to);
+    }
+    if (scene::Composition* comp = composition()) {
+        const fs::path registryBefore = registry_.resolve(".");
+        MovedScene was;
+        was.projectGeneration = projectGeneration_;
+        was.base = realPath(registry_.resolve("."));
+        was.folder = before.composition.empty() ? was.base : realPath(before.composition).parent_path();
+        was.placed = plan.placed;
+        if (was.base != plan.to || was.folder != plan.to) {
+            movedScenes_.push_back(std::move(was));
+        }
+        if (!environmentPath_.empty()) {
+            environmentPath_ = registry_.resolve(environmentPath_);
+        }
+        registry_.setBaseDirectory(asGiven(plan.to));
+        // The names as the new file has them.
+        for (const json& node : document.value("nodes", json::array())) {
+            if (auto* live = comp->findNode(node.value("name", std::string{})); live != nullptr && node.contains("asset")) {
+                live->asset = node["asset"].get<std::string>();
+            }
+        }
+        const json environment = document.value("environment", json::object());
+        if (!comp->lightRigPath().empty() && environment.contains("lightRig") && environment["lightRig"].is_string()) {
+            comp->rebaseLightRigPath(environment["lightRig"].get<std::string>());
+        }
+        if (!environmentPath_.empty()) {
+            comp->setEnvironmentMap(environment.value("map", std::string{}));
+        }
+        const bool agrees = [&] {
+            const params::RunWrites::Authored run(runWrites_, params_);
+            return comp->toJson() == document;
+        }();
+        if (!agrees) { // some name changed that only a reading of the document changes in the session
+            rebuilt = true;
+            if (auto r = rebuildScene(document, before.overrides, before.routes); !r) {
+                // With a file missing it cannot be read again. It stays as it is, and writes the new names.
+                rebuilt = composition() != comp;
+                if (options.copyFiles || missingInScene.empty() || rebuilt) return giveUp(r.error().message);
+                comp->setFileNames(namesFrom(original, document, before.composition.empty() ? registryBefore : realPath(before.composition).parent_path(),
+                                             plan.to, comp->fileNames()));
+            }
+        } else if (!environmentPath_.empty()) {
+            comp->setEnvironmentMap(environmentPath_);
+        }
+        if (document.contains("graph")) {
+            graph::setSourceDirectory(asGiven(plan.to));
+        }
+        compositionPath_ = asGiven(sceneFile);
+        sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file holds the document
+        const params::RunWrites::Authored run(runWrites_, params_); // the file has what the author set, not the playhead's values
+        sceneHoldsItsValues();
+    }
+    if (auto r = step("session"); !r) return giveUp(r.error().message);
+
+    json doc = projectDocument(file);
+    if (auto r = swap.write(file, doc.dump(2) + "\n"); !r) return giveUp(r.error().message);
+    if (auto r = put(file); !r) return giveUp(r.error().message);
+    if (auto r = step("project"); !r) return giveUp(r.error().message);
+    swap.finish();
+    projectPath_ = asGiven(file);
+    projectBaseline_ = std::move(doc);
+    projectBaselineValid_ = true;
+    revisions_.savedAt = revisions_.project; // ADR-2154
+    for (auto* list : {&report.created, &report.overwritten, &report.copied}) {
+        std::ranges::transform(*list, list->begin(), asGiven);
+    }
+    report.skipped = std::move(plan.skipped);
+    report.missing = std::move(plan.missing);
+    for (const fs::path& gone : report.missing) {
+        log::warn("save: '{}' was missing before the save, and still is", gone.string());
+    }
+    return report;
+}
+
+json Engine::sceneFromHistory(json document) const {
+    for (auto it = movedScenes_.rbegin(); it != movedScenes_.rend(); ++it) {
+        if (it->projectGeneration != projectGeneration_) {
+            continue;
+        }
+        const fs::path here = realPath(registry_.resolve("."));
+        scene::forEachSceneFile(document, here, [&](const scene::SceneFileRef& ref) {
+            const std::string written = ref.value.get<std::string>();
+            if (written.starts_with("asset://builtin/") || isFile(registry_.resolve(written))) {
+                return;
+            }
+            const bool byRegistry = ref.base == scene::SceneFileRef::Base::Registry || written.starts_with("asset://");
+            fs::path source = realPath(byRegistry ? assets::AssetRegistry(it->base).resolve(written) : it->folder / written);
+            if (ref.body == scene::SceneFileRef::Body::Graph && !isFile(source)) {
+                source += ".graph.json"; // a graph may be named without its extension
+            }
+            const auto moved = it->placed.find(source);
+            const fs::path now = moved != it->placed.end() ? moved->second : source;
+            if (isFile(now)) {
+                ref.value = now.lexically_relative(here).generic_string();
+            }
+        });
+    }
+    return document;
+}
+
+} // namespace avgen::app

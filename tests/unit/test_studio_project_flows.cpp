@@ -512,6 +512,14 @@ TEST_CASE("Save As goes into a new project folder", "[studio][flows]") {
     s = flow->onCall(CallOutcome::success());
     REQUIRE(s.kind == StepKind::Done);
     CHECK(s.done.file == kTideFile);
+    CHECK(s.done.notices.empty());
+
+    // Files that were missing before the save are named, once, by the file's own name.
+    auto gaps = makeSaveAsFlow(kLocation, "Tide Garden", nothingExists());
+    (void)gaps->start();
+    s = gaps->onCall(CallOutcome::success(json{{"missing", {"/old/art/grain.png", "/old/sky.hdr"}}}));
+    REQUIRE(s.kind == StepKind::Done);
+    CHECK(s.done.notices == std::vector<std::string>{"Saved. These files were already missing: grain.png, sky.hdr"});
 
     auto taken = makeSaveAsFlow(kLocation, "Tide Garden", existing({kTideFile.parent_path()}));
     CHECK(taken->start().kind == StepKind::Ask);
