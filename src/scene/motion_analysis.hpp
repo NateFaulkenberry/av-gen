@@ -49,6 +49,7 @@ enum class ContactKind : std::uint8_t { Foot, Hand, Body, Custom };
 struct ContactJoint {
     std::string joint;
     ContactKind kind = ContactKind::Foot;
+    [[nodiscard]] bool operator==(const ContactJoint&) const = default;
 };
 
 // What "in contact" is read from (ADR-987). `Height`, the default: low and not changing height
@@ -104,6 +105,7 @@ struct ContactSettings {
     // wrapped span (recorded with `start > end`), and a reference joint with exactly one wrapped or
     // unwrapped plant is cyclic with a cycle equal to the clip's own length.
     bool looping = true;
+    [[nodiscard]] bool operator==(const ContactSettings&) const = default;
 };
 
 // One span of contact, in the clip's own seconds.
