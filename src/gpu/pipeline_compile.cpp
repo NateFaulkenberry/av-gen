@@ -141,9 +141,28 @@ void clearPipelineStartLog() {
     startLog().clear();
 }
 
+namespace {
+std::atomic<const char*> gPhase{"-"};
+double sinceFirstMs() {
+    static const auto first = std::chrono::steady_clock::now();
+    return msSince(first);
+}
+} // namespace
+
+bool pipelineTimingEnabled() { return timingAll(); }
+
+void setPipelinePhase(const char* phase) { gPhase.store(phase, std::memory_order_relaxed); }
+
+void notePipelineWait(const char* kind, const std::string& what, double ms) {
+    if (timingAll()) {
+        log::info("pipeline-timing t={:.0f} phase={} {} '{}' {:.1f} ms", sinceFirstMs(), gPhase.load(), kind, what, ms);
+    }
+}
+
 void notePipelineTime(const char* kind, const std::string& label, double ms) {
     if (timingAll()) {
-        log::info("pipeline-timing {} '{}' {:.1f} ms", kind, label, ms);
+        log::info("pipeline-timing t={:.0f} phase={} {} '{}' {:.1f} ms", sinceFirstMs(), gPhase.load(), kind, label,
+                  ms);
     }
 }
 

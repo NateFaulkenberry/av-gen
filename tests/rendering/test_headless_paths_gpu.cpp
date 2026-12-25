@@ -26,6 +26,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/shader_library.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "support/generated_input.hpp"
 #include "support/temp_dir.hpp"
 
@@ -33,8 +34,13 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <thread>
 #include <memory>
 #include <string>
 
@@ -59,7 +65,7 @@ fs::path freshDir(const std::string& name) {
 std::unique_ptr<gpu::Context> makeCtx() {
     static bool logInit = false;
     if (!logInit) {
-        log::init(log::Level::Warn);
+        log::init(std::getenv("AVGEN_PIPELINE_TIMING") != nullptr ? log::Level::Info : log::Level::Warn);
         logInit = true;
     }
     auto ctx = gpu::Context::create(gpu::ContextDesc{});
@@ -341,4 +347,124 @@ TEST_CASE("headless paths: a seek capture records its pre-roll, and an opted-out
     REQUIRE(rolled.at("preRoll").is_object());
     CHECK(rolled.at("preRoll").contains("frames")); // 0 here: the lighting lab has no clouds and no particles
     CHECK(rolled.at("preRoll").contains("seconds"));
+}
+
+// A render job's renderer used to compile the scene's material programs on the thread that stepped the job, in one
+// wait of seconds when the programs were new to the machine (a first render after an update). A job a window steps
+// must keep every call short: the warm-up asks for the programs and the start polls until they are ready. The shaders
+// are copied with a constant changed, so no machine cache holds the programs and the compile really is cold.
+TEST_CASE("render job: starting on programs the machine has never compiled never holds a call for the compile",
+          "[gpu][render-job][yielding][first-render]") {
+    const fs::path shaderDir = freshDir("cold-shaders");
+    fs::copy(fs::path(AVGEN_SHADER_SOURCE_DIR), shaderDir, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    {
+        const fs::path common = shaderDir / "common.wgsl";
+        std::ifstream in(common);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const auto at = text.find("const PI: f32 = 3.14159265;");
+        REQUIRE(at != std::string::npos);
+        // AVGEN_TEST_PI_TICKS repeats an earlier run's constant, so the second run finds its programs already compiled.
+        const char* fixed = std::getenv("AVGEN_TEST_PI_TICKS");
+        const long long ticks = fixed != nullptr ? std::atoll(fixed)
+                                                 : std::chrono::steady_clock::now().time_since_epoch().count() % 900000;
+        WARN("PI ticks " << ticks);
+        text.replace(at, 27, fmt::format("const PI: f32 = 3.1{:06d};", 100000 + ticks));
+        std::ofstream(common) << text;
+        // The lit shading's own constant too: a material program is generated from this file.
+        const fs::path shade = shaderDir / "pbr_shade.wgsl";
+        std::ifstream shadeIn(shade);
+        std::string shadeText((std::istreambuf_iterator<char>(shadeIn)), std::istreambuf_iterator<char>());
+        shadeIn.close();
+        const auto d = shadeText.find("PI * d * d + 1e-7");
+        REQUIRE(d != std::string::npos);
+        shadeText.replace(d, 17, fmt::format("PI * d * d + 1.{:06d}e-7", ticks));
+        std::ofstream(shade) << shadeText;
+    }
+    auto ctx = makeCtx();
+    gpu::ShaderLibrary shaders(*ctx, {shaderDir});
+    // Studio's own renderer is alive when a job starts, and its base pipelines (everything that is not a material
+    // program) are compiled; only the material programs are new to a job. Made here, outside the timed part.
+    rendering::SceneRenderer live(*ctx, shaders);
+    REQUIRE(live.init().has_value());
+    const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "cold-start");
+    auto engine = app::makeOfflineRenderEngine(project);
+    REQUIRE(engine.has_value());
+    app::RenderSettings s = (*engine)->renderSettings();
+    s.width = kW;
+    s.height = kH;
+    s.fps = kFps;
+    s.startSeconds = 0.0;
+    s.endSeconds = 0.2;
+    s.outputPath = freshDir("cold-start-out");
+    s.encoderThreads = 1;
+    app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
+    job.setYielding(true);
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    // One call per window frame, as Studio makes it (about 16 ms apart), not a spin: a spin adds load of its own and
+    // makes "calls over 100 ms" mean nothing.
+    const auto pace = [](double tookMs) {
+        if (tookMs < 16.0) {
+            std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(16.0 - tookMs));
+        }
+    };
+    double longest = 0.0;
+    std::string hitches; // every call over 100 ms: kind, number, ms
+    int hitchCount = 0;
+    double loadAverage[3] = {0.0, 0.0, 0.0};
+    static_cast<void>(getloadavg(loadAverage, 3));
+    double over100 = 0.0; // the total of every call over 100 ms: the hitches a window would show
+    double firstFrameMs = -1.0;
+    const auto began = Clock::now();
+    bool started = false;
+    int calls = 0;
+    while (!started) {
+        const auto t0 = Clock::now();
+        auto r = job.startSlice(0.01);
+        const double took = ms(t0);
+        pace(took);
+        longest = std::max(longest, took);
+        over100 += took > 100.0 ? took : 0.0;
+        if (took > 100.0) {
+            hitches += fmt::format(" start#{}={:.0f}", calls, took);
+            ++hitchCount;
+        }
+        if (took > 250.0) {
+            WARN("startSlice call " << calls << " took " << took << " ms");
+        }
+        ++calls;
+        REQUIRE(r.has_value());
+        started = *r;
+    }
+    const double startMs = ms(began);
+    bool done = false;
+    while (!done) {
+        const auto t0 = Clock::now();
+        done = job.step(1, 0.01);
+        const double took = ms(t0);
+        pace(took);
+        longest = std::max(longest, took);
+        over100 += took > 100.0 ? took : 0.0;
+        if (took > 100.0) {
+            hitches += fmt::format(" step#{}={:.0f}", calls, took);
+            ++hitchCount;
+        }
+        if (firstFrameMs < 0.0 && job.progress().framesRendered >= 1) {
+            firstFrameMs = ms(began);
+        }
+        if (took > 250.0) {
+            WARN("step call " << calls << " took " << took << " ms");
+        }
+        ++calls;
+    }
+    INFO("start " << startMs << " ms, longest call " << longest << " ms");
+    WARN("start " << startMs << " ms, first frame " << firstFrameMs << " ms, longest call " << longest
+                  << " ms, calls over 100 ms total " << over100 << " ms in " << hitchCount << " call(s):" << hitches
+                  << "; load average at the start " << loadAverage[0]);
+    CHECK(startMs > 500.0); // the compile was cold: if this fails the test proves nothing
+    // A guard against a compile on the calling thread and nothing more: a cold compile holds a call for seconds, while a
+    // stage that builds a renderer is a few hundred ms, which a window still shows as a hitch.
+    CHECK(longest < 1000.0);
+    CHECK(ctx->errorCount() == 0);
 }
