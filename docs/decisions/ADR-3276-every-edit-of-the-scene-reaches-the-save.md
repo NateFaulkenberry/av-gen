@@ -64,7 +64,8 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
   projects held 27 that differed from their scene's: `glowmere-valley-2` and `glowmere-valley-2-song` (`slopeAlign` of twelve animals) and
   `glowmere-valley-2-multicam` (three `interest` settings of Sage). They were copies of what the scene said when the project was saved. The scenes
   were tuned later on purpose: the animals lie along a slope and no longer walk into it, and Sage changes activity less often. The 27 are removed
-  from the projects, which go on playing as they did.
+  from the projects, which go on playing as they did. So are two of `glowmere-valley-3`, the `rate` of the scout's `hover` and `drift`: 0.071005
+  and 0.040021 where its scene says 0.071 and 0.04. They came with the scene, and no reason for them is recorded.
 - A project last saved before ADR-264 keeps a moment that was recorded in it then; the save no longer strips it.
 
 ## Rejected
