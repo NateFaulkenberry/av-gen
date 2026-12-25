@@ -35,7 +35,7 @@ const kRound = 2.0;
 
 // Half as big as it is drawn: one finer than the map spreads over a texel or two, and is shallower for it.
 fn drawnHalf(half: vec2<f32>) -> vec2<f32> { return max(half, vec2<f32>(0.75 * layer.texel)); }
-fn edgeOf(half: vec2<f32>) -> f32 { return max(0.22 * min(half.x, half.y), 0.9 * layer.texel); }
+fn edgeOf(half: vec2<f32>) -> f32 { return max(0.32 * min(half.x, half.y), 1.2 * layer.texel); }
 
 @vertex
 fn vs_mark(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> MarkOut {
@@ -117,10 +117,10 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
         let end = 1.0 - smoothstep(0.55 * half.x, half.x, abs(p.x));
         deep = end * (1.0 - 0.3 * (p.y / half.y) * (p.y / half.y));
     }
-    let inside = 1.0 - smoothstep(-edge, 0.35 * edge, d);
+    let inside = 1.0 - smoothstep(-1.5 * edge, 0.45 * edge, d);
     let fine = min(m.along.z / half.x, 1.0) * min(m.along.w / half.y, 1.0);
     let out = max(d, 0.0) / edge;
-    let rim = smoothstep(-0.6, 0.35, d / edge) * exp(-1.6 * out * out) * uneven;
+    let rim = smoothstep(-0.8, 0.7, d / edge) * exp(-0.9 * out * out) * uneven;
     let seen = 1.0 - smoothstep(1.9, 2.45, out);
     let ends = select(1.0, deep, shape > kRound);
     var t: MarkTargets;

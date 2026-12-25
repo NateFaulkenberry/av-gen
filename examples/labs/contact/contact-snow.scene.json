@@ -200,13 +200,13 @@
    }
   },
   {
-   "name": "climber",
+   "name": "climber 1",
    "kind": "gltf",
    "asset": "../../../assets/imported/alien.gltf",
    "position": [
-    -30.0,
-    0.0,
-    6.0
+    -27.2,
+    0.29,
+    5.7
    ],
    "rotation": [
     0,
@@ -221,7 +221,34 @@
    "animation": {
     "state": "Idle",
     "blend": 0.25,
-    "cullDistance": 0.0
+    "cullDistance": 0.0,
+    "crowd": "climbers"
+   }
+  },
+  {
+   "name": "climber 2",
+   "kind": "gltf",
+   "asset": "../../../assets/imported/alien.gltf",
+   "position": [
+    -25.7,
+    0.875,
+    6.3
+   ],
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "scale": [
+    0.02,
+    0.02,
+    0.02
+   ],
+   "animation": {
+    "state": "Idle",
+    "blend": 0.25,
+    "cullDistance": 0.0,
+    "crowd": "climbers"
    }
   },
   {
@@ -5502,41 +5529,6 @@
    ]
   },
   {
-   "name": "climber",
-   "node": "climber",
-   "seed": 7,
-   "clips": {
-    "idle": "Idle",
-    "walk": "Walk",
-    "run": "Run",
-    "turn": "Idle"
-   },
-   "gait": {
-    "walkSpeed": 1.06,
-    "runSpeed": 2.3,
-    "accel": 2.0,
-    "decel": 3.0,
-    "matchRate": true,
-    "rateMin": 0.5,
-    "rateMax": 1.6,
-    "blend": 0.25
-   },
-   "behaviors": [
-    {
-     "kind": "motionScript",
-     "segments": [
-      {
-       "seconds": 1.0
-      },
-      {
-       "seconds": 18.0,
-       "speed": 1.1
-      }
-     ]
-    }
-   ]
-  },
-  {
    "name": "below",
    "node": "below",
    "seed": 7,
@@ -5575,11 +5567,43 @@
  "crowd": {
   "surface": {
    "backend": "navmesh",
-   "bounds": 35.0
+   "bounds": 35.0,
+   "cellSize": 0.15,
+   "cellHeight": 0.05
   },
   "groups": [
    {
     "name": "walkers",
+    "radius": 0.3,
+    "speed": [
+     0.95,
+     1.15
+    ],
+    "speedBuckets": 3,
+    "maxSpeed": 1.6,
+    "neighbourDist": 3.0,
+    "maxNeighbours": 10,
+    "timeHorizon": 2.0,
+    "turnRate": 6.0,
+    "seed": 301,
+    "gait": {
+     "walkSpeed": 1.0624,
+     "runSpeed": 2.2854,
+     "accel": 2.0,
+     "decel": 3.0,
+     "matchRate": true,
+     "rateMin": 0.5,
+     "rateMax": 1.6,
+     "blend": 0.2
+    },
+    "clips": {
+     "idle": "Idle",
+     "walk": "Walk",
+     "run": "Run"
+    }
+   },
+   {
+    "name": "climbers",
     "radius": 0.3,
     "speed": [
      0.95,
@@ -5625,6 +5649,21 @@
      ]
     },
     "stagger": 6.0
+   },
+   {
+    "at": 1.0,
+    "group": "climbers",
+    "command": "goto",
+    "area": {
+     "center": [
+      -11.0,
+      6.0
+     ],
+     "halfExtents": [
+      0.6,
+      0.8
+     ]
+    }
    }
   ]
  },
@@ -5641,7 +5680,7 @@
      {
       "mark": {
        "depth": 0.06,
-       "rim": 0.012
+       "rim": 0.01
       }
      }
     ]
@@ -5687,7 +5726,7 @@
     "when": {
      "kind": "foot",
      "with": "ground",
-     "surface": "planks"
+     "surface": "wood"
     },
     "do": [
      {

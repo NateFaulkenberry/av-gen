@@ -4322,6 +4322,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.contactMarks = contactMarks_->lane();
         frame.contactMarkBounds = contactMarks_->bounds();
         stats_.contactMarks = contactMarks_->stats().marks;
+        stats_.contactMarkBytes = contactMarks_->stats().bytes;
         frame.skyTint = glm::vec4(scene.environment.skyTint, 0.0f); // ADR-2103
         // ADR-2124: the fronts through the world (zero count: every consumer's branch is skipped)
         frame.pulseInfo = glm::vec4(static_cast<float>(std::min<std::size_t>(scene.pulses.count, world::kMaxPulseFronts)),

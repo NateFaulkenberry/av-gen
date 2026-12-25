@@ -250,6 +250,25 @@ TEST_CASE("prints and trails are in the picture the same after a play and a seek
     }
 }
 
+TEST_CASE("a scene without a mark rule makes no mark maps, however much is touched in it", "[gpu][contact][adr3247]") {
+    json marked = test::contacts::ruledClearing();
+    marked["contacts"] = json::parse(R"json({"rules": [{"name": "prints", "when": {"kind": "foot", "with": "ground"}, "do": [{"mark": {}}]}]})json");
+    for (const bool marks : {false, true}) {
+        INFO((marks ? "with a mark rule" : "with other rules"));
+        Drawn d(marks ? marked : test::contacts::ruledClearing());
+        std::size_t answered = 0;
+        for (long long f = 1; f <= 300; ++f) {
+            d.tick(f);
+            answered += d.scene().answers.glows.size() + d.scene().answers.marks.size();
+            if (f % 60 == 0) {
+                static_cast<void>(d.draw());
+            }
+        }
+        CHECK(answered > 0);
+        CHECK((d.renderer.stats().contactMarkBytes > 0) == marks);
+    }
+}
+
 // Hidden: a reading, not a check.
 TEST_CASE("what the mark maps cost", "[.][mark-cost][gpu]") {
     Drawn d;

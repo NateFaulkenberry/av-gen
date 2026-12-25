@@ -216,6 +216,7 @@ struct RenderStats {
     std::uint32_t transientTextures = 0;
     std::uint32_t contactPresses = 0; // ADR-3235: drawn into the contact map this frame, both layers
     std::uint32_t contactMarks = 0; // ADR-3247: drawn into the maps this frame
+    std::uint64_t contactMarkBytes = 0; // what the maps hold; none until something is marked
     std::uint32_t contactGlows = 0, contactRipples = 0, contactBursts = 0, contactSpecks = 0; // ADR-3238: drawn this frame
     std::uint32_t waves = 0; // ADR-207/702: surface-wave records in the frame block this frame
     std::uint32_t comets = 0;       // ADR-230: comets live in the frame block this frame

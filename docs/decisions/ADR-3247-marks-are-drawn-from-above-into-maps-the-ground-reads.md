@@ -21,12 +21,15 @@ a lookup for each. A map from above also covers whatever is over or under the pl
 - **Relief is shading**: the surface's direction, the far wall of a hole seen before its floor, and the dark a low light leaves
   in one. The ground's outline does not change.
 - **Whole every frame**, from that frame's marks. Nothing is held from the frame before.
-- **With no marks nothing is drawn, uploaded or allocated**, and a surface tests one number.
+- **With no marks nothing is drawn or uploaded and no map is allocated**, only one-texel stand-ins, and a surface tests one number.
 
 ## Consequences
 
 - 36 MB of maps once there are marks, 72 MB with a second storey.
-- GPU cost: see `[mark-cost]`, a hidden test.
+- GPU time to draw the maps at 1080p (`[mark-cost]`, a hidden test; an upper limit, read at a machine load of about 120): 4,096
+  marks, half of them within 12 m, 0.85 ms; 16,384, half of them within 12 m, 2.4 ms; the same number spread out, 0.3 ms. The
+  middle one is the worst case and is over the 0.8 ms aimed at. It is accepted: only a crowd at the camera leaves that many, and a
+  crowd wears the ground. No limit is put on the finest square.
 - Two bindings of the frame's group, 22 and 23, and no more samplers.
 - A mark beyond 96 m of the middle is not drawn.
 - Seen along the ground at a print's own height, its edge is flat.

@@ -1012,9 +1012,9 @@ fn markAtLevel(p: vec3<f32>, view: vec3<f32>, level: i32, storey: i32) -> Ground
     out.wet = t.b * near;
     out.stain = textureSampleLevel(contactStainTex, contactMapSampler,
                                    (at - frame.contactMarks.xy) * frame.contactMarks.z * exp2(f32(4 - 2 * level)) + vec2<f32>(0.5), storey * 3 + level, 0.0) * near;
-    let dx = vec2<f32>(texel, 0.0);
+    let dx = vec2<f32>(1.5 * texel, 0.0); // wider than a texel, or each one shows as a facet
     out.slope = vec2<f32>(markRelief(at + dx, level, storey) - markRelief(at - dx, level, storey),
-                          markRelief(at + dx.yx, level, storey) - markRelief(at - dx.yx, level, storey)) * (near / (2.0 * texel));
+                          markRelief(at + dx.yx, level, storey) - markRelief(at - dx.yx, level, storey)) * (near / (3.0 * texel));
     out.slope = out.slope / (1.0 + 0.45 * length(out.slope));
     let sun = frame.keyLightDirection.xyz;
     if (level < 2 && t.r > 0.002 && frame.keyLightDirection.w > 0.5 && sun.y > 0.01) { // a low sun leaves the near side of a print dark

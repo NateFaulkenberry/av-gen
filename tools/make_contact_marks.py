@@ -11,7 +11,7 @@ import math
 from make_contact_meadow import ROOT, write_glb
 
 WIDE, DEEP, STEP = 72.0, 44.0, 0.5
-BRIDGE = (-20.0, 6.0, 1.5, 1.5)  # x of its middle, z, height, and half its width
+BRIDGE = (-20.0, 6.0, 1.9, 1.5)  # x of its middle, z, height, and half its width
 
 
 def height(x, z):
@@ -80,7 +80,8 @@ def scene():
     for i, (model, rx, rz, s) in enumerate([("rock_largeA", -6.0, -5.2, 3.4), ("rock_tallB", 3.6, 6.6, 3.4), ("rock_largeC", -13.0, -4.6, 3.0)]):
         nodes.append({"name": f"rock {i + 1}", "kind": "gltf", "asset": f"{a}kenney/{model}.glb", "position": [rx, round(height(rx, rz) - 0.08, 3), rz],
                       "scale": [s, s, s]})
-    nodes += [person("visitor", [-9.0, 0.0, 0.6]), person("climber", [x - 10.0, 0.0, z]), person("below", [x, 0.0, z - 6.0], 0)]
+    nodes += [person("visitor", [-9.0, 0.0, 0.6]), *[person(f"climber {i + 1}", [x - 7.2 + 1.5 * i, round(0.29 + 0.585 * i, 3), z - 0.3 + 0.6 * i], crowd="climbers") for i in range(2)],
+              person("below", [x, 0.0, z - 6.0], 0)]
     nodes.append({"name": "craft", "kind": "gltf", "asset": a + "imported/ufo.gltf", "position": [-2.0, 9.0, -3.4], "scale": [0.006, 0.006, 0.006]})
     for i in range(200):
         n = person(f"walker {i + 1:03d}", [round(-33.0 + 0.75 * (i // 10), 2), 0.0, round(-18.6 + 0.9 * (i % 10), 2)], blend=0.2, crowd="walkers")
@@ -96,18 +97,19 @@ def scene():
         "lights": [{"name": "sun", "type": "directional", "direction": [-0.72, -0.22, 0.66], "color": [1.0, 0.8, 0.6], "intensity": 3.0, "castsShadow": True}],
         "nodes": nodes,
         "entities": [mind("visitor", [{"seconds": 1.0}, {"seconds": 36.0, "speed": 1.1}]),
-                     mind("climber", [{"seconds": 1.0}, {"seconds": 18.0, "speed": 1.1}]),
                      mind("below", [{"seconds": 1.0}, {"seconds": 11.0, "speed": 1.1}])],
-        "crowd": {"surface": {"backend": "navmesh", "bounds": 35.0},
-                  "groups": [{"name": "walkers", "radius": 0.3, "speed": [0.95, 1.15], "speedBuckets": 3, "maxSpeed": 1.6, "neighbourDist": 3.0,
+        "crowd": {"surface": {"backend": "navmesh", "bounds": 35.0, "cellSize": 0.15, "cellHeight": 0.05},
+                  "groups": [{"name": n, "radius": 0.3, "speed": [0.95, 1.15], "speedBuckets": 3, "maxSpeed": 1.6, "neighbourDist": 3.0,
                               "maxNeighbours": 10, "timeHorizon": 2.0, "turnRate": 6.0, "seed": 301,
-                              "gait": {**GAIT, "walkSpeed": 1.0624, "runSpeed": 2.2854, "blend": 0.2}, "clips": {k: CLIPS[k] for k in ("idle", "walk", "run")}}],
-                  "schedule": [{"at": 0.5, "group": "walkers", "command": "goto", "area": {"center": [18.0, -14.5], "halfExtents": [9.0, 3.5]}, "stagger": 6.0}]},
+                              "gait": {**GAIT, "walkSpeed": 1.0624, "runSpeed": 2.2854, "blend": 0.2}, "clips": {k: CLIPS[k] for k in ("idle", "walk", "run")}}
+                             for n in ("walkers", "climbers")],
+                  "schedule": [{"at": 0.5, "group": "walkers", "command": "goto", "area": {"center": [18.0, -14.5], "halfExtents": [9.0, 3.5]}, "stagger": 6.0},
+                               {"at": 1.0, "group": "climbers", "command": "goto", "area": {"center": [x + 9.0, z], "halfExtents": [0.6, 0.8]}}]},
         "contacts": {"rules": [
-            {"name": "snow prints", "when": {**ground_foot, "surface": "snow"}, "do": [{"mark": {"depth": 0.06, "rim": 0.012}}]},
+            {"name": "snow prints", "when": {**ground_foot, "surface": "snow"}, "do": [{"mark": {"depth": 0.06, "rim": 0.01}}]},
             {"name": "sand prints", "when": {**ground_foot, "surface": "sand"}, "do": [{"mark": {"depth": 0.018, "rim": 0.004, "wet": 0.8, "dries": 40}}]},
             {"name": "mud prints", "when": {**ground_foot, "surface": "mud"}, "do": [{"mark": {"depth": 0.035, "rim": 0.012, "wet": 1, "dries": 240}}]},
-            {"name": "snowy boots", "when": {**ground_foot, "surface": "planks"}, "do": [{"mark": {"depth": 0, "stain": 0.7, "color": [0.8, 0.85, 0.92]}}]},
+            {"name": "snowy boots", "when": {**ground_foot, "surface": "wood"}, "do": [{"mark": {"depth": 0, "stain": 0.7, "color": [0.8, 0.85, 0.92]}}]},
             {"name": "trodden grass", "when": {"entity": "visitor", "surface": "meadow"}, "do": [{"mark": {"shape": "trail", "depth": 0, "flatten": 0.8}}]},
             {"name": "landing", "when": {"kind": ["landing", "object"], "entity": "craft"}, "do": [{"mark": {"depth": 0.12, "rim": 0.03}}]}]},
     }
@@ -120,7 +122,7 @@ def main():
               [(f"{k}_Ground", k, colours[k], *parts[k]) for k in colours] + [("Footbridge", "Planks", (0.24, 0.15, 0.08), *bridge())])
     lab = ROOT / "examples/labs/contact"
     (lab / "contact-snow.scene.json").write_text(json.dumps(scene(), indent=1) + "\n")
-    keys = [(0.0, 9.0), (3.0, 9.0), (8.0, 0.2), (60.0, 0.2)]
+    keys = [(0.0, 9.0), (3.0, 9.0), (8.0, 0.2), (11.0, 0.2), (15.0, 9.0), (60.0, 9.0)]  # down, and away again
     (lab / "contact-snow.json").write_text(json.dumps({
         "format": "avgen-project", "version": 4, "app": {"name": "avgen", "version": "0.1.0"},
         "assets": {"scene": {"kind": "composition", "path": {"path": "contact-snow.scene.json"}}}, "parameters": {},

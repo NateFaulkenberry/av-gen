@@ -53,10 +53,28 @@
      },
      {
       "interp": "easeInOut",
-      "time": 60.0,
+      "time": 11.0,
       "value": [
        -2.0,
        0.2,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 15.0,
+      "value": [
+       -2.0,
+       9.0,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 60.0,
+      "value": [
+       -2.0,
+       9.0,
        -3.4
       ]
      }
