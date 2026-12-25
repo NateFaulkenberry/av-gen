@@ -60,9 +60,11 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
 - A rollback point keeps which values were the piece's when it was taken. Without it, a rollback after some frames of a cue on its
   way in put a moment of the cue into the project.
 - A value set by hand to exactly what the piece had left there cannot be told from the piece's own, and is not saved.
-- A project that recorded such a value and was opened with the scene's plays with its own from now on, so its picture can change. Of the shipped
-  projects three hold values that differ from their scene's: `glowmere-valley-2` and `glowmere-valley-2-song` (`slopeAlign` of twelve animals) and
-  `glowmere-valley-2-multicam` (three `interest` settings of Sage). In all three the scene was tuned after the project was saved.
+- A project that recorded such a value and was opened with the scene's plays with its own from now on, so its picture can change. Three shipped
+  projects held 27 that differed from their scene's: `glowmere-valley-2` and `glowmere-valley-2-song` (`slopeAlign` of twelve animals) and
+  `glowmere-valley-2-multicam` (three `interest` settings of Sage). They were copies of what the scene said when the project was saved. The scenes
+  were tuned later on purpose: the animals lie along a slope and no longer walk into it, and Sage changes activity less often. The 27 are removed
+  from the projects, which go on playing as they did.
 - A project last saved before ADR-264 keeps a moment that was recorded in it then; the save no longer strips it.
 
 ## Rejected
