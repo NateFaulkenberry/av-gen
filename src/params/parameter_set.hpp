@@ -39,6 +39,8 @@ public:
     [[nodiscard]] std::size_t size() const { return ordered_.size(); }
     // Moves whenever a parameter is removed: a pointer kept across a change of it may dangle.
     [[nodiscard]] std::uint64_t removals() const { return removals_; }
+    // Moves whenever one is registered: the ones registered since are the last of `ordered()`.
+    [[nodiscard]] std::uint64_t registrations() const { return registrations_; }
     [[nodiscard]] const std::vector<IParameter*>& ordered() const { return ordered_; }
 
     void resetFinals();       // final = base for every parameter (start of modulation pass)
@@ -53,6 +55,7 @@ private:
     std::vector<IParameter*> ordered_;
     std::unordered_map<std::string, IParameter*> index_;
     std::uint64_t removals_ = 0;
+    std::uint64_t registrations_ = 0;
 };
 
 } // namespace avgen::params

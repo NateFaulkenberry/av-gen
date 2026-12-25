@@ -58,6 +58,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -77,7 +78,8 @@ struct ProjectSnapshot {
     // An avgen-project document: the parameter domain, plus the composition and the sequence,
     // which is everything the tool surface can change. Anything a tool cannot touch is left
     // out deliberately rather than captured for completeness -- see captureDocument.
-    nlohmann::json document;
+    // Never changed once taken, so whoever compares with it holds this one and not a copy.
+    std::shared_ptr<const nlohmann::json> document;
 
     [[nodiscard]] nlohmann::json describe() const; // id/label/time/counts, without the payload
 };
@@ -129,6 +131,7 @@ public:
 
 private:
     std::vector<ProjectSnapshot> snapshots_;
+    std::future<void> freeing_; // the last one let go: in a large project it takes longer to free than an edit may hold a frame
     std::size_t capacity_;
     std::uint64_t nextId_ = 1;
 };
@@ -150,7 +153,7 @@ public:
         begin(label);
     }
     // The scene as the open rollback point wrote it, for whoever would write it again. Null when it holds none.
-    [[nodiscard]] virtual const nlohmann::json* sceneAtBegin() const { return nullptr; }
+    [[nodiscard]] virtual std::shared_ptr<const nlohmann::json> sceneAtBegin() const { return nullptr; }
     // Closes it as one logical action.
     virtual void commit(const std::string& label) = 0;
     // Discards the group and puts the project back.
@@ -182,7 +185,7 @@ public:
 
     void begin(const std::string& label) override;
     void beginValues(const std::string& label, const std::vector<std::string>& paths) override;
-    [[nodiscard]] const nlohmann::json* sceneAtBegin() const override;
+    [[nodiscard]] std::shared_ptr<const nlohmann::json> sceneAtBegin() const override;
     void commit(const std::string& label) override;
     void abort() override;
     [[nodiscard]] bool available() const override { return engine_ != nullptr; }

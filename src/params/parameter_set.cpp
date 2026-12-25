@@ -41,6 +41,7 @@ void ParameterSet::registerParameter(std::unique_ptr<IParameter> param) {
     IParameter* raw = param.get();
     storage_.push_back(std::move(param));
     ordered_.push_back(raw);
+    ++registrations_;
     index_.emplace(path, raw);
 }
 
