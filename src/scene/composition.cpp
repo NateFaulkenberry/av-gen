@@ -1,5 +1,6 @@
 #include "api/open_for_write.hpp"
 #include "scene/composition.hpp"
+#include "scene/water_sheet.hpp"
 
 #include "scene/ecology_lights.hpp"
 #include "scene/follow_reference.hpp"
@@ -8890,6 +8891,7 @@ void Composition::rebuild() {
             };
             std::vector<WaterTally> waterTally(node.waterMaterials.size());
             std::map<std::pair<MeshId, std::uint64_t>, MeshId> tiledMeshes; // a tiled material's UV-scaled copies
+            std::map<MeshId, MeshId> lanedMeshes; // ADR-3199: modelled water with a current, and its copy with lanes
             for (const Entity& src : asset.scene.entities) {
                 Entity e = src;
                 offsetEntityIds(e, meshOffset, 0);
@@ -8944,11 +8946,25 @@ void Composition::rebuild() {
                                 prefixed(sanitise(prefix_), gltfWaterProgramName(node.name, wm->material));
                             e.material.surfaceClass = SurfaceClass::Water; // ADR-256
                             e.castsShadow = false;
+                            if (wm->settings.flow > 0.0f) { // ADR-3199: a current needs lanes, which a model has not
+                                auto laned = lanedMeshes.find(e.mesh);
+                                if (laned == lanedMeshes.end()) {
+                                    MeshData copy = mesh; // another node may draw the same model as something else
+                                    MeshId id = e.mesh;
+                                    if (laneModelledSheet(copy)) {
+                                        id = static_cast<MeshId>(scene_.meshes.size());
+                                        scene_.meshes.push_back(std::move(copy));
+                                    }
+                                    laned = lanedMeshes.emplace(e.mesh, id).first;
+                                }
+                                e.mesh = laned->second;
+                            }
                             ++tally.entities;
-                            tally.triangles += mesh.indices.size() / 3;
+                            const MeshData& drawn = scene_.meshes[e.mesh];
+                            tally.triangles += drawn.indices.size() / 3;
                             if (!node.waterMaterialsLogged) {
                                 const glm::mat4 m = e.transform.matrix();
-                                for (const Vertex& v : mesh.vertices) {
+                                for (const Vertex& v : drawn.vertices) {
                                     const float y = (m * glm::vec4(v.position, 1.0f)).y;
                                     tally.yLo = std::min(tally.yLo, y);
                                     tally.yHi = std::max(tally.yHi, y);
@@ -14788,6 +14804,9 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
                 if (w.wakeLength != d.wakeLength) {
                     n["terrain"]["water"]["wakeLength"] = w.wakeLength;
                 }
+                if (w.splash != d.splash) {
+                    n["terrain"]["water"]["splash"] = w.splash; // ADR-3199
+                }
             }
         }
         // ADR-2151: an orb draws its authored `material` too (the reader says which kinds use it), and the block was
@@ -15034,7 +15053,7 @@ Result<void> readWaterSettings(const json& wj, const std::string& where, WaterSe
           WaterFloat{"cascade", &w.cascade},
           // ADR-3182, ADR-3183: a sheet's current and the foam it makes
           WaterFloat{"flow", &w.flow}, WaterFloat{"whitewater", &w.whitewater},
-          WaterFloat{"wakeLength", &w.wakeLength},
+          WaterFloat{"wakeLength", &w.wakeLength}, WaterFloat{"splash", &w.splash},
           WaterFloat{"tears", &w.tears}, WaterFloat{"tearShear", &w.tearShear},
           WaterFloat{"tearCoverage", &w.tearCoverage},
           WaterFloat{"tearCell", &w.tearCell},
