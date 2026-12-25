@@ -19,8 +19,9 @@ namespace avgen::app {
 namespace {
 
 constexpr double kSettles = 1.0;        // seconds without an edit before a track is made again
+constexpr double kWithoutLength = 120.0; // seconds of a piece with no song, shots or keys, which plays on for ever
 constexpr std::uint32_t kAloneRate = 48000;
-constexpr float kLightest = -6.0f;      // dB the lightest contact is under the hardest
+constexpr float kLightest = -4.0f;      // dB the lightest contact is under the hardest; an ordinary step is a light one
 
 std::uint64_t mixIn(std::uint64_t hash, std::string_view text) {
     for (const char c : text) {
@@ -111,7 +112,8 @@ ContactSounds contactSoundsOf(std::shared_ptr<const ContactScan> scan, const aud
         shape.pitch = a.what.number("pitch");
         shape.force = std::clamp(a.cause.intensity, 0.0f, 1.0f);
         shape.seed = seedOf(a);
-        track.add(a.cause.at, contact::makeSound(shape, out.sampleRate), a.what.number("level") + kLightest * (1.0f - shape.force));
+        track.add(a.cause.at, contact::makeSound(shape, out.sampleRate), a.what.number("level") + kLightest * (1.0f - std::sqrt(shape.force)), 0.0,
+                  a.cause.crowd ? 1 : 0); // a crowd does not make a lead's steps quieter
         ++out.played;
     }
     out.under = std::make_shared<const std::vector<float>>(std::move(track).take());
@@ -189,7 +191,8 @@ void ContactSoundPreview::start(Engine& engine) {
     madeFor_ = seen_;
     any_ = true;
     error_.clear();
-    auto source = contactSoundSource(engine, seen_.fps, pieceSeconds(engine));
+    const double length = std::max(pieceSeconds(engine), engine.durationSeconds());
+    auto source = contactSoundSource(engine, seen_.fps, length > 0.0 ? length : kWithoutLength);
     if (!source) {
         drop(engine);
         error_ = source.error().message;
@@ -245,7 +248,7 @@ void ContactSoundPreview::playAlone(Engine& engine, float gain) {
         return;
     }
     if (alone_ == nullptr) {
-        alone_ = std::make_unique<audio::AudioPlayer>();
+        alone_ = makeAlone_();
         if (auto r = alone_->setSource(std::make_shared<const audio::AudioFile>(
                 audio::withUnder(nullptr, *sounds_->under, sounds_->sampleRate)));
             !r) {

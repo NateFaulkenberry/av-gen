@@ -280,3 +280,97 @@ TEST_CASE("Studio makes the contact sounds again after an edit and keeps them th
     CHECK(preview.state() == State::None);
     CHECK(preview.sounds() == nullptr);
 }
+
+TEST_CASE("without a song Studio plays the contact sounds by themselves, where the piece is", "[integration][contact][audio][adr3241]") {
+    // A live engine with nothing to play opens no device, and the sounds' own player here has none either.
+    app::Engine engine{app::EngineMode::Live};
+    REQUIRE(engine.loadFile(sceneWith("sound_steps", steps())).has_value());
+    REQUIRE_FALSE(engine.hasAudio());
+    app::ContactSoundPreview preview([] { return std::make_unique<audio::AudioPlayer>(audio::AudioPlayer::Output::Pulled); });
+    FixedStepClock clock{60.0};
+    double now = 0.0;
+    std::vector<float> block;
+    // One frame of Studio, and the sound that comes out meanwhile, as one channel.
+    const auto frame = [&]() -> std::vector<float> {
+        engine.update(engine.tick(clock));
+        now += 1.0 / 60.0;
+        preview.update(engine, now);
+        std::vector<float> heard(preview.sounds() ? preview.sounds()->sampleRate / 60 : 800, 0.0f);
+        if (preview.alone() != nullptr) {
+            block.assign(2 * heard.size(), 0.0f);
+            preview.alone()->pull(block);
+            for (std::size_t i = 0; i < heard.size(); ++i) {
+                heard[i] = block[2 * i];
+                CHECK(block[2 * i + 1] == block[2 * i]);
+            }
+        }
+        return heard;
+    };
+    const auto silent = [](const std::vector<float>& v) { return std::ranges::all_of(v, [](float s) { return s == 0.0f; }); };
+    // Plays for a while and says how far what is heard lies from the transport, in seconds.
+    const auto follow = [&](int frames) {
+        const auto& under = *preview.sounds()->under;
+        const double rate = preview.sounds()->sampleRate;
+        std::size_t loud = 0;
+        for (int f = 0; f < frames; ++f) {
+            const std::vector<float> heard = frame();
+            const auto end = static_cast<std::int64_t>(preview.alone()->positionFrames());
+            const auto begin = end - static_cast<std::int64_t>(heard.size());
+            CHECK(std::abs(static_cast<double>(begin) / rate - engine.positionSeconds()) < 0.081);
+            const float gain = preview.alone()->volume();
+            for (std::size_t i = 0; i < heard.size(); ++i) {
+                REQUIRE(heard[i] == under[static_cast<std::size_t>(begin) + i] * gain);
+                loud += heard[i] != 0.0f ? 1 : 0;
+            }
+        }
+        return loud;
+    };
+
+    for (int i = 0; i < 12000 && preview.state() != app::ContactSoundPreview::State::Ready; ++i) {
+        CHECK(silent(frame()));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(preview.state() == app::ContactSoundPreview::State::Ready);
+    REQUIRE(preview.sounds()->played > 12);
+    CHECK(silent(frame())); // nothing plays yet
+
+    REQUIRE(engine.play().has_value());
+    CHECK(follow(240) > 1000);
+    const double paused = engine.positionSeconds();
+    CHECK(paused > 3.5);
+    engine.pause();
+    for (int i = 0; i < 30; ++i) {
+        CHECK(silent(frame()));
+    }
+    REQUIRE(engine.play().has_value());
+    CHECK(follow(60) > 100); // from where it stopped
+    CHECK(engine.positionSeconds() < paused + 1.1);
+
+    engine.seekSeconds(6.0);
+    CHECK(follow(60) > 100);
+    CHECK(engine.positionSeconds() > 6.0);
+    engine.pause();
+    engine.seekSeconds(2.0); // a scrub makes no sound
+    CHECK(silent(frame()));
+    REQUIRE(engine.play().has_value());
+    CHECK(follow(60) > 100);
+
+    // Down, then off, then on again, with the piece going on.
+    const auto set = [&](bool on, float level) {
+        contact::RuleSet rules = engine.composition()->contactRules();
+        rules.sound = {on, level};
+        engine.composition()->setContactRules(rules);
+        engine.bumpProjectRevision();
+    };
+    set(true, -20.0f);
+    static_cast<void>(frame());
+    CHECK_THAT(preview.alone()->volume(), WithinAbs(0.1 * engine.volume(), 1e-6));
+    set(false, 0.0f);
+    for (int i = 0; i < 90; ++i) {
+        CHECK(silent(frame()));
+    }
+    set(true, 0.0f);
+    CHECK(follow(30) > 0);
+    REQUIRE(engine.transport().setRate(2.0)); // as a song is, they are silent at any speed but the ordinary one
+    CHECK(silent(frame()));
+}

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace avgen::audio {
@@ -45,8 +46,9 @@ public:
     UnderTrack(std::uint32_t sampleRate, std::uint64_t frames, SongLevel song = {}, UnderLevels levels = {});
 
     // Puts a sound at `at` seconds; `trim` dB is what it is moved from its level, up to 0. One that is cut short at `until`
-    // fades out before it; 0 lets it end by itself. In order of time: one that starts while others sound is lower.
-    void add(double at, std::span<const float> sound, float trim = 0.0f, double until = 0.0);
+    // fades out before it; 0 lets it end by itself. In order of time: one that starts while others of its group sound is
+    // lower, so that together they stay under the song.
+    void add(double at, std::span<const float> sound, float trim = 0.0f, double until = 0.0, std::size_t group = 0);
 
     [[nodiscard]] std::vector<float> take() && { return std::move(samples_); }
 
@@ -55,7 +57,7 @@ private:
     std::vector<float> samples_;
     SongLevel song_;
     UnderLevels levels_;
-    std::vector<std::int64_t> ends_; // of those still sounding
+    std::vector<std::pair<std::int64_t, std::size_t>> ends_; // of those still sounding, and their groups
 };
 
 // One sample of the song with the track under it. Where the two together would clip it is the track that gives way.
