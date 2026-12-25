@@ -292,6 +292,9 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::Outputs;
             break;
         case StartStage::Outputs:
+            if (!contactSounds_.ready()) {
+                return false; // the window's frames go on meanwhile
+            }
             if (auto r = startOutputs(); !r) {
                 return std::unexpected(r.error());
             }
@@ -476,6 +479,12 @@ Result<void> RenderJob::startSetup() {
     // chains, the entities and the signal pipeline all integrate per step, and a 60 Hz replay ahead of a 30 fps play
     // landed an attack/decay route up to an LSB off (Integration Lab e01, bit-exact at --fps 60).
     engine_->setSeekFrameRate(settings_.fps);
+
+    if (!isSequence(settings_.output) && settings_.muxAudio) { // ADR-3241
+        if (auto r = contactSounds_.begin(*engine_, settings_.fps, end_); !r) {
+            return r;
+        }
+    }
 
     // ADR-2231: the camera this render looks through, set before the warm-up and the history so every frame the job
     // draws -- the ones it keeps and the ones it discards -- is through it. Film (the default) changes nothing.
@@ -778,8 +787,12 @@ Result<void> RenderJob::startOutputs() {
         vs.codec = settings_.codec;
         vs.backend = settings_.backend;
         vs.quality = settings_.quality;
-        if (settings_.muxAudio && engine_->hasAudio()) {
-            auto audio = RenderAudio::of(*engine_); // ADR-3240
+        if (settings_.muxAudio) {
+            auto sounds = contactSounds_.take(); // ADR-3241
+            if (!sounds) {
+                return std::unexpected(sounds.error());
+            }
+            auto audio = RenderAudio::of(*engine_, sounds->get()); // ADR-3240
             if (!audio) {
                 return std::unexpected(audio.error());
             }

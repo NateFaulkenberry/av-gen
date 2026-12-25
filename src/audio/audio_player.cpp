@@ -4,6 +4,7 @@
 #include "audio/default_device.hpp"
 #include "audio/default_device_ma.hpp"
 
+#include "audio/under_track.hpp"
 #include "core/log.hpp"
 
 #include <miniaudio.h>
@@ -53,6 +54,7 @@ struct AudioPlayer::Impl {
     std::atomic<bool> seekPending{false};
 
     AnalysisStream stream{kAnalysisCapacity};
+    UnderPlayback under; // ADR-3241
     std::vector<float> scratch;     // interleaved source frames, kScratchFrames * channels
     std::vector<float> monoScratch; // kScratchFrames
 
@@ -118,6 +120,7 @@ void AudioPlayer::Impl::render(float* out, std::uint32_t frames) {
         }
         if (n > 0) {
             stream.write(std::span<const float>(monoScratch.data(), n));
+            under.mix(dst, static_cast<std::uint32_t>(n), local, gain);
         }
 
         local += got;
@@ -147,6 +150,7 @@ void AudioPlayer::Impl::releaseDevice() {
     seekTarget.store(0, std::memory_order_release);
     filePtr = nullptr;
     file.reset();
+    under.set(nullptr);
     channels = 0;
     frameCount = 0;
     sampleRate = 0;
@@ -354,6 +358,18 @@ void AudioPlayer::setVolume(float volume) {
 
 float AudioPlayer::volume() const {
     return impl_->volume.load(std::memory_order_relaxed);
+}
+
+void AudioPlayer::setUnder(std::shared_ptr<const std::vector<float>> track) {
+    impl_->under.set(std::move(track));
+}
+
+void AudioPlayer::setUnderGain(float gain) {
+    impl_->under.setGain(gain);
+}
+
+bool AudioPlayer::hasUnder() const {
+    return impl_->under.has();
 }
 
 AnalysisStream& AudioPlayer::analysisStream() {

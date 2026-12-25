@@ -4,6 +4,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "scene/composition.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -331,6 +332,85 @@ void addInspectTests(std::vector<TestDef>& out) {
                           return std::nullopt;
                       })
                       .take());
+
+    out.push_back(
+        T("inspect.contact-sounds", "inspect", "The Stems tab turns contact sounds off and down, and says while they are being made")
+            .screen("Inspect > Stems")
+            .component("Play contact sounds, Level")
+            .expect("both rest disabled until a rule plays a sound and stay where they are; then the sounds are made, which "
+                    "the tab says; the checkbox and the level reach the scene, one undo step each")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", goInspect)
+            .step("the Stems tab", [](Driver& d) { return clickDockTab(d, "Stems", kStemsPanel); })
+            .waitFor("the controls", [](Driver& d) { return d.present(in(kStemsPanel, "Play contact sounds")); }, "the checkbox", 5.0)
+            .check("both are disabled", [](Driver& d) -> std::optional<std::string> {
+                const Item* on = d.find(in(kStemsPanel, "Play contact sounds"));
+                const Item* level = d.find(byId(kStemsPanel, "##contactSounds.level"));
+                if (on == nullptr || level == nullptr || !on->disabled || !level->disabled) {
+                    return std::string("with no rule that plays a sound, the checkbox and the level should be there and disabled");
+                }
+                d.setNum("soundsY", on->rect.y0);
+                return std::nullopt;
+            })
+            .step("a rule that plays one", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("contact.set_rule", {{"name", "e2e steps"}, {"when", {{"kind", "foot"}}},
+                                                      {"do", nlohmann::json::array({{{"sound", {{"play", "step"}}}}})}}, &err);
+                d.setNum("depth", static_cast<double>(d.undoDepth()));
+                return err.empty() ? StepResult::done() : StepResult::fail(err);
+            })
+            .waitFor("it says they are being made", [](Driver& d) { return d.contactSounds() == ContactSoundPreview::State::Making; },
+                     "the sounds to be on their way", 5.0)
+            .capture("inspect-contact-sounds-making")
+            .waitFor("made", [](Driver& d) { return d.contactSounds() == ContactSoundPreview::State::Ready; }, "the sounds", 60.0)
+            .check("the controls stayed where they were", [](Driver& d) -> std::optional<std::string> {
+                const Item* on = d.find(in(kStemsPanel, "Play contact sounds"));
+                if (on == nullptr || on->disabled || on->rect.y0 != static_cast<float>(d.num("soundsY"))) {
+                    return std::string("the checkbox is not live in the place it had");
+                }
+                return std::nullopt;
+            })
+            .step("drag the level down", [](Driver& d) {
+                if (d.phase() == 0) {
+                    const Item* s = d.find(byId(kStemsPanel, "##contactSounds.level"));
+                    if (s == nullptr) {
+                        return StepResult::fail("there is no level");
+                    }
+                    d.setNum("lx", 0.5f * (s->rect.x0 + s->rect.x1));
+                    d.setNum("ly", 0.5f * (s->rect.y0 + s->rect.y1));
+                }
+                return d.drag(static_cast<float>(d.num("lx")), static_cast<float>(d.num("ly")), static_cast<float>(d.num("lx")) - 40.0f,
+                              static_cast<float>(d.num("ly")));
+            })
+            .waitFor("the scene has it", [](Driver& d) { return d.engine()->composition()->contactRules().sound.level < -2.0f; }, "a lower level", 5.0)
+            .step("and still the same track after it has settled", [](Driver& d) {
+                if (d.contactSounds() != ContactSoundPreview::State::Ready) {
+                    return StepResult::running("not ready");
+                }
+                return d.wait(90);
+            }, 60.0)
+            .click("turn them off", in(kStemsPanel, "Play contact sounds"))
+            .waitFor("off", [](Driver& d) {
+                return !d.engine()->composition()->contactRules().sound.on &&
+                       d.contactSounds() == ContactSoundPreview::State::Off;
+            }, "the scene to have them off", 5.0)
+            .check("one undo step each", [](Driver& d) -> std::optional<std::string> {
+                if (d.undoDepth() != static_cast<std::size_t>(d.num("depth")) + 2) {
+                    return fmt::format("{} undo steps for two edits", static_cast<double>(d.undoDepth()) - d.num("depth"));
+                }
+                return std::nullopt;
+            })
+            .key("undo", "Cmd+Z")
+            .waitFor("on again", [](Driver& d) { return d.engine()->composition()->contactRules().sound.on; }, "the scene to have them on", 5.0)
+            .check("no error logged", noErrorsLogged)
+            .cleanup("take the rule away", [](Driver& d) {
+                std::string err;
+                (void)d.callTool("contact.set_rule", {{"name", "e2e steps"}, {"remove", true}}, &err);
+                (void)d.callTool("contact.set_sound", {{"on", true}, {"level", 0}}, &err);
+                return StepResult::done();
+            })
+            .take());
 
     out.push_back(
         T("inspect.outline-click-frames", "inspect", "A click on an outline row selects the object and frames the camera on it")

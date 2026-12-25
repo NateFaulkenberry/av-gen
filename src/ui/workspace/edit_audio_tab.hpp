@@ -4,6 +4,7 @@
 //
 //   Main track  file, length, tempo (detected or yours)                       [Import main track...] [Import stem...]
 //   Meters      bass .. treble, level, peak, tempo, beat   (audio.get_analysis, 10 Hz)
+//   Contacts    their sounds on or off, and how far down                      (ADR-3241)
 //   Stems       label/key | role | gain dB | offset s | feeds | status | remove
 //   Feeds       what drives the beat, hits, levels and the history trails: the mix, a stem, or a role
 //   Tempo       your override (BPM) and the marked beat (anchor), or the detected tempo
@@ -45,6 +46,7 @@ private:
     void pollMeters(Clock::time_point now);
     void drawMain(Clock::time_point now);
     void drawMeters(Clock::time_point now);
+    void drawContactSounds(Clock::time_point now);
     void drawStems(Clock::time_point now);
     void drawFeeds(Clock::time_point now);
     void drawTempo(Clock::time_point now);

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace avgen::audio {
 
@@ -46,6 +47,12 @@ public:
 
     void setVolume(float volume); // 0..1 linear, clamped
     [[nodiscard]] float volume() const;
+
+    // Sounds under the song (ADR-3241): a mono track at the source's sample rate, for the speakers only -- the analysis
+    // stream below never hears it. Null takes it away; so does a new source.
+    void setUnder(std::shared_ptr<const std::vector<float>> track);
+    void setUnderGain(float gain);
+    [[nodiscard]] bool hasUnder() const;
 
     // Mono samples at the source sample rate, stamped with discontinuities on seek/setSource.
     [[nodiscard]] AnalysisStream& analysisStream();

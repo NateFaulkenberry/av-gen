@@ -40,7 +40,7 @@ The record, rule format, surfaces, tiers and costs are in 02-options, sections 3
 
 ## 3. Queries
 
-Four read tools: `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`. Four edit tools, each undoable: `contact.set_rule`, `contact.set_surface`, `contact.set_tier`, `contact.set_override`, with removal by name through the same calls. All take a shot name or a start and end. Long replies are paged and summarised first. **Names and numbers below are invented.**
+Four read tools: `contact.query`, `contact.explain`, `contact.responses`, `contact.summary`. Five edit tools, each undoable: `contact.set_rule`, `contact.set_surface`, `contact.set_tier`, `contact.set_override`, `contact.set_sound`, with removal by name through the same calls. All take a shot name or a start and end. Long replies are paged and summarised first. **Names and numbers below are invented.**
 
 **1. What did this character touch during this shot?**
 ```json
@@ -82,9 +82,8 @@ With no contact at all: `{"fired": 0, "contacts": 0, "nearest": {"part": "right_
 ```json
 contact.responses {"shot": "meadow", "do": ["sound", "signal"]}
 {"signals": [{"name": "contact.moss", "at": 12.31, "strength": 0.6, "contact": "visitor/left_foot/21"}],
- "sounds": [], "detail": "No rule in this shot plays a sound."}
+ "sound": "No rule plays a sound: contact.set_rule gives one {\"sound\": {\"play\": \"step\"}}."}
 ```
-Until the sound step is built, the reply says sound playback is not available.
 
 **6. Why didn't the character's hand reach the object?**
 ```json
@@ -185,6 +184,8 @@ Near map; `mark` with footprints for snow, sand and mud; wetness, flattened gras
 ### S. Sound (small for renders, medium with live voices; needs the owner's decision)
 `sound` response, event list mixed for preview and render, kept out of music analysis.
 **Seen and heard:** the M2 scene with generated footsteps and splashes.
+
+**Built for renders and Studio** (ADR-3241): five generated sounds, laid out from the scan as one track under the song, with a switch and a level in the Audio tab. Live voices are not built.
 
 ### M4. Intentional touch (large)
 Touch points, approach, look, reach, hold, release; arm limits; attempts and failure reasons; pushing a branch aside; paired character touch.
