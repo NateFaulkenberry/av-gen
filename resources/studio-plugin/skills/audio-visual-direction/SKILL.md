@@ -111,6 +111,9 @@ A raw signal on a parameter nearly always looks nervous. In `modulation.create`'
 - **Range**: decide the least and the most the target may be, by eye, then set gain, offset and clamp to stay inside.
   Some parameters have a hard top (lights do): a larger gain past it changes nothing, so check that the loud end moves.
   The quiet end must still be a good frame, and the loud end must not clip, blow out or leave the direction's palette.
+- **A burst grows.** Particles or shapes that all appear in one frame read as a flat patch or a flash. Let the number
+  climb over several frames, start them small, and give them room to spread. A burst never covers what it celebrates:
+  start it behind or beside the main subject, or keep it thin enough to see through.
 - **Between hits it rests.** If it never returns, the viewer sees a wobble and not a response.
 - A phase signal (the position within the beat) runs up and then jumps back to zero. On something that moves or shines
   steadily, that jump shows on every beat: use an event with an `envelope`, or shape the phase so that it ends where it began.
@@ -161,12 +164,19 @@ You cannot watch it play. These checks catch most of what goes wrong.
   you removed.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
   another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
+- Go through each big moment frame by frame, from just before it until it settles. A still a second later looks fine
+  while the change itself was one ugly frame. Look for a patch that arrives at once, a subject that disappears behind
+  its own effect, and spots of a colour that belongs to nothing in the scene.
+- Keep the main subject whole in the frame through every camera move, unless the crop is meant. `render.probe` with a
+  `time` and the `node` gives its rectangle: left and top under 0, or right and bottom over 1, is a cut.
 - Read a frame against *Avoid*, word by word.
 - Look for the usual failures: everything moves at once; the frame is empty; the picture pumps; the drop looks like the
   verse; the palette has left the direction; one part is answered three times.
 
-Say what you checked at which times, and what you could not: you judged stills and numbers, not motion, so ask the
-person to play the two or three places where motion matters most.
+Say what you checked at which times, and what you could not. You cannot measure how much the brightness of the whole
+frame jumps from one frame to the next, so never say that a film is free of flicker or under a limit for it. Say that
+it was not measured. You judged stills and numbers, not motion, so ask the person to play the two or three places where
+motion matters most.
 
 ## When you are done
 
