@@ -16,9 +16,10 @@ The weights are 7 GB.
 - Two parts that GEM-X's own instructions suggest are left out: the YOLOX person detector (learned from pictures for non-commercial use), replaced by the Mac's own person
   finder; and the EgoHand hand weights (a sign-in and terms of their own), so fingers are not read.
 - `film_to_motion.sh` turns a take into a `.bvh`: processor only, with the network off, and the pictures it works on are deleted when it ends.
-- AV Gen knows nothing of this. The `.bvh` enters like any other motion, through `motion.add`. A character is made the same way with or without it.
+- The `.bvh` enters like any other motion, through `motion.add`. A character is made the same way with or without it.
 
 ## Consequences
 
 One person, whole body in frame, camera still. No fingers and no face: those are put on by hand, as beats of the performance. Feet and turns still need the checks every
-performance gets. The Mac is needed for the person finder. Studio has no button for this yet.
+performance gets. The Mac is needed for the person finder. Studio reads takes with this
+installation, and a person can set it up there (ADR-3296).

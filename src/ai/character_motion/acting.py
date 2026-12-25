@@ -644,6 +644,10 @@ def path(char, spec):
     return act, P
 
 
+# what a clip read from a film needs unless its entry says otherwise
+FILMED = {"smooth": {"legs": 4, "torso": 5, "head": 5, "arms": 5.5}, "ground": True, "wrists": 65, "clear": True}
+
+
 def build(char, spec, name, clips=None):
     """Everything stacked, not merged: each source stays its own action on its own track. Returns the action on the character's own bones."""
     ad = char.ctl.animation_data or char.ctl.animation_data_create()
@@ -664,12 +668,16 @@ def build(char, spec, name, clips=None):
     for i, c in enumerate(spec.get("clips", [])):
         a, label = clips[c["clip"]], "%s.%d" % (c["clip"], i)
         until = min(c.get("until", sec), sec)
+        if c.get("filmed"):
+            c = {**FILMED, **c}
         if c.get("smooth"):
-            a = edits.smooth(char, a, label + ".smooth", c["smooth"])
+            a = edits.smooth(char, a, label + ".smooth", c["smooth"], accents=bool(c.get("filmed")))
         if c.get("ground"):
             a = edits.ground(char, a, label + ".ground")
         if c.get("exaggerate"):
             a = edits.exaggerate(char, a, label + ".bigger", c["exaggerate"])
+        if c.get("wrists"):
+            a = edits.wrists(char, a, label + ".wrists", c["wrists"])
         paced = c.get("pace") == "path" and gone is not None
         if paced:  # the ground covered decides the frame shown, so feet hold through starts and stops
             v = edits.ground_speed(char, a)
@@ -680,6 +688,9 @@ def build(char, spec, name, clips=None):
             t = np.arange(int((until - c["at"]) * char.fps) + 1) / char.fps
             speed = c.get("speed", 1.0)
             source = (c.get("from", 0) + t * speed) * char.fps
+            if c.get("loop"):
+                a = edits.loop(char, a, label + ".loop", c.get("from", 0) * char.fps, len(t) - 1, speed, c["loop"] * char.fps)
+                source = t * char.fps
             if c.get("time"):  # [[seconds in the performance, seconds in the clip], ...]
                 source = np.interp(t + c["at"], *zip(*c["time"])) * char.fps
             if c.get("hold"):
@@ -689,9 +700,13 @@ def build(char, spec, name, clips=None):
                 a, places = edits.onward(char, a, label + ".on", source, went[1][max(k, 0)])
                 went = int(c["at"] * char.fps), places
                 speed = 1.0
+            elif c.get("loop"):
+                speed = 1.0
             elif c.get("time") or c.get("from"):
                 a = edits.retime(char, a, label + ".cut", source)
                 speed = 1.0
+        if c.get("air"):
+            a = edits.air(char, a, label + ".air", [((x - c["at"]) * char.fps * speed, (y - c["at"]) * char.fps * speed, h) for x, y, h in c["air"]])
         a = only(char, a, c["parts"]) if c.get("parts") else a
         whole = set(PARTS)  # one that a later clip takes over stays until that one is there: fading, it would let the poses through
         over = any(d["at"] + 0.3 <= until + 1e-6 and d.get("until", sec) >= until and "influence" not in d and set(d.get("parts") or whole) >= set(c.get("parts") or whole)
@@ -710,7 +725,7 @@ def build(char, spec, name, clips=None):
         if "tremble" in l:
             char.layer(tremble(char, sec, l), 0, "COMBINE")
     char.solo()
-    char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear")]
+    char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear", c.get("filmed"))]
     if spec.get("clear"):
         char.clear = [(0.0, sec)]
     char.lent = {s: [] for s, _ in SIDES}

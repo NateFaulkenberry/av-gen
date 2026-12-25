@@ -57,7 +57,8 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
         for (const DelegationView& d : delegationViews(it, log.messages())) {
             for (const app::JournalProduced& p : d.produced) {
                 const std::filesystem::path rel(p.path);
-                if (rel.extension() != ".png" || rel.parent_path().filename() != "preview") {
+                const bool film = rel.extension() == ".mp4";
+                if ((!film && rel.extension() != ".png") || rel.parent_path().filename() != "preview") {
                     continue;
                 }
                 ResultCard c;
@@ -68,9 +69,9 @@ std::vector<ResultCard> agentPreviewCards(const IterationLog& log, const std::fi
                 c.actor = d.agent;
                 c.art = true;
                 c.at = it.at;
-                c.kind = ResultKind::Still;
-                c.image = abs.string();
-                c.imageHash = p.sha256;
+                c.kind = film ? ResultKind::Clip : ResultKind::Still;
+                (film ? c.video : c.image) = abs.string();
+                c.imageHash = film ? std::string() : p.sha256;
                 c.present = exists ? exists(abs) : true;
                 c.current = true;
                 c.iteration = it.id;

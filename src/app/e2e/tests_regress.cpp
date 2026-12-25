@@ -6,6 +6,7 @@
 
 #include "app/application.hpp"
 #include "assets/image.hpp"
+#include "assets/video_writer.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/kit/icons.hpp"
@@ -1681,6 +1682,59 @@ void addRegressTests(std::vector<TestDef>& out) {
                        }
                        return std::string("no person message in the thread carries the attachments");
                    })
+            .take());
+
+    // ADR-3296: a filmed take attached in Create. The orchestrator is told how long it is, its size and its rate.
+    out.push_back(
+        T("regress.create-attach-video", "regress", "A video attached in Create is copied, and its length, size and rate are told")
+            .screen("Create > composer")
+            .component("Attach button, attachment chips, Send")
+            .expect("Attach copies a video into references/ without holding up the window, and Send names it with its length, "
+                    "size and rate; a file that is no video says so")
+            .tag("regress")
+            .tag("last")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a video, a broken one, and the dialog's answer",
+                  [](Driver& d) {
+                      const std::filesystem::path dir = std::filesystem::path(std::getenv("HOME")) / "Desktop" / "attach-video";
+                      std::error_code ec;
+                      std::filesystem::create_directories(dir, ec);
+                      std::filesystem::remove(dir / "take.mov", ec);
+                      assets::VideoSettings s;
+                      s.width = 180;
+                      s.height = 320;
+                      s.fps = 30.0;
+                      s.backend = "native";
+                      auto w = assets::openVideoWriter(dir / "take.mov", s);
+                      if (!w) {
+                          return StepResult::fail("the test's video could not be made: " + w.error().message);
+                      }
+                      const std::vector<std::uint8_t> grey(std::size_t{180} * 320 * 4, 120);
+                      for (int k = 0; k < 60; ++k) {
+                          (void)(*w)->writeFrame(grey);
+                      }
+                      (void)(*w)->finish();
+                      writeFile(dir / "broken.mov", "not a video");
+                      d.answerNextDialog((dir / "take.mov").string() + "\n" + (dir / "broken.mov").string());
+                      return StepResult::done();
+                  })
+            .click("Attach", exactly(kThreadWindow, "Attach"))
+            .waitFor("two chips, copied",
+                     [](Driver& d) {
+                         const auto got = d.create()->attachments();
+                         return got.size() == 2 && std::none_of(got.begin(), got.end(), [](const std::string& g) { return g.empty(); });
+                     },
+                     "the videos to be attached", 30.0)
+            .type("a message", byId(kThreadWindow, "##message"), "At the start I wave")
+            .click("Send", exactly(kThreadWindow, "Send"))
+            .waitFor("the orchestrator got the length, the size and the rate",
+                     [](Driver& d) {
+                         const std::string log = fakeClaudeLog(d);
+                         return log.find("references/take.mov (a video, 0:02.0 long, 180 x 320, 30 pictures a second)") != std::string::npos &&
+                                log.find("references/broken.mov (a video this Mac cannot read:") != std::string::npos;
+                     },
+                     "the orchestrator to receive the message", 30.0)
             .take());
 
     // Settings > Claude > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all

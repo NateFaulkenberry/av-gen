@@ -262,6 +262,7 @@ private:
     // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.
     struct Unpacking {
         std::filesystem::path project; // the folder it unpacks into, for the paths it names
+        const char* doing = " (unpacking)";
         std::atomic<bool> cancel{false};
         std::future<Result<UnpackedReference>> result;
     };

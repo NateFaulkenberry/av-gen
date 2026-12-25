@@ -11,6 +11,7 @@ where the app is installed (see `src/ai/studio_plugin.hpp`); nothing here names 
 | `art-apps` | the art agent, when any art application can run | `src/ai/art_apps.hpp`, `src/ai/agent_roles.cpp` |
 | `rigged-models` | the art agent, when Blender can run | `src/ai/art_lane.cpp` (the prelude's rig helpers), `docs/api/gltf-export.md` |
 | `character-performance` | the art agent, when Blender can run | `src/ai/performance_format.cpp`, `src/ai/character_motion/acting.py`, `src/ai/character_lane.cpp` |
+| `filmed-takes` | the art agent, when Blender can run | `src/api/footage_tools.cpp`, `src/footage/split.cpp`, `src/ai/character_motion/edits.py` |
 | `shader-layers` | the engine agent | `docs/shaders.md`, `src/api/shader_tools.cpp`, `src/shaders/shader_safety.hpp` |
 | `audio-analysis` | the engine agent; the orchestrator reads it when a request depends on the music | `src/ai/music_tools.cpp`, `src/music/*.hpp` |
 | `audio-visual-direction` | the engine agent; the orchestrator reads it before planning how a scene answers its music | `src/ai/creative_direction_tools.cpp`, `docs/api/README.md` |

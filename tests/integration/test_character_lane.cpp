@@ -179,6 +179,8 @@ struct Fault {
     double rises = 0.0;  // centimetres the capture's idea of the floor goes up over the second
     double inward = 0.0; // degrees the left arm hangs past straight down, into the body
     double shuffle = 0.0; // degrees the left leg goes forward from 0.33 s to 0.73 s, straight: a step that hardly lifts
+    double hand = 0.0;    // degrees the right hand is bent on its forearm, all the time, and the elbow with it
+    double flick = 0.0;   // degrees the left arm goes out and back within a quarter of a second, once
 };
 std::string captured(const Fault& fault = {}) {
     struct Joint {
@@ -214,7 +216,8 @@ std::string captured(const Fault& fault = {}) {
         out += fmt::format("0 {:.3f} 0 0 0 0", 90.0 + (fault.rises * f / 30.0));
         for (std::size_t i = 1; i < kJoints.size(); ++i) {
             const std::string_view name = kJoints[i].name;
-            const double turn = name == "LeftArm" ? -80.0 - fault.inward : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
+            const double flick = fault.flick * std::pow(std::cos(std::clamp((f - 15) / 4.0, -1.0, 1.0) * 1.5707963), 2.0);
+            const double turn = name == "RightHand" ? fault.hand : name == "RightForeArm" && fault.hand > 0.0 ? 50.0 : name == "LeftArm" ? -80.0 - fault.inward + flick : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
             const double gone = std::clamp((f - 10) / 12.0, 0.0, 1.0);
             const double leg = name == "LeftUpLeg" ? -fault.shuffle * gone * gone * (3.0 - (2.0 * gone)) : 0.0;
             const double off = fault.wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
@@ -332,6 +335,53 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(std::abs(along(stepped.second.at(joint("foot.L")), 0, 30, 2)) > 0.08);
         CHECK(quickest < 0.035);
         CHECK(!has(stepped.first, "foot_slide"));
+        // A hand bent back further than one goes, and a quick gesture that a filmed clip's smoothing leaves its size (ADR-3297).
+        const auto wrist = [](const json& check) { return check.at("measured").at("arms").at("R").at("wristDegrees").get<double>(); };
+        const auto bent = clipped("bent", {.hand = 110.0}, json::object());
+        const auto unbent = clipped("bent", {.hand = 110.0}, {{"filmed", true}});
+        INFO(who << " bends its hand " << wrist(bent.first) << " and as filmed " << wrist(unbent.first));
+        CHECK(has(bent.first, "wrist"));
+        CHECK(!has(unbent.first, "wrist"));
+        CHECK(wrist(unbent.first) < 70.0); // 65 asked for; the arm is eased once more after it
+        CHECK(std::abs(along(unbent.second.at(hand), 0, 30, 1) - along(bent.second.at(hand), 0, 30, 1)) < 0.03); // the arm is where it was
+        const auto swing = [&](const json& at) {
+            double most = 0.0;
+            for (std::size_t f = 1; f <= 30; ++f) {
+                most = std::max(most, along(at.at(joint("hand.L")), 0, f, 1));
+            }
+            return most;
+        };
+        const Fault quick{.flick = 50.0};
+        const double as = swing(clipped("flick", quick, json::object()).second);
+        const double flat = swing(clipped("flick", quick, {{"smooth", 5.5}}).second);
+        const double kept = swing(clipped("flick", quick, {{"filmed", true}}).second);
+        INFO(who << " flicks " << as << ", smoothed " << flat << " and as filmed " << kept);
+        CHECK(flat < 0.92 * as);
+        CHECK(as - kept < 0.5 * (as - flat)); // less than half of what plain smoothing takes away
+        // A jump one camera read as standing: off the ground for as long as it is told, and down where it was.
+        const auto jumped = clipped("one", {}, {{"filmed", true}, {"air", {{0.3, 0.7, 0.25}}}});
+        INFO(who << " jumps " << jumped.first.dump(1));
+        for (const char* foot : {"foot.L", "foot.R"}) {
+            CHECK(along(jumped.second.at(joint(foot)), 0, 15, 1) > 0.2);
+            CHECK(std::abs(along(jumped.second.at(joint(foot)), 0, 24, 1)) < 0.01);
+        }
+        CHECK(jumped.first.at("measured").at("footSlideMm").get<double>() < 20.0);
+        // An arm going up, made to repeat: the last frame is the first again.
+        const auto round = [&](bool closed) {
+            json clip{{"clip", "raise-" + who}, {"at", 0}, {"until", 0.6}, {"from", 0.3}};
+            if (closed) {
+                clip["loop"] = 0.3;
+            }
+            const json take = call("performance.build", {{"character", who}, {"name", "round"}, {"performance", json{{"seconds", 0.6}, {"loop", true}, {"why", "Again and again."}, {"poses", {{{"at", 0}}}}, {"clips", {clip}}}}});
+            const json at = json::parse(std::ifstream(project / "art/performances" / who / "round" / fmt::format("take-{:03d}", take.at("take").get<int>()) / "made.json")).at("joints").at(hand);
+            return std::pair{has(take.at("check"), "loop"), std::abs(at.back()[1].get<double>() - at.front()[1].get<double>())};
+        };
+        const auto open = round(false);
+        const auto closed = round(true);
+        INFO(who << " ends " << open.second << " from where it began, and closed " << closed.second);
+        CHECK(open.first);
+        CHECK(!closed.first);
+        CHECK(closed.second < 0.005);
         // One arm of a clip: the other keeps to the poses.
         const auto left = clipped("one", {}, {{"parts", {"arm.L"}}});
         const auto right = clipped("one", {}, {{"parts", {"arm.R"}}});

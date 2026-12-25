@@ -132,6 +132,9 @@ body round it, the least that does (`"clear": true` beside `seconds` does so for
 timing: `[[second here, second in the clip], ...]`; hold a moment by giving two seconds the same clip time. `influence` `[[second, 0 to 1], ...]` fades it. Clips lie over the poses and over
 each other, later over earlier.
 
+A clip read from a person's own video (the filmed-takes skill) takes `"filmed": true`: all of that together, and hands that bend no further than a wrist does (`"wrists": 65`; any
+clip may have it). `"loop": 0.5` makes a clip that repeats run into its beginning over its last half second; `from` must be at least that far into it. `"air": [[2.1, 2.6, 0.25]]` takes the whole body off the ground from one second to another, that high in between.
+
 **`path`**: where the body goes, `[{"at": 0}, {"at": 3, "forward": 2.5, "left": 0, "turn": 40}]`, from where it starts, in the character's own lengths like
 everything else (above). `place` and `things` are in the scene's metres: to end at a place in the scene, divide the way there by the `unit` that `character.inspect` gives. With a walk clip put
 `"pace": "path"` in the CLIP's entry (`{"clip": "walk", "at": 0, "until": 4, "pace": "path"}`), so the feet match the ground covered; leave out its `speed`. Without a clip the character steps by itself, which is right for shuffles, turns
@@ -204,7 +207,7 @@ that misses is too far away, or folded up against its own shoulder: move the tru
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when
 you publish. An `arm_turn` or a `wrist` means the pose asks for a palm the arm cannot
 show from there: turn `palm` or `fingers`, or give another `elbow`. A foot that jumps took a step in one frame: the source shuffled there, give the feet poses of their own or cut round it. A filmed clip that shakes wants
-`smooth`, one that hovers `ground`, one whose arm goes through it `clear`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
+`smooth`, one that hovers `ground`, one whose arm goes through it `clear`, one with a hand bent back `wrists`. Then look at EVERY frame of each fast part (`sequence` with `every` 0.0333): spaced stills hide a one-frame fault, and a viewer sees it.
 
 ## In the scene
 

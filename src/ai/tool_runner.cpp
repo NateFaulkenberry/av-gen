@@ -636,6 +636,15 @@ json ToolRunner::invoke(const api::AttachCall& call, const std::string& delegati
                  {"diff", (*proposed)->diff}};
         return finish(ToolResult::ok(out, fmt::format("recorded '{}'; proposed for approval", (*proposed)->planId)));
     }
+    // What a waited-for job says it made for the person to see joins the agent's own files, as an art tool's does (ADR-3298).
+    if (called.success && call.tool == "job.wait" && called.result.is_object()) {
+        if (const auto made = called.result.find("result"); made != called.result.end() && made->is_object() && made->contains("produced")) {
+            const std::lock_guard lock(mutex_);
+            if (ledger_) {
+                ledger_->noteProduced(delegation, (*made)["produced"]);
+            }
+        }
+    }
     success = called.success;
     summary = called.success ? called.summary : (called.error ? called.error->message : called.summary);
     // ADR-2418 (F-12): the engine's live policy (ADR-2412) is the one show check. Its refusal of this call says a show is
