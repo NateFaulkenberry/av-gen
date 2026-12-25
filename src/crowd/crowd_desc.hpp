@@ -137,9 +137,6 @@ struct CrowdDesc {
     std::vector<ScheduleEntry> schedule;
     int pathsPerStep = 8; // path queries served per step, a COUNT (never a time budget: ADR-2223)
     int threads = 1;      // Jacobi avoidance threads; any value gives the same bits
-    [[nodiscard]] bool empty() const {
-        return groups.empty() && walls.empty() && portals.empty() && surface.backend == "grid";
-    }
 };
 
 [[nodiscard]] Result<CrowdDesc> crowdFromJson(const nlohmann::json& j);

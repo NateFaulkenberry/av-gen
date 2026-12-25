@@ -265,6 +265,8 @@ const std::vector<Case>& cases() {
         add("camera.direct_discard", json::object(), both(withMusic, call("camera.direct")));
         // How characters move, and what their feet do.
         add("nav.set_surface", {{"cellSize", 0.4}, {"bounds", 30.0}});
+        add("nav.set_surface", {{"cellSize", 0.4}}, // nobody walks here yet
+            call("document.patch", patchOf("scene", json::array({json{{"op", "remove"}, {"path", "/crowd"}}}))));
         add("nav.set_wall", {{"points", json::array({xz(5, 5), xz(8, 5)})}});
         add("nav.remove_wall", {{"index", 0}});
         add("nav.set_portal", {{"a", xz(3, -1)}, {"b", xz(3, 1)}});
@@ -481,7 +483,7 @@ TEST_CASE("one undo takes an edit back, whatever made it, and redo makes it agai
         if (only != nullptr && nameOf(c).find(only) == std::string::npos) {
             continue;
         }
-        DYNAMIC_SECTION(nameOf(c)) {
+        DYNAMIC_SECTION(nameOf(c) << " #" << (&c - cases().data())) { // two of one name are one section to Catch2
             Rig rig(c.as);
             if (c.first) {
                 c.first(rig);
