@@ -6586,6 +6586,18 @@
                   "minimum": 0.0,
                   "type": "integer"
                 },
+                "depthMax": {
+                  "description": "The effect's share when depthSource reads 1 (default 1)",
+                  "type": "number"
+                },
+                "depthMin": {
+                  "description": "The effect's share when depthSource reads 0 (default 0)",
+                  "type": "number"
+                },
+                "depthSource": {
+                  "description": "A signal the route's effect follows: it is scaled by depthMin + (depthMax - depthMin) x this signal, so a second part can open or close the first. Empty: always full depth",
+                  "type": "string"
+                },
                 "op": {
                   "description": "How it combines",
                   "enum": [
