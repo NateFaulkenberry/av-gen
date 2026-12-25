@@ -868,6 +868,10 @@ public:
     // block says `"live": true` turns it on when the live editor opens it; any other project turns it off.
     [[nodiscard]] Result<void> setLiveSonic(bool enabled);
     [[nodiscard]] bool liveSonic() const { return liveSonic_.running(); }
+    // ADR-3320: live input is running because an edit of the project switched it on (the live-mode tool, or its undo or
+    // redo), not because a person did. The app then opens no capture device, changes no MIDI input and starts no
+    // transport; `setLiveSonic` (Show setup, a load, --live) clears it.
+    [[nodiscard]] bool liveSonicFromEdit() const { return liveSonic_.running() && liveSonicFromEdit_; }
     // The open project is made to be played (`sonic.live`, ADR-1025). Its transport is endless (ADR-1342).
     [[nodiscard]] bool projectIsLive() const;
     // Called by ControlHub for every MIDI message; true when the note model used it.
@@ -2187,6 +2191,10 @@ private:
     std::optional<CameraMoveRun> cameraMove_;
     // ADR-2397: the per-block writers and installers `projectDocument`, `loadProject` and the block API share.
     [[nodiscard]] nlohmann::json liveBlockJson() const;
+    // ADR-3320: the "sonic" block as a save writes it (null when the project has none), and its installer. A change of
+    // `sonic.live` switches live input to match in a live engine.
+    [[nodiscard]] nlohmann::json sonicBlockJson(const std::filesystem::path& dir) const;
+    [[nodiscard]] Result<void> applySonicBlock(const nlohmann::json& value, const std::filesystem::path& dir);
     [[nodiscard]] nlohmann::json transportBlockJson() const;
     void applyTransportBlock(const nlohmann::json* block);
     [[nodiscard]] nlohmann::json audioAssetsJson(const std::filesystem::path& dir) const;
@@ -2207,6 +2215,7 @@ private:
     void refreshSonicTimbre();
     // ADR-1025: live Sonic input.
     sonic::LiveSonic liveSonic_;
+    bool liveSonicFromEdit_ = false; // ADR-3320
     sonic::SonicSetup liveDefaults_;  // the character when live input runs under a project with no `sonic` block
     double liveFrameSeconds_ = 0.0;
     std::uint64_t liveFrameNs_ = 0;

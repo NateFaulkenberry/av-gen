@@ -100,6 +100,14 @@ const std::vector<DomainCapability> kDomains = {
      true,
      "Not exposed: shaders on a model's surfaces (materials), compute shaders, and reading the depth buffer. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
+    // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
+    {"midi", "MIDI mappings and control channels",
+     "Mapping controllers, notes, the pitch wheel and pressure to parameters, macro knobs and named control channels, "
+     "and declaring those channels. A project is made live (following live audio and MIDI) with "
+     "project.set_live_mode.",
+     true,
+     "Not exposed: opening or choosing audio and MIDI devices, OSC settings, app actions and the person's controller "
+     "rig."},
     {"nav", "Where a crowd can walk",
      "The surface a crowd walks on, its walls and doorways, and the route between two points.", true, {}},
     {"crowd", "Crowds", "Groups of walkers: who is in them, how they move, and when and where they go.", true, {}},

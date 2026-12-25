@@ -303,6 +303,9 @@ public:
 
     // Declares a channel (idempotent). Returns true when it is new (attach() needed).
     bool addChannel(const std::string& channel, bool isEvent = false);
+    // Forgets a channel, so it is no longer saved or written. Its name stays on the bus until the project is opened
+    // again. Returns true when it was there.
+    bool removeChannel(const std::string& channel);
     [[nodiscard]] bool hasChannel(const std::string& channel) const;
     [[nodiscard]] const std::vector<std::string>& channels() const { return channels_; }
     [[nodiscard]] bool isEventChannel(const std::string& channel) const;

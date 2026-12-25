@@ -1080,6 +1080,9 @@ const char* ownerOf(const std::string& key) {
         {"sceneNodes", "document.patch {document: scene}"},
         {"cameraDirection", "document.patch {document: scene}"},
         {"shaders", "shader.add, shader.set and shader.remove (a layer is checked on the GPU before it joins)"},
+        {"sonic", "project.set_live_mode (live: true or false)"},
+        {"control", "midi.add_mapping, midi.set_mapping, midi.remove_mapping, midi.set_channel and midi.remove_channel "
+                    "(OSC settings and devices are the person's)"},
         {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
         {"songAnalysis", "audio.use_analysis (it writes the answers audio.analyze_song found; document.patch cannot)"},
     };

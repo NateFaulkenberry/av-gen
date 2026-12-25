@@ -2,6 +2,7 @@
 #include "ui/edit_history.hpp"
 
 #include "app/engine.hpp"
+#include "control/control_map.hpp"
 #include "app/source_document.hpp"
 #include "core/log.hpp"
 
@@ -682,8 +683,14 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     // The project blocks (ADR-2397, U-14): the live block, the feeds, the stems, the audio, the tempo, the render
     // settings. They need no composition.
     if (command.blocks != nullptr) {
-        if (auto r = engine.applyProjectBlocks(forward ? command.blocks->after : command.blocks->before,
-                                               app::Engine::BlockFiles::AsRecorded); !r) {
+        std::map<std::string, nlohmann::json> blocks = forward ? command.blocks->after : command.blocks->before;
+        // ADR-3320: the person edits MIDI mappings outside this history, so only what the step changed moves.
+        if (const auto midi = blocks.find("midiMappings"); midi != blocks.end()) {
+            const auto& other = forward ? command.blocks->before : command.blocks->after;
+            midi->second = control::mergeMidiMappingsBlock(engine.projectBlock("midiMappings"), other.at("midiMappings"),
+                                                           midi->second);
+        }
+        if (auto r = engine.applyProjectBlocks(blocks, app::Engine::BlockFiles::AsRecorded); !r) {
             out.problems.push_back(r.error().message);
         } else {
             out.projectBlocksInstalled = 1;

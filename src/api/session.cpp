@@ -261,6 +261,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerMaterialTools(registry);
     registerWaterTools(registry);
     registerShaderTools(registry);
+    registerLiveTools(registry);
 }
 
 // ---- life cycle --------------------------------------------------------------------------------------

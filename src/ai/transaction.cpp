@@ -1,6 +1,7 @@
 #include "ai/transaction.hpp"
 
 #include "app/engine.hpp"
+#include "control/control_map.hpp"
 #include "seq/sequence.hpp"
 #include "scene/composition.hpp"
 #include "core/hash.hpp"
@@ -128,6 +129,10 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
             if (engine.projectBlock(key) != value) {
                 differing.emplace(key, value);
             }
+        }
+        // ADR-3320: nor the MIDI mappings the person made since.
+        if (const auto midi = differing.find("midiMappings"); midi != differing.end()) {
+            midi->second = control::keepPersonsMidiMappings(engine.projectBlock("midiMappings"), midi->second);
         }
         std::vector<params::DirectionField> kept;
         // ADR-3203: a restore or a rollback is an agent's route, and it must never remove the person's text: a field that

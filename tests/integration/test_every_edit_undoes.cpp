@@ -297,6 +297,20 @@ const std::vector<Case>& cases() {
         add("timeline.color_group", {{"group", "Pair"}, {"color", "#123456"}}, grouped);
         add("timeline.delete_group", {{"group", "Pair"}}, grouped);
         add("timeline.organise", {{"auto", true}, {"params", json::array({"nodes/a/position"})}}, call("sequencer.add_keyframe", kKey));
+        // Live mode, MIDI mappings and control channels (ADR-3320).
+        add("project.set_live_mode", {{"live", true}});
+        add("project.set_live_mode", {{"live", false}}, call("project.set_live_mode", {{"live", true}}));
+        const json knob{{"number", 1}, {"parameter", "lights/sun/intensity"}};
+        const auto mapped = [](Rig& r) { return r.ok("midi.list_mappings").at("mappings").at(0).at("id"); };
+        add("midi.add_mapping", knob);
+        c.push_back({"midi.set_mapping", [mapped](Rig& r) { return json{{"id", mapped(r)}, {"max", 3.0}}; },
+                     call("midi.add_mapping", knob)});
+        c.push_back({"midi.remove_mapping", [mapped](Rig& r) { return json{{"id", mapped(r)}}; },
+                     call("midi.add_mapping", knob)});
+        add("midi.add_key_mappings", {{"from", 60}, {"to", 62}, {"control", "key_{note}"}});
+        add("modulation.create_many", {{"routes", json::array({kRoute, kRoute})}});
+        add("midi.set_channel", {{"name", "intensity"}, {"rest", 0.5}});
+        add("midi.remove_channel", {{"name", "intensity"}}, call("midi.set_channel", {{"name", "intensity"}}));
         // Sound, and what follows it.
         add("asset.import_audio", {{"file", song().string()}});
         add("audio.import_stem", {{"file", song().string()}, {"key", "drums"}}, withMusic);

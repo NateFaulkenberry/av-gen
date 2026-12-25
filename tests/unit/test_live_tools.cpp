@@ -1,0 +1,685 @@
+// The live-scene tools (ADR-3320): project.set_live_mode, the midi.* tools, and the route liveness that goes with them.
+// No device is opened: MIDI bytes are injected (ControlHub::injectMidi) and the audio input, where a case needs one, is
+// the synthetic capture backend standing in for the input the person opens.
+
+#include "ai/transaction.hpp"
+#include "api/session.hpp"
+#include "app/ai_edit_sink.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
+#include "app/live_audio_policy.hpp"
+#include "audio/synthetic_capture.hpp"
+#include "control/control_map.hpp"
+#include "control/midi_learn.hpp"
+#include "core/time.hpp"
+#include "support/temp_dir.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace avgen;
+using Catch::Approx;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+// A live engine with no MIDI or OSC opened, a saved empty project, and a session under Studio's undo history.
+struct Rig {
+    fs::path root;
+    app::Engine engine;
+    api::LocalHost host{engine};
+    std::unique_ptr<api::Session> s;
+    app::EditSystem edits;
+    std::unique_ptr<app::EditHistoryTransactionSink> sink;
+    FixedStepClock clock{60.0};
+    bool show = false;
+
+    explicit Rig(app::EngineMode mode = app::EngineMode::Live,
+                 api::HostPolicy policy = api::HostPolicy::Authoring,
+                 api::ClientKind kind = api::ClientKind::StudioAgent)
+        : engine(mode) {
+        static int serial = 0;
+        root = fs::weakly_canonical(testsupport::processTempDir()) / fmt::format("live_tools_{}", ++serial);
+        fs::remove_all(root);
+        fs::create_directories(root);
+        engine.setLiveControl(false);
+        api::SessionOptions o;
+        o.client = api::ClientInfo{kind, "test", "1"};
+        o.permissions.readRoots = {root};
+        o.permissions.writeRoots = {root};
+        o.policy = policy;
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        s->pump();
+        ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+        ok("document.patch", {{"document", "scene"},
+                              {"patch", json::array({{{"op", "add"},
+                                                      {"path", "/lights"},
+                                                      {"value", json::array({{{"name", "sun"}, {"type", "directional"},
+                                                                              {"direction", {0.0, -1.0, 0.0}},
+                                                                              {"intensity", 2.0}}})}}})}});
+        ok("signal.create_source", {{"kind", "macro"},
+                                    {"name", "knobs"},
+                                    {"settings", {{"knobs", json::array({{{"name", "drive"}}})}}}});
+        ok("project.save");
+        edits.attach(&engine);
+        sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, s->transactionSink());
+        REQUIRE(s->setTransactionSink(sink.get()).has_value());
+    }
+    ~Rig() {
+        static_cast<void>(s->setTransactionSink(nullptr));
+        s.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    api::CallResult call(const std::string& tool, const json& args = json::object()) { return s->call(tool, args); }
+    json ok(const std::string& tool, const json& args = json::object()) {
+        const auto r = call(tool, args);
+        INFO(tool << " " << args.dump() << ": " << (r.error ? r.error->message : std::string("ok")));
+        REQUIRE(r.success);
+        return r.result;
+    }
+    // The refusal's message, for a call that must fail.
+    std::string refused(const std::string& tool, const json& args) {
+        const auto r = call(tool, args);
+        INFO(tool << " " << args.dump());
+        REQUIRE_FALSE(r.success);
+        REQUIRE(r.error.has_value());
+        return r.error->message;
+    }
+    void frames(int n = 2) {
+        for (int i = 0; i < n; ++i) {
+            engine.update(engine.tick(clock));
+        }
+    }
+    void cc(int number, int value, int channel = 0) {
+        engine.control().injectMidi(std::array<std::uint8_t, 3>{static_cast<std::uint8_t>(0xB0 | channel),
+                                                                static_cast<std::uint8_t>(number),
+                                                                static_cast<std::uint8_t>(value)});
+        frames();
+    }
+    float base(const std::string& path) {
+        const params::IParameter* p = engine.params().find(path);
+        REQUIRE(p != nullptr);
+        return p->baseComponent(0);
+    }
+    float signal(const std::string& name) {
+        const auto id = engine.signals().find(name);
+        REQUIRE(id.has_value());
+        return engine.signals().value(*id);
+    }
+    fs::path file() const { return root / "piece" / "piece.json"; }
+    json saved() {
+        ok("project.save");
+        std::ifstream in(file());
+        return json::parse(in);
+    }
+    void undo() {
+        REQUIRE(edits.history().undo(engine).ok());
+        frames();
+    }
+    void redo() {
+        REQUIRE(edits.history().redo(engine).ok());
+        frames();
+    }
+    // A mapping as the person makes one in the MIDI panel (Learn).
+    std::string learn(int number, const std::string& parameter) {
+        control::MidiBinding b;
+        b.scope = control::MidiScope::Project;
+        b.number = number;
+        b.target.parameter = parameter;
+        const std::string id = control::commitMidiLearn(engine.control().map(), engine.midiSceneKey(), b,
+                                                        control::MidiLearnCommit::Add);
+        engine.control().mappingsChanged();
+        return id;
+    }
+    json listed(const std::string& id) {
+        for (const json& m : ok("midi.list_mappings").at("mappings")) {
+            if (m.at("id") == id) {
+                return m;
+            }
+        }
+        return json();
+    }
+};
+
+std::string verdict(const api::CallResult& r) { return r.result.at("liveness").at("verdict").get<std::string>(); }
+
+} // namespace
+
+TEST_CASE("a mapping the tools make moves a macro knob, and is the same after save and reload", "[live-tools][adr3320]") {
+    Rig rig;
+    const std::string id = rig.ok("midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}, {"curve", "linear"}})
+                               .at("id");
+    rig.cc(1, 127);
+    CHECK(rig.base("macros/drive") == Approx(1.0f));
+    rig.cc(1, 0);
+    CHECK(rig.base("macros/drive") == Approx(0.0f));
+    const json before = rig.listed(id);
+    CHECK(before.at("madeBy") == "assistant");
+    CHECK(before.at("state") == "active");
+    rig.saved();
+
+    app::Engine reloaded(app::EngineMode::Offline);
+    reloaded.setLiveControl(false);
+    REQUIRE(reloaded.loadProject(rig.file()).has_value());
+    const control::MidiBinding* again = reloaded.control().map().findMidi(id);
+    REQUIRE(again != nullptr);
+    CHECK(control::midiMadeByAssistant(*again));
+    CHECK(control::midiMappingsBlock(reloaded.control().map()) == control::midiMappingsBlock(rig.engine.control().map()));
+    FixedStepClock clock(60.0);
+    reloaded.control().injectMidi(std::array<std::uint8_t, 3>{0xB0, 1, 127});
+    for (int i = 0; i < 2; ++i) {
+        reloaded.update(reloaded.tick(clock));
+    }
+    CHECK(reloaded.params().find("macros/drive")->baseComponent(0) == Approx(1.0f));
+}
+
+TEST_CASE("ranges, notes, pitch bend and pressure reach their targets", "[live-tools][adr3320]") {
+    Rig rig;
+    rig.ok("midi.add_mapping", {{"number", 7}, {"parameter", "lights/sun/intensity"}, {"min", 2.0}, {"max", 10.0},
+                                {"midiChannel", 2}});
+    rig.cc(7, 127, 0); // channel 1: not this mapping's
+    CHECK(rig.base("lights/sun/intensity") == Approx(2.0f));
+    rig.cc(7, 127, 1);
+    CHECK(rig.base("lights/sun/intensity") == Approx(10.0f));
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 48}, {"numberHigh", 59}, {"control", "keys"},
+                                {"velocity", false}});
+    rig.ok("midi.add_mapping", {{"kind", "pitchBend"}, {"control", "bend"}});
+    rig.ok("midi.add_mapping", {{"kind", "pressure"}, {"control", "push"}, {"invert", true}});
+    rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{0x90, 50, 100});
+    rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{0xE0, 0x7F, 0x7F});
+    rig.engine.control().injectMidi(std::array<std::uint8_t, 2>{0xD0, 127});
+    rig.frames();
+    CHECK(rig.signal("control.keys") == Approx(1.0f));
+    CHECK(rig.signal("control.bend") == Approx(1.0f));
+    CHECK(rig.signal("control.push") == Approx(0.0f));
+}
+
+TEST_CASE("a route from a control channel is possible once the channel is declared", "[live-tools][adr3320]") {
+    Rig rig;
+    const json route{{"source", "control.intensity"}, {"target", "lights/sun/intensity"}, {"amount", 1.0}};
+    CHECK_FALSE(rig.call("modulation.create", route).success);
+    rig.ok("midi.set_channel", {{"name", "intensity"}, {"rest", 0.5}});
+    rig.frames();
+    CHECK(rig.signal("control.intensity") == Approx(0.5f));
+    rig.ok("modulation.create", route);
+    rig.ok("midi.add_mapping", {{"number", 20}, {"control", "intensity"}});
+    rig.cc(20, 127);
+    CHECK(rig.signal("control.intensity") == Approx(1.0f));
+    CHECK(rig.saved().at("control").at("channels").at(0).at("name") == "intensity");
+    CHECK(rig.refused("midi.remove_channel", {{"name", "intensity"}}).find("lights/sun/intensity") != std::string::npos);
+}
+
+TEST_CASE("making a project live switches live signals on without opening an input, and undoes",
+          "[live-tools][adr3320]") {
+    Rig rig;
+    const json route{{"source", "response.level"}, {"target", "lights/sun/intensity"}, {"amount", 1.0}};
+    const json noteRoute{{"source", "notes.velocity"}, {"target", "macros/drive"}, {"amount", 1.0}};
+    {
+        const auto made = rig.call("modulation.create", route);
+        REQUIRE(made.success);
+        CHECK(verdict(made) == "dead");
+        CHECK(made.result.at("liveness").dump().find("project.set_live_mode") != std::string::npos);
+        const auto notes = rig.call("modulation.create", noteRoute);
+        CHECK(verdict(notes) == "dead");
+        const json signals = rig.ok("signal.list", {{"query", "response.level"}}).at("signals");
+        CHECK(signals.at(0).contains("cannotRun"));
+    }
+    const json notLive = rig.saved();
+    CHECK_FALSE(notLive.contains("sonic"));
+    CHECK_FALSE(rig.engine.liveSonic());
+
+    const json on = rig.ok("project.set_live_mode", {{"live", true}});
+    CHECK(on.at("live") == true);
+    CHECK(on.at("liveInputRunning") == true);
+    CHECK(on.at("audioInput").is_null());
+    CHECK(on.at("next").get<std::string>().find("Show setup") != std::string::npos);
+    CHECK(rig.engine.liveSonic());
+    CHECK(rig.engine.liveSonicFromEdit());
+    CHECK_FALSE(rig.engine.hasLiveInput());
+    CHECK_FALSE(rig.engine.isPlaying());
+    for (const json& r : rig.ok("modulation.list").at("routes")) {
+        INFO(r.dump());
+        CHECK(r.at("liveness").at("verdict") == "live");
+    }
+    CHECK_FALSE(rig.ok("signal.list", {{"query", "response.level"}}).at("signals").at(0).contains("cannotRun"));
+    CHECK(rig.saved().at("sonic").at("live") == true);
+
+    // notes.* move from injected MIDI at once; response.* move once there is audio, which is the person's to open (here
+    // the synthetic backend).
+    rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{0x90, 60, 100});
+    rig.frames();
+    CHECK(rig.signal("notes.active") == 1.0f);
+    CHECK(rig.signal("notes.velocity") > 0.5f);
+    audio::SyntheticCaptureConfig config;
+    config.realtime = false;
+    auto backend = std::make_unique<audio::SyntheticCapture>(config);
+    audio::SyntheticCapture* device = backend.get();
+    REQUIRE(rig.engine.useAudioInputBackend(std::move(backend)).has_value());
+    float heard = 0.0f;
+    for (int i = 0; i < 180 && heard <= 0.0f; ++i) {
+        device->pump(6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        rig.frames(1);
+        heard = rig.signal("response.level");
+    }
+    CHECK(heard > 0.0f);
+    rig.engine.stopAudioInput();
+
+    rig.undo(); // the live mode (the synthetic input was not an edit)
+    CHECK_FALSE(rig.engine.liveSonic());
+    CHECK_FALSE(rig.engine.projectIsLive());
+    CHECK_FALSE(rig.saved().contains("sonic"));
+    rig.redo();
+    CHECK(rig.engine.projectIsLive());
+    CHECK(rig.engine.liveSonic());
+    CHECK(rig.engine.liveSonicFromEdit());
+    CHECK_FALSE(rig.engine.hasLiveInput());
+    rig.ok("project.set_live_mode", {{"live", false}});
+    CHECK_FALSE(rig.engine.liveSonic());
+    CHECK_FALSE(rig.saved().contains("sonic"));
+    rig.undo();
+    CHECK(rig.engine.liveSonic());
+}
+
+TEST_CASE("a person's own switch of live input still opens the saved input; an edit's never does",
+          "[live-tools][adr3320]") {
+    // The application opens this machine's saved capture device only when this says so.
+    CHECK(app::liveSonicOpensSavedInput(false, false, false, "Interface"));
+    Rig rig;
+    rig.ok("project.set_live_mode", {{"live", true}});
+    CHECK(rig.engine.liveSonicFromEdit());
+    REQUIRE(rig.engine.setLiveSonic(false).has_value()); // Show setup, off and on again
+    REQUIRE(rig.engine.setLiveSonic(true).has_value());
+    CHECK_FALSE(rig.engine.liveSonicFromEdit());
+}
+
+TEST_CASE("a headless session makes the project live without any input", "[live-tools][adr3320]") {
+    Rig rig(app::EngineMode::Offline);
+    const json on = rig.ok("project.set_live_mode", {{"live", true}});
+    CHECK(on.at("liveInputRunning") == false);
+    CHECK_FALSE(rig.engine.hasLiveInput());
+    const auto made = rig.call("modulation.create", {{"source", "response.level"}, {"target", "lights/sun/intensity"}});
+    REQUIRE(made.success);
+    CHECK(verdict(made) == "hazard"); // runs when played live, holds still in a render
+    CHECK(made.result.at("liveness").dump().find("played live") != std::string::npos);
+    CHECK_FALSE(rig.engine.control().status().midiOpen);
+}
+
+TEST_CASE("devices, the rig, OSC and app actions are refused", "[live-tools][adr3320]") {
+    Rig rig;
+    const json good{{"number", 1}, {"parameter", "macros/drive"}};
+    const auto with = [&](const char* key, json value) {
+        json args = good;
+        args[key] = std::move(value);
+        return rig.refused("midi.add_mapping", args);
+    };
+    CHECK(with("device", "1234").find("device") != std::string::npos);
+    CHECK(with("deviceName", "Launchpad").find("device") != std::string::npos);
+    CHECK(with("source", "Launchpad").find("device") != std::string::npos);
+    CHECK(with("action", "transport.play").find("app action") != std::string::npos);
+    CHECK(with("action", "live.next-scene").find("app action") != std::string::npos);
+    CHECK(with("scope", "rig").find("rig") != std::string::npos);
+    CHECK(with("port", 9100).find("OSC") != std::string::npos);
+    CHECK(with("bind", "0.0.0.0").find("OSC") != std::string::npos);
+    CHECK(with("feedbackHost", "10.0.0.2").find("OSC") != std::string::npos);
+    CHECK_FALSE(rig.call("midi.add_mapping", {{"number", 1}, {"kind", "program"}, {"control", "x"}}).success);
+    CHECK(rig.engine.control().map().midiUser.empty());
+    for (const char* path : {"/control", "/sonic"}) {
+        const auto r = rig.call("document.patch",
+                                {{"document", "project"},
+                                 {"patch", json::array({{{"op", "add"}, {"path", path}, {"value", json::object({{"live", true}})}}})}});
+        REQUIRE_FALSE(r.success);
+        CHECK((r.error->message + r.error->recovery).find(path == std::string("/sonic") ? "project.set_live_mode" : "midi.") !=
+              std::string::npos);
+    }
+}
+
+TEST_CASE("the person's mappings are changed or taken over only by name", "[live-tools][adr3320]") {
+    Rig rig;
+    const std::string mine = rig.learn(1, "macros/drive");
+    CHECK(rig.listed(mine).at("madeBy") == "person");
+    // A scene-scope mapping of the same control to the same place would shadow the project one.
+    const json taking{{"number", 1}, {"parameter", "macros/drive"}, {"scope", "scene"}, {"max", 0.5}};
+    CHECK(rig.refused("midi.add_mapping", taking).find(mine) != std::string::npos);
+    CHECK(rig.listed(mine).at("state") == "active");
+    // The same control to another place: both apply, and the result says so.
+    const auto beside = rig.call("midi.add_mapping", {{"number", 1}, {"parameter", "lights/sun/intensity"}});
+    REQUIRE(beside.success);
+    CHECK(rig.listed(mine).at("state") == "active");
+    REQUIRE_FALSE(beside.warnings.empty());
+    CHECK(beside.warnings.front().message.find(mine) != std::string::npos);
+    // Asked for by id: taken over (switched off, not deleted).
+    json asked = taking;
+    asked["replaces"] = json::array({mine});
+    rig.ok("midi.add_mapping", asked);
+    CHECK(rig.listed(mine).at("state") != "active");
+    rig.undo();
+    CHECK(rig.listed(mine).at("state") == "active");
+
+    // Changing or removing it needs its id, and keeps it the person's.
+    rig.ok("midi.set_mapping", {{"id", mine}, {"max", 0.25}});
+    CHECK(rig.listed(mine).at("madeBy") == "person");
+    rig.ok("midi.remove_mapping", {{"id", mine}});
+    CHECK(rig.listed(mine).is_null());
+    rig.undo();
+    CHECK(rig.listed(mine).at("max") == Approx(0.25));
+
+    // An assistant mapping the person then edits becomes theirs.
+    const std::string theirs = rig.ok("midi.add_mapping", {{"number", 9}, {"parameter", "macros/drive"}}).at("id");
+    rig.engine.control().map().findMidi(theirs)->invert = true;
+    CHECK(rig.listed(theirs).at("madeBy") == "person");
+    CHECK(rig.refused("midi.add_mapping", {{"number", 9}, {"parameter", "macros/drive"}, {"scope", "scene"}})
+              .find(theirs) != std::string::npos);
+
+    // The rig is never written, not even to make room.
+    control::MidiBinding rigged;
+    rigged.id = "m-rig";
+    rigged.scope = control::MidiScope::Rig;
+    rigged.number = 30;
+    rigged.target.parameter = "macros/drive";
+    rig.engine.control().setRig({rigged});
+    rig.frames();
+    CHECK(rig.refused("midi.add_mapping", {{"number", 30}, {"parameter", "macros/drive"}}).find("m-rig") !=
+          std::string::npos);
+    CHECK_FALSE(rig.call("midi.set_mapping", {{"id", "m-rig"}, {"max", 0.1}}).success);
+    CHECK_FALSE(rig.call("midi.remove_mapping", {{"id", "m-rig"}}).success);
+    CHECK(rig.engine.control().rig().size() == 1);
+}
+
+TEST_CASE("undo and a rollback leave the person's later mappings alone", "[live-tools][adr3320]") {
+    Rig rig;
+    const json before = ai::SnapshotStore::captureDocument(rig.engine);
+    const std::string ours = rig.ok("midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}}).at("id");
+    const std::string learned = rig.learn(40, "lights/sun/intensity");
+    rig.undo();
+    CHECK(rig.listed(ours).is_null());
+    CHECK(rig.listed(learned).at("madeBy") == "person");
+    rig.redo();
+    CHECK(rig.listed(ours).at("madeBy") == "assistant");
+    CHECK(rig.listed(learned).at("state") == "active");
+    REQUIRE(ai::SnapshotStore::applyDocument(rig.engine, before).has_value());
+    CHECK(rig.listed(ours).is_null());
+    CHECK(rig.listed(learned).at("state") == "active");
+}
+
+TEST_CASE("the live tools are refused during a show, and listing is not", "[live-tools][adr3320]") {
+    Rig rig(app::EngineMode::Live, api::HostPolicy::Live);
+    rig.host.setShowState([] {
+        api::ShowState s;
+        s.active = true;
+        s.reasons.push_back(api::ShowReason::Output);
+        return s;
+    });
+    for (const auto& [tool, args] : std::vector<std::pair<std::string, json>>{
+             {"project.set_live_mode", {{"live", true}}},
+             {"midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}}},
+             {"midi.set_mapping", {{"id", "x"}}},
+             {"midi.remove_mapping", {{"id", "x"}}},
+             {"midi.add_key_mappings", {{"from", 21}, {"to", 22}, {"control", "k_{note}"}}},
+             {"modulation.create_many", {{"routes", json::array({{{"source", "audio.bass"}, {"target", "lights/sun/intensity"}}})}}},
+             {"midi.set_channel", {{"name", "a"}}},
+             {"midi.remove_channel", {{"name", "a"}}}}) {
+        const auto r = rig.call(tool, args);
+        INFO(tool);
+        REQUIRE_FALSE(r.success);
+        CHECK(r.error->message.find("live show") != std::string::npos);
+    }
+    rig.ok("midi.list_mappings");
+}
+
+TEST_CASE("a project that uses none of this saves as before", "[live-tools][adr3320]") {
+    Rig rig;
+    const json saved = rig.saved();
+    CHECK_FALSE(saved.contains("sonic"));
+    CHECK_FALSE(saved.contains("control"));
+    CHECK(rig.engine.projectBlock("midiMappings").is_null());
+    CHECK(rig.engine.projectBlock("sonic").is_null());
+}
+
+namespace {
+
+// 88 point lights, a macro knob for each key of a piano, and the three targets each key's routes drive.
+struct Piano {
+    static constexpr int kFirst = 21;
+    static constexpr int kLast = 108;
+    Rig rig;
+
+    Piano() {
+        json lights = json::array();
+        json knobs = json::array();
+        for (int n = kFirst; n <= kLast; ++n) {
+            lights.push_back({{"name", fmt::format("l{}", n)}, {"type", "point"}, {"position", {0.0, 1.0, 0.0}},
+                              {"intensity", 1.0}, {"range", 5.0}});
+            knobs.push_back({{"name", fmt::format("key_{}", n)}, {"default", 0.0}}); // a key at rest is 0
+        }
+        rig.ok("document.patch", {{"document", "scene"},
+                                  {"patch", json::array({{{"op", "replace"}, {"path", "/lights"}, {"value", lights}}})}});
+        rig.ok("signal.create_source", {{"kind", "macro"}, {"name", "keys"}, {"settings", {{"knobs", knobs}}}});
+        rig.frames();
+    }
+    static std::vector<std::string> targets(int note) {
+        return {fmt::format("lights/l{}/intensity", note), fmt::format("lights/l{}/range", note),
+                fmt::format("lights/l{}/angularSize", note)};
+    }
+    static json routes() {
+        json out = json::array();
+        for (int n = kFirst; n <= kLast; ++n) {
+            for (const std::string& target : targets(n)) {
+                out.push_back({{"source", fmt::format("macro.key_{}", n)}, {"target", target}, {"amount", 2.0}});
+            }
+        }
+        return out;
+    }
+    std::vector<float> values() {
+        std::vector<float> out;
+        for (int n = kFirst; n <= kLast; ++n) {
+            for (const std::string& target : targets(n)) {
+                const params::IParameter* p = rig.engine.params().find(target);
+                REQUIRE(p != nullptr);
+                out.push_back(p->finalComponent(0));
+            }
+        }
+        return out;
+    }
+    void note(int number, bool down) {
+        rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{static_cast<std::uint8_t>(down ? 0x90 : 0x80),
+                                                                    static_cast<std::uint8_t>(number),
+                                                                    static_cast<std::uint8_t>(down ? 127 : 0)});
+    }
+    // Exactly the targets of `held` have moved from `rest`.
+    void checkMoved(const std::vector<float>& rest, const std::vector<int>& held) {
+        const std::vector<float> now = values();
+        std::vector<std::string> wrong;
+        for (int n = kFirst; n <= kLast; ++n) {
+            const bool down = std::find(held.begin(), held.end(), n) != held.end();
+            for (std::size_t t = 0; t < 3; ++t) {
+                const std::size_t i = static_cast<std::size_t>(n - kFirst) * 3 + t;
+                if ((std::abs(now[i] - rest[i]) > 1e-4f) != down) {
+                    wrong.push_back(fmt::format("{} {} -> {}", targets(n)[t], rest[i], now[i]));
+                }
+            }
+        }
+        INFO(fmt::format("{}", fmt::join(wrong, "; ")));
+        CHECK(wrong.empty());
+    }
+    double millisecondsPerFrame(int frames) {
+        const auto start = std::chrono::steady_clock::now();
+        rig.frames(frames);
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / frames;
+    }
+};
+
+} // namespace
+
+TEST_CASE("each of 88 piano keys drives its own effects, set up in two calls", "[live-tools][adr3320]") {
+    Piano piano;
+    Rig& rig = piano.rig;
+    const double bare = piano.millisecondsPerFrame(200);
+
+    const json mapped = rig.ok("midi.add_key_mappings",
+                               {{"from", 21}, {"to", 108}, {"parameter", "macros/key_{note}"}});
+    CHECK(mapped.at("added") == 88);
+    CHECK(mapped.at("mappings").at(39).at("note") == 60);
+    CHECK(mapped.at("mappings").at(39).at("to") == "macros/key_60");
+    const auto made = rig.call("modulation.create_many", {{"routes", Piano::routes()}});
+    REQUIRE(made.success);
+    CHECK(made.result.at("added") == 264);
+    CHECK(made.result.at("live") == 264);
+    CHECK(made.result.at("notLive").empty());
+    CHECK(rig.engine.control().map().midiUser.size() == 88);
+    rig.frames();
+    const std::vector<float> rest = piano.values();
+    const int routesBefore = rig.ok("modulation.list").at("total").get<int>() - 264;
+
+    piano.note(60, true); // a short note
+    rig.frames(1);
+    piano.note(60, false);
+    rig.frames(2);
+    piano.checkMoved(rest, {});
+
+    piano.note(60, true); // a held note
+    rig.frames(30);
+    piano.checkMoved(rest, {60});
+    piano.note(60, false);
+    rig.frames(2);
+    piano.checkMoved(rest, {});
+
+    const std::vector<int> chord{48, 52, 55, 60, 64};
+    for (const int n : chord) {
+        piano.note(n, true);
+    }
+    rig.frames(2);
+    piano.checkMoved(rest, chord);
+    piano.note(55, false); // one key up: the rest of the chord stays
+    rig.frames(2);
+    piano.checkMoved(rest, {48, 52, 60, 64});
+    for (const int n : chord) {
+        piano.note(n, false);
+    }
+    rig.frames(2);
+    piano.checkMoved(rest, {});
+
+    std::vector<int> all;
+    for (int n = Piano::kFirst; n <= Piano::kLast; ++n) {
+        all.push_back(n);
+        piano.note(n, true);
+    }
+    rig.frames(2);
+    piano.checkMoved(rest, all);
+    const double held = piano.millisecondsPerFrame(200);
+    // Every key struck again every frame: the MIDI step at its busiest.
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) {
+        for (const int n : all) {
+            piano.note(n, i % 2 == 0);
+        }
+        rig.frames(1);
+    }
+    const double busy =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 100.0;
+    for (const int n : all) {
+        piano.note(n, false);
+    }
+    rig.frames(2);
+    piano.checkMoved(rest, {});
+    WARN(fmt::format("frame cost, ms: {:.3f} with no mappings or routes, {:.3f} with 88 keys held, 264 routes, "
+                     "{:.3f} with 88 note messages every frame",
+                     bare, held, busy));
+
+    // A tap whose two messages arrive within one frame.
+    piano.note(60, true);
+    piano.note(60, false);
+    float highest = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        rig.frames(1);
+        highest = std::max(highest, rig.engine.params().find("lights/l60/intensity")->finalComponent(0));
+    }
+    WARN(fmt::format("on and off in one frame: the target reached {} (rest {})", highest, rest[39 * 3]));
+
+    // Saving while a key is held.
+    piano.note(60, true);
+    rig.frames(2);
+    const json saved = rig.saved();
+    WARN("saved macros/key_60 while the key is down: "
+         << saved.at("parameters").value("macros/key_60", json()).dump());
+    piano.note(60, false);
+    rig.frames(2);
+
+    rig.undo(); // the routes, one step
+    CHECK(rig.ok("modulation.list").at("total") == routesBefore);
+    rig.undo(); // the mappings, one step
+    CHECK(rig.engine.control().map().midiUser.empty());
+}
+
+TEST_CASE("key mappings and bulk routes are all or nothing", "[live-tools][adr3320]") {
+    Rig rig;
+    const auto before = rig.ok("modulation.list").at("total").get<int>(); // a new project's own routes
+    rig.ok("signal.create_source", {{"kind", "macro"},
+                                    {"name", "keys"},
+                                    {"settings", {{"knobs", json::array({{{"name", "key_60"}}, {{"name", "key_61"}}})}}}});
+    CHECK(rig.refused("midi.add_key_mappings", {{"from", 60}, {"to", 62}, {"parameter", "macros/key_{note}"}})
+              .find("note 62") != std::string::npos);
+    CHECK(rig.engine.control().map().midiUser.empty());
+    CHECK_FALSE(rig.call("midi.add_key_mappings", {{"from", 60}, {"to", 61}, {"parameter", "macros/key_60"}}).success);
+    CHECK_FALSE(rig.call("midi.add_key_mappings", {{"from", 60}, {"to", 61}, {"control", "k_{note}"}, {"device", "x"}})
+                    .success);
+
+    // The person's mapping on one of the keys stops the whole call unless it is named.
+    const std::string mine = rig.learn(5, "macros/key_61");
+    rig.engine.control().map().findMidi(mine)->kind = control::MidiBindKind::Note;
+    rig.engine.control().map().findMidi(mine)->number = 61;
+    rig.engine.control().mappingsChanged();
+    const json taking{{"from", 60}, {"to", 61}, {"parameter", "macros/key_{note}"}, {"scope", "scene"}};
+    CHECK(rig.refused("midi.add_key_mappings", taking).find(mine) != std::string::npos);
+    CHECK(rig.engine.control().map().midiUser.size() == 1);
+    json asked = taking;
+    asked["replaces"] = json::array({mine});
+    rig.ok("midi.add_key_mappings", asked);
+    CHECK(rig.engine.control().map().midiUser.size() == 3);
+    rig.undo();
+    CHECK(rig.engine.control().map().midiUser.size() == 1);
+
+    // Channels are declared by the call, and go with its undo.
+    rig.ok("midi.add_key_mappings", {{"from", 60}, {"to", 62}, {"control", "tap_{note}"}, {"kind", "noteEvent"}});
+    rig.ok("midi.add_key_mappings", {{"from", 70}, {"to", 72}, {"control", "key_{note}"}});
+    CHECK(rig.saved().at("control").at("channels").size() >= 3);
+    CHECK(rig.ok("signal.list", {{"query", "control.key_71"}}).at("signals").size() == 1);
+    rig.undo();
+    rig.undo();
+    CHECK_FALSE(rig.saved().at("control").contains("channels"));
+
+    const json good{{"source", "macro.key_60"}, {"target", "lights/sun/intensity"}};
+    const json bad{{"source", "macro.key_60"}, {"target", "lights/nowhere/intensity"}};
+    CHECK(rig.refused("modulation.create_many", {{"routes", json::array({good, bad})}}).find("route 1") !=
+          std::string::npos);
+    CHECK(rig.ok("modulation.list").at("total") == before);
+    // A route that would not run is added and listed with why, as modulation.create does it.
+    const json still{{"source", "response.level"}, {"target", "lights/sun/intensity"}};
+    const json out = rig.ok("modulation.create_many", {{"routes", json::array({good, still})}});
+    CHECK(out.at("added") == 2);
+    CHECK(out.at("live") == 1);
+    REQUIRE(out.at("notLive").size() == 1);
+    CHECK(out.at("notLive").at(0).at("index") == before + 1);
+    CHECK(out.at("notLive").at(0).at("reason").get<std::string>().find("project.set_live_mode") != std::string::npos);
+    rig.undo();
+    CHECK(rig.ok("modulation.list").at("total") == before);
+}

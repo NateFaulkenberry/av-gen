@@ -380,6 +380,7 @@ ui::SequencePanel* Driver::sequencePanel() { return app_.panel_ != nullptr ? &ap
 ContactSoundPreview::State Driver::contactSounds() const { return app_.contactSounds_.state(); }
 
 Engine* Driver::engine() { return app_.engine_.get(); }
+void Driver::setSavedAudioInput(const std::string& name) { app_.settings_.live.audioInput = name; }
 std::vector<std::string> Driver::historyLabels() const { return app_.edits_.history().labels(); }
 std::string Driver::newestAuthor() const {
     const auto entries = app_.edits_.history().undoEntries();

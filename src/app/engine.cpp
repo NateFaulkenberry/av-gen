@@ -1496,6 +1496,7 @@ void Engine::rebind() {
     {
         scene::LivenessInputs inputs = livenessInputs();
         inputs.judgeSilence = false; // "no audio yet" is the load's question, not the bind's
+        inputs.judgeLiveSignals = false;
         const scene::SceneLivenessFacts facts(inputs);
         modulator_.setLivenessFacts(livenessReady_ ? &facts : nullptr);
         const auto bound = modulator_.bind(bus_, params_);
@@ -1553,6 +1554,10 @@ scene::LivenessInputs Engine::livenessInputs() const {
                   projectIsLive();
     in.hasTempo = in.hasAudio || tempoOverride_.available || embeddedTempo_.available;
     in.offline = mode_ == EngineMode::Offline;
+    in.liveInputRunning = liveSonic_.running(); // ADR-3320
+    in.projectLive = projectIsLive();
+    in.hasSongCharacter = sonic_ != nullptr && track_ != nullptr && !track_->empty();
+    in.hasSongNotes = sonic_ != nullptr && !sonic_->notes.notes.empty();
     // ADR-916: the tear rule asks whether anything lifts a water's tear amount.
     in.modulator = &modulator_;
     in.timeline = &timeline_;
@@ -6535,6 +6540,7 @@ void Engine::startRunner() {
 }
 
 Result<void> Engine::setLiveSonic(bool enabled) {
+    liveSonicFromEdit_ = false; // ADR-3320: somebody's own switch; `applySonicBlock` marks an edit's after this
     if (!enabled) {
         if (liveSonic_.running()) {
             liveSonic_.end();
@@ -6564,6 +6570,37 @@ Result<void> Engine::setLiveSonic(bool enabled) {
     liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     log::info("sonic: live input on ({}; audio: {})", sonic_ ? "the project's character" : "the default character",
               input_ ? input_->deviceName() : (runner_ ? std::string("the playing file") : std::string("none yet")));
+    return {};
+}
+
+Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::filesystem::path& dir) {
+    if (value == sonicBlockJson(dir)) {
+        return {}; // unchanged: a rollback never switches what a person switched by hand
+    }
+    const bool wasLive = projectIsLive();
+    if (auto r = setSonic(value, dir); !r) {
+        return r;
+    }
+    if (projectIsLive() != wasLive && mode_ == EngineMode::Live) {
+        if (!projectIsLive()) {
+            if (auto r = setLiveSonic(false); !r) {
+                return r;
+            }
+        } else if (!liveSonic_.running()) {
+            if (auto r = setLiveSonic(true); !r) {
+                return r;
+            }
+            liveSonicFromEdit_ = true; // ADR-3320: the input is the person's to open
+        }
+    }
+    if (!sonic_ && !liveSonic_.running()) {
+        // The response controls exist only while the project is live, so that going back leaves nothing behind.
+        for (const char* leaf : {"sensitivity", "transient", "sustain", "attack", "release"}) {
+            params_.remove(std::string("sonic/response/") + leaf);
+        }
+    }
+    rebind();
+    refreshTransport(); // a live project's transport is endless (ADR-1342)
     return {};
 }
 
