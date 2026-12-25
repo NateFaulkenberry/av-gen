@@ -801,6 +801,9 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         const api::CallResult closed = rig.session->call("project.close", json{{"ifDirty", "discard"}});
         INFO(closed.toWire().dump());
         REQUIRE(closed.success);
+        // It really closed: the session holds the new, empty project, and the file that was open is named as closed.
+        CHECK(closed.result.at("closed").is_string());
+        CHECK(rig.session->call("project.close", json{{"ifDirty", "discard"}}).result.at("closed").is_null());
         // The job runs on its own snapshot of the project: closing it neither hangs nor harms the job. Step on while the
         // compile is in flight, then stop it and check that nothing was left behind.
         prepareFor(id, 1000.0);
@@ -812,6 +815,23 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         }
         CHECK(rig.session->jobs().get(id)->state == api::JobState::Cancelled);
         CHECK(filesUnder(rig.root / "seq-b") == 0);
+    }
+    SECTION("the project closed and nobody cancels the job") {
+        const std::string id = startSequence("seq-d");
+        prepareFor(id, 1500.0);
+        const api::CallResult closed = rig.session->call("project.close", json{{"ifDirty", "discard"}});
+        INFO(closed.toWire().dump());
+        REQUIRE(closed.success);
+        CHECK(closed.result.at("closed").is_string());
+        const auto began = Clock::now();
+        while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+            step();
+            REQUIRE(since(began) < 600'000.0);
+        }
+        // The job renders from its own snapshot of the project: closing the project does not stop it or change it.
+        CHECK(rig.session->jobs().get(id)->state == api::JobState::Succeeded);
+        CHECK(filesUnder(rig.root / "seq-d") >= 24);
+        WARN("a job whose project was closed finished in " << since(began) << " ms");
     }
     SECTION("the host quits") {
         const std::string id = startSequence("seq-c");
