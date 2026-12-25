@@ -109,6 +109,7 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
         if (auto r = engine.setCompositionJson(engine.sceneFromHistory(*composition)); !r) {
             return r;
         }
+        engine.settleRereadScene(); // ADR-3242: the characters stay where the playhead has them
         // The composition's own parameters exist again but hold the values the *document* gave
         // them, not the ones the snapshot recorded, so the parameter half is applied a second time
         // over the top. Cheap, and it is the difference between restoring a scene and restoring a

@@ -653,6 +653,48 @@ TEST_CASE("Characters stand where a scrub puts them after an undo that reads the
     CHECK(glm::distance(stands(), there) < 1e-4f);
 }
 
+TEST_CASE("Characters stand where a scrub puts them after an edit is refused and rolled back", "[api][undo][adr3242]") {
+    Rig rig(api::ClientKind::Test);
+    rig.music();
+    rig.ok("document.patch",
+           patchOf("scene", json::array({op("add", "/entities", json::array({{{"name", "walker"}, {"node", "b"}, {"seed", 7},
+                                                                              {"behaviors", json::array({{{"kind", "wander"}, {"speed", 2.0}, {"radius", 12.0}}})}}}))})));
+    const auto frameAt = [&](double seconds) {
+        FrameTime t;
+        t.renderTime = seconds;
+        t.deltaTime = 0.0;
+        rig.engine.update(t);
+    };
+    const auto stands = [&] {
+        const scene::Composition& comp = *rig.engine.composition();
+        return comp.nodeWorldTransform(*comp.findNode("b")).position;
+    };
+    frameAt(0.0);
+    const glm::vec3 start = stands();
+    rig.engine.seekSeconds(4.0);
+    frameAt(4.0);
+    const glm::vec3 there = stands();
+    REQUIRE(glm::distance(start, there) > 0.5f);
+    const json before = ai::SnapshotStore::captureDocument(rig.engine);
+
+    SECTION("a refused transaction") {
+        const std::string id = rig.ok("transaction.begin", {{"label", "Add a lamp"}}).at("id").get<std::string>();
+        api::CallOptions in;
+        in.transaction = id;
+        REQUIRE(rig.s->call("scene.create_node", {{"kind", "group"}, {"name", "lamp"}}, in).success);
+        REQUIRE(rig.engine.composition()->findNode("lamp") != nullptr);
+        REQUIRE(rig.s->call("transaction.rollback", {{"id", id}}).success);
+        CHECK(rig.engine.composition()->findNode("lamp") == nullptr);
+    }
+    SECTION("a point kept earlier") {
+        REQUIRE(ai::SnapshotStore::applyDocument(rig.engine, before).has_value());
+    }
+    CHECK(rig.engine.transport().positionSeconds() == 4.0);
+    frameAt(4.0);
+    CHECK(glm::distance(stands(), there) < 1e-4f);
+    CHECK(differences(before, ai::SnapshotStore::captureDocument(rig.engine)) == "");
+}
+
 TEST_CASE("A background colour is changed, undone and redone in the scene that stands", "[api][undo][adr3242]") {
     Rig rig(api::ClientKind::Test);
     const scene::Composition* const standing = rig.engine.composition();
