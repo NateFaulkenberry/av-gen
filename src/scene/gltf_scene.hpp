@@ -32,6 +32,8 @@ public:
     [[nodiscard]] Scene& scene() override { return scene_; }
 
     [[nodiscard]] const std::filesystem::path& path() const { return path_; }
+    // The same file is somewhere else now. Nothing is read again.
+    void setPath(std::filesystem::path path) { path_ = std::move(path); }
     [[nodiscard]] glm::vec3 boundsCenter() const { return center_; }
     [[nodiscard]] float boundsRadius() const { return radius_; }
     [[nodiscard]] float currentAngle() const { return angle_; }

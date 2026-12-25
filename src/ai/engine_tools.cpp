@@ -2,6 +2,7 @@
 #include "ai/creative_direction_tools.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "api/asset_root.hpp"
+#include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
@@ -1154,36 +1155,32 @@ std::expected<std::filesystem::path, ToolError> keepInProject(ToolContext& ctx, 
         }
         sidecars = std::move(*named);
     }
-    std::error_code ec;
-    std::filesystem::create_directories(*dirChecked, ec);
-    const auto hash = sha256File(file);
-    if (!hash) {
-        return std::unexpected(ToolError{ToolErrorCode::Unavailable, hash.error().message, "", nullptr});
-    }
-    std::filesystem::path target = *dirChecked / file.filename();
-    for (int n = 2; std::filesystem::exists(target, ec); ++n) {
-        if (const auto there = sha256File(target); there && *there == *hash) {
-            ctx.noteUsedFile(target);
-            return target;
-        }
-        target = *dirChecked / fmt::format("{}-{}{}", file.stem().string(), n, file.extension().string());
-    }
-    if (!copyIntoProject(ctx, file, target, ec)) {
-        return std::unexpected(ToolError{ToolErrorCode::Unavailable,
-                                         fmt::format("cannot copy '{}' into the project: {}", file.string(), ec.message()), "",
-                                         nullptr});
-    }
+    // ADR-3278: in a place where each of them fits, so a model never finds another model's picture under its own name.
+    std::vector<std::filesystem::path> beside;
     for (const api::GltfSidecar& sidecar : sidecars) {
-        const auto side = target.parent_path() / sidecar.uri;
-        if (std::filesystem::exists(side, ec)) {
+        beside.push_back(sidecar.uri);
+    }
+    const std::filesystem::path target = api::placeForCopy(*dirChecked, file, std::move(beside));
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies{{file, target}};
+    for (const api::GltfSidecar& sidecar : sidecars) {
+        copies.emplace_back(sidecar.file, target.parent_path() / sidecar.uri);
+    }
+    for (const auto& [from, to] : copies) { // each where it really is: the folder can hold a link further down
+        if (const auto may = ctx.paths().forWrite(to.string()); !may) {
+            return std::unexpected(may.error());
+        }
+    }
+    for (const auto& [from, to] : copies) {
+        std::error_code ec;
+        if (std::filesystem::exists(to, ec)) {
+            ctx.noteUsedFile(to); // the same bytes
             continue;
         }
-        std::filesystem::create_directories(side.parent_path(), ec);
-        if (!copyIntoProject(ctx, sidecar.file, side, ec)) {
+        std::filesystem::create_directories(to.parent_path(), ec);
+        if (!copyIntoProject(ctx, from, to, ec)) {
             return std::unexpected(ToolError{ToolErrorCode::Unavailable,
-                                             fmt::format("cannot copy '{}' into the project: {}", sidecar.file.string(),
-                                                         ec.message()),
-                                             "", nullptr});
+                                             fmt::format("cannot copy '{}' into the project: {}", from.string(), ec.message()), "",
+                                             nullptr});
         }
     }
     return target;
@@ -1273,16 +1270,6 @@ bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
         return true;
     }
     return std::filesystem::absolute(a, ec).lexically_normal() == std::filesystem::absolute(b, ec).lexically_normal();
-}
-
-bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
-    std::error_code ec;
-    if (std::filesystem::file_size(a, ec) != std::filesystem::file_size(b, ec) || ec) {
-        return false;
-    }
-    const auto ha = sha256File(a);
-    const auto hb = sha256File(b);
-    return ha && hb && *ha == *hb;
 }
 
 // ADR-2171, ADR-3091: the folders that belong to a project whole, whatever names the files in them -- assets/ (imports, the
@@ -2731,7 +2718,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 bool sidecarsMatch = true;
                 for (std::size_t i = 0; isGltf && i < dependencies.size(); ++i) {
                     const std::filesystem::path beside = entry.path().parent_path() / dependencyRel[i];
-                    if (!std::filesystem::is_regular_file(beside, ec) || !sameBytes(dependencies[i], beside)) {
+                    if (!std::filesystem::is_regular_file(beside, ec) || !api::sameBytes(dependencies[i], beside)) {
                         sidecarsMatch = false;
                     }
                 }

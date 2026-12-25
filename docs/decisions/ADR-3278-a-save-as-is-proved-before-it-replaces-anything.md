@@ -24,6 +24,14 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
 - **Each copied model brings every file it names**, also one that another model has brought already: a model looks from its own folder. A
   file it names in a folder next to its own keeps that place, below the folder the model is given. The reader opens a model without its
   pictures and only warns, so the proof asks for each of them, and a Save As that would leave one behind is refused.
+- **An exported bundle is a Save As that nobody moves into** (`Engine::exportBundle`, `SaveAsOptions::keepSession`): the same copying,
+  the same proof and the same swap, and then the session is put back. It had a copier of its own, which knew only the files lying directly
+  beside a `.gltf`, put them all in one folder by name, and wrote a project with whatever it had. A file that is missing refuses a
+  bundle, because whoever gets it has only what is in it; a picture a model was already without does not. The bundle's layout is
+  now the one a Save As makes: the scene is `project.scene.json`, beside `project.json`, and no longer in `assets/`.
+- **There is one rule for where a copied file goes** (`api::placeForCopy`): a free name, or the same bytes, with every file a model names
+  fitting too. `scene.create_node` uses it for a model from outside the project. It put them all in `assets/models/` and kept a file that
+  was there already under a picture's name, so the second model was drawn with the first one's picture.
 - **What was missing already does not stop a Save As**, unless the scene cannot open whole without it. The result lists it, and Studio says it
   once. In that one case Save As is refused, and an ordinary Save still keeps the work: the scene goes on naming the file, and is whole again
   when the file is back. If that save also moves the scene, the session cannot read it again; it keeps what it has loaded and writes the new
@@ -50,7 +58,8 @@ An ordinary save wrote a project that pointed at a scene file that was gone.
 ## Consequences
 
 - A Save As reads the new scene once more, so it takes as long as opening the scene does.
-- Two models that share a picture have one each in the copy, so the copy holds more texture data than the original.
+- Two models that share a picture have one each in the copy, so the copy holds more texture data than the original. The same goes for
+  a bundle, and for models brought in by `scene.create_node`. A copy of Glowmere Valley 3 holds 425 MB of textures, the original 205 MB.
 - A picture under the project's `art/` goes to the same place in the new project. It used to be copied into `assets/textures/` as well. A
   project saved that way is read as before.
 - There is no one place where a new kind of file reference must be declared: each reader names its own keys, and the published schema leaves

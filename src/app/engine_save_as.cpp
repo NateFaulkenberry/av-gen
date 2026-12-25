@@ -7,13 +7,15 @@
 //   5. move over the session is pointed at the new files.
 //
 // Up to (4) nothing anybody can see has changed. After it, a failure puts back the files and the session.
+//
+// An exported bundle is the same, and always puts the session back: it is a Save As that nobody moves into.
 
 #include "app/engine.hpp"
 
 #include "api/asset_root.hpp"
+#include "api/copy_place.hpp"
 #include "api/open_for_write.hpp"
 #include "assets/asset_probe.hpp"
-#include "core/hash.hpp"
 #include "core/log.hpp"
 #include "graph/graph.hpp"
 #include "params/serialization.hpp"
@@ -39,6 +41,8 @@ namespace avgen::app {
 namespace fs = std::filesystem;
 using nlohmann::json;
 using Failure = Engine::SaveAsFailure;
+using api::occupied;
+using api::sameBytes;
 
 namespace {
 
@@ -67,30 +71,9 @@ bool isFile(const fs::path& p) {
     return fs::is_regular_file(p, ec);
 }
 
-// Something stands at `p`, a link that leads nowhere included.
-bool occupied(const fs::path& p) {
-    std::error_code ec;
-    return fs::exists(fs::symlink_status(p, ec));
-}
-
-bool sameBytes(const fs::path& a, const fs::path& b) {
-    std::error_code ec;
-    if (!isFile(a) || !isFile(b) || fs::file_size(a, ec) != fs::file_size(b, ec)) {
-        return false;
-    }
-    const auto ha = sha256File(a);
-    const auto hb = sha256File(b);
-    return ha && hb && *ha == *hb;
-}
-
 std::string readAll(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
-}
-
-// How many folders up a path starts with.
-std::size_t climbs(const fs::path& rel) {
-    return static_cast<std::size_t>(std::count(rel.begin(), std::find_if(rel.begin(), rel.end(), [](const fs::path& part) { return part != ".."; }), ".."));
 }
 
 // The files a model names, as paths relative to its folder. Nothing for one that cannot be read.
@@ -153,48 +136,13 @@ struct Plan {
     std::set<fs::path> walked;     // sources whose own references have been handled
     std::vector<std::pair<fs::path, fs::path>> models; // each model that is copied or in place already, and its place
     std::vector<fs::path> missing;
+    std::set<fs::path> modelsLack; // those of `missing` that a model names, and is loaded without
     std::vector<fs::path> skipped;
 
     void add(const fs::path& source, const fs::path& dest) {
         placed.emplace(source, dest);
         if (fileAt.emplace(dest, files.size()).second) {
             files.push_back({source, dest, std::nullopt});
-        }
-    }
-
-    // Where a file of this name can go in `dir`: a name that is free, or taken by the same bytes. With `beside`, the
-    // files a model names have to fit too, so the choice is of a folder.
-    // A file it names in a folder next to its own keeps that place too, below the chosen folder.
-    fs::path choose(const fs::path& dir, const fs::path& source, const std::vector<fs::path>& beside) {
-        std::size_t up = 0;
-        for (const fs::path& rel : beside) {
-            up = std::max(up, climbs(rel));
-        }
-        fs::path inside;
-        for (fs::path at = source.parent_path(); up > 0; --up, at = at.parent_path()) {
-            inside = inside.empty() ? at.filename() : at.filename() / inside;
-        }
-        const auto fits = [&](const fs::path& file, const fs::path& at) {
-            if (const auto it = fileAt.find(at); it != fileAt.end()) {
-                return sameBytes(files[it->second].from, file);
-            }
-            return !occupied(at) || sameBytes(file, at);
-        };
-        for (int n = 1;; ++n) {
-            const std::string suffix = n == 1 ? std::string{} : fmt::format("-{}", n);
-            if (beside.empty()) {
-                const auto at = dir / (source.stem().string() + suffix + source.extension().string());
-                if (fits(source, at)) {
-                    return at;
-                }
-                continue;
-            }
-            const auto folder = (dir / (source.stem().string() + suffix) / inside).lexically_normal();
-            if (fits(source, folder / source.filename()) && std::all_of(beside.begin(), beside.end(), [&](const fs::path& rel) {
-                    return fits(source.parent_path() / rel, (folder / rel).lexically_normal());
-                })) {
-                return folder / source.filename();
-            }
         }
     }
 
@@ -248,12 +196,10 @@ struct Plan {
         if (mirrors) {
             dest = to / *inOld;
         } else {
-            std::string ext = source.extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (body == Body::Model && ext == ".gltf" && beside.empty()) {
-                beside.push_back(source.filename()); // ADR-2396: a .gltf has a folder of its own either way
-            }
-            dest = choose(to / importFolder, source, beside);
+            dest = api::placeForCopy(to / importFolder, source, std::move(beside), [&](const fs::path& at) {
+                const auto it = fileAt.find(at);
+                return it != fileAt.end() ? files[it->second].from : fs::path{};
+            });
         }
         add(source, dest);
         follow(source, dest, body, depth);
@@ -274,6 +220,7 @@ struct Plan {
                     continue; // it finds that file from anywhere
                 }
                 if (!isFile(side)) {
+                    modelsLack.insert(side);
                     if (std::find(missing.begin(), missing.end(), side) == missing.end()) {
                         missing.push_back(side);
                     }
@@ -601,6 +548,7 @@ private:
 struct Engine::SessionFiles {
     fs::path project;
     fs::path composition;
+    fs::path model;
     fs::path environment;
     fs::path audio;
     std::vector<fs::path> clips;
@@ -628,6 +576,7 @@ Engine::SessionFiles Engine::sessionFiles() {
     SessionFiles s;
     s.project = projectPath_;
     s.composition = compositionPath_;
+    if (const auto* gltf = gltfScene()) s.model = gltf->path();
     s.environment = environmentPath_;
     s.audio = audioPath_;
     for (const auto& clip : audioClips_) s.clips.push_back(clip.file);
@@ -692,6 +641,7 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     }
     projectPath_ = std::move(s.project);
     compositionPath_ = std::move(s.composition);
+    if (auto* gltf = gltfScene()) gltf->setPath(std::move(s.model));
     environmentPath_ = std::move(s.environment);
     audioPath_ = std::move(s.audio);
     for (std::size_t i = 0; i < s.clips.size(); ++i) audioClips_[i].file = s.clips[i];
@@ -722,6 +672,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     const std::string stem = file.stem().string();
     const fs::path sceneFile = sceneFileForSave(file, true);
 
+    const std::string notDone = options.keepSession ? "The bundle was not written, and nothing was changed"
+                                                    : "The project was not saved, and nothing was changed";
+
     // ---- decide
     Plan plan;
     plan.to = file.parent_path();
@@ -748,6 +701,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     if (sonic_) {
         project(sonic_->notesPath, "audio");
+    }
+    if (const auto* gltf = gltfScene(); gltf != nullptr && options.copyFiles) {
+        plan.place(gltf->path(), Body::Model, "assets/models", 0);
     }
     // What the project could not find when it was opened: written on as it was read, and named.
     for (const UnresolvedReference& r : unresolvedReferences()) {
@@ -777,6 +733,17 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                           plan.to, 0);
         missingInScene.assign(plan.missing.begin() + static_cast<std::ptrdiff_t>(known), plan.missing.end());
     }
+    if (options.keepSession) { // whoever gets it has only what is in it
+        for (const auto* list : {&plan.missing, &plan.skipped}) {
+            for (const fs::path& gone : *list) {
+                if (!plan.modelsLack.contains(gone)) {
+                    return refuse(fmt::format("{}: the project uses '{}', which {}.", notDone, gone.string(),
+                                              list == &plan.missing ? "is missing" : "may not be read"),
+                                  gone);
+                }
+            }
+        }
+    }
     // What stands where the new files go.
     const auto blocked = [&](const fs::path& dest, const char* what, const fs::path& own) -> std::optional<SaveAsFailure> {
         std::error_code ec;
@@ -792,7 +759,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             return SaveAsFailure{fmt::format("'{}' is a link to a file that is not there; it was left alone", dest.string()), dest, true};
         }
         if (const std::string why = options.refusesWrite ? options.refusesWrite(dest) : std::string{}; !why.empty()) {
-            return SaveAsFailure{fmt::format("The project was not saved, and nothing was changed: {}", why), dest, false, true};
+            return SaveAsFailure{fmt::format("{}: {}", notDone, why), dest, false, true};
         }
         if (!occupied(dest)) {
             return std::nullopt;
@@ -832,10 +799,24 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto r = swap.open(stem); !r) return refuse(r.error().message);
     for (const Plan::File* f : toCopy) {
         if (auto r = f->text ? swap.write(f->to, *f->text) : swap.copy(f->from, f->to); !r) {
-            return refuse(fmt::format("'{}' could not be copied into the new project: {}", f->from.string(), r.error().message));
+            return refuse(fmt::format("{}: '{}' could not be copied: {}", notDone, f->from.string(), r.error().message));
         }
     }
     // ---- prove
+    const auto there = [&](const fs::path& at) {
+        const fs::path place = at.lexically_normal();
+        return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
+    };
+    // What each model names: the reader opens a model without its pictures.
+    for (const auto& [source, dest] : plan.models) {
+        for (const fs::path& rel : modelFiles(source)) {
+            if (!rel.is_absolute() && isFile(source.parent_path() / rel) && !there(dest.parent_path() / rel)) {
+                return refuse(fmt::format("{}: the model '{}' uses '{}', which could not be brought along.", notDone, source.string(),
+                                          (source.parent_path() / rel).lexically_normal().string()),
+                              source.parent_path() / rel);
+            }
+        }
+    }
     if (!sceneFile.empty()) {
         for (const fs::path& there : plan.inPlace) {
             if (auto r = swap.show(there); !r) return refuse(r.error().message);
@@ -852,10 +833,6 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         // of others. This does not use the list of what a scene can name, so a name that is missing in that list is found
         // here.
         const fs::path sceneFolder = compositionPath_.empty() ? registry_.resolve(".") : realPath(compositionPath_).parent_path();
-        const auto there = [&](const fs::path& at) {
-            const fs::path place = at.lexically_normal();
-            return isFile(place) || (below(place, plan.to) && isFile(swap.staged(place)));
-        };
         std::vector<std::string> lost;
         const auto compare = [&](const json& before, const json& after, const fs::path& oldFolder, const fs::path& newFolder) {
             std::set<std::string> names;
@@ -881,24 +858,12 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 compare(before, f.text ? json::parse(*f.text, nullptr, false) : before, f.from.parent_path(), f.to.parent_path());
             }
         }
-        // The same for what each model names: the reader opens a model without its pictures.
-        for (const auto& [source, dest] : plan.models) {
-            for (const fs::path& rel : modelFiles(source)) {
-                if (!rel.is_absolute() && isFile(source.parent_path() / rel) && !there(dest.parent_path() / rel)) {
-                    return refuse(fmt::format("The project was not saved, and nothing was changed: the model '{}' uses '{}', which could not "
-                                              "be brought along.",
-                                              source.string(), (source.parent_path() / rel).lexically_normal().string()),
-                                  source.parent_path() / rel);
-                }
-            }
-        }
         if (!lost.empty()) {
             std::string names;
             for (const std::string& name : lost) {
                 names += fmt::format("{}'{}'", names.empty() ? "" : ", ", name);
             }
-            return refuse(fmt::format("The project was not saved, and nothing was changed: the scene uses {}, and would not find {} from "
-                                      "the new folder.", names, lost.size() == 1 ? "it" : "them"),
+            return refuse(fmt::format("{}: the scene uses {}, and would not find {} from the new folder.", notDone, names, lost.size() == 1 ? "it" : "them"),
                           lost.front());
         }
         assets::AssetRegistry fresh(options.copyFiles ? swap.folder() / "new" : plan.to);
@@ -932,10 +897,10 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                     names += fmt::format("{}'{}' (it was in '{}')", names.empty() ? "" : ", ", m.filename().string(),
                                          m.parent_path().string());
                 }
-                return refuse(fmt::format("The project was not saved, and nothing was changed. The scene uses {} missing: {}. "
+                return refuse(fmt::format("{}. The scene uses {} missing: {}. "
                                           "Put {} back, or take out what uses {}, and save again.{}",
-                                          one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
-                                          projectPath_.empty() ? "" : " Save still works, and keeps your changes in the open project."),
+                                          notDone, one ? "a file that is" : "files that are", names, one ? "it" : "them", one ? "it" : "them",
+                                          projectPath_.empty() || options.keepSession ? "" : " Save still works, and keeps your changes in the open project."),
                               missingInScene.front());
             }
             std::string why = opened ? fmt::format("it would open without {}", leftOut) : opened.error().message;
@@ -943,8 +908,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             for (auto at = why.find(hidden); at != std::string::npos; at = why.find(hidden)) {
                 why.replace(at, hidden.size(), plan.to.string());
             }
-            return refuse(fmt::format("The project was not saved, and nothing was changed: the new copy of the scene does not open "
-                                      "whole: {}", why));
+            return refuse(fmt::format("{}: the new copy of the scene does not open whole: {}", notDone, why));
         }
     }
 
@@ -960,7 +924,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     bool rebuilt = false;
     const auto giveUp = [&](const std::string& why) {
         restoreSessionFiles(std::move(before), rebuilt);
-        return refuse(fmt::format("The project was not saved, and nothing was changed: {}", why));
+        return refuse(fmt::format("{}: {}", notDone, why));
     };
     for (const Plan::File* f : toCopy) {
         if (auto r = put(f->to); !r) return giveUp(r.error().message);
@@ -1018,7 +982,7 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         if (!environmentPath_.empty()) {
             comp->setEnvironmentMap(environment.value("map", std::string{}));
         }
-        const bool agrees = [&] {
+        const bool agrees = options.keepSession || [&] { // the session does not stay with these names
             const params::RunWrites::Authored run(runWrites_, params_);
             return comp->toJson() == document;
         }();
@@ -1049,10 +1013,14 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     if (auto r = put(file); !r) return giveUp(r.error().message);
     if (auto r = step("project"); !r) return giveUp(r.error().message);
     swap.finish();
-    projectPath_ = asGiven(file);
-    projectBaseline_ = std::move(doc);
-    projectBaselineValid_ = true;
-    revisions_.savedAt = revisions_.project; // ADR-2154
+    if (options.keepSession) {
+        restoreSessionFiles(std::move(before), rebuilt);
+    } else {
+        projectPath_ = asGiven(file);
+        projectBaseline_ = std::move(doc);
+        projectBaselineValid_ = true;
+        revisions_.savedAt = revisions_.project; // ADR-2154
+    }
     for (auto* list : {&report.created, &report.overwritten, &report.copied}) {
         std::ranges::transform(*list, list->begin(), asGiven);
     }
@@ -1062,6 +1030,15 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         log::warn("save: '{}' was missing before the save, and still is", gone.string());
     }
     return report;
+}
+
+std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::exportBundle(const fs::path& dir) {
+    const fs::path file = fs::absolute(dir) / "project.json";
+    std::error_code ec;
+    if (!projectPath_.empty() && fs::equivalent(projectPath_, file, ec)) {
+        return std::unexpected(SaveAsFailure{fmt::format("'{}' is the project that is open. Choose another folder for the bundle.", file.string()), file, true});
+    }
+    return saveProjectAs(file, SaveAsOptions{.overwrite = true, .keepSession = true});
 }
 
 json Engine::sceneFromHistory(json document) const {
