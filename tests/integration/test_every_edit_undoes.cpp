@@ -280,6 +280,7 @@ const std::vector<Case>& cases() {
         add("contact.set_surface", {{"name", "carpet"}, {"match", {{"material", "wool"}}}});
         add("contact.set_override", {{"rule", "steps"}, {"from", 4.0}, {"to", 8.0}, {"enabled", false}});
         add("contact.set_tier", {{"budgets", {{"glow", {{"featured", 1}}}}}});
+        add("contact.set_sound", {{"on", false}, {"level", -9.0}});
         // The piece.
         add("sequence.add_marker", {{"time", 4.0}, {"name", "VERSE"}});
         add("sequence.add_shot", {{"name", "Establish"}, {"start", 0.0}, {"duration", 12.0}});
