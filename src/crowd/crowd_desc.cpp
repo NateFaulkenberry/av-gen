@@ -304,12 +304,16 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
 json crowdToJson(const CrowdDesc& d) {
     json j = json::object();
     const CrowdDesc defaults;
-    if (d.surface.backend != "grid") {
-        const nav::NavMeshSettings& n = d.surface.navmesh;
-        j["surface"] = {{"backend", d.surface.backend}, {"bounds", d.surface.bounds}, {"cellSize", n.cellSize},
-                        {"cellHeight", n.cellHeight}, {"agentHeight", n.agentHeight}, {"agentRadius", n.agentRadius},
-                        {"agentClimb", n.agentClimb}, {"maxSlope", n.maxSlopeDegrees}, {"tileCells", n.tileCells},
-                        {"threads", n.threads}};
+    const auto surfaceJson = [](const SurfaceDesc& s) {
+        const nav::NavMeshSettings& n = s.navmesh;
+        return json{{"backend", s.backend}, {"bounds", s.bounds}, {"cellSize", n.cellSize},
+                    {"cellHeight", n.cellHeight}, {"agentHeight", n.agentHeight}, {"agentRadius", n.agentRadius},
+                    {"agentClimb", n.agentClimb}, {"maxSlope", n.maxSlopeDegrees}, {"tileCells", n.tileCells},
+                    {"threads", n.threads}};
+    };
+    // ADR-3276: navmesh settings chosen while the grid is in use are kept for the day the navmesh is.
+    if (json surface = surfaceJson(d.surface); surface != surfaceJson(defaults.surface)) {
+        j["surface"] = std::move(surface);
     }
     if (d.pathsPerStep != defaults.pathsPerStep) {
         j["pathsPerStep"] = d.pathsPerStep;

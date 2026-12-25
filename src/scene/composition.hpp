@@ -89,6 +89,10 @@
 #include <tuple>
 #include <vector>
 
+namespace avgen::params {
+class RunWrites;
+}
+
 namespace avgen::analysis {
 class AnalysisTrack;
 }
@@ -1383,6 +1387,7 @@ public:
         params::Parameter<float>* shadowBias = nullptr;
         params::Parameter<float>* volumetric = nullptr;
     };
+    static void bakeLight(const AuthoredLightParams& params, PunctualLight& light);
     // Where a light's source sits, as the two angles above, given the direction it travels.
     // Free functions rather than methods because the inverse pair has to be checkable without a
     // composition, and because the editor and the tests both want them.
@@ -1826,6 +1831,24 @@ public:
 
     // ---- files ----
     [[nodiscard]] nlohmann::json toJson() const;
+    // ADR-3276: while this lives, a parameter that a scenario or a look has written as the piece plays holds its authored
+    // value. `toJson` puts one around itself; anything else that writes base values to a document needs one. The
+    // parameters must not be registered again while it lives.
+    class AuthoredValues {
+    public:
+        explicit AuthoredValues(const Composition& composition);
+        ~AuthoredValues();
+        AuthoredValues(const AuthoredValues&) = delete;
+        AuthoredValues& operator=(const AuthoredValues&) = delete;
+
+    private:
+        std::vector<std::pair<params::IParameter*, std::vector<float>>> run_; // what the run had left in each
+    };
+    // What the host's cues and scene states have written over, which `toJson` leaves out in the same way. Must outlive
+    // this composition; null for none.
+    void setRunWrites(const params::RunWrites* writes) { runWrites_ = writes; }
+    // One node as `toJson` writes it, without the cost of the others; null when there is no such node.
+    [[nodiscard]] nlohmann::json nodeToJson(const std::string& name) const;
     static Result<std::unique_ptr<Composition>> fromJson(const nlohmann::json& j, assets::AssetRegistry& registry,
                                                          int depth = 0);
     [[nodiscard]] Result<void> saveFile(const std::filesystem::path& path) const;
@@ -1877,6 +1900,7 @@ public:
     static void addDefaultRoutes(params::Modulator& modulator);
 
 private:
+    [[nodiscard]] nlohmann::json toJson(const std::string* onlyNode) const; // null: every node
     void rebuild();          // flattens nodes into scene_ (meshes/textures/entities/particles)
     void ensureBuilt();      // rebuild() when dirty
     void applyParameters();
@@ -3205,6 +3229,7 @@ private:
     std::uint32_t viewportHeight_ = 900;   // reference lens terrain LOD was authored against
 
     params::ParameterSet* params_ = nullptr;
+    const params::RunWrites* runWrites_ = nullptr;
     params::Modulator* modulator_ = nullptr;
     std::string prefix_;
     params::Parameter<float>* cameraDistance_ = nullptr;

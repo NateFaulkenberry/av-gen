@@ -4,6 +4,7 @@
 #include "scene/ecology_lights.hpp"
 #include "scene/follow_reference.hpp"
 
+#include "params/run_writes.hpp"
 #include "params/timeline.hpp"
 
 #include "core/color.hpp"
@@ -12435,44 +12436,7 @@ void Composition::applyParameters() {
     for (std::size_t i = 0; i < authoredLights_.size() && i < authoredLightParams_.size(); ++i) {
         const AuthoredLightParams& p = authoredLightParams_[i];
         PunctualLight& rest = authoredLights_[i].light;
-        if (p.enabled != nullptr) rest.enabled = p.enabled->base();
-        if (p.intensity != nullptr) rest.intensity = p.intensity->base();
-        if (p.color != nullptr) rest.color = p.color->base();
-        if (p.angularSize != nullptr) rest.softness = p.angularSize->base();
-        if (p.shadowStrength != nullptr) rest.shadowStrength = p.shadowStrength->base();
-        // Only when somebody actually moved the angles.
-        //
-        // This guard is not an optimisation. `lightAngles` and `lightDirectionFromAngles` are a
-        // lossy pair -- a direction taken to azimuth/elevation and back lands about 6e-8 away --
-        // so rewriting the direction unconditionally rewrote it *differently* on every load, and
-        // `authoredLightsAgainst` then saw an edit in a scene nobody had touched. Every project
-        // whose scene has a directional or a spot light would have started writing a `lights` key
-        // on every save, which is precisely the byte-stability the record depends on not having.
-        // Measured: (-0.35320863, -0.88302159, -0.30905756) parsed, against
-        // (-0.35320857, -0.88302159, -0.30905750) after one angle round trip.
-        //
-        // The comparison is against the seed rather than the previous frame, because the seed is
-        // exactly "what the file said" -- so an untouched light keeps the file's own floats and a
-        // moved one is recomputed from the angles the user set.
-        const bool aimMoved = p.azimuth != nullptr && p.elevation != nullptr &&
-                              (p.azimuth->base() != p.azimuth->defaultComponent(0) ||
-                               p.elevation->base() != p.elevation->defaultComponent(0));
-        if (aimMoved) {
-            rest.direction = lightDirectionFromAngles(p.azimuth->base(), p.elevation->base());
-        }
-        if (p.position != nullptr) rest.position = p.position->base();
-        if (p.temperature != nullptr) rest.temperature = p.temperature->base();
-        if (p.tint != nullptr) rest.tint = p.tint->base();
-        if (p.castsShadow != nullptr) rest.castsShadow = p.castsShadow->base();
-        if (p.contactShadow != nullptr) rest.contactShadow = p.contactShadow->base();
-        if (p.shadowBias != nullptr) rest.shadowBias = p.shadowBias->base();
-        if (p.volumetric != nullptr) rest.volumetricStrength = p.volumetric->base();
-        if (p.range != nullptr) rest.range = p.range->base();
-        if (p.innerCone != nullptr) rest.innerConeAngle = glm::radians(p.innerCone->base());
-        if (p.outerCone != nullptr) rest.outerConeAngle = glm::radians(p.outerCone->base());
-        if (p.width != nullptr) rest.width = p.width->base();
-        if (p.height != nullptr) rest.height = p.height->base();
-        if (p.radius != nullptr) rest.radius = p.radius->base();
+        bakeLight(p, rest);
         const std::size_t lightIndex = authoredLightFirst_ + i;
         if (lightIndex >= scene_.lights.size()) {
             continue;
@@ -13715,7 +13679,67 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     environmentDirty_ = true;
 }
 
-nlohmann::json Composition::toJson() const {
+nlohmann::json Composition::toJson() const { return toJson(nullptr); }
+
+nlohmann::json Composition::nodeToJson(const std::string& name) const {
+    const json scene = toJson(&name);
+    for (const json& node : scene.at("nodes")) {
+        if (node.value("name", std::string{}) == name) {
+            return node;
+        }
+    }
+    return {};
+}
+
+// ADR-358: what a light's parameters say, into the light a save writes and a rebuild starts from.
+void Composition::bakeLight(const AuthoredLightParams& p, PunctualLight& rest) {
+    if (p.enabled != nullptr) rest.enabled = p.enabled->base();
+    if (p.intensity != nullptr) rest.intensity = p.intensity->base();
+    if (p.color != nullptr) rest.color = p.color->base();
+    if (p.angularSize != nullptr) rest.softness = p.angularSize->base();
+    if (p.shadowStrength != nullptr) rest.shadowStrength = p.shadowStrength->base();
+    // Only when somebody actually moved the angles.
+    //
+    // This guard is not an optimisation. `lightAngles` and `lightDirectionFromAngles` are a
+    // lossy pair -- a direction taken to azimuth/elevation and back lands about 6e-8 away --
+    // so rewriting the direction unconditionally rewrote it *differently* on every load, and
+    // `authoredLightsAgainst` then saw an edit in a scene nobody had touched. Every project
+    // whose scene has a directional or a spot light would have started writing a `lights` key
+    // on every save, which is precisely the byte-stability the record depends on not having.
+    // Measured: (-0.35320863, -0.88302159, -0.30905756) parsed, against
+    // (-0.35320857, -0.88302159, -0.30905750) after one angle round trip.
+    //
+    // The comparison is against the seed rather than the previous frame, because the seed is
+    // exactly "what the file said" -- so an untouched light keeps the file's own floats and a
+    // moved one is recomputed from the angles the user set.
+    const bool aimMoved = p.azimuth != nullptr && p.elevation != nullptr &&
+                          (p.azimuth->base() != p.azimuth->defaultComponent(0) ||
+                           p.elevation->base() != p.elevation->defaultComponent(0));
+    if (aimMoved) {
+        rest.direction = lightDirectionFromAngles(p.azimuth->base(), p.elevation->base());
+    }
+    if (p.position != nullptr) rest.position = p.position->base();
+    if (p.temperature != nullptr) rest.temperature = p.temperature->base();
+    if (p.tint != nullptr) rest.tint = p.tint->base();
+    if (p.castsShadow != nullptr) rest.castsShadow = p.castsShadow->base();
+    if (p.contactShadow != nullptr) rest.contactShadow = p.contactShadow->base();
+    if (p.shadowBias != nullptr) rest.shadowBias = p.shadowBias->base();
+    if (p.volumetric != nullptr) rest.volumetricStrength = p.volumetric->base();
+    if (p.range != nullptr) rest.range = p.range->base();
+    if (p.innerCone != nullptr) rest.innerConeAngle = glm::radians(p.innerCone->base());
+    if (p.outerCone != nullptr) rest.outerConeAngle = glm::radians(p.outerCone->base());
+    if (p.width != nullptr) rest.width = p.width->base();
+    if (p.height != nullptr) rest.height = p.height->base();
+    if (p.radius != nullptr) rest.radius = p.radius->base();
+}
+
+nlohmann::json Composition::toJson(const std::string* onlyNode) const {
+    // ADR-3276: written in the middle of the piece, it is still the scene and not the moment.
+    const AuthoredValues authored(*this);
+    std::optional<params::RunWrites::Authored> run;
+    if (runWrites_ != nullptr && params_ != nullptr) {
+        run.emplace(*runWrites_, *params_);
+    }
     json j;
     j["format"] = kFormatName;
     j["version"] = kFormatVersion;
@@ -14164,7 +14188,21 @@ nlohmann::json Composition::toJson() const {
     // authors none is byte-identical to one written before this key was read.
     if (!authoredLights_.empty()) {
         json lights = json::array();
-        for (const AuthoredLight& a : authoredLights_) {
+        for (std::size_t i = 0; i < authoredLights_.size(); ++i) {
+            AuthoredLight a = authoredLights_[i];
+            if (i < authoredLightParams_.size()) { // the parameters', not the last frame's (ADR-3276)
+                const AuthoredLightParams& p = authoredLightParams_[i];
+                if (p.azimuth != nullptr && p.elevation != nullptr && i < authoredLightsRest_.size()) {
+                    // A light turned and turned back has the file's own direction again.
+                    float azimuth = 0.0f;
+                    float elevation = 0.0f;
+                    lightAngles(authoredLightsRest_[i].light.direction, azimuth, elevation);
+                    if (azimuth == p.azimuth->defaultComponent(0) && elevation == p.elevation->defaultComponent(0)) {
+                        a.light.direction = authoredLightsRest_[i].light.direction;
+                    }
+                }
+                bakeLight(p, a.light);
+            }
             lights.push_back(authoredLightToJson(a));
         }
         j["lights"] = std::move(lights);
@@ -14217,6 +14255,9 @@ nlohmann::json Composition::toJson() const {
     json nodes = json::array();
     for (const auto& nodePtr : nodes_) {
         const CompositionNode& node = *nodePtr;
+        if (onlyNode != nullptr && node.name != *onlyNode) {
+            continue;
+        }
         // Graph-installed nodes are re-emitted by the graph on load; only hand-made nodes are written.
         if (std::find(graphNodes_.begin(), graphNodes_.end(), node.name) != graphNodes_.end()) {
             continue;
@@ -14252,7 +14293,7 @@ nlohmann::json Composition::toJson() const {
                                                                              : *node.journeyAnchor}};
         }
         
-        n["visible"] = node.visible;
+        n["visible"] = node.visibleParam != nullptr ? node.visibleParam->base() : node.visible;
         if (!node.castsShadow) {
             n["castsShadow"] = false; // ADR-1547: written only when off
         }
@@ -14264,8 +14305,9 @@ nlohmann::json Composition::toJson() const {
         }
         if (node.kind == NodeKind::Gltf && !node.morph.empty()) {
             json morph = json::object();
-            for (const auto& [target, weight] : node.morph) {
-                morph[target] = weight;
+            for (std::size_t k = 0; k < node.morph.size(); ++k) {
+                const bool live = k < node.morphParams.size() && node.morphParams[k] != nullptr;
+                morph[node.morph[k].first] = live ? node.morphParams[k]->base() : node.morph[k].second;
             }
             n["morph"] = std::move(morph);
         }
@@ -14287,10 +14329,11 @@ nlohmann::json Composition::toJson() const {
         if (!node.tags.empty()) { // ADR-833: additive, written only when authored
             n["tags"] = node.tags;
         }
-        n["emissiveBoost"] = node.emissiveBoost;
-        n["roughnessScale"] = node.roughnessScale;
-        if (node.opacityScale != 1.0f) { // ADR-2040: additive, written only when the node is faded
-            n["opacity"] = node.opacityScale;
+        n["emissiveBoost"] = node.emissiveParam != nullptr ? node.emissiveParam->base() : node.emissiveBoost;
+        n["roughnessScale"] = node.roughnessParam != nullptr ? node.roughnessParam->base() : node.roughnessScale;
+        if (const float opacity = node.opacityParam != nullptr ? node.opacityParam->base() : node.opacityScale;
+            opacity != 1.0f) { // ADR-2040: additive, written only when the node is faded
+            n["opacity"] = opacity;
         }
         // ADR-360. Written only when the node declares a wind body, so nothing else grows a key,
         // and written from the parameters' BASE so a session's edits survive the save -- the
@@ -14378,15 +14421,18 @@ nlohmann::json Composition::toJson() const {
             n["lod"] = std::move(lod);
         }
         if (node.kind == NodeKind::Gltf && node.animation.authored()) { // ADR-086
+            // ADR-3276: the clip the file asked for, not the one a cue, a crowd or a behaviour is playing.
+            const CompositionNode::AuthoredClip clip = node.animationAuthored.value_or(
+                CompositionNode::AuthoredClip{node.animation.state, node.animation.blend, node.animation.speed});
             json anim = json::object();
-            if (!node.animation.state.empty()) {
-                anim["state"] = node.animation.state;
+            if (!clip.state.empty()) {
+                anim["state"] = clip.state;
             }
-            if (node.animation.blend >= 0.0f) {
-                anim["blend"] = node.animation.blend;
+            if (clip.blend >= 0.0f) {
+                anim["blend"] = clip.blend;
             }
-            if (node.animation.speed != 1.0f) {
-                anim["speed"] = node.animation.speed;
+            if (clip.speed != 1.0f) {
+                anim["speed"] = clip.speed;
             }
             if (node.animation.phase != 0.0f) {
                 anim["phase"] = node.animation.phase; // ADR-2116
@@ -14578,7 +14624,9 @@ nlohmann::json Composition::toJson() const {
                 }
                 anim["rootMotion"] = std::move(rm);
             }
-            n["animation"] = anim;
+            if (!anim.empty()) {
+                n["animation"] = std::move(anim);
+            }
         }
         if (node.kind == NodeKind::Particles) {
             n["particles"] = particlesToJson(node.particles);

@@ -1897,15 +1897,16 @@ void registerParameterTools(ToolRegistry& registry) {
                                   fmt::format("created '{}'", target->name));
         });
 
-    // ADR-2170: a save writes the scene document too when the scene was edited as one (document.patch), so an edit
-    // with no parameter behind it -- the background, a node's material -- is not lost.
+    // ADR-2170, ADR-3276: a save writes the scene document too when the scene has an edit the project cannot carry (the
+    // background, a node's material, a crowd), so it is not lost.
     const auto savedSceneJson = [](const std::filesystem::path& sceneFile) {
         return sceneFile.empty() ? json(nullptr) : json(sceneFile.string());
     };
     addContract(registry, "project.save", "Save the project",
         "Write the open project back to its own file. Fails when the session has never been saved, "
-        "which is when project.create or project.save_as is the tool you want. When the scene was edited as a "
-        "document (document.patch) since its file was read or written, the save also writes the scene document to "
+        "which is when project.create or project.save_as is the tool you want. When the scene was edited since its "
+        "file was read or written in a way the project file cannot hold (document.patch, a crowd, a wall, a field, a "
+        "node's parent), the save also writes the scene document to "
         "<project stem>.scene.json beside the project and the project names that file (`scene` says which); a "
         "different file already there is refused with CONFLICT. Reports the path and confirms it exists "
         "afterwards, because a save that silently wrote nothing is the failure worth catching.",
@@ -1941,7 +1942,7 @@ void registerParameterTools(ToolRegistry& registry) {
             if (!sceneFile.empty() && !sameFile(sceneFile, engine.compositionPath()) &&
                 std::filesystem::exists(sceneFile, ec)) {
                 return existsConflict(sceneFile, "a different scene file",
-                                      "the scene was edited as a document and must be written beside the project; "
+                                      "the scene was edited and must be written beside the project; "
                                       "move that file, or project.save_as {path, ifExists: \"overwrite\"}");
             }
             if (auto r = engine.saveProject(file); !r) {
