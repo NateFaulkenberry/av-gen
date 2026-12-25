@@ -37,6 +37,11 @@ public:
     // A parameter's base component (component -1: the first), or nothing when the path is not in this scene.
     [[nodiscard]] virtual std::optional<float> parameter(const std::string& path, int component) = 0;
     virtual void setParameter(const std::string& path, int component, float value) = 0; // -1: every component
+    // A held note on a parameter (ADR-3320): before a press writes it, after each write while it is held, and when the
+    // last key lets go. For whoever must know the value from before the key.
+    virtual void keyDown(const std::string& /*path*/) {}
+    virtual void keyWrote(const std::string& /*path*/) {}
+    virtual void keyUp(const std::string& /*path*/) {}
     [[nodiscard]] virtual float signal(const std::string& name) = 0;
     // ADR-1612: whether the channel has a declared rest, i.e. a value a pickup knob takes over from.
     [[nodiscard]] virtual bool signalHasRest(const std::string& name) = 0;
@@ -80,6 +85,8 @@ public:
     // One message (raw or decoded NRPN/RPN). DeviceRemoved releases that device's held notes. Returns how many mappings
     // it moved.
     int apply(const MidiMessage& message, MidiTargets& targets, double nowSeconds);
+    // Once a frame, before its messages: closes the gates a tap left open for the frame it was in.
+    void beginFrame(MidiTargets& targets);
     // Once a frame, after apply: smoothing.
     void advance(double dtSeconds, MidiTargets& targets);
     // Every gate low (a scene change, MIDI turned off).
@@ -104,6 +111,8 @@ private:
         std::array<Held, kMaxHeld> held{};
         std::uint8_t heldCount = 0;
         bool heldOverflow = false;
+        bool pressed = false;        // a note-on since the frame began (ADR-3320)
+        bool releasePending = false; // let go in the frame it was pressed: the gate closes on the next one
         float relative = -1.0f; // relative encoder position 0..1, -1 not started
         bool smoothPrimed = false;
         float smoothValue = 0.0f;
@@ -132,6 +141,9 @@ private:
     void pulse(Entry& e, float y, MidiTargets& targets, double nowSeconds);
     void fireAction(Entry& e, bool high, MidiTargets& targets, double nowSeconds);
     void releaseGate(Entry& e, MidiTargets& targets);
+    static bool gateOpen(const Runtime& rt) { return rt.heldCount > 0 || rt.heldOverflow || rt.releasePending; }
+    // After a gate's write or release: tells the targets whether a key still holds the parameter.
+    void noteKeyWrite(const Entry& e, MidiTargets& targets) const;
     void collect(const MidiMessage& m);
 
     std::vector<Entry> entries_;

@@ -449,6 +449,8 @@ public:
 
     // ADR-3276: the parameters that hold what a cue or a state wrote and not what the author set, as {path: the author's};
     // and the same put back over the values of then, so a rollback in the middle of a cue still knows which is which.
+    // What held MIDI keys have written over, so a save and the history leave it out (ADR-3320).
+    [[nodiscard]] params::RunWrites& keyWrites() { return runWrites_; }
     [[nodiscard]] nlohmann::json heldByThePiece() const { return runWrites_.held(params_); }
     void setHeldByThePiece(const nlohmann::json& held) { runWrites_.setHeld(held, params_); }
     // ---- ADR-2132: what a save compares against ----

@@ -34,6 +34,10 @@ Liveness. `response.*`, `sonic.*`, `timbre.*` and `notes.*` move only from live 
 that `project.set_live_mode` fixes it; in a live project that is not being played (a headless session, a render) it is a `hazard`. `signal.list` gives the same reason as `cannotRun`. The bind during a
 load says nothing about them, because the song is not installed yet.
 
+A held note on a keyboard has two rules. A press and release that arrive within one frame show for that frame: the gate closes on the next. And the value a key writes is the key's, not the author's: while a
+key is held, a save, an autosave and the edit history take the value the parameter had before the key went down, the same way they leave out what a cue has written. The value from before is kept rather
+than the mapping's bottom value, which could differ from what the person chose. What is on screen does not change. A value set by hand while the key is down is the person's and is kept.
+
 ## Consequences
 
 A headless session can set a project up to be played and opens no input. A project that uses none of this saves as before. A project that already routed one of these signals with nothing behind it is

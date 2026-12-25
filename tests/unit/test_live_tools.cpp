@@ -720,3 +720,148 @@ TEST_CASE("routes created in bulk can take their depth from a second signal", "[
     rig.undo(); // the routes, one step
     CHECK(rig.ok("modulation.list").at("total") == before);
 }
+
+namespace {
+
+// One MIDI channel-1 message of three bytes, without running a frame.
+void send(Rig& rig, int status, int data1, int data2) {
+    rig.engine.control().injectMidi(std::array<std::uint8_t, 3>{static_cast<std::uint8_t>(status),
+                                                                static_cast<std::uint8_t>(data1),
+                                                                static_cast<std::uint8_t>(data2)});
+}
+void down(Rig& rig, int note, int velocity = 127) { send(rig, 0x90, note, velocity); }
+void up(Rig& rig, int note) { send(rig, 0x80, note, 0); }
+
+// A held mapping each for a knob, a range of keys on a channel, a toggle and the sustain pedal; the values after each of
+// a fixed series of frames.
+std::vector<float> playTaps(Rig& rig) {
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/drive"}, {"max", 1.0}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 36}, {"numberHigh", 47}, {"control", "pads"}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 62}, {"control", "latch"}, {"toggle", true}});
+    rig.ok("midi.add_mapping", {{"number", 64}, {"control", "pedal"}});
+    rig.frames();
+    std::vector<float> seen;
+    const auto frame = [&] {
+        rig.frames(1);
+        seen.push_back(rig.base("macros/drive"));
+        for (const char* name : {"control.pads", "control.latch", "control.pedal"}) {
+            seen.push_back(rig.signal(name));
+        }
+    };
+    down(rig, 60, 64); // 0: a tap inside one frame, at half velocity
+    up(rig, 60);
+    frame();
+    frame();           // 1
+    down(rig, 60);     // 2: pressed again before the delayed release: held
+    up(rig, 60);
+    down(rig, 60);
+    frame();
+    frame();           // 3
+    up(rig, 60);       // 4: an ordinary release is at once
+    frame();
+    down(rig, 60);     // 5: a tap over two frames, unchanged
+    frame();
+    up(rig, 60);       // 6
+    frame();
+    send(rig, 0xB0, 64, 127); // 7: pedal down, several keys tapped, the latch tapped
+    down(rig, 60);
+    down(rig, 36);
+    down(rig, 40);
+    down(rig, 62);
+    up(rig, 36);
+    up(rig, 40);
+    up(rig, 60);
+    up(rig, 62);
+    frame();
+    frame();           // 8: the gates have closed; the latch and the pedal stay
+    send(rig, 0xB0, 64, 0);
+    down(rig, 62);     // 9: the latch off again
+    up(rig, 62);
+    frame();
+    down(rig, 60);     // 10: tapped on the frame before another tap
+    up(rig, 60);
+    frame();
+    down(rig, 60);     // 11
+    up(rig, 60);
+    frame();
+    frame();           // 12
+    return seen;
+}
+
+} // namespace
+
+TEST_CASE("a tap inside one frame still shows on a held mapping", "[live-tools][adr3320]") {
+    Rig first;
+    const std::vector<float> seen = playTaps(first);
+    const auto at = [&](int frame, int value) { return seen.at(static_cast<std::size_t>(frame * 4 + value)); };
+    enum { knob, pads, latch, pedal };
+    CHECK(at(0, knob) == Approx(64.0f / 127.0f));
+    CHECK(at(1, knob) == 0.0f);
+    CHECK(at(2, knob) == Approx(1.0f));
+    CHECK(at(3, knob) == Approx(1.0f));
+    CHECK(at(4, knob) == 0.0f);
+    CHECK(at(5, knob) == Approx(1.0f));
+    CHECK(at(6, knob) == 0.0f);
+    CHECK(at(7, knob) == Approx(1.0f));
+    CHECK(at(7, pads) == Approx(1.0f));
+    CHECK(at(7, latch) == Approx(1.0f));
+    CHECK(at(7, pedal) == Approx(1.0f));
+    CHECK(at(8, knob) == 0.0f);
+    CHECK(at(8, pads) == 0.0f);
+    CHECK(at(8, latch) == Approx(1.0f));
+    CHECK(at(8, pedal) == Approx(1.0f)); // the pedal holds only what is mapped to it
+    CHECK(at(9, latch) == 0.0f);
+    CHECK(at(10, knob) == Approx(1.0f));
+    CHECK(at(11, knob) == Approx(1.0f));
+    CHECK(at(12, knob) == 0.0f);
+    Rig second;
+    CHECK(playTaps(second) == seen);
+}
+
+TEST_CASE("a save while a key is held keeps the knob's value from before the key", "[live-tools][adr3320]") {
+    Rig rig;
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/drive"}, {"invert", true},
+                                {"min", 0.2}, {"max", 0.9}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 61}, {"parameter", "macros/drive"}, {"invert", true},
+                                {"min", 0.2}, {"max", 0.9}});
+    const auto kept = [&] { return rig.saved().at("parameters").value("macros/drive", json(-1.0)).get<double>(); };
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.3}}); // the person's choice, not the mapping's rest
+    down(rig, 60);
+    rig.frames();
+    const float held = rig.base("macros/drive");
+    REQUIRE(held == Approx(0.2f)); // inverted: a full press is the bottom of the range
+    CHECK(kept() == Approx(0.3));
+    CHECK(rig.base("macros/drive") == held); // a save changes nothing live
+    down(rig, 61); // two keys on one knob, one let go
+    rig.frames();
+    up(rig, 60);
+    rig.frames();
+    CHECK(kept() == Approx(0.3));
+    up(rig, 61);
+    rig.frames();
+    CHECK(kept() == Approx(0.9)); // released: what is live is what is saved
+
+    // Set by the person with no key held, and then while one is held.
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.45}});
+    CHECK(kept() == Approx(0.45));
+    down(rig, 60);
+    rig.frames();
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.6}});
+    CHECK(kept() == Approx(0.6));
+    up(rig, 60);
+    rig.frames();
+
+    // An edit that spans a key press records nothing of the key, so its undo leaves the held knob alone.
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.3}});
+    const json txn = rig.ok("transaction.begin", {{"label", "Brighter"}});
+    api::CallOptions inside;
+    inside.transaction = txn.at("id").get<std::string>();
+    REQUIRE(rig.s->call("parameter.set", {{"path", "lights/sun/intensity"}, {"value", 5.0}}, inside).success);
+    down(rig, 60);
+    rig.frames();
+    rig.ok("transaction.commit", {{"id", txn.at("id")}});
+    rig.undo();
+    CHECK(rig.base("lights/sun/intensity") == Approx(2.0f));
+    CHECK(rig.base("macros/drive") == Approx(0.2f));
+    up(rig, 60);
+}

@@ -58,6 +58,17 @@ public:
     float signal(const std::string& name) override { return control_.value(name); }
     bool signalHasRest(const std::string& name) override { return map_.restFor(name) != nullptr; }
     void setSignal(const std::string& name, float value) override { control_.set(name, value); }
+    void keyDown(const std::string& path) override {
+        if (const params::IParameter* p = engine_.params().find(path); p != nullptr) {
+            engine_.keyWrites().keyDown(*p);
+        }
+    }
+    void keyWrote(const std::string& path) override {
+        if (const params::IParameter* p = engine_.params().find(path); p != nullptr) {
+            engine_.keyWrites().keyWrote(*p);
+        }
+    }
+    void keyUp(const std::string& path) override { engine_.keyWrites().keyUp(path); }
     void pulseSignal(const std::string& name, float strength) override { control_.pulse(name, strength); }
     void action(control::MidiAction a) override;
 
@@ -318,6 +329,7 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     if (rebuildPending_) {
         rebuildMappings(targets);
     }
+    mapper_.beginFrame(targets);
     midiScratch_.clear();
     midi_.drain(midiScratch_);
     syncDevices(); // a device that connected while those were queued (its slot is in them)
