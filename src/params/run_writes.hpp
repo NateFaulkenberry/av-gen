@@ -107,6 +107,7 @@ public:
                 }
             }
         }
+        [[nodiscard]] bool changed() const { return !run_.empty(); }
         Authored(const Authored&) = delete;
         Authored& operator=(const Authored&) = delete;
 

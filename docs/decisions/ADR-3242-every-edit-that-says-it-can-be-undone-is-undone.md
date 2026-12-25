@@ -22,6 +22,9 @@ back only part. Every one of these tools said in its contract that it can be und
 - **A deleted node comes back from its document**, at its place in the list, with its parameters' values. A model is named
   by its file, never copied. What pointed at it goes by its name and finds it again: children, tracks, routes, groups, contact
   rules, lights, characters and the cameras that follow it.
+- **What writes values only is measured by its values.** The parameter tools, `environment.set` and the node transform and
+  visibility tools name the parameters they set, and their rollback point and step hold those alone (ADR-2409), whatever the
+  size of the scene.
 - **No heavier than the edit.** Nodes, the crowd, the fields and the heroes are put back while the scene runs. The other keys
   need the scene to be read again, which is what the edit itself did.
 - **Nothing else moves.** Around a structural step every parameter keeps its value and every route the state it runs in.
@@ -39,8 +42,11 @@ back only part. Every one of these tools said in its contract that it can be und
 
 - A structural edit writes the scene to a document once more at each end. A slider drag does not: it still
   measures only the values it names.
-- Undoing a key that has the scene read again puts characters that walk by themselves back to where the scene starts them, as the edit did,
-  until the piece is played or scrubbed.
+- After the scene was read again, by a patch, an undo or a redo, the next frame replays the characters to the playhead as a
+  scrub does. The signals run on. That replay costs what a scrub there costs.
+- A background colour is changed where the scene stands (`Composition::takeInPlace`). Other keys can join it there.
+- `nav.build` and `project.create_snapshot` change nothing in the project, so they are not undoable and say so.
+- An effect's timing keeps the number its author wrote while its parameter still holds it to a float.
 - A terrain's ground settings (`groundGlow`, its colour, scale and coverage, `groundMottle`) are written with the scene. They
   were read and never written, so a saved generated world lost its ground glow.
 - The timeline is compared unbound on both sides. Bound against unbound, every edit in some projects recorded the whole timeline.

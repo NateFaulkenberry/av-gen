@@ -72,7 +72,8 @@ class Engine;
 class EditCapture {
 public:
     // Snapshots every domain. Calling it again restarts the capture.
-    void begin(Engine& engine);
+    // `scene` is the scene written a moment ago, when somebody has it.
+    void begin(Engine& engine, const nlohmann::json* scene = nullptr);
     // ADR-2409 (E40): measures only the parameter bases of `paths`, so a slider gesture's begin and commit cost
     // O(paths), not O(document). `finish` then returns a command holding only those parameters' changes.
     void beginValues(Engine& engine, const std::vector<std::string>& paths);

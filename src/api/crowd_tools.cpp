@@ -209,11 +209,15 @@ void registerNavTools(ai::ToolRegistry& registry) {
     add(registry, "nav.build", "Build the navigation mesh again",
         "Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from "
         "the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the "
-        "build cost. A mesh build is a long job: it is never run during a show.",
+        "build cost. A mesh build is a long job: it is never run during a show. The mesh is made from the project and is "
+        "no part of it, so a build leaves no undo step.",
         schema::object({{"fresh", schema::boolean("Ignore the cached mesh and the signature shortcut (default true)")}}),
         [] {
             ai::ToolAnnotations a = editAnn();
             a.executionClass = ai::ExecutionClass::Job;
+            a.mutatesProject = false; // the mesh is made from the project and no part of it
+            a.readOnly = true;
+            a.undoable = false;
             return ai::withLive(a, ai::LiveShow::Never, kWhyBuild);
         }(),
         schema::object({{"navigation", anything("The surface after the build")}, {"wallMs", schema::number("Wall time, ms")}},

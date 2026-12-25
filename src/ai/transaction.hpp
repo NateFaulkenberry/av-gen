@@ -149,6 +149,8 @@ public:
         (void)paths;
         begin(label);
     }
+    // The scene as the open rollback point wrote it, for whoever would write it again. Null when it holds none.
+    [[nodiscard]] virtual const nlohmann::json* sceneAtBegin() const { return nullptr; }
     // Closes it as one logical action.
     virtual void commit(const std::string& label) = 0;
     // Discards the group and puts the project back.
@@ -180,6 +182,7 @@ public:
 
     void begin(const std::string& label) override;
     void beginValues(const std::string& label, const std::vector<std::string>& paths) override;
+    [[nodiscard]] const nlohmann::json* sceneAtBegin() const override;
     void commit(const std::string& label) override;
     void abort() override;
     [[nodiscard]] bool available() const override { return engine_ != nullptr; }

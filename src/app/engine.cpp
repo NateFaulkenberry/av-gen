@@ -3130,6 +3130,91 @@ bool Engine::routeReplaysOnSeek(const params::ModRoute& r) {
     return probe.replays(r);
 }
 
+void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
+    scene::Composition* composition = this->composition();
+    if (composition == nullptr) {
+        return;
+    }
+    // The director first (ADR-209), because it is the tier above: it drops every claim, releases
+    // every body it was holding and puts back every parameter it wrote -- so the re-simulation
+    // below starts from the scene the file describes rather than from a beam left lit and a cow
+    // left invisible twenty metres in the air. A scenario that autostarts picks up again on the
+    // next frame, which is what makes the seeked second a function of the second rather than of
+    // how the playhead got there.
+    //
+    // ADR-671 (the owner's ruling, 2026-09-21): and then *replays* it with the entities, so a
+    // scrub -- and a render that starts mid-film -- lands the craft, the animals it lifts and
+    // every character that perceives them exactly where a play from zero puts them. The
+    // reset is inside `seekWithDirector`; what ADR-209 called "picks up again on the next
+    // frame" is now "is where it would have been".
+    // ADR-245: and the camera director's view of what has happened, for the same reason. An
+    // event span observed before the jump describes a run of a scenario that the seek has just
+    // abolished; carrying it over would cut to an event camera for an event that is no longer
+    // happening.
+    composition->clearCameraEventState();
+    refreshTileMotion(); // ADR-1998: the song's ground, which the replay's bodies stand on and are thrown by
+    refreshCrowdMotion(); // ADR-2225: the crowd's inputs on its own grid, before it seeks
+    // No camera position and no distance-detail flag: a seek that culled by distance was a
+    // function of where the camera happened to be, and ADR-267 measured that at 50.263 m over
+    // eight explorers at thirty seconds. What used to be saved by skipping distant bodies is
+    // bounded here instead, in the unit the cost is actually paid in (ADR-273).
+    {
+        const probe2::Add probeDirector(probe2::frame().directorResetMs); // TEMPORARY: phase 2
+        // ADR-700: from the nearest simulation checkpoint, exact at any second. The window
+        // (`AVGEN_SEEK_MODE=window`) and the whole-history replay (`=full`) stay reachable as
+        // A/B arms out of one binary.
+        static const entity::SeekMode seekMode = entity::SeekBudget::modeFromEnvironment();
+        // ADR-703: what the replay re-applies to HIST is part of what its checkpoints were
+        // taken under, so an edited transform track drops them.
+        if (historyAutomation_ != nullptr) {
+            historyBank_.setAutomationKey(historyAutomation_->key());
+        }
+        // The cues' source points into this sequence and is for this replay only, however it ends.
+        struct ReplayedCues {
+            scene::Composition& composition;
+            ~ReplayedCues() { composition.setClipCueSource({}); }
+        } const replayedCues{*composition};
+        composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
+        composition->seekWithDirector(seconds, params_,
+                                      entity::SeekBudget{.maxSeconds = 90.0,
+                                                         .maxBodySteps = seekBodyStepBudget_,
+                                                         .mode = seekMode,
+                                                         .rate = seekRate_},
+                                      seekStep_, signalReplay); // ADR-2239: the play's grid
+    }
+    // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
+    // not anywhere a frame ago. Left alone, the first frame after every scrub carries joint
+    // motion vectors for a jump nobody made and the character smears. Told here rather than
+    // collapsed here, because the rigs have not been re-posed at this point -- see
+    // `SkinnedRig::reseedPrevious`.
+    for (scene::SkinnedRig& rig : composition->scene().rigs) {
+        rig.reseedAfterDiscontinuity();
+    }
+}
+
+// ADR-3242: the scene was read again under a standing playhead, so its characters stand where the scene starts them. Only
+// they are replayed: the piece's own signals never stopped.
+void Engine::replayRereadScene() {
+    rereadUnderPlayhead_ = false;
+    scene::Composition* comp = composition();
+    const double seconds = transport_.positionSeconds();
+    if (comp == nullptr || seconds <= 0.0) {
+        return;
+    }
+    comp->ensureBuilt(); // the characters are bound to the nodes as built
+    std::vector<params::ModRoute> routes = modulator_.routes(); // the replay runs their chains from its own start
+    ReplaySignals* signalReplay = nullptr;
+    if (seekReplaysSignals()) {
+        if (!replaySignals_) {
+            replaySignals_ = std::make_unique<ReplaySignals>(*this);
+        }
+        replaySignals_->begin(isPlaying(), durationSeconds());
+        signalReplay = replaySignals_.get();
+    }
+    replayComposition(seconds, signalReplay);
+    modulator_.routes() = std::move(routes);
+}
+
 void Engine::seekSeconds(double seconds) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the
@@ -3204,63 +3289,8 @@ void Engine::seekSeconds(double seconds) {
     // frames -- `EntityWorld::reset` was written for this and nothing ever called it. `seek` is
     // the version that belongs here: `reset` alone would put every character back at its t = 0
     // pose, which is a different frame from the one the seeked second actually has.
-    if (scene::Composition* composition = this->composition()) {
-        // The director first (ADR-209), because it is the tier above: it drops every claim, releases
-        // every body it was holding and puts back every parameter it wrote -- so the re-simulation
-        // below starts from the scene the file describes rather than from a beam left lit and a cow
-        // left invisible twenty metres in the air. A scenario that autostarts picks up again on the
-        // next frame, which is what makes the seeked second a function of the second rather than of
-        // how the playhead got there.
-        //
-        // ADR-671 (the owner's ruling, 2026-09-21): and then *replays* it with the entities, so a
-        // scrub -- and a render that starts mid-film -- lands the craft, the animals it lifts and
-        // every character that perceives them exactly where a play from zero puts them. The
-        // reset is inside `seekWithDirector`; what ADR-209 called "picks up again on the next
-        // frame" is now "is where it would have been".
-        // ADR-245: and the camera director's view of what has happened, for the same reason. An
-        // event span observed before the jump describes a run of a scenario that the seek has just
-        // abolished; carrying it over would cut to an event camera for an event that is no longer
-        // happening.
-        composition->clearCameraEventState();
-        refreshTileMotion(); // ADR-1998: the song's ground, which the replay's bodies stand on and are thrown by
-        refreshCrowdMotion(); // ADR-2225: the crowd's inputs on its own grid, before it seeks
-        // No camera position and no distance-detail flag: a seek that culled by distance was a
-        // function of where the camera happened to be, and ADR-267 measured that at 50.263 m over
-        // eight explorers at thirty seconds. What used to be saved by skipping distant bodies is
-        // bounded here instead, in the unit the cost is actually paid in (ADR-273).
-        {
-            const probe2::Add probeDirector(probe2::frame().directorResetMs); // TEMPORARY: phase 2
-            // ADR-700: from the nearest simulation checkpoint, exact at any second. The window
-            // (`AVGEN_SEEK_MODE=window`) and the whole-history replay (`=full`) stay reachable as
-            // A/B arms out of one binary.
-            static const entity::SeekMode seekMode = entity::SeekBudget::modeFromEnvironment();
-            // ADR-703: what the replay re-applies to HIST is part of what its checkpoints were
-            // taken under, so an edited transform track drops them.
-            if (historyAutomation_ != nullptr) {
-                historyBank_.setAutomationKey(historyAutomation_->key());
-            }
-            // The cues' source points into this sequence and is for this replay only, however it ends.
-            struct ReplayedCues {
-                scene::Composition& composition;
-                ~ReplayedCues() { composition.setClipCueSource({}); }
-            } const replayedCues{*composition};
-            composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
-            composition->seekWithDirector(seconds, params_,
-                                          entity::SeekBudget{.maxSeconds = 90.0,
-                                                             .maxBodySteps = seekBodyStepBudget_,
-                                                             .mode = seekMode,
-                                                             .rate = seekRate_},
-                                          seekStep_, signalReplay); // ADR-2239: the play's grid
-        }
-        // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
-        // not anywhere a frame ago. Left alone, the first frame after every scrub carries joint
-        // motion vectors for a jump nobody made and the character smears. Told here rather than
-        // collapsed here, because the rigs have not been re-posed at this point -- see
-        // `SkinnedRig::reseedPrevious`.
-        for (scene::SkinnedRig& rig : composition->scene().rigs) {
-            rig.reseedAfterDiscontinuity();
-        }
-    }
+    rereadUnderPlayhead_ = false; // this is that replay
+    replayComposition(seconds, signalReplay);
     // ADR-870: the live pipeline continues from where a play from zero stands after its frame at
     // the target -- the replay's state when that replay was exact, the pipeline run alone when it
     // was not (no composition, or the window). The bus's continuous values come with it; its
@@ -5912,6 +5942,9 @@ void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
+    if (rereadUnderPlayhead_) {
+        replayRereadScene();
+    }
     if (cameraMove_) {
         // ADR-2770: this frame's pose of the render's own camera move, before the composition draws through it.
         if (scene::Composition* comp = composition(); comp != nullptr) {

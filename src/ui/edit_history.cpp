@@ -344,6 +344,8 @@ public:
         }
     }
 
+    [[nodiscard]] bool readAgain() const { return readAgain_; }
+
 private:
     [[nodiscard]] scene::Composition& comp() const { return *engine_.composition(); }
 
@@ -424,6 +426,12 @@ private:
             }
             return true;
         };
+        if (key == "environment" && !value.is_null()) {
+            const nlohmann::json live = comp().toJson();
+            nlohmann::json wanted = live;
+            wanted[key] = value;
+            return comp().takeInPlace(live, wanted);
+        }
         if (key == "crowd") {
             auto crowd = value.is_null() ? Result<crowd::CrowdDesc>(crowd::CrowdDesc{}) : crowd::crowdFromJson(value);
             if (crowd) {
@@ -473,6 +481,7 @@ private:
                 document[key] = value;
             }
         }
+        readAgain_ = true;
         if (auto r = engine_.rereadScene(document); !r) {
             out_.problems.push_back(r.error().message);
             return;
@@ -494,6 +503,7 @@ private:
 
     app::Engine& engine_;
     EditApply& out_;
+    bool readAgain_ = false;
     std::vector<nlohmann::json> reread_;                      // nodes to come back with the whole scene
     std::vector<std::string> returned_;                       // nodes that came back
     std::vector<std::pair<std::size_t, std::string>> places_; // and where they stood
@@ -804,6 +814,9 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     // Once, at the end. A node that came back brings its parameter paths with it, and the routes
     // and timeline tracks aimed at those paths were dropped when it left.
     engine.rebind();
+    if (step.readAgain()) {
+        engine.settleRereadScene();
+    }
     // T3: the authoritative state has taken the edit. Note what is *not* done here -- the flatten
     // the edit asked for is paid by the next `Engine::update`, which is where T4 lands, so a
     // structural edit's model change and its evaluated consequence are a frame apart by

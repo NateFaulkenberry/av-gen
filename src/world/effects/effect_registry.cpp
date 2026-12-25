@@ -491,6 +491,13 @@ using E = EffectInstance;
 // Their JSON is written by `EffectInstance::toJson` beside the name and the kind, not through a
 // schema block, because they are the effect's rather than the kind's. The `jsonPath` on each row is
 // what the reader and writer both use, so the two still cannot disagree.
+// A value the parameter still holds, to a float, stays as it was authored: 0.35 is not written back as 0.3499999940.
+void keepDouble(double& authored, float v) {
+    if (static_cast<float>(authored) != v) {
+        authored = v;
+    }
+}
+
 constexpr EffectField kShared[] = {
     floatField("groundIntensity", "Glow amount", 0.0f, 12.0f, 0.0f, 3.0f, GET(e.ground.intensity),
                SETF(e.ground.intensity)).json("ground/intensity").main(),
@@ -501,23 +508,23 @@ constexpr EffectField kShared[] = {
                SETF(e.ground.falloff)).json("ground/falloff").floorAt(0.05f),
     // Timing is float here and double on the effect: ADR-011 says a parameter is float components.
     floatField("delay", "Delay", 0.0f, 300.0f, 0.0f, 20.0f, GET(static_cast<float>(e.timing.delay)),
-               +[](E& e, float v) { e.timing.delay = v; }).json("timing/delay").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.delay, v); }).json("timing/delay").fmt("%.2f s"),
     floatField("lifetime", "Lifetime", 0.0f, 900.0f, 0.0f, 60.0f,
                GET(static_cast<float>(e.timing.lifetime)),
-               +[](E& e, float v) { e.timing.lifetime = v; }).json("timing/lifetime").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.lifetime, v); }).json("timing/lifetime").fmt("%.2f s"),
     floatField("fadeIn", "Fade in", 0.0f, 60.0f, 0.0f, 8.0f, GET(static_cast<float>(e.timing.fadeIn)),
-               +[](E& e, float v) { e.timing.fadeIn = v; }).json("timing/fadeIn").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.fadeIn, v); }).json("timing/fadeIn").fmt("%.2f s"),
     floatField("fadeOut", "Fade out", 0.0f, 60.0f, 0.0f, 8.0f, GET(static_cast<float>(e.timing.fadeOut)),
-               +[](E& e, float v) { e.timing.fadeOut = v; }).json("timing/fadeOut").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.fadeOut, v); }).json("timing/fadeOut").fmt("%.2f s"),
     floatField("windowStart", "Window start", 0.0f, 3600.0f, 0.0f, 240.0f,
                GET(static_cast<float>(e.timing.windowStart)),
-               +[](E& e, float v) { e.timing.windowStart = v; }).json("timing/windowStart").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.windowStart, v); }).json("timing/windowStart").fmt("%.2f s"),
     floatField("windowSeconds", "Window length", 0.0f, 3600.0f, 0.0f, 120.0f,
                GET(static_cast<float>(e.timing.windowSeconds)),
-               +[](E& e, float v) { e.timing.windowSeconds = v; }).json("timing/windowSeconds").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.windowSeconds, v); }).json("timing/windowSeconds").fmt("%.2f s"),
     floatField("repeat", "Repeat every", 0.0f, 600.0f, 0.0f, 30.0f,
                GET(static_cast<float>(e.timing.repeatSeconds)),
-               +[](E& e, float v) { e.timing.repeatSeconds = v; }).json("timing/repeatSeconds").fmt("%.2f s"),
+               +[](E& e, float v) { keepDouble(e.timing.repeatSeconds, v); }).json("timing/repeatSeconds").fmt("%.2f s"),
     // §68. How much of the subscribed field's motion this effect takes. ONE row here gives every
     // kind a registered parameter, a modulation target, a timeline key, a preset member, a save
     // entry and apply and capture in both directions -- and a new kind gets it on the day it is
