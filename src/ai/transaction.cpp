@@ -54,6 +54,9 @@ nlohmann::json SnapshotStore::captureDocument(const app::Engine& engine) {
     nlohmann::json doc = params::saveProject(mutableEngine.params(), mutableEngine.modulator(),
                                              nullptr, &mutableEngine.presets());
     doc["timeline"] = mutableEngine.timeline().toJson();
+    if (nlohmann::json held = mutableEngine.heldByThePiece(); !held.empty()) {
+        doc["heldByThePiece"] = std::move(held);
+    }
     // The scene graph, and the piece. Both are project state the assistant can now *create* things
     // in -- a node, an entity, a field, a shot, an overlay -- and a transaction that covered only
     // the parameter half would have rolled back a tool's numbers while leaving the object it made
@@ -170,6 +173,7 @@ Result<void> SnapshotStore::applyDocument(app::Engine& engine, const nlohmann::j
     // that destroyed the routes it had just installed.
     engine.rebind();
     engine.modulator().resetState();
+    engine.setHeldByThePiece(doc.value("heldByThePiece", nlohmann::json::object()));
     return {};
 }
 

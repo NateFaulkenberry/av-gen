@@ -52,6 +52,8 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
   that edits the project and is not in its table.
 - A save that must write the scene and finds another file at that path is refused, as it was for `document.patch`.
 
+- A rollback point keeps which values were the piece's when it was taken. Without it, a rollback after some frames of a cue on its
+  way in put a moment of the cue into the project.
 - A value set by hand to exactly what the piece had left there cannot be told from the piece's own, and is not saved.
 - A project last saved before ADR-264 keeps a moment that was recorded in it then; the save no longer strips it.
 
