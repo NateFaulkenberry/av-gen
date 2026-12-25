@@ -290,6 +290,44 @@ Finding unknownKeyFinding(const json& doc, const std::string& pointer) {
     return {FindingCode::SceneUnknownKey, pointer, std::move(a.message), "scene", std::move(g)};
 }
 
+// What is wrong with `patched` and was not with `before`. Both checks take one top-level block at a time and judge it by
+// its own content, never by what another block names (a name that leads nowhere is the loader's to refuse, on the whole
+// document), so a block that is the same on both sides has the same findings on both and is left out, unless `whole`
+// (ADR-3245). Whether a required block is there is asked of the whole document.
+std::vector<Finding> newSceneFindings(const json& before, const json& patched, bool whole) {
+    const json& schema = cachedSceneSchema();
+    json was = before;
+    json now = patched;
+    if (!whole && before.is_object() && patched.is_object()) {
+        const json& required = schema.contains("required") ? schema.at("required") : json::array();
+        for (const auto& [key, value] : before.items()) {
+            const auto other = patched.find(key);
+            if (other != patched.end() && *other == value && std::find(required.begin(), required.end(), key) == required.end()) {
+                was.erase(key);
+                now.erase(key);
+            }
+        }
+    }
+    std::vector<Finding> wasFindings;
+    std::vector<Finding> nowFindings;
+    schemaFindings(schema, was, "scene", wasFindings);
+    schemaFindings(schema, now, "scene", nowFindings);
+    std::vector<Finding> out;
+    for (const Finding& f : nowFindings) {
+        const bool old = std::any_of(wasFindings.begin(), wasFindings.end(), [&](const Finding& w) { return w.sameAs(f); });
+        if (f.isError() && !old) {
+            out.push_back(f);
+        }
+    }
+    const std::set<std::string> unknownBefore = unknownSceneKeys(schema, was);
+    for (const std::string& pointer : unknownSceneKeys(schema, now)) {
+        if (!unknownBefore.contains(pointer)) {
+            out.push_back(unknownKeyFinding(patched, pointer));
+        }
+    }
+    return out;
+}
+
 Finding sceneParseFinding(const std::string& loaderMessage) {
     LoaderAdvice a = loaderAdvice(loaderMessage);
     json g = nullptr;
@@ -796,23 +834,7 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     }
 
     // 3. What the API path refuses: new schema errors and new unknown keys.
-    std::vector<Finding> wasFindings;
-    std::vector<Finding> nowFindings;
-    schemaFindings(cachedSceneSchema(), before, "scene", wasFindings);
-    schemaFindings(cachedSceneSchema(), patched, "scene", nowFindings);
-    std::vector<Finding> refused;
-    for (const Finding& f : nowFindings) {
-        const bool old = std::any_of(wasFindings.begin(), wasFindings.end(), [&](const Finding& w) { return w.sameAs(f); });
-        if (f.isError() && !old) {
-            refused.push_back(f);
-        }
-    }
-    const std::set<std::string> unknownBefore = unknownSceneKeys(cachedSceneSchema(), before);
-    for (const std::string& pointer : unknownSceneKeys(cachedSceneSchema(), patched)) {
-        if (!unknownBefore.contains(pointer)) {
-            refused.push_back(unknownKeyFinding(patched, pointer));
-        }
-    }
+    const std::vector<Finding> refused = newSceneFindings(before, patched, false);
     if (!refused.empty()) {
         const Finding& first = refused.front();
         return invalidPatch(fmt::format("the patched scene is refused at '{}': {}", first.pointer, first.message),
@@ -1722,6 +1744,10 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                    return out;
                                });
         });
+}
+
+json newSceneFindingsJson(const json& before, const json& patched, bool whole) {
+    return findingsJson(newSceneFindings(before, patched, whole));
 }
 
 } // namespace avgen::api
