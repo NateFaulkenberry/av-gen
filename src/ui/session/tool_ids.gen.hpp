@@ -169,6 +169,7 @@ inline constexpr ToolId contact_set_rule{.name = "contact.set_rule", .domain = "
 inline constexpr ToolId contact_set_surface{.name = "contact.set_surface", .domain = "contact", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changes the scene's rules, which its contacts are then worked out again for"};
 inline constexpr ToolId contact_set_override{.name = "contact.set_override", .domain = "contact", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changes the scene's rules, which its contacts are then worked out again for"};
 inline constexpr ToolId contact_set_tier{.name = "contact.set_tier", .domain = "contact", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changes the scene's rules, which its contacts are then worked out again for"};
+inline constexpr ToolId contact_set_sound{.name = "contact.set_sound", .domain = "contact", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "changes the scene's rules, which its contacts are then worked out again for"};
 inline constexpr ToolId contact_summary{.name = "contact.summary", .domain = "contact", .execClass = ExecClass::Read, .readOnly = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "copies the project and works through the whole piece on another thread"};
 inline constexpr ToolId timeline_list_groups{.name = "timeline.list_groups", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId timeline_find_tracks{.name = "timeline.find_tracks", .domain = "timeline", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -198,7 +199,7 @@ inline constexpr ToolId shader_remove{.name = "shader.remove", .domain = "shader
 inline constexpr ToolId shader_list{.name = "shader.list", .domain = "shader", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 184> kAll{
+inline constexpr std::array<ToolId, 185> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -356,6 +357,7 @@ inline constexpr std::array<ToolId, 184> kAll{
     contact_set_surface,
     contact_set_override,
     contact_set_tier,
+    contact_set_sound,
     contact_summary,
     timeline_list_groups,
     timeline_find_tracks,

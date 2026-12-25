@@ -9,12 +9,22 @@
 #include "ui/studio/store.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 
 namespace avgen::ui::workspace {
+
+// The scene's contact sounds as Studio plays them (ADR-3241).
+struct ContactSoundFacts {
+    enum class Track : std::uint8_t { None, Making, Ready, Failed };
+    bool ruled = false; // a rule plays a sound
+    bool on = true;
+    double level = 0.0; // dB
+    Track track = Track::None;
+};
 
 struct TabEnv {
     session::SessionClient* client = nullptr;
@@ -28,6 +38,7 @@ struct TabEnv {
     // stem so the inspector shows its details.
     std::function<std::optional<double>(const std::string& key, double gainDb)> stemMeter;
     std::function<void(const std::string& key)> selectStem;
+    std::function<ContactSoundFacts()> contactSounds;
     std::function<std::string()> focusedRow;                                     // the inspector's first parameter row
     // G-9: cut the film again with the director's saved settings (Camera > Enable Auto-director), and whether it can.
     std::function<void()> recut;

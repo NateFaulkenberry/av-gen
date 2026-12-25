@@ -52,22 +52,23 @@ std::vector<contact::Answer> ContactScan::answers(double from, double to) const 
     if (responder.idle()) {
         return out;
     }
-    // Those after `to` can take an answer's place, so they are asked about too.
+    // Those after `to` can take an answer's place, so they are asked about too; and those before `from` a sound's.
+    const double first = responder.wants(contact::Do::Sound) ? 0.0 : from;
     const double last = to + responder.longest();
     std::vector<contact::Cause> causes;
     for (std::uint32_t i = 0; i < log.records().size(); ++i) {
         const contact::Record& r = log.records()[i];
-        if (r.state == contact::State::Touched && r.begin >= from && r.begin <= last) {
+        if (r.state == contact::State::Touched && r.begin >= first && r.begin <= last) {
             causes.push_back(contact::causeOf(log, i, responder.rules()));
         }
     }
     for (const crowd::Footfall& f : crowd.feet) {
-        if (f.at >= from && f.at <= last) {
+        if (f.at >= first && f.at <= last) {
             causes.push_back(contact::causeOf(f, crowdGroups[f.agent], crowdSurfaces[f.surface]));
         }
     }
     responder.all(causes, out);
-    std::erase_if(out, [&](const contact::Answer& a) { return a.cause.at > to; });
+    std::erase_if(out, [&](const contact::Answer& a) { return a.cause.at < from || a.cause.at > to; });
     return out;
 }
 

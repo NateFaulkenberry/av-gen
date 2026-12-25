@@ -14,7 +14,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [audio](#audio) (14)
 - [camera](#camera) (11)
 - [capability](#capability) (2)
-- [contact](#contact) (8)
+- [contact](#contact) (9)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
 - [document](#document) (4)
@@ -560,7 +560,7 @@ Output schema: `{"additionalProperties":true,"properties":{"answer":{"descriptio
 
 MCP name `contact_responses`. Class `read`. Permissions: none. Requires: `composition`. Since API 4. Flags: readOnly, idempotent, supportsCancellation, supportsProgress.
 
-What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals and pulses. An answer of none says how many contacts there were and what they were with.
+What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -625,12 +625,25 @@ Output schema: `{"additionalProperties":true,"properties":{"contacts":{"descript
 
 MCP name `contact_set_tier`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.
+How many responses may show at once: 'featured' for characters, 'crowd' for crowds, each its own share, so a crowd never takes a lead's. When there are more, the newest show; a sound that finds no place is not played. 'crowd' at the top names characters that count as a crowd. Contacts themselves are the same whatever is set here.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `budgets` | object |  |  |  |
 | `crowd` | any |  |  | Characters that count as a crowd; 'extra*' is every name that begins so. [] is none |
+
+Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
+
+### `contact.set_sound`: Contact sounds on, off or lower
+
+MCP name `contact_set_sound`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
+
+Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `level` | number |  | >= -30.0, <= 0.0 | dB down from their place, 0 as they are |
+| `on` | boolean |  |  | Whether they are heard |
 
 Output schema: `{"additionalProperties":true,"properties":{"contacts":{"description":"The scene's contacts block as it now is"},"next":{"description":"What to do next","type":"string"}},"type":"object"}`
 

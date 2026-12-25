@@ -301,7 +301,7 @@ TEST_CASE("rules are made, changed for a shot, answered for and taken away with 
     CHECK(reasons["stomps"] == std::set<std::string>{"too_light"});
     CHECK(reasons["nowhere"] == std::set<std::string>{"no_parameter"});
     CHECK(after.at("detail").get<std::string>().find("never") != std::string::npos); // nothing landed
-    CHECK(after.at("sound").get<std::string>().find("no sound") != std::string::npos);
+    CHECK(after.at("sound").get<std::string>().find("No rule plays a sound") != std::string::npos);
 
     // Too many at once: the newest keep their place, and the others say what took it.
     set("contact.set_override", {{"rule", "steps"}, {"from", 4.0}, {"to", 8.0}, {"remove", true}});

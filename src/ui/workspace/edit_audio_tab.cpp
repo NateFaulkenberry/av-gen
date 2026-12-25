@@ -1,5 +1,6 @@
 #include "ui/workspace/edit_audio_tab.hpp"
 
+#include "contact/rules.hpp"
 #include "ui/edit/transport_logic.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/widgets.hpp"
@@ -230,6 +231,52 @@ void AudioTab::drawMeters(Clock::time_point) {
     ImGui::EndGroup();
 }
 
+void AudioTab::drawContactSounds(Clock::time_point now) {
+    const ContactSoundFacts facts = env_.contactSounds ? env_.contactSounds() : ContactSoundFacts{};
+    const session::Gate gate = !facts.ruled ? session::Gate{session::GateState::Disabled, "No contact in this scene plays a sound", {}}
+                                            : env_.store->availability.gate(tool::contact_set_sound);
+    const auto set = [&](const std::string& label, json args) {
+        (void)editor_.single(gate, label, tool::contact_set_sound, std::move(args), [this, label](const edit::EditOutcome& out) {
+            note_.set(out.ok ? label + ". Cmd+Z takes it back." : out.say, out.ok, Clock::now());
+        });
+    };
+    sectionTitle("Contact sounds");
+    ImGui::PushID("contactSounds");
+    bool on = facts.on;
+    ImGui::BeginDisabled(!gate.enabled());
+    if (ImGui::Checkbox("Play contact sounds", &on)) {
+        set(on ? "Contact sounds on" : "Contact sounds off", json{{"on", on}});
+    }
+    ImGui::EndDisabled();
+    if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        kit::gateTooltip(gate);
+    }
+    ImGui::SameLine(0.0f, 24.0f);
+    ImGui::AlignTextToFramePadding();
+    muted("Level");
+    ImGui::SameLine();
+    const session::Gate levelGate = gate.enabled() && !facts.on ? session::Gate{session::GateState::Disabled, "Contact sounds are off", {}} : gate;
+    double due = 0.0;
+    if (numberField("contactSounds.level", "%.0f dB", facts.level, 0.2, contact::kSoundLevelLeast, 0.0, 110.0f, levelGate.enabled(), levelGate, now, due)) {
+        due = std::round(due);
+        set(fmt::format("Contact sounds {:.0f} dB", due), json{{"level", due}});
+    }
+    ImGui::SameLine(0.0f, 24.0f);
+    ImGui::AlignTextToFramePadding();
+    if (!facts.ruled || !facts.on) {
+        muted("");
+    } else if (facts.track == ContactSoundFacts::Track::Making) {
+        muted("Making the sounds for this version of the scene. They are silent until it is done.");
+    } else if (facts.track == ContactSoundFacts::Track::Failed) {
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+        ImGui::TextUnformatted("The sounds could not be made, so they are silent.");
+        ImGui::PopStyleColor();
+    } else {
+        muted("");
+    }
+    ImGui::PopID();
+}
+
 void AudioTab::drawStems(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
     const session::Gate editGate = edit::wrappedGate(av, tool::document_patch);
@@ -447,6 +494,7 @@ void AudioTab::draw(Clock::time_point now) {
         ImGui::PopStyleColor();
     }
     drawMeters(now);
+    drawContactSounds(now);
     drawStems(now);
     drawFeeds(now);
     drawTempo(now);
