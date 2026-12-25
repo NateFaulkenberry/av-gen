@@ -16,6 +16,7 @@
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
 #include "params/timeline.hpp"
+#include "app/render_audio.hpp"
 #include "assets/video_writer.hpp"
 #include "core/error.hpp"
 #include "gpu/readback.hpp"
@@ -432,6 +433,7 @@ private:
     std::string materialManifest_;
     wgpu::Texture ldr_;                       // tone-mapped RGBA8 target (CopySrc)
     wgpu::TextureView ldrView_;
+    RenderAudio videoAudio_; // before the writer, which reads it until it is done
     std::unique_ptr<assets::VideoWriter> video_;
     std::unique_ptr<FixedStepClock> clock_;
     double end_ = 0.0;

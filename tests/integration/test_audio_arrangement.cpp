@@ -5,6 +5,9 @@
 // and that a project with one audio file behaves exactly as it did before any of this existed.
 
 #include "app/engine.hpp"
+#include "app/render_audio.hpp"
+#include "app/trace_sequence.hpp"
+#include "assets/video_writer.hpp"
 #include "audio/arrangement.hpp"
 #include "audio/audio_file.hpp"
 #include "core/time.hpp"
@@ -254,4 +257,90 @@ TEST_CASE("The audio revision changes whenever the installed audio does",
 
     // And it only moves forward, so a cache can compare rather than merely detect inequality.
     CHECK(engine.audioRevision() > empty);
+}
+
+TEST_CASE("A video of a project made of several audio files has their sound", "[integration][audio][arrangement][pathtrace]") {
+    if (!assets::hasNativeVideo()) {
+        SKIP("no video encoder here");
+    }
+    Scratch scratch("video");
+    scratch.tone("a.wav", 0.5, 220.0f);
+    scratch.tone("b.wav", 0.5, 440.0f);
+    const auto write = [&](const char* name, const nlohmann::json& j) { std::ofstream(scratch.dir / name) << j.dump(1); };
+    write("piece.scene.json", {{"format", "avgen-composition"}, {"version", 1}, {"name", "piece"},
+                               {"nodes", {{{"name", "box"}, {"kind", "procedural"}, {"procedural", {{"source", {{"kind", "box"}}}}}}}}});
+    const auto videoOf = [&](const char* name, const nlohmann::json& audio) {
+        nlohmann::json assets = audio;
+        assets["scene"] = {{"kind", "composition"}, {"path", {{"path", "piece.scene.json"}}}};
+        write((std::string(name) + ".json").c_str(), {{"format", "avgen-project"}, {"version", 4}, {"assets", assets}, {"parameters", nlohmann::json::object()}});
+        app::TraceSequenceRequest r;
+        r.project = scratch.dir / (std::string(name) + ".json");
+        r.width = 64;
+        r.height = 64;
+        r.output = scratch.dir / (std::string(name) + ".mov");
+        r.kind = app::RenderOutput::Video;
+        r.codec = "h264";
+        r.trace.seconds = 0.0;
+        r.trace.endSeconds = 0.5;
+        r.trace.fps = 10.0;
+        r.trace.samplesPerPixel = 1;
+        r.trace.maxDepth = 1;
+        r.trace.writeAovs = false;
+        r.trace.denoise = false;
+        app::TraceSequence sequence(r);
+        const auto ran = sequence.run();
+        INFO((ran ? std::string("ok") : ran.error().message));
+        REQUIRE(ran.has_value());
+        const auto info = assets::probeVideo(r.output);
+        REQUIRE(info.has_value());
+        return *info;
+    };
+    CHECK(videoOf("one", {{"audio", {{"path", "a.wav"}}}}).hasAudio);
+    CHECK(videoOf("two", {{"audioClips", {{{"file", {{"path", "a.wav"}}}}, {{"file", {{"path", "b.wav"}}}, {"start", 0.25}}}}}).hasAudio);
+}
+
+TEST_CASE("A video's audio is what the project plays, sample for sample", "[integration][audio][arrangement]") {
+    Scratch scratch("video_samples");
+    const fs::path a = scratch.tone("a.wav", 1.0, 220.0f);
+    const fs::path b = scratch.tone("b.wav", 1.0, 440.0f);
+    app::Engine engine(app::EngineMode::Offline);
+    {
+        const auto none = app::RenderAudio::of(engine);
+        REQUIRE(none.has_value());
+        CHECK(none->file().empty());
+    }
+    REQUIRE(engine.loadAudio(a).has_value());
+    {
+        const auto song = app::RenderAudio::of(engine);
+        REQUIRE(song.has_value());
+        CHECK(song->file() == a); // the song itself, not a copy
+        CHECK_FALSE(song->made());
+    }
+    CHECK(fs::exists(a)); // and still there
+    const std::vector<std::vector<AudioClip>> changed = {
+        {AudioClip{.file = a}, AudioClip{.file = b, .startSeconds = 0.5}},
+        {AudioClip{.file = a, .startSeconds = 0.25}},
+        {AudioClip{.file = a, .inSeconds = 0.3}},
+        {AudioClip{.file = a, .durationSeconds = 0.4}},
+        {AudioClip{.file = a, .gain = 0.5f}},
+        {AudioClip{.file = a, .fadeInSeconds = 0.2}},
+    };
+    for (std::size_t i = 0; i < changed.size(); ++i) {
+        INFO("arrangement " << i);
+        REQUIRE(engine.setAudioClips(changed[i]).has_value());
+        fs::path file;
+        {
+            const auto mix = app::RenderAudio::of(engine);
+            REQUIRE(mix.has_value());
+            file = mix->file();
+            const auto read = audio::AudioFile::load(file);
+            REQUIRE(read.has_value());
+            const auto want = engine.audioFile()->interleaved();
+            const auto got = read->interleaved();
+            CHECK(read->sampleRate() == engine.audioFile()->sampleRate());
+            CHECK(std::vector<float>(got.begin(), got.end()) == std::vector<float>(want.begin(), want.end()));
+        }
+        CHECK_FALSE(fs::exists(file)); // gone with the render
+    }
+    CHECK(fs::exists(a));
 }
