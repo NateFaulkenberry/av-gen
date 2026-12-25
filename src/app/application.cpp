@@ -198,7 +198,7 @@ std::string usageText() {
            "  --scene <file>      load a glTF/GLB scene (default: built-in orb)\n"
            "  --env <file>        load an equirectangular .hdr environment map\n"
            "  --composition <f>   load a scene composition file (avgen-scene JSON)\n"
-           "  --export-bundle <d> copy every referenced asset into <d>/assets and write <d>/project.json\n"
+           "  --export-bundle <d> write <d>/project.json with a copy of every file the project uses\n"
            "                      (headless)\n"
            "  --render <out>      offline render (headless) to a PNG sequence directory or a video file\n"
            "  --pathtrace <out.exr>  CPU path trace (headless, no GPU) of one frame to scene-linear EXR;\n"
@@ -4861,6 +4861,9 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 if (auto r = engine_->exportBundle(dir); !r) {
                     log::error("bundle: {}", r.error().message);
                     panel_->setStatus(r.error().message);
+                } else if (!r->missing.empty()) {
+                    panel_->setStatus(fmt::format("bundle exported to {}; {} file(s) that its models name were missing already",
+                                                  dir.filename().string(), r->missing.size()));
                 } else {
                     // ADR-2270: an export is not an open. The bundle is not the project being worked on, so it is
                     // not a recent project either.

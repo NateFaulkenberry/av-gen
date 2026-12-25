@@ -179,7 +179,7 @@ rebuilt the cubemap, irradiance and prefiltered chain every frame — about 8 ms
   (`gltf_loader.cpp:570`). I did not fix it because making `fov` win would silently re-frame
   Hyperspace, which is tuned on a 42 mm lens set from its project. This scene sets its lens in the
   project, like Hyperspace does.
-- **`--export-bundle` still drops a scene's `lightRig` and `graph`.** `visitSceneFileAssets` and
+- **`--export-bundle` still drops a scene's `lightRig` and `graph`** (fixed since, ADR-3278). `visitSceneFileAssets` and
   `bundleScene` walk node assets, the environment map and (now) material program files, and nothing
   else. Pre-existing; out of scope here, but it means this scene does not bundle.
 - **The belt clips.** At the Reveal cue the centre of the belt is at 1.0 with an orange corona

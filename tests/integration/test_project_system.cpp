@@ -333,8 +333,8 @@ TEST_CASE("Scene-owned environments survive project loading and project switches
     CHECK(engine.scene().environment.environmentMap == scene::kInvalidTexture);
 }
 
-// ADR-2208's follow-up: a bundle's copies go through copyFileAtomic, so a link standing at a destination is replaced by
-// the copy and the file it pointed at is never written.
+// ADR-2208's follow-up: a link standing where a bundle's file would go is replaced by the file or left alone with the copy
+// beside it, and the file it points at is never written.
 TEST_CASE("A bundle replaces a link at an asset's destination and never writes through it", "[integration][project]") {
     Fixture f;
     app::Engine engine(app::EngineMode::Offline);
@@ -343,12 +343,14 @@ TEST_CASE("A bundle replaces a link at an asset's destination and never writes t
     const auto bundle = f.dir / "bundle_linked";
     const auto victim = f.dir / "bundle_victim.txt";
     std::ofstream(victim) << "UNTOUCHED";
-    fs::create_directories(bundle / "assets");
-    fs::create_symlink(victim, bundle / "assets" / "tone.wav");
-    fs::create_symlink(victim, bundle / "assets" / "composition.json");
+    fs::create_directories(bundle / "audio");
+    fs::create_symlink(victim, bundle / "audio" / "tone.wav");
+    fs::create_symlink(victim, bundle / "project.scene.json");
     REQUIRE(engine.exportBundle(bundle).has_value());
-    CHECK_FALSE(fs::is_symlink(fs::symlink_status(bundle / "assets" / "tone.wav")));
-    CHECK(fs::file_size(bundle / "assets" / "tone.wav") == fs::file_size(f.wav));
+    CHECK(readJson(bundle / "project.json")["assets"]["audio"]["path"] == "audio/tone-2.wav");
+    CHECK(fs::file_size(bundle / "audio" / "tone-2.wav") == fs::file_size(f.wav));
+    CHECK_FALSE(fs::is_symlink(fs::symlink_status(bundle / "project.scene.json")));
+    CHECK(readJson(bundle / "project.scene.json").contains("nodes"));
     std::ifstream in(victim);
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(text == "UNTOUCHED");
@@ -364,16 +366,15 @@ TEST_CASE("Bundles copy every referenced file and reopen from anywhere", "[integ
     const auto bundle = f.dir / "bundle";
     REQUIRE(engine.exportBundle(bundle).has_value());
     CHECK(fs::exists(bundle / "project.json"));
-    CHECK(fs::exists(bundle / "assets" / "tone.wav"));
-    CHECK(fs::exists(bundle / "assets" / "sky.hdr"));
-    CHECK(fs::exists(bundle / "assets" / "tri.glb"));
-    CHECK(fs::exists(bundle / "assets" / "stage.json"));
-    CHECK(fs::exists(bundle / "assets" / "layer.wgsl"));
-    const auto scene = readJson(bundle / "assets" / "stage.json");
-    CHECK(scene["nodes"][0]["asset"] == "tri.glb");
+    CHECK(fs::exists(bundle / "audio" / "tone.wav"));
+    CHECK(fs::exists(bundle / "assets" / "environments" / "sky.hdr"));
+    CHECK(fs::exists(bundle / "assets" / "models" / "tri.glb"));
+    CHECK(fs::exists(bundle / "shaders" / "layer.wgsl"));
+    const auto scene = readJson(bundle / "project.scene.json");
+    CHECK(scene["nodes"][0]["asset"] == "asset://project/models/tri.glb");
     const auto doc = readJson(bundle / "project.json");
-    CHECK(doc["assets"]["scene"]["path"]["path"] == "assets/stage.json");
-    CHECK(doc["assets"]["audio"]["path"] == "assets/tone.wav");
+    CHECK(doc["assets"]["scene"]["path"]["path"] == "project.scene.json");
+    CHECK(doc["assets"]["audio"]["path"] == "audio/tone.wav");
 
     // Delete the originals: the bundle must stand on its own, wherever it is moved.
     const auto elsewhere = fs::temp_directory_path() /
@@ -411,8 +412,9 @@ TEST_CASE("Bundles carry a scene's top-level light rig", "[integration][project]
     REQUIRE(engine.composition()->lightRig() != nullptr);
     const auto bundle = f.dir / "bundle";
     REQUIRE(engine.exportBundle(bundle).has_value());
-    CHECK(fs::exists(bundle / "assets" / "stage.rig.json"));
-    CHECK(readJson(bundle / "assets" / "rigged.scene.json")["lightRig"] == "stage.rig.json");
+    const std::string rigFile = readJson(bundle / "project.scene.json")["environment"]["lightRig"];
+    CHECK(rigFile.find("..") == std::string::npos);
+    CHECK(fs::exists(bundle / rigFile));
 
     const auto elsewhere = fs::temp_directory_path() /
                            ("avgen_project_bundle_rig_" + std::to_string(static_cast<long long>(::getpid())));

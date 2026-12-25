@@ -920,13 +920,13 @@ the editor. The record reaches the root scene only; a nested scene file is anoth
 own authorship.
 
 `added` entries are nodes in the scene format (see **Scene composition files** above). Their `asset`
-paths are resolved against the *scene* file's folder, like any authored node's — and
-`--export-bundle` does **not** walk them, so an added node's mesh is one thing a bundle can still
-miss (ADR-330's first revisit trigger).
+paths are resolved against the *scene* file's folder, like any authored node's. A bundle writes the
+scene as it is open, so it has the added nodes and their files.
 
-`avgen --export-bundle <dir>` (or File > Export Bundle) copies every referenced file into
-`<dir>/assets/` (scene files are rewritten so their node assets point into the bundle, glTF
-sidecar `.bin`/image files next to a `.gltf` come along) and writes `<dir>/project.json`.
+`avgen --export-bundle <dir>` (or File > Export Bundle) writes `<dir>/project.json`,
+`<dir>/project.scene.json` and a copy of every file they use, laid out as Save As does it (ADR-3278): each
+model has the files it names at the paths it names them by. The new scene is opened before anything is
+put in place; a missing file is an error, and nothing is written.
 
 
 ## Render block (milestone 1.0, ADR-020)

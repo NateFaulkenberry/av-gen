@@ -353,6 +353,7 @@ public:
         // False for an ordinary save that has to write the scene into another folder than its own: the files the scene
         // names stay where they are and are named from there.
         bool copyFiles = true;
+        bool keepSession = false; // the session stays with the project it has; and a file that is missing is an error
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies; // further files -> relative place
         std::function<bool(const std::filesystem::path&)> canRead;  // a file it refuses stays where it is
         std::function<std::string(const std::filesystem::path&)> refusesWrite; // why a place may not be written; empty: it may
@@ -433,10 +434,6 @@ public:
     [[nodiscard]] Result<void> writeProjectCopy(const std::filesystem::path& path);
     // ADR-3233: the latest scan of what touches what in this project (app/contact_scan.hpp).
     [[nodiscard]] const std::shared_ptr<ContactScans>& contactScans() const { return contactScans_; }
-    // Copies every asset the project names into `assetsDir` and writes `projectFile` with
-    // references rewritten to point at the copies. Shared by `exportBundle` and Save As.
-    [[nodiscard]] Result<void> bundleInto(const std::filesystem::path& projectFile,
-                                          const std::filesystem::path& assetsDir);
     // Restores the assets first (a missing one is a warning, see projectWarnings()), then the
     // rest. Fails only when the document itself is invalid.
     [[nodiscard]] Result<void> loadProject(const std::filesystem::path& path);
@@ -635,13 +632,10 @@ public:
     // Every file the current session references (audio, environment, scene files and their
     // assets recursively, shader layers), absolute, without duplicates.
     [[nodiscard]] std::vector<std::filesystem::path> referencedFiles() const;
-    // Copies every referenced file into <dir>/assets (scene files rewritten with relative
-    // references) and writes <dir>/project.json pointing at the copies.
-    [[nodiscard]] Result<void> exportBundle(const std::filesystem::path& dir);
-    // Save As: writes `path` together with its own copies of every asset it names, in
-    // `<stem>_assets/` beside it, and re-opens the session on the copy so later edits cannot
-    // write back over the originals.
-    [[nodiscard]] Result<void> saveProjectAsCopy(const std::filesystem::path& path);
+    // ADR-3278: writes <dir>/project.json with its scene and a copy of every file they use, the way Save As does, and leaves
+    // this session where it is. Refused, with nothing written, when a file is missing or would be left behind. A bundle
+    // that is there already is replaced.
+    [[nodiscard]] std::expected<SaveAsReport, SaveAsFailure> exportBundle(const std::filesystem::path& dir);
 
     // ---- the 2D composition (ADR-083) ----
     // The layer stack drawn over the finished 3D frame. Every layer property is a parameter in
