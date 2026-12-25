@@ -147,10 +147,31 @@ def soft_step(x):
     return x * x * (3 - 2 * x)
 
 
+def no_leaps(q, most, over):
+    """One picture in which the reader changes its mind: a limb is somewhere else from one frame to the next, with calm on both sides, and stays there.
+    The two sides are led to each other over `over` frames before and after."""
+    q = q.copy()
+    step = np.diff(q, axis=0)
+    size = np.linalg.norm(step, axis=1)
+    for i in np.flatnonzero(size > most):
+        beside = np.concatenate([size[max(0, i - 2):i], size[i + 1:i + 3]])
+        if len(beside) < 2 or size[i] < 3 * beside.max():
+            continue
+        near = [step[j] for j in (i - 1, i + 1) if 0 <= j < len(step)]
+        leap = (step[i] - np.mean(near, axis=0)) / 2
+        for k in range(over):
+            w = 1 - soft_step((k + 0.5) / over)
+            if i - k >= 0:
+                q[i - k] += leap * w
+            if i + 1 + k < len(q):
+                q[i + 1 + k] -= leap * w
+    return q
+
+
 def smooth(char, action, name, hz, accents=False):
     """Takes the shake off a filmed or captured clip and leaves its timing: what goes to and fro faster than `hz` times a second goes, forwards and
     back alike, so nothing arrives late. `hz` is one number or {part: number}. A place that is wild for a frame or two is mended first. With
-    `accents` a part is smoothed less while it moves fast: shake shows on a body that is still, and a clap or a turn of the head keeps its edge."""
+    `accents` a leap from one frame to the next is too, and a part is smoothed less while it moves fast: shake shows on a body that is still, and a clap or a turn of the head keeps its edge."""
     from acting import of_part
     out = {}
     for p, v in table(action).items():
@@ -175,6 +196,9 @@ def smooth(char, action, name, hz, accents=False):
                 for i in range(a, z):
                     u = (i - a + 1) / (z - a + 1)
                     q[i] = q[a - 1] * (1 - u) + q[z] * u
+
+        if accents:
+            q = no_leaps(q, 0.2 if "quaternion" in p else 0.12 * char.arm_len, max(2, round(0.2 * char.fps)))
 
         def calm(f):
             r = min(int(math.ceil(1.6 * char.fps / f)), len(q) - 1)

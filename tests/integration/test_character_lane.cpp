@@ -181,6 +181,8 @@ struct Fault {
     double shuffle = 0.0; // degrees the left leg goes forward from 0.33 s to 0.73 s, straight: a step that hardly lifts
     double hand = 0.0;    // degrees the right hand is bent on its forearm, all the time, and the elbow with it
     double flick = 0.0;   // degrees the left arm goes out and back within a quarter of a second, once
+    double leap = 0.0;    // degrees the left arm is higher from one frame to the next, and stays
+    int shuffles = 10;    // the frame the shuffle begins
 };
 std::string captured(const Fault& fault = {}) {
     struct Joint {
@@ -217,8 +219,8 @@ std::string captured(const Fault& fault = {}) {
         for (std::size_t i = 1; i < kJoints.size(); ++i) {
             const std::string_view name = kJoints[i].name;
             const double flick = fault.flick * std::pow(std::cos(std::clamp((f - 15) / 4.0, -1.0, 1.0) * 1.5707963), 2.0);
-            const double turn = name == "RightHand" ? fault.hand : name == "RightForeArm" && fault.hand > 0.0 ? 50.0 : name == "LeftArm" ? -80.0 - fault.inward + flick : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
-            const double gone = std::clamp((f - 10) / 12.0, 0.0, 1.0);
+            const double turn = name == "RightHand" ? fault.hand : name == "RightForeArm" && fault.hand > 0.0 ? 50.0 : name == "LeftArm" ? -80.0 - fault.inward + flick + (f < 15 ? 0.0 : fault.leap) : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
+            const double gone = std::clamp((f - fault.shuffles) / 12.0, 0.0, 1.0);
             const double leg = name == "LeftUpLeg" ? -fault.shuffle * gone * gone * (3.0 - (2.0 * gone)) : 0.0;
             const double off = fault.wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
             out += fmt::format(" {:.3f} {:.3f} 0", turn + off, leg);
@@ -358,6 +360,17 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         INFO(who << " flicks " << as << ", smoothed " << flat << " and as filmed " << kept);
         CHECK(flat < 0.92 * as);
         CHECK(as - kept < 0.5 * (as - flat)); // less than half of what plain smoothing takes away
+        // One picture in which the reader puts the arm somewhere else: led there, and it still arrives.
+        const auto leapt = clipped("sprung", {.leap = 45.0}, json::object());
+        const auto led = clipped("sprung", {.leap = 45.0}, {{"filmed", true}});
+        INFO(who << " leaps " << leapt.first.at("measured").at("jumpMm") << " mm, led " << led.first.at("measured").at("jumpMm"));
+        CHECK(has(leapt.first, "jump"));
+        CHECK(!has(led.first, "jump"));
+        CHECK(std::abs(led.second.at(joint("hand.L"))[29][1].get<double>() - leapt.second.at(joint("hand.L"))[29][1].get<double>()) < 0.02);
+        // Cut while a foot shuffles off: too late for a step, so it stays.
+        const auto cut = clipped("cut", {.shuffle = 14.0, .shuffles = 22}, {{"filmed", true}});
+        INFO(who << " is cut in a shuffle " << cut.first.dump(1));
+        CHECK(!has(cut.first, "foot_slide"));
         // A jump one camera read as standing: off the ground for as long as it is told, and down where it was.
         const auto jumped = clipped("one", {}, {{"filmed", true}, {"air", {{0.3, 0.7, 0.25}}}});
         INFO(who << " jumps " << jumped.first.dump(1));

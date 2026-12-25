@@ -679,6 +679,13 @@ class Character:
                 if w > got[f]:
                     got[f], ref = w, min(max(f, a), b)
                     D[f, :2] = (h - p[ref, :2]) * w
+        # a take that is cut as a foot begins to slide off, or before one has slid to its place: too short for a step, so the foot stands there all along
+        if spans:
+            a, b = spans[0][0], spans[-1][1]
+            if 0 < a <= 12 and p[:a, 2].max() < z0 + low:
+                D[:a, :2] = hold[0] - p[:a, :2]
+            if 0 < n - 1 - b <= 12 and p[b:, 2].max() < z0 + low:
+                D[b:, :2] = hold[-1] - p[b:, :2]
         # between two stands the correction goes over from one to the other: a foot let go for three frames does not dart to where the source has it and back
         for i, ((_, a), (b, _)) in enumerate(zip(spans, spans[1:])):
             if 1 < b - a <= 1.5 * self.fps:
