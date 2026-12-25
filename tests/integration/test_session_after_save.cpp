@@ -7,7 +7,9 @@
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "assets/image.hpp"
 #include "audio/audio_file.hpp"
+#include "entity/entity.hpp"
 #include "scene/composition.hpp"
 #include "seq/timeline_groups.hpp"
 #include "support/temp_dir.hpp"
@@ -41,7 +43,8 @@ constexpr int kFps = 30;
 constexpr const char* kExposure = "camera/exposure/compensation";
 
 // A project whose scene is in a folder of its own and names a profile in another. A walker crosses the scene, the song's
-// level drives the exposure and the walker's size, a cue moves a node, a keyed track moves another.
+// level drives the exposure and the walker's size, a cue moves a node, a keyed track moves another. With `pictures` a material
+// of the scene uses a picture too, and a save that moves the scene has to read it again; else only the profile's name changes.
 struct Piece {
     fs::path root;
     app::Engine engine{app::EngineMode::Offline};
@@ -52,7 +55,7 @@ struct Piece {
     ui::Selection selection;
     int frame = -1;
 
-    explicit Piece(const std::string& name) {
+    explicit Piece(const std::string& name, bool pictures = false) {
         root = fs::weakly_canonical(testsupport::processTempDir()) / ("session_after_save_" + name);
         fs::remove_all(root);
         put(root / "piece" / "entities" / "walker.profile.json",
@@ -62,11 +65,18 @@ struct Piece {
         const auto node = [](const char* called) { return json{{"name", called}, {"kind", "group"}}; };
         json still = node("still");
         still["locked"] = true;
-        put(root / "piece" / "scenes" / "piece.scene.json",
-            json{{"format", "avgen-scene"},
+        json scene{{"format", "avgen-scene"},
                  {"version", 1},
                  {"nodes", json::array({node("walker"), still, node("keyed")})},
-                 {"entities", json::array({json{{"name", "walker"}, {"node", "walker"}, {"profile", "../entities/walker.profile.json"}}})}});
+                 {"entities", json::array({json{{"name", "walker"}, {"node", "walker"}, {"profile", "../entities/walker.profile.json"}}})}};
+        if (pictures) {
+            fs::create_directories(root / "piece" / "pictures");
+            REQUIRE(assets::writePng(root / "piece" / "pictures" / "grain.png", 1, 1, std::vector<std::uint8_t>{90, 90, 90, 255}).has_value());
+            scene["materialPrograms"] = json::array({json{{"name", "grain"},
+                                                          {"ops", json::array({json{{"kind", "input"}, {"input", "worldPosition"}, {"dst", 1}}})},
+                                                          {"textures", json::array({json{{"name", "grain"}, {"path", "../pictures/grain.png"}}})}}});
+        }
+        put(root / "piece" / "scenes" / "piece.scene.json", scene);
         std::vector<float> song(16000 * 12);
         for (std::size_t i = 0; i < song.size(); ++i) {
             const double t = static_cast<double>(i) / 16000.0;
@@ -265,10 +275,10 @@ TEST_CASE("A piece saved while it plays goes on as one that was not", "[saveas][
         {"Save As, refused after the scene was read again", false, refusedAt("session")},
         {"Save As, refused at the last file", false, refusedAt("project")},
     };
-    for (const Way& way : ways) {
-        DYNAMIC_SECTION(way.name) {
-            Piece piece("saved");
-            Piece other("not_saved");
+    for (const bool pictures : {false, true}) for (const Way& way : ways) {
+        DYNAMIC_SECTION(way.name << (pictures ? ", a scene that is read again" : ", a scene that stays")) {
+            Piece piece("saved", pictures);
+            Piece other("not_saved", pictures);
             piece.playTo(3.0); // the walker has set off, the cue is half way
             other.playTo(3.0);
             REQUIRE(moved(other.picture(), piece.picture()) == ""); // they are alike, or the case shows nothing
@@ -281,7 +291,15 @@ TEST_CASE("A piece saved while it plays goes on as one that was not", "[saveas][
             REQUIRE(before.at("routes")[0].at("bound") == true);
             REQUIRE(before.at("playing") == true);
 
+            const std::size_t stored = piece.engine.composition()->entityWorld().checkpointStats().count;
+            const scene::Composition* open = piece.engine.composition();
             way.run(piece);
+            if (!pictures) { // the scene that is open stays, with the positions it has stored for the scrubber
+                CHECK(piece.engine.composition() == open);
+                CHECK(piece.engine.composition()->entityWorld().checkpointStats().count == stored);
+            } else if (way.saves) {
+                REQUIRE(piece.engine.composition() != open); // or the case shows nothing
+            }
 
             CHECK(piece.engine.revisions().dirty() == !way.saves);
             CHECK(differences(before, piece.desk()) == "");
@@ -319,4 +337,44 @@ TEST_CASE("A piece saved while it plays goes on as one that was not", "[saveas][
             CHECK(piece.engine.composition()->toJson().at("wind").at("speed").get<float>() == 1.2f);
         }
     }
+}
+
+TEST_CASE("After a save the characters stand where the saved project puts them, and move when something they depend on changes",
+          "[saveas][entity][adr3278]") {
+    Piece piece("scrubbed");
+    piece.playTo(1.0);
+    piece.engine.seekSeconds(3.0);
+    REQUIRE(piece.engine.composition()->entityWorld().checkpointStats().count > 0);
+    piece.ok("project.save_as", json{{"path", (piece.root / "other" / "copy.json").string()}});
+    const auto stands = [](app::Engine& engine, double at) {
+        engine.seekSeconds(at);
+        FrameTime t;
+        t.renderTime = at;
+        engine.update(t);
+        const scene::Composition& comp = *engine.composition();
+        return comp.nodeWorldTransform(*comp.findNode("walker")).position;
+    };
+    // What the saved project has when it is opened with nothing stored.
+    const auto afresh = [&](double at) {
+        app::Engine engine(app::EngineMode::Offline);
+        REQUIRE(engine.loadProject(piece.root / "other" / "copy.json").has_value());
+        engine.setSeekFrameRate(kFps);
+        engine.update(FrameTime{});
+        return stands(engine, at);
+    };
+    const auto near = [](glm::vec3 a, glm::vec3 b) { return glm::length(a - b) < 1e-4f; };
+    const glm::vec3 before = stands(piece.engine, 4.0);
+    CHECK(piece.engine.composition()->entityWorld().lastSeekWork().restoredFrom >= 0.0); // from a stored position
+    CHECK(near(before, afresh(4.0)));
+    CHECK(near(stands(piece.engine, 2.5), afresh(2.5)));
+
+    REQUIRE(glm::length(before) > 0.5f); // it has walked
+    params::IParameter* speed = piece.engine.params().find("entity/walker/wander/speed");
+    REQUIRE(speed != nullptr);
+    piece.ok("parameter.set", json{{"path", speed->path()}, {"value", speed->baseComponent(0) * 0.5f}});
+    const glm::vec3 slower = stands(piece.engine, 4.0);
+    CHECK_FALSE(near(slower, before));
+    CHECK(piece.engine.composition()->entityWorld().checkpointStats().invalidations > 0);
+    piece.engine.composition()->entityWorld().dropCheckpoints();
+    CHECK(near(slower, stands(piece.engine, 4.0))); // the same with nothing stored
 }

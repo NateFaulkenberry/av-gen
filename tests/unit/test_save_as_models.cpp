@@ -1,5 +1,6 @@
 // ADR-3278: a model brings every file it names. Two models that name one picture each look for it from their own folder, so
-// a copy of a project has it for both; and a Save As that would leave a model without a file it has now is refused.
+// a copy of a project has it for both; and a Save As that would leave a model without a file it has now is refused. The same
+// holds for an exported bundle, and for a model that scene.create_node brings into the project.
 
 #include "api/session.hpp"
 #include "app/engine.hpp"
@@ -165,25 +166,8 @@ std::map<std::string, std::string> whatModelsHave(const fs::path& project) {
     return out;
 }
 
-} // namespace
-
-TEST_CASE("Two models that share a picture both have it in a saved copy", "[saveas][references][adr3278]") {
-    Rig rig("shared");
-    const fs::path lib = rig.root / "library";
-    for (const char* name : {"first", "second"}) {
-        writeModel(lib, {std::string(name) + ".gltf", "shared.png", std::string(name) + ".bin"});
-        put(lib / (std::string(name) + ".bin"), bytesOfTriangle());
-    }
-    picture(lib / "shared.png", 10);
-    rig.open({{"first", "../../library/first.gltf"}, {"second", "../../library/second.gltf"}});
-    const auto before = whatModelsHave(rig.engine.projectPath());
-    REQUIRE(before.at("second").find("a picture of 2x2") != std::string::npos);
-    REQUIRE(rig.saveAs().success);
-    CHECK(whatModelsHave(rig.root / "work" / "copy" / "copy.json") == before);
-}
-
-TEST_CASE("Every model in a saved copy has every file it had", "[saveas][references][adr3278]") {
-    Rig rig("every");
+// Models that name their files in every way there is, some sharing them, and different pictures of one name.
+void openEveryKind(Rig& rig) {
     const fs::path lib = rig.root / "library";
     // two that share a picture, and one in another folder with another picture of that name
     for (const char* name : {"first", "second"}) {
@@ -229,6 +213,30 @@ TEST_CASE("Every model in a saved copy has every file it had", "[saveas][referen
               {"up1", "../../library/up/models/up1.gltf"}, {"up2", "../../library/up/models/up2.gltf"},
               {"packed1", "../../library/packed/packed1.glb"}, {"packed2", "../../library/packed/packed2.glb"},
               {"own1", "models/own1.glb"}, {"own2", "models/own2.glb"}, {"reaches", "models/reaches.glb"}});
+}
+
+} // namespace
+
+TEST_CASE("Two models that share a picture both have it in a saved copy", "[saveas][references][adr3278]") {
+    Rig rig("shared");
+    const fs::path lib = rig.root / "library";
+    for (const char* name : {"first", "second"}) {
+        writeModel(lib, {std::string(name) + ".gltf", "shared.png", std::string(name) + ".bin"});
+        put(lib / (std::string(name) + ".bin"), bytesOfTriangle());
+    }
+    picture(lib / "shared.png", 10);
+    rig.open({{"first", "../../library/first.gltf"}, {"second", "../../library/second.gltf"}});
+    const auto before = whatModelsHave(rig.engine.projectPath());
+    REQUIRE(before.at("second").find("a picture of 2x2") != std::string::npos);
+    REQUIRE(rig.saveAs().success);
+    CHECK(whatModelsHave(rig.root / "work" / "copy" / "copy.json") == before);
+}
+
+TEST_CASE("Every model in a saved copy has every file it had", "[saveas][references][adr3278]") {
+    Rig rig("every");
+    openEveryKind(rig);
+    const fs::path lib = rig.root / "library";
+    const fs::path own = rig.root / "work" / "piece";
     const auto before = whatModelsHave(own / "piece.json");
     for (const auto& [name, has] : before) {
         INFO(name);
@@ -286,4 +294,134 @@ TEST_CASE("A picture that a model was already without does not stop a Save As, a
     CHECK(saved.result.at("missing").dump().find("lost.png") != std::string::npos);
     CHECK(saved.result.at("missing").dump().find("skin.png") == std::string::npos);
     CHECK(whatModelsHave(rig.root / "work" / "copy" / "copy.json") == before);
+}
+
+TEST_CASE("Every model in an exported bundle has every file it had", "[bundle][references][adr3278]") {
+    Rig rig("bundle_every");
+    openEveryKind(rig);
+    const fs::path own = rig.root / "work" / "piece";
+    const auto before = whatModelsHave(own / "piece.json");
+    const fs::path bundle = rig.root / "work" / "bundle";
+    const auto made = rig.engine.exportBundle(bundle);
+    INFO((made ? std::string("ok") : made.error().message));
+    REQUIRE(made.has_value());
+    CHECK(whatModelsHave(bundle / "project.json") == before);
+    // It stands by itself, wherever it is.
+    fs::remove_all(rig.root / "library");
+    fs::remove_all(own);
+    fs::rename(bundle, rig.root / "elsewhere");
+    CHECK(whatModelsHave(rig.root / "elsewhere" / "project.json") == before);
+}
+
+TEST_CASE("A bundle that would lose a file is refused and leaves nothing behind", "[bundle][references][adr3278]") {
+    Rig rig("bundle_refused");
+    const fs::path lib = rig.root / "library";
+    writeModel(lib, {"first.glb", "skin.png", ""});
+    picture(lib / "skin.png", 60);
+    rig.open({{"first", "../../library/first.glb"}});
+    std::string named;
+    SECTION("a picture that cannot be read") {
+        fs::permissions(lib / "skin.png", fs::perms::none);
+        named = "skin.png";
+    }
+    SECTION("a model that is gone") {
+        fs::remove(lib / "first.glb");
+        named = "first.glb";
+    }
+    const fs::path bundle = rig.root / "work" / "bundle";
+    const auto made = rig.engine.exportBundle(bundle);
+    std::error_code ec;
+    fs::permissions(lib / "skin.png", fs::perms::owner_read | fs::perms::owner_write, ec);
+    REQUIRE_FALSE(made.has_value());
+    INFO(made.error().message);
+    CHECK(made.error().message.find(named) != std::string::npos);
+    CHECK(made.error().message.find("bundle") != std::string::npos);
+    CHECK_FALSE(fs::exists(bundle));
+}
+
+TEST_CASE("Exporting a bundle takes what is open, unsaved edits included, and leaves the session as it was", "[bundle][adr3278]") {
+    Rig rig("bundle_session");
+    const fs::path lib = rig.root / "library";
+    writeModel(lib, {"first.glb", "skin.png", ""});
+    picture(lib / "skin.png", 60);
+    rig.open({{"first", "../../library/first.glb"}});
+    rig.ok("scene.create_node", json{{"name", "added"}, {"kind", "group"}});
+    const fs::path project = rig.engine.projectPath();
+    const fs::path scene = rig.engine.compositionPath();
+    const json was = rig.engine.composition()->toJson();
+    const bool unsaved = rig.engine.revisions().dirty();
+    REQUIRE(unsaved);
+    const scene::Composition* open = rig.engine.composition();
+    const auto files = tree(rig.root / "work" / "piece");
+    const fs::path bundle = rig.root / "work" / "bundle";
+    REQUIRE(rig.engine.exportBundle(bundle).has_value());
+    CHECK(rig.engine.projectPath() == project);
+    CHECK(rig.engine.compositionPath() == scene);
+    CHECK(rig.engine.composition() == open);
+    CHECK(rig.engine.composition()->toJson() == was);
+    CHECK(rig.engine.revisions().dirty() == unsaved);
+    CHECK(tree(rig.root / "work" / "piece") == files);
+    CHECK(whatModelsHave(bundle / "project.json").contains("added"));
+    // and again, over the first one
+    REQUIRE(rig.engine.exportBundle(bundle).has_value());
+    CHECK(whatModelsHave(bundle / "project.json").size() == 2);
+    // over the open project it would be a save that the session does not know of
+    fs::rename(project, project.parent_path() / "project.json");
+    REQUIRE(rig.engine.loadProject(project.parent_path() / "project.json").has_value());
+    CHECK_FALSE(rig.engine.exportBundle(project.parent_path()).has_value());
+}
+
+TEST_CASE("A bundle of a project that is one model brings the model and its files", "[bundle][references][adr3278]") {
+    Rig rig("bundle_model");
+    const fs::path lib = rig.root / "library";
+    writeModel(lib, {"alone.gltf", "textures/skin.png", "alone.bin"});
+    put(lib / "alone.bin", bytesOfTriangle());
+    picture(lib / "textures" / "skin.png", 60);
+    REQUIRE(rig.engine.loadScene(lib / "alone.gltf").has_value());
+    const fs::path bundle = rig.root / "work" / "bundle";
+    const auto made = rig.engine.exportBundle(bundle);
+    INFO((made ? std::string("ok") : made.error().message));
+    REQUIRE(made.has_value());
+    CHECK(rig.engine.gltfScene()->path() == lib / "alone.gltf");
+    fs::remove_all(lib);
+    app::Engine other(app::EngineMode::Offline);
+    REQUIRE(other.loadProject(bundle / "project.json").has_value());
+    REQUIRE(other.gltfScene() != nullptr);
+    CHECK(other.gltfScene()->scene().textures.size() == 1);
+    CHECK(other.projectWarnings().empty());
+}
+
+TEST_CASE("A model brought in from outside the project keeps its own pictures", "[references][adr3278]") {
+    Rig rig("create");
+    const fs::path lib = rig.root / "library";
+    for (const auto& [name, shade] : {std::pair{"first", 10}, std::pair{"second", 20}}) {
+        writeModel(lib / name, {std::string(name) + ".gltf", "skin.png", "data.bin"});
+        put(lib / name / "data.bin", bytesOfTriangle());
+        picture(lib / name / "skin.png", static_cast<unsigned char>(shade));
+    }
+    // one model file twice, over different pictures
+    for (const auto& [name, shade] : {std::pair{"red", 30}, std::pair{"blue", 40}}) {
+        writeModel(lib / name, {"ship.glb", "skin.png", ""});
+        picture(lib / name / "skin.png", static_cast<unsigned char>(shade));
+    }
+    const std::map<std::string, fs::path> models{{"first", lib / "first" / "first.gltf"}, {"second", lib / "second" / "second.gltf"},
+                                                 {"red", lib / "red" / "ship.glb"}, {"blue", lib / "blue" / "ship.glb"}};
+    rig.open({});
+    for (const char* name : {"first", "second", "red", "blue"}) {
+        rig.ok("scene.create_node", json{{"name", name}, {"kind", "gltf"}, {"asset", models.at(name).string()}});
+    }
+    rig.ok("project.save", json::object());
+    const fs::path own = rig.root / "work" / "piece";
+    const auto count = tree(own).size();
+    // the same model again uses the copy that is there
+    rig.ok("scene.create_node", json{{"name", "again"}, {"kind", "gltf"}, {"asset", models.at("blue").string()}});
+    CHECK(tree(own).size() == count);
+    rig.ok("project.save", json::object());
+    fs::remove_all(lib);
+    const auto has = whatModelsHave(rig.engine.projectPath());
+    CHECK(has.at("first") == "1 meshes, a picture of 2x2 10 10 10");
+    CHECK(has.at("second") == "1 meshes, a picture of 2x2 20 20 20");
+    CHECK(has.at("red") == "1 meshes, a picture of 2x2 30 30 30");
+    CHECK(has.at("blue") == "1 meshes, a picture of 2x2 40 40 40");
+    CHECK(has.at("again") == has.at("blue"));
 }

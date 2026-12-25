@@ -33,8 +33,8 @@ using SceneFileVisitor = std::function<void(const SceneFileRef&)>;
 // `profile` is a name of that library before it is a file, and a name is not visited.
 void forEachSceneFile(nlohmann::json& scene, const std::filesystem::path& namingFolder, const SceneFileVisitor& visit);
 
-// Names to write in place of those a scene was read with, where it cannot be read again under the new ones: a save has moved
-// it and a file it needs is missing.
+// Names to write in place of those a scene was read with, where a save has moved it and it is not read again: because a file
+// it needs is missing, or because only the names of its entities' profiles changed.
 struct SceneFileNames {
     std::filesystem::path folder; // where the names it was read with are found from
     std::map<std::pair<SceneFileRef::Base, std::string>, std::string> names;
