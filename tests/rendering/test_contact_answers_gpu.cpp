@@ -1,5 +1,8 @@
 // What contacts light up, throw and ripple, drawn (ADR-3238): the picture is the same after a play and a seek, each kind
 // of answer shows where it should, and a scene without any draws what it drew before.
+#include "app/edit_capture.hpp"
+#include "app/edit_system.hpp"
+#include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "assets/image.hpp"
 #include "core/log.hpp"
@@ -16,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 
 using namespace avgen;
@@ -183,4 +187,47 @@ TEST_CASE("a glow lies on the ground, and not on what stands over it", "[gpu][co
     CHECK(on > 500);
     CHECK(with(-3.0f) == 0); // a floor below: nothing here is within reach of it
     CHECK(with(12.0f) == 0);
+}
+
+TEST_CASE("the picture follows an undo of the contact rules, and a redo", "[gpu][contact][undo][seek][adr3238]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    const fs::path file = test::contacts::scratch() / "undo-picture.scene.json";
+    std::ofstream(file) << test::contacts::ruledClearing().dump(1);
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(file).has_value());
+    engine.composition()->setViewport(kW, kH);
+    app::EditSystem edits;
+    edits.attach(&engine);
+    const auto picture = [&] {
+        FrameTime time;
+        time.renderTime = 4.0;
+        time.frameIndex = 240;
+        engine.seekSeconds(time.renderTime);
+        engine.update(time);
+        scene::Scene& scene = engine.composition()->scene();
+        scene.presses.before = scene.presses.now;
+        return draw(renderer, scene, time);
+    };
+    const gpu::Image8 before = picture();
+    CHECK(renderer.stats().contactGlows > 0);
+
+    app::EditCapture capture;
+    capture.begin(engine);
+    contact::RuleSet rules = engine.composition()->contactRules();
+    std::erase_if(rules.rules, [](const contact::Rule& r) { return r.name == "footlights"; });
+    engine.composition()->setContactRules(std::move(rules));
+    engine.rebind();
+    edits.history().push(capture.finish(engine, "No glow"));
+    const gpu::Image8 after = picture();
+    CHECK(renderer.stats().contactGlows == 0);
+    CHECK(difference(after, before).pixels > 100);
+
+    REQUIRE(edits.history().undoSize() == 1);
+    REQUIRE(edits.history().undo(engine).ok());
+    CHECK(difference(picture(), before).pixels == 0);
+    REQUIRE(edits.history().redo(engine).ok());
+    CHECK(difference(picture(), after).pixels == 0);
 }
