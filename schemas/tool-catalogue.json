@@ -252,9 +252,9 @@
         "requiresRenderThread": false,
         "supportsCancellation": false,
         "supportsProgress": false,
-        "undoable": true
+        "undoable": false
       },
-      "description": "Capture a restorable snapshot of the parameter domain (parameter values, modulation routes, presets and the timeline). Take one before substantial work. The AI task wrapper already takes one automatically; this is for a checkpoint inside a long task.",
+      "description": "Capture a restorable snapshot of the parameter domain (parameter values, modulation routes, presets and the timeline). Take one before substantial work. The AI task wrapper already takes one automatically; this is for a checkpoint inside a long task. It changes nothing, so it leaves no undo step.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -13664,9 +13664,9 @@
         "requiresRenderThread": false,
         "supportsCancellation": false,
         "supportsProgress": false,
-        "undoable": true
+        "undoable": false
       },
-      "description": "Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show.",
+      "description": "Install the crowd again and, with fresh true, throw away the navigation mesh and its cache so it is built from the scene's geometry now (a scene whose static geometry changed since the mesh was cached). Reports what the build cost. A mesh build is a long job: it is never run during a show. The mesh is made from the project and is no part of it, so a build leaves no undo step.",
       "domain": "nav",
       "inputSchema": {
         "additionalProperties": false,

@@ -5166,6 +5166,24 @@ void Composition::eraseMaterialProgram(const std::string& name) {
     dirty_ = true;
 }
 
+bool Composition::takeInPlace(const nlohmann::json& from, const nlohmann::json& to) {
+    if (!to.is_object() || !to.contains("environment") || !to.at("environment").is_object()) {
+        return false;
+    }
+    const json& colour = to.at("environment").value("background", json());
+    if (!colour.is_array() || colour.size() != 3 ||
+        !std::all_of(colour.begin(), colour.end(), [](const json& c) { return c.is_number(); })) {
+        return false;
+    }
+    json rest = from;
+    rest["environment"]["background"] = colour;
+    if (rest != to) {
+        return false;
+    }
+    scene_.environment.backgroundColor = {colour[0].get<float>(), colour[1].get<float>(), colour[2].get<float>()};
+    return true;
+}
+
 std::string Composition::groundProgramName(const std::string& terrain) { return terrainGroundProgramName(terrain); }
 
 void Composition::removeGroundProgram(const std::string& terrain) { eraseMaterialProgram(terrainGroundProgramName(terrain)); }
@@ -14969,8 +14987,8 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
     if (graph_) {
         j["graph"] = graph_->toJson();
     }
-    if (!crowdDesc_.empty()) {
-        j["crowd"] = crowd::crowdToJson(crowdDesc_); // ADR-2225
+    if (nlohmann::json block = crowd::crowdToJson(crowdDesc_); !block.empty()) { // ADR-2225; settings chosen before anybody walks too
+        j["crowd"] = std::move(block);
     }
     if (!contactRules_.empty()) {
         j["contacts"] = contact::rulesToJson(contactRules_); // ADR-3238

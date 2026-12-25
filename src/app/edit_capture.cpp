@@ -100,8 +100,8 @@ nlohmann::json ownContent(nlohmann::json node) {
 }
 
 // The scene file of now, had no parameter moved since `bases` were read: what still differs from the one read then was
-// edited as a document. `now` when nothing moved.
-nlohmann::json withBases(Engine& engine, const std::unordered_map<std::string, std::vector<float>>& bases, const nlohmann::json& now) {
+// edited as a document.
+nlohmann::json withBases(Engine& engine, const std::unordered_map<std::string, std::vector<float>>& bases, bool& anyMoved) {
     std::vector<std::pair<params::IParameter*, std::vector<float>>> moved;
     for (params::IParameter* p : engine.params().ordered()) {
         const auto was = p != nullptr ? bases.find(std::string(p->path())) : bases.end();
@@ -119,9 +119,7 @@ nlohmann::json withBases(Engine& engine, const std::unordered_map<std::string, s
             moved.emplace_back(p, std::move(is));
         }
     }
-    if (moved.empty()) {
-        return now;
-    }
+    anyMoved = !moved.empty();
     nlohmann::json out = engine.composition()->toJson();
     for (const auto& [p, is] : moved) {
         for (std::size_t i = 0; i < is.size(); ++i) {
@@ -169,7 +167,7 @@ void EditCapture::beginValues(Engine& engine, const std::vector<std::string>& pa
     open_ = true;
 }
 
-void EditCapture::begin(Engine& engine) {
+void EditCapture::begin(Engine& engine, const nlohmann::json* scene) {
     valuesOnly_ = false;
     engine.pinParameterOrigins();
     blocks_.clear();
@@ -179,7 +177,10 @@ void EditCapture::begin(Engine& engine) {
     {
         const Engine::AuthoredScope authored(engine);
         bases_ = captureBases(engine);
-        scene_ = engine.composition() != nullptr ? engine.composition()->toJson() : nlohmann::json::object();
+        // One written while a cue or a state holds a value is not as the author set it (ADR-3276).
+        scene_ = engine.composition() == nullptr           ? nlohmann::json::object()
+                 : scene != nullptr && !authored.changed() ? *scene
+                                                           : engine.composition()->toJson();
     }
     sequence_ = engine.sequence();
     sequenceJson_ = sequence_.toJson();
@@ -447,11 +448,13 @@ void EditCapture::finishScene(Engine& engine, ui::EditCommand& command) {
         return;
     }
     const Engine::AuthoredScope authored(engine);
-    const nlohmann::json now = engine.composition()->toJson();
-    if (now == was) {
-        return;
+    bool moved = false;
+    const nlohmann::json same = withBases(engine, bases_, moved);
+    if (same == was) {
+        return; // values only, each a ParamChange
     }
-    const nlohmann::json same = withBases(engine, bases_, now);
+    const nlohmann::json written = moved ? engine.composition()->toJson() : nlohmann::json();
+    const nlohmann::json& now = moved ? written : same;
     auto change = std::make_unique<ui::SceneChange>();
     const auto keep = [&](const std::string& key) {
         change->before.emplace(key, was.value(key, nlohmann::json()));

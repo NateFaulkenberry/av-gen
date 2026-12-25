@@ -22,6 +22,7 @@
 #include <ctime>
 #include <fstream>
 #include <set>
+#include <span>
 
 namespace avgen::api {
 namespace {
@@ -570,6 +571,38 @@ std::optional<std::string> pathOutsideScope(const std::string& tool, const json&
                                                                       : std::nullopt;
 }
 
+// The parameters a call sets, when they are all it does: its rollback point and its undo step hold those alone, whatever the
+// size of the scene. Nothing when the call may write more, or names what is not there.
+std::optional<std::vector<std::string>> valuePathsOf(app::Engine& engine, const std::string& tool, const json& args) {
+    std::vector<std::string> out;
+    if (tool == "parameter.set" || tool == "parameter.reset") {
+        out.push_back(args.value("path", std::string{}));
+    } else if (tool == "environment.set") {
+        if (const auto values = args.find("values"); values != args.end() && values->is_object()) {
+            for (const auto& [path, value] : values->items()) {
+                out.push_back(path);
+            }
+        }
+    } else if (tool == "scene.set_node_transform" || tool == "scene.set_node_visible") {
+        const scene::Composition* comp = engine.composition();
+        const scene::CompositionNode* node = comp != nullptr ? comp->findNode(args.value("name", std::string{})) : nullptr;
+        if (node == nullptr) {
+            return std::nullopt;
+        }
+        const params::IParameter* const transform[] = {node->positionParam, node->rotationParam, node->scaleParam};
+        const params::IParameter* const visible[] = {node->visibleParam};
+        for (const params::IParameter* p : tool == "scene.set_node_visible" ? std::span<const params::IParameter* const>(visible)
+                                                                           : std::span<const params::IParameter* const>(transform)) {
+            if (p == nullptr) {
+                return std::nullopt;
+            }
+            out.emplace_back(p->path());
+        }
+    }
+    const bool all = std::all_of(out.begin(), out.end(), [&](const std::string& path) { return engine.params().find(path) != nullptr; });
+    return !out.empty() && all ? std::optional(std::move(out)) : std::nullopt;
+}
+
 } // namespace
 
 std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, const json* args, bool showApproved) {
@@ -774,7 +807,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         implicitId = fmt::format("txn-{}", nextTransaction_++);
         // The history entry is named for what the tool does, its catalogue title ("Import an analysis stem"), never
         // for its dotted name (ADR-2434).
-        implicit = std::make_unique<ai::Transaction>(implicitSink, tool.definition.title.empty() ? name : tool.definition.title);
+        const std::string label = tool.definition.title.empty() ? name : tool.definition.title;
+        const auto values = args.is_object() ? valuePathsOf(host_->engine(), name, args) : std::nullopt;
+        implicit = values ? std::make_unique<ai::Transaction>(implicitSink, label, *values)
+                          : std::make_unique<ai::Transaction>(implicitSink, label);
     }
     const std::string key = joined != nullptr ? transactionKey(joined->id)
                             : implicit        ? transactionKey(implicitId)

@@ -93,7 +93,7 @@ void EditHistoryTransactionSink::begin(const std::string& label) {
     // sink does not replace that promise, only adds an undoable one.
     fallback_->begin(label);
     committedState_ = 0;
-    capture_.begin(*engine_);
+    capture_.begin(*engine_, fallback_->sceneAtBegin());
     beginOrganise();
 }
 

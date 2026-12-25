@@ -1606,9 +1606,6 @@ void Engine::noteSceneChanges(const SceneMark& before) {
         (sceneEdit_.active && sceneEdit_.projectGeneration == projectGeneration_)) {
         return;
     }
-    if (comp->toJson() == before.scene) {
-        return;
-    }
     // The scene as it would be had no parameter moved: the document is written from the parameters' own bases, so
     // putting the old ones in for the length of the write is exact, whatever key a parameter lands in.
     struct Moved {
@@ -1639,6 +1636,9 @@ void Engine::noteSceneChanges(const SceneMark& before) {
         }
     }
 
+    if (after == before.scene) {
+        return;
+    }
     const auto was = nodesByName(before.scene);
     const auto is = nodesByName(after);
     bool edited = false;
