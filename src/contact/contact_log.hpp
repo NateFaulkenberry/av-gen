@@ -70,6 +70,7 @@ struct Record {
     float speed = 0.0f;       // metres a second into the thing touched as it began
     float intensity = 0.0f;   // 0..1
     float gap = 0.0f;         // metres between the two as it began; under zero is into it
+    float size = 0.0f;        // metres: how tall a character is, how wide a thing is
     Kind kind = Kind::Foot;
     State state = State::Touched;
     Origin origin = Origin::Detected;
@@ -97,6 +98,8 @@ struct PathSample {
     float radius = 0.0f;
     float height = 0.0f;
     float above = 0.0f; // metres from the ground to its lowest point; far when nothing is under it
+    glm::vec3 normal{0.0f, 1.0f, 0.0f}; // of the ground under it
+    NameId surface = kNoName;           // and what that is made of; none on water, or with nothing under it
     bool went = false;  // it came here over the ground, along `direction`: not where it began, and not straight down
     [[nodiscard]] bool operator==(const PathSample&) const = default;
 };

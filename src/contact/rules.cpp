@@ -1,5 +1,6 @@
 #include "contact/rules.hpp"
 
+#include "contact/marks.hpp"
 #include "contact/sounds.hpp"
 
 #include <algorithm>
@@ -87,6 +88,24 @@ std::array<ResponseDesc, kDoCount> made() {
           number("pitch", 1.0f, 0.5f, 2.0f, "Times as high: under 1 for a bigger body"),
           number("level", 0.0f, kSoundLevelLeast, 0.0f, "dB down from its place, which is 12 dB under the music")},
          6, 2},
+        {"mark",
+         "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, "
+         "floors and rocks, never on water, plants or characters. A crowd's prints wear the ground where many have walked.",
+         {{"shape", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, {"foot", "hoof", "round", "trail"},
+           "foot a sole, hoof a cloven print, round a dent, trail a strip along the way a body went, whatever kind the rule names. "
+           "What lands leaves a round dent"},
+          number("size", 0.0f, 0.0f, 20.0f, "Metres long, or wide for a trail; 0 as big as what made it"),
+          number("depth", 0.04f, 0.0f, 0.5f, "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand"),
+          number("rim", 0.0f, 0.0f, 0.2f, "Metres pushed up round it"),
+          number("wet", 0.0f, 0.0f, 1.0f, "How wet: darker and shinier"),
+          color("color", {1.0f, 1.0f, 1.0f}, "Of its stain and its glow, red green blue, 0 to 1"),
+          number("stain", 0.0f, 0.0f, 1.0f, "How much of the ground's own colour it takes the place of"),
+          number("glow", 0.0f, 0.0f, 20.0f, "How bright it shines: 1 is about as bright as a lit surface"),
+          number("flatten", 0.0f, 0.0f, 1.0f, "How far grass is pressed down where it lies"),
+          number("seconds", 0.0f, 0.0f, 3600.0f, "How long it lasts; 0 is the whole piece"),
+          number("dries", 60.0f, 0.5f, 3600.0f, "Seconds until it is dry"),
+          number("dims", 60.0f, 0.5f, 3600.0f, "Seconds until its glow has gone")},
+         8192, 8192},
     }};
 }
 
@@ -532,6 +551,7 @@ double Response::seconds() const {
     case Do::Burst:
     case Do::Ripple: return static_cast<double>(number("life"));
     case Do::Sound: return soundSeconds(static_cast<Sound>(static_cast<std::size_t>(number("play"))));
+    case Do::Mark: return number("seconds") > 0.0f ? static_cast<double>(number("seconds")) : kOpen;
     case Do::Signal: break;
     }
     return 0.0;
@@ -672,13 +692,13 @@ Result<RuleSet> rulesFromJson(const json& j) {
     for (const auto& [name, b] : budgets.items()) {
         Do kind{};
         if (!doFromName(name, kind) || responseDesc(kind).featured == 0) {
-            return fail("contacts: budgets has no '{}'; it has glow, burst, ripple and sound", name);
+            return fail("contacts: budgets has no '{}'; it has glow, burst, ripple, sound and mark", name);
         }
         if (auto ok = onlyKeys(b, {"featured", "crowd"}, "budgets." + name); !ok) {
             return std::unexpected(ok.error());
         }
         // What the picture can hold of each (rendering/contact_answers.hpp).
-        const std::int64_t kMost = kind == Do::Glow ? 4096 : kind == Do::Burst ? 256 : kind == Do::Sound ? 16 : 32;
+        const std::int64_t kMost = kind == Do::Glow ? 4096 : kind == Do::Burst ? 256 : kind == Do::Sound ? 16 : kind == Do::Mark ? 16384 : 32;
         Budget& budget = out.budgets[static_cast<std::size_t>(kind)];
         for (const auto& [key, n] : {std::pair{"featured", &budget.featured}, std::pair{"crowd", &budget.crowd}}) {
             if (!b.contains(key)) {
@@ -775,6 +795,7 @@ Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules)
     c.point = r.point;
     c.normal = r.normal;
     c.direction = r.direction;
+    c.size = r.size;
     c.entity = log.name(r.entity);
     c.other = log.name(r.other);
     c.surface = log.name(r.surface);
@@ -789,12 +810,37 @@ Cause causeOf(const crowd::Footfall& f, std::string_view group, std::string_view
     c.with = f.water ? With::Water : With::Ground;
     c.crowd = true;
     c.index = f.agent;
+    c.size = f.size;
     c.point = f.point;
     c.direction = glm::vec3(std::sin(f.yaw), 0.0f, std::cos(f.yaw));
     c.entity = group;
     c.other = "ground";
     c.surface = surface;
     return c;
+}
+
+bool causeOf(const ContactLog& log, std::uint32_t sample, const RuleSet& rules, Cause& c) {
+    const PathSample& s = log.path()[sample];
+    if (!s.went || s.surface == kNoName || s.above > 0.12f * std::max(s.height, 0.5f)) {
+        return false;
+    }
+    c = Cause{};
+    c.entity = log.name(s.entity);
+    if (!rules.crowd.empty() && anyOf(rules.crowd, c.entity)) {
+        return false; // one of a crowd: its steps wear the ground
+    }
+    c.at = s.at;
+    c.intensity = 1.0f;
+    c.kind = Kind::Body;
+    c.path = true;
+    c.index = sample;
+    c.point = s.position - glm::vec3(0.0f, s.above, 0.0f);
+    c.normal = s.normal;
+    c.direction = s.direction;
+    c.size = 2.0f * s.radius;
+    c.other = "ground";
+    c.surface = log.name(s.surface);
+    return true;
 }
 
 std::string pulsePath(const std::string& path, const Cause& cause) {
@@ -854,7 +900,7 @@ void Responder::set(RuleSet rules, std::span<const ShotSpan> shots) {
         for (const Response& d : does) {
             any_ = true;
             wants_[static_cast<std::size_t>(d.kind)] = true;
-            longest_ = std::max(longest_, d.seconds());
+            longest_ = d.kind == Do::Mark ? longest_ : std::max(longest_, d.seconds());
         }
     };
     for (std::size_t r = 0; r < rules_.rules.size(); ++r) {
@@ -878,7 +924,7 @@ void Responder::set(RuleSet rules, std::span<const ShotSpan> shots) {
 
 bool Responder::matches(const Rule& rule, const Cause& c) {
     const When& w = rule.when;
-    return (w.kinds.empty() || std::find(w.kinds.begin(), w.kinds.end(), c.kind) != w.kinds.end()) &&
+    return (w.kinds.empty() || c.path || std::find(w.kinds.begin(), w.kinds.end(), c.kind) != w.kinds.end()) &&
            (w.with.empty() || std::find(w.with.begin(), w.with.end(), c.with) != w.with.end()) && anyOf(w.surface, c.surface) &&
            anyOf(w.entity, c.entity) && anyOf(w.other, c.other);
 }
@@ -916,6 +962,12 @@ void Responder::ask(const Cause& cause, bool held, std::vector<Answer>& out) con
             if (what[d].kind == Do::Ripple && cause.with != With::Water) {
                 continue;
             }
+            const bool trail = what[d].kind == Do::Mark && static_cast<MarkShape>(static_cast<int>(what[d].number("shape"))) == MarkShape::Trail;
+            // A crowd's way is not noted, only its steps: a trail of one is the ground its steps have worn.
+            const bool steps = cause.crowd && cause.with == With::Ground && !cause.path;
+            if (cause.path ? !trail : what[d].kind == Do::Mark && (cause.with != With::Ground || (trail && !steps))) {
+                continue;
+            }
             Answer& a = out.emplace_back();
             a.cause = cause;
             a.rule = r;
@@ -941,7 +993,8 @@ std::uint32_t budgetOf(const RuleSet& rules, const Answer& a) {
     if (responseKinds()[k].featured == 0) {
         return std::numeric_limits<std::uint32_t>::max();
     }
-    return a.cause.crowd ? rules.budgets[k].crowd : rules.budgets[k].featured;
+    const std::uint32_t crowd = rules.budgets[k].crowd;
+    return !a.cause.crowd ? rules.budgets[k].featured : a.what.kind == Do::Mark ? crowdPrints(crowd) : crowd;
 }
 
 } // namespace
@@ -964,7 +1017,7 @@ void Responder::at(std::span<const Cause> causes, double now, std::vector<Answer
         asked.clear();
         ask(*c, false, asked);
         for (auto it = asked.rbegin(); it != asked.rend(); ++it) { // of one cause's, the last asked for is the newest
-            if (it->what.kind == Do::Sound) {
+            if (it->what.kind == Do::Sound || it->what.kind == Do::Mark) {
                 continue;
             }
             const std::uint32_t budget = budgetOf(rules_, *it);

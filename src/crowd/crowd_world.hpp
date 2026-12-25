@@ -66,6 +66,7 @@ struct Footfall {
     glm::vec3 point{0.0f};
     float yaw = 0.0f; // the way its owner faced
     float intensity = 0.0f; // 0..1, as a contact's
+    float size = 0.0f; // metres its owner is tall
     std::uint32_t agent = 0;
     std::uint16_t surface = 0; // into whatever names surfaces for the one who notes these
     bool water = false;

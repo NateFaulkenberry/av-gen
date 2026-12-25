@@ -893,6 +893,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
 void Composition::pressPlants(const FrameTime& time) {
     Scene::Presses& out = scene_.presses;
     if (contacts_ == nullptr || !contactResponses_ || !contactsRespond_) {
+        marksNow_.clear();
         out.now.clear();
         out.before.clear();
         return;
@@ -903,6 +904,18 @@ void Composition::pressPlants(const FrameTime& time) {
     }
     contacts_->present(present_);
     contact::pressesAt(contacts_->log(), present_, time.renderTime, out.now);
+    growMarks(time.renderTime);
+    for (const contact::MarkNow& n : marksNow_) { // ADR-3246: grass that stays down
+        const contact::Mark& m = *n.mark;
+        if (n.flatten > 0.0f && glm::length(glm::vec2(m.point.x - scene_.camera.position.x, m.point.z - scene_.camera.position.z)) < 80.0f) {
+            contact::Press p;
+            p.at = glm::vec2(m.point.x, m.point.z);
+            p.along = 0.8f * glm::vec2(m.direction.x, m.direction.z);
+            p.radius = std::max(0.75f * std::max(m.length, m.width), 0.5f);
+            p.amount = n.flatten;
+            out.now.push_back(p);
+        }
+    }
 
     if (const wind::CameraWakeParams& wake = scene_.environment.wind.wake; wake.enabled) {
         const Camera& camera = scene_.camera;
@@ -973,6 +986,7 @@ void Composition::setContactRules(contact::RuleSet rules) {
     responder_.set(contactRules_, contactShots_);
     contactsStale_ = true; // it may name the surfaces otherwise, or be the first thing here that answers anything
     sentFrom_ = 0;
+    marksFrom_ = 0;
     pulseless_.clear();
 }
 
@@ -989,6 +1003,7 @@ void Composition::setContactShots(std::vector<contact::ShotSpan> shots) {
     }
     responder_.set(contactRules_, contactShots_);
     sentFrom_ = 0;
+    marksFrom_ = 0;
 }
 
 std::string Composition::surfaceNamed(const CompositionNode& node, std::string_view material, std::string_view name,
@@ -1025,6 +1040,7 @@ void Composition::syncCrowdFeet() {
                 f.yaw = down.yaw;
                 const float height = feet->bodyOf(down.person).height;
                 f.intensity = contact::impactIntensity(down.speed, height);
+                f.size = height;
                 f.agent = static_cast<std::uint32_t>(down.person);
                 const float knee = 0.27f * height;
                 std::string_view surface = "ground";
@@ -1071,16 +1087,66 @@ void Composition::contactCauses(double from, double to, std::vector<contact::Cau
     }
 }
 
+// What is marked at `now`. The log up to then: only what has been added since the last frame, or all of it after a seek.
+void Composition::growMarks(double now) {
+    marksNow_.clear();
+    if (!responder_.wants(contact::Do::Mark)) {
+        return;
+    }
+    const std::uint64_t from = contacts_->generation() + 1;
+    if (from != marksFrom_ || now < marksTo_) {
+        marks_.clear();
+        markRecords_ = markSamples_ = 0;
+        marksTo_ = -1.0;
+        marksFrom_ = from;
+    }
+    const contact::ContactLog& log = contacts_->log();
+    for (; markRecords_ < log.records().size(); ++markRecords_) {
+        if (log.records()[markRecords_].state == contact::State::Touched) {
+            marks_.add(contact::causeOf(log, static_cast<std::uint32_t>(markRecords_), contactRules_), responder_);
+        }
+    }
+    contact::Cause cause;
+    for (; markSamples_ < log.path().size(); ++markSamples_) {
+        if (contact::causeOf(log, static_cast<std::uint32_t>(markSamples_), contactRules_, cause)) {
+            marks_.add(cause, responder_);
+        }
+    }
+    const crowd::Footfalls& feet = crowd_.state().feet;
+    for (std::size_t i = firstFrom(feet, marksTo_ - 1.0); i < feet.size() && feet[i].at <= now + 1.0; ++i) {
+        if (const crowd::Footfall& f = feet[i]; f.at > marksTo_ && f.at <= now) {
+            marks_.add(contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name, crowdSurfaces_[f.surface]),
+                       responder_);
+        }
+    }
+    marksTo_ = std::max(marksTo_, now);
+    marks_.at(now, contactRules_, marksNow_);
+}
+
 void Composition::answerContacts(const FrameTime& time) {
     ContactAnswers& out = scene_.answers;
     out.glows.clear();
     out.bursts.clear();
     out.ripples.clear();
+    out.marks.clear();
     answers_.clear();
     if (contacts_ == nullptr || !contactResponses_ || responder_.idle()) {
         return;
     }
     const double now = time.renderTime;
+    if (!marksNow_.empty()) {
+        out.marks.reserve(marksNow_.size());
+        for (const contact::MarkNow& n : marksNow_) {
+            const contact::Mark& m = *n.mark;
+            const glm::vec2 way(m.direction.x, m.direction.z);
+            const float far = glm::length(way);
+            out.marks.push_back({m.point, m.normal, far > 1e-4f ? way / far : glm::vec2(0.0f, 1.0f), m.length, m.width, n.depth, n.rim, n.wet, n.stain,
+                                 n.glow, m.color, static_cast<std::uint32_t>(m.shape), m.storey});
+            if (n.glow > 0.0f) {
+                out.glows.push_back({m.point, 0.62f * std::max(m.length, m.width) + 0.05f, m.color * n.glow});
+            }
+        }
+    }
     contactCauses(now - responder_.longest(), now, causes_);
     responder_.at(causes_, now, answers_);
     for (const contact::Answer& a : answers_) {
@@ -1124,7 +1190,8 @@ void Composition::answerContacts(const FrameTime& time) {
             break;
         case contact::Do::Signal:
         case contact::Do::Pulse:
-        case contact::Do::Sound: break;
+        case contact::Do::Sound:
+        case contact::Do::Mark: break;
         }
     }
 }

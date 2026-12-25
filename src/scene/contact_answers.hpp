@@ -39,10 +39,24 @@ struct WaterContact {
     float age = 0.0f;
 };
 
+// A print, a dent, a piece of a trail or a worn place, as it is this frame (ADR-3246).
+struct ContactMark {
+    glm::vec3 at{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f}; // of the ground it is in
+    glm::vec2 along{0.0f, 1.0f};        // xz, the way whoever left it faced
+    float length = 0.3f, width = 0.12f; // metres
+    float depth = 0.0f, rim = 0.0f;     // metres
+    float wet = 0.0f, stain = 0.0f, glow = 0.0f;
+    glm::vec3 color{1.0f};
+    std::uint32_t shape = 0;  // contact::MarkShape
+    std::uint32_t storey = 0; // 1 for one that lies over or under others, as on a bridge
+};
+
 struct ContactAnswers {
     std::vector<ContactGlow> glows;
     std::vector<ContactBurst> bursts;
     std::vector<WaterContact> ripples;
+    std::vector<ContactMark> marks;
 };
 
 } // namespace avgen::scene

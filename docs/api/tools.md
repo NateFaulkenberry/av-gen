@@ -561,7 +561,7 @@ Output schema: `{"additionalProperties":true,"properties":{"answer":{"descriptio
 
 MCP name `contact_responses`. Class `read`. Permissions: none. Requires: `composition`. Since API 4. Flags: readOnly, idempotent, supportsCancellation, supportsProgress.
 
-What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.
+What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, marks, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -577,7 +577,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contacts":{"descript
 
 MCP name `contact_set_rule`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
+Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

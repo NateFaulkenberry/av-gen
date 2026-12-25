@@ -1082,7 +1082,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             }
             continue;
         }
-        if (answers.size() >= limit) {
+        if (answers.size() >= limit || a.cause.path) { // a trail is a hundred pieces: they are counted
             continue;
         }
         json one{{"rule", rules[a.rule].name}, {"do", what}, {"entity", a.cause.entity}, {"other", a.cause.other},
@@ -1091,7 +1091,7 @@ ToolResult responses(const json& args, ai::ToolContext& ctx) {
             one["contact"] = scan.log.idOf(scan.log.records()[a.cause.index]);
         }
         if (did && a.what.seconds() > 0.0) {
-            one["until"] = rounded(a.until);
+            one["until"] = a.until < contact::kOpen ? json(rounded(a.until)) : json("the end");
         }
         if (!a.what.text.empty()) {
             one[a.what.kind == contact::Do::Signal ? "signal" : "parameter"] = pulsed.empty() ? a.what.text : pulsed;
@@ -1452,7 +1452,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     add(registry, "contact.responses", "What answered the contacts",
         "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. "
         "Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules "
-        "did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there "
+        "did follows, by rule: glows, bursts, ripples, marks, signals, pulses and sounds. An answer of none says how many contacts there "
         "were and what they were with.",
         schema::object(responseArgs),
         answerSchema({{"fired", schema::integer("Responses that happened")},
@@ -1477,7 +1477,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
     const json remove = schema::boolean("Take it away instead");
     addEdit(registry, "contact.set_rule", "Say what answers a contact",
             "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and "
-            "bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and "
+            "bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and "
             "a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says "
             "what it does in the piece.",
             schema::object({{"name", schema::string("The rule's name")},
@@ -1521,7 +1521,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
             "never takes a lead's. When there are more, the newest show; a sound that finds no place is not played. 'crowd' at the top names characters that count as a "
             "crowd. Contacts themselves are the same whatever is set here.",
             schema::object({{"crowd", namesWith("Characters that count as a crowd; 'extra*' is every name that begins so. [] is none")},
-                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}, {"sound", budgetSchema(16)}})}}),
+                            {"budgets", schema::object({{"glow", budgetSchema(4096)}, {"burst", budgetSchema(256)}, {"ripple", budgetSchema(32)}, {"sound", budgetSchema(16)}, {"mark", budgetSchema(16384)}})}}),
             setTier);
     addEdit(registry, "contact.set_sound", "Contact sounds on, off or lower",
             "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the "

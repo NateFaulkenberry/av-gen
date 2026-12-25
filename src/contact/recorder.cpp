@@ -272,6 +272,7 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         r.entity = log_.intern(bodies_[i].name);
         r.part = log_.intern(parts_[i][k]);
         r.direction = shape.facing;
+        r.size = shape.height;
         r.kind = Kind::Foot;
         if (!g.found) { // the clip takes a step and nothing is under it
             r.point = sole;
@@ -502,6 +503,7 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
         r.point = best.point;
         r.normal = best.normal;
         r.direction = shape.facing;
+        r.size = 2.0f * shape.radius;
         r.kind = fell ? Kind::Landing : Kind::Object;
         r.with = best.water ? With::Water : With::Ground;
         r.gap = gap;
@@ -551,12 +553,16 @@ void Recorder::samplePath(std::size_t i, double now, const Shape& shape, const G
     s.radius = shape.radius;
     s.height = shape.height;
     constexpr float kFar = 1.0e6f;
+    const float knee = 0.3f * shape.height;
+    const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
     if (bodies_[i].skeleton == nullptr) {
         s.above = std::min(m.gap, kFar);
     } else {
-        const float knee = 0.3f * shape.height;
-        const Ground g = ground(shape.base + glm::vec3(0.0f, knee, 0.0f), knee + 1.0f);
         s.above = g.found ? shape.base.y - g.point.y : kFar;
+    }
+    if (g.found) {
+        s.normal = g.normal;
+        s.surface = g.water ? kNoName : log_.intern(g.surface);
     }
     m.above = s.above;
     m.went = s.went;
