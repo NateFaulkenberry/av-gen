@@ -834,7 +834,8 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         // without having to say so itself. An instant tool writes values only.
         std::optional<app::Engine::SceneEditScope> sceneEdit;
         if (a.mutatesProject && a.effectiveExecutionClass() != ai::ExecutionClass::Instant) {
-            sceneEdit.emplace(engine);
+            // The rollback point just taken has the scene as it is; a transaction that was open already does not.
+            sceneEdit.emplace(engine, implicit ? implicitSink.sceneAtBegin() : nullptr);
         }
         return ai::ToolRegistry::run(tool, args, ctx);
     }();

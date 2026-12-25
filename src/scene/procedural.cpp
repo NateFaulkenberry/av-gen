@@ -542,9 +542,23 @@ TextMeshSpec textMeshSpecOf(const SourceSpec& s) {
     return t;
 }
 
-const MeshData* generatedMeshForBounds(const SourceSpec& s) {
+using MeshBox = std::pair<glm::vec3, glm::vec3>; // lowest and highest corner
+
+std::optional<MeshBox> boxOf(const std::vector<Vertex>& vertices) {
+    std::optional<MeshBox> box;
+    for (const Vertex& v : vertices) {
+        if (!box) {
+            box.emplace(v.position, v.position);
+        }
+        box->first = glm::min(box->first, v.position);
+        box->second = glm::max(box->second, v.position);
+    }
+    return box;
+}
+
+std::optional<MeshBox> generatedBox(const SourceSpec& s) {
     if (s.kind != PrimitiveKind::Generated) {
-        return nullptr;
+        return std::nullopt;
     }
     std::string key = s.generated.generator;
     key += '/';
@@ -557,26 +571,24 @@ const MeshData* generatedMeshForBounds(const SourceSpec& s) {
     }
     // Process-wide, and reached from every Engine -- including the Director's scratch Engines on
     // worker threads (CA-001) -- so it is locked. Not while generating: two threads that miss the
-    // same key both build it and the first insert wins, which is the same mesh. A returned pointer
-    // stays valid after the lock is released because std::map nodes never move and nothing erases.
+    // same key both build it and the first insert wins, which is the same box.
     static std::mutex mutex;
-    static std::map<std::string, std::optional<MeshData>, std::less<>> cache;
+    static std::map<std::string, std::optional<MeshBox>, std::less<>> cache;
     {
         const std::lock_guard lock(mutex);
         const auto it = cache.find(key);
         if (it != cache.end()) {
-            return it->second ? &*it->second : nullptr;
+            return it->second;
         }
     }
     // A generator that refuses is remembered as a refusal, so a broken source is not re-run every
     // frame. The caller then keeps the symmetric fallback, which is what it had before.
-    std::optional<MeshData> built;
-    if (auto mesh = makeSourceMesh(s); mesh && !mesh->vertices.empty()) {
-        built = std::move(*mesh);
+    std::optional<MeshBox> built;
+    if (auto mesh = makeSourceMesh(s); mesh) {
+        built = boxOf(mesh->vertices);
     }
     const std::lock_guard lock(mutex);
-    const auto& slot = cache.try_emplace(std::move(key), std::move(built)).first->second;
-    return slot ? &*slot : nullptr;
+    return cache.try_emplace(std::move(key), built).first->second;
 }
 
 void primitiveBoxImpl(const SourceSpec& s, glm::vec3& centre, glm::vec3& half) {
@@ -596,13 +608,14 @@ void primitiveBoxImpl(const SourceSpec& s, glm::vec3& centre, glm::vec3& half) {
             half = (hi - lo) * 0.5f;
         }
     };
-    if (s.kind == PrimitiveKind::Mesh && s.assetMesh && !s.assetMesh->vertices.empty()) {
-        std::vector<glm::vec3> ps;
-        ps.reserve(s.assetMesh->vertices.size());
-        for (const Vertex& v : s.assetMesh->vertices) {
-            ps.push_back(v.position);
+    const auto fromBox = [&](const std::optional<MeshBox>& box) {
+        if (box) {
+            centre = (box->first + box->second) * 0.5f;
+            half = (box->second - box->first) * 0.5f;
         }
-        fromPoints(ps);
+    };
+    if (s.kind == PrimitiveKind::Mesh && s.assetMesh && !s.assetMesh->vertices.empty()) {
+        fromBox(boxOf(s.assetMesh->vertices));
     } else if (s.kind == PrimitiveKind::Tube) {
         std::vector<glm::vec3> ps;
         for (const spatial::SplineSample& sample : s.curve.samples(16)) {
@@ -610,13 +623,8 @@ void primitiveBoxImpl(const SourceSpec& s, glm::vec3& centre, glm::vec3& half) {
         }
         fromPoints(ps);
     } else if (s.kind == PrimitiveKind::Text) {
-        if (auto mesh = cachedTextMesh(textMeshSpecOf(s)); mesh) {
-            std::vector<glm::vec3> ps;
-            ps.reserve((*mesh)->vertices.size());
-            for (const Vertex& v : (*mesh)->vertices) {
-                ps.push_back(v.position);
-            }
-            fromPoints(ps);
+        if (const auto extent = cachedTextExtent(textMeshSpecOf(s))) {
+            fromBox(MeshBox{extent->lo, extent->hi});
         }
     } else if (s.kind == PrimitiveKind::Generated) {
         // ADR-209. The kind ADR-199 missed, and the one every hero mushroom in Glowmere actually
@@ -633,14 +641,7 @@ void primitiveBoxImpl(const SourceSpec& s, glm::vec3& centre, glm::vec3& half) {
         // The geometry is the answer, the same way it is for `Mesh`: generate it and take its real
         // min and max. Memoised below, because a selection box is queried every frame the editor
         // draws and a mushroom generator is not free.
-        if (const MeshData* mesh = generatedMeshForBounds(s)) {
-            std::vector<glm::vec3> ps;
-            ps.reserve(mesh->vertices.size());
-            for (const Vertex& v : mesh->vertices) {
-                ps.push_back(v.position);
-            }
-            fromPoints(ps);
-        }
+        fromBox(generatedBox(s));
     } else if (s.kind == PrimitiveKind::Cylinder) {
         // Authored from its base, not its middle, which is the other asymmetric primitive.
         centre = glm::vec3(0.0f, 0.0f, 0.0f);
@@ -686,14 +687,8 @@ glm::vec3 sourceHalfExtent(const SourceSpec& s) {
     }
     case PrimitiveKind::Text: {
         // ADR-1046: the glyphs' own extent (cached: the culler asks every frame).
-        glm::vec3 extent(0.5f);
-        if (auto mesh = cachedTextMesh(textMeshSpecOf(s)); mesh && !(*mesh)->vertices.empty()) {
-            extent = glm::vec3(0.0f);
-            for (const Vertex& v : (*mesh)->vertices) {
-                extent = glm::max(extent, glm::abs(v.position));
-            }
-        }
-        return extent;
+        const auto extent = cachedTextExtent(textMeshSpecOf(s));
+        return extent ? extent->reach : glm::vec3(0.5f);
     }
     case PrimitiveKind::Torus:
     default:

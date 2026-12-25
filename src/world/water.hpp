@@ -27,6 +27,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +64,7 @@ struct WaterFlowSettings {
     float stillFactor = 0.12f;
     float stillSpeed = 0.55f;            // m/s that `stillFactor` is a fraction of
     glm::vec2 windDirection{0.7f, 0.7f}; // normalised on use
+    [[nodiscard]] bool operator==(const WaterFlowSettings&) const = default;
 
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] std::uint64_t structuralHash() const;
@@ -155,6 +157,17 @@ struct WaterBodySet {
 [[nodiscard]] WaterBodySet waterBodies(const std::vector<WaterCourse>& courses,
                                        const WaterFlowSettings& settings = {},
                                        const TerrainQuery* terrain = nullptr);
+
+// What a set of bodies was made from (ADR-3243): `terrain` above is asked for the depth of the water alone, which is the
+// map's. While both are equal the bodies are what they would be.
+struct WaterBodiesInputs {
+    WorldMap map;
+    WaterFlowSettings flow;
+    [[nodiscard]] bool operator==(const WaterBodiesInputs&) const = default;
+};
+// `bodies` as `waterBodies` makes them, left as they are while `from` says they were made from just this. True when made.
+bool keepWaterBodies(WaterBodySet& bodies, std::shared_ptr<const WaterBodiesInputs>& from, const WorldMap& map,
+                     const WaterFlowSettings& flow, const TerrainQuery& terrain);
 
 [[nodiscard]] Result<WaterFlowSettings> waterFlowFromJson(const nlohmann::json& j);
 [[nodiscard]] nlohmann::json waterFlowToJson(const WaterFlowSettings& flow);

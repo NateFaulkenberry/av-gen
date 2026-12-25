@@ -849,6 +849,56 @@ TEST_CASE("An undo while the piece plays puts none of its moments into the proje
     }
 }
 
+TEST_CASE("Edits held together, refused halfway or made while the piece plays are measured from where they began",
+          "[api][project][undo][adr3276]") {
+    for (const Run& run : runs()) {
+        for (const bool kept : {true, false}) {
+            DYNAMIC_SECTION((kept ? "kept" : "rolled back") << ", in " << run.name) {
+                Studio studio;
+                run.author(studio);
+                studio.save();
+                const json before = opened(studio.project());
+                play(studio.engine, 1.2);
+                const std::size_t steps = studio.edits.history().undoSize();
+                const auto begun = studio.s->call("transaction.begin", json{{"label", "several"}});
+                REQUIRE(begun.success);
+                api::CallOptions in;
+                in.transaction = begun.result.at("id").get<std::string>();
+                const auto refused = [&](const Step& step) { REQUIRE_FALSE(studio.s->call(step.tool, step.args, in).success); };
+
+                studio.ok({"scene.create_node", {{"name", "first"}, {"kind", "group"}}}, in);
+                refused({"scene.create_node", {{"name", "first"}, {"kind", "group"}}});
+                play(studio.engine, 1.5, 1.2 + kFrame);
+                studio.ok({"parameter.set", {{"path", "nodes/a/position"}, {"value", {4.0, 5.0, 6.0}}}}, in);
+                studio.ok({"scene.delete_node", {{"name", "p"}}}, in);
+                refused({"document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/nodes/99"}}})}}});
+                studio.ok({"document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "add"}, {"path", "/environment/background"}, {"value", {1.0, 0.0, 0.0}}}})}}}, in);
+                studio.ok({"scene.create_node", {{"name", "p"}, {"kind", "group"}, {"parent", "first"}}}, in);
+                studio.ok({"parameter.set", {{"path", "nodes/p/position"}, {"value", {1.0, 1.0, 1.0}}}}, in);
+                play(studio.engine, 1.8, 1.5 + kFrame);
+                studio.ok({kept ? "transaction.commit" : "transaction.rollback", {{"id", *in.transaction}}});
+                CHECK(studio.edits.history().undoSize() == steps + (kept ? 1 : 0));
+                if (kept) {
+                    studio.save();
+                    const json after = opened(studio.project());
+                    CHECK(differences(before, after) != "");
+                    CHECK(after.at("parameters").at("nodes/p/position") == json::array({1.0f, 1.0f, 1.0f}));
+                    REQUIRE(studio.edits.history().undo(studio.engine).ok());
+                    studio.save();
+                    CHECK(differences(before, opened(studio.project())) == "");
+                    REQUIRE(studio.edits.history().redo(studio.engine).ok());
+                    studio.save();
+                    CHECK(differences(after, opened(studio.project())) == "");
+                    REQUIRE(studio.edits.history().undo(studio.engine).ok());
+                }
+                play(studio.engine, 2.1, 1.8 + kFrame);
+                studio.save();
+                CHECK(differences(before, opened(studio.project())) == "");
+            }
+        }
+    }
+}
+
 TEST_CASE("A save while the piece plays changes nothing in what follows", "[api][project][adr3276]") {
     std::vector<Run> all = runs();
     all.push_back({"a scenario that ends", [](Rig& rig) { stageHide(rig, 1.0); }});

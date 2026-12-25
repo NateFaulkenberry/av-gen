@@ -34,6 +34,7 @@ struct Transform {
     [[nodiscard]] glm::mat4 matrix() const;
     // Decomposes an affine matrix (translation * rotation * scale). Shear is discarded.
     static Transform fromMatrix(const glm::mat4& m);
+    [[nodiscard]] bool operator==(const Transform&) const = default;
 };
 
 // Exposure (ADR-037): manual photographic settings, or metering the previous frame's luminance.

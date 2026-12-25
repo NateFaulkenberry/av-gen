@@ -36,6 +36,7 @@ namespace avgen::world {
 struct BiomeDensity {
     std::string biome;
     float density = 0.0f; // instances per square metre where that biome is at full weight
+    [[nodiscard]] bool operator==(const BiomeDensity&) const = default;
 };
 
 struct ScatterProximity {
@@ -44,6 +45,7 @@ struct ScatterProximity {
     float maxDistance = 12.0f;
     float fade = 2.0f;
     float strength = 1.0f;
+    [[nodiscard]] bool operator==(const ScatterProximity&) const = default;
 };
 
 // A region the ecology leaves alone, in world XZ. Negative space is a positive instruction: a
@@ -74,6 +76,7 @@ struct ScatterClearance {
     // A zone that thickens the fungi without also thickening the trees is the difference between a
     // glowing hollow and simply more of everything.
     std::string category;
+    [[nodiscard]] bool operator==(const ScatterClearance&) const = default;
 };
 
 // The density multiplier `clearances` impose at `p`: 1 where nothing applies, 0 inside a region at
@@ -228,6 +231,7 @@ struct ScatterLayer {
 
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] std::uint64_t structuralHash() const;
+    [[nodiscard]] bool operator==(const ScatterLayer&) const = default;
 };
 
 // Everything a world grows, in draw order.
@@ -239,6 +243,7 @@ struct Ecology {
     [[nodiscard]] Result<void> validate(const BiomeSet& biomes) const;
     [[nodiscard]] std::uint64_t structuralHash() const;
     [[nodiscard]] bool empty() const { return layers.empty(); }
+    [[nodiscard]] bool operator==(const Ecology&) const = default;
 };
 
 // The placements for one layer over the whole map. Positions are world space and sit on the

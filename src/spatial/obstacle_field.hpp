@@ -87,6 +87,7 @@ struct NavigationObstacle {
     // take a radius and nothing else, so they cannot know a body's legs. Kept as a name rather
     // than open-coding the comparison in five places.
     [[nodiscard]] bool blocking() const { return traversal != Traversal::Passable; }
+    [[nodiscard]] bool operator==(const NavigationObstacle&) const = default;
 };
 
 // What a particular walker counts as in its way. The field stores facts; the filter is policy, and

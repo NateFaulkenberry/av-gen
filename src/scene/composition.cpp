@@ -160,7 +160,24 @@ std::uint64_t textureTableDigest(const std::vector<TextureData>& textures) {
         }
         const std::size_t words = texture.data.size() / 8;
         const std::uint8_t* bytes = texture.data.data();
-        for (std::size_t i = 0; i < words; ++i) {
+        // Eight lanes at once: one chain waits on its own multiply for every word.
+        std::array<std::uint64_t, 8> lanes{};
+        for (std::size_t l = 0; l < lanes.size(); ++l) {
+            lanes[l] = h + l;
+        }
+        std::size_t i = 0;
+        for (; i + lanes.size() <= words; i += lanes.size()) {
+            std::array<std::uint64_t, 8> in; // NOLINT(cppcoreguidelines-pro-type-member-init): filled by the copy
+            std::memcpy(in.data(), bytes + i * 8, sizeof(in));
+            for (std::size_t l = 0; l < lanes.size(); ++l) {
+                std::uint64_t v = (lanes[l] ^ in[l]) * 0x9e3779b97f4a7c15ULL;
+                lanes[l] = (v << 31) | (v >> 33);
+            }
+        }
+        for (const std::uint64_t lane : lanes) {
+            mix(lane);
+        }
+        for (; i < words; ++i) {
             std::uint64_t word = 0;
             std::memcpy(&word, bytes + i * 8, 8);
             mix(word);
@@ -2713,7 +2730,7 @@ entity::Navigator Composition::buildNavigator() const {
         // The navigation graph (ADR-093, §2). Built here rather than lazily, so its cost lands at
         // scene load where it can be seen and measured, and every walker in the world shares one.
         if (navCellSize_ > 0.0f) {
-            nav.buildGrid(navCellSize_);
+            navGrid_.give(nav, navCellSize_);
         }
         return nav;
     }
@@ -8598,6 +8615,7 @@ void Composition::rebuild() {
     scene_.textures.clear();
     scene_.entities.clear();
     scene_.rigs.clear(); // ADR-086: rebuilt from the nodes' assets below
+    const std::vector<std::shared_ptr<const RigAnalysis>> analysesBefore = std::exchange(rigAnalyses_, {});
     scene_.particles.clear();
     scene_.procedurals.clear();
     scene_.fields.fields.clear();
@@ -8898,7 +8916,7 @@ void Composition::rebuild() {
                     if (!rig.contactJoints.empty()) {
                         ContactSettings contactSettings;
                         contactSettings.mode = node.animation.contactMode;
-                        const std::uint32_t cyclic = rig.analyse(contactSettings);
+                        const std::uint32_t cyclic = rig.analyse(contactSettings, analysesBefore, rigAnalyses_);
                         if (cyclic == 0) {
                             log::warn("node '{}' rig '{}': none of its {} clip(s) came back cyclic, so "
                                       "phase matching has nothing to align to",
@@ -9522,9 +9540,8 @@ void Composition::rebuild() {
             // splines and the flow parameters read every frame, so they have to exist on a cache
             // hit as well, and `node.waterFlow` is folded into the terrain key so a flow change
             // rebuilds the mesh that baked it.
-            const world::TerrainQuery waterQuery =
-                world::terrainQuery(node.worldMap, &node.ecology, heroes_);
-            mutableNode.waterBodies = world::waterBodies(node.worldMap, node.waterFlow, &waterQuery);
+            const world::TerrainQuery waterQuery = world::terrainQuery(node.worldMap, &node.ecology, heroes_);
+            world::keepWaterBodies(mutableNode.waterBodies, mutableNode.waterBodiesFrom, node.worldMap, node.waterFlow, waterQuery);
             // Where this terrain's meshes start in the scene, so cached ids can be stored relative
             // to it and rebased on the way back in. The absolute ids move whenever anything else in
             // the scene flattens a mesh before this node, which is exactly what placing an asset

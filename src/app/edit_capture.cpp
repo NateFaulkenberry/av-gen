@@ -13,25 +13,6 @@
 namespace avgen::app {
 namespace {
 
-// Bases rather than finals: a final carries this frame's modulation and automation, and an undo
-// that wrote those back would bake a moment of an LFO into the document.
-std::unordered_map<std::string, std::vector<float>> captureBases(Engine& engine) {
-    std::unordered_map<std::string, std::vector<float>> out;
-    const params::ParameterSet& params = engine.params();
-    out.reserve(params.size());
-    for (const params::IParameter* parameter : params.ordered()) {
-        if (parameter == nullptr) {
-            continue;
-        }
-        std::vector<float> components(parameter->componentCount());
-        for (std::size_t i = 0; i < components.size(); ++i) {
-            components[i] = parameter->baseComponent(i);
-        }
-        out.emplace(parameter->path(), std::move(components));
-    }
-    return out;
-}
-
 nlohmann::json routesJson(const Engine& engine) {
     nlohmann::json out = nlohmann::json::array();
     for (const params::ModRoute& route : const_cast<Engine&>(engine).modulator().routes()) {
@@ -101,32 +82,10 @@ nlohmann::json ownContent(nlohmann::json node) {
 
 // The scene file of now, had no parameter moved since `bases` were read: what still differs from the one read then was
 // edited as a document.
-nlohmann::json withBases(Engine& engine, const std::unordered_map<std::string, std::vector<float>>& bases, bool& anyMoved) {
-    std::vector<std::pair<params::IParameter*, std::vector<float>>> moved;
-    for (params::IParameter* p : engine.params().ordered()) {
-        const auto was = p != nullptr ? bases.find(std::string(p->path())) : bases.end();
-        if (was == bases.end() || was->second.size() != p->componentCount()) {
-            continue;
-        }
-        std::vector<float> is(was->second.size());
-        for (std::size_t i = 0; i < is.size(); ++i) {
-            is[i] = p->baseComponent(i);
-        }
-        if (is != was->second) {
-            for (std::size_t i = 0; i < is.size(); ++i) {
-                p->setBaseComponent(i, was->second[i]);
-            }
-            moved.emplace_back(p, std::move(is));
-        }
-    }
-    anyMoved = !moved.empty();
-    nlohmann::json out = engine.composition()->toJson();
-    for (const auto& [p, is] : moved) {
-        for (std::size_t i = 0; i < is.size(); ++i) {
-            p->setBaseComponent(i, is[i]);
-        }
-    }
-    return out;
+nlohmann::json withBases(Engine& engine, const params::BaseRecord& bases, bool& anyMoved) {
+    const params::RecordedBases then(engine.params(), bases);
+    anyMoved = then.anyMoved();
+    return engine.composition()->toJson();
 }
 
 } // namespace
@@ -156,18 +115,14 @@ void EditCapture::beginValues(Engine& engine, const std::vector<std::string>& pa
     const Engine::AuthoredScope authored(engine);
     for (const std::string& path : paths) {
         if (const params::IParameter* parameter = engine.params().find(path); parameter != nullptr) {
-            std::vector<float> components(parameter->componentCount());
-            for (std::size_t i = 0; i < components.size(); ++i) {
-                components[i] = parameter->baseComponent(i);
-            }
-            bases_.emplace(path, std::move(components));
+            named_.emplace(path, params::basesOf(*parameter));
         }
     }
     valuesOnly_ = true;
     open_ = true;
 }
 
-void EditCapture::begin(Engine& engine, const nlohmann::json* scene) {
+void EditCapture::begin(Engine& engine, std::shared_ptr<const nlohmann::json> scene) {
     valuesOnly_ = false;
     engine.pinParameterOrigins();
     blocks_.clear();
@@ -176,12 +131,15 @@ void EditCapture::begin(Engine& engine, const nlohmann::json* scene) {
     }
     {
         const Engine::AuthoredScope authored(engine);
-        bases_ = captureBases(engine);
-        // One written while a cue or a state holds a value is not as the author set it (ADR-3276).
-        scene_ = engine.composition() == nullptr           ? nlohmann::json::object()
-                 : scene != nullptr && !authored.changed() ? *scene
-                                                           : engine.composition()->toJson();
+        // Bases rather than finals: a final carries this frame's modulation and automation, and an undo that wrote those
+        // back would bake a moment of an LFO into the document.
+        bases_ = params::BaseRecord(engine.params());
     }
+    if (scene == nullptr) { // a scene is written as its author set it, whatever the piece holds just now (ADR-3276)
+        scene = std::make_shared<const nlohmann::json>(engine.composition() != nullptr ? engine.composition()->toJson()
+                                                                                       : nlohmann::json::object());
+    }
+    scene_ = std::move(scene);
     sequence_ = engine.sequence();
     sequenceJson_ = sequence_.toJson();
     cameras_ = ui::capturedCameraDirection(engine);
@@ -218,7 +176,8 @@ void EditCapture::begin(Engine& engine, const nlohmann::json* scene) {
 void EditCapture::cancel() {
     open_ = false;
     valuesOnly_ = false;
-    bases_.clear();
+    named_.clear();
+    bases_ = {};
     blocks_.clear();
     scene_ = nullptr;
 }
@@ -234,15 +193,12 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
     if (valuesOnly_) {
         valuesOnly_ = false;
         const Engine::AuthoredScope authored(engine);
-        for (const auto& [path, was] : bases_) {
+        for (const auto& [path, was] : named_) {
             const params::IParameter* parameter = engine.params().find(path);
             if (parameter == nullptr) {
                 continue;
             }
-            std::vector<float> now(parameter->componentCount());
-            for (std::size_t i = 0; i < now.size(); ++i) {
-                now[i] = parameter->baseComponent(i);
-            }
+            std::vector<float> now = params::basesOf(*parameter);
             if (now.size() != was.size() || now == was) {
                 continue;
             }
@@ -250,7 +206,7 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         }
         std::sort(command.params.begin(), command.params.end(),
                   [](const ui::ParamChange& a, const ui::ParamChange& b) { return a.path < b.path; });
-        bases_.clear();
+        named_.clear();
         return command;
     }
 
@@ -419,31 +375,34 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
     // run, and an undo must not put one into the project (ADR-264, ADR-929). A path registered during the operation is
     // its own record's (a camera, a node); one that went is kept with the command, for what comes back.
     const Engine::AuthoredScope authored(engine);
+    params::BaseRecord::Walk walk(bases_);
+    std::vector<bool> here(bases_.size(), false);
     for (const params::IParameter* parameter : engine.params().ordered()) {
-        const auto was = parameter != nullptr ? bases_.find(std::string(parameter->path())) : bases_.end();
-        if (was == bases_.end()) {
+        const std::size_t entry = parameter != nullptr ? walk.entryOf(*parameter) : params::BaseRecord::kNone;
+        if (entry == params::BaseRecord::kNone) {
             continue;
         }
-        std::vector<float> now(parameter->componentCount());
-        for (std::size_t i = 0; i < now.size(); ++i) {
-            now[i] = parameter->baseComponent(i);
+        here[entry] = true;
+        const std::span<const float> was = bases_.values(entry);
+        if (was.size() == parameter->componentCount() && params::baseDiffers(*parameter, was)) {
+            command.params.push_back(ui::ParamChange{parameter->path(), {was.begin(), was.end()}, params::basesOf(*parameter)});
         }
-        if (now.size() == was->second.size() && now != was->second) {
-            command.params.push_back(ui::ParamChange{was->first, std::move(was->second), std::move(now)});
-        }
-        bases_.erase(was);
     }
     if (command.structural()) {
-        for (auto& [path, values] : bases_) {
-            command.departed.push_back(ui::ParamValue{path, std::move(values)});
+        for (std::size_t i = 0; i < here.size(); ++i) {
+            if (!here[i]) {
+                const std::span<const float> was = bases_.values(i);
+                command.departed.push_back(ui::ParamValue{std::string(bases_.path(i)), {was.begin(), was.end()}});
+            }
         }
     }
-    bases_.clear();
+    bases_ = {};
     return command;
 }
 
 void EditCapture::finishScene(Engine& engine, ui::EditCommand& command) {
-    const nlohmann::json was = std::exchange(scene_, nullptr);
+    const std::shared_ptr<const nlohmann::json> held = std::exchange(scene_, nullptr);
+    const nlohmann::json& was = *held;
     if (engine.composition() == nullptr) {
         return;
     }
@@ -460,6 +419,11 @@ void EditCapture::finishScene(Engine& engine, ui::EditCommand& command) {
         change->before.emplace(key, was.value(key, nlohmann::json()));
         change->after.emplace(key, now.value(key, nlohmann::json()));
     };
+    const auto at = [](const nlohmann::json& scene, const std::string& key) -> const nlohmann::json& {
+        static const nlohmann::json none;
+        const auto it = scene.find(key);
+        return it == scene.end() ? none : *it;
+    };
     std::set<std::string> keys;
     for (const nlohmann::json* side : {&was, &same}) {
         for (const auto& [key, value] : side->items()) {
@@ -468,7 +432,7 @@ void EditCapture::finishScene(Engine& engine, ui::EditCommand& command) {
     }
     for (const std::string& key : keys) {
         if (std::find(std::begin(kRecordedKeys), std::end(kRecordedKeys), key) == std::end(kRecordedKeys) &&
-            was.value(key, nlohmann::json()) != same.value(key, nlohmann::json())) {
+            at(was, key) != at(same, key)) {
             keep(key);
         }
     }

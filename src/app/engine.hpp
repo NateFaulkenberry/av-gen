@@ -40,6 +40,7 @@
 #include "core/time.hpp"
 #include "music/song_answers.hpp"
 #include "music/song_job.hpp"
+#include "params/base_record.hpp"
 #include "params/creative_direction.hpp"
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
@@ -301,10 +302,11 @@ public:
     struct SceneMark {
         bool taken = false;
         std::uint64_t projectGeneration = 0;
-        nlohmann::json scene;
-        std::vector<std::pair<std::string, std::vector<float>>> bases;
+        std::shared_ptr<const nlohmann::json> scene;
+        params::BaseRecord bases;
     };
-    [[nodiscard]] SceneMark markScene() const;
+    // `scene` is the scene as written a moment ago, when somebody has it; nothing may have been edited since.
+    [[nodiscard]] SceneMark markScene(std::shared_ptr<const nlohmann::json> scene = nullptr) const;
     void noteSceneChanges(const SceneMark& before);
     // Before nodes are removed with everything under them: all a removal needs, and cheap enough for a brush stroke.
     void noteNodesRemoved(std::span<const std::string> names);
@@ -330,7 +332,8 @@ public:
     // tool, a restore and the edit history around what they put back, and a panel around an edit it makes directly.
     class SceneEditScope {
     public:
-        explicit SceneEditScope(Engine& engine) : engine_(engine), before_(engine.markScene()) {}
+        explicit SceneEditScope(Engine& engine, std::shared_ptr<const nlohmann::json> scene = nullptr)
+            : engine_(engine), before_(engine.markScene(std::move(scene))) {}
         ~SceneEditScope() { engine_.noteSceneChanges(before_); }
         SceneEditScope(const SceneEditScope&) = delete;
         SceneEditScope& operator=(const SceneEditScope&) = delete;
@@ -446,6 +449,10 @@ public:
     // (`liveControlFor`, cli_batch.hpp); a render, a trace, a capture, an `--ai-script` run never do.
     void setLiveControl(bool enabled) { controlHub_.setLiveIo(enabled); }
 
+    // ADR-3276: the parameters that hold what a cue or a state wrote and not what the author set, as {path: the author's};
+    // and the same put back over the values of then, so a rollback in the middle of a cue still knows which is which.
+    [[nodiscard]] nlohmann::json heldByThePiece() const { return runWrites_.held(params_); }
+    void setHeldByThePiece(const nlohmann::json& held) { runWrites_.setHeld(held, params_); }
     // ---- ADR-2132: what a save compares against ----
     // The basis `projectDocument` writes the `parameters` block under (params::ParameterBasis): each parameter's value
     // when the document was opened, the paths the loaded document named, and the ones this build did not register.
@@ -1990,6 +1997,7 @@ private:
     // every parameter's origin is its value now.
     void resetProjectBasis();
     void captureParameterOrigins();
+    std::uint64_t originsPinnedAt_ = 0; // ADR-3244: ParameterSet::registrations() when every parameter last had an origin
     // ADR-2154.
     ProjectRevisions revisions_;
     std::uint64_t nextRevision_ = 1;

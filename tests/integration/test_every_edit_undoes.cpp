@@ -7,6 +7,7 @@
 
 #include "ai/transaction.hpp"
 #include "analysis/analyzer.hpp"
+#include "api/patch_guidance.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
 #include "app/edit_system.hpp"
@@ -663,4 +664,81 @@ TEST_CASE("A background colour is changed, undone and redone in the scene that s
     REQUIRE(rig.edits.history().redo(rig.engine).ok());
     CHECK(rig.engine.scene().environment.backgroundColor == glm::vec3(1.0f, 0.25f, 0.0f));
     CHECK(rig.engine.composition() == standing);
+}
+
+// Checking the blocks that differ comes to what checking everything does (ADR-3245), the same words included.
+TEST_CASE("A patched scene is judged by its changed blocks as it would be by all of them", "[api][undo][adr3245]") {
+    const auto same = [](const std::string& what, const json& before, const json& patched) {
+        INFO(what);
+        const json whole = api::newSceneFindingsJson(before, patched, true);
+        CHECK(api::newSceneFindingsJson(before, patched, false).dump() == whole.dump());
+        return !whole.empty();
+    };
+    std::size_t judged = 0;
+    std::size_t refused = 0;
+    const auto judge = [&](const std::string& what, const json& before, const json& patched) {
+        ++judged;
+        refused += same(what, before, patched) ? 1 : 0;
+    };
+    for (const Case& c : cases()) {
+        if (c.block.rfind("scene/", 0) != 0) {
+            continue;
+        }
+        Rig rig(c.as);
+        pointAtB(rig);
+        if (c.first) {
+            c.first(rig);
+        }
+        const json before = rig.engine.composition()->toJson();
+        const json patched = before.patch(c.args(rig).at("patch"));
+        judge(nameOf(c), before, patched);
+        const std::string key = c.block.substr(6);
+        // The edited block broken, alone and beside a block that was broken before.
+        for (const json& wrong : {json("nonsense"), json(-1), json(true), json(nullptr), json::array({json::object(), 3}), json{{"notAKey", 1}}}) {
+            json broken = patched;
+            broken[key] = wrong;
+            judge(nameOf(c) + " = " + wrong.dump(), before, broken);
+            json already = before;
+            already["wind"] = {{"speed", "fast"}, {"notAKey", 1}};
+            broken["wind"] = already["wind"];
+            judge(nameOf(c) + " = " + wrong.dump() + ", in a scene that was broken", already, broken);
+            broken["wind"]["another"] = 2;
+            judge(nameOf(c) + " = " + wrong.dump() + ", and one that was broken broken further", already, broken);
+        }
+        json inside = patched;
+        if (json& block = inside[key]; block.is_object()) {
+            block["notAKey"] = 1;
+        } else if (block.is_array() && !block.empty() && block.back().is_object()) {
+            block.back()["notAKey"] = 1;
+        }
+        judge(nameOf(c) + " with a key nothing reads", before, inside);
+    }
+
+    // What another block names, taken away or renamed; and the document itself.
+    Rig rig(api::ClientKind::Test);
+    pointAtB(rig);
+    const json before = rig.engine.composition()->toJson();
+    const auto with = [&](const std::string& what, const std::function<void(json&)>& change) {
+        json patched = before;
+        change(patched);
+        judge(what, before, patched);
+    };
+    for (std::size_t i = 0; i < before.at("nodes").size(); ++i) {
+        with("a node away", [&](json& d) { d["nodes"].erase(i); });
+        with("a node renamed", [&](json& d) { d["nodes"][i]["name"] = "other"; });
+        with("a node twice", [&](json& d) { d["nodes"].push_back(d["nodes"][i]); });
+        with("a node with no name", [&](json& d) { d["nodes"][i].erase("name"); });
+        with("a node of no kind", [&](json& d) { d["nodes"][i]["kind"] = "unheard"; });
+    }
+    for (const auto& [key, value] : before.items()) {
+        with("no " + key, [&, k = key](json& d) { d.erase(k); });
+        with(key + " a number", [&, k = key](json& d) { d[k] = 3; });
+    }
+    with("an unknown block", [](json& d) { d["notABlock"] = json::object(); });
+    with("a contact rule for nobody", [](json& d) { d["contacts"]["rules"][0]["when"]["entity"] = "nobody"; });
+    judge("not a scene", before, json::array());
+    judge("nothing", before, json());
+    judge("from nothing", json(), before);
+    CHECK(judged > 700);
+    CHECK(refused > 200);
 }
