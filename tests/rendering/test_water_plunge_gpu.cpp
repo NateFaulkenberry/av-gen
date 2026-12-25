@@ -28,9 +28,13 @@ constexpr std::uint32_t kWide = 480;
 constexpr std::uint32_t kHigh = 270;
 
 // A curtain 2 m wide and `drop` tall landing on a dark pool, seen from the pool. The curtain is its own surface.
+const glm::vec3 kBall{0.3f, 0.5f, 0.8f};
 struct Look {
     float splash = 1.0f;
     float drop = 2.0f;
+    float cascade = 0.0f;
+    float mirror = 0.0f; // the pool's frame reflection
+    float ball = 0.0f;   // the radius of a black ball before the falls, at `kBall`
     glm::vec3 foam{0.9f, 0.9f, 0.9f};
     glm::vec3 eye{0.0f, 1.2f, 6.0f};
     glm::vec3 target{0.0f, 0.4f, 0.0f};
@@ -47,16 +51,24 @@ scene::Scene fallsScene(const Look& look) {
     bed.material.baseColor = glm::vec3(0.0f);
     bed.material.roughness = 1.0f;
 
+    if (look.ball > 0.0f) {
+        scene::Entity& ball = s.addEntity("ball", s.addMesh(scene::makeUvSphere(look.ball, 48, 32)));
+        ball.transform.position = kBall;
+        ball.material.baseColor = glm::vec3(0.0f);
+        ball.material.roughness = 1.0f;
+    }
+
     scene::WaterSettings pool;
     pool.shallowColor = glm::vec3(0.002f);
     pool.deepColor = glm::vec3(0.002f);
     pool.maxOpacity = 1.0f;
     pool.reflection = 0.0f;
-    pool.fresnel = 0.0f;
+    pool.fresnel = look.mirror;
     pool.specular = 0.0f;
     pool.foam = 0.0f;
     pool.foamColor = {0.0f, 0.0f, 1.0f}; // blue: not the colour the splash should be
     pool.ripple = 0.0f;
+    pool.ssr = look.mirror;
     scene::Entity& pond = s.addEntity("pond", s.addMesh(scene::makePlane(10.0f, 2)));
     pond.style = scene::MeshStyle::Water;
     pond.material.program = "pond";
@@ -74,6 +86,9 @@ scene::Scene fallsScene(const Look& look) {
     falling.foamColor = look.foam;
     falling.splash = look.splash;
     falling.flow = 0.6f;
+    falling.cascade = look.cascade;
+    falling.ssr = 0.0f;
+    falling.fresnel = 0.0f;
     scene::Entity& falls = s.addEntity("falls", s.addMesh(std::move(sheet)));
     falls.style = scene::MeshStyle::Water;
     falls.material.program = "falls";
@@ -226,11 +241,175 @@ TEST_CASE("the pool's foam and the spray do not come and go together", "[gpu][re
     CHECK(*hi / *lo < 1.25);
 }
 
+TEST_CASE("a falls tears into white at a height of its own at each place across it, and the place keeps it",
+          "[gpu][renderer][water][plunge][tear]") {
+    Bench bench;
+    Arm live = bench.arm();
+    Look look;
+    look.cascade = 1.0f;
+    look.eye = {0.0f, 1.5f, 4.0f};
+    look.target = {0.0f, 1.2f, 0.0f};
+    // Metres under the lip where each place across the falls turns white: halfway from the white at the lip to
+    // the white further down. Strands come
+    // and go, so each is read from the mean of many seconds.
+    constexpr int kPlaces = 25;
+    constexpr int kRows = 100;
+    const auto whitens = [&](double from) {
+        std::vector<double> sum(static_cast<std::size_t>(kPlaces) * kRows, 0.0);
+        for (int i = 0; i < 40; ++i) {
+            const gpu::ImageF img = bench.render(live, look, from + 0.37 * i);
+            if (i == 0) {
+                dumpWater(img, "tear-" + std::to_string(static_cast<int>(from)));
+            }
+            for (int c = 0; c < kPlaces; ++c) {
+                for (int r = 0; r < kRows; ++r) {
+                    for (int k = -2; k <= 2; ++k) {
+                        const glm::vec2 at = project(look, {-0.84f + 0.07f * static_cast<float>(c) + 0.012f * k,
+                                                            look.drop - 0.012f * (static_cast<float>(r) + 0.5f), 0.0f});
+                        sum[static_cast<std::size_t>(c * kRows + r)] +=
+                            img.pixel(static_cast<std::uint32_t>(at.x), static_cast<std::uint32_t>(at.y))[0];
+                    }
+                }
+            }
+        }
+        std::vector<double> out;
+        for (int c = 0; c < kPlaces; ++c) {
+            const double* column = sum.data() + static_cast<std::ptrdiff_t>(c) * kRows;
+            double white = 0.0;
+            for (int r = kRows - 40; r < kRows; ++r) {
+                white += column[r] / 40.0;
+            }
+            REQUIRE(white > 0.1); // an upright curtain has its strands
+            int r = 0;
+            const double lip = column[1];
+            while (r < kRows && column[r] < 0.5 * (lip + white)) {
+                ++r;
+            }
+            out.push_back(0.012 * r);
+        }
+        return out;
+    };
+    const std::vector<double> early = whitens(5.0), late = whitens(60.0);
+    double mean = 0.0, spread = 0.0, moved = 0.0;
+    for (int c = 0; c < kPlaces; ++c) {
+        mean += early[static_cast<std::size_t>(c)] / kPlaces;
+    }
+    for (int c = 0; c < kPlaces; ++c) {
+        spread += std::abs(early[static_cast<std::size_t>(c)] - mean) / kPlaces;
+        moved += std::abs(early[static_cast<std::size_t>(c)] - late[static_cast<std::size_t>(c)]) / kPlaces;
+    }
+    INFO("turns white " << mean << " m under the lip, give or take " << spread << "; a minute later " << moved << " from there");
+    CHECK(mean > 0.05);
+    CHECK(spread > 0.02);
+    CHECK(moved < 0.5 * spread);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+TEST_CASE("a pool shows the falls that lands in it, wherever the camera looks, with no straight edge",
+          "[gpu][renderer][water][plunge][mirrored]") {
+    Bench bench;
+    Arm live = bench.arm();
+    Look look;
+    look.cascade = 1.0f;
+    look.mirror = 1.0f;
+    look.eye = {0.0f, 1.2f, 6.0f};
+    look.target = {0.0f, 0.4f, 0.0f};
+    Look none = look;
+    none.splash = 0.0f; // no falls the pool knows of
+    // Past the churn at the foot: the eye 1.2 m up and 6 m off sees the falls between a third and three fifths of its height
+    // mirrored in the water 2.1 to 3 m out.
+    const glm::vec3 lo(-0.6f, 0.0f, 2.1f), hi(0.6f, 0.0f, 3.0f);
+    const gpu::ImageF with = bench.render(live, look, 5.0);
+    const gpu::ImageF without = bench.render(live, none, 5.0);
+    dumpWater(with, "mirrored");
+    const double seen = added(with, without, look, lo, hi).r;
+    const double beside = added(with, without, look, {1.6f, 0.0f, 2.1f}, {2.6f, 0.0f, 3.0f}).r;
+    INFO("in the pool under the falls " << seen << ", beside it " << beside);
+    CHECK(seen > 0.05);
+    CHECK(std::abs(beside) < 0.02 * seen);
+
+    // The sides thin out. Down the mirrored falls' own height the mean over many seconds never steps by much from one
+    // pixel to the next across it.
+    std::vector<double> across(kWide, 0.0);
+    const int top = static_cast<int>(project(look, hi).y), bottom = static_cast<int>(project(look, lo).y);
+    REQUIRE(std::abs(bottom - top) > 8);
+    for (int i = 0; i < 40; ++i) {
+        const double t = 5.0 + 0.37 * i;
+        const gpu::ImageF a = bench.render(live, look, t);
+        const gpu::ImageF b = bench.render(live, none, t);
+        for (std::uint32_t x = 0; x < kWide; ++x) {
+            for (int y = std::min(top, bottom); y < std::max(top, bottom); ++y) {
+                across[x] += static_cast<double>(a.pixel(x, static_cast<std::uint32_t>(y))[0] -
+                                                 b.pixel(x, static_cast<std::uint32_t>(y))[0]) /
+                             (40.0 * std::abs(bottom - top));
+            }
+        }
+    }
+    double most = 0.0, step = 0.0;
+    for (std::uint32_t x = 1; x < kWide; ++x) {
+        most = std::max(most, across[x]);
+        step = std::max(step, std::abs(across[x] - across[x - 1]));
+    }
+    INFO("across the falls the most is " << most << ", the largest step " << step);
+    CHECK(step < 0.25 * most);
+
+    // Looking down so the falls itself is above the picture changes nothing in the pool: it does not pop out of the water.
+    Look down = look;
+    down.target = {0.0f, 0.42f, 5.0f};
+    Look downNone = down;
+    downNone.splash = 0.0f;
+    REQUIRE(project(down, {0.0f, 0.0f, 0.0f}).y < 0.0f);
+    const double still = added(bench.render(live, down, 5.0), bench.render(live, downNone, 5.0), down, lo, hi).r;
+    INFO("with the falls out of the picture " << still);
+    CHECK(std::abs(still - seen) < 0.15 * seen);
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
+TEST_CASE("a thing before the falls hides only its own shape of the falls in the pool", "[gpu][renderer][water][plunge][cutout]") {
+    // A march that takes a ray slipping behind the ball for a hit cut a wider, square hole. With no ripple each pixel's ray is known.
+    Bench bench;
+    Arm live = bench.arm();
+    Look look;
+    look.cascade = 1.0f;
+    look.mirror = 1.0f;
+    Look with = look;
+    with.ball = 0.2f;
+    const gpu::ImageF open = bench.render(live, look, 5.0), hidden = bench.render(live, with, 5.0);
+    dumpWater(hidden, "cutout");
+    int behind = 0, beside = 0, lost = 0;
+    for (int ix = -60; ix <= 60; ++ix) {
+        for (int iz = 0; iz <= 120; ++iz) {
+            const glm::vec3 p(0.3f + 0.01f * static_cast<float>(ix), 0.0f, 1.8f + 0.01f * static_cast<float>(iz));
+            const glm::vec3 d = glm::normalize(p - look.eye);
+            const glm::vec3 r(d.x, -d.y, d.z);
+            const float miss = glm::length(glm::cross(kBall - p, r));
+            const glm::vec2 at = project(look, p);
+            const auto x = static_cast<std::uint32_t>(at.x), y = static_cast<std::uint32_t>(at.y);
+            const float was = open.pixel(x, y)[0];
+            if (was < 0.1f) {
+                continue;
+            }
+            const bool gone = hidden.pixel(x, y)[0] < 0.5f * was;
+            if (miss < 0.1f) {
+                behind += gone ? 1 : 0;
+            } else if (miss > 0.23f) {
+                ++beside;
+                lost += gone ? 1 : 0;
+            }
+        }
+    }
+    INFO("hidden by the ball " << behind << "; of " << beside << " places beside it, lost " << lost);
+    CHECK(behind > 100);
+    CHECK(beside > 1000);
+    CHECK(lost < 5); // measured 0; without the soft outline 19
+    CHECK(bench.ctx->errorCount() == 0);
+}
+
 TEST_CASE("with no splash the surface is the one without the splash code", "[gpu][renderer][water][plunge][identity]") {
     int blocks = 0;
     std::string stripped = stripMarkedBlocks(readWaterShaderSource(), "---- plunge (ADR-3199) begin ----",
                                              "---- plunge (ADR-3199) end ----", &blocks);
-    REQUIRE(blocks == 4);
+    REQUIRE(blocks == 7);
     REQUIRE(stripped.find("plunge") == std::string::npos);
     stripped = stripMarkedBlocks(stripped, "---- contact ripples begin ----", "---- contact ripples end ----", &blocks);
     REQUIRE(blocks == 3);

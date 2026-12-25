@@ -3,10 +3,11 @@
 - Status: Accepted (2026-12-24), eng/water-polish. Builds on ADR-985 (cascade shading), ADR-3183 (whitewater),
   ADR-3184 (small falls), ADR-914 (bounded advection).
 - Code: `scene::laneModelledSheet` (`src/scene/water_sheet.cpp`); `scene.set_water` (`src/api/water_tools.cpp`); `cascadeVeil`, `cascadeDropPoint` and the `plunge (ADR-3199)` blocks of `shaders/water.wgsl`;
-  `shaders/water_spray.wgsl`; `src/scene/water_plunge.{hpp,cpp}`; `WaterRenderer::uploadPlunges` and `drawSpray`;
+  `shaders/water_spray.wgsl`; `src/scene/water_plunge.{hpp,cpp}`; `roundFallsLips` and `roundFallsFeet` in `src/scene/water_sheet.cpp`; `WaterRenderer::uploadPlunges` and `drawSpray`;
   `WaterSettings::splash`.
 - Tests: `tests/unit/test_water_plunge.cpp` (`[plunge]`), `tests/rendering/test_water_plunge_gpu.cpp` (`[plunge]`); `[drop]` in `test_water_cascade_gpu.cpp`; `[pulse]` in
-  `test_water_flow_gpu.cpp`; `[model-water]` in `tests/unit/test_water_tools.cpp`.
+  `test_water_flow_gpu.cpp`; `[model-water]` in `tests/unit/test_water_tools.cpp`;
+  `[foot]` in `tests/unit/test_water_flow.cpp`.
 
 ## Context
 
@@ -62,7 +63,38 @@ where the file states them as numbers. The answer lists what it took. A modelled
 normals' height is a slope, which the shader read as a speed, so an upright curtain stood still. With a `flow` set,
 `laneModelledSheet` gives it lanes, downhill at the sheet's own speed.
 
-**7. A seam for contact.** `waterContactDisturb` and `waterContactFoam` are called where a slope and foam join the
+**7. A falls blends into the water above and below it.** Seen from the side or above, the sheet turned over its lip and into
+its pool along one straight fold each, and the white began and ended there across the whole width.
+
+- `buildWaterChannel` rounds a lip over at most 0.25 m and a foot over at most 0.3 m, in rows that turn about 3 degrees
+  each. Water is only ever added: the sheet stays on or above the line it had, so it does not sink into the ground. A channel
+  with no part past 45 degrees keeps its vertices to the bit.
+- The river's lanes speed up toward a lip, the middle most, and a pattern carried at a speed that changes along its
+  path folds into a V. So the falls' own pattern, which has one speed, fades in over the last metre before the lip and
+  out over the first metre past the foot.
+- Water goes over the lip whole and darker, and turns white within a hand or two, at a height of its own at each place across the falls.
+  The churn at the foot reaches out unevenly in the same way. Both are read from the place alone, so
+  only the water moves through them.
+
+An exactly upright sheet now always has its strands. It has no upper side, so rounding chose which way it faced, and one of
+the two was taken for a face its water runs up. It faces the way its water runs.
+
+The rounding is in the sheet when it is made. A falls made before this gets the rest at once if it has `splash`, and the
+rounding when its water is made again.
+
+**8. The pool shows the falls through a stand-in.** The frame's reflection is marched against a picture taken before any water is
+drawn, so a pool showed the hill and sky behind its falls, with a straight break where a rock's mirror image ended.
+`waterFallsMirrored` meets the reflected ray with a leaning sheet from each foot to its lip and draws the falls' own strands on it,
+unless the march found something nearer. Its sides thin out and its top and foot are ragged, so it has no edge of its own. It
+reads the list of feet and not the picture, so it stays when the falls leaves the frame. It takes part only where the water
+has the frame's reflection (`ssr`) and something splashes. Its strands run at the pool's speed, not the falls'. The march takes a ray that slips
+close behind a thing for a hit on it, and its outlines are hard: before the white of the falls a small rock's image was a hole with
+square corners. So the falls shows through the last hand's breadth inside such an outline. The march's own image is as it was. Broken water is a poor mirror: where the
+foot churns the pool, its reflection falls to a quarter, or the dark underside of a rock showed as a blot between the foam. It costs
+about 0.3 ms at 1080p with the pool filling the lower half of the picture, 0.1 to 0.15 ms with six falls further off, both read
+at 4K and divided by four.
+
+**9. A seam for contact.** `waterContactDisturb` and `waterContactFoam` are called where a slope and foam join the
 surface, and answer nothing yet. What touches the water is another system's to say.
 
 ## Consequences
@@ -70,15 +102,13 @@ surface, and answer nothing yet. What touches the water is another system's to s
 - No scene saved before this gets a splash. A falls steeper than 50 degrees with `cascade` or `whitewater` changes its
   pattern; that is the fix.
 - Spray does not cast shadows, is not lit by the scene's lights (the water's foam is not either), and does not appear in
-  the water's reflection.
+  the water's reflection; the falls does.
 - The boil ignores rocks standing in it.
 - Flat water draws what it drew, but for rounding. The rule about what stands in front of a falls is code flat water never
   runs, and with it in the shader up to 14 of 45,056 pixels on the QA river come out one half-float step different, in 10
   of 20 frames measured; without it, none do. Three other ways to write it moved the same pixels. That the compiler groups
   the arithmetic differently is the likely reason, not checked in the compiled code. The river's test therefore allows 30
   pixels a frame by one step, and holds deliberate mistakes that must break that (as ADR-3198's does).
-- The pool does not reflect the falls: its reflection is marched against a picture taken before any water is drawn, so it
-  shows the hill and sky behind the falls.
 - The drop's plane adds the height to the plan position, so a falls that both drops tens of metres and bends sharply
   would shear its pattern along the bend.
 

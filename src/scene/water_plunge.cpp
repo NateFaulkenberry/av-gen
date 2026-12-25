@@ -104,6 +104,14 @@ std::vector<WaterPlunge> findWaterPlunges(const MeshData& mesh, const glm::mat4&
         p.center = glm::vec3(middle.x, lo, middle.y);
         p.halfWidth = std::max(0.5f * (right - left), 0.05f);
         p.drop = drop;
+        const float brow = hi - std::max(0.02f, 0.12f * drop);
+        float back = -1e30f;
+        for (const std::size_t i : members) {
+            if (at[i].y >= brow) {
+                back = std::max(back, glm::dot(middle - glm::vec2(at[i].x, at[i].z), p.outward));
+            }
+        }
+        p.run = std::max(back, 0.0f);
         out.push_back(p);
     }
     std::stable_sort(out.begin(), out.end(), [](const WaterPlunge& a, const WaterPlunge& b) { return a.drop > b.drop; });

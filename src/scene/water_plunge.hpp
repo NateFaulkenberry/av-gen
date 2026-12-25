@@ -22,6 +22,7 @@ struct WaterPlunge {
     glm::vec2 outward{0.0f, 1.0f}; // unit, xz: the way the water runs away from the face
     float halfWidth = 0.5f;       // metres, across the falls
     float drop = 1.0f;            // metres the water has fallen
+    float run = 0.0f;             // metres the lip stands back from the foot, against `outward`
     float amount = 1.0f;          // the falling sheet's `splash`
     glm::vec3 color{1.0f};        // the falling sheet's foam colour
 };

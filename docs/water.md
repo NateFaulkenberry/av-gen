@@ -90,13 +90,15 @@ step too.
 **A steep face** (ADR-3199). Past 50 degrees the patterns are read in the drop's plane (`xz - flow * y`) instead of in plan,
 so they run down the face at the size they have on level water; before that a falls drew long rings, like wood grain,
 and arrows at its lip. The cascade there is strands of two widths with dark water between them.
+`scene.create_water` rounds the lip and the foot over a hand or two, so neither is a fold. With `splash` on, the water goes over
+the lip dark and turns white further down, at a different height at each place across the falls.
 
 **Splash** (`splash`, 0..4, on the sheet that falls; the stream look sets 1). `scene::WaterPlungeFinder`
 (`scene/water_plunge.hpp`) finds each falls' foot from the sheet's triangles: a connected part steeper than 45 degrees and
 at least 0.15 m tall. Whatever water lies there takes a boil of foam, lace thrown outward and rings, and
 `water_spray.wgsl` draws drops and mist over it, in the falling sheet's foam colour. The size goes with the square root
 of the drop. At most 16 feet in a scene, the tallest first. All of it is a function of the timeline second. Rocks in the pool
-do not break the boil, and spray does not show in reflections.
+do not break the boil. A pool with the frame's reflection (`ssr`) shows the falls that land in it; the spray does not show.
 
 ### Water in an imported model (ADR-2020, ADR-3199)
 

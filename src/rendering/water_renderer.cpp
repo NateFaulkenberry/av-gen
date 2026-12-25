@@ -621,7 +621,7 @@ void WaterRenderer::uploadPlunges(const wgpu::Queue& queue, std::span<const scen
         const scene::WaterPlunge& p = plunges[i];
         u.feet[i * 3] = glm::vec4(p.center, p.halfWidth);
         u.feet[i * 3 + 1] = glm::vec4(p.outward, p.drop, p.amount);
-        u.feet[i * 3 + 2] = glm::vec4(p.color, 0.0f);
+        u.feet[i * 3 + 2] = glm::vec4(p.color, p.run);
     }
     gpu::writeBuffer(queue, plungeBuffer_, 0, &u, sizeof(u));
 }
