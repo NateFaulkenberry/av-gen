@@ -353,9 +353,9 @@ TEST_CASE("headless paths: a seek capture records its pre-roll, and an opted-out
 // wait of seconds when the programs were new to the machine (a first render after an update). A job a window steps
 // must keep every call short: the warm-up asks for the programs and the start polls until they are ready. The shaders
 // are copied with a constant changed, so no machine cache holds the programs and the compile really is cold.
-TEST_CASE("render job: starting on programs the machine has never compiled never holds a call for the compile",
-          "[gpu][render-job][yielding][first-render]") {
-    const fs::path shaderDir = freshDir("cold-shaders");
+namespace {
+void coldStartNeverHoldsACall(const char* scene, const std::string& tag) {
+    const fs::path shaderDir = freshDir(tag + "-shaders");
     fs::copy(fs::path(AVGEN_SHADER_SOURCE_DIR), shaderDir, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     {
         const fs::path common = shaderDir / "common.wgsl";
@@ -387,7 +387,7 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     // program) are compiled; only the material programs are new to a job. Made here, outside the timed part.
     rendering::SceneRenderer live(*ctx, shaders);
     REQUIRE(live.init().has_value());
-    const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "cold-start");
+    const fs::path project = wrapScene(scene, tag);
     auto engine = app::makeOfflineRenderEngine(project);
     REQUIRE(engine.has_value());
     app::RenderSettings s = (*engine)->renderSettings();
@@ -396,7 +396,7 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     s.fps = kFps;
     s.startSeconds = 0.0;
     s.endSeconds = 0.2;
-    s.outputPath = freshDir("cold-start-out");
+    s.outputPath = freshDir(tag + "-out");
     s.encoderThreads = 1;
     app::RenderJob job(*ctx, shaders, std::move(*engine), s, project.parent_path());
     job.setYielding(true);
@@ -467,4 +467,17 @@ TEST_CASE("render job: starting on programs the machine has never compiled never
     // stage that builds a renderer is a few hundred ms, which a window still shows as a hitch.
     CHECK(longest < 1000.0);
     CHECK(ctx->errorCount() == 0);
+}
+} // namespace
+
+TEST_CASE("render job: starting on programs the machine has never compiled never holds a call for the compile",
+          "[gpu][render-job][yielding][first-render]") {
+    coldStartNeverHoldsACall("examples/labs/lighting-lab.scene.json", "cold-start");
+}
+
+// The unlit fast path's pipelines are made the first time a frame draws an unlit surface, not at start-up: a scene of
+// them (the HDR lab's emissive panels) used to hold the warm-up frame for the whole compile on the calling thread.
+TEST_CASE("render job: starting on a scene of unlit surfaces never holds a call for their pipelines",
+          "[gpu][render-job][yielding][first-render][unlit]") {
+    coldStartNeverHoldsACall("examples/labs/hdr-lab.scene.json", "cold-start-unlit");
 }

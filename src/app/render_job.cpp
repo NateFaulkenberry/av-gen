@@ -256,6 +256,9 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             // throwaway renderer, which draws the same first frame; `WarmCompile` waits for them, a step at a time,
             // so the window goes on drawing instead of the job's first frame waiting for them on this thread.
             warm_->setCompiledMaterials(rendering::CompiledMaterialsMode::Async);
+            // The pipelines a frame makes on demand (the unlit surfaces' fast path, refraction) start in the
+            // background too, instead of the warm-up frame waiting for each on this thread.
+            warm_->setInteractivePipelineDeferral(true);
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
@@ -299,11 +302,11 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::WarmCompile;
             break;
         case StartStage::WarmCompile: {
-            // The variants the warm-up frame asked for, polled. They are retained by Dawn when they land, so the
+            // The variants and on-demand pipelines the warm-up frame asked for, polled. They are retained by Dawn when they land, so the
             // job's own renderer (Blocking, as ever) finds them built and its wait returns at once.
             context_.processEvents();
             const bool timedOut = std::chrono::steady_clock::now() - warmCompileBegan_ > std::chrono::minutes(10);
-            if (warm_->compiledMaterialsPending() > 0 && !timedOut) {
+            if (warm_->compiledMaterialsPending() + warm_->onDemandPipelinesPending() > 0 && !timedOut) {
                 return false; // the window's frame goes next
             }
             if (timedOut) {
