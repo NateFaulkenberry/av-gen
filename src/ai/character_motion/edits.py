@@ -79,13 +79,49 @@ def onward(char, action, name, source_frame, start):
     return write(char, name, tab), (tab[GROUND[0]] @ np.array(char.rest["hips"].to_3x3()).T)[:, :2]
 
 
+def shortest(char, action, name, at, speed, influence, under):
+    """A turn is written two ways, q and -q, and a strip that fades mixes the numbers: from one way of writing it to the other a hand goes right round.
+    For each fade every turn is written the way of what lies `under` it there, [(action, first frame, last frame, speed)], the uppermost last."""
+    tab, first = table(action), char.f(at)
+    fades = [(p + q) / 2 for (p, v), (q, w) in zip(influence, influence[1:]) if q > p and v != w]
+    if not fades:
+        return action
+    for path, v in tab.items():
+        if "quaternion" not in path:
+            continue
+        seen = []
+        for t in fades:
+            f, i = char.f(t), int(round((char.f(t) - first) * speed))
+            for act, a, b, pace in reversed(under) if i < len(v) else ():
+                fc = [curves(act, act.slots[0]).find(path, index=k) for k in range(4)] if a <= f <= b else [None]
+                if None not in fc:
+                    q = np.array([c.evaluate(1 + (f - a) * pace) for c in fc])
+                    seen.append((i, 1.0 if q @ v[i] >= 0 else -1.0))
+                    break
+        if seen:
+            i = np.arange(len(v))[:, None] - np.array([s[0] for s in seen])[None]
+            tab[path] = v * np.array([s[1] for s in seen])[np.abs(i).argmin(1)][:, None]
+    out = write(char, name, tab)
+    for fc in curves(out, out.slots[0]):
+        if "quaternion" not in fc.data_path:
+            continue
+        v = tab[fc.data_path]
+        if v[:, 0].mean() < 0:  # `write` has turned it round
+            for k in fc.keyframe_points:
+                k.co[1] = -k.co[1]
+        for i in np.nonzero((v[1:] * v[:-1]).sum(1) < 0)[0]:  # between two fades, where nothing is mixed, the way of writing may change
+            fc.keyframe_points[int(i)].interpolation = "CONSTANT"
+        fc.update()
+    return out
+
+
 def exaggerate(char, action, name, amount):
     """Pushes each part further from its own average pose: `amount` = {part: factor}; hands are pushed in the chest's space."""
-    from acting import PARTS
+    from acting import of_part
     out = {}
     for p, v in table(action).items():
         b = p.split('"')[1]
-        k = next((f for part, f in amount.items() if b.startswith(PARTS[part])), 1.0)
+        k = next((f for part, f in amount.items() if of_part(b, part)), 1.0)
         if k == 1.0 or "weight" in p or "influence" in p:
             out[p] = v
         elif "quaternion" in p:
@@ -103,6 +139,78 @@ def exaggerate(char, action, name, amount):
             out[p] = np.array(r)
         else:
             out[p] = v.mean(0) + (v - v.mean(0)) * k
+    return write(char, name, out)
+
+
+def smooth(char, action, name, hz):
+    """Takes the shake off a filmed or captured clip and leaves its timing: what goes to and fro faster than `hz` times a second goes, forwards and
+    back alike, so nothing arrives late. `hz` is one number or {part: number}. A place that is wild for a frame or two is mended first."""
+    from acting import of_part
+    out = {}
+    for p, v in table(action).items():
+        b = p.split('"')[1]
+        f = hz if not isinstance(hz, dict) else next((x for part, x in hz.items() if of_part(b, part)), None)
+        if f is None or "weight" in p or "influence" in p or len(v) < 8:
+            out[p] = v
+            continue
+        q = v.copy()
+        if "quaternion" in p:
+            for i in range(1, len(q)):
+                if q[i] @ q[i - 1] < 0:
+                    q[i] = -q[i]
+        pad = lambda x, r: np.pad(x, ((r, r), (0, 0)), mode="reflect", reflect_type="odd")
+        near = np.median(np.lib.stride_tricks.sliding_window_view(pad(q, 3), 7, axis=0), axis=2)
+        off = np.linalg.norm(q - near, axis=1)
+        usual = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(off, 15, mode="reflect"), 31), axis=1)
+        wild = off > 6 * usual + (0.06 if "quaternion" in p else 0.03 * char.arm_len)
+        run = np.flatnonzero(np.diff(np.concatenate([[0], wild, [0]])))
+        for a, z in zip(run[::2], run[1::2]):
+            if z - a <= 2 and a > 0 and z < len(q):
+                for i in range(a, z):
+                    u = (i - a + 1) / (z - a + 1)
+                    q[i] = q[a - 1] * (1 - u) + q[z] * u
+        r = min(int(math.ceil(1.6 * char.fps / f)), len(q) - 1)
+        t = np.arange(-r, r + 1)
+        k = np.sinc(2 * f / char.fps * t) * np.blackman(2 * r + 3)[1:-1]
+        k /= k.sum()
+        q = np.stack([np.convolve(pad(q, r)[:, i], k, "valid") for i in range(q.shape[1])], 1)
+        out[p] = q / np.linalg.norm(q, axis=1, keepdims=True) if "quaternion" in p else q
+    return write(char, name, out)
+
+
+def ground(char, action, name):
+    """Puts the feet of a filmed clip on the floor: a camera's idea of where the floor is tilts and sinks, and the body hangs over it or stands in it.
+    Whatever height a foot stands at is taken for the floor under it; between two stands that is a straight line, and the hips go with the feet."""
+    tab, over = table(action), []
+    for s, _ in SIDES:
+        loc, turn = GROUND[1 if s == "L" else 2], 'pose.bones["ik_foot.%s"].rotation_quaternion' % s
+        if loc not in tab or turn not in tab:
+            return action
+        r, ankle = char.rest["ik_foot." + s], char.J["foot." + s]
+        ball, rq = char.toe_at(s) - ankle, r.to_quaternion()
+        A = tab[loc] @ np.array(r.to_3x3()).T
+        B = A + np.array([((rq @ Quaternion(q) @ rq.inverted()) @ ball - ball)[:] for q in tab[turn]])
+        h, n = np.minimum(A[:, 2], B[:, 2]), len(A)
+        v = np.zeros(n)
+        v[1:] = np.linalg.norm(np.diff(B[:, :2], axis=0), axis=1) * char.fps
+        v[0] = v[1]
+        down = (v < 0.3) & (np.abs(np.gradient(h) * char.fps) < 0.25) & (np.abs(h) < 0.13)
+        edge = np.flatnonzero(np.diff(np.concatenate([[0], down, [0]])))
+        for a, z in zip(edge[::2], edge[1::2]):
+            if z - a < 5:
+                down[a:z] = False
+        if not down.any():
+            return action
+        t = np.arange(n)
+        over.append(np.interp(t, t[down], h[down]))
+    k = np.exp(-0.5 * (np.arange(-9, 10) / 3.0) ** 2)
+    soft = lambda x: np.convolve(np.pad(x, 9, mode="edge"), k / k.sum(), "valid")
+    over = [soft(x) for x in over]
+    out = dict(tab)
+    for p, d in zip(GROUND, (soft((over[0] + over[1]) / 2), *over)):
+        up = np.zeros((len(d), 3))
+        up[:, 2] = d
+        out[p] = tab[p] - up @ np.array(char.rest[p.split('"')[1]].to_3x3())
     return write(char, name, out)
 
 

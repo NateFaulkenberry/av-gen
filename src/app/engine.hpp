@@ -355,7 +355,8 @@ public:
     //   assets_folder  the project's assets/ folder does not exist: create it
     //   relink         a reference to a missing file whose file is now found in the project folder (same name, size
     //                  and hash): point the reference at it
-    //   stem_offset    the stem-set check found one clear lag that lines the stem up with the mix: set the offset
+    //   stem_offset    the stem-set check found one clear place where the stems (target "*", all of them together) or a
+    //                  project's only stem line up with the mix: set the offsets
     struct ProjectFix {
         std::string id;      // kind:target, stable while the project does not change
         std::string kind;

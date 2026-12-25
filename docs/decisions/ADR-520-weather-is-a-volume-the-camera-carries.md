@@ -165,6 +165,21 @@ currently zero everywhere does not hold the pool hostage. A name the scene does 
 the mask **off** rather than zero, because "I typed the field name wrong" and "it is raining
 nowhere" must not look identical.
 
+### Far rings (added 2026-12-24)
+
+A ring's wall is a share of its radius, so far off, or seen low, it is thinner than a pixel. Read at the pixels' centres it
+was a row of dots that jumped as the ring grew. Two things were wrong, and the first hides the second:
+
+- **The quad.** A ring lies flat. At 40 m from 1.5 m up, a ring 6 m across is under a pixel tall, so most of its quad covers
+  no pixel's centre and is never drawn. No fragment code can fill that in. The quad is now turned to the eye and made a
+  pixel wider on each side, which needs the angle a pixel subtends (`collide2.w`).
+- **The wall.** Its light is now averaged over the pixel: exactly along the direction the view stretches, and by four
+  samples across it. A thin wall is a fainter line with the same light, not a broken one.
+
+Both start where the wall is under 4 pixels. Above that a ring is drawn exactly as before, and the test holds it to the
+byte. Widening the wall to a pixel from `fwidth` was rejected: it leaves the quad as it is, and the slope of the radius is
+nearly zero at the ring's middle, where a low view needs the width most.
+
 ## What this did NOT need
 
 No new wind field (ADR-396 has the only one, and `particles.wgsl` already includes it). No new

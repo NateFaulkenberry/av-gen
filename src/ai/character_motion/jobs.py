@@ -287,7 +287,7 @@ def shapes(meshes):
 def hand_skin(char, s, dg):
     """One hand's skin as it is on this frame, on the stage: (points, triangles)."""
     names_ = {b for r, b in char.cfg["joints"].items() if r[-2:] == "." + s and (r.startswith("hand") or r[:-3] in bones.FINGERS)}
-    to, V, F = char.stage @ char.to, [], []
+    to, V, F = char.stage @ acting.gone(char, bpy.context.scene.frame_current - 1) @ char.to, [], []  # the clip is in place, the hand is where the path has it
     for o in char.meshes:
         ids = {g.index for g in o.vertex_groups if g.name in names_}
         keep = {v.index for v in o.data.vertices if sum(g.weight for g in v.groups if g.group in ids) > 0.5}
@@ -367,9 +367,10 @@ def take(helpers, a):
         char.meets, char.others = meets, {n: o for n, o in chars.items() if o is not char}
     done = {}
 
-    def perform():
+    def perform(rough=True):
         for c in cast:
             char = chars[c["character"]]
+            char.rough = rough
             old = done.get(char.name)
             done[char.name] = acting.build(char, c["performance"], c["name"], clips[char.name])
             show(char, done[char.name])
@@ -400,6 +401,8 @@ def take(helpers, a):
             perform()
         for char in chars.values():
             quiet(char.skin, True)
+    if any(char.clear for char in chars.values()):  # keeping arms clear of bodies takes longer than all the rest: once, when the rest is settled
+        perform(False)
     faces = {}
     for c in cast:
         char = chars[c["character"]]
@@ -455,12 +458,12 @@ def write_take(helpers, a, char, done, face):
     names_ = {r: b for r, b in list(a["roles"]["joints"].items()) + [("spine%d" % (i + 1), b) for i, b in enumerate(a["roles"]["spine"])]}
     keep = [r for r in names_ if r[:-3] not in bones.FINGERS]
     joints = {names_[r]: [[round(float(x), 6) for x in to_engine((back @ char.world[names_[r]][f])[:3, 3])] for f in range(n)] for r in keep}
-    turn = np.array(Matrix.Rotation(math.radians(char.facing), 3, "Z"))
-    path = []
+    # The body turns about the middle of its feet, and the scene turns the file about the file's own origin, which may lie beside them: the place that goes
+    # with a turn is the file's, or the feet swing round it.
+    path, to = [], np.array(char.to)
     for f in range(n):
-        x, fwd, yaw = char.path[f]
-        v = turn @ np.array([x, -fwd, 0.0]) * char.unit
-        path.append([round(f / FPS, 6), round(float(v[0]), 6), round(float(-v[1]), 6), round(float(yaw), 4)])
+        v = (back @ np.linalg.inv(char.home[f]) @ to)[:3, 3]
+        path.append([round(f / FPS, 6), round(float(v[0]), 6), round(float(-v[1]), 6), round(float(char.path[f][2]), 4)])
     contacts = []
     for s, _ in rig.SIDES:
         for x, y in char.planted.get(s, []):
@@ -472,6 +475,8 @@ def write_take(helpers, a, char, done, face):
         if f >= n or not touch or (later - t) < 0.12:
             continue
         p = char.S["ik_hand." + s][f].copy()
+        if s in char.cleared:  # taken out of the body on purpose: where it was led to is where it should be
+            p[:3, 3] += char.cleared[s][f]
         p = back @ (char.home[f] @ p)
         asked.append({"joint": names_["hand." + s], "side": s, "at": round(t, 3), "frame": f, "point": [round(float(x), 6) for x in to_engine(p[:3, 3])]})
     looks = []
