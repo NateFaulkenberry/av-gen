@@ -32,7 +32,7 @@ std::size_t EditCommand::touched() const {
            (timeline != nullptr ? 1 : 0) + lightsTouched + (effects != nullptr ? 1 : 0) +
            (automation != nullptr ? 1 : 0) + (cameras != nullptr ? 1 : 0) + (plans != nullptr ? 1 : 0) +
            (staging != nullptr ? 1 : 0) + (blocks != nullptr ? blocks->after.size() : 0) +
-           (materialTextures != nullptr ? 1 : 0);
+           (materialTextures != nullptr ? 1 : 0) + (contacts != nullptr ? 1 : 0);
 }
 
 std::vector<float> baseComponents(app::Engine& engine, const std::string& path) {
@@ -206,7 +206,7 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
     // ADR-3276: what an undo or a redo changes in the scene beyond the project's own records is for the next save.
     std::optional<app::Engine::SceneEditScope> sceneEdit;
     if (!command.parents.empty() || !command.added.empty() || !command.removed.empty() ||
-        command.materialTextures != nullptr) {
+        command.materialTextures != nullptr || command.contacts != nullptr) {
         sceneEdit.emplace(engine);
     }
 
@@ -337,6 +337,15 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         }
     }
 
+    if (command.contacts != nullptr) {
+        if (scene::Composition* comp = engine.composition(); comp != nullptr) {
+            comp->setContactRules(forward ? command.contacts->after : command.contacts->before);
+            out.contactRulesInstalled = 1; // the signals they send are bound by the rebind at the end
+        } else {
+            out.problems.push_back("there is no composition to edit");
+        }
+    }
+
     // The project blocks (ADR-2397, U-14): the live block, the feeds, the stems, the audio, the tempo, the render
     // settings. They need no composition.
     if (command.blocks != nullptr) {
@@ -353,7 +362,8 @@ EditApply applyEdit(app::Engine& engine, EditCommand& command, bool forward) {
         // composition to do.
         if ((command.timeline == nullptr && command.lights == nullptr && command.effects == nullptr &&
              command.automation == nullptr && command.cameras == nullptr && command.plans == nullptr &&
-             command.staging == nullptr && command.blocks == nullptr && command.materialTextures == nullptr) ||
+             command.staging == nullptr && command.blocks == nullptr && command.materialTextures == nullptr &&
+             command.contacts == nullptr) ||
             !command.params.empty() ||
             !command.added.empty() || !command.removed.empty() || !command.parents.empty() ||
             !command.heroes.empty()) {

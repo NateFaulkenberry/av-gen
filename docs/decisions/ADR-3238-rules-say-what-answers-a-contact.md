@@ -29,6 +29,8 @@ the same way would have been a second system that knows about feet.
 - **Rings are part of the water's own surface**, and it reflects by them.
 - **Signals and pulses reach the frame after**, as an entity's do. A signal is an ordinary event: routes and effect
   triggers use it, and a seek replays the routes on it. A pulse is added after the routes.
+- **An edit of the rules is one step on the undo history**, or part of the step of the request it was made in. Every edit is
+  measured the same way, by comparing the rules before and after, so a new tool needs nothing of its own.
 
 ## Consequences
 

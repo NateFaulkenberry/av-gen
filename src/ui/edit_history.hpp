@@ -30,6 +30,7 @@
 // tests/unit/test_edit_history.cpp.
 
 #include "audio/arrangement.hpp"
+#include "contact/rules.hpp"
 #include "core/error.hpp"
 #include "directing/plan.hpp"
 #include "params/modulation.hpp"
@@ -242,6 +243,13 @@ struct StagingChange {
     stage::StagingDesc after;
 };
 
+// What the scene does about its contacts (ADR-3238), before and after. Whole, on `LightChange`'s argument: a handful of
+// plain rules, in the shape `Composition::setContactRules` takes.
+struct ContactRulesChange {
+    contact::RuleSet before;
+    contact::RuleSet after;
+};
+
 // The project blocks the edit capture measures that no record above already holds (ADR-2397, U-14): the live block,
 // the feeds, the stems, the audio arrangement, the transport's tempo and loop, the render and path-trace settings, and
 // the director's shot spans. A map from the block's key (`Engine::projectBlock`) to its value before and after; a
@@ -301,6 +309,8 @@ struct EditCommand {
     std::unique_ptr<StagingChange> staging;
     // The project blocks either side (ADR-2397, U-14), or null.
     std::unique_ptr<ProjectBlocksChange> blocks;
+    // The scene's contact rules either side, or null.
+    std::unique_ptr<ContactRulesChange> contacts;
     // A change outside the scene (ADR-3271), or null.
     std::unique_ptr<ExternalChange> external;
     // The selection either side, so undoing a delete gives you back what you had selected rather
@@ -319,14 +329,14 @@ struct EditCommand {
         return params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
                automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
-               materialTextures == nullptr && external == nullptr;
+               materialTextures == nullptr && contacts == nullptr && external == nullptr;
     }
     // The command holds an external change and nothing that reaches the scene.
     [[nodiscard]] bool externalOnly() const {
         return external != nullptr && params.empty() && parents.empty() && heroes.empty() && added.empty() &&
                removed.empty() && timeline == nullptr && lights == nullptr && effects == nullptr &&
                automation == nullptr && cameras == nullptr && plans == nullptr && staging == nullptr && blocks == nullptr &&
-               materialTextures == nullptr;
+               materialTextures == nullptr && contacts == nullptr;
     }
     // How many things the user would say this touched, for the label and for tests.
     [[nodiscard]] std::size_t touched() const;
@@ -364,6 +374,8 @@ struct EditApply {
     std::size_t cameraDirectionsInstalled = 0;
     // 1 when this command installed a staging description, 0 otherwise (ADR-929).
     std::size_t stagingsInstalled = 0;
+    // 1 when this command installed contact rules, 0 otherwise.
+    std::size_t contactRulesInstalled = 0;
     // 1 when this command installed project blocks, 0 otherwise (ADR-2397).
     std::size_t projectBlocksInstalled = 0;
     std::vector<std::string> problems;
