@@ -454,6 +454,14 @@ void addModulationTests(std::vector<TestDef>& out) {
             .expect("after project.set_live_mode live: true, live signals are computed, the saved audio input has not been "
                     "opened, the transport has not started, and undo switches them off")
             .step("project", needProject, 20.0)
+            // The fixture is a live project already; make it an ordinary one first, so that the switch is a switch.
+            .step("an ordinary project",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callAssistantTool("project.set_live_mode", {{"live", false}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("project.set_live_mode: " + err);
+                  })
+            .frames("settle", 6)
             .step("a saved input, and the assistant makes the project live",
                   [](Driver& d) {
                       d.setSavedAudioInput("no-such-input (e2e)");
