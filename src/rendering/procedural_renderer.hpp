@@ -456,6 +456,8 @@ public:
     // 14-17 s when a set switched scenes. Until they land the surfaces draw their fallback: the full lit path (the
     // same colour within a level) and opaque (the ladder's Low look). Off -- the default, every offline render and
     // test -- they are created where first needed, as before.
+    // How many of the on-demand pipelines (unlit fast path, refraction) a deferred frame started are still compiling.
+    [[nodiscard]] std::size_t pendingPipelines() const;
     void setDeferredPipelines(bool on);
     // ADR-1603/1805: whether the refraction pipelines exist; creates them (or, deferred, starts or polls them).
     [[nodiscard]] bool refractionReady();
