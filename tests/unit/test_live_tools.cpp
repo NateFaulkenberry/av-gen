@@ -688,3 +688,35 @@ TEST_CASE("key mappings and bulk routes are all or nothing", "[live-tools][adr33
     rig.undo();
     CHECK(rig.ok("modulation.list").at("total") == before);
 }
+
+TEST_CASE("routes created in bulk can take their depth from a second signal", "[live-tools][adr3320]") {
+    Rig rig;
+    rig.ok("signal.create_source", {{"kind", "macro"},
+                                    {"name", "more"},
+                                    {"settings", {{"knobs", json::array({{{"name", "open"}, {"default", 0.0}}})}}}});
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 1.0}});
+    const auto before = rig.ok("modulation.list").at("total").get<int>();
+    const json route{{"source", "macro.drive"}, {"target", "lights/sun/intensity"}, {"amount", 4.0},
+                     {"depthSource", "macro.open"}, {"depthMin", 0.25}, {"depthMax", 1.0}};
+
+    json wrong = route;
+    wrong["depthSource"] = "macro.nowhere";
+    CHECK(rig.refused("modulation.create_many", {{"routes", json::array({route, wrong})}}).find("route 1") !=
+          std::string::npos);
+    CHECK(rig.ok("modulation.list").at("total") == before);
+
+    CHECK(rig.ok("modulation.create_many", {{"routes", json::array({route})}}).at("live") == 1);
+    const json made = rig.ok("modulation.list").at("routes").back();
+    CHECK(made.at("depthSource") == "macro.open");
+    const auto value = [&] {
+        rig.frames();
+        return rig.engine.params().find("lights/sun/intensity")->finalComponent(0);
+    };
+    CHECK(value() == Approx(3.0f)); // 2 + 4 x 0.25
+    rig.ok("parameter.set", {{"path", "macros/open"}, {"value", 1.0}});
+    CHECK(value() == Approx(6.0f)); // 2 + 4 x 1
+    CHECK(rig.saved().dump().find("\"depthSource\":\"macro.open\"") != std::string::npos);
+    rig.undo(); // the knob
+    rig.undo(); // the routes, one step
+    CHECK(rig.ok("modulation.list").at("total") == before);
+}
