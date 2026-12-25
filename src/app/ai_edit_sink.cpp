@@ -5,8 +5,6 @@
 #include "core/log.hpp"
 #include "seq/timeline_organise.hpp"
 
-#include <fmt/ranges.h>
-
 #include <algorithm>
 #include <chrono>
 #include <unordered_set>
@@ -127,11 +125,6 @@ void EditHistoryTransactionSink::commit(const std::string& label) {
         }
     }
     ui::EditCommand command = capture_.finish(*engine_, label);
-    if (!capture_.unrecoverable().empty()) {
-        // Committed, so it stands; but an undo of this task cannot bring these back.
-        log::warn("ai: '{}' removed {} node(s) an undo cannot restore: {}", label,
-                  capture_.unrecoverable().size(), fmt::join(capture_.unrecoverable(), ", "));
-    }
     if (!command.empty()) {
         log::info("ai: '{}' recorded as one undoable edit ({} thing(s))", label, command.touched());
         command.author = author_;

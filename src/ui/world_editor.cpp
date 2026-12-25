@@ -577,9 +577,10 @@ void WorldEditor::updateGhost(app::Engine& engine, const assets::AssetLibrary* l
             if (eraser || replacing) {
                 if (!preview_.erasing.empty()) {
                     EditCommand removal = deleteNodes(engine, preview_.erasing);
-                    for (NodeRecord& record : removal.removed) {
-                        stroke_.removed.push_back(std::move(record));
-                    }
+                    // In front: the last to leave is the first to come back.
+                    stroke_.removed.insert(stroke_.removed.begin(), std::make_move_iterator(removal.removed.begin()),
+                                           std::make_move_iterator(removal.removed.end()));
+                    std::move(removal.departed.begin(), removal.departed.end(), std::back_inserter(stroke_.departed));
                     for (ParamChange& change : removal.params) {
                         stroke_.params.push_back(std::move(change));
                     }
@@ -1297,9 +1298,9 @@ void WorldEditor::ungroupSelection(app::Engine& engine) {
         for (ParamChange& change : one.params) {
             combined.params.push_back(std::move(change));
         }
-        for (NodeRecord& record : one.removed) {
-            combined.removed.push_back(std::move(record));
-        }
+        combined.removed.insert(combined.removed.begin(), std::make_move_iterator(one.removed.begin()),
+                                std::make_move_iterator(one.removed.end()));
+        std::move(one.departed.begin(), one.departed.end(), std::back_inserter(combined.departed));
     }
     if (combined.empty()) {
         return;

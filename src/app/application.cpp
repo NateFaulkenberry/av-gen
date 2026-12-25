@@ -4824,9 +4824,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                     node.kind = kind;
                     node.asset = path;
                     node.name = std::filesystem::path(path).stem().string();
-                    if (auto r = engine_->addNode(std::move(node)); !r) {
-                        panel_->setStatus(r.error().message);
-                    }
+                    panel_->addNodeByHand(*engine_, std::move(node));
                 });
             };
         };

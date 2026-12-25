@@ -1298,16 +1298,7 @@ void Composition::clearGraph() {
     }
     graphNodes_.clear();
     for (const std::string& name : graphMaterials_) {
-        const auto it = std::find_if(materialPrograms_.begin(), materialPrograms_.end(),
-                                     [&](const MaterialProgram& mp) { return mp.name == name; });
-        if (it != materialPrograms_.end()) {
-            const auto index = static_cast<std::size_t>(std::distance(materialPrograms_.begin(), it));
-            if (params_ != nullptr && index < materialParams_.size()) {
-                unregisterMaterialProgramParameters(*params_, materialParams_[index]);
-                materialParams_.erase(materialParams_.begin() + static_cast<std::ptrdiff_t>(index));
-            }
-            materialPrograms_.erase(it);
-        }
+        eraseMaterialProgram(name);
     }
     graphMaterials_.clear();
     if (graphModulator_ != nullptr) {
@@ -1344,16 +1335,7 @@ Result<void> Composition::evaluateGraph(double time) {
         removeNode(name);
     }
     for (const std::string& name : previousMaterials) {
-        const auto it = std::find_if(materialPrograms_.begin(), materialPrograms_.end(),
-                                     [&](const MaterialProgram& mp) { return mp.name == name; });
-        if (it != materialPrograms_.end()) {
-            const auto index = static_cast<std::size_t>(std::distance(materialPrograms_.begin(), it));
-            if (params_ != nullptr && index < materialParams_.size()) {
-                unregisterMaterialProgramParameters(*params_, materialParams_[index]);
-                materialParams_.erase(materialParams_.begin() + static_cast<std::ptrdiff_t>(index));
-            }
-            materialPrograms_.erase(it);
-        }
+        eraseMaterialProgram(name);
     }
     if (graphModulator_ != nullptr) {
         auto& routes = graphModulator_->routes();
@@ -5169,6 +5151,25 @@ Result<void> Composition::addMaterialProgram(MaterialProgram program) {
     return {};
 }
 
+void Composition::eraseMaterialProgram(const std::string& name) {
+    const auto it = std::find_if(materialPrograms_.begin(), materialPrograms_.end(),
+                                 [&](const MaterialProgram& mp) { return mp.name == name; });
+    if (it == materialPrograms_.end()) {
+        return;
+    }
+    const auto index = static_cast<std::size_t>(std::distance(materialPrograms_.begin(), it));
+    if (params_ != nullptr && index < materialParams_.size()) {
+        unregisterMaterialProgramParameters(*params_, materialParams_[index]);
+        materialParams_.erase(materialParams_.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    materialPrograms_.erase(it);
+    dirty_ = true;
+}
+
+std::string Composition::groundProgramName(const std::string& terrain) { return terrainGroundProgramName(terrain); }
+
+void Composition::removeGroundProgram(const std::string& terrain) { eraseMaterialProgram(terrainGroundProgramName(terrain)); }
+
 std::string Composition::uniqueName(const std::string& base) const {
     auto taken = [&](const std::string& candidate) {
         return std::any_of(nodes_.begin(), nodes_.end(),
@@ -6134,6 +6135,63 @@ std::unique_ptr<CompositionNode> Composition::detachNode(const std::string& name
     }
     dirty_ = true;
     return taken;
+}
+
+Result<std::unique_ptr<CompositionNode>> Composition::readNode(const nlohmann::json& document) const {
+    json alone = document;
+    alone.erase("parent");
+    const std::string name = alone.value("name", std::string{});
+    auto comp = fromJson(json{{"format", kFormatName}, {"version", kFormatVersion}, {"nodes", json::array({std::move(alone)})}},
+                         registry_);
+    if (!comp) {
+        return std::unexpected(comp.error());
+    }
+    if ((*comp)->nodes_.size() != 1 || (*comp)->nodes_.front()->name != name) {
+        return fail("node '{}' could not be read back", name);
+    }
+    return std::move((*comp)->nodes_.front());
+}
+
+std::size_t Composition::nodePlace(const std::string& name) const {
+    return static_cast<std::size_t>(
+        std::find_if(nodes_.begin(), nodes_.end(), [&](const auto& n) { return n->name == name; }) - nodes_.begin());
+}
+
+void Composition::setNodePlace(const std::string& name, std::size_t place) {
+    const auto from = static_cast<std::ptrdiff_t>(nodePlace(name));
+    if (from == std::ssize(nodes_)) {
+        return;
+    }
+    const auto to = std::min(static_cast<std::ptrdiff_t>(place), std::ssize(nodes_) - 1);
+    if (from > to) {
+        std::rotate(nodes_.begin() + to, nodes_.begin() + from, nodes_.begin() + from + 1);
+    } else if (from < to) {
+        std::rotate(nodes_.begin() + from, nodes_.begin() + from + 1, nodes_.begin() + to + 1);
+    } else {
+        return;
+    }
+    dirty_ = true;
+}
+
+void Composition::nodesReturned(std::span<const std::string> names) {
+    if (params_ == nullptr) {
+        return;
+    }
+    refreshCrowdParameters();
+    bool driven = false;
+    for (const entity::EntityDesc& desc : entityDescs_) {
+        if (std::find(names.begin(), names.end(), desc.driven()) == names.end()) {
+            continue;
+        }
+        driven = true;
+        if (const auto* known = entityWorld_.binding(desc.driven()); known == nullptr || !known->exists) {
+            installEntities(); // they were installed while it was away
+            return;
+        }
+    }
+    if (driven) {
+        entityWorld_.bind(*params_, prefix_ + "entity/"); // by name, as when it left
+    }
 }
 
 CompositionNode* Composition::findNode(const std::string& name) {
@@ -14707,6 +14765,11 @@ nlohmann::json Composition::toJson(const std::string* onlyNode) const {
                                 {"lodLevels", ts.lodLevels},   {"lodDistance", ts.lodDistance},
                                 {"viewDistance", ts.viewDistance}, {"shadowDistance", ts.shadowDistance},
                                 {"skirtDepth", ts.skirtDepth},
+                                {"groundMottle", ts.groundMottle},
+                                {"groundGlow", ts.groundGlow},
+                                {"groundGlowScale", ts.groundGlowScale},
+                                {"groundGlowCoverage", ts.groundGlowCoverage},
+                                {"groundGlowColor", vecToJson(ts.groundGlowColor)},
                                 {"flow", world::waterFlowToJson(node.waterFlow)},
                                 {"water",
                                  json{{"enabled", ts.water.enabled},

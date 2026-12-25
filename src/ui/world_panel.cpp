@@ -503,7 +503,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 ImGui::TreePop();
             }
             drawGeneratorSection(engine, pg);
-            drawDeformerStack(engine, pg);
+            drawDeformerStack(engine, pg, history);
             break;
         }
     }
@@ -527,7 +527,9 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                     continue;
                 }
                 if (ImGui::Button("Give this group a wind body")) {
-                    static_cast<void>(giveWindBody(engine, node->name));
+                    if (EditCommand given = giveWindBody(engine, node->name); history != nullptr) {
+                        history->push(std::move(given));
+                    }
                 }
                 break;
             }
@@ -743,7 +745,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
 // system is broken, which is worse than a control that is absent. And every leaf comes from that
 // one table, which `test_deformer_panel.cpp` holds against what the object really registers
 // (ADR-382).
-void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralGeometry& object) {
+void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralGeometry& object, EditHistory* history) {
     scene::Composition* composition = engine.composition();
     const std::string prefix = "procedural/" + object.name + "/";
 
@@ -761,10 +763,26 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         if (composition == nullptr) {
             return;
         }
-        if (auto ok = setDeformers(engine, object.name, std::move(next)); !ok) {
-            deformerStatus_ = ok.error().message;
-        } else {
-            deformerStatus_.clear();
+        auto made = setDeformers(engine, object.name, std::move(next));
+        if (!made) {
+            deformerStatus_ = made.error().message;
+            return;
+        }
+        deformerStatus_.clear();
+        if (history != nullptr && !deformerDrag_.open()) {
+            history->push(std::move(*made));
+        }
+    };
+    // A number under the mouse writes the stack every frame it moves: one step, from the first write to the release.
+    if (deformerDrag_.open() && !ImGui::IsAnyItemActive()) {
+        EditCommand dragged = deformerDrag_.finish(engine, "Change the deformers of " + object.name);
+        if (history != nullptr) {
+            history->push(std::move(dragged));
+        }
+    }
+    const auto dragging = [&] {
+        if (!deformerDrag_.open()) {
+            deformerDrag_.begin(engine);
         }
     };
 
@@ -897,6 +915,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
             if (ImGui::DragFloat3("pushes along", &v.x, 0.01f, -1.0f, 1.0f, "%.2f")) {
                 std::vector<scene::Deformer> next = object.deformers;
                 next[slot].displacementAxis = v;
+                dragging();
                 commit(std::move(next));
                 ImGui::TreePop();
                 ImGui::PopID();
@@ -914,6 +933,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
             if (ImGui::DragFloat3("axis mask", &m.x, 0.01f, 0.0f, 1.0f, "%.2f")) {
                 std::vector<scene::Deformer> next = object.deformers;
                 next[slot].axisMask = m;
+                dragging();
                 commit(std::move(next));
                 ImGui::TreePop();
                 ImGui::PopID();

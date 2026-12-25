@@ -624,9 +624,14 @@ Result<Clouds> Clouds::fromJson(const json& j, const std::filesystem::path& base
         }
     }
     if (auto ok = c.validate(); !ok) return std::unexpected(ok.error());
-    c.lightDirection = glm::normalize(c.lightDirection);
-    c.warmDirection = glm::normalize(c.warmDirection);
-    if (c.halo.enabled) c.halo.direction = glm::normalize(c.halo.direction);
+    // One that already is of unit length stays as written: normalising again moves its last bit, and a scene written and
+    // read again would not be the same scene.
+    const auto unit = [](glm::vec3& v) {
+        if (std::abs(glm::dot(v, v) - 1.0f) > 4e-7f) v = glm::normalize(v);
+    };
+    unit(c.lightDirection);
+    unit(c.warmDirection);
+    if (c.halo.enabled) unit(c.halo.direction);
     return c;
 }
 

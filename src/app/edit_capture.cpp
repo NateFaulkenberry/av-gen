@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <utility>
 
 namespace avgen::app {
@@ -63,7 +64,72 @@ std::map<std::string, std::string> captureParents(Engine& engine) {
 
 constexpr std::string_view kCapturedBlocks[] = {"live",      "feeds",           "assets.stems", "assets.audio",
                                                 "transport", "render",          "pathtrace",    "cameraShotSpans", "parkedDirector", "autoDirector",
-                                                "timelineGroups", "shaders", "creativeDirection", "songAnalysis"};
+                                                "timelineGroups", "shaders", "creativeDirection", "songAnalysis",
+                                                "cameraAimFollow", "cameraContinuousTake"};
+
+// The scene file's keys another record holds.
+constexpr std::string_view kRecordedKeys[] = {"format", "version", "nodes", "lights", "effects", "cameraDirection", "staging", "contacts"};
+
+using NodesByName = std::map<std::string, const nlohmann::json*>;
+NodesByName nodesOf(const nlohmann::json& scene) {
+    NodesByName out;
+    if (const auto nodes = scene.find("nodes"); nodes != scene.end() && nodes->is_array()) {
+        for (const nlohmann::json& node : *nodes) {
+            out.emplace(node.value("name", std::string{}), &node);
+        }
+    }
+    return out;
+}
+std::vector<std::string> nodeOrder(const nlohmann::json& scene, const NodesByName& in) {
+    std::vector<std::string> out;
+    if (const auto nodes = scene.find("nodes"); nodes != scene.end() && nodes->is_array()) {
+        for (const nlohmann::json& node : *nodes) {
+            if (std::string name = node.value("name", std::string{}); in.contains(name)) {
+                out.push_back(std::move(name));
+            }
+        }
+    }
+    return out;
+}
+
+// Less what a ParentChange and a MaterialTexturesChange hold.
+nlohmann::json ownContent(nlohmann::json node) {
+    node.erase("parent");
+    node.erase("materialTextures");
+    return node;
+}
+
+// The scene file of now, had no parameter moved since `bases` were read: what still differs from the one read then was
+// edited as a document. `now` when nothing moved.
+nlohmann::json withBases(Engine& engine, const std::unordered_map<std::string, std::vector<float>>& bases, const nlohmann::json& now) {
+    std::vector<std::pair<params::IParameter*, std::vector<float>>> moved;
+    for (params::IParameter* p : engine.params().ordered()) {
+        const auto was = p != nullptr ? bases.find(std::string(p->path())) : bases.end();
+        if (was == bases.end() || was->second.size() != p->componentCount()) {
+            continue;
+        }
+        std::vector<float> is(was->second.size());
+        for (std::size_t i = 0; i < is.size(); ++i) {
+            is[i] = p->baseComponent(i);
+        }
+        if (is != was->second) {
+            for (std::size_t i = 0; i < is.size(); ++i) {
+                p->setBaseComponent(i, was->second[i]);
+            }
+            moved.emplace_back(p, std::move(is));
+        }
+    }
+    if (moved.empty()) {
+        return now;
+    }
+    nlohmann::json out = engine.composition()->toJson();
+    for (const auto& [p, is] : moved) {
+        for (std::size_t i = 0; i < is.size(); ++i) {
+            p->setBaseComponent(i, is[i]);
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -89,6 +155,7 @@ std::string_view recordMeasuring(std::string_view block) {
 
 void EditCapture::beginValues(Engine& engine, const std::vector<std::string>& paths) {
     cancel();
+    const Engine::AuthoredScope authored(engine);
     for (const std::string& path : paths) {
         if (const params::IParameter* parameter = engine.params().find(path); parameter != nullptr) {
             std::vector<float> components(parameter->componentCount());
@@ -104,11 +171,16 @@ void EditCapture::beginValues(Engine& engine, const std::vector<std::string>& pa
 
 void EditCapture::begin(Engine& engine) {
     valuesOnly_ = false;
+    engine.pinParameterOrigins();
     blocks_.clear();
     for (const std::string_view key : kCapturedBlocks) {
         blocks_.emplace(std::string(key), engine.projectBlock(key));
     }
-    bases_ = captureBases(engine);
+    {
+        const Engine::AuthoredScope authored(engine);
+        bases_ = captureBases(engine);
+        scene_ = engine.composition() != nullptr ? engine.composition()->toJson() : nlohmann::json::object();
+    }
     sequence_ = engine.sequence();
     sequenceJson_ = sequence_.toJson();
     cameras_ = ui::capturedCameraDirection(engine);
@@ -139,7 +211,6 @@ void EditCapture::begin(Engine& engine) {
         materialTextures_ = nlohmann::json::object();
         contacts_ = {};
     }
-    unrecoverable_.clear();
     open_ = true;
 }
 
@@ -148,7 +219,7 @@ void EditCapture::cancel() {
     valuesOnly_ = false;
     bases_.clear();
     blocks_.clear();
-    unrecoverable_.clear();
+    scene_ = nullptr;
 }
 
 ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
@@ -161,10 +232,10 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
     // ADR-2409: a values capture measured only the named bases, so only they are compared.
     if (valuesOnly_) {
         valuesOnly_ = false;
-        const scene::Composition* stagedComp = engine.composition();
+        const Engine::AuthoredScope authored(engine);
         for (const auto& [path, was] : bases_) {
             const params::IParameter* parameter = engine.params().find(path);
-            if (parameter == nullptr || (stagedComp != nullptr && stagedComp->director().wrote(path))) {
+            if (parameter == nullptr) {
                 continue;
             }
             std::vector<float> now(parameter->componentCount());
@@ -182,7 +253,7 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         return command;
     }
 
-    // ---- nodes: added ones are live (undo detaches them); destroyed ones are reported ----------
+    // ---- nodes: added ones are live (undo detaches them); a destroyed one comes back from its document ----------
     const std::map<std::string, std::string> parentsNow = captureParents(engine);
     for (const auto& [name, parent] : parentsNow) {
         const auto was = parents_.find(name);
@@ -192,12 +263,7 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
             command.parents.push_back(ui::ParentChange{name, was->second, parent});
         }
     }
-    unrecoverable_.clear();
-    for (const auto& [name, parent] : parents_) {
-        if (!parentsNow.contains(name)) {
-            unrecoverable_.push_back(name);
-        }
-    }
+    finishScene(engine, command);
 
     // ---- the Director Plans (ADR-755) ---------------------------------------------------------
     if (engine.directingPlans() != plans_) {
@@ -252,7 +318,11 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
     }
 
     // ---- the author's automation --------------------------------------------------------------
-    const nlohmann::json timelineNow = engine.timeline().toJson();
+    // Unbound, as the one read before: a bound track writes the components of its parameter, an unbound one the keyed ones, and
+    // the difference would record the whole timeline with every edit.
+    params::Timeline timelineAfter = engine.timeline();
+    timelineAfter.unbind();
+    const nlohmann::json timelineNow = timelineAfter.toJson();
     const nlohmann::json routesNow = routesJson(engine);
     const bool timelineMoved = timelineNow != timelineJson_;
     const bool routesMoved = routesNow != routesJson_;
@@ -314,8 +384,7 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
     }
     if (command.automation) {
         command.automation->before = std::move(timeline_);
-        command.automation->after = engine.timeline();
-        command.automation->after.unbind();
+        command.automation->after = std::move(timelineAfter);
         command.automation->routesTouched = routesMoved;
         if (routesMoved) {
             command.automation->routesBefore = std::move(routes_);
@@ -344,34 +413,112 @@ ui::EditCommand EditCapture::finish(Engine& engine, std::string label) {
         blocks_.clear();
     }
 
-    // ---- parameter bases, last: only paths that existed at both ends ---------------------------
-    const scene::Composition* staged = engine.composition();
+    // ---- parameter bases, last ----------------------------------------------------------------
+    // As authored on both sides (ADR-3276): what a scenario, a cue or a look has written as the piece plays is a moment of a
+    // run, and an undo must not put one into the project (ADR-264, ADR-929). A path registered during the operation is
+    // its own record's (a camera, a node); one that went is kept with the command, for what comes back.
+    const Engine::AuthoredScope authored(engine);
     for (const params::IParameter* parameter : engine.params().ordered()) {
-        if (parameter == nullptr) {
-            continue;
-        }
-        const auto was = bases_.find(std::string(parameter->path()));
+        const auto was = parameter != nullptr ? bases_.find(std::string(parameter->path())) : bases_.end();
         if (was == bases_.end()) {
-            continue; // registered during the operation; its record (a camera, a node) owns it
-        }
-        // ADR-929: a base the staging director wrote -- a beam's visibility, a lifted animal's
-        // opacity -- is a photograph of a run (ADR-264's argument, for undo). Installing a staging
-        // description re-simulates the current second, which rewrites exactly these; recording
-        // them would make an undo put back the frame the operation happened to land on.
-        if (staged != nullptr && staged->director().wrote(parameter->path())) {
             continue;
         }
         std::vector<float> now(parameter->componentCount());
         for (std::size_t i = 0; i < now.size(); ++i) {
             now[i] = parameter->baseComponent(i);
         }
-        if (now.size() != was->second.size() || now == was->second) {
-            continue;
+        if (now.size() == was->second.size() && now != was->second) {
+            command.params.push_back(ui::ParamChange{was->first, std::move(was->second), std::move(now)});
         }
-        command.params.push_back(ui::ParamChange{std::string(parameter->path()), was->second, std::move(now)});
+        bases_.erase(was);
+    }
+    if (command.structural()) {
+        for (auto& [path, values] : bases_) {
+            command.departed.push_back(ui::ParamValue{path, std::move(values)});
+        }
     }
     bases_.clear();
     return command;
+}
+
+void EditCapture::finishScene(Engine& engine, ui::EditCommand& command) {
+    const nlohmann::json was = std::exchange(scene_, nullptr);
+    if (engine.composition() == nullptr) {
+        return;
+    }
+    const Engine::AuthoredScope authored(engine);
+    const nlohmann::json now = engine.composition()->toJson();
+    if (now == was) {
+        return;
+    }
+    const nlohmann::json same = withBases(engine, bases_, now);
+    auto change = std::make_unique<ui::SceneChange>();
+    const auto keep = [&](const std::string& key) {
+        change->before.emplace(key, was.value(key, nlohmann::json()));
+        change->after.emplace(key, now.value(key, nlohmann::json()));
+    };
+    std::set<std::string> keys;
+    for (const nlohmann::json* side : {&was, &same}) {
+        for (const auto& [key, value] : side->items()) {
+            keys.insert(key);
+        }
+    }
+    for (const std::string& key : keys) {
+        if (std::find(std::begin(kRecordedKeys), std::end(kRecordedKeys), key) == std::end(kRecordedKeys) &&
+            was.value(key, nlohmann::json()) != same.value(key, nlohmann::json())) {
+            keep(key);
+        }
+    }
+
+    const nlohmann::json programs = was.value("materialPrograms", nlohmann::json::array());
+    for (ui::NodeRecord& record : command.added) {
+        record.bringsGround = std::none_of(programs.begin(), programs.end(), [&](const nlohmann::json& p) {
+            return p.is_object() && p.value("name", std::string{}) == scene::Composition::groundProgramName(record.name);
+        });
+    }
+    const NodesByName before = nodesOf(was);
+    const NodesByName after = nodesOf(now);
+    const NodesByName unmoved = nodesOf(same);
+    const std::map<std::string, std::string> live = captureParents(engine);
+    // A node the scene could not draw is in the document only (ADR-2151); an edit of one is an edit of the document.
+    const auto undrawn = [](const NodesByName& in, const std::map<std::string, std::string>& nodes, const NodesByName& other) {
+        return std::any_of(in.begin(), in.end(), [&](const auto& entry) {
+            const auto there = other.find(entry.first);
+            return !nodes.contains(entry.first) && (there == other.end() || *there->second != *entry.second);
+        });
+    };
+    if (undrawn(before, parents_, unmoved) || undrawn(unmoved, live, before)) {
+        keep("nodes");
+        command.added.clear();
+    } else {
+        std::size_t place = 0;
+        if (const auto nodes = was.find("nodes"); nodes != was.end()) {
+            for (const nlohmann::json& node : *nodes) {
+                const std::string name = node.value("name", std::string{});
+                if (!after.contains(name)) {
+                    ui::NodeRecord& record = command.removed.emplace_back(name);
+                    record.document = node;
+                    record.place = place;
+                }
+                ++place;
+            }
+        }
+        for (const auto& [name, node] : before) {
+            const auto it = unmoved.find(name);
+            if (it != unmoved.end() && *it->second != *node && ownContent(*it->second) != ownContent(*node)) {
+                change->nodesBefore.emplace(name, *node);
+                change->nodesAfter.emplace(name, *after.at(name));
+            }
+        }
+        if (nodeOrder(was, after) != nodeOrder(now, before)) {
+            change->orderBefore = nodeOrder(was, before);
+            change->orderAfter = nodeOrder(now, after);
+        }
+    }
+    if (!change->before.empty() || !change->nodesBefore.empty() || !change->orderBefore.empty()) {
+        change->base = engine.assetRegistry().baseDirectory();
+        command.scene = std::move(change);
+    }
 }
 
 } // namespace avgen::app
