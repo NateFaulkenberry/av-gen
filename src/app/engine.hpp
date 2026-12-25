@@ -400,7 +400,8 @@ public:
         std::vector<std::filesystem::path> skipped; // outside `canRead`: left where they are, still referenced
     };
     [[nodiscard]] Result<LocalizeReport> localizeReferences(const std::vector<std::filesystem::path>& only = {},
-                                                            const std::function<bool(const std::filesystem::path&)>& canRead = {});
+                                                            const std::function<bool(const std::filesystem::path&)>& canRead = {},
+                                                            const std::function<bool(const std::filesystem::path&)>& canWrite = {});
 
     // One repair AV Gen can make without a creative judgement, as `project.list_fixes` reports it. Kinds:
     //   assets_folder  the project's assets/ folder does not exist: create it

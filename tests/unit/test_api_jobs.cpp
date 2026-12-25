@@ -1011,6 +1011,44 @@ TEST_CASE("engine host jobs: output outside the write roots is refused before an
     CHECK(rig.call("job.list").result.at("jobs").empty());
 }
 
+// ADR-3279: the same for a link in the project that leads outside, to a folder or to a file.
+TEST_CASE("engine host jobs: no picture is written outside through a link in the project", "[api][jobs][security][adr3279]") {
+    const json still{{"frame", 0}, {"path", "renders/a.png"}};
+    const json frames{{"range", "0:1"}, {"output", "png"}, {"path", "renders/seq"}};
+    const json shader{{"name", "tint"},
+                      {"source", "/*{\"INPUTS\": []}*/\nfn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> "
+                                 "{ return vec4<f32>(uv, 0.0, 1.0); }\n"}};
+    struct Row {
+        const char* tool;
+        json args;
+        const char* link;
+        bool file;
+    };
+    for (const Row& row : {Row{"render.capture", still, "renders", false}, Row{"render.capture", still, "renders/a.png", true},
+                           Row{"render.start", frames, "renders", false}, Row{"render.start", frames, "renders/seq", false},
+                           Row{"shader.check", shader, "renders/shader-checks", false}}) {
+        DYNAMIC_SECTION(row.tool << " with a link at " << row.link) {
+            Rig rig("links");
+            const fs::path outside = freshDir("links_target");
+            std::ofstream(outside / "victim") << "UNTOUCHED";
+            const fs::path link = rig.root / "proj" / row.link;
+            std::error_code ec;
+            fs::remove_all(link, ec);
+            fs::create_directories(link.parent_path());
+            fs::create_symlink(row.file ? outside / "victim" : outside, link);
+            const api::CallResult r = rig.call(row.tool, row.args);
+            INFO(r.toWire().dump());
+            REQUIRE_FALSE(r.success);
+            CHECK(r.error->code == ai::ToolErrorCode::PermissionDenied);
+            CHECK(r.error->message.find(std::string(row.link) + "' is a link to") != std::string::npos);
+            CHECK(r.error->message.find("nothing was written") != std::string::npos);
+            CHECK(fs::file_size(outside / "victim") == 9);
+            CHECK(std::distance(fs::directory_iterator(outside), fs::directory_iterator{}) == 1);
+            CHECK(rig.stats.created == 0);
+        }
+    }
+}
+
 TEST_CASE("engine host jobs: the FIFO holds four; cancel stops a queued job and a running one keeps its frames",
           "[api][jobs]") {
     Rig rig("queue");
