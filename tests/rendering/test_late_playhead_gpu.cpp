@@ -40,7 +40,8 @@ json emitter(const std::string& name, int seed, double rate, double life, double
               {"sizeStart", 0.08}, {"sizeEnd", 0.04}, {"emissive", 3.0}}}};
 }
 
-// Four particle systems, two bodies that move by themselves, and a route on a slow wave.
+// Four particle systems, two bodies that move by themselves, a route on a slow wave, and one from a source that is no
+// function of time onto an emitter, as a live project's keys are: counting the spawns then takes the whole update.
 json sceneDoc() {
     json nodes = json::array();
     for (int i = 0; i < 2; ++i) {
@@ -77,10 +78,8 @@ json sceneDoc() {
 constexpr const char* kTint = R"(/*{
   "INPUTS": [ { "NAME": "amount", "TYPE": "float", "DEFAULT": 0.5, "MIN": 0.0, "MAX": 1.0 } ]
 }*/
-@fragment
-fn fs(in: VsOut) -> @location(0) vec4f {
-  let c = textureSample(srcTexture, srcSampler, in.uv);
-  return vec4f(mix(c.rgb, c.bgr, inputs.amount), c.a);
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+  return vec4<f32>(uv, inputs.amount, 1.0);
 }
 )";
 
@@ -133,6 +132,8 @@ struct Rig {
         session = std::move(*s);
         require("project.open", json{{"path", (root / "late.json").string()}});
         require("signal.create_source", json{{"kind", "lfo"}, {"name", "slow"}});
+        require("signal.create_source", json{{"kind", "random"}, {"name", "hits"}});
+        require("modulation.create", json{{"source", "random.hits"}, {"target", "particles/dust/spawnRate"}, {"amount", 50.0}, {"op", "add"}});
         require("modulation.create", json{{"source", "lfo.slow"},
                                           {"target", "nodes/body0/emissiveBoost"},
                                           {"amount", 4.0},
