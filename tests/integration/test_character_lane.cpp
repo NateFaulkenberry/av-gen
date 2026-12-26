@@ -29,7 +29,7 @@ namespace {
 constexpr const char* kBody = R"PY(
 import bpy, math
 from mathutils import Vector
-def make(out, names, size, loose, aside=0.0):
+def make(out, names, size, loose, aside=0.0, hand=0.88):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
     D = bpy.data.armatures.new("rig"); arm = bpy.data.objects.new("rig", D)
@@ -39,7 +39,7 @@ def make(out, names, size, loose, aside=0.0):
          "head": ((0, 0, 1.55), (0, 0, 1.8), "chest")}
     for s, x in (("L", 1), ("R", -1)):
         P["arm" + s] = ((0.2 * x, 0, 1.45), (0.48 * x, 0.02, 1.45), "chest"); P["fore" + s] = ((0.48 * x, 0.02, 1.45), (0.74 * x, 0, 1.45), "arm" + s)
-        P["hand" + s] = ((0.74 * x, 0, 1.45), (0.88 * x, 0, 1.45), "fore" + s)
+        P["hand" + s] = ((0.74 * x, 0, 1.45), (hand * x, 0, 1.45), "fore" + s)
         P["thigh" + s] = ((0.1 * x, 0, 0.92), (0.1 * x, -0.02, 0.5), "root"); P["shin" + s] = ((0.1 * x, -0.02, 0.5), (0.1 * x, 0, 0.09), "thigh" + s)
         P["foot" + s] = ((0.1 * x, 0, 0.09), (0.1 * x, -0.13, 0.03), "shin" + s); P["toe" + s] = ((0.1 * x, -0.13, 0.03), (0.1 * x, -0.2, 0.03), "foot" + s)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -87,6 +87,7 @@ for s, w, l in (("L", "Left", "l"), ("R", "Right", "r")):
 make(AVGEN_OUT + "/plain.glb", plain, 1.0, False)
 make(AVGEN_OUT + "/odd.glb", odd, 0.01, True)
 make(AVGEN_OUT + "/aside.glb", plain, 1.0, False, 0.3)
+make(AVGEN_OUT + "/long.glb", plain, 1.0, False, 0.0, 1.10)
 result = {}
 )PY";
 
@@ -184,6 +185,7 @@ struct Fault {
     double leap = 0.0;    // degrees the left arm is higher from one frame to the next, and stays
     double heel = 0.0;    // degrees the left foot is tipped back on its heel, all the time
     int shuffles = 10;    // the frame the shuffle begins
+    double back = 0.0;    // degrees the left arm hangs backwards, all the time
 };
 std::string captured(const Fault& fault = {}) {
     struct Joint {
@@ -225,7 +227,7 @@ std::string captured(const Fault& fault = {}) {
             const double leg = name == "LeftUpLeg" ? -fault.shuffle * gone * gone * (3.0 - (2.0 * gone)) : 0.0;
             const double tip = name == "LeftFoot" ? -fault.heel : 0.0;
             const double off = fault.wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
-            out += fmt::format(" {:.3f} {:.3f} 0", turn + off, leg + tip);
+            out += fmt::format(" {:.3f} {:.3f} {:.3f}", turn + off, leg + tip, name == "LeftArm" ? fault.back : 0.0);
         }
         out += "\n";
     }
@@ -264,6 +266,22 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
     fs::rename(project / "art/out/odd.glb", project / "references/odd.glb");
     std::ofstream(project / "references/take 3.bvh") << captured();
     call("motion.add", {{"file", "references/plain.glb"}, {"clip", "Walk"}, {"name", "step"}, {"source", "made by this test"}, {"licence", "CC0 1.0"}, {"credit", "nobody"}});
+    // A hand on the hip: a short one lies along it, forwards; one with long fingers would reach round to the front, so it points down the outside (ADR-3299).
+    fs::copy_file(project / "references/plain.glb", project / "references/short.glb");
+    fs::rename(project / "art/out/long.glb", project / "references/long.glb");
+    std::map<std::string, std::array<double, 2>> wrist; // from its hip joint: up, forward
+    for (const std::string who : {"short", "long"}) {
+        const json joints = call("character.inspect", {{"model", "references/" + who + ".glb"}, {"name", who}, {"skin", {"Skin"}}}).at("roles").at("joints");
+        call("performance.build", {{"character", who}, {"name", "hip"}, {"performance", json{{"seconds", 1.0}, {"why", "It waits."}, {"poses", {{{"at", 0}, {"hands", {{"L", {{"on", "hip"}}}}}}}}}}});
+        const json at = json::parse(std::ifstream(project / "art/performances" / who / "hip/take-001/made.json")).at("joints");
+        const json& hand = at.at(joints.at("hand.L").get<std::string>()).at(10);
+        const json& hip = at.at(joints.at("thigh.L").get<std::string>()).at(10);
+        wrist[who] = {hand[1].get<double>() - hip[1].get<double>(), hand[2].get<double>() - hip[2].get<double>()};
+    }
+    INFO("short " << wrist["short"][0] << " " << wrist["short"][1] << ", long " << wrist["long"][0] << " " << wrist["long"][1]);
+    CHECK(wrist["short"][1] < -0.05);
+    CHECK(wrist["long"][1] > -0.10); // the wrist over the hip, not behind it by the length of the hand
+    CHECK(wrist["long"][0] > wrist["short"][0] + 0.05);
     for (const std::string who : {"plain", "odd"}) {
         const json seen = call("character.inspect", {{"model", "references/" + who + ".glb"}, {"name", who}, {"skin", {"Skin"}}});
         CHECK(seen.at("lacks").empty());
@@ -339,6 +357,14 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(std::abs(along(stepped.second.at(joint("foot.L")), 0, 30, 2)) > 0.08);
         CHECK(quickest < 0.035);
         CHECK(!has(stepped.first, "foot_slide"));
+        // A hand that hangs behind the thigh of a body with thicker ones: found, and as filmed it hangs beside it (ADR-3299).
+        const Fault hidden{.inward = 22.0, .back = 20.0};
+        const auto behind = clipped("behind", hidden, json::object());
+        const auto beside = clipped("behind", hidden, {{"filmed", true}});
+        INFO(who << behind.first.dump(1) << beside.first.dump(1));
+        CHECK(has(behind.first, "behind"));
+        CHECK(!has(beside.first, "behind"));
+        CHECK(!has(beside.first, "jump"));
         // A hand bent back further than one goes, and a quick gesture that a filmed clip's smoothing leaves its size (ADR-3297).
         const auto wrist = [](const json& check) { return check.at("measured").at("arms").at("R").at("wristDegrees").get<double>(); };
         const auto bent = clipped("bent", {.hand = 110.0}, json::object());

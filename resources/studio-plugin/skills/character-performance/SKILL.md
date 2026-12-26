@@ -112,7 +112,8 @@ degrees. Left and right are the character's own. Three angles are always `[pitch
 **A hand** goes `on` a named place:
 
 - on the body, found on this body's own skin: `knee`, `thigh`, `hip`, `belly`, `chest`, `chin`, `mouth`, `brow`, `head_side`, `head_back`. `"side": "R"` puts a
-  left hand on the right knee. Check `touch` from the inspection: knees need a bent body.
+  left hand on the right knee. Check `touch` from the inspection: knees need a bent body. On the `hip`, long fingers point down the outside of the leg by themselves (`curl` 0 keeps them out of
+  it); going there and leaving, give the hand a place out to the side on the way.
 - in the air: `side` (hanging), `front`, `offer` (palm up), `stop` (palm out), `point`, `wide`, `raised`.
 
 or anywhere: `{"at": "shoulder", "place": [out, forward, up], "fingers": [0, 1, 0.3], "palm": [0, 0, -1]}`. `out` is away from the body's
@@ -201,7 +202,7 @@ on poses of your own. The motion's source, licence and credit go into your repor
 - `motion` with `from` and `to` round a transition: is there a preparation, does anything pass through the body?
 - Compare with the last take before you change more. One change at a time.
 
-The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
+The measuring finds broken things: feet that slide, snaps, a joint that jumps in one frame (`jump`) or shakes (`shake`; a `tremble` layer is known to be meant), an arm in the body (`inside`), a hand that hangs behind its own leg or through it (`behind`), an arm that does what no arm can (`arm_turn`, `wrist`, `elbow`, `elbow_round`), two arms that part between two mirrored poses (`arms_part`), a head whose turning steps in one frame (`head_step`), a foot that stands over the floor (`hover`), stretched limbs, skin in the floor, hands that miss, a face turned away from what it should `look` at. **A clean measurement
 does not say the acting is good.** Mend a finding, or accept it by name when publishing only if it is meant or cannot be seen, and say so. A hand
 that misses is too far away, or folded up against its own shoulder: move the trunk, or choose another place. A foot that slides under a clip: keep its `legs`, or use `path` with `pace`. A joint that turns too fast: give that move longer
 (`takes`), bend an almost straight arm or leg a little before it, or fade a clip in and out with `influence`; `strike` excuses a turn only within 0.2 s of its pose; a snap inside a clip that is meant (a punch) is accepted by name when

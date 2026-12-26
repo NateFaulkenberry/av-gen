@@ -45,7 +45,7 @@ shaky feet and hands the camera could not see. Say what you improved and what is
 - **smooth**, less where a part moves fast, so the shake goes and a clap keeps its edge. Still shaking: give your own, `"smooth": {"legs": 3, "arms": 4.5}`. Acting gone soft: raise it to 7.
 - **ground**: takes out the drifting floor. Feet that stand are then held where they stand, always.
 - **wrists**: 65 degrees at most between hand and forearm. A camera guesses at a hand turned away from it, and guesses one bent back. For a hand that leans on a table, `"wrists": 85`.
-- **clear**: an arm that goes through the body is moved round it.
+- **clear**: an arm that goes through the body is moved round it, and a hand that hangs behind the leg of a thicker body is brought beside it.
 
 Any of them can be set apart: `"clear": false`, `"wrists": 45`. After that:
 
@@ -62,11 +62,13 @@ Any of them can be set apart: `"clear": false`, `"wrists": 45`. After that:
 **Hands and face by hand.** `hands` of a part says where a hand seems to rest on something; one flat picture can be wrong about it, so look. Take the arms from the poses where the hands matter (hands on the knees, a chin that is touched, a phone that is held; another body is another length, so a filmed hand
 misses or goes in, and `clear` cannot know that it should touch): the clip for the rest of the body with `parts`, or a second copy of the
 clip for `arm.R` whose `influence` goes to 0 while a posed hand is `on` the chin. `curl` closes the fingers. For a face with `shapes`, look at the footage at the beats (`footage.look`) and write
-`face` on the seconds it changes. Look at arms that only hang, too: on a character with thicker thighs a hand can hang in or behind its own leg, and `performance.check` does not see that. Pose both hands `on` the `side` there and give the arms' clip an `influence` that begins where they start to act.
+`face` on the seconds it changes. **A hand that rests on the person's body goes `on` the same part of
+the character's**, for as long as it rests there: hands on hips are `"on": "hip"` for both hands, whatever the clip gives. The filmed wrist is right for the person's hand and not for one with longer fingers, which then lie
+across the front of the body. Nothing measures that, so look at every place where a hand rests.
 
 ## Judge it
 
-- `performance.check` finds what is broken: `foot_slide`, `shake`, `jump`, `wrist`, `inside`, `hover`. Mend each; `ground`, `smooth`, `wrists` and `clear` are the first things to try.
+- `performance.check` finds what is broken: `foot_slide`, `shake`, `jump`, `wrist`, `inside`, `behind`, `hover`. Mend each; `ground`, `smooth`, `wrists` and `clear` are the first things to try.
 - Then look at every frame of the fast parts (`sequence` with `every` 0.0333) and at the take beside it. A film can measure clean and still look like somebody wading: feet
   that shuffle, hands that float, a head that never quite looks at anything.
 - A clip that needs more than two rounds of mending is often quicker made by hand: use the take as the `reference`, note the second of each key pose and write the poses. Say that you did.

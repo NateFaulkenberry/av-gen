@@ -785,6 +785,7 @@ class Character:
                 else:
                     hands[s][r] = few(half, 10 if r.startswith("hand") else 1)
             keep = lambda d: {s: {r: v for r, v in a.items() if v} for s, a in d.items()}
+            self.thighs = {s: [v for f in body.get("thigh." + s, []) for v in f] for s, _ in SIDES}
             self.carried = keep(hands), keep(elbows), trees
         return self.carried
 
@@ -819,6 +820,28 @@ class Character:
                 return votes >= 2
             yield i, [Matrix(m[i]) @ Vector(p) for m, v in move for p in v], lambda ps: sum(map(within, ps)) / len(ps)
 
+    def _behind(self, s):
+        """On a frame, how much of a list of places is behind this side's thigh or between it and the other: where a hand that hangs beside a thinner leg ends
+        up on a body with thicker ones. Behind is as the knee sees it."""
+        k = 1.0 if s == "L" else -1.0
+        hip, knee, other = (self.S[r][:, :3, 3] for r in ("thigh." + s, "shin." + s, "thigh." + ("R" if s == "L" else "L")))
+        a = self.ctl.data.bones["thigh." + s].head_local
+        d = self.ctl.data.bones["thigh." + s].tail_local - a
+        side = Vector((k, 0, 0))
+        wide = sorted((Vector(p) - a).dot(side) for p in self.thighs[s] if 0.3 < (Vector(p) - a).dot(d) / d.length_squared < 0.9)
+        wide = wide[int(0.95 * (len(wide) - 1))] if wide else 0.15 * d.length
+
+        def share(i, places):
+            down = knee[i] - hip[i]
+            long = np.linalg.norm(down)
+            down = down / long
+            out = hip[i] - other[i]
+            out = out - down * (out @ down)
+            out /= np.linalg.norm(out)
+            v = np.array([p[:] for p in places]) - hip[i]
+            return float(((v @ down > 0.1 * long) & (v @ np.cross(out, down) * k > 0) & (v @ out < wide)).mean())
+        return share
+
     def _easiest(self, frames, inside, moved, far, step):
         """The cheapest way through: which of the choices each frame takes, when being in the body costs, moving far costs and changing fast costs."""
         change = ((np.linalg.norm(moved[:, None] - moved[None], axis=2) / step) ** 2)
@@ -839,7 +862,7 @@ class Character:
         """Moves the wrist, where a clip was asked to keep clear, by as little as brings the hand out of the body, and the same way all the while: the
         source had other proportions."""
         ways = [Vector((x, y, z)).normalized() for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)]
-        moved = [Vector()] + [w * d / self.unit for d in (0.02, 0.04, 0.07, 0.10, 0.14) for w in ways]
+        moved = [Vector()] + [w * d / self.unit for d in (0.02, 0.04, 0.07, 0.10, 0.14) + ((0.18, 0.22) if self.filmed else ()) for w in ways]
         hand, elbow, _ = self._parts()
         rest = {r: self.ctl.data.bones[r] for r in ("upperarm." + s, "forearm." + s)}
         few = sum(map(len, hand[s].values()))
@@ -860,6 +883,10 @@ class Character:
         for row, (_, pts, share) in zip(inside, self._in_body({"hand": hand[s]}, only=("head",)) if self.filmed else ()):  # a hand goes to a face in many a take, and it shows
             if share(pts) > 0:
                 row += [2 * share([p + m * w for p, w in zip(pts, goes)]) for m in moved]
+        if self.filmed:
+            behind = self._behind(s)
+            for i, row, (_, pts, _) in zip(frames, inside, self._in_body({"hand": hand[s]}, only=())):
+                row += [behind(i, [p + m for p in pts]) for m in moved]
         if not frames or max(r[0] for r in inside) == 0:
             return False
         at = np.array([m[:] for m in moved])

@@ -463,6 +463,53 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
     CHECK(report.findings.front().code == "inside");
 }
 
+TEST_CASE("a hand that hangs behind its own leg is found, and one beside it or swinging past is not", "[ai][performance][adr3299]") {
+    // The hand's place from its hip: out, up, forward.
+    const auto measure = [](const std::string& name, bool left, const std::function<glm::vec3(double)>& from, float yaw = 0.0f) {
+        const float k = left ? 1.0f : -1.0f;
+        const PoseAt pose = [=](double t) {
+            Stander s;
+            s.yaw = yaw;
+            const glm::quat turn = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+            s.left = turn * s.left;
+            s.right = turn * s.right;
+            auto p = stand(s);
+            const auto arm = left ? biped::ArmL : biped::ArmR;
+            const auto spine = p[biped::Spine].position;
+            const glm::vec3 d = from(t);
+            p[left ? biped::HandL : biped::HandR].position = p[left ? biped::ThighL : biped::ThighR].position + glm::vec3(k * d.x, d.y, d.z) - spine - p[arm].position;
+            return p;
+        };
+        const auto glb = writeRigGlb("behind_" + name, biped::joints(), {clipOf("act", pose, kFrames)});
+        const auto made = ai::readMadeTake(notesOf("act", pose, kFrames));
+        REQUIRE(made.has_value());
+        const std::vector<ai::HandAndLeg> sides{{{"the left hand", {"hand.l"}}, {"the left leg", {"thigh.l"}}, "shin.l", "thigh.r", true},
+                                                {{"the right hand", {"hand.r"}}, {"the right leg", {"thigh.r"}}, "shin.r", "thigh.l", false}};
+        const auto r = ai::measureBehind(glb, *made, {}, sides);
+        std::filesystem::remove(glb);
+        INFO((r ? std::string{} : r.error().message));
+        REQUIRE(r.has_value());
+        ai::PerformanceReport report;
+        ai::findBehind(report, *r);
+        return report;
+    };
+    const auto still = [](glm::vec3 p) { return [p](double) { return p; }; };
+    for (const bool left : {true, false}) {
+        for (const float yaw : {0.0f, 1.2f}) {
+            const std::string who = fmt::format("{}_{}", left, yaw > 0.0f);
+            const auto behind = measure("in_" + who, left, still({0.0f, -0.2f, -0.12f}), yaw);
+            REQUIRE(behind.findings.size() == 1);
+            CHECK(behind.findings.front().code == "behind");
+            CHECK(behind.findings.front().joint == (left ? "hand.l" : "hand.r"));
+            CHECK(measure("between_" + who, left, still({-0.08f, -0.2f, -0.06f}), yaw).findings.size() == 1);
+            CHECK(measure("beside_" + who, left, still({0.14f, -0.2f, -0.05f}), yaw).findings.empty());
+            CHECK(measure("front_" + who, left, still({0.0f, -0.2f, 0.12f}), yaw).findings.empty());
+            CHECK(measure("seat_" + who, left, still({0.0f, 0.02f, -0.12f}), yaw).findings.empty()); // a back pocket
+            CHECK(measure("past_" + who, left, [](double t) { return glm::vec3(t > 1.0 && t < 1.15 ? 0.0f : 0.14f, -0.2f, -0.12f); }, yaw).findings.empty());
+        }
+    }
+}
+
 namespace {
 
 // Two bent arms on one chest, held out to the sides: what `measureArms` reads and nothing else.
