@@ -68,6 +68,16 @@ struct PerformHost {
 
 class PerformWorkspace {
 public:
+    // What the Output picture was this frame: the texels drawn and the size they were drawn at (points).
+    struct ShownPicture {
+        bool shown = false;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        float shownWidth = 0.0f;
+        float shownHeight = 0.0f;
+    };
+    [[nodiscard]] const ShownPicture& shownPicture() const { return picture_; }
+
     PerformWorkspace(session::SessionClient& client, studio::StudioStore& store, app::PerformController& controller,
                      studio::EnginePerformerPort& port)
         : client_(&client), store_(&store), controller_(&controller), port_(&port), controls_(port) {}
@@ -105,6 +115,7 @@ private:
     void drawGoLiveSheet();
     void drawQuestion();
 
+    ShownPicture picture_;
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;

@@ -257,6 +257,17 @@ public:
         std::array<float, 3> target{};
     };
     [[nodiscard]] Pose viewportPose() const;
+    // The camera the newest frame was drawn through, whatever chose it.
+    [[nodiscard]] Pose drawnPose() const;
+    // Perform's Output picture: its texels and the pixels it covers on screen; shown false for a placeholder.
+    struct OutputPicture {
+        bool shown = false;
+        std::uint32_t width = 0, height = 0;
+        float pixelsWide = 0.0f, pixelsHigh = 0.0f;
+    };
+    [[nodiscard]] OutputPicture outputPicture() const;
+    // The project's output frame (render width and height).
+    [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
     // The transport as the engine has it (what the strip under the viewport drives).
     struct TransportNow {
         bool playing = false;
