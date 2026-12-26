@@ -1158,7 +1158,7 @@ void Composition::answerContacts(const FrameTime& time) {
             const glm::vec2 way(m.direction.x, m.direction.z);
             const float far = glm::length(way);
             out.marks.push_back({m.point, m.normal, far > 1e-4f ? way / far : glm::vec2(0.0f, 1.0f), m.length, m.width, n.depth, n.rim, n.wet, n.stain,
-                                 n.glow, m.color, static_cast<std::uint32_t>(m.shape), m.storey});
+                                 n.glow, m.color, static_cast<std::uint32_t>(m.shape), m.storey, n.trodden, m.tread});
             if (n.glow > 0.0f) {
                 out.glows.push_back({m.point, 0.62f * std::max(m.length, m.width) + 0.05f, m.color * n.glow});
             }

@@ -50,6 +50,7 @@ struct ContactMark {
     glm::vec3 color{1.0f};
     std::uint32_t shape = 0;  // contact::MarkShape
     std::uint32_t storey = 0; // 1 for one that lies over or under others, as on a bridge
+    float trodden = 0.0f, tread = 0.0f; // of worn ground: how much of it prints cover (0..1), and how long they are
 };
 
 struct ContactAnswers {

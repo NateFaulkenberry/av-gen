@@ -123,7 +123,7 @@ TEST_CASE("marks are the same after a play, a scrub back past where they were ma
     const fs::path file = written(snowClearing(), "marked");
     Show play(file);
     std::map<long long, std::vector<float>> played;
-    std::array<std::size_t, 4> shapes{};
+    std::array<std::size_t, 5> shapes{};
     for (int f = 0; f <= 600; ++f) {
         play.tick();
         played[f] = play.drawn();
@@ -222,6 +222,44 @@ TEST_CASE("a crowd wears the ground, and what it leaves does not grow with how l
     Made one(rulesOf({{"depth", 0.05}}));
     one.marks.add(foot(1.0, {}, true), one.responder);
     CHECK(one.at(2.0).size() == 1);
+}
+
+TEST_CASE("what a crowd's prints leave behind takes over as they make room, and not before", "[contact][crowd][adr3246]") {
+    Made made(rulesOf({{"depth", 0.05}, {"rim", 0.01}}, {{"featured", 64}, {"crowd", 80}})); // its twenty newest prints
+    for (int i = 0; i < 5; ++i) {
+        made.marks.add(foot(1.0 + 0.1 * i, {0.1f * static_cast<float>(i), 0.0f, 0.3f}, true), made.responder);
+    }
+    for (int i = 0; i < 60; ++i) { // the rest of them, further on
+        made.marks.add(foot(5.0 + 0.5 * i, {20.0f + 2.0f * static_cast<float>(i), 0.0f, 0.3f}, true), made.responder);
+    }
+    float before = 0.0f;
+    float whole = 5.0f; // of the five
+    for (double t = 5.0; t < 40.0; t += 1.0 / 60.0) {
+        float prints = 0.0f, covered = 0.0f;
+        for (const MarkNow& m : made.at(t)) {
+            if (m.mark->point.x > 5.0f) {
+                continue;
+            }
+            if (m.mark->shape == MarkShape::Worn) {
+                covered = std::max(covered, m.trodden);
+                CHECK(m.depth == Catch::Approx(0.05f * 1.0f).epsilon(0.31)); // as deep as a print, however few there were
+            } else {
+                prints += m.depth / m.mark->depth;
+            }
+        }
+        CHECK(covered >= before - 1e-6f);
+        CHECK(covered - before < 0.05f);
+        if (prints > 4.999f) {
+            CHECK(covered == 0.0f);
+        }
+        if (prints < whole - 1e-4f) {
+            CHECK(covered > 0.0f);
+        }
+        before = covered;
+        whole = std::min(whole, prints);
+    }
+    CHECK(whole == 0.0f);
+    CHECK(before == Catch::Approx(contact::Marks::kCovered[1]));
 }
 
 // Hidden: a reading, not a check.

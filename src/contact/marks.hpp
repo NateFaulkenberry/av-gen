@@ -26,6 +26,7 @@ struct Mark {
     float length = 0.3f, width = 0.12f; // metres
     float depth = 0.0f, rim = 0.0f, wet = 0.0f, stain = 0.0f, glow = 0.0f, flatten = 0.0f;
     glm::vec3 color{1.0f};
+    float tread = 0.0f; // of worn ground: how long the prints in it are, metres
     std::uint32_t storey = 0; // 1: something was marked over or under this place before, as on a bridge and on the ground below
     double lasts = kOpen, dries = 60.0, dims = 60.0; // seconds
     [[nodiscard]] bool operator==(const Mark&) const = default;
@@ -35,6 +36,7 @@ struct Mark {
 struct MarkNow {
     const Mark* mark = nullptr;
     float depth = 0.0f, rim = 0.0f, wet = 0.0f, stain = 0.0f, glow = 0.0f, flatten = 0.0f;
+    float trodden = 0.0f; // of worn ground, 0..1: how much of it feet have covered. Each print in it is as deep as the first was
 };
 
 class Marks {
@@ -47,8 +49,10 @@ public:
     // then are forgotten.
     void at(double now, const RuleSet& rules, std::vector<MarkNow>& out) const;
 
-    // A place many feet have come down on. It is deeper worn at each count of `kWear`.
-    static constexpr std::array<std::uint32_t, 4> kWear{2, 6, 16, 40};
+    // A place a crowd has come down on. As its prints make room for newer ones the ground there takes them over: at each count
+    // of `kWear` that has gone, `kCovered` of it is prints.
+    static constexpr std::array<std::uint32_t, 5> kWear{1, 3, 8, 20, 45};
+    static constexpr std::array<float, 5> kCovered{0.06f, 0.17f, 0.38f, 0.66f, 0.92f};
     static constexpr float kWornCell = 0.7f; // metres
 
 private:
@@ -56,6 +60,7 @@ private:
         Mark mark;
         std::uint32_t steps = 0;
         std::array<double, kWear.size()> at{};
+        std::array<std::uint64_t, kWear.size()> print{}; // how many of the crowd's had been made with that one
     };
     using Cell = std::tuple<std::int32_t, std::int32_t, std::int32_t, std::uint32_t, std::uint32_t>; // place, rule, response
     void wear(const Mark& print, const Answer& answer);
@@ -64,6 +69,7 @@ private:
 
     std::vector<Mark> lead_, crowd_; // in the order they were made
     std::vector<Worn> worn_;         // in the order they were first trodden
+    std::uint64_t printed_ = 0;      // how many have been in `crowd_`
     std::map<Cell, std::uint32_t> cells_;
     // By a square of ground: the heights marked there, and which storey each is of.
     std::unordered_map<std::uint64_t, std::vector<std::pair<float, std::uint32_t>>> storeys_;

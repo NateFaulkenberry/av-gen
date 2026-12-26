@@ -61,7 +61,7 @@ inline void packMarks(std::span<const scene::ContactMark> marks, const glm::vec2
             const float own = 97.0f * glm::fract(m.at.x * 7.31f + m.at.z * 3.77f);
             out.marks.push_back({glm::vec4(at.x, m.at.y - cameraY, at.y, static_cast<float>(m.shape)),
                                  glm::vec4(m.along, 0.5f * m.length, 0.5f * m.width), glm::vec4(m.depth, m.rim, m.wet, own),
-                                 glm::vec4(m.color, m.stain), glm::vec4(-m.normal.x / up, -m.normal.z / up, 0.0f, 0.0f)});
+                                 glm::vec4(m.color, m.stain), glm::vec4(-m.normal.x / up, -m.normal.z / up, m.trodden, m.tread)});
             out.lo = glm::min(out.lo, at + centre - reach);
             out.hi = glm::max(out.hi, at + centre + reach);
         }

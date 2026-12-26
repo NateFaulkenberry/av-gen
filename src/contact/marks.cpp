@@ -77,6 +77,7 @@ void Marks::clear() {
     lead_.clear();
     crowd_.clear();
     worn_.clear();
+    printed_ = 0;
     cells_.clear();
     storeys_.clear();
 }
@@ -133,6 +134,7 @@ void Marks::add(const Cause& cause, const Responder& responder) {
             std::vector<Mark>& list = cause.crowd ? crowd_ : lead_;
             list.insert(std::upper_bound(list.begin(), list.end(), m.at, [](double t, const Mark& o) { return t < o.at; }), m);
             const Budget& budget = responder.rules().budgets[static_cast<std::size_t>(Do::Mark)];
+            printed_ += cause.crowd ? 1 : 0;
             forget(list, cause.crowd ? crowdPrints(budget.crowd) : budget.featured);
         }
         if (walked) {
@@ -157,8 +159,13 @@ void Marks::wear(const Mark& print, const Answer& answer) {
         Worn& w = worn_.emplace_back();
         w.mark = print;
         w.mark.shape = MarkShape::Worn;
-        w.mark.length = w.mark.width = 2.6f * kWornCell; // well over the next one's, so that no patch shows as one
-        w.mark.rim = 0.0f; // where many walk no edge is left
+        w.mark.length = w.mark.width = 2.0f * kWornCell; // over the next one's, so that no patch shows as one
+        w.mark.tread = print.length;
+        // The middle of its square, on the ground as it slopes there: evenly spaced, whoever came first.
+        const glm::vec2 to = (glm::vec2(std::floor(print.point.x / kWornCell), std::floor(print.point.z / kWornCell)) + 0.5f) * kWornCell -
+                             glm::vec2(print.point.x, print.point.z);
+        const float up = std::max(print.normal.y, 0.35f);
+        w.mark.point += glm::vec3(to.x, -(print.normal.x * to.x + print.normal.z * to.y) / up, to.y);
         w.at.fill(kOpen);
     }
     Worn& w = worn_[it->second];
@@ -166,6 +173,7 @@ void Marks::wear(const Mark& print, const Answer& answer) {
     for (std::size_t k = 0; k < kWear.size(); ++k) {
         if (w.steps == kWear[k]) {
             w.at[k] = print.at;
+            w.print[k] = print.shape == MarkShape::Trail ? 0 : printed_;
         }
     }
 }
@@ -194,27 +202,31 @@ void Marks::at(double now, const RuleSet& rules, std::vector<MarkNow>& out) cons
     prints(lead_, budget.featured);
     const std::uint32_t newest = crowdPrints(budget.crowd);
     prints(crowd_, newest);
+    // How far the print that was the `nth` has gone: what `prints` leaves of it, the other way about.
+    const std::size_t shown = static_cast<std::size_t>(
+        std::upper_bound(crowd_.begin(), crowd_.end(), now, [](double t, const Mark& m) { return t < m.at; }) - crowd_.begin());
+    const double made = static_cast<double>(printed_ - (crowd_.size() - shown)) -
+                        static_cast<double>(arriving(crowd_, shown, now, [](const Mark& m) { return m.at; }));
+    const auto gone = [&](std::uint64_t nth) { return 1.0f - place(static_cast<float>(std::max(made - static_cast<double>(nth), 0.0)), newest); };
     const std::uint32_t most = budget.crowd - newest;
     const std::size_t end = static_cast<std::size_t>(
         std::upper_bound(worn_.begin(), worn_.end(), now, [](double t, const Worn& w) { return t < w.mark.at; }) - worn_.begin());
     const float coming = arriving(worn_, end, now, [](const Worn& w) { return w.mark.at; });
     for (std::size_t i = end, newer = 0; i-- > 0; ++newer) {
-        const float has = place(std::max(static_cast<float>(newer) - coming, 0.0f), most);
+        float has = place(std::max(static_cast<float>(newer) - coming, 0.0f), most);
         if (has <= 0.0f) {
             break;
         }
         const Worn& w = worn_[i];
         float is = 0.0f;
         double last = w.mark.at;
-        for (const double at : w.at) {
-            if (at <= now) {
-                is += ramp(now - at, kWears) / static_cast<float>(kWear.size());
-                last = at;
-            }
+        for (std::size_t k = 0; k < w.at.size() && w.at[k] <= now; ++k) {
+            is += (w.print[k] == 0 ? ramp(now - w.at[k], kWears) : gone(w.print[k])) * (kCovered[k] - (k > 0 ? kCovered[k - 1] : 0.0f));
+            last = w.at[k];
         }
-        is *= has * left(now - last, w.mark.lasts);
-        if (is > 0.0f) {
-            out.push_back({&w.mark, w.mark.depth * is, 0.0f, 0.0f, w.mark.stain * is, 0.0f, w.mark.flatten * is});
+        has *= left(now - last, w.mark.lasts);
+        if (is * has > 0.0f) {
+            out.push_back({&w.mark, w.mark.depth * has, w.mark.rim * has, 0.0f, w.mark.stain * has, 0.0f, w.mark.flatten * is * has, is});
         }
     }
 }

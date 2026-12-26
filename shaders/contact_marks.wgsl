@@ -10,7 +10,7 @@ struct Mark {
     along: vec4<f32>,  // xy = the way it lies, zw = half its length and width, metres
     amount: vec4<f32>, // depth, rim, wet, a number of its own
     stain: vec4<f32>,  // rgb, and how much
-    slope: vec4<f32>,  // xy = how the ground climbs along x and z
+    slope: vec4<f32>,  // xy = how the ground climbs along x and z; of worn ground z = how much prints cover, w = their length
 };
 struct Layer {
     toClip: f32, // 2 / the metres it is across
@@ -78,15 +78,39 @@ fn joined(a: f32, b: f32, k: f32) -> f32 {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-// Ground many feet have trodden: lumps and hollows about as big as a foot. It is a property of the place and not of the
-// mark, so neighbouring patches agree where they meet, and the deepest of them is one piece of ground.
-fn trodden(at: vec2<f32>) -> f32 {
-    let lean = vec2<f32>(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y); // off the axes of the noise's own grid
-    var lumps = markNoise(3.1 * lean);
-    if (layer.texel < 0.1) {
-        lumps = 0.62 * lumps + 0.38 * markNoise(7.7 * at + vec2<f32>(31.0, 17.0));
+// Ground many feet have trodden: their prints, one over another, in ground that is broken up between them. What is where is
+// a property of the place and not of the mark, so neighbouring patches agree where they meet and make one piece of ground.
+struct Trodden {
+    deep: f32,  // 0..1, of a print's depth
+    edge: f32,  // 0..1, of its rim
+    print: f32, // 0..1: in a print
+};
+fn trodden(at: vec2<f32>, way: vec2<f32>, size: f32, cover: f32) -> Trodden {
+    var out: Trodden;
+    let half = max(vec2<f32>(0.5, 0.2) * size, vec2<f32>(0.75 * layer.texel));
+    let soft = max(0.32 * half.y, 1.2 * layer.texel);
+    let pitch = 0.95 * size;
+    let cell = floor(at / pitch - vec2<f32>(0.5)); // the four whose print can reach here
+    for (var k = 0; k < 4; k = k + 1) {
+        let c = cell + vec2<f32>(f32(k & 1), f32(k >> 1u));
+        let a = markHash(c + vec2<f32>(0.37, 5.1));
+        let b = markHash(c + vec2<f32>(17.3, 2.9));
+        let there = smoothstep(a, a + 0.12, 1.12 * cover);
+        if (there <= 0.0) {
+            continue;
+        }
+        let turn = 0.9 * (b - 0.5);
+        let along = normalize(way + turn * vec2<f32>(-way.y, way.x));
+        let off = at - (c + vec2<f32>(0.5) + 0.5 * (vec2<f32>(b, markHash(c + vec2<f32>(8.7, 23.0))) - 0.5)) * pitch;
+        let p = vec2<f32>(dot(off, along), dot(off, vec2<f32>(-along.y, along.x)));
+        let d = min(ellipse(p - vec2<f32>(0.36 * half.x, 0.0), vec2<f32>(0.62 * half.x, half.y)),
+                    ellipse(p + vec2<f32>(0.55 * half.x, 0.0), vec2<f32>(0.45 * half.x, 0.74 * half.y)));
+        out.print = max(out.print, there * (1.0 - smoothstep(-1.5 * soft, 0.45 * soft, d)));
+        out.edge = max(out.edge, there * smoothstep(-0.8 * soft, 0.7 * soft, d) * exp(-0.9 * pow(max(d, 0.0) / soft, 2.0)));
     }
-    return lumps;
+    let lumps = markNoise(1.7 * at / size);
+    out.deep = max(out.print, cover * (0.15 + 0.45 * lumps));
+    return out;
 }
 
 struct MarkTargets {
@@ -101,11 +125,15 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
     let edge = edgeOf(half);
     let shape = m.at.w;
     if (shape == kWorn) {
-        let there = 1.0 - smoothstep(0.35, 1.0, length(in.at / half));
-        let ground = 0.4 + 0.6 * trodden(in.place + m.at.xz + layer.middle);
+        // It thins out towards its edge, a print at a time.
+        let cover = m.slope.z * (1.0 - smoothstep(0.55, 1.0, length(in.at / half)));
+        let is = trodden(in.place + m.at.xz + layer.middle, m.along.xy, m.slope.w, cover);
         var worn: MarkTargets;
-        worn.ground = vec4<f32>(m.amount.x * there * ground, 0.0, 0.0, m.at.y + dot(m.slope.xy, in.place));
-        worn.stain = vec4<f32>(m.stain.rgb, 1.0) * (m.stain.w * there * ground);
+        worn.ground = vec4<f32>(m.amount.x * is.deep, m.amount.y * is.edge, 0.0, m.at.y + dot(m.slope.xy, in.place));
+        // Pressed ground is darker than loose, in the shade too.
+        let pressed = select(0.0, 0.2, m.amount.x > 0.0) * cover * (0.6 + 0.4 * is.deep);
+        let stain = m.stain.w * is.print;
+        worn.stain = vec4<f32>(m.stain.rgb * stain, max(stain, pressed * (1.0 - stain)));
         return worn;
     }
     // No two edges alike, and none ruled: it wanders by a part of its softness.
