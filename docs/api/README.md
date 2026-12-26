@@ -61,8 +61,8 @@ bin/avgen call --calls calls.json --project /path/to/work/demo/demo.json --save
 ```
 
 `--calls` takes `[{"tool": "...", "arguments": {...}}, ...]` and prints `{"success", "calls": [{"tool",
-"envelope"}]}`. Exit codes: 0 success, 1 a tool failed (its envelope is still printed), 2 usage, 7 host failure.
-Render jobs started by a call list are run to the end before the process exits.
+"envelope"}]}`. Exit codes: 0 success, 1 a tool or a job it started failed (the envelope is still printed), 2 usage, 7 host failure, 130 stopped by Ctrl-C.
+Jobs of any kind that the calls started are run to the end before the process exits.
 
 Both take the session's permissions:
 
