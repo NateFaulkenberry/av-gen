@@ -17,6 +17,9 @@
 #include "core/phase_profiler.hpp"
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
+#include <unistd.h>
+#include <stdexcept>
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -3850,6 +3853,46 @@ void Engine::noteAgentCall() {
     performance_.begin(params_, runWrites_);
 }
 
+bool Engine::playingHeard() const {
+    return performance_.active() &&
+           (!performance_.empty() || controlHub_.messagesApplied() > 0 || (input_ != nullptr && liveSonic()));
+}
+
+Engine& Engine::seenByAgent() {
+    if (!playingHeard()) {
+        return *this;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (seen_ != nullptr && seenProject_ == revisions_.project && seenScene_ == revisions_.scene &&
+        now - seenAt_ < std::chrono::seconds(2)) {
+        return *seen_;
+    }
+    static std::atomic<std::uint64_t> serial{0};
+    std::error_code ec;
+    const std::filesystem::path copy = std::filesystem::temp_directory_path(ec) /
+                                       fmt::format("avgen-seen-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+    if (auto r = writeProjectCopy(copy); !r) {
+        throw std::runtime_error(fmt::format("the scene could not be read without the live playing: {}", r.error().message));
+    }
+    auto fresh = std::make_shared<Engine>(EngineMode::Offline);
+    fresh->setLiveControl(false);
+    auto loaded = fresh->loadProject(copy);
+    std::filesystem::remove(copy, ec);
+    if (!loaded) {
+        throw std::runtime_error(
+            fmt::format("the scene could not be read without the live playing: {}", loaded.error().message));
+    }
+    FixedStepClock clock(std::max(fresh->renderSettings().fps, 1.0));
+    clock.restartAt(transport().snapshot().positionSeconds);
+    fresh->setViewport(renderSettings().width, renderSettings().height);
+    fresh->update(fresh->tick(clock));
+    seen_ = std::move(fresh);
+    seenProject_ = revisions_.project;
+    seenScene_ = revisions_.scene;
+    seenAt_ = now;
+    return *seen_;
+}
+
 void Engine::servicePlayingApart() {
     const bool recent = agentCall_ && std::chrono::duration<double>(std::chrono::steady_clock::now() - *agentCall_).count() <
                                           agentQuietSeconds_;
@@ -3857,6 +3900,7 @@ void Engine::servicePlayingApart() {
         performance_.begin(params_, runWrites_);
     } else if (performance_.active()) {
         agentCall_.reset();
+        seen_.reset();
         playedApart_.result = performance_.end(params_, runWrites_);
         ++playedApart_.count;
         heldBack_ = 0;
@@ -6089,7 +6133,25 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const double bpm = sourceContext_.tempoBpm > 1.0f ? static_cast<double>(sourceContext_.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        const auto step = [&] {
+            states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        };
+        if (!states_.empty() && playingHeard()) {
+            // ADR-3342: a state a live signal brings on changes the picture, not the project.
+            std::vector<std::string> paths;
+            for (const SceneState& state : states_.states) {
+                if (const params::Preset* preset = presets_.find(state.preset); preset != nullptr) {
+                    for (const auto& [path, values] : preset->values) {
+                        paths.push_back(path);
+                    }
+                }
+            }
+            std::sort(paths.begin(), paths.end());
+            paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+            performance_.playPiece(params_, paths, step, [this] { return states_.writesByRun(); });
+        } else {
+            step();
+        }
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }

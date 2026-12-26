@@ -1218,3 +1218,111 @@ TEST_CASE("Studio's task holding the writer keeps playing apart, and the status 
     facts.theirs = {"Drive"};
     CHECK(ui::studio::playingLine(facts) == "Kept 2 knob positions; the assistant's value stayed for Drive");
 }
+
+// ---- the leaks: nothing that is played reaches what an agent sees (ADR-3342) ------------------------------------
+
+namespace {
+
+// A state that moves the sun to 9, entered when control.intensity rises; a knob on CC 2 plays that channel.
+void sunOnIntensity(Apart& rig) {
+    rig.ok("midi.add_mapping", {{"number", 2}, {"control", "intensity"}});
+    params::Preset preset;
+    preset.name = "bright";
+    preset.values["lights/sun/intensity"] = {9.0f};
+    rig.engine.presets().add(preset);
+    app::SceneState state;
+    state.name = "bright";
+    state.preset = "bright";
+    state.transition.seconds = 0.0;
+    app::StateTrigger trigger;
+    trigger.kind = app::TriggerKind::Signal;
+    trigger.signal = "control.intensity";
+    state.triggers.push_back(trigger);
+    rig.engine.states().states.push_back(state);
+    rig.frames();
+    rig.finish();
+}
+
+float sunShown(Apart& rig) { return rig.engine.params().find("lights/sun/intensity")->finalComponent(0); }
+
+double number(const json& read, const std::string& path) {
+    for (const json& p : read.at("parameters")) {
+        if (p.at("path") == path) {
+            const json& v = p.contains("modulatedValue") ? p.at("modulatedValue") : p.at("value");
+            REQUIRE(v.is_number());
+            return v.get<double>();
+        }
+    }
+    FAIL("no " << path);
+    return 0.0;
+}
+
+} // namespace
+
+TEST_CASE("a state a live signal triggers changes the picture and not the project", "[live-tools][adr3342]") {
+    Apart rig;
+    sunOnIntensity(rig);
+    rig.look();
+    rig.cc(2, 127);
+    rig.frames();
+    CHECK(sunShown(rig) == Approx(9.0f));
+    CHECK(rig.base("lights/sun/intensity") == Approx(2.0f));
+    const json read = rig.ok("parameter.get", {{"paths", json::array({"lights/sun/intensity"})}});
+    CHECK(number(read, "lights/sun/intensity") == Approx(2.0));
+    CHECK(rig.saved().at("parameters").value("lights/sun/intensity", json(2.0)).get<double>() == Approx(2.0));
+    // After the agent the picture stays as the state left it, and the save still holds the author's.
+    rig.finish();
+    CHECK(sunShown(rig) == Approx(9.0f));
+    CHECK(rig.saved().at("parameters").value("lights/sun/intensity", json(2.0)).get<double>() == Approx(2.0));
+}
+
+TEST_CASE("a state the agent goes to is written to the project", "[live-tools][adr3342]") {
+    Apart rig;
+    sunOnIntensity(rig);
+    rig.look();
+    rig.cc(1, 64);
+    REQUIRE(rig.engine.goToState("bright", true));
+    rig.frames();
+    CHECK(rig.base("lights/sun/intensity") == Approx(9.0f));
+}
+
+TEST_CASE("an agent reads a macro's signal without the knob being played", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 127);
+    rig.frames();
+    CHECK(rig.signal("macro.drive") == Approx(1.0f)); // the picture has it
+    const json read = rig.ok("signal.list", {{"query", "macro.drive"}});
+    CHECK(read.at("signals").at(0).at("value").get<double>() == Approx(0.25));
+}
+
+TEST_CASE("what an agent sees of the evaluated scene leaves live playing out", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.ok("midi.add_mapping", {{"number", 3}, {"control", "open"}});
+    rig.ok("modulation.create", {{"source", "control.open"}, {"target", "lights/sun/intensity"}, {"amount", 1.0}});
+    rig.ok("modulation.create", {{"source", "control.open"}, {"target", "camera/fov"}, {"amount", 1.0}});
+    rig.finish();
+    const json camera = rig.ok("camera.get").at("effective").at("fovDegrees");
+    const json light = rig.ok("lighting.list").at("lights").at(0).at("intensity");
+    const json routed = rig.ok("parameter.get", {{"paths", json::array({"lights/sun/intensity"})}});
+    rig.cc(3, 127);
+    rig.frames();
+    REQUIRE(sunShown(rig) > 2.5f); // the picture answers
+    CHECK(rig.ok("camera.get").at("effective").at("fovDegrees") == camera);
+    CHECK(rig.ok("lighting.list").at("lights").at(0).at("intensity") == light);
+    CHECK(number(rig.ok("parameter.get", {{"paths", json::array({"lights/sun/intensity"})}}), "lights/sun/intensity") ==
+          Approx(number(routed, "lights/sun/intensity")));
+}
+
+TEST_CASE("frame statistics say when they include live playing", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.host.setPerformanceSource([] {
+        ai::PerformanceSnapshot s;
+        s.available = true;
+        s.fps = 30.0;
+        return s;
+    });
+    CHECK_FALSE(rig.ok("performance.get_stats").contains("includesLivePlaying"));
+    rig.cc(1, 127);
+    CHECK(rig.ok("performance.get_stats").value("includesLivePlaying", false));
+}

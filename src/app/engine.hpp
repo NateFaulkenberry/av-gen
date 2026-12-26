@@ -461,6 +461,11 @@ public:
     void setAgentQuietSeconds(double seconds) { agentQuietSeconds_ = seconds; }
     void servicePlayingApart(); // once a frame, before live control
     [[nodiscard]] bool playingApart() const { return performance_.active(); }
+    // Apart, and something live has reached the picture: what is evaluated here is not what the project holds.
+    [[nodiscard]] bool playingHeard() const;
+    // What an agent may look at: this engine, or while live playing is heard, a second evaluation of the project as it
+    // stands, with no live input (kept for a couple of seconds, or until the project changes).
+    [[nodiscard]] Engine& seenByAgent();
     [[nodiscard]] params::PerformanceLayer& performance() { return performance_; }
     [[nodiscard]] const params::PerformanceLayer& performance() const { return performance_; }
     // Scene switches, app actions and the like that were played meanwhile and not performed.
@@ -2092,6 +2097,10 @@ private:
     params::RunWrites runWrites_;
     params::PerformanceLayer performance_; // ADR-3342
     PlayedApart playedApart_;
+    std::shared_ptr<Engine> seen_;
+    std::uint64_t seenProject_ = 0;
+    std::uint64_t seenScene_ = 0;
+    std::chrono::steady_clock::time_point seenAt_{};
     bool agentWriter_ = false;
     bool agentTransaction_ = false;
     std::optional<std::chrono::steady_clock::time_point> agentCall_;

@@ -39,6 +39,7 @@ public:
         }
         active_ = true;
         entries_.clear();
+        piece_.clear();
         start_.clear();
         for (const auto& [path, write] : keys.takeKeys()) {
             IParameter* p = params.find(path);
@@ -98,7 +99,18 @@ public:
                 ++result.kept;
             }
         }
+        // What a live signal made the piece do carries on, as the piece's writes always do: saved as the author's.
+        for (const auto& [path, played] : piece_) {
+            IParameter* p = params.find(path);
+            if (p == nullptr || p->componentCount() != played.value.size() || baseOf(*p) != played.seen) {
+                continue;
+            }
+            const std::shared_ptr<RunWrite> write = keys.before(*p);
+            setBaseOf(*p, played.value);
+            write->last = baseOf(*p);
+        }
         entries_.clear();
+        piece_.clear();
         start_.clear();
         active_ = false;
         return result;
@@ -107,11 +119,55 @@ public:
     // Another project or scene: nothing played so far applies to it.
     void restart(ParameterSet& params) {
         entries_.clear();
+        piece_.clear();
         start_.clear();
         for (const IParameter* p : params.ordered()) {
             if (p->flags().serialized) {
                 start_.emplace(p->path(), baseOf(*p));
             }
+        }
+    }
+
+    // Nothing has been played on a parameter since it began.
+    [[nodiscard]] bool empty() const { return entries_.empty() && piece_.empty(); }
+
+    // Runs one step of the piece (its scene states) while somebody plays it. `update` sees and writes bases; what it
+    // writes of its own accord (`byItself` afterwards) stays here and the bases go back to the project's.
+    template <class Update, class ByItself>
+    void playPiece(ParameterSet& params, const std::vector<std::string>& paths, const Update& update,
+                   const ByItself& byItself) {
+        struct Step {
+            IParameter* param;
+            std::vector<float> clean;
+            std::vector<float> shown;
+        };
+        std::vector<Step> steps;
+        for (const std::string& path : paths) {
+            IParameter* p = params.find(path);
+            if (p == nullptr) {
+                continue;
+            }
+            Step step{p, baseOf(*p), baseOf(*p)};
+            if (const auto it = piece_.find(path); it != piece_.end() && it->second.seen == step.clean) {
+                step.shown = it->second.value;
+                setBaseOf(*p, step.shown);
+            }
+            steps.push_back(std::move(step));
+        }
+        update();
+        const bool own = byItself();
+        for (const Step& step : steps) {
+            const std::vector<float> after = baseOf(*step.param);
+            if (!own && after != step.shown) {
+                piece_.erase(step.param->path()); // somebody's own pick of a state: that is an edit
+                continue;
+            }
+            if (own && after != step.clean) {
+                piece_[step.param->path()] = Piece{after, step.clean};
+            } else if (own) {
+                piece_.erase(step.param->path());
+            }
+            setBaseOf(*step.param, step.clean);
         }
     }
 
@@ -160,6 +216,14 @@ public:
 
     // After the finals were reset to the bases.
     void apply(ParameterSet& params) {
+        for (const auto& [path, played] : piece_) {
+            IParameter* p = params.find(path);
+            if (p != nullptr && p->componentCount() == played.value.size() && baseOf(*p) == played.seen) {
+                for (std::size_t c = 0; c < played.value.size(); ++c) {
+                    p->setFinalComponent(c, played.value[c]);
+                }
+            }
+        }
         for (auto& [path, e] : entries_) {
             IParameter* p = params.find(path);
             if (p == nullptr || p->componentCount() != e.components.size()) {
@@ -218,7 +282,13 @@ private:
         return e;
     }
 
+    struct Piece {
+        std::vector<float> value;
+        std::vector<float> seen; // the base it was made over
+    };
+
     bool active_ = false;
+    std::map<std::string, Piece> piece_;
     std::map<std::string, Entry> entries_;
     std::map<std::string, std::vector<float>> start_;
 };

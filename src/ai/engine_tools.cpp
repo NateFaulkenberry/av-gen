@@ -251,16 +251,23 @@ json valueJson(const std::vector<float>& values) {
 
 // Compact by default (§39): path, kind and value. `full` adds the metadata an agent needs before
 // it decides what to write -- ranges, default, group, label.
+// The parameter as evaluated without any live playing (ADR-3342).
+const params::IParameter* seenParam(ToolContext& ctx, const std::string& path) {
+    return ctx.engine().seenByAgent().params().find(path);
+}
+
 // ADR-3342: what an agent is told instead of a value the person is playing.
 constexpr const char* kHeldBack = "held back: live input";
 
-json paramJson(const params::IParameter& p, bool full, const params::PerformanceLayer* played = nullptr) {
+// `seen`: the same parameter as an agent may see it evaluated (app::Engine::seenByAgent); null for `p` itself.
+json paramJson(const params::IParameter& p, bool full, const params::PerformanceLayer* played = nullptr,
+               const params::IParameter* seen = nullptr) {
     json j;
     j["path"] = p.path();
     j["kind"] = paramKindName(p.kind());
     j["value"] = valueJson(baseValues(p));
-    const std::vector<float> fin = finalValues(p);
-    if (fin != baseValues(p)) {
+    const std::vector<float> fin = finalValues(seen != nullptr ? *seen : p);
+    if (fin != baseValues(p) || (played != nullptr && played->holds(p.path()))) {
         // The modulated value this frame. Different from the base means something is driving it,
         // which is exactly the thing an agent must notice before it "sets" a value.
         if (played != nullptr && played->holds(p.path())) {
@@ -3549,7 +3556,8 @@ void registerParameterTools(ToolRegistry& registry) {
                 fresh->update(t);
                 evaluated = fresh.get();
             }
-            app::Engine& engine = *evaluated;
+            // ADR-3342: without a time, still never the frame somebody is playing.
+            app::Engine& engine = at ? *evaluated : evaluated->seenByAgent();
             scene::Composition* comp = engine.composition();
             if (comp == nullptr) {
                 return ToolResult::failure(ToolErrorCode::FailedPrecondition,
@@ -4078,7 +4086,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             json list = json::array();
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
-                list.push_back(paramJson(*matches[i], false, &ctx.engine().performance()));
+                list.push_back(paramJson(*matches[i], false, &ctx.engine().performance(), seenParam(ctx, matches[i]->path())));
             }
             const std::size_t returned = list.size();
             json out;
@@ -4110,7 +4118,7 @@ void registerParameterTools(ToolRegistry& registry) {
                     missing.push_back(path);
                     continue;
                 }
-                json j = paramJson(*p, true, &ctx.engine().performance());
+                json j = paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path()));
                 const auto notes = overridesFor(ctx.engine(), path, -1);
                 if (!notes.empty()) {
                     j["overridden"] = notes;
@@ -4213,10 +4221,11 @@ void registerSceneTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             engine.settle(); // ADR-2179: the camera and counts of the scene as it is now, on a host that runs no frames
-            const scene::Scene& scene = engine.scene();
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342: without the live playing
+            const scene::Scene& scene = seen.scene();
             json j;
             json nodes = json::array();
-            if (auto* comp = engine.composition()) {
+            if (auto* comp = seen.composition()) {
                 for (const auto& node : comp->nodes()) {
                     if (node) {
                         nodes.push_back(nodeSummary(*node, false));
@@ -4564,6 +4573,7 @@ void registerCameraTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             engine.settle(); // ADR-2179: `effective` is the camera now, also on a host that runs no frames
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342
             json j;
             const auto read = [&](const char* path) -> json {
                 const params::IParameter* p = engine.params().find(path);
@@ -4577,25 +4587,25 @@ void registerCameraTools(ToolRegistry& registry) {
             j["orbitDistance"] = read("camera/distance");
             j["orbitHeight"] = read("camera/height");
             j["effective"] =
-                json{{"position", {engine.scene().camera.position.x, engine.scene().camera.position.y,
-                                   engine.scene().camera.position.z}},
-                     {"target", {engine.scene().camera.target.x, engine.scene().camera.target.y,
-                                 engine.scene().camera.target.z}},
-                     {"fovDegrees", glm::degrees(engine.scene().camera.effectiveFovY())}};
-            j["lens"] = json{{"focalLengthMm", engine.lens().focalLength},
-                             {"sensorHeightMm", engine.lens().sensorHeight},
-                             {"aperture", engine.lens().aperture},
-                             {"focusDistance", engine.lens().focusDistance},
-                             {"shutterAngle", engine.lens().shutterAngle},
-                             {"useExplicitFov", engine.lens().useExplicitFov}};
+                json{{"position", {seen.scene().camera.position.x, seen.scene().camera.position.y,
+                                   seen.scene().camera.position.z}},
+                     {"target", {seen.scene().camera.target.x, seen.scene().camera.target.y,
+                                 seen.scene().camera.target.z}},
+                     {"fovDegrees", glm::degrees(seen.scene().camera.effectiveFovY())}};
+            j["lens"] = json{{"focalLengthMm", seen.lens().focalLength},
+                             {"sensorHeightMm", seen.lens().sensorHeight},
+                             {"aperture", seen.lens().aperture},
+                             {"focusDistance", seen.lens().focusDistance},
+                             {"shutterAngle", seen.lens().shutterAngle},
+                             {"useExplicitFov", seen.lens().useExplicitFov}};
             j["exposure"] = json{
-                {"mode", engine.exposure().mode == scene::ExposureSettings::Mode::Automatic
+                {"mode", seen.exposure().mode == scene::ExposureSettings::Mode::Automatic
                              ? "automatic"
                              : "manual"},
-                {"aperture", engine.exposure().aperture},
-                {"shutterSeconds", engine.exposure().shutterSeconds},
-                {"iso", engine.exposure().iso},
-                {"compensationEv", engine.exposure().compensation}};
+                {"aperture", seen.exposure().aperture},
+                {"shutterSeconds", seen.exposure().shutterSeconds},
+                {"iso", seen.exposure().iso},
+                {"compensationEv", seen.exposure().compensation}};
             j["focusDistance"] = engine.trackedFocusDistance();
             j["cameras"] = camerasJson(engine);
             j["director"] = directorJson(engine);
@@ -5032,7 +5042,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
             json absent = json::array();
             for (const char* path : kEnvironmentPaths) {
                 if (const params::IParameter* p = ctx.engine().params().find(path)) {
-                    present[path] = paramJson(*p, true, &ctx.engine().performance());
+                    present[path] = paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path()));
                 } else {
                     absent.push_back(path);
                 }
@@ -5107,7 +5117,8 @@ void registerEnvironmentTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             json lights = json::array();
-            for (const scene::PunctualLight& light : engine.scene().lights) {
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342: the lights without the live playing
+            for (const scene::PunctualLight& light : seen.scene().lights) {
                 json j;
                 j["name"] = light.name;
                 j["type"] = static_cast<int>(light.type);
@@ -5180,7 +5191,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 "on the asset's own values), a rig light through lightrig/*, and the whole scene "
                 "through scene/keyLight or env/sky/sunIntensity. Ecology lights are aggregates "
                 "derived from glowing vegetation and have no individual controls.";
-            const auto summary = fmt::format("{} light(s)", engine.scene().lights.size());
+            const auto summary = fmt::format("{} light(s)", seen.scene().lights.size());
             return ToolResult::ok(std::move(out), summary);
         });
 
@@ -5214,7 +5225,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(paramJson(*p, true, &ctx.engine().performance()));
+                    list.push_back(paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path())));
                 }
             }
             json out;
@@ -5928,6 +5939,12 @@ void registerAudioTools(ToolRegistry& registry) {
                 ++matched;
                 if (list.size() < limit) {
                     json entry = signalJson(bus, id, &frameEvents);
+                    if (app::Engine& seen = engine.seenByAgent(); &seen != &engine) {
+                        // ADR-3342: a macro, an envelope, the state: what they are with nobody playing.
+                        if (const auto other = seen.signals().find(info.name)) {
+                            entry = signalJson(seen.signals(), *other);
+                        }
+                    }
                     if (engine.playingApart() && fromLiveInput(info.name, engine.liveSonic())) {
                         entry["value"] = kHeldBack; // ADR-3342
                         entry.erase("fired");
@@ -6893,6 +6910,11 @@ void registerPerformanceTools(ToolRegistry& registry) {
             j["entities"] = snapshot.entities;
             j["shadowDraws"] = snapshot.shadowDraws;
             j["particleSystems"] = snapshot.particleSystems;
+            if (ctx.engine().playingHeard()) {
+                // ADR-3342: these are the running viewport's numbers; there is no frame without the playing to count.
+                j["includesLivePlaying"] = true;
+                j["livePlayingNote"] = "these frame numbers are from the screen, which the person is playing live";
+            }
             j["proceduralObjects"] = snapshot.proceduralObjects;
             j["resolution"] = json{{"width", snapshot.width}, {"height", snapshot.height}};
             if (!snapshot.gpuPasses.empty()) {

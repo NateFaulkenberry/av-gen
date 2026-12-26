@@ -120,6 +120,7 @@ public:
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
+    [[nodiscard]] std::uint64_t messagesApplied() const { return applied_; }
     [[nodiscard]] control::MidiMapper& mapper() { return mapper_; }
     [[nodiscard]] const control::MidiMapper& mapper() const { return mapper_; }
     [[nodiscard]] control::MidiLearn& learn() { return learn_; }

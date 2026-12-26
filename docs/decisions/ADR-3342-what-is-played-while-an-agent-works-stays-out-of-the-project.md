@@ -30,10 +30,18 @@ changed the project under it.
 
 A recording of a performance (ADR-3336, ADR-3338) takes its input before the layer, so it holds what was played.
 
+8. A scene state a live signal brings on plays in the layer too. When the agent finishes it carries on as the piece's own
+   writes do, saved as the author's. A state the agent picks is written to the project.
+9. While live playing is heard, an agent's look at the evaluated scene is answered from a second evaluation of the project
+   as it stands, with no live input (`Engine::seenByAgent`): `parameter.get`, `list` and `environment.get` modulated
+   values, `signal.list`, `camera.get`, `lighting.list`, `scene.get_summary`, `render.probe` without a time, and the
+   viewport camera of `render.capture` when the viewport follows the film. Renders already work from a copy.
+   `performance.get_stats` can only count the screen's frames, and says so (`includesLivePlaying`).
+
 ## Limits
 
-- A scene state or cue that a live signal triggers still writes bases (the run's writes keep saves clean, a tool's read
-  does not).
-- A macro's published signal, and a tool that looks at the live viewport, still show what is played.
+- The second evaluation has no play history, and is made again after a project change or two seconds. On a large scene a
+  read while someone plays costs a project load.
+- A simulation or character that live playing has moved is shown as a fresh evaluation has it, not as the screen does.
 - A smoothed knob gliding on a parameter while a key holds it is let go with the key.
 - One base written during agent work, by anyone, keeps a knob's position on that parameter from being kept.
