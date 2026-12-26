@@ -7,7 +7,9 @@
 //   2. builds the pipelines and draws the layer alone, off-screen, into a tiny target first (64x36), waiting with a
 //      timeout rather than forever: a layer that cannot finish that frame in `timeoutSeconds` is refused;
 //   3. times it at two sizes and estimates its cost at 1920x1080 from the difference (the fixed cost of a submit and
-//      wait cancels out), and refuses a layer over `refuseMsAt1080p`.
+//      wait cancels out), and refuses a layer over `refuseMsAt1080p`. A layer that reads scene depth is given a
+//      stand-in depth picture of the frame's size, so the reads are in the estimate and in every limit, and is then
+//      timed once more without it: the difference is what the depth costs.
 //
 // What a timeout cannot do is stop work already on the GPU: Dawn has no way to cancel a submitted command buffer and
 // no watchdog of its own, so a frame that never finishes is ended only by the operating system's GPU watchdog. That is
@@ -46,6 +48,8 @@ struct ShaderProbeResult {
     double smallMs = 0.0;           // fastest frame at 64x36
     double largeMs = 0.0;           // fastest frame at 640x360
     double estimatedMsAt1080p = 0.0;
+    bool readsDepth = false;               // the layer has "DEPTH" (ADR-3330)
+    double estimatedDepthMsAt1080p = 0.0;  // the part of the estimate that is reading it, roughly
     std::string summary;            // one line
     [[nodiscard]] nlohmann::json toJson() const;
 };

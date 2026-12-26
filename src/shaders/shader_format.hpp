@@ -22,7 +22,8 @@
 //   "PASSES": [
 //     {"TARGET": "feedback", "PERSISTENT": true, "FLOAT": true, "WIDTH": "$WIDTH/2", "HEIGHT": "$HEIGHT/2"},
 //     {}
-//   ]
+//   ],
+//   "DEPTH": true
 // }*/
 //
 // Generated WGSL (available to the body):
@@ -34,6 +35,15 @@
 //   @group(0) @binding(3) var inputImage: texture_2d<f32>;   (post stage: the scene; else 1x1 black)
 //   @group(0) @binding(4) var audioSpectrum: texture_2d<f32>; (binCount x 1: r = log spectrum 0..1, g = linear magnitude)
 //   @group(0) @binding(5 + i) var <TARGET i name>: texture_2d<f32>;   (every named pass target; persistent ones hold last frame)
+// With "DEPTH": true in the header (ADR-3330) the body can also ask what the camera sees at a pixel, and only then are
+// these declared, so the module of a layer that does not ask is the text it always was:
+//   sceneDistance(uv) -> f32          metres from the camera along the line of sight; 1e7 where nothing was drawn
+//   scenePosition(uv) -> vec3<f32>    the world position there
+//   sceneRay(uv) -> vec3<f32>         the world direction through the pixel, unit length
+//   sceneIsSky(uv) -> bool            nothing was drawn there
+//   sceneProject(world) -> vec3<f32>  xy = uv of a world position, z = its distance (negative when it is behind the camera)
+//   sceneHidden(world, margin) -> f32 1 where the scene stands in front of a world position, 0 where it can be seen
+//   sceneCamera.position              the camera
 // INPUT types map to: float -> f32, long -> i32, bool -> u32 (0/1), color -> vec4<f32>,
 // point2D -> vec2<f32>, event -> f32 (1 for one frame). Layout follows WGSL uniform rules.
 
@@ -42,6 +52,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::shaders {
@@ -76,6 +87,7 @@ struct ShaderDescription {
     std::vector<std::string> categories;
     std::vector<InputDesc> inputs;
     std::vector<PassDesc> passes; // at least one (a default output pass is added when empty)
+    bool depth = false;           // "DEPTH": reads the scene's depth and camera (ADR-3330)
 };
 
 struct ParsedShader {
@@ -128,6 +140,21 @@ struct StdUniforms {
     float pad[4] = {0, 0, 0, 0};
 };
 static_assert(sizeof(StdUniforms) == 96);
+
+// What a "DEPTH" layer reads the scene with (matches the generated `SceneCamera` struct). The camera is the frame's own
+// basis, not an inverse matrix: f32 unprojection is metres wrong far from the origin (ADR-1807, ADR-1870).
+struct SceneCameraUniforms {
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float available = 0.0f;                    // 0: no scene to read (a background layer); every pixel is sky
+    float right[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // w = tan(half the horizontal field of view)
+    float up[4] = {0.0f, 1.0f, 0.0f, 1.0f};    // w = tan(half the vertical one)
+    float forward[4] = {0.0f, 0.0f, -1.0f, 0.0f};
+    float depthRange[4] = {1.0f, 0.0f, 0.0f, 0.0f}; // xy as FrameUniforms::depthRange
+};
+static_assert(sizeof(SceneCameraUniforms) == 80);
+
+// The names a "DEPTH" header declares for the body.
+[[nodiscard]] bool isSceneDepthName(std::string_view name);
 
 const char* inputTypeName(InputType type);
 Result<InputType> inputTypeFromName(const std::string& name);

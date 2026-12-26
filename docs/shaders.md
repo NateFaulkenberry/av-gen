@@ -92,6 +92,14 @@ and presets, and keep their values across hot reloads.
 write off, so geometry occludes them). Post layers read the HDR scene and write a ping-pong HDR
 target before tone mapping; several post layers chain in list order.
 
+**Scene depth.** `"DEPTH": true` in the header lets a post or late layer read what the camera sees at a pixel:
+`sceneDistance(uv)` (metres along the line of sight, 1e7 for sky), `scenePosition(uv)`, `sceneRay(uv)`,
+`sceneIsSky(uv)`, `sceneProject(world)`, `sceneHidden(world, margin)` and `sceneCamera.position`. The reads take the
+nearest texel of the depth buffer the scene pass stored; no prepass is needed. Transparent surfaces, water, most
+particles, ribbons, clouds and fog write no depth. A background layer runs before the geometry and sees sky everywhere
+(the tools refuse one; opening a file warns). A layer without the key gets none of this and costs nothing more
+(ADR-3330).
+
 **Hot reload.** The file is polled every 0.25 s; on change it is re-parsed and recompiled. Parse
 or compile errors keep the previous pipelines (or show a magenta stripe pattern when there were
 none) and the message appears in the Shaders tab with Tint's line numbers; `bodyLineOffset` and
@@ -118,7 +126,8 @@ Such a layer must pass a static guard before any GPU sees it, then a compile and
 - compile errors are reported on the author's lines; the layer alone is drawn at 64x36 first (each frame waited for
   with a timeout) and refused when its estimated cost at 1920x1080 is over 25 ms.
 
-Files a person loads or edits are not held to this (ADR-3186, ADR-3187, ADR-3188).
+Files a person loads or edits are not held to this (ADR-3186, ADR-3187, ADR-3188). A layer that reads depth is probed against a stand-in depth
+picture, and the verdict adds `estimatedDepthMsAt1080p`.
 
 ## Later
 
