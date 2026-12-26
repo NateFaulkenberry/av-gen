@@ -735,7 +735,6 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
-<<<<<<< HEAD
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
@@ -840,7 +839,14 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
                 d.autosaveEvery(0.0);
-=======
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.save-during-import", "project",
             "Cmd+S while a new project is still importing its music says that nothing was saved");
         t.home()
@@ -883,7 +889,6 @@ void addProjectTests(std::vector<TestDef>& out) {
                   },
                   120.0)
             .cleanup("the notifications cleared", [](Driver& d) {
->>>>>>> fix/save-says-why
                 d.store().clearNotifications();
                 return StepResult::done();
             });
