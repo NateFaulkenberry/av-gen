@@ -308,7 +308,33 @@ void forEachParticleParam(ParticleParameters& p, F&& f) {
     f(p.scatterStrength);
     f(p.scatterAnisotropy);
     f(p.enabled);
+    // Registered only when the system has the block (latent, tendon, heat, shard, density, flake), or since ADR-3210
+    // for every system (direction). They were missing here, so a deleted particle node left them behind.
+    f(p.direction);
+    f(p.latentCoherence);
+    f(p.latentStrength);
+    f(p.latentFlow);
+    f(p.latentRelease);
+    f(p.latentWidth);
+    f(p.tendonSpeed);
+    f(p.heatInject);
+    f(p.heatSpeed);
+    f(p.shardFraction);
+    f(p.shardPixels);
+    f(p.densityWeight);
+    f(p.flakeTemper);
+    f(p.flakeGlint);
+    f(p.flakeTumble);
+    f(p.flakeFree);
+    f(p.flakeBound);
+    f(p.flakeSparkle);
+    f(p.flakeFuse);
 }
+
+// The guard that keeps the walk above whole: ParticleParameters is nothing but pointers (and the field-force array),
+// so a pointer added to the struct and not to the walk changes this size and stops the build, here, at the line to edit.
+static_assert(sizeof(ParticleParameters) == sizeof(void*) * (60 + kMaxFieldForces),
+              "ParticleParameters gained or lost a parameter pointer: add it to forEachParticleParam (and to this count)");
 
 // ---- transforms --------------------------------------------------------------------------------
 

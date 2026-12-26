@@ -214,6 +214,42 @@ TEST_CASE("a particle system's direction is the scene's until something drives i
     CHECK(live.direction == glm::vec3(1.0f, 0.0f, 0.0f));
 }
 
+TEST_CASE("every parameter pointer a particle system keeps is one it registered, optional blocks included",
+          "[particles][params]") {
+    // The walk that unregisters a deleted particle node (forEachParticleParam in composition.cpp) is guarded by a
+    // static_assert on the struct's size. This is the other half: with every optional block on, each pointer in the
+    // struct is set and names a parameter of this system, so the walk has all of them to visit and none is orphaned.
+    avgen::scene::ParticleSystem sys;
+    sys.name = "full";
+    sys.latent.sdf = "shape";
+    sys.latent.tendons.curves = {{glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)}};
+    sys.latent.heat.enabled = true;
+    sys.shards.enabled = true;
+    sys.density.enabled = true;
+    sys.shape2d = avgen::scene::ParticleShape::Flake;
+    avgen::params::ParameterSet ps;
+    const auto p = avgen::scene::registerParticleParameters(ps, sys);
+    static_assert(sizeof(p) % sizeof(void*) == 0);
+    const void* const* slots = reinterpret_cast<const void* const*>(&p);
+    std::size_t set = 0;
+    for (std::size_t i = 0; i < sizeof(p) / sizeof(void*); ++i) {
+        set += slots[i] != nullptr ? 1U : 0U;
+    }
+    std::size_t registered = 0;
+    for (const avgen::params::IParameter* q : ps.ordered()) {
+        registered += q->path().starts_with("particles/full/") ? 1U : 0U;
+    }
+    CHECK(set == registered);
+    CHECK(registered > 0);
+    CHECK(p.latentCoherence != nullptr);
+    CHECK(p.tendonSpeed != nullptr);
+    CHECK(p.heatInject != nullptr);
+    CHECK(p.shardFraction != nullptr);
+    CHECK(p.densityWeight != nullptr);
+    CHECK(p.flakeTemper != nullptr);
+    CHECK(p.direction != nullptr);
+}
+
 TEST_CASE("an emitter far from the origin keeps its place through its parameters", "[particles][pass2]") {
     // The position's hard range was +-1000 m and clamped a campfire placed 1.35 km out (Art Pass 2, M1b).
     avgen::scene::ParticleSystem sys;
