@@ -63,6 +63,11 @@ struct PerformHost {
     std::function<void(int delta)> step; // -1 previous, +1 next
     // ADR-3343: the Output picture, asked once a frame while Perform shows, with the room it has (points).
     std::function<studio::PreviewView(float maxWidth, float maxHeight)> preview;
+    // ADR-3343: the projection Show setup starts and stops.
+    std::function<bool()> projecting;
+    std::function<bool()> canProject;
+    std::function<void()> startProjection;
+    std::function<void()> stopProjection;
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -110,6 +115,7 @@ private:
     void drawHeader();
     void drawMonitor();
     void drawPreview();
+    void drawProjectionButton(float width);
     void drawControls();
     void drawSetList();
     void drawGoLiveSheet();
@@ -125,6 +131,7 @@ private:
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;
     studio::HeldChord chord_;
+    studio::HeldChord stopProjectionHold_; // Stop takes the hold leaving takes
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;
     bool live_ = false;
