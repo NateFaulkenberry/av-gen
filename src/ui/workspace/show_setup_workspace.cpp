@@ -51,22 +51,26 @@ void ShowSetupWorkspace::draw(ImGuiID dockspace) {
     if (ImGui::Begin(kBodyWindow, nullptr,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16.0f);
+        const float left = ImGui::GetCursorPosX();
         const float width = std::min(kColumnWidth, ImGui::GetContentRegionAvail().x - 32.0f);
-        ImGui::BeginChild("##setup.column", ImVec2(width, 0.0f), ImGuiChildFlags_None);
-        if (host.setCompact) {
-            host.setCompact(true);
-        }
         const SetupFacts facts = host.facts ? host.facts() : SetupFacts{};
+        // The top of the page stays put while the sections scroll: the ways into a show, and the way out of a
+        // projection, are always in the same place.
+        ImGui::BeginChild("##setup.head", ImVec2(width, 0.0f), ImGuiChildFlags_AutoResizeY);
         {
             kit::StrongScope strong;
             ImGui::TextUnformatted("Show setup");
         }
         muted("Everything a show needs, set up before you go live. Nothing here changes the project's picture.");
         ImGui::Separator();
-
         drawGoLive(facts);
         ImGui::Separator();
-
+        ImGui::EndChild();
+        ImGui::SetCursorPosX(left);
+        ImGui::BeginChild("##setup.column", ImVec2(width, 0.0f), ImGuiChildFlags_None);
+        if (host.setCompact) {
+            host.setCompact(true);
+        }
         const SectionState setList = sectionState(SetupSection::SetList, facts);
         section("Set list", setList);
         drawSetList(setList);
@@ -172,6 +176,12 @@ void ShowSetupWorkspace::drawGoLive(const SetupFacts& facts) {
     ImGui::EndDisabled();
     if (!row.enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", row.reason.c_str());
+    }
+    if (host.drawProjectionButton) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!sectionState(SetupSection::Projection, facts).editable);
+        host.drawProjectionButton();
+        ImGui::EndDisabled();
     }
 }
 

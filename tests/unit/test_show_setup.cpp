@@ -40,12 +40,13 @@ TEST_CASE("Show setup is a page gated like Edit, left out of the switcher and th
     CHECK(sh::workspace(sh::WorkspaceId::Setup).kind == sh::WorkspaceKind::Page);
     CHECK(sh::workspace(sh::WorkspaceId::Setup).shortcutDigit == 0);
     CHECK_FALSE(sh::workspaceAvailability(sh::WorkspaceId::Setup, sh::WorkspaceContext{}).visible);
-    // Its command exists, is in the palette, and is not live-safe (Perform's palette never lists it).
+    // Its command exists and is live-safe: with a projection or an output running it is still the way to the page that
+    // closes them. Performance mode refuses it (above).
     bool found = false;
     for (const sh::Command& c : sh::studioCommands()) {
         if (c.id == sh::cmd::kShowSetup) {
             found = true;
-            CHECK_FALSE(c.liveSafe);
+            CHECK(c.liveSafe);
         }
     }
     CHECK(found);

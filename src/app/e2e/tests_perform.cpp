@@ -1,0 +1,347 @@
+// Studio E2E: a show (ADR-3343). The editor's viewpoint is moved by hand, the show is started with the keys a person
+// uses, and the frame drawn, its size and the picture under the monitor are checked; leaving puts the viewpoint back.
+
+#include "app/e2e/tests_common.hpp"
+
+#include "ui/studio/store.hpp"
+
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace avgen::app::e2e {
+
+namespace {
+
+constexpr const char* kCanvas = "###inspect.canvas";
+constexpr const char* kGoLive = "###perform.golive";
+constexpr const char* kPerform = "###perform.body";
+
+// The menu beside Perform has a picture for a label, so it is found by its id.
+Query byPartOfId(std::string window, std::string part) {
+    Query q = in(std::move(window), std::move(part));
+    q.fullLabel = true;
+    return q;
+}
+
+float apart(const std::array<float, 3>& a, const std::array<float, 3>& b) {
+    float sum = 0.0f;
+    for (std::size_t i = 0; i < 3; ++i) {
+        sum += (a[i] - b[i]) * (a[i] - b[i]);
+    }
+    return std::sqrt(sum);
+}
+
+void keep(Driver& d, const std::string& name, const Driver::Pose& p) {
+    for (std::size_t i = 0; i < 3; ++i) {
+        d.setNum(name + "e" + std::to_string(i), p.eye[i]);
+        d.setNum(name + "t" + std::to_string(i), p.target[i]);
+    }
+}
+
+Driver::Pose kept(Driver& d, const std::string& name) {
+    Driver::Pose p;
+    for (std::size_t i = 0; i < 3; ++i) {
+        p.eye[i] = static_cast<float>(d.num(name + "e" + std::to_string(i)));
+        p.target[i] = static_cast<float>(d.num(name + "t" + std::to_string(i)));
+    }
+    return p;
+}
+
+bool same(const Driver::Pose& a, const Driver::Pose& b) { return apart(a.eye, b.eye) < 0.01f && apart(a.target, b.target) < 0.01f; }
+
+std::string where(const Driver::Pose& p) { return fmt::format("({:.2f}, {:.2f}, {:.2f})", p.eye[0], p.eye[1], p.eye[2]); }
+
+} // namespace
+
+void addPerformTests(std::vector<TestDef>& out) {
+    out.push_back(
+        T("perform.shows-the-film", "perform", "A show draws the film's camera at the output's shape, and gives the viewpoint back")
+            .screen("Perform")
+            .component("camera, Output picture")
+            .expect("with the editor viewpoint moved away, going live draws the film's camera from the first picture, at "
+                    "the project's output shape, sharp at the size shown; leaving puts the viewpoint back where it was")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .step("on the film's camera", [](Driver& d) {
+                d.setViewportMode("film");
+                return StepResult::done();
+            })
+            .frames("settle", 20)
+            .step("note the film", [](Driver& d) {
+                keep(d, "film", d.drawnPose());
+                d.setViewportMode("editor");
+                return StepResult::done();
+            })
+            .frames("settle", 10)
+            .step("point at the picture", [](Driver& d) {
+                const auto c = d.canvasCentre();
+                return d.moveTo(c[0], c[1]);
+            })
+            .step("back away", [](Driver& d) { return d.holdKey("S", 30); })
+            .frames("settle", 20)
+            .check("the editor viewpoint is elsewhere", [](Driver& d) -> std::optional<std::string> {
+                keep(d, "editor", d.viewportPose());
+                if (same(kept(d, "editor"), kept(d, "film"))) {
+                    return std::string("holding S did not move the editor viewpoint");
+                }
+                return std::nullopt;
+            })
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", [](Driver& d) {
+                if (d.workspace() == "perform") {
+                    return StepResult::done("no sheet");
+                }
+                return d.click(in(kGoLive, "Go Live"));
+            })
+            .step("every picture is the film's", [](Driver& d) {
+                if (d.workspace() != "perform") {
+                    return StepResult::running("waiting for Perform");
+                }
+                if (!d.outputPicture().shown) {
+                    return StepResult::running("waiting for the Output picture");
+                }
+                if (!same(d.drawnPose(), kept(d, "film"))) {
+                    return StepResult::fail(fmt::format("Output shows the camera at {}, the film's is at {}",
+                                                        where(d.drawnPose()), where(kept(d, "film"))));
+                }
+                return StepResult::done();
+            })
+            .frames("settle", 40)
+            .check("the film's camera", [](Driver& d) -> std::optional<std::string> {
+                if (!same(d.drawnPose(), kept(d, "film"))) {
+                    return fmt::format("the show draws the camera at {}, the film's is at {}", where(d.drawnPose()),
+                                       where(kept(d, "film")));
+                }
+                return std::nullopt;
+            })
+            .check("the output's shape, sharp", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.outputPicture();
+                const auto frame = d.outputFrame();
+                if (!p.shown) {
+                    return std::string("no Output picture");
+                }
+                const double aspect = static_cast<double>(p.width) / p.height;
+                const double wanted = static_cast<double>(frame[0]) / frame[1];
+                if (std::abs(aspect - wanted) > 0.01) {
+                    return fmt::format("the picture is {}x{}; the output frame is {}x{}", p.width, p.height, frame[0],
+                                       frame[1]);
+                }
+                const double need = std::min(static_cast<double>(p.pixelsWide), static_cast<double>(frame[0]));
+                if (static_cast<double>(p.width) < need - 4.0) {
+                    return fmt::format("{} pixels of picture are stretched over {:.0f} on screen", p.width, p.pixelsWide);
+                }
+                return std::nullopt;
+            })
+            .capture("perform-output")
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .step("back in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .frames("settle", 30)
+            .check("the viewpoint is back where it was", [](Driver& d) -> std::optional<std::string> {
+                if (d.viewportMode() != "editor") {
+                    return fmt::format("the viewport now shows the \"{}\" view", d.viewportMode());
+                }
+                if (!same(d.viewportPose(), kept(d, "editor"))) {
+                    return fmt::format("the editor viewpoint was at {} and is at {}", where(kept(d, "editor")),
+                                       where(d.viewportPose()));
+                }
+                return std::nullopt;
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .take());
+
+    // ---- the projection from inside a show ------------------------------------------------------------------------
+    const auto goLive = [](Driver& d) {
+        if (d.workspace() == "perform") {
+            return StepResult::done("already");
+        }
+        return d.seq({[](Driver& x) { return x.key("Cmd+Shift+L"); }, [](Driver& x) { return x.wait(6); },
+                      [](Driver& x) { return x.click(in(kGoLive, "Go Live")); }});
+    };
+    // The longest frame from just before the press until 30 frames after it, as the window opens or closes.
+    const auto watchFrames = [](Driver& d) {
+        d.resetWorstFrame();
+        return StepResult::done();
+    };
+    const auto worstFrame = [](const std::string& what) {
+        return [what](Driver& d) {
+            d.note(fmt::format("longest frame {}: {:.1f} ms", what, d.worstFrameMs()));
+            return StepResult::done(fmt::format("{:.1f} ms", d.worstFrameMs()));
+        };
+    };
+    const auto holdStop = [](Driver& d) {
+        const Item* stop = d.find(in(kPerform, "Stop projection"));
+        if (stop == nullptr) {
+            return d.projecting() ? StepResult::fail("no Stop projection button") : StepResult::done();
+        }
+        const float x = (stop->rect.x0 + stop->rect.x1) * 0.5f;
+        const float y = (stop->rect.y0 + stop->rect.y1) * 0.5f;
+        return d.drag(x, y, x, y, 120);
+    };
+    const auto leaveShow = [](Driver& d) {
+        if (d.anyModal()) {
+            return d.click(in("###perform.rides", "Keep These Values"));
+        }
+        return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+    };
+    const auto stillOn = [](Driver& d) -> std::optional<std::string> {
+        if (d.workspace() != "perform" || !d.store().show.performanceMode) {
+            return std::string("the show ended");
+        }
+        return std::nullopt;
+    };
+
+    out.push_back(
+        T("perform.projection", "perform", "The projection starts and stops from inside a show, and the show goes on")
+            .screen("Perform")
+            .component("Start projection")
+            .expect("Start opens the projection Show setup opens; a tap on Stop does nothing and holding it closes the "
+                    "window; the show stays on, the camera is the film's and the Output picture returns; Show setup "
+                    "shows the same state; holding the leave chord works from the projection window")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("one screen, windowed", [](Driver& d) {
+                d.chooseWindowedProjection();
+                return StepResult::done();
+            })
+            .step("go live", goLive)
+            .waitFor("in Perform with a picture", [](Driver& d) { return d.outputPicture().shown; }, "the Output picture")
+            .frames("settle", 20)
+            .step("note the camera", [](Driver& d) {
+                keep(d, "show", d.drawnPose());
+                return StepResult::done();
+            })
+            .step("time the opening", watchFrames)
+            .click("Start projection", in(kPerform, "Start projection"))
+            .frames("open", 30)
+            .step("the opening", worstFrame("opening the projection"))
+            .waitFor("the projection is open", [](Driver& d) { return d.projecting(); }, "the projection")
+            .check("the show is still on", stillOn)
+            .check("the same camera", [](Driver& d) -> std::optional<std::string> {
+                return same(d.drawnPose(), kept(d, "show")) ? std::nullopt
+                                                           : std::optional<std::string>("the camera changed");
+            })
+            .check("the performer still sees the picture", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.outputPicture();
+                if (!p.shown) {
+                    return std::string("Output shows no picture while projecting");
+                }
+                return p.width > 0 && p.height > 0 ? std::nullopt : std::optional<std::string>("an empty picture");
+            })
+            .capture("perform-projecting")
+            .click("tap Stop", in(kPerform, "Stop projection"))
+            .frames("settle", 20)
+            .check("a tap does not stop it", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::nullopt : std::optional<std::string>("a single click stopped the projection");
+            })
+            .step("time the closing", watchFrames)
+            .step("hold Stop", holdStop)
+            .frames("closed", 30)
+            .step("the closing", worstFrame("closing the projection"))
+            .check("it stopped", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::optional<std::string>("holding Stop left the projection open") : std::nullopt;
+            })
+            .check("the show is still on", stillOn)
+            .waitFor("the Output picture is back", [](Driver& d) { return d.outputPicture().shown; }, "the Output picture")
+            .check("the same camera", [](Driver& d) -> std::optional<std::string> {
+                return same(d.drawnPose(), kept(d, "show")) ? std::nullopt
+                                                           : std::optional<std::string>("the camera changed");
+            })
+            .click("Start again", in(kPerform, "Start projection"))
+            .frames("open", 30)
+            .step("hold the leave chord in the projection window",
+                  [](Driver& d) { return d.holdKeyInProjection("Cmd+Shift+L", 150); })
+            .frames("settle", 20)
+            .check("the show was left", [](Driver& d) -> std::optional<std::string> {
+                return d.workspace() == "perform" ? std::optional<std::string>("still in Perform") : std::nullopt;
+            })
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .check("still projecting", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::nullopt : std::optional<std::string>("leaving closed the projection");
+            })
+            // Outside the show with the projection open: Show setup is still the way in, and Stop is in plain sight,
+            // where Start was. What a show blocks on that page stays blocked.
+            .click("the Perform menu", byPartOfId(kProjectBar, "##perform-menu"))
+            .frames("open", 4)
+            .check("Show setup is offered while projecting", [](Driver& d) -> std::optional<std::string> {
+                const Item* item = d.find(in("##Popup_", "Show setup"));
+                if (item == nullptr || item->disabled) {
+                    return std::string("Show setup is greyed out while a projection is running");
+                }
+                return std::nullopt;
+            })
+            .click("Show setup", in("##Popup_", "Show setup"))
+            .frames("settle", 20)
+            .check("Stop is in plain sight", [](Driver& d) -> std::optional<std::string> {
+                const Item* stop = d.find(in("###setup.body", "Stop projection"));
+                if (stop == nullptr) {
+                    return std::string("no Stop projection in sight on Show setup");
+                }
+                d.setNum("stopX", stop->rect.x0);
+                d.setNum("stopY", stop->rect.y0);
+                return std::nullopt;
+            })
+            .check("the set list stays closed to a show", [](Driver& d) -> std::optional<std::string> {
+                const Item* add = d.find(in("###setup.body", "Add the open project"));
+                return add != nullptr && add->disabled
+                           ? std::nullopt
+                           : std::optional<std::string>("the set list can be changed during a show");
+            })
+            .capture("show-setup-projecting")
+            .click("stop it from Show setup", in("###setup.body", "Stop projection"))
+            .frames("closed", 20)
+            .check("Start is where Stop was", [](Driver& d) -> std::optional<std::string> {
+                if (d.projecting()) {
+                    return std::string("Stop projection left the projection open");
+                }
+                const Item* start = d.find(in("###setup.body", "Start projection"));
+                if (start == nullptr) {
+                    return std::string("no Start projection in sight");
+                }
+                if (std::abs(start->rect.x0 - d.num("stopX")) > 1.0 || std::abs(start->rect.y0 - d.num("stopY")) > 1.0) {
+                    return fmt::format("Stop was at ({:.0f}, {:.0f}), Start is at ({:.0f}, {:.0f})", d.num("stopX"),
+                                       d.num("stopY"), start->rect.x0, start->rect.y0);
+                }
+                return std::nullopt;
+            })
+            .click("start it from Show setup", in("###setup.body", "Start projection"))
+            .frames("open", 30)
+            .check("Show setup says it is running", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() && d.present(in("###setup.body", "Stop projection"))
+                           ? std::nullopt
+                           : std::optional<std::string>("Show setup does not show a running projection");
+            })
+            .step("go live with it open", goLive)
+            .waitFor("in Perform", [](Driver& d) { return d.workspace() == "perform"; }, "Perform")
+            .frames("settle", 20)
+            .check("Perform offers Stop", [](Driver& d) -> std::optional<std::string> {
+                return d.present(in(kPerform, "Stop projection"))
+                           ? std::nullopt
+                           : std::optional<std::string>("Perform does not show the projection Show setup started");
+            })
+            .step("hold Stop there", holdStop)
+            .frames("closed", 10)
+            .check("stopped", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::optional<std::string>("still projecting") : std::nullopt;
+            })
+            .check("the show is still on", stillOn)
+            .cleanup("stop and leave", [](Driver& d) {
+                if (d.workspace() == "perform") {
+                    return d.click(in(kPerform, "Leave Perform"));
+                }
+                return StepResult::done();
+            })
+            .take());
+}
+
+} // namespace avgen::app::e2e

@@ -61,13 +61,28 @@ struct PerformHost {
     std::function<studio::SetListView()> setList;
     std::function<void(int index)> cue;
     std::function<void(int delta)> step; // -1 previous, +1 next
-    // ADR-2424 (F-4): the output preview's decision and small texture, asked once a frame while Perform shows.
-    std::function<studio::PreviewView()> preview;
+    // ADR-3343: the Output picture, asked once a frame while Perform shows, with the room it has (points).
+    std::function<studio::PreviewView(float maxWidth, float maxHeight)> preview;
+    // ADR-3343: the projection Show setup starts and stops.
+    std::function<bool()> projecting;
+    std::function<bool()> canProject;
+    std::function<void()> startProjection;
+    std::function<void()> stopProjection;
     kit::ModalPolicy* modals = nullptr;
 };
 
 class PerformWorkspace {
 public:
+    // What the Output picture was this frame: the texels drawn and the size they were drawn at (points).
+    struct ShownPicture {
+        bool shown = false;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        float shownWidth = 0.0f;
+        float shownHeight = 0.0f;
+    };
+    [[nodiscard]] const ShownPicture& shownPicture() const { return picture_; }
+
     PerformWorkspace(session::SessionClient& client, studio::StudioStore& store, app::PerformController& controller,
                      studio::EnginePerformerPort& port)
         : client_(&client), store_(&store), controller_(&controller), port_(&port), controls_(port) {}
@@ -100,11 +115,13 @@ private:
     void drawHeader();
     void drawMonitor();
     void drawPreview();
+    void drawProjectionButton(float width);
     void drawControls();
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 
+    ShownPicture picture_;
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;
@@ -114,6 +131,7 @@ private:
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;
     studio::HeldChord chord_;
+    studio::HeldChord stopProjectionHold_; // Stop takes the hold leaving takes
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;
     bool live_ = false;

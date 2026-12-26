@@ -6,6 +6,7 @@
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
+#include "ui/workspace/perform_workspace.hpp"
 #include "gpu/readback.hpp"
 #include "params/parameter.hpp"
 #include "scene/composition.hpp"
@@ -473,7 +474,7 @@ void Driver::pushFrame(std::vector<Input> frame) { queue_.push_back(std::move(fr
 
 void Driver::feed(const Input& in) {
     SDL_Event e{};
-    const std::uint32_t win = app_.window_->id();
+    const std::uint32_t win = in.window != 0 ? in.window : app_.window_->id();
     switch (in.kind) {
     case Input::Kind::Move:
         pointerX_ = in.x;
@@ -915,6 +916,41 @@ StepResult Driver::holdKey(const std::string& chord, int frames) {
     return gesture("holding keys");
 }
 
+StepResult Driver::holdKeyInProjection(const std::string& chord, int frames) {
+    if (phase_ == 0) {
+        std::uint32_t projection = 0;
+        int count = 0;
+        if (SDL_Window** windows = SDL_GetWindows(&count); windows != nullptr) {
+            for (int i = 0; i < count; ++i) {
+                if (windows[i] != app_.window_->handle()) {
+                    projection = SDL_GetWindowID(windows[i]);
+                }
+            }
+            SDL_free(windows);
+        }
+        const Chord c = parseChord(chord);
+        if (projection == 0 || c.key == 0) {
+            return StepResult::fail("there is no projection window to type into");
+        }
+        Input down;
+        down.kind = Input::Kind::Key;
+        down.key = static_cast<int>(c.key);
+        down.mods = c.mods;
+        down.window = projection;
+        Input up = down;
+        up.down = false;
+        pushFrame({down});
+        for (int i = 0; i < frames; ++i) {
+            pushFrame({});
+        }
+        pushFrame({up});
+        pushFrame({});
+        phase_ = 1;
+        return StepResult::running("holding " + chord);
+    }
+    return gesture("holding keys");
+}
+
 StepResult Driver::scroll(float x, float y, float notches, int events) {
     if (phase_ == 0) {
         Input m;
@@ -1296,6 +1332,40 @@ Driver::Pose Driver::viewportPose() const {
     return {{p.eye.x, p.eye.y, p.eye.z}, {p.target.x, p.target.y, p.target.z}};
 }
 
+Driver::Pose Driver::drawnPose() const {
+    const scene::Camera& c = app_.engine_->scene().camera;
+    return {{c.position.x, c.position.y, c.position.z}, {c.target.x, c.target.y, c.target.z}};
+}
+
+Driver::OutputPicture Driver::outputPicture() const {
+    OutputPicture out;
+    if (app_.perform_ != nullptr) {
+        const auto& p = app_.perform_->shownPicture();
+        const float scale = std::max(app_.window_->pixelScale(), 1e-3f);
+        out = {p.shown, p.width, p.height, p.shownWidth * scale, p.shownHeight * scale};
+    }
+    return out;
+}
+
+bool Driver::projecting() const { return app_.projection_.active(); }
+
+void Driver::chooseWindowedProjection() {
+    auto& pj = app_.settings_.projection;
+    pj.fullscreen = false;
+    pj.windowWidth = 640;
+    pj.windowHeight = 360;
+    for (const auto& d : platform::Window::displays()) {
+        if (d.primary) {
+            pj.display = d.name;
+        }
+    }
+}
+
+std::array<std::uint32_t, 2> Driver::outputFrame() const {
+    const RenderSettings& s = app_.engine_->renderSettings();
+    return {s.width, s.height};
+}
+
 Driver::TransportNow Driver::transportNow() const {
     const TransportSnapshot s = app_.engine_->transport().snapshot();
     return {s.playing(), s.positionSeconds, s.durationSeconds, s.rate, s.loop.enabled};
@@ -1451,6 +1521,11 @@ StepResult Driver::seq(const std::vector<StepFn>& parts) {
 
 void Driver::step() {
     ++frames_;
+    const auto frameAt = std::chrono::steady_clock::now();
+    if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
+        worstFrameMs_ = std::max(worstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count());
+    }
+    lastFrameAt_ = frameAt;
     if (!started_) {
         started_ = true;
         runBegan_ = std::chrono::steady_clock::now();

@@ -453,7 +453,6 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/output_manager.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager_gpu.cpp"
         # ADR-2424 (F-4): the Perform output preview's GPU half and its budget logic.
-        "${CMAKE_SOURCE_DIR}/src/app/perform_preview.cpp"
         "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp"
         # ADR-764: a proposed plan's preview stills, rendered from a scratch copy.
         "${CMAKE_SOURCE_DIR}/src/app/director_stills.cpp"

@@ -89,6 +89,7 @@ void addInventoryTests(std::vector<TestDef>& out);
 void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);
 void addInspectTests(std::vector<TestDef>& out);
+void addPerformTests(std::vector<TestDef>& out); // ADR-3343
 void addTimelineTests(std::vector<TestDef>& out); // ADR-2900
 void addModulationTests(std::vector<TestDef>& out); // ADR-2980
 void addFileAccessTests(std::vector<TestDef>& out); // ADR-3085..3089

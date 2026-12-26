@@ -1,14 +1,10 @@
 #pragma once
 
-// The Perform output preview, as logic (ADR-2424; Studio UI overhaul plan Phase F, piece F-4). ImGui-free and GPU-free: the
-// GPU half is `app::PerformPreview`, which blits the live target into a small texture; this file decides *whether* the
-// preview may run, how big it is, how often it is refreshed, and what Perform says instead when it may not.
+// The Perform Output picture, as logic (ADR-3343). ImGui-free and GPU-free.
 //
-// The rule it protects is "nothing may cost the show a frame":
-//   * the budget is 0.2 ms per refresh (CPU encode and submit, plus the pass's GPU time when the adapter can time it);
-//   * the cost of the last 60 refreshes is kept; when their median is over budget the preview is switched off for the rest
-//     of the show (latched, so it cannot flap in and out of a struggling show), and Perform shows a placeholder;
-//   * with an output window open the picture is on that output and the preview does not run at all.
+// Perform draws the live target itself, so what has to be decided is whether there is a picture to draw, and what size
+// the live target is while Perform is on screen: the project's output frame shape, at the pixels the panel covers, never
+// above the output frame; the whole output frame when something outside Studio is shown it.
 
 #include <cstddef>
 #include <cstdint>
@@ -17,14 +13,7 @@
 
 namespace avgen::ui::studio {
 
-inline constexpr double kPreviewBudgetMs = 0.2;
-inline constexpr std::size_t kPreviewWindow = 60;
-// The preview refreshes on every second frame: a monitor does not need 60 Hz, and it halves the cost.
-inline constexpr std::uint64_t kPreviewEveryFrames = 2;
-// The largest size of the small texture; the live target's aspect is kept.
-inline constexpr std::uint32_t kPreviewMaxWidth = 640;
-inline constexpr std::uint32_t kPreviewMaxHeight = 360;
-
+// Frame times in a few numbers, for the frame-time probe.
 struct CostSummary {
     std::size_t samples = 0;
     double median = 0.0;
@@ -33,49 +22,16 @@ struct CostSummary {
 };
 [[nodiscard]] CostSummary summarise(std::vector<double> samples);
 
-// The rolling cost of the preview's refreshes, and the latch.
-class PreviewBudget {
-public:
-    explicit PreviewBudget(double budgetMs = kPreviewBudgetMs, std::size_t window = kPreviewWindow)
-        : budgetMs_(budgetMs), window_(window) {}
-    // One refresh's total cost in ms.
-    // `latch` false keeps the sample for the caption without ever tripping the over-budget latch (measuring runs).
-    void add(double ms, bool latch = true);
-    // Latched once a full window's median is over the budget; only `reset` (a new show) clears it.
-    [[nodiscard]] bool over() const { return over_; }
-    [[nodiscard]] CostSummary recent() const; // over the window
-    [[nodiscard]] double budgetMs() const { return budgetMs_; }
-    void reset();
-
-private:
-    double budgetMs_;
-    std::size_t window_;
-    std::vector<double> ring_;
-    std::size_t next_ = 0;
-    bool over_ = false;
-};
-
 enum class PreviewMode : std::uint8_t {
-    Live,        // the small texture is current: draw it
-    OnOutput,    // an output window is open: the picture is there
-    OverBudget,  // the preview exceeded its budget and is off for this show
-    Waiting,     // no frame has been copied yet
+    Live,    // the live target holds the film at the shape shown: draw it, whatever else is being shown it
+    Waiting, // no film frame of that shape yet
 };
 
-struct PreviewInputs {
-    std::size_t outputsOpen = 0;
-    std::size_t firstOutputNumber = 0; // 1-based, the first open output's place in the project's list
-    bool overBudget = false;
-    bool hasFrame = false;
-};
 struct PreviewDecision {
     PreviewMode mode = PreviewMode::Waiting;
-    std::size_t output = 0;
-    // Whether the GPU half should refresh the texture this frame (Live and Waiting only, and only on a due frame).
-    [[nodiscard]] bool shouldRefresh(std::uint64_t frameIndex) const;
 };
-[[nodiscard]] PreviewDecision decidePreview(const PreviewInputs& in);
-// "picture is on output 2", "preview off: over its 0.2 ms budget", "waiting for a frame"; empty for Live.
+[[nodiscard]] PreviewDecision decidePreview(bool pictureReady);
+// "waiting for a frame"; empty for Live.
 [[nodiscard]] std::string previewPlaceholder(const PreviewDecision& d);
 
 struct PreviewSize {
@@ -83,16 +39,22 @@ struct PreviewSize {
     std::uint32_t height = 0;
     [[nodiscard]] bool operator==(const PreviewSize&) const = default;
 };
-// The live target's aspect inside kPreviewMaxWidth x kPreviewMaxHeight; never larger than the target itself.
-[[nodiscard]] PreviewSize previewSizeFor(std::uint32_t targetWidth, std::uint32_t targetHeight);
+// The live target's size for Perform. `published`: an output or a share is shown it, so it is the output frame. Otherwise
+// the output frame's shape inside the panel's pixels, never above the frame. Zero when the frame or the panel is unknown.
+[[nodiscard]] PreviewSize performTargetSize(PreviewSize frame, double panelWidth, double panelHeight, bool published);
+// Whether two sizes have one shape, to within a pixel of rounding.
+[[nodiscard]] bool sameShape(PreviewSize a, PreviewSize b);
+// Whether a target of `current` serves for `wanted`: the same shape, not smaller, not much larger. So a panel that
+// changes by a line of text does not rebuild the renderer's targets in the middle of a show.
+[[nodiscard]] bool keepTarget(PreviewSize current, PreviewSize wanted);
 
-// What Perform draws: the decision, the small texture (an ImGui texture id) and its numbers.
+// What Perform draws.
 struct PreviewView {
     PreviewDecision decision;
-    std::uint64_t texture = 0;
-    std::uint32_t width = 0;
+    std::uint64_t texture = 0; // an ImGui texture id
+    std::uint32_t width = 0;   // its texels
     std::uint32_t height = 0;
-    CostSummary cost; // the budget window, for the caption
+    PreviewSize frame;         // the shape of the picture's place: the output frame, or the projection window's
 };
 
 } // namespace avgen::ui::studio

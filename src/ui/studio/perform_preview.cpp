@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fmt/format.h>
+#include <cstdlib>
 
 namespace avgen::ui::studio {
 
@@ -22,71 +22,43 @@ CostSummary summarise(std::vector<double> samples) {
     return s;
 }
 
-void PreviewBudget::add(double ms, bool latch) {
-    if (!(ms >= 0.0)) {
-        return; // a cost that could not be measured is not a sample
-    }
-    if (ring_.size() < window_) {
-        ring_.push_back(ms);
-    } else {
-        ring_[next_] = ms;
-    }
-    next_ = (next_ + 1) % window_;
-    if (latch && ring_.size() >= window_ && summarise(ring_).median > budgetMs_) {
-        over_ = true;
-    }
-}
-
-CostSummary PreviewBudget::recent() const {
-    return summarise(ring_);
-}
-
-void PreviewBudget::reset() {
-    ring_.clear();
-    next_ = 0;
-    over_ = false;
-}
-
-bool PreviewDecision::shouldRefresh(std::uint64_t frameIndex) const {
-    if (mode != PreviewMode::Live && mode != PreviewMode::Waiting) {
-        return false;
-    }
-    // While waiting the first copy is taken at once.
-    return mode == PreviewMode::Waiting || frameIndex % kPreviewEveryFrames == 0;
-}
-
-PreviewDecision decidePreview(const PreviewInputs& in) {
-    PreviewDecision d;
-    if (in.outputsOpen > 0) {
-        d.mode = PreviewMode::OnOutput;
-        d.output = in.firstOutputNumber == 0 ? 1 : in.firstOutputNumber;
-    } else if (in.overBudget) {
-        d.mode = PreviewMode::OverBudget;
-    } else {
-        d.mode = in.hasFrame ? PreviewMode::Live : PreviewMode::Waiting;
-    }
-    return d;
+PreviewDecision decidePreview(bool pictureReady) {
+    return {pictureReady ? PreviewMode::Live : PreviewMode::Waiting};
 }
 
 std::string previewPlaceholder(const PreviewDecision& d) {
-    switch (d.mode) {
-    case PreviewMode::Live: return {};
-    case PreviewMode::OnOutput: return fmt::format("picture is on output {}", d.output);
-    case PreviewMode::OverBudget:
-        return fmt::format("preview off: it went over its {:.1f} ms budget, so the show keeps the time", kPreviewBudgetMs);
-    case PreviewMode::Waiting: return "waiting for a frame";
-    }
-    return {};
+    return d.mode == PreviewMode::Waiting ? std::string("waiting for a frame") : std::string();
 }
 
-PreviewSize previewSizeFor(std::uint32_t targetWidth, std::uint32_t targetHeight) {
-    if (targetWidth == 0 || targetHeight == 0) {
+PreviewSize performTargetSize(PreviewSize frame, double panelWidth, double panelHeight, bool published) {
+    if (frame.width == 0 || frame.height == 0) {
         return {};
     }
-    const double scale = std::min({1.0, static_cast<double>(kPreviewMaxWidth) / targetWidth,
-                                   static_cast<double>(kPreviewMaxHeight) / targetHeight});
-    const auto even = [](double v) { return std::max<std::uint32_t>(2, static_cast<std::uint32_t>(std::lround(v / 2.0)) * 2); };
-    return {even(targetWidth * scale), even(targetHeight * scale)};
+    if (published) {
+        return frame;
+    }
+    if (panelWidth < 1.0 || panelHeight < 1.0) {
+        return {};
+    }
+    const double scale = std::min({1.0, panelWidth / frame.width, panelHeight / frame.height});
+    const auto side = [scale](std::uint32_t v) {
+        return std::max<std::uint32_t>(16, static_cast<std::uint32_t>(std::lround(v * scale)));
+    };
+    return {side(frame.width), side(frame.height)};
+}
+
+bool sameShape(PreviewSize a, PreviewSize b) {
+    if (a.width == 0 || a.height == 0 || b.width == 0 || b.height == 0) {
+        return false;
+    }
+    const auto x = static_cast<std::int64_t>(a.width) * b.height;
+    const auto y = static_cast<std::int64_t>(a.height) * b.width;
+    return std::llabs(x - y) <= static_cast<std::int64_t>(std::max({a.width, a.height, b.width, b.height}));
+}
+
+bool keepTarget(PreviewSize current, PreviewSize wanted) {
+    return sameShape(current, wanted) && current.width + 2 >= wanted.width &&
+           current.width <= wanted.width + wanted.width / 4;
 }
 
 } // namespace avgen::ui::studio
