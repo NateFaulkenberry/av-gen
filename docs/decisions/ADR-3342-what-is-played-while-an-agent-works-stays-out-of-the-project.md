@@ -48,7 +48,7 @@ A recording of a performance (ADR-3336, ADR-3338) takes its input before the lay
   person is playing. The frame thread only takes the project document it is built from; a worker writes it out, loads it
   and evaluates it. The read waits on the caller's own thread (`api::Session::call`) and then runs; a caller that is the
   frame thread is told to ask again. So the first read after an edit answers late, by the time a load takes.
-- Taking that document costs the frame thread about 8 ms on the largest example scene (glowmere-valley-3, CPU, a busy
+- Taking that document costs the frame thread 8 to 14 ms on the largest example scene (glowmere-valley-3, CPU, a busy
   machine), once after an edit that is followed by a read; the load there took 3 to 4 seconds. The document carries the
   scene inline, because comparing it with the scene file cost another 6 ms.
 - While it is held it is a second copy of the project in memory. It is let go, away from the frame thread, when the agent
