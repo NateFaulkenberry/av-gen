@@ -28,6 +28,7 @@
 // cases the scene's hash is what it was. The call runs in the Session's transaction, implicit or the
 // caller's, whose snapshot already covers the composition (ADR-2153).
 
+#include "api/version.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
 #include "ai/transaction.hpp"
@@ -50,7 +51,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <atomic>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -978,6 +981,32 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
              {"parametersRemoved", std::move(disappeared)},
              {"overrides", json{{"kept", outcome->kept}, {"yielded", outcome->yielded}, {"dropped", outcome->dropped}}},
              {"findings", json::array()}};
+    // A tint that was just written and will not show is said, not left for a render to find.
+    json warnings = json::array();
+    std::set<std::size_t> nodesSeen;
+    for (const json& change : out["changed"]) {
+        if (!after.contains("nodes")) {
+            break;
+        }
+        const std::string path = change.value("path", std::string{});
+        if (!path.starts_with("/nodes/")) {
+            continue;
+        }
+        std::size_t index = 0;
+        const char* begin = path.data() + 7;
+        const auto [end, error] = std::from_chars(begin, path.data() + path.size(), index);
+        const std::string_view rest(end, static_cast<std::size_t>(path.data() + path.size() - end));
+        if (error != std::errc{} || !(rest.empty() || rest.starts_with("/tint")) || index >= after["nodes"].size() ||
+            !after["nodes"][index].contains("tint") || !nodesSeen.insert(index).second) {
+            continue;
+        }
+        if (auto why = engine.composition()->tintWithoutEffect(after["nodes"][index].value("name", std::string{}))) {
+            warnings.push_back(std::move(*why));
+        }
+    }
+    if (!warnings.empty()) {
+        out["warnings"] = std::move(warnings);
+    }
     return ToolResult::ok(std::move(out), fmt::format("patched the scene: {} operation(s), {} path(s) changed",
                                                       patch.size(), changedCount));
 }
@@ -1392,9 +1421,194 @@ void add(ai::ToolRegistry& r, std::string name, std::string title, std::string d
     tool.definition.inputSchema = std::move(input);
     tool.definition.outputSchema = std::move(output);
     tool.definition.annotations = std::move(annotations);
-    tool.definition.since = 2;
+    tool.definition.since = tool.definition.name == "document.read" ? kApiLevel : 2;
     tool.execute = std::move(fn);
     r.add(std::move(tool));
+}
+
+// The scene or project document as the engine would write it now. A value: the refusal, when there is none.
+std::optional<ToolResult> currentDocument(const std::string& which, ai::ToolContext& ctx, json& content) {
+    app::Engine& engine = ctx.engine();
+    if (which == "scene") {
+        const scene::Composition* comp = engine.composition();
+        if (comp == nullptr) {
+            return ToolResult::failure(ToolErrorCode::FailedPrecondition, "no composition is loaded",
+                                       "project.create {scene: \"empty\"} or open a project with a scene");
+        }
+        content = comp->toJson();
+        return std::nullopt;
+    }
+    // Built for the project's own path (asset paths relative to its folder), or a scratch path when it was never saved.
+    // projectDocument writes nothing.
+    const ScratchDir scratch;
+    const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
+    content = engine.projectDocument(at);
+    // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only when the
+    // list differs from the scene's own, so a read that took the saved document alone would hide an effect the scene file
+    // declares, and a whole-list patch built from it would drop that effect.
+    if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
+        content["effects"] = live;
+    }
+    return std::nullopt;
+}
+
+// ---- document.read ----------------------------------------------------------------------------------------------------
+
+constexpr std::size_t kMaxReadPointers = 32;
+constexpr std::size_t kShortMember = 200; // a member this small is shown inside a shortened object or array
+constexpr std::size_t kFirstItems = 20;   // the items a shortened array shows
+
+std::size_t jsonSize(const json& v) { return v.dump(-1, ' ', false, json::error_handler_t::replace).size(); }
+
+// At most `n` bytes of `text`, cut between UTF-8 characters.
+std::string cutText(const std::string& text, std::size_t n) {
+    if (text.size() <= n) {
+        return text;
+    }
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0U) == 0x80U) {
+        --n;
+    }
+    return text.substr(0, n) + " ...";
+}
+
+// What stands for a member too long to show: what it is, and its name when it has one.
+json memberNote(const json& v) {
+    if (v.is_object()) {
+        const auto name = v.find("name");
+        return name != v.end() && name->is_string()
+                   ? fmt::format("<object '{}', {} keys>", cutText(name->get<std::string>(), 60), v.size())
+                   : fmt::format("<object, {} keys>", v.size());
+    }
+    if (v.is_array()) {
+        return fmt::format("<array, {} items>", v.size());
+    }
+    return cutText(v.get<std::string>(), kShortMember);
+}
+
+std::string escapeKey(const std::string& key) {
+    std::string out;
+    for (const char c : key) {
+        out += c == '~' ? std::string("~0") : c == '/' ? std::string("~1") : std::string(1, c);
+    }
+    return out;
+}
+
+json readPointer(const json& document, const std::string& pointer, std::size_t budget) {
+    json out{{"pointer", pointer}, {"found", false}};
+    const json* at = &document;
+    std::string reached;
+    for (std::size_t from = 0; from < pointer.size();) {
+        const std::size_t next = std::min(pointer.find('/', from + 1), pointer.size());
+        const std::string written = pointer.substr(from + 1, next - from - 1);
+        std::string token;
+        for (std::size_t i = 0; i < written.size(); ++i) {
+            if (written[i] == '~' && i + 1 < written.size()) {
+                token += written[++i] == '1' ? '/' : '~';
+            } else {
+                token += written[i];
+            }
+        }
+        const json* child = nullptr;
+        if (at->is_object()) {
+            if (const auto it = at->find(token); it != at->end()) {
+                child = &*it;
+            }
+        } else if (at->is_array() && !token.empty() && token.size() < 10 &&
+                   token.find_first_not_of("0123456789") == std::string::npos) {
+            if (const std::size_t i = std::stoul(token); i < at->size()) {
+                child = &(*at)[i];
+            }
+        }
+        if (child == nullptr) {
+            out["reached"] = reached;
+            out["nearest"] = reached;
+            if (at->is_object()) {
+                std::vector<std::string> all;
+                json keys = json::array();
+                std::size_t used = 0;
+                for (const auto& [key, value] : at->items()) {
+                    all.push_back(key);
+                    if ((used += key.size() + 3) <= budget) {
+                        keys.push_back(key);
+                    }
+                }
+                if (const auto near = nearKeys(all, token); !near.empty()) {
+                    out["nearest"] = reached + "/" + escapeKey(near.front());
+                }
+                out["keys"] = std::move(keys);
+            } else if (at->is_array()) {
+                out["length"] = at->size();
+            }
+            return out;
+        }
+        at = child;
+        reached = pointer.substr(0, next);
+        from = next;
+    }
+    out["found"] = true;
+    out["type"] = at->is_object()    ? "object"
+                  : at->is_array()   ? "array"
+                  : at->is_string()  ? "string"
+                  : at->is_boolean() ? "boolean"
+                  : at->is_number()  ? "number"
+                                     : "null";
+    if (at->is_array()) {
+        out["length"] = at->size();
+    }
+    if (jsonSize(*at) <= budget) {
+        out["value"] = *at;
+        return out;
+    }
+    out["shortened"] = true;
+    std::size_t used = 0;
+    const auto member = [&](const json& v) { return jsonSize(v) <= std::min(kShortMember, budget) ? v : memberNote(v); };
+    if (at->is_string()) {
+        out["length"] = at->get_ref<const std::string&>().size();
+        out["value"] = cutText(at->get<std::string>(), budget);
+    } else if (at->is_array()) {
+        json names = json::array();
+        for (const json& item : *at) {
+            const auto name = item.is_object() ? item.find("name") : item.end();
+            if (!item.is_object() || name == item.end() || !name->is_string()) {
+                break;
+            }
+            json entry = cutText(name->get<std::string>(), 60);
+            if ((used += jsonSize(entry) + 1) > budget / 2) {
+                break;
+            }
+            names.push_back(std::move(entry));
+        }
+        if (!names.empty()) {
+            out["names"] = std::move(names);
+        }
+        json first = json::array();
+        for (std::size_t i = 0; i < at->size() && i < kFirstItems; ++i) {
+            json shown = member((*at)[i]);
+            if ((used += jsonSize(shown) + 1) > budget) {
+                break;
+            }
+            first.push_back(std::move(shown));
+        }
+        out["value"] = std::move(first);
+    } else if (at->is_object()) {
+        json shown = json::object();
+        std::size_t left = 0;
+        for (const auto& [key, value] : at->items()) {
+            json v = member(value);
+            const std::size_t cost = key.size() + jsonSize(v) + 4;
+            if (used + cost > budget) {
+                ++left;
+                continue;
+            }
+            used += cost;
+            shown[key] = std::move(v);
+        }
+        if (left > 0) {
+            out["keysNotShown"] = left;
+        }
+        out["value"] = std::move(shown);
+    }
+    return out;
 }
 
 } // namespace
@@ -1409,7 +1623,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
         "reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without "
         "reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is "
         "what document.patch paths point into. `project` is the document a project save would write, built "
-        "without writing anything. Read it before patching.",
+        "without writing anything. It is long: to read particular values use document.read.",
         schema::object({{"document", schema::string("Which document", {"scene", "project"})}}, {"document"}),
         ai::withLive(readAnnotations(), ai::LiveShow::Never, ai::kLiveWhyWholeDocument),
         schema::object({{"document", schema::string("scene or project")},
@@ -1417,33 +1631,61 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hash", schema::string("sha256:<hex> of the document's canonical JSON text")}},
                        {"document", "content", "hash"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
-            app::Engine& engine = ctx.engine();
             const std::string which = args.at("document").get<std::string>();
             json content;
-            if (which == "scene") {
-                const scene::Composition* comp = engine.composition();
-                if (comp == nullptr) {
-                    return ToolResult::failure(ToolErrorCode::FailedPrecondition, "no composition is loaded",
-                                               "project.create {scene: \"empty\"} or open a project with a scene");
-                }
-                content = comp->toJson();
-            } else {
-                // Built for the project's own path (asset paths relative to its folder), or a scratch path when
-                // it was never saved. projectDocument writes nothing.
-                const ScratchDir scratch;
-                const fs::path at = engine.projectPath().empty() ? scratch.path / "project.json" : engine.projectPath();
-                content = engine.projectDocument(at);
-                // The effects a patch applies to are the engine's whole list, every owner's. The save writes the key only
-                // when the list differs from the scene's own, so a read that took the saved document alone would hide an
-                // effect the scene file declares, and a whole-list patch built from it would drop that effect.
-                if (const json live = engine.projectBlock("effects"); live.is_array() && !live.empty()) {
-                    content["effects"] = live;
-                }
+            if (auto refusal = currentDocument(which, ctx, content)) {
+                return std::move(*refusal);
             }
             std::string hash = contentHash(content);
             const std::string summary = fmt::format("{} document, {}", which, hash.substr(0, 19));
             return ToolResult::ok(json{{"document", which}, {"content", std::move(content)}, {"hash", std::move(hash)}},
                                   summary);
+        });
+
+    add(registry, "document.read", "Read values from a document",
+        "The values at one or more JSON pointers of the scene (or project) document, as document.patch addresses them: "
+        "\"/nodes/3/position\", \"/environment/fogDensity\", \"/lights\". Use it to read a value before or after a "
+        "change. Ask for several pointers in one call. A long value comes shortened (`shortened` true): an object "
+        "shows its short members and says what the others are, an array gives its `length`, the `names` of its items "
+        "where they have them, and its first items; read a longer pointer (\"/nodes/3\", \"/nodes/3/material\") to go "
+        "deeper. A pointer the document does not have answers `found` false with `nearest` (the closest key that exists) and "
+        "the `keys` at that level; a key that is absent has its default (document.schema gives it). It reads the "
+        "scene as it is now, saved or not. Read-only.",
+        schema::object({{"pointers", schema::array(schema::string("A JSON pointer; \"\" is the whole document, shortened"),
+                                                   "What to read", 1, kMaxReadPointers)},
+                        {"document", schema::string("scene (the default) or project", {"scene", "project"})}},
+                       {"pointers"}),
+        ai::withLive(readAnnotations(), ai::LiveShow::Never, ai::kLiveWhyWholeDocument),
+        schema::object({{"document", schema::string("scene or project")},
+                        {"values", schema::array(anything("{pointer, found, type, value, shortened, length, names, "
+                                                          "keysNotShown, reached, nearest, keys}"),
+                                                 "One answer per pointer, in the order asked")}},
+                       {"document", "values"}, true),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            const std::string which = args.value("document", std::string("scene"));
+            const json& pointers = args.at("pointers");
+            for (const json& p : pointers) {
+                const std::string text = p.get<std::string>();
+                if (!text.empty() && text.front() != '/') {
+                    return ToolResult::failure(ToolErrorCode::InvalidArguments,
+                                               fmt::format("'{}' is not a JSON pointer", text),
+                                               "start it with '/' (\"/nodes/0/position\"), or send \"\" for the whole document");
+                }
+            }
+            json content;
+            if (auto refusal = currentDocument(which, ctx, content)) {
+                return std::move(*refusal);
+            }
+            // The answer has to fit one reply (api::kMcpAnswerBudgetChars), however many pointers were asked for.
+            const std::size_t each = std::min<std::size_t>(4000, 16000 / pointers.size());
+            json values = json::array();
+            std::size_t found = 0;
+            for (const json& p : pointers) {
+                values.push_back(readPointer(content, p.get<std::string>(), each));
+                found += values.back().at("found").get<bool>() ? 1 : 0;
+            }
+            const std::string summary = fmt::format("{} document: {} of {} value(s)", which, found, pointers.size());
+            return ToolResult::ok(json{{"document", which}, {"values", std::move(values)}}, summary);
         });
 
     // ADR-2681: the key lookup. What an object of the scene (or project) document takes, from the schema the refusals
@@ -1640,6 +1882,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hashBefore", schema::string("The scene document's hash before")},
                         {"hashAfter", schema::string("Its hash after (equal to hashBefore on a dry run)")},
                         {"predictedHash", schema::string("dryRun: the hash of the patched document as sent")},
+                        {"warnings", schema::array(schema::string("warning"), "What the patch wrote that will not show")},
                         {"changed", schema::array(anything("{op, path}: a JSON pointer that changed"),
                                                   "What changed in the scene document (scene patches)")},
                         {"blocks", schema::array(anything("{key, changed: [{op, path}]}: a project block this patch changed"),

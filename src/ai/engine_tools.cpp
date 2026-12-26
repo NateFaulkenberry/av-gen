@@ -1,5 +1,6 @@
 #include "ai/engine_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
+#include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
@@ -325,7 +326,25 @@ std::vector<std::string> overridesFor(app::Engine& engine, const std::string& pa
 
 // Reads the argument as a value vector for a parameter of `count` components. Accepts a scalar for
 // a scalar parameter, a scalar broadcast to a vector, or an array of exactly `count`.
-Result<std::vector<float>> readValueArg(const json& value, std::size_t count) {
+// A value sent as text: the whole text must be one JSON number, true or false, or a list of numbers. Anything else
+// stays text and is refused with the rest.
+json fromText(const json& value) {
+    if (!value.is_string()) {
+        return value;
+    }
+    const json parsed = json::parse(value.get_ref<const std::string&>(), nullptr, false);
+    const auto finite = [](const json& v) {
+        return v.is_number() && std::isfinite(static_cast<float>(v.get<double>()));
+    };
+    if (parsed.is_boolean() || finite(parsed) ||
+        (parsed.is_array() && !parsed.empty() && std::all_of(parsed.begin(), parsed.end(), finite))) {
+        return parsed;
+    }
+    return value;
+}
+
+Result<std::vector<float>> readValueArg(const json& given, std::size_t count) {
+    const json value = fromText(given);
     std::vector<float> out;
     if (value.is_number()) {
         out.assign(count, static_cast<float>(value.get<double>()));
@@ -347,7 +366,20 @@ Result<std::vector<float>> readValueArg(const json& value, std::size_t count) {
         }
         return out;
     }
-    return fail("value must be a number, a boolean or an array of numbers");
+    std::string got = given.dump(-1, ' ', false, json::error_handler_t::replace);
+    if (got.size() > 80) {
+        got = got.substr(0, 80) + "...";
+    }
+    std::string example = "0.5";
+    if (count > 1) {
+        example = "[0.5";
+        for (std::size_t i = 1; i < count; ++i) {
+            example += ", 0.5";
+        }
+        example += "]";
+    }
+    return fail("value must be a number, a boolean or an array of numbers; got {}; for example {} would work", got,
+                example);
 }
 
 ToolResult notFoundParameter(const std::string& path) {
@@ -404,6 +436,20 @@ json outcomeJson(const params::IParameter& param, const SetOutcome& outcome) {
         j["overridden"] = outcome.overrides;
     }
     return j;
+}
+
+// Says, on the outcome of setting `nodes/<name>/tint`, when the tint will not show.
+void noteTintWithoutEffect(app::Engine& engine, const std::string& path, json& outcome) {
+    constexpr std::string_view prefix = "nodes/";
+    constexpr std::string_view suffix = "/tint";
+    const auto* comp = engine.composition();
+    if (comp == nullptr || !path.starts_with(prefix) || !path.ends_with(suffix) ||
+        path.size() <= prefix.size() + suffix.size()) {
+        return;
+    }
+    if (auto why = comp->tintWithoutEffect(path.substr(prefix.size(), path.size() - prefix.size() - suffix.size()))) {
+        outcome["warning"] = *why;
+    }
 }
 
 // ---- node helpers ----------------------------------------------------------------------------
@@ -659,7 +705,8 @@ json outputSchemaFor(std::string_view name) {
                                  {"previous", value},
                                  {"value", value},
                                  {"clamped", schema::boolean("The value was clamped to the hard range")},
-                                 {"overridden", any("Routes or tracks that overwrite it every frame")}},
+                                 {"overridden", any("Routes or tracks that overwrite it every frame")},
+                                 {"warning", schema::string("Why the value set will not show")}},
                                 {"path", "previous", "value"});
     const json route = obj({{"index", schema::integer("Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)")},
                             {"source", schema::string("Signal")},
@@ -4125,7 +4172,8 @@ void registerParameterTools(ToolRegistry& registry) {
         "per component for a vector or colour. Values outside the parameter's hard range are "
         "clamped and the result says so. If a timeline track or a modulation route is overwriting "
         "this value every frame, the result says that too -- a set that is silently overridden "
-        "looks exactly like a set that worked.",
+        "looks exactly like a set that worked. To set several parameters, make one environment.set "
+        "call with {values: {path: value}} (it takes any parameter path) instead of many of these.",
         schema::object(
             {{"path", schema::string("Canonical parameter path")},
              {"value", json{{"description", "Number, boolean, or array of numbers"}}},
@@ -4161,8 +4209,9 @@ void registerParameterTools(ToolRegistry& registry) {
                                fmt::format("{} -> {}", valueJson(outcome.before).dump(),
                                            valueJson(outcome.after).dump()),
                                outcome.clamped);
-            return ToolResult::ok(outcomeJson(*p, outcome),
-                                  fmt::format("{} = {}", path, valueJson(outcome.after).dump()));
+            json out = outcomeJson(*p, outcome);
+            noteTintWithoutEffect(ctx.engine(), path, out);
+            return ToolResult::ok(std::move(out), fmt::format("{} = {}", path, valueJson(outcome.after).dump()));
         });
 
     add(registry, "parameter.reset", "Reset a parameter",
@@ -5036,10 +5085,10 @@ void registerEnvironmentTools(ToolRegistry& registry) {
         });
 
     add(registry, "environment.set", "Set environment values",
-        "Set several environment parameters at once, which is how an atmosphere is actually "
-        "changed -- fog, sun and sky colour move together or the result looks wrong. Each entry is "
-        "a parameter path from environment.get and its new value. Unknown paths are reported "
-        "rather than ignored.",
+        "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky "
+        "colour move together or the result looks wrong), and it takes any parameter path, not only "
+        "the environment's. Each entry is a path and its new value. Unknown paths are reported rather "
+        "than ignored.",
         schema::object(
             {{"values", json{{"type", "object"}, {"description", "path -> value"}}}},
             {"values"}),
@@ -5069,6 +5118,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 const SetOutcome outcome = setParameter(ctx.engine(), *p, *parsed, -1);
                 applied[path] = outcomeJson(*p, outcome);
+                noteTintWithoutEffect(ctx.engine(), path, applied[path]);
                 ctx.changes().note(path, valueJson(outcome.after).dump(), outcome.clamped);
             }
             if (applied.empty()) {
@@ -6845,6 +6895,22 @@ void registerModulationTools(ToolRegistry& registry) {
 // performance.*
 // ================================================================================================
 
+namespace {
+
+// The profiler's answer as a summary, the whole record in the project's reports folder.
+std::shared_ptr<DeferredResult> shortAnswer(ToolContext& ctx, std::shared_ptr<DeferredResult> handle,
+                                            const char* kind) {
+    std::filesystem::path dir;
+    if (const std::filesystem::path folder = ctx.paths().projectFolder(); !folder.empty()) {
+        if (const auto allowed = ctx.paths().forWrite((folder / "reports" / "performance").string())) {
+            dir = *allowed;
+        }
+    }
+    return shortProfileResult(std::move(handle), std::move(dir), kind);
+}
+
+} // namespace
+
 void registerPerformanceTools(ToolRegistry& registry) {
     add(registry, "performance.get_stats", "Performance",
         "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, "
@@ -6903,9 +6969,10 @@ void registerPerformanceTools(ToolRegistry& registry) {
     profiles = withLive(profiles, LiveShow::Never, kLiveWhyJob);
     add(registry, "performance.profile_scene", "Profile the scene for live performance",
         "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and "
-        "return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path "
-        "(GPU, CPU or sync), GPU time by category, CPU time by stage, resources, and optimization candidates with "
-        "ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). Headless by default (deterministic, no present); "
+        "answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst "
+        "frame time, the most expensive passes and the first optimization candidates with ESTIMATED savings (and "
+        "MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every "
+        "entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); "
         "\"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so "
         "the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
         schema::object({{"mode", schema::string("headless (default) or live", {"headless", "live"})},
@@ -6941,7 +7008,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
             if (!handle) {
                 return ToolResult::failure(ToolErrorCode::Internal, "the profile did not start: " + handle.error().message);
             }
-            ctx.deferResult(std::move(*handle));
+            ctx.deferResult(shortAnswer(ctx, std::move(*handle), "profile"));
             return ToolResult::ok(json{{"profiling", true}}, "profiling");
         });
     // ---- ADR-1113: Phase 5 for agents -- optimize, apply the low-risk set, benchmark before/after ----
@@ -6972,7 +7039,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
         if (!handle) {
             return ToolResult::failure(ToolErrorCode::Internal, "the run did not start: " + handle.error().message);
         }
-        ctx.deferResult(std::move(*handle));
+        ctx.deferResult(shortAnswer(ctx, std::move(*handle), request.optimize ? "optimize" : "compare"));
         return ToolResult::ok(json{{"running", true}}, "running");
     };
     const auto phase5Args = [](json extra) {

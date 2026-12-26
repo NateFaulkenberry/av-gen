@@ -189,6 +189,7 @@ inline constexpr ToolId timeline_organise{.name = "timeline.organise", .domain =
 inline constexpr ToolId camera_check_route{.name = "camera.check_route", .domain = "camera", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Paused, .liveShowWhy = "it walks every instance of the scene, which stalls the live frame"};
 inline constexpr ToolId camera_set_path{.name = "camera.set_path", .domain = "camera", .execClass = ExecClass::Rebind, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes the camera the audience is watching"};
 inline constexpr ToolId document_get{.name = "document.get", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
+inline constexpr ToolId document_read{.name = "document.read", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it serialises the whole document"};
 inline constexpr ToolId document_schema{.name = "document.schema", .domain = "document", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 2};
 inline constexpr ToolId document_validate{.name = "document.validate", .domain = "document", .execClass = ExecClass::Job, .readOnly = true, .expensive = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId document_patch{.name = "document.patch", .domain = "document", .execClass = ExecClass::Structural, .mutatesProject = true, .undoable = true, .hasOutputSchema = true, .since = 2, .liveShow = LiveTier::Never, .liveShowWhy = "a structural edit rebuilds the scene, which stalls the live frame"};
@@ -212,7 +213,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 198> kAll{
+inline constexpr std::array<ToolId, 199> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -390,6 +391,7 @@ inline constexpr std::array<ToolId, 198> kAll{
     camera_check_route,
     camera_set_path,
     document_get,
+    document_read,
     document_schema,
     document_validate,
     document_patch,
