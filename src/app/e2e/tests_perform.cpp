@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace avgen::app::e2e {
 
@@ -19,20 +20,31 @@ constexpr const char* kGoLive = "###perform.golive";
 
 // The sheet refuses to go live while the project has unsaved changes until the person picks one of its two ways out, and
 // an earlier test in a full run has usually edited the project. A person would pick "Go live unsaved"; so does the test.
+std::vector<StepFn> confirmGoLiveParts() {
+    return {[](Driver& x) {
+                // The sheet takes a few frames to appear after the chord; until its Go Live button is drawn there is
+                // nothing to decide.
+                if (x.workspace() != "perform" && x.find(in(kGoLive, "Go Live")) == nullptr) {
+                    return StepResult::running("waiting for the sheet");
+                }
+                return StepResult::done();
+            },
+            [](Driver& x) {
+                if (x.workspace() != "perform" && x.find(in(kGoLive, "Go live unsaved")) != nullptr) {
+                    return x.click(in(kGoLive, "Go live unsaved"));
+                }
+                return StepResult::done("nothing to choose");
+            },
+            [](Driver& x) { return x.wait(6); },
+            [](Driver& x) {
+                return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
+            }};
+}
 StepResult confirmGoLive(Driver& d) {
     if (d.workspace() == "perform") {
         return StepResult::done("no sheet");
     }
-    return d.seq({[](Driver& x) {
-                      if (x.find(in(kGoLive, "Go live unsaved")) != nullptr) {
-                          return x.click(in(kGoLive, "Go live unsaved"));
-                      }
-                      return StepResult::done("saved");
-                  },
-                  [](Driver& x) { return x.wait(6); },
-                  [](Driver& x) {
-                      return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
-                  }});
+    return d.seq(confirmGoLiveParts());
 }
 constexpr const char* kPerform = "###perform.body";
 
@@ -176,8 +188,11 @@ void addPerformTests(std::vector<TestDef>& out) {
         if (d.workspace() == "perform") {
             return StepResult::done("already");
         }
-        return d.seq({[](Driver& x) { return x.key("Cmd+Shift+L"); }, [](Driver& x) { return x.wait(6); },
-                      confirmGoLive});
+        std::vector<StepFn> parts{[](Driver& x) { return x.key("Cmd+Shift+L"); }, [](Driver& x) { return x.wait(6); }};
+        for (StepFn& part : confirmGoLiveParts()) {
+            parts.push_back(std::move(part));
+        }
+        return d.seq(parts);
     };
     // The longest frame from just before the press until 30 frames after it, as the window opens or closes.
     const auto watchFrames = [](Driver& d) {
