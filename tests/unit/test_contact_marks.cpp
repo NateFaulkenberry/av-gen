@@ -229,7 +229,7 @@ TEST_CASE("what a crowd's prints leave behind takes over as they make room, and 
     for (int i = 0; i < 5; ++i) {
         made.marks.add(foot(1.0 + 0.1 * i, {0.1f * static_cast<float>(i), 0.0f, 0.3f}, true), made.responder);
     }
-    for (int i = 0; i < 60; ++i) { // the rest of them, further on
+    for (int i = 0; i < 40; ++i) { // the rest of them, further on, and on fewer places than there is room for
         made.marks.add(foot(5.0 + 0.5 * i, {20.0f + 2.0f * static_cast<float>(i), 0.0f, 0.3f}, true), made.responder);
     }
     float before = 0.0f;

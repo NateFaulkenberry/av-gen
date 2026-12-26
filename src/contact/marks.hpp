@@ -52,7 +52,7 @@ public:
     // A place a crowd has come down on. As its prints make room for newer ones the ground there takes them over: at each count
     // of `kWear` that has gone, `kCovered` of it is prints.
     static constexpr std::array<std::uint32_t, 5> kWear{1, 3, 8, 20, 45};
-    static constexpr std::array<float, 5> kCovered{0.06f, 0.17f, 0.38f, 0.66f, 0.92f};
+    static constexpr std::array<float, 5> kCovered{0.13f, 0.34f, 0.67f, 0.9f, 1.0f};
     static constexpr float kWornCell = 0.7f; // metres
 
 private:

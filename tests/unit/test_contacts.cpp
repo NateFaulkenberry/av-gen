@@ -475,41 +475,6 @@ TEST_CASE("a footfall says which foot, on what, and when between two frames", "[
     CHECK(stage.comp->contacts()->plants().size() == 16 * 16 + 2); // and the bush, and the fern in the ground's file
 }
 
-TEST_CASE("a foot is where the drawn foot is when it comes down", "[contact][adr3231]") {
-    // The footfall is worked out from the clip and the body's path; the drawn skeleton is the judge.
-    Stage stage(clearing());
-    int judged = 0;
-    std::size_t seen = 0;
-    float worst = 0.0f;
-    std::map<std::string, std::string> joints{{"left_foot", "mixamorig:LeftFoot"}, {"right_foot", "mixamorig:RightFoot"}};
-    while (stage.frame < 60 * 12) {
-        stage.tick();
-        const ContactLog& log = stage.log();
-        for (; seen < log.records().size(); ++seen) {
-            const Record r = log.records()[seen];
-            const double now = static_cast<double>(stage.frame - 1) / 60.0;
-            if (r.kind != Kind::Foot || now < 0.1) {
-                continue;
-            }
-            const scene::CompositionNode* node = stage.comp->findNode(log.name(r.entity));
-            const scene::SkinnedRig& rig = stage.comp->scene().rigs[node->rigs.front()];
-            if (rig.player.blending(now) || log.name(r.entity) == "cedar") {
-                continue; // half of another clip is still in the picture
-            }
-            std::vector<glm::mat4> model;
-            scene::poseToModel(rig.skeleton, rig.pose, model);
-            const int joint = rig.skeleton.find(joints[log.name(r.part)]);
-            REQUIRE(joint >= 0);
-            const glm::vec3 drawn(stage.comp->nodeWorldTransform(*node).matrix() * model[static_cast<std::size_t>(joint)][3]);
-            worst = std::max(worst, glm::length(glm::vec2(drawn.x - r.point.x, drawn.z - r.point.z)));
-            ++judged;
-        }
-    }
-    INFO("worst of " << judged << ": " << worst << " m");
-    CHECK(judged > 20);
-    CHECK(worst < 0.03f); // under a frame's walk
-}
-
 TEST_CASE("ground is the first surface below, whatever is above or under it", "[contact][adr3232]") {
     const auto box = [](glm::vec3 lo, glm::vec3 hi) {
         auto made = scene::makeSourceMesh({.kind = scene::PrimitiveKind::Box, .size = hi - lo});

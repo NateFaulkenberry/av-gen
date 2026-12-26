@@ -36,12 +36,13 @@ Mark markOf(const Answer& a) {
     if (thing) {
         m.shape = MarkShape::Round;
     }
+    const bool foot = c.sole.x > 0.0f && !thing && m.shape != MarkShape::Trail; // as the one that made it (ADR-3252)
     float size = r.number("size");
     if (size <= 0.0f) {
-        size = m.shape == MarkShape::Trail || thing ? c.size : (m.shape == MarkShape::Hoof ? 0.08f : 0.155f) * c.size;
+        size = m.shape == MarkShape::Trail || thing ? c.size : foot ? c.sole.x : (m.shape == MarkShape::Hoof ? 0.08f : 0.155f) * c.size;
     }
     m.length = std::clamp(size, 0.03f, 40.0f);
-    m.width = m.length * (m.shape == MarkShape::Foot ? 0.4f : m.shape == MarkShape::Hoof ? 0.8f : 1.0f);
+    m.width = m.length * (foot && m.shape != MarkShape::Round ? c.sole.y / c.sole.x : m.shape == MarkShape::Foot ? 0.4f : m.shape == MarkShape::Hoof ? 0.8f : 1.0f);
     const float hard = m.shape == MarkShape::Trail ? 1.0f : 0.7f + 0.3f * c.intensity;
     m.depth = r.number("depth") * hard;
     m.rim = r.number("rim") * hard;

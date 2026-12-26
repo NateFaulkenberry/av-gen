@@ -35,7 +35,10 @@ const kWorn = 4.0;
 
 // Half as big as it is drawn: one finer than the map spreads over a texel or two, and is shallower for it.
 fn drawnHalf(half: vec2<f32>) -> vec2<f32> { return max(half, vec2<f32>(0.75 * layer.texel)); }
-fn edgeOf(half: vec2<f32>) -> f32 { return max(0.32 * min(half.x, half.y), 1.2 * layer.texel); }
+// A broad foot's edge is as soft as a slender one's of its length.
+fn edgeOf(half: vec2<f32>, shape: f32) -> f32 {
+    return max(0.32 * min(min(half.x, half.y), select(1.0, 0.4, shape == kFoot) * half.x), 1.2 * layer.texel);
+}
 
 @vertex
 fn vs_mark(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> MarkOut {
@@ -43,7 +46,7 @@ fn vs_mark(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u
     let side = vec2<f32>(select(-1.0, 1.0, (corner & 1u) != 0u), select(-1.0, 1.0, (corner & 2u) != 0u));
     let half = drawnHalf(m.along.zw);
     // Room for the rim and the soft edge, and a texel more in which the height is right and nothing is pressed.
-    let reach = half + vec2<f32>(2.5 * edgeOf(half) + 1.5 * layer.texel);
+    let reach = half + vec2<f32>(2.5 * edgeOf(half, m.at.w) + 1.5 * layer.texel);
     let local = side * reach;
     let place = m.along.xy * local.x + vec2<f32>(-m.along.y, m.along.x) * local.y;
     let at = (m.at.xz + place) * layer.toClip;
@@ -87,15 +90,16 @@ struct Trodden {
 };
 fn trodden(at: vec2<f32>, way: vec2<f32>, size: f32, cover: f32) -> Trodden {
     var out: Trodden;
-    let half = max(vec2<f32>(0.5, 0.2) * size, vec2<f32>(0.75 * layer.texel));
-    let soft = max(0.32 * half.y, 1.2 * layer.texel);
+    let half = max(vec2<f32>(0.5, 0.26) * size, vec2<f32>(0.75 * layer.texel));
+    let soft = max(0.25 * half.y, 1.2 * layer.texel);
     let pitch = 0.95 * size;
-    let cell = floor(at / pitch - vec2<f32>(0.5)); // the four whose print can reach here
-    for (var k = 0; k < 4; k = k + 1) {
-        let c = cell + vec2<f32>(f32(k & 1), f32(k >> 1u));
+    // The four whose print can reach here; and where it is much trodden four more, between those and over them.
+    for (var k = 0; k < select(4, 8, cover > 0.3); k = k + 1) {
+        let sheet = f32(k >> 2u);
+        let c = floor(at / pitch - vec2<f32>(0.5 + 0.5 * sheet)) + vec2<f32>(f32(k & 1), f32((k >> 1u) & 1)) + 0.5 * sheet;
         let a = markHash(c + vec2<f32>(0.37, 5.1));
         let b = markHash(c + vec2<f32>(17.3, 2.9));
-        let there = smoothstep(a, a + 0.12, 1.12 * cover);
+        let there = smoothstep(a, a + 0.12, 1.12 * clamp(2.0 * cover - sheet * 0.6, 0.0, 1.0));
         if (there <= 0.0) {
             continue;
         }
@@ -109,7 +113,7 @@ fn trodden(at: vec2<f32>, way: vec2<f32>, size: f32, cover: f32) -> Trodden {
         out.edge = max(out.edge, there * smoothstep(-0.8 * soft, 0.7 * soft, d) * exp(-0.9 * pow(max(d, 0.0) / soft, 2.0)));
     }
     let lumps = markNoise(1.7 * at / size);
-    out.deep = max(out.print, cover * (0.15 + 0.45 * lumps));
+    out.deep = max(out.print, cover * (0.2 + 0.5 * lumps));
     return out;
 }
 
@@ -122,8 +126,8 @@ struct MarkTargets {
 fn fs_mark(in: MarkOut) -> MarkTargets {
     let m = marks[in.index];
     let half = drawnHalf(m.along.zw);
-    let edge = edgeOf(half);
     let shape = m.at.w;
+    let edge = edgeOf(half, shape);
     if (shape == kWorn) {
         // It thins out towards its edge, a print at a time.
         let cover = m.slope.z * (1.0 - smoothstep(0.55, 1.0, length(in.at / half)));
@@ -131,7 +135,7 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
         var worn: MarkTargets;
         worn.ground = vec4<f32>(m.amount.x * is.deep, m.amount.y * is.edge, 0.0, m.at.y + dot(m.slope.xy, in.place));
         // Pressed ground is darker than loose, in the shade too.
-        let pressed = select(0.0, 0.2, m.amount.x > 0.0) * cover * (0.6 + 0.4 * is.deep);
+        let pressed = select(0.0, 0.36, m.amount.x > 0.0) * cover * (0.55 + 0.45 * is.deep);
         let stain = m.stain.w * is.print;
         worn.stain = vec4<f32>(m.stain.rgb * stain, max(stain, pressed * (1.0 - stain)));
         return worn;
@@ -149,7 +153,9 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
     if (shape == kFoot) {
         let ball = ellipse(p - vec2<f32>(0.36 * half.x, 0.0), vec2<f32>(0.62 * half.x, half.y));
         let heel = ellipse(p + vec2<f32>(0.66 * half.x, 0.0), vec2<f32>(0.33 * half.x, 0.72 * half.y));
-        let arch = ellipse(p + vec2<f32>(0.25 * half.x, 0.0), vec2<f32>(0.5 * half.x, 0.45 * half.y));
+        // Narrower between the two, by less the broader the foot.
+        let broad = smoothstep(0.4, 0.7, half.y / half.x);
+        let arch = ellipse(p + vec2<f32>(0.25 * half.x, 0.0), vec2<f32>((0.5 + 0.15 * broad) * half.x, (0.45 + 0.2 * broad) * half.y));
         d = joined(joined(ball, arch, 0.35 * half.y), heel, 0.35 * half.y);
         deep = 0.82 + 0.18 * smoothstep(0.15, 0.6, abs(p.x / half.x + 0.12)); // the heel and the ball press hardest
     } else if (shape == kHoof) {

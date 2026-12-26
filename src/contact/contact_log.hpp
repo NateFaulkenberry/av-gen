@@ -81,6 +81,18 @@ struct Record {
     [[nodiscard]] bool operator==(const Record&) const = default;
 };
 
+// Where a sole lay flat on the ground (ADR-3252). A foot's record begins as it first touches, which may be with its heel alone, or in
+// a pose that is half another clip's. This is where all of it was down; a foot that never was has none.
+struct Print {
+    double at = 0.0;
+    std::uint32_t record = 0; // the contact it is of
+    glm::vec3 point{0.0f};    // world, on the ground under its middle
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    glm::vec3 direction{0.0f, 0.0f, 1.0f}; // from heel to toe, level
+    glm::vec2 size{0.0f};     // metres: its length and width; zero when the model has no mesh to tell by
+    [[nodiscard]] bool operator==(const Print&) const = default;
+};
+
 // Where a foot was drawn while a contact lasted, for the feet the pose puts on the ground after the clip has placed
 // them. Worked out only when asked for (it means posing the character at every step), beside the log and not in it.
 struct DrawnFoot {
@@ -129,16 +141,18 @@ public:
     std::uint32_t begin(Record record);
     void end(std::uint32_t index, double at);
     void path(const PathSample& sample) { path_.push(sample); }
+    void print(const Print& print) { prints_.push(print); }
 
     [[nodiscard]] const ChunkedList<Record>& records() const { return records_; }
     [[nodiscard]] const ChunkedList<PathSample>& path() const { return path_; }
+    [[nodiscard]] const ChunkedList<Print>& prints() const { return prints_; }
     [[nodiscard]] std::string idOf(const Record& record) const; // "visitor/left_foot/21"
 
     [[nodiscard]] bool operator==(const ContactLog& o) const {
-        return names_ == o.names_ && records_ == o.records_ && path_ == o.path_;
+        return names_ == o.names_ && records_ == o.records_ && path_ == o.path_ && prints_ == o.prints_;
     }
     [[nodiscard]] std::size_t snapshotBytes() const {
-        return records_.snapshotBytes() + path_.snapshotBytes() + ordinals_.size() * sizeof(Ordinal);
+        return records_.snapshotBytes() + path_.snapshotBytes() + prints_.snapshotBytes() + ordinals_.size() * sizeof(Ordinal);
     }
 
 private:
@@ -152,6 +166,7 @@ private:
     std::vector<Ordinal> ordinals_; // a handful for each body
     ChunkedList<Record> records_;
     ChunkedList<PathSample> path_;
+    ChunkedList<Print> prints_;
 };
 
 } // namespace avgen::contact

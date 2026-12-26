@@ -143,11 +143,14 @@ struct Cause {
     bool crowd = false;      // for the budget
     bool path = false;       // where a body went, not something it touched: a trail follows it, and nothing else answers
     float size = 0.0f;       // metres: how tall a character is, how wide a thing is
+    glm::vec2 sole{0.0f};    // metres: a foot's length and width; zero when unknown
     std::uint32_t index = 0; // into what noted it
     glm::vec3 point{0.0f}, normal{0.0f, 1.0f, 0.0f}, direction{0.0f, 0.0f, 1.0f};
     std::string_view entity, other, surface;
 };
 [[nodiscard]] Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules);
+// Of the print a foot left: where and when all of it was down, rather than where it first touched.
+[[nodiscard]] Cause causeOf(const ContactLog& log, const Print& print, const RuleSet& rules);
 [[nodiscard]] Cause causeOf(const crowd::Footfall& foot, std::string_view group, std::string_view surface);
 // Of a place on a body's way, `sample` into the log's path. False when it left nothing there: it was over water or in the air.
 [[nodiscard]] bool causeOf(const ContactLog& log, std::uint32_t sample, const RuleSet& rules, Cause& out);

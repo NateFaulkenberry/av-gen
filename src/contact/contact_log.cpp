@@ -64,6 +64,7 @@ void ContactLog::clear() {
     ordinals_.clear();
     records_.clear();
     path_.clear();
+    prints_.clear();
 }
 
 NameId ContactLog::findName(std::string_view name) const {
