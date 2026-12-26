@@ -648,6 +648,36 @@ float SkinnedRig::rateFor(float distance) const {
     return updateHz > 0.0f ? std::min(updateHz, farHz) : farHz;
 }
 
+bool SkinnedRig::carryOn(SkinnedRig& before) {
+    const auto sameStates = [&] {
+        const std::vector<AnimationState>& a = player.states();
+        const std::vector<AnimationState>& b = before.player.states();
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                          [](const AnimationState& x, const AnimationState& y) { return x.name == y.name && x.clip == y.clip; });
+    };
+    if (name != before.name || !(skeleton == before.skeleton) || !(clips.sharesWith(before.clips) || clips.get() == before.clips.get()) ||
+        !sameStates() || layers.layers().size() != before.layers.layers().size()) {
+        return false;
+    }
+    player.setClock(before.player.clock());
+    layers = std::move(before.layers); // bound to this skeleton already
+    layerStats = before.layerStats;
+    rootMotionApplied = before.rootMotionApplied;
+    pose = std::move(before.pose);
+    palette = std::move(before.palette);
+    previousPalette = std::move(before.previousPalette);
+    previousWeights = std::move(before.previousWeights);
+    draftHeldAt = before.draftHeldAt;
+    paletteTime = before.paletteTime;
+    paletteVersion = before.paletteVersion;
+    reseedPrevious = before.reseedPrevious;
+    posedByReplay = before.posedByReplay;
+    externalPose = std::move(before.externalPose);
+    hasExternalPose = before.hasExternalPose;
+    externalPoseFrames = before.externalPoseFrames;
+    return true;
+}
+
 void SkinnedRig::hold() {
     // A rig that is not posed this frame has not moved, and the velocity target has to be told so.
     // The version bump is what makes the renderer re-upload the (now equal) previous palette; skip

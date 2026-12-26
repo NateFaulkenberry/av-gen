@@ -441,6 +441,9 @@ struct SkinnedRig {
     // The same, from one of `before` or `now` where it answers for this rig, and kept in `now` either way.
     std::uint32_t analyse(const ContactSettings& settings, const std::vector<std::shared_ptr<const RigAnalysis>>& before,
                           std::vector<std::shared_ptr<const RigAnalysis>>& now);
+    // ADR-3248: the scene was built again and `before` is this rig as it was: go on from there, clip, blend, feet and pose.
+    // False, and nothing taken, when it is not the same rig.
+    bool carryOn(SkinnedRig& before);
     // What `AnimationPlayer::play` needs to align phases on this rig.
     [[nodiscard]] AnimationPlayer::PhaseMatch phaseMatch() const { return {&clips.get(), &clipPhases}; }
 

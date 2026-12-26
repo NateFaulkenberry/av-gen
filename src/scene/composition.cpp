@@ -8673,7 +8673,12 @@ void Composition::rebuild() {
     scene_.meshes.clear();
     scene_.textures.clear();
     scene_.entities.clear();
-    scene_.rigs.clear(); // ADR-086: rebuilt from the nodes' assets below
+    // ADR-086: rebuilt from the nodes' assets below; ADR-3248: and each goes on from where it was
+    std::vector<SkinnedRig> rigsBefore = std::exchange(scene_.rigs, {});
+    std::uint64_t newestPalette = 0;
+    for (const SkinnedRig& rig : rigsBefore) {
+        newestPalette = std::max(newestPalette, rig.paletteVersion);
+    }
     const std::vector<std::shared_ptr<const RigAnalysis>> analysesBefore = std::exchange(rigAnalyses_, {});
     scene_.particles.clear();
     scene_.procedurals.clear();
@@ -8943,6 +8948,7 @@ void Composition::rebuild() {
             // things; sharing one pose between them is the bug, not the saving.
             const auto rigOffset = static_cast<RigId>(scene_.rigs.size());
             range.firstRig = scene_.rigs.size();
+            bool carriedOn = node.rigs.size() == asset.scene.rigs.size() && !node.rigs.empty();
             for (const SkinnedRig& src : asset.scene.rigs) {
                 SkinnedRig rig = src;
                 rig.name = node.name + "/" + src.name;
@@ -9004,6 +9010,12 @@ void Composition::rebuild() {
                         log::warn("node '{}' rig '{}': {}", node.name, src.name, problem);
                     }
                 }
+                const std::size_t nth = scene_.rigs.size() - range.firstRig;
+                if (nth < node.rigs.size() && node.rigs[nth] < rigsBefore.size() && rig.carryOn(rigsBefore[node.rigs[nth]])) {
+                    rig.paletteVersion = ++newestPalette; // another rig may have had this place
+                } else {
+                    carriedOn = false;
+                }
                 scene_.rigs.push_back(std::move(rig));
             }
             range.rigCount = scene_.rigs.size() - range.firstRig;
@@ -9037,8 +9049,9 @@ void Composition::rebuild() {
                 node.rigs.push_back(rigOffset + static_cast<RigId>(r));
             }
             // Re-apply the node's request to the fresh rigs, at the timeline second it was first
-            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept.
-            node.animationPushed = false;
+            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept. One that
+            // goes on has had it, and a behaviour may have changed its rate since.
+            node.animationPushed = node.animationPushed && carriedOn;
             // ADR-2020: what each of the node's water materials took, for its WaterSurface and its one info line.
             struct WaterTally {
                 std::size_t entities = 0;
