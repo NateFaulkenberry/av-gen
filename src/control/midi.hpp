@@ -94,6 +94,21 @@ struct MidiDeviceSlot {
     bool virtualSource = false;
 };
 
+// Whether a message is a person playing, for the screen saver (ADR-3353): notes, controllers, pedals, wheels, pressure
+// and program changes from a device. Not the clock or transport, which a machine sends on its own, and not anything a
+// test or a tool injected.
+[[nodiscard]] inline bool isPersonPlaying(const MidiDeviceSlot& device, MidiKind kind) {
+    switch (kind) {
+    case MidiKind::Clock:
+    case MidiKind::Start:
+    case MidiKind::Continue:
+    case MidiKind::Stop:
+    case MidiKind::DeviceRemoved:
+    case MidiKind::Other: return false;
+    default: return !device.id.starts_with("inject:");
+    }
+}
+
 class MidiInput {
 public:
     MidiInput();
