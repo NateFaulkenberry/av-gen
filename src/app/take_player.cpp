@@ -20,6 +20,7 @@
 //   toggles   [mapping id]                     toggle mappings that were on
 //   control   a control map                    the mappings of the night (used only when asked for)
 //   liveSonic bool                             live Sonic input was on
+//   controls  {channel: value}                 control channels a knob had moved
 
 namespace avgen::app {
 
@@ -59,7 +60,9 @@ TakePlayer::TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions optio
 TakePlayer::~TakePlayer() {
     stop();
     std::error_code ec;
-    std::filesystem::remove(projectCopy_, ec);
+    if (!keepCopy_) {
+        std::filesystem::remove(projectCopy_, ec);
+    }
 }
 
 Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::filesystem::path& takeDir,
@@ -79,9 +82,6 @@ Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::
     std::error_code ec;
     player->projectCopy_ = std::filesystem::temp_directory_path(ec) /
                            fmt::format("avgen-take-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
-    if (auto r = engine.writeProjectCopy(player->projectCopy_); !r) {
-        return std::unexpected(r.error());
-    }
     if (player->take_.header.hasAudio()) {
         player->wav_ = std::make_unique<take::WavReader>();
         if (auto r = player->wav_->open(takeDir / take::kAudioFile); !r) {
@@ -92,8 +92,9 @@ Result<std::unique_ptr<TakePlayer>> TakePlayer::open(Engine& engine, const std::
 }
 
 Result<void> TakePlayer::begin() {
-    // Both ends start here: the project as it was saved into the copy, so nothing of an earlier pass is left.
-    if (auto r = engine_.loadProject(projectCopy_); !r) {
+    // Every pass starts here: the project as it is now, the person's edits with it (ADR-3339), and nothing that an
+    // earlier pass ran.
+    if (auto r = engine_.reloadCurrentProject(projectCopy_); !r) {
         return std::unexpected(r.error());
     }
     const nlohmann::json& setup = take_.header.setup;
@@ -113,7 +114,7 @@ Result<void> TakePlayer::begin() {
         if (!map) {
             return std::unexpected(map.error());
         }
-        engine_.controlHub_.setMap(std::move(*map));
+        engine_.controlHub_.setPlayingMap(std::move(*map));
     }
     ControlHub& hub = engine_.controlHub_;
     hub.devices_.clear();
@@ -136,6 +137,13 @@ Result<void> TakePlayer::begin() {
         }
     }
 
+    // Knobs that move a control channel and no parameter.
+    for (const auto& [channel, value] : setup.value("controls", nlohmann::json::object()).items()) {
+        if (value.is_number()) {
+            engine_.controlSource().set(channel, value.get<float>());
+        }
+    }
+
     if (setup.value("liveSonic", engine_.projectIsLive())) {
         engine_.liveSonic_.beginAt(take::kReplayOriginNs);
     }
@@ -155,6 +163,8 @@ Result<void> TakePlayer::begin() {
         }
         engine_.setInputSources(std::move(sources));
         engine_.inputMain_ = setup.value("main", std::vector<std::uint32_t>{});
+        takeSources_ = engine_.inputSources_;
+        takeMain_ = engine_.inputMain_;
         auto backend = std::make_unique<take::TakeCapture>(wav_->sampleRate(), wav_->channels());
         capture_ = backend.get();
         auto input = std::make_unique<audio::AudioInput>();
@@ -235,7 +245,7 @@ void TakePlayer::step() {
             written_.insert(path);
         }
     };
-    const control::ControlMap& map = engine_.controlHub_.map();
+    const control::ControlMap& map = engine_.controlHub_.activeMap();
     for (const auto* list : {&map.midi, &map.midiRig}) {
         for (const control::MidiBinding& b : *list) {
             if (!b.target.parameter.empty()) {
@@ -266,7 +276,9 @@ Result<void> TakePlayer::seek(std::uint64_t frame) {
         stop();
         if (auto r = begin(); !r) {
             stop();
-            return std::unexpected(r.error());
+            // The copy may be all that is left of an unsaved edit.
+            keepCopy_ = true;
+            return fail("{} (the project as it was is in '{}')", r.error().message, projectCopy_.string());
         }
     }
     while (next_ <= frame) {
@@ -304,9 +316,15 @@ void TakePlayer::stop() {
     }
     if (engine_.input_ != nullptr) {
         engine_.stopAudioInput();
-        engine_.inputMain_ = mainBefore_;
-        engine_.setInputSources(sourcesBefore_);
+        // Sources or main channels somebody set during the take stay as they set them.
+        if (engine_.inputMain_ == takeMain_) {
+            engine_.inputMain_ = mainBefore_;
+        }
+        if (engine_.inputSources_ == takeSources_) {
+            engine_.setInputSources(sourcesBefore_);
+        }
     }
+    engine_.controlHub_.setPlayingMap(std::nullopt);
     engine_.takeRun_ = nullptr;
     engine_.controlHub_.deviceGeneration_ = ~0ull; // this machine's devices again
     engine_.controlHub_.mappingsChanged();

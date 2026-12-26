@@ -89,6 +89,10 @@
 #include <string_view>
 #include <vector>
 
+namespace avgen::audio {
+class InputTap;
+}
+
 namespace avgen::app {
 
 struct PreparedProject; // app/project_prepare.hpp (ADR-3072)
@@ -221,8 +225,10 @@ class ContactScans;
 
 struct TakeRun;
 class TakePlayer;
+class TakeRecorder;
 
 class Engine {
+    friend class TakeRecorder;
     friend class TakePlayer; // ADR-3337: the only way into playing a take
 public:
     explicit Engine(EngineMode mode);
@@ -828,6 +834,8 @@ public:
     [[nodiscard]] bool hasLiveInput() const { return input_ != nullptr; }
     [[nodiscard]] audio::AudioInput* audioInput() { return input_.get(); }
     [[nodiscard]] const audio::AudioInput* audioInput() const { return input_.get(); }
+    // ADR-3335: the take being recorded from this engine, or nullptr. The recorder sets and clears it.
+    [[nodiscard]] TakeRecorder* takeRecorder() const { return takeRecorder_; }
     // ADR-1521: live input through a capture backend -- the Core Audio one for multichannel sources, the synthetic
     // one in tests and benchmarks. Otherwise exactly useAudioInput().
     [[nodiscard]] Result<void> useAudioInputBackend(std::unique_ptr<audio::CaptureBackend> backend);
@@ -1788,6 +1796,10 @@ private:
     bool inputStopped_ = false; // the open input's device went away and its IO was stopped
     void publishInputSources();
     Result<void> adoptAudioInput(std::unique_ptr<audio::AudioInput> input);
+    // What every block of the live input also goes to, the input opened after this call included.
+    void setInputTap(audio::InputTap* tap);
+    TakeRecorder* takeRecorder_ = nullptr;
+    audio::InputTap* inputTap_ = nullptr;
     params::Parameter<float>* inputGain_ = nullptr;
     params::TimelineClock timelineClock_;
     params::Timeline::CueState cueState_;
@@ -2005,6 +2017,9 @@ private:
     // A new document (a scene opened on its own, a new composition, a new project): no loaded block, no extras, and
     // every parameter's origin is its value now.
     void resetProjectBasis();
+    // ADR-3339: loads the project as it is now again, from a copy written to `scratch`, so that everything that ran is
+    // forgotten and nothing that was set is. It stays the same document: its path, its scene file and what was unsaved.
+    [[nodiscard]] Result<void> reloadCurrentProject(const std::filesystem::path& scratch);
     void captureParameterOrigins();
     std::uint64_t originsPinnedAt_ = 0; // ADR-3244: ParameterSet::registrations() when every parameter last had an origin
     // ADR-2154.

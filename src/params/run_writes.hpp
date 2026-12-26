@@ -128,6 +128,15 @@ public:
     }
     void keyUp(const std::string& path) { keys_.erase(path); }
 
+    // What `param` held before the keys now holding it were pressed; what it holds when none is.
+    [[nodiscard]] std::vector<float> beneathKeys(const IParameter& param) const {
+        const auto it = keys_.find(param.path());
+        if (it == keys_.end() || it->second->last.size() != param.componentCount()) {
+            return baseOf(param);
+        }
+        return authoredOf(param, it->second->authored, it->second->last);
+    }
+
     // {path: what the author set} for every parameter that holds something else.
     [[nodiscard]] nlohmann::json held(const ParameterSet& params) const {
         nlohmann::json out = nlohmann::json::object();

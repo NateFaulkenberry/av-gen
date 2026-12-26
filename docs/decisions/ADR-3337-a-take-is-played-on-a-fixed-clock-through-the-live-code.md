@@ -23,12 +23,16 @@ The replay tests include the rules of ADR-3320: a press and release inside one f
 Every key of the take header's `setup` is optional: `values` (parameter path to components: knob positions, response
 controls, toggled values), `toggles` (ids of toggle mappings that were on), `pedals` (device slot and channel of each
 sustain pedal down), `devices` (the device table the messages' slots index), `sources` and `main` (the input's sources
-and main channels), `control` (the mappings of the night) and `liveSonic`. The recorder has to write these.
+and main channels), `control` (the mappings of the night) and `liveSonic`. `app::TakeRecorder` writes these, `controls` (control channels a knob had
+moved off its rest), `scene` and `startAt`. `values` holds only what a performance moves (mapping targets, the response
+controls, the input gain), so a take played on a changed scene keeps the changes. A key held when Record is pressed is
+not carried into the take; neither is where a soft-takeover or relative knob stood.
 
 ## Not handled
 
 - Loop on and off in the transport lines are ignored.
-- A recorded scene switch and device change are ignored.
+- A recorded scene switch and device change are ignored. **Scene switches are to be replayed** (not built): live shows use
+  them.
 - A take with no audio does not drive `audio.*`; a project's own track is read at the render time, not at the
-  transport position the take's lines give.
+  transport position the take's lines give. **It is to follow the take's transport position** (not built).
 - A key held by live Sonic's note model at Stop is dropped with the session.

@@ -3,10 +3,12 @@
 
 #include "app/engine.hpp"
 #include "app/take_player.hpp"
+#include "app/take_recorder.hpp"
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
 #include "params/serialization.hpp"
 #include "take/replay_input.hpp"
+#include "take/take_reader.hpp"
 #include "take/take_writer.hpp"
 
 #include "support/synth.hpp"
@@ -370,6 +372,78 @@ TEST_CASE("A seek to a frame is the take played up to it", "[take][player]") {
     }
 }
 
+TEST_CASE("Edits made during playback are still there after a seek back, and are saved", "[take][player]") {
+    Rig rig;
+    const std::vector<std::string> floats = floatParameters(rig.engine);
+    REQUIRE(floats.size() >= 6);
+    const std::string aside = floats[4]; // nothing in the take or the project writes it
+    const fs::path take = makeTake(rig.dir, "edits", playing());
+    const float gate = rig.base(rig.project.gate);
+    rig.open(take);
+    rig.seek(90); // every key up, the knob where the take left it
+    // What a person does while it plays: a value nothing plays, one the take writes, and a new route.
+    rig.engine.setAuthoredBaseWithoutUndo(*rig.engine.params().find(aside), 0, 0.33f);
+    rig.engine.setAuthoredBaseWithoutUndo(*rig.engine.params().find(rig.project.knob), 0, 0.25f);
+    params::ModRoute route;
+    route.source = "control.knob";
+    route.target = floats[5];
+    rig.engine.modulator().addRoute(route);
+    rig.engine.rebind();
+    rig.engine.bumpProjectRevision();
+    const std::size_t routes = rig.engine.modulator().routes().size();
+
+    rig.seek(5); // before the knob is turned
+    CHECK(rig.base(aside) == Approx(0.33f));
+    CHECK(rig.base(rig.project.knob) == Approx(0.25f));
+    CHECK(rig.base(rig.project.gate) == Approx(gate));
+    CHECK(rig.engine.modulator().routes().size() == routes);
+    CHECK(rig.engine.projectPath() == rig.project.path);
+    CHECK(rig.engine.revisions().dirty());
+
+    rig.seek(20); // the take writes over the knob again
+    REQUIRE(rig.engine.saveProject(rig.project.path).has_value());
+    app::Engine reread(app::EngineMode::Offline);
+    REQUIRE(reread.loadProject(rig.project.path).has_value());
+    CHECK(reread.params().find(aside)->baseComponent(0) == Approx(0.33f));
+    CHECK(reread.params().find(rig.project.knob)->baseComponent(0) == Approx(0.25f));
+    CHECK(reread.params().find(rig.project.gate)->baseComponent(0) == Approx(gate));
+    CHECK(reread.modulator().routes().size() == routes);
+    rig.player->stop();
+    CHECK(rig.base(rig.project.knob) == Approx(0.25f));
+}
+
+TEST_CASE("A take's own mappings stay out of the project, and a mapping made meanwhile is kept", "[take][player]") {
+    Rig rig;
+    control::ControlMap theirs = rig.engine.control().map();
+    theirs.midi.resize(1);
+    theirs.midi[0].number = 2; // the take's knob is on another controller
+    const fs::path take = makeTake(rig.dir, "theirs", {midi(0.20, 0xB0, 2, 127)}, {{"control", theirs.toJson()}});
+    app::TakePlayerOptions o;
+    o.rate = {30, 1};
+    o.useTakeMappings = true;
+    auto made = app::TakePlayer::open(rig.engine, take, o);
+    REQUIRE(made.has_value());
+    rig.player = std::move(*made);
+    rig.seek(20);
+    CHECK(rig.base(rig.project.knob) == Approx(0.9f)); // the take's mapping plays
+    const std::size_t mine = rig.engine.control().map().midi.size();
+    control::MidiBinding added = rig.engine.control().map().midi.front();
+    added.id = "take-test-added";
+    added.number = 9;
+    rig.engine.control().map().midi.push_back(added);
+    rig.engine.control().mappingsChanged();
+    rig.engine.bumpProjectRevision();
+    rig.seek(5);
+    rig.seek(20);
+    REQUIRE(rig.engine.saveProject(rig.project.path).has_value());
+    app::Engine reread(app::EngineMode::Offline);
+    REQUIRE(reread.loadProject(rig.project.path).has_value());
+    const auto& saved = reread.control().map().midi;
+    REQUIRE(saved.size() == mine + 1);
+    CHECK(saved.front().number == 1);
+    CHECK(saved.back().number == 9);
+}
+
 TEST_CASE("A recorded button and live messages during playback change nothing", "[take][player]") {
     Rig rig;
     const fs::path plain = makeTake(rig.dir, "plain", playing());
@@ -450,4 +524,166 @@ TEST_CASE("A take plays the same in the live engine as in an offline one", "[tak
     }
     rig.same(offline, played);
     CHECK_FALSE(live.control().status().midiOpen);
+}
+
+// ---- recording (ADR-3335, ADR-3336): synthetic input only, on a clock the test turns ----
+
+namespace {
+
+struct Stage {
+    app::Engine engine{app::EngineMode::Live}; // Studio's; it opens nothing here
+    take::TakeCapture* capture = nullptr;
+    std::uint64_t now = take::kReplayOriginNs;
+    FixedStepClock clock{30.0};
+    std::uint64_t frame = 0;
+    std::vector<float> block = std::vector<float>(2 * take::TakeCapture::kBlockFrames, 0.1f);
+    std::uint64_t delivered = 0;
+
+    explicit Stage(const fs::path& project) {
+        REQUIRE(engine.loadProject(project).has_value());
+        auto backend = std::make_unique<take::TakeCapture>(kRate, 2);
+        capture = backend.get();
+        REQUIRE(engine.useAudioInputBackend(std::move(backend)).has_value());
+    }
+    void key(std::uint8_t status, std::uint8_t d1, std::uint8_t d2) {
+        engine.control().injectMidi(std::array<std::uint8_t, 3>{status, d1, d2});
+    }
+    void sound(std::uint64_t frames) {
+        while (frames > 0) {
+            const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(frames, take::TakeCapture::kBlockFrames));
+            capture->deliver(block.data(), n);
+            frames -= n;
+            delivered += n;
+        }
+    }
+    // One 30th of a second: its audio, then its video frame.
+    void step() {
+        ++frame;
+        now = take::kReplayOriginNs + static_cast<std::uint64_t>(take::frameNanos(frame, {30, 1}));
+        sound(kRate / 30);
+        engine.update(clock.tick());
+    }
+    app::TakeRecorderOptions options(const fs::path& dir, const std::string& name) {
+        app::TakeRecorderOptions o;
+        o.takesDir = dir / "takes";
+        o.name = name;
+        o.now = [this] { return now; };
+        return o;
+    }
+    float base(const std::string& path) { return engine.params().find(path)->baseComponent(0); }
+};
+
+} // namespace
+
+TEST_CASE("A recorded performance plays back as it went", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    // Before Record: a knob turned, a toggle switched on, the pedal put down.
+    stage.key(0xB0, 1, 100);
+    stage.key(0x90, 61, 100);
+    stage.key(0x80, 61, 0);
+    stage.key(0xB0, 64, 127);
+    stage.engine.update(stage.clock.tick());
+    stage.engine.update(stage.clock.tick());
+    const float knobAtStart = stage.base(rig.project.knob);
+    REQUIRE(stage.base(rig.project.toggle) == Approx(0.9f));
+
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "night"));
+    INFO((recorder ? std::string() : recorder.error().message));
+    REQUIRE(recorder.has_value());
+    CHECK((*recorder)->hasAudio());
+    const auto moved = [&] {
+        return std::array<float, 3>{stage.base(rig.project.knob), stage.base(rig.project.gate),
+                                    stage.base(rig.project.toggle)};
+    };
+    std::vector<std::array<float, 3>> night;
+    for (int f = 0; f < 60; ++f) {
+        if (f == 6) {
+            stage.key(0xB0, 1, 127);
+        } else if (f == 12) {
+            stage.key(0x90, 60, 100);
+        } else if (f == 24) {
+            stage.key(0x90, 61, 100);
+            stage.key(0x80, 61, 0);
+        } else if (f == 36) {
+            stage.key(0xB0, 1, 30);
+        } else if (f == 48) {
+            stage.key(0x80, 60, 0);
+        }
+        stage.step();
+        night.push_back(moved());
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    const std::uint64_t recorded = stage.delivered;
+    stage.step(); // the input plays on; the take does not
+
+    auto taken = take::loadTake((*recorder)->directory());
+    REQUIRE(taken.has_value());
+    CHECK(taken->header.frames == recorded);
+    CHECK(taken->header.sampleRate == kRate);
+    CHECK(taken->header.droppedEvents == 0);
+    CHECK(taken->header.setup.at("values").at(rig.project.knob).at(0).get<float>() == Approx(knobAtStart));
+    CHECK(taken->header.setup.at("toggles").size() == 1);
+    CHECK(taken->header.setup.at("pedals").size() == 1);
+    CHECK(taken->header.setup.at("startAt") == 3.0);
+    CHECK(taken->header.setup.at("devices").size() == 1);
+
+    rig.open((*recorder)->directory());
+    for (std::size_t f = 0; f < night.size(); ++f) {
+        // What was heard at the end of the night's frame f+1 is on the take's frame of that time.
+        rig.seek(f + 1);
+        const std::array<float, 3> replay{rig.base(rig.project.knob), rig.base(rig.project.gate),
+                                          rig.base(rig.project.toggle)};
+        INFO("frame " << f);
+        CHECK(replay == night[f]);
+    }
+}
+
+TEST_CASE("A key held at Record is not recorded as where the knob stood", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    const float rest = stage.base(rig.project.gate);
+    stage.key(0x90, 60, 100);
+    stage.step();
+    REQUIRE(stage.base(rig.project.gate) == Approx(0.9f));
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "held"));
+    REQUIRE(recorder.has_value());
+    stage.step();
+    REQUIRE((*recorder)->stop().has_value());
+    auto taken = take::loadTake((*recorder)->directory());
+    REQUIRE(taken.has_value());
+    CHECK(taken->header.setup.at("values").at(rig.project.gate).at(0).get<float>() == Approx(rest));
+}
+
+TEST_CASE("Input that stops arriving is silence of that length in the take", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "lost"));
+    REQUIRE(recorder.has_value());
+    for (int f = 0; f < 15; ++f) {
+        stage.step();
+    }
+    stage.now += 2'000'000'000ull; // nothing arrives for two seconds
+    stage.sound(256);
+    stage.now += 1'000'000'000ull; // nor for the last one
+    REQUIRE((*recorder)->stop().has_value());
+    auto taken = take::loadTake((*recorder)->directory());
+    REQUIRE(taken.has_value());
+    CHECK(taken->header.seconds() == Approx(3.5).margin(0.02));
+}
+
+TEST_CASE("Recording is refused while a take plays, twice at once, and over a take", "[take][recorder]") {
+    Rig rig;
+    Stage stage(rig.project.path);
+    auto first = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "one"));
+    REQUIRE(first.has_value());
+    CHECK_FALSE(app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "two")).has_value());
+    stage.step();
+    REQUIRE((*first)->stop().has_value());
+    CHECK_FALSE(app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "one")).has_value());
+
+    const fs::path take = makeTake(rig.dir, "playing", playing());
+    rig.open(take);
+    rig.seek(1);
+    CHECK_FALSE(app::TakeRecorder::start(rig.engine, stage.options(rig.dir, "three")).has_value());
 }

@@ -2,6 +2,7 @@
 #include "app/take_run.hpp"
 
 #include "app/engine.hpp"
+#include "app/take_recorder.hpp"
 #include "control/midi_rig.hpp"
 #include "core/log.hpp"
 
@@ -139,12 +140,12 @@ void ControlHub::syncDevices() {
 }
 
 void ControlHub::releaseGates(Engine& engine) {
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     mapper_.releaseAll(targets);
 }
 
 void ControlHub::latchToggles(Engine& engine, const std::vector<std::string>& ids) {
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     setSceneKey(engine.midiSceneKey()); // or the first frame rebuilds afresh and drops them
     if (rebuildPending_) {
         rebuildMappings(targets);
@@ -197,12 +198,21 @@ void ControlHub::performActions(Engine& engine) {
 
 void ControlHub::rebuildMappings(control::MidiTargets& targets) {
     noteRigChange(); // an edit may have changed the rig, which the app then saves (on rebuild only, never per frame)
-    mapper_.rebuild(map_, sceneKey_, targets, !freshRebuild_);
+    mapper_.rebuild(activeMap(), sceneKey_, targets, !freshRebuild_);
     mapper_.setDevices(devices_);
     rebuildPending_ = false;
     freshRebuild_ = false;
 }
 ControlHub::~ControlHub() { closeAll(); }
+
+void ControlHub::setPlayingMap(std::optional<control::ControlMap> map) {
+    if (map) {
+        map->midiRig = map_.midiRig;
+    }
+    playing_ = std::move(map);
+    freshRebuild_ = true;
+    rebuildPending_ = true;
+}
 
 void ControlHub::setMap(control::ControlMap map) {
     map.midiRig = std::move(map_.midiRig); // ADR-1705: the rig is the performer's, not the project's
@@ -341,7 +351,7 @@ void ControlHub::injectOsc(control::OscMessage message) {
 std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     frameNs_ = frameNanoseconds(time);
     std::size_t count = 0;
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     syncDevices();
     if (rebuildPending_) {
         rebuildMappings(targets);
@@ -358,6 +368,22 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         now = static_cast<double>(take->nanos) * 1e-9;
     }
     for (const auto& m : midiScratch_) {
+        if (take == nullptr) {
+            if (m.kind == control::MidiKind::ControlChange && m.data1 == 64) {
+                if (m.data2 >= 64) {
+                    pedals_.insert({m.device, m.channel});
+                } else {
+                    pedals_.erase({m.device, m.channel});
+                }
+            } else if (m.kind == control::MidiKind::DeviceRemoved) {
+                std::erase_if(pedals_, [&](const auto& p) {
+                    return m.device == control::kAllMidiDevices || p.first == m.device;
+                });
+            }
+            if (engine.takeRecorder() != nullptr && deviceEnabled(m.device)) {
+                engine.takeRecorder()->midi(m); // as drained, before any decoding (ADR-3335)
+            }
+        }
         applyMidiWith(engine, m, targets, now);
         ++count;
     }
@@ -381,6 +407,9 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         oscScratch_ = take->osc;
     }
     for (const auto& m : oscScratch_) {
+        if (take == nullptr && engine.takeRecorder() != nullptr) {
+            engine.takeRecorder()->osc(m);
+        }
         applyOsc(engine, m);
         ++count;
     }
@@ -388,6 +417,9 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         pushFeedback(engine);
     }
     oscWritten_.clear();
+    if (engine.takeRecorder() != nullptr) {
+        engine.takeRecorder()->frame();
+    }
     return count;
 }
 
@@ -415,7 +447,7 @@ void ControlHub::applyTarget(Engine& engine, const control::BindingTarget& targe
 }
 
 void ControlHub::applyMidi(Engine& engine, const control::MidiMessage& message) {
-    EngineTargets targets(engine, map_, *this);
+    EngineTargets targets(engine, activeMap(), *this);
     syncDevices();
     if (rebuildPending_) {
         rebuildMappings(targets);
@@ -515,7 +547,7 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
 void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
     lastOsc_ = message;
     bool matched = false;
-    for (const auto& binding : map_.osc) {
+    for (const auto& binding : activeMap().osc) {
         if (auto match = control::matchOsc(binding, message)) {
             applyTarget(engine, binding.target, *match);
             if (!binding.target.parameter.empty()) {
@@ -524,8 +556,8 @@ void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
             matched = true;
         }
     }
-    if (map_.directOsc) {
-        if (auto cmd = control::parseDirectOsc(message, map_.oscPrefix)) {
+    if (activeMap().directOsc) {
+        if (auto cmd = control::parseDirectOsc(message, activeMap().oscPrefix)) {
             using K = control::DirectCommand::Kind;
             matched = true;
             const bool machine = cmd->kind == K::Play || cmd->kind == K::Pause || cmd->kind == K::Stop ||

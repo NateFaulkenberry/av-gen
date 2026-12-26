@@ -1,6 +1,6 @@
 # ADR-3336: Only a person records, and recording leaves the picture alone
 
-Status: accepted (not yet built)
+Status: accepted (the recorder and the block on take audio built; no control records yet)
 
 ## Context
 
@@ -15,6 +15,9 @@ There is no tool that records, and no agent path that opens a capture device or 
 Tools are `take.list`, `take.get` (a summary), `take.play`, `take.stop`, `render.start {take}` and `rehearsal.run`.
 
 **Agents cannot read a take's audio file.** `takes/*/audio.wav` is denied to every role, to file tools and to shell-style reads, including those run inside Blender and the other art applications.
+The tools' path policy refuses the file, Claude's launch carries a deny rule, the art agent's read guard refuses it, and
+the art applications' sandbox denies reading, writing or linking it. The Claude Code rule's pattern has not been proved
+against a real Claude Code.
 This ships in the same change as the first way to record; no take exists before that.
 
 **If no audio input is routed, the app says so before recording starts**, not after: the take will have no sound, and a keyboard's own sound is in a render only when it is routed into the input.

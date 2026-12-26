@@ -4247,6 +4247,13 @@ Result<void> Engine::useAudioInputBackend(std::unique_ptr<audio::CaptureBackend>
     return adoptAudioInput(std::move(input));
 }
 
+void Engine::setInputTap(audio::InputTap* tap) {
+    inputTap_ = tap;
+    if (input_) {
+        input_->setTap(tap);
+    }
+}
+
 Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // reads the old input's streams: goes first
@@ -4258,6 +4265,7 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     runner_ = std::make_unique<analysis::AnalysisRunner>(analyzerConfig_, input->analysisStream());
     startRunner();
     input_ = std::move(input);
+    input_->setTap(inputTap_);
     inputStopped_ = false;
     rebuildChannelAnalysis({}); // a new device: nothing carries over
     if (takeRun_ == nullptr) { // the project's track is still its own after a take

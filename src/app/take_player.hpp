@@ -4,7 +4,7 @@
 // Studio playback, an offline render and a rehearsal all drive this. It opens no capture device and no MIDI input.
 //
 // A frame of a take is the take played up to it: seeking forwards steps the frames between, and seeking backwards
-// loads the project again (from a copy made when the player opened) and steps from the start.
+// loads the project again as it is now, edits made during playback included, and steps from the start.
 
 #include "app/take_run.hpp"
 #include "audio/input_source.hpp"
@@ -76,6 +76,9 @@ private:
     bool running_ = false;
     std::vector<audio::InputSource> sourcesBefore_;
     std::vector<std::uint32_t> mainBefore_;
+    std::vector<audio::InputSource> takeSources_; // what the take installed
+    std::vector<std::uint32_t> takeMain_;
+    bool keepCopy_ = false;
 };
 
 } // namespace avgen::app

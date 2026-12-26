@@ -30,6 +30,8 @@ struct AudioDeviceInfo {
 // Capture devices known to miniaudio (may be empty on machines without inputs / permissions).
 [[nodiscard]] std::vector<AudioDeviceInfo> listCaptureDevices();
 
+class InputTap;
+
 class AudioInput {
 public:
     AudioInput();
@@ -48,6 +50,9 @@ public:
     [[nodiscard]] std::uint32_t channels() const;
     // Mono frames delivered to the stream so far (the analysis position).
     [[nodiscard]] std::uint64_t framesCaptured() const;
+    // Gives every block to `tap` as well (nullptr: to none). When this returns, the IO thread is not inside the old one
+    // and will not call it again. Owning thread.
+    void setTap(InputTap* tap);
     // Peak of the last callback block (0..1), for a level meter.
     [[nodiscard]] float lastPeak() const;
     [[nodiscard]] AnalysisStream& analysisStream();

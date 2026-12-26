@@ -13,5 +13,11 @@ ADR-901 does not replay control, macro or note sources on a seek, because live i
 - A range render follows the same rule, so it equals the same frames of a full render.
 - Parameter writes from playback are recorded like cue writes and held keys (`RunWrites`): save, autosave and undo see the author's values, and Stop puts them back.
 
-The project is loaded again from a copy taken when the player opened, so an edit made during playback is lost at a seek
-backwards. That has to be settled before Studio playback uses the player.
+An edit made during playback is never lost. A seek backwards loads the project **as it is now**, with the author's values, and steps from the start:
+
+- It stays the same document: its path, its scene file, what was unsaved. The take's values and mappings are not in it.
+- With the take's own mappings in use, they play beside the project's map, so a mapping edited meanwhile is the project's and is saved. It is heard after playback.
+- Input sources or main channels set during playback stay after Stop.
+- A value set to exactly what the take had just written looks like no edit, and Stop puts back what was there before.
+
+Loading again rebuilds the scene, so Studio's undo history and selection would be reset by a seek backwards. Studio playback has to handle that before it uses the player.

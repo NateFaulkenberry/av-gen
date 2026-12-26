@@ -1,4 +1,5 @@
 #include "ai/claude_session.hpp"
+#include "take/take_audio.hpp"
 
 #include "ai/file_access.hpp"
 #include "ai/read_guard.hpp"
@@ -247,13 +248,11 @@ std::vector<std::string> claudeArguments(const ClaudeSessionConfig& config, cons
         allowed += fmt::format(",mcp__{}__*", role.server()); // the agents' own servers; the main thread cannot see them
     }
     a.insert(a.end(), {"--allowedTools", allowed});
-    if (!toolResults.denied.empty()) {
-        std::string denied;
-        for (const std::string& d : toolResults.denied) {
-            denied += (denied.empty() ? "" : ",") + readRule(d);
-        }
-        a.insert(a.end(), {"--disallowedTools", denied});
+    std::string denied = take::kTakeAudioReadRule; // ADR-3336: whatever else is closed
+    for (const std::string& d : toolResults.denied) {
+        denied += "," + readRule(d);
     }
+    a.insert(a.end(), {"--disallowedTools", denied});
     a.insert(a.end(), {"--permission-mode", "dontAsk", "--permission-prompts", "none"});
     a.insert(a.end(), {"--append-system-prompt", config.roleText});
     a.insert(a.end(), {"--add-dir", config.projectDir.string()});

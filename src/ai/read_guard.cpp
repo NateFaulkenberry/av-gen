@@ -1,5 +1,7 @@
 #include "ai/read_guard.hpp"
 
+#include "take/take_audio.hpp"
+
 #include <iostream>
 #include <iterator>
 #include <string_view>
@@ -95,6 +97,9 @@ std::string readGuardRefusal(const json& in, const std::vector<fs::path>& roots)
         p = fs::path(cwd) / p;
     }
     const fs::path real = resolve(p);
+    if (take::isTakeAudio(p) || take::isTakeAudio(real)) {
+        return "a recording's audio may never be read"; // ADR-3336
+    }
     if (!real.empty()) {
         for (const fs::path& root : roots) {
             const fs::path base = resolve(root);
