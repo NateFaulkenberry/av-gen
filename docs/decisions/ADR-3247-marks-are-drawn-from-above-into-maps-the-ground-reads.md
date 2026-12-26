@@ -17,6 +17,9 @@ a lookup for each. A map from above also covers whatever is over or under the pl
   drawn into it, so the order of the marks cannot matter.
 - **Each mark carries its ground's height and slope.** A surface further than 0.4 m above or below shows nothing of it. A place
   marked over another is drawn into a second set of squares, made only when one is needed.
+  A mark goes with its neighbours at its own height until it lies over or under one of the same set; there it changes to the
+  other, so a bridge that is walked up to from the ground it crosses is kept apart from that ground. Of three floors one over
+  another, two share a set.
 - **Characters, water, blended and unlit surfaces and plants that bend skip it.** Steep sides fade out.
 - **Relief is shading**: the surface's direction, the far wall of a hole seen before its floor, and the dark a low light leaves
   in one. The ground's outline does not change.

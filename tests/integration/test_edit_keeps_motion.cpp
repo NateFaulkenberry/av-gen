@@ -397,8 +397,25 @@ TEST_CASE("An edit leaves the footprints on ground it did not change", "[api][un
             CHECK(marks(right) == marks(left));
         }
     }
+    SECTION("the ground deleted") {
+        // Its prints go with it, and an undo and a scrub have them all again.
+        Playing p(piece);
+        Playing left(piece);
+        p.frames(240);
+        left.frames(240);
+        REQUIRE(marks(p).size() > 10);
+        p.call("scene.delete_node", {{"name", "clearing"}});
+        p.frames(1);
+        CHECK(marks(p).empty());
+        undo(p);
+        p.scrub(3.0);
+        left.scrub(3.0);
+        p.frames(1);
+        left.frames(1);
+        CHECK(marks(p) == marks(left));
+    }
     SECTION("the ground lowered") {
-        // Its prints go with it, the ones after are on it, and a scrub has them all where the ground is now.
+        // The scene is read again and replayed to the playhead, so the prints are at once those of a play on that ground.
         std::size_t ground = 0;
         while (doc["nodes"][ground]["name"] != "clearing") {
             ++ground;
@@ -410,7 +427,7 @@ TEST_CASE("An edit leaves the footprints on ground it did not change", "[api][un
         REQUIRE(had > 10);
         p.call("document.patch", {{"document", "scene"}, {"patch", {{{"op", "add"}, {"path", "/nodes/" + std::to_string(ground) + "/position"}, {"value", {0.0, kDown, 0.0}}}}}});
         p.frames(1);
-        CHECK(marks(p).size() < had / 2);
+        CHECK(marks(p).size() == had);
         const auto low = [&] {
             const auto all = marks(p);
             return std::all_of(all.begin(), all.end(), [](const auto& m) { return std::abs(m[1] - kDown) < 0.003f; });

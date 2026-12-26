@@ -329,6 +329,47 @@ TEST_CASE("grass that was trodden stays down behind a walker, the same after a s
     }
 }
 
+TEST_CASE("prints on a bridge and on the ground under it are kept apart, though a ramp joins the two", "[contact][adr3246][adr3247]") {
+    // The two are drawn from above into one square unless each is known to be over or under the other (ADR-3247).
+    const auto across = [](Made& p, double at, bool crowd) { // up a ramp, over the bridge and down
+        for (int i = 0; i <= 80; ++i) {
+            const float x = -12.0f + 0.3f * static_cast<float>(i);
+            p.marks.add(foot(at + 0.4 * i, {x, 1.9f * std::clamp((9.0f - std::abs(x)) / 4.0f, 0.0f, 1.0f), 0.2f * static_cast<float>(i % 2)}, crowd), p.responder);
+        }
+    };
+    const auto under = [](Made& p, double at, bool crowd) {
+        for (int i = 0; i <= 50; ++i) {
+            p.marks.add(foot(at + 0.4 * i, {0.2f * static_cast<float>(i % 2), 0.0f, -7.5f + 0.3f * static_cast<float>(i)}, crowd), p.responder);
+        }
+    };
+    for (const bool crowd : {false, true}) {
+        for (const bool bridgeFirst : {false, true}) {
+            INFO((crowd ? "a crowd, " : "one, ") << (bridgeFirst ? "over it first" : "under it first"));
+            Made p(rulesOf({{"depth", 0.05}}));
+            bridgeFirst ? across(p, 0.0, crowd) : under(p, 0.0, crowd);
+            bridgeFirst ? under(p, 40.0, crowd) : across(p, 40.0, crowd);
+            const auto all = p.at(100.0);
+            int over = 0, mixed = 0;
+            for (const MarkNow& a : all) {
+                for (const MarkNow& b : all) {
+                    const glm::vec3 to = b.mark->point - a.mark->point;
+                    if (to.y > 1.0f && std::max(std::abs(to.x), std::abs(to.z)) < 0.5f) {
+                        ++over;
+                        mixed += a.mark->storey == b.mark->storey ? 1 : 0;
+                    }
+                }
+            }
+            CHECK(over > 5);
+            CHECK(mixed == 0);
+        }
+    }
+    // A ramp with nothing under it needs no second storey.
+    Made alone(rulesOf({{"depth", 0.05}}));
+    across(alone, 0.0, false);
+    const auto all = alone.at(100.0);
+    CHECK(std::all_of(all.begin(), all.end(), [](const MarkNow& m) { return m.mark->storey == 0; }));
+}
+
 TEST_CASE("a mark lies on the ground alone, and a trail follows a body and not its feet", "[contact][adr3246]") {
     Made prints(rulesOf(json::object()));
     for (const With with : {With::Water, With::Plant, With::Character, With::Object}) {

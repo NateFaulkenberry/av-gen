@@ -24,12 +24,13 @@ plants were given another lean.
 
 ## Consequences
 
-- An edit of a prop leaves every lean, glow and print of the piece as it was. An edit of the ground takes those on it, until a
-  scrub lays them again on the ground as it now is.
+- An edit of a prop leaves every lean, glow and print of the piece as it was. An edit made in place that changes the
+  ground, such as deleting it, takes those on it until a scrub. A patch of the scene's document replays the piece to the
+  playhead, so its prints are at once those of a play on the ground as it now is.
 - A play that was edited, a scrub and a render agree after the edit for everything that was not touched by it. A scrub or a
   replay works the whole record out again from the scene as it now is.
 
 ## Limits
 
-- An edit of one copy forgets the contacts of every copy under the same name until the next scrub.
+- An edit of one copy forgets the contacts of every copy under the same name until the next scrub or replay.
 - Another model is told apart by how much there is of it and a thousand of its corners, not by every one.
