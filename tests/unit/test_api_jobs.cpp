@@ -4,6 +4,7 @@
 // Everything here runs in a temporary lock directory, never against the real ${TMPDIR}/avgen-gpu.lock: the CPU suite
 // sets TMPDIR per process (support/per_process_tmpdir.cpp) and every lock below names its own folder besides.
 
+#include "ai/profile_answer.hpp"
 #include "ai/transaction.hpp"
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
@@ -1684,6 +1685,43 @@ json longProfile() {
 }
 
 } // namespace
+
+// The record of a big scene, past what one reply carries, with the parts an agent decides from.
+TEST_CASE("The profiler's answer says where the time goes and whether Studio shared the GPU", "[api][jobs][profile]") {
+    json record = longProfile();
+    record["frame"]["gpuMs"] = {{"mean", 24.0}, {"p50", 21.6}, {"p95", 41.0}, {"max", 60.0}};
+    record["frame"]["budget"]["budgetMs"] = 33.3;
+    record["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
+    json cpu = json::array();
+    for (int c = 0; c < 40; ++c) {
+        cpu.push_back({{"name", fmt::format("stage{}", c)}, {"medianMs", c == 7 ? json(nullptr) : json(0.1 * c)},
+                       {"basis", "measured"}, {"covers", std::string(300, 'c')}});
+    }
+    record["cpu"] = cpu;
+    for (int c = 12; c < 60; ++c) {
+        record["gpu"].push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 0.001}});
+    }
+    record["resources"] = {{"filler", std::string(40000, 'r')}};
+    REQUIRE(record.dump().size() > 50000);
+
+    const json out = ai::summariseProfile(record);
+    INFO(out.dump(1));
+    CHECK(out.dump().size() < api::kMcpAnswerBudgetChars / 2);
+    CHECK(out.at("status") == "below target");
+    CHECK(out.at("conditions").at("targetFps") == 60.0);
+    CHECK(out.at("conditions").at("budgetMs") == 16.67);
+    CHECK(out.at("gpuMs").at("median") == 21.6);
+    CHECK(out.at("gpuMs").at("p95") == 41.0);
+    CHECK(out.at("percentUnderBudget") == 3.3);
+    CHECK(out.at("slowFrames").at("count") == 290);
+    CHECK(out.at("slowFrames").at("of") == 300);
+    CHECK(out.at("note") == "Studio was drawing at the same time, so slow frames may come from sharing the GPU.");
+    REQUIRE(out.at("gpuByCategory").size() <= 12);
+    CHECK(out.at("gpuByCategory").at(0) == json{{"category", "category11"}, {"ms", 11.0}});
+    REQUIRE(out.at("cpuByStage").size() == 6);
+    CHECK(out.at("cpuByStage").at(0) == json{{"stage", "stage39"}, {"ms", 0.1 * 39}});
+    CHECK(out.at("candidates").size() > 0);
+}
 
 TEST_CASE("The profiler's answer is short enough to be read, and the whole record is in a file",
           "[api][jobs][profile]") {

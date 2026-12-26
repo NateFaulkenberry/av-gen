@@ -6960,7 +6960,8 @@ void registerPerformanceTools(ToolRegistry& registry) {
     add(registry, "performance.profile_scene", "Profile the scene for live performance",
         "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and "
         "answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst "
-        "frame time, the most expensive passes and the first optimization candidates with ESTIMATED savings (and "
+        "frame time, the share of frames under budget and the slow frames, GPU time by category and by pass, CPU time by "
+        "stage, and the first optimization candidates with ESTIMATED savings (and "
         "MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every "
         "entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); "
         "\"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so "
