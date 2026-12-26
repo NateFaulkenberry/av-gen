@@ -4,6 +4,7 @@
 //
 // These run in the Home process, in order; each leaves Studio at Home with no project open.
 
+#include <imgui_internal.h>
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
@@ -105,6 +106,17 @@ bool toasted(Driver& d, std::string_view words) {
 }
 
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
+
+// The window's own close button: Escape does not close Settings.
+StepResult closeSettingsWindow(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -761,7 +773,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                    })
             .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
             .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
-            .key("Escape", "Escape")
+            .step("close Settings", closeSettingsWindow)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
                      5.0);
         backHome(t);
