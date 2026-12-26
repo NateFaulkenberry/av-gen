@@ -253,6 +253,9 @@ crowd and shot; do not key lights or particles to single steps by hand.
 - Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
   asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
 - One frame does not show motion: capture several close together, over a few steps, and compare them in order.
+- Not supported, so say so instead of trying: a character that reaches or climbs by itself (make a performance that does), real
+  physics, and prints that change the ground's shape. Contact sounds are not heard in a live show, a glow does not light the
+  things near it, and a path-traced picture has no marks, glows, bursts or rings.
 
 ## Route audio to ideas, not to everything
 

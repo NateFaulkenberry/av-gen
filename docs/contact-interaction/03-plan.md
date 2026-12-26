@@ -247,9 +247,28 @@ If M1's GPU numbers miss by more than double, reduce map size before M2.
 | Reach looks stiff | Judge on the M4 demo before widening |
 | Overlap with the music branch | Only the source registration touches it, after it lands |
 
-## 9. Left out
+## 9. Left out and postponed
 
-Rigid-body physics, cloth and soft bodies, stacking and toppling; ragdolls; ground carved into geometry; fluid simulation from contacts; finger posing; automatic climbing over arbitrary shapes; feet moved to land on beats; contacts from GPU particles.
+Decided with the owner on 2026-12-25.
+
+**Left out**
+
+| What | Why |
+|---|---|
+| Characters that work out a reach by themselves | The largest job for the fewest seconds on screen, and hand-made movement looks better than generated. A performance reaches, and the world answers it |
+| Climbing over any shape | Needs a clip and a hold for every shape. A performance can climb one that is known |
+| Full physics: rigid bodies, stacking, ragdolls, cloth, fluids driven by contacts | The spec does not ask for it first, and state that builds up works against play = scrub = render. Dropped and thrown things take worked-out arcs |
+| Prints that really dent the ground's geometry | From a low camera under a low sun the shaded prints already read as pressed in |
+
+**Postponed**
+
+| What | Until |
+|---|---|
+| Contact sounds in a live show | A live scene asks for them. Renders and Studio's playback have them |
+| Glows lighting nearby objects | A shot needs it. A glow lights the ground it is on and, faintly, a character in it |
+| Marks in the path-traced render mode | That mode is used for a piece with marks. It draws no glows, specks or rings either |
+
+Also outside this plan: posing single fingers, feet moved to land on beats, and contacts made by particles.
 
 ## 10. Decisions for the owner
 

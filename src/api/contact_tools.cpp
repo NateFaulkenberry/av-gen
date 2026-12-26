@@ -1525,7 +1525,7 @@ void registerContactTools(ai::ToolRegistry& registry) {
             setTier);
     addEdit(registry, "contact.set_sound", "Contact sounds on, off or lower",
             "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the "
-            "music as it starts, so they never cover it. contact.set_rule says which contacts sound.",
+            "music as it starts, so they never cover it. contact.set_rule says which contacts sound. A live show does not play them.",
             schema::object({{"on", schema::boolean("Whether they are heard")},
                             {"level", schema::number("dB down from their place, 0 as they are", contact::kSoundLevelLeast, 0.0)}}),
             setSound);

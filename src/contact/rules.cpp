@@ -80,7 +80,7 @@ std::array<ResponseDesc, kDoCount> made() {
           number("fade", 1.0f, 0.05f, 30.0f, "Seconds")},
          0, 0},
         {"sound",
-         "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and "
+         "Plays a short sound under the music, in videos and in Studio, but not in a live show. Every one is made here, differs a little each time, and "
          "follows how hard the contact was.",
          {{"play", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, sounds,
            "step a foot, thud a landing, rustle leaves, splash water, chime a quiet glassy note"},
@@ -90,7 +90,7 @@ std::array<ResponseDesc, kDoCount> made() {
          6, 2},
         {"mark",
          "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, "
-         "floors and rocks, never on water, plants or characters. A crowd's prints wear the ground where many have walked.",
+         "floors and rocks, never on water, plants or characters, and is shaded in: the ground keeps its shape. A crowd's prints wear the ground where many have walked.",
          {{"shape", FieldKind::Choice, glm::vec3(0.0f), 0.0f, 0.0f, {"foot", "hoof", "round", "trail"},
            "foot a sole, hoof a cloven print, round a dent, trail a strip along the way a body went, whatever kind the rule names. "
            "What lands leaves a round dent"},

@@ -2698,7 +2698,7 @@
                     },
                     "mark": {
                       "additionalProperties": true,
-                      "description": "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, floors and rocks, never on water, plants or characters. A crowd's prints wear the ground where many have walked.",
+                      "description": "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, floors and rocks, never on water, plants or characters, and is shaded in: the ground keeps its shape. A crowd's prints wear the ground where many have walked.",
                       "properties": {
                         "color": {
                           "description": "Of its stain and its glow, red green blue, 0 to 1",
@@ -2847,7 +2847,7 @@
                     },
                     "sound": {
                       "additionalProperties": true,
-                      "description": "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and follows how hard the contact was.",
+                      "description": "Plays a short sound under the music, in videos and in Studio, but not in a live show. Every one is made here, differs a little each time, and follows how hard the contact was.",
                       "properties": {
                         "hardness": {
                           "description": "Of what was touched: 0 moss, 0.5 wood, 1 stone",

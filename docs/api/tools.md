@@ -639,7 +639,7 @@ Output schema: `{"additionalProperties":true,"properties":{"contacts":{"descript
 
 MCP name `contact_set_sound`. Class `structural`. Permissions: none. Requires: `composition`. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound.
+Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound. A live show does not play them.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
