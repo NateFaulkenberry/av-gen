@@ -51,4 +51,6 @@ copying and writing are on a thread of their own, over data nothing else holds. 
 are the bytes Save would have written then. Reading the file on the frame had cost 2.4 seconds on the largest project
 (a 164 MB scene, mostly scattered-point arrays).
 
-MEASURED_HERE
+Measured on that project (load average 15 to 54, seven runs, median / worst longest frame): an autosave after knob changes
+32 / 36 ms, after a scene edit 124 / 128 ms (the live scene is turned to JSON on the frame; the wait for a quiet moment is
+for this). Save itself is unchanged at about 2.3 seconds, most of it the same file read, which it could later move too.

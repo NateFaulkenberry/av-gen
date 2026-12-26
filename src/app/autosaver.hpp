@@ -7,6 +7,7 @@
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
 
+#include <functional>
 #include <future>
 #include <optional>
 #include <string>
@@ -44,6 +45,8 @@ public:
     Autosaver& operator=(const Autosaver&) = delete;
 
     void service(const Conditions& now);
+    // For tests: called on the writing thread once the files' text is on its way to disk, before they are replaced.
+    std::function<void()> whileWritingForTest;
     // Waits for the write in flight.
     void flush();
     // Before a save Studio makes on its own when a request ends: the person's last own save is kept first.

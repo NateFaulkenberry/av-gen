@@ -11,6 +11,9 @@
 
 #include <chrono>
 #include <fstream>
+#include <thread>
+#include <future>
+#include <functional>
 #include <iterator>
 #include <unistd.h>
 
@@ -305,4 +308,66 @@ TEST_CASE("a due autosave waits for a quiet moment, two minutes at most", "[auto
     CHECK(read(rig.project()) + read(rig.scene()) == saved);
     rig.tick(421.0);
     CHECK((read(rig.project()) + read(rig.scene())).find("patient") != std::string::npos);
+}
+
+namespace {
+// Holds the writing thread until released (or five seconds), and says when it got there.
+struct Hold {
+    std::promise<void> entered, release;
+    std::shared_future<void> released = release.get_future().share();
+};
+std::function<void()> holding(const std::shared_ptr<Hold>& hold) {
+    return [hold] {
+        hold->entered.set_value();
+        hold->released.wait_for(std::chrono::seconds(5));
+    };
+}
+double secondsOf(const std::function<void()>& work) {
+    const auto from = std::chrono::steady_clock::now();
+    work();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+}
+std::size_t temporaries(const fs::path& folder) {
+    std::size_t n = 0;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        n += entry.path().filename().string().ends_with(".autosave-tmp") ? 1 : 0;
+    }
+    return n;
+}
+} // namespace
+
+TEST_CASE("Save does not wait for an autosave that is still writing", "[autosave][engine][writing]") {
+    Rig rig("save_during");
+    auto hold = std::make_shared<Hold>();
+    rig.saver->whileWritingForTest = holding(hold);
+    rig.edit("first");
+    rig.now.now = 400.0;
+    rig.saver->service(rig.now);
+    REQUIRE(hold->entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    rig.edit("second");
+    CHECK(secondsOf([&] { REQUIRE(rig.engine.saveProject(rig.project()).has_value()); }) < 2.0);
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    hold->release.set_value();
+    rig.saver->flush();
+    CHECK(read(rig.project()) + read(rig.scene()) == saved); // the older autosave was dropped
+}
+
+TEST_CASE("quitting waits about a second for a write, then drops it", "[autosave][engine][writing]") {
+    Rig rig("quit_during");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    auto hold = std::make_shared<Hold>();
+    rig.saver->whileWritingForTest = holding(hold);
+    rig.edit("unfinished");
+    rig.now.now = 400.0;
+    rig.saver->service(rig.now);
+    REQUIRE(hold->entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    CHECK(secondsOf([&] {
+              rig.saver->closed();
+              rig.saver.reset();
+          }) < 2.5);
+    CHECK(temporaries(rig.project().parent_path()) == 0);
+    hold->release.set_value();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500)); // the abandoned thread wakes and must do nothing
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+    CHECK(temporaries(rig.project().parent_path()) == 0);
 }

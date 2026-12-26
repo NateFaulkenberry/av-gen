@@ -211,7 +211,7 @@ void Autosaver::service(const Conditions& c) {
     auto guard = engine_.fileGuard();
     const autosave::Kind keepAs =
         replaced_ || requestSaved_ ? autosave::Kind::Autosave : autosave::Kind::Saved;
-    inFlight_ = std::async(std::launch::async, [guard, keepAs, at = guard->writes.load(), project = project_,
+    inFlight_ = std::async(std::launch::async, [hold = whileWritingForTest, guard, keepAs, at = guard->writes.load(), project = project_,
                                                 scene = sceneFile(), projectStamp = projectStamp_,
                                                 sceneStamp = sceneStamp_, snapshot = std::move(*documents),
                                                 discardTo = discardTo_ ? discardTo_->folder : fs::path()]() mutable {
@@ -252,6 +252,9 @@ void Autosaver::service(const Conditions& c) {
             return o;
         }
         const fs::path folder = project.parent_path();
+        if (hold) {
+            hold();
+        }
         auto before = autosave::replace(folder, writes, keepAs);
         if (!before) {
             o.error = before.error().message;
