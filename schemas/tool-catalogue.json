@@ -8635,7 +8635,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's analysis (section starts and key). Returns at once with cached: true only when every part is already found and no installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache and the project changes in no way: audio.get_song_overview reads it, audio.use_analysis stores the chosen answers in the project, and audio.apply_sections writes the sections into the timeline.",
+      "description": "Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's analysis (section starts and key). It does not look for chords, melody or odd time signatures (5/4, 7/8). Returns at once with cached: true only when every part is already found and no installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in a live show. Section labels are guesses from energy and repetition. Everything goes in the analysis cache and the project changes in no way: audio.get_song_overview reads it, audio.use_analysis stores the chosen answers in the project, and audio.apply_sections writes the sections into the timeline.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8700,7 +8700,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, loudness and steadyBeat appear once audio.analyze_song has run. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what could not be given and what to do.",
+      "description": "The whole song in one answer: length, tempo (kind, source, confidence, alternatives), beats per bar (assumed, not detected; bar counts rest on it), sections with the stems active, entering and leaving in each, and what each stem does (active share, first entry, onsets per second, brightness), the key (a guess to check by ear, with confidence and alternatives; a section's key only where it differs from the song's), the loudness (measured), whether the beat looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, loudness and steadyBeat appear once audio.analyze_song has run. Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which (sectionTimeline, structure, analysis, none). Section labels are guesses from energy. Not detected at all: chords, melody and time signatures such as 5/4 or 7/8 (beatsPerBar is then an assumed 4). `unavailable` names what could not be given and what to do. Read `warnings` first. A confidence is the share of such answers that were right on test songs: 0.8 or more is dependable, below it check before building on it.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
@@ -8768,6 +8768,14 @@
               "additionalProperties": true,
               "properties": {},
               "type": "object"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "Read these first: what would spoil a plan, such as bars that are assumed",
+            "items": {
+              "description": "One sentence",
+              "type": "string"
             },
             "type": "array"
           }
@@ -8891,6 +8899,10 @@
             "description": "Windows joined into each point; 1 when none were",
             "type": "integer"
           },
+          "note": {
+            "description": "Present for resolution bar when the bars are assumed, not detected",
+            "type": "string"
+          },
           "resolution": {
             "description": "What was used",
             "type": "string"
@@ -8955,7 +8967,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. Refused in a live show: it takes tens of milliseconds on a long song.",
+      "description": "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least certain: read the basis, and check a surprising one with audio.get_timeline. No chord changes, melody or notes are found. Filters: types, start and end, stem. Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. Refused in a live show: it takes tens of milliseconds on a long song.",
       "domain": "audio",
       "inputSchema": {
         "additionalProperties": false,
