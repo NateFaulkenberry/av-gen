@@ -324,7 +324,25 @@ std::vector<std::string> overridesFor(app::Engine& engine, const std::string& pa
 
 // Reads the argument as a value vector for a parameter of `count` components. Accepts a scalar for
 // a scalar parameter, a scalar broadcast to a vector, or an array of exactly `count`.
-Result<std::vector<float>> readValueArg(const json& value, std::size_t count) {
+// A value sent as text: the whole text must be one JSON number, true or false, or a list of numbers. Anything else
+// stays text and is refused with the rest.
+json fromText(const json& value) {
+    if (!value.is_string()) {
+        return value;
+    }
+    const json parsed = json::parse(value.get_ref<const std::string&>(), nullptr, false);
+    const auto finite = [](const json& v) {
+        return v.is_number() && std::isfinite(static_cast<float>(v.get<double>()));
+    };
+    if (parsed.is_boolean() || finite(parsed) ||
+        (parsed.is_array() && !parsed.empty() && std::all_of(parsed.begin(), parsed.end(), finite))) {
+        return parsed;
+    }
+    return value;
+}
+
+Result<std::vector<float>> readValueArg(const json& given, std::size_t count) {
+    const json value = fromText(given);
     std::vector<float> out;
     if (value.is_number()) {
         out.assign(count, static_cast<float>(value.get<double>()));
@@ -346,7 +364,20 @@ Result<std::vector<float>> readValueArg(const json& value, std::size_t count) {
         }
         return out;
     }
-    return fail("value must be a number, a boolean or an array of numbers");
+    std::string got = given.dump(-1, ' ', false, json::error_handler_t::replace);
+    if (got.size() > 80) {
+        got = got.substr(0, 80) + "...";
+    }
+    std::string example = "0.5";
+    if (count > 1) {
+        example = "[0.5";
+        for (std::size_t i = 1; i < count; ++i) {
+            example += ", 0.5";
+        }
+        example += "]";
+    }
+    return fail("value must be a number, a boolean or an array of numbers; got {}; for example {} would work", got,
+                example);
 }
 
 ToolResult notFoundParameter(const std::string& path) {
@@ -4119,7 +4150,8 @@ void registerParameterTools(ToolRegistry& registry) {
         "per component for a vector or colour. Values outside the parameter's hard range are "
         "clamped and the result says so. If a timeline track or a modulation route is overwriting "
         "this value every frame, the result says that too -- a set that is silently overridden "
-        "looks exactly like a set that worked.",
+        "looks exactly like a set that worked. To set several parameters, make one environment.set "
+        "call with {values: {path: value}} (it takes any parameter path) instead of many of these.",
         schema::object(
             {{"path", schema::string("Canonical parameter path")},
              {"value", json{{"description", "Number, boolean, or array of numbers"}}},
@@ -5030,10 +5062,10 @@ void registerEnvironmentTools(ToolRegistry& registry) {
         });
 
     add(registry, "environment.set", "Set environment values",
-        "Set several environment parameters at once, which is how an atmosphere is actually "
-        "changed -- fog, sun and sky colour move together or the result looks wrong. Each entry is "
-        "a parameter path from environment.get and its new value. Unknown paths are reported "
-        "rather than ignored.",
+        "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky "
+        "colour move together or the result looks wrong), and it takes any parameter path, not only "
+        "the environment's. Each entry is a path and its new value. Unknown paths are reported rather "
+        "than ignored.",
         schema::object(
             {{"values", json{{"type", "object"}, {"description", "path -> value"}}}},
             {"values"}),
