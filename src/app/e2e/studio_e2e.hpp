@@ -171,6 +171,8 @@ public:
     StepResult typeText(const std::string& text); // into whatever has keyboard focus
     // A key held down for `frames` frames, then released (a fly key; Studio sees a press, the frames, a release).
     StepResult holdKey(const std::string& chord, int frames);
+    // The same with the projection window as the one that has the keyboard.
+    StepResult holdKeyInProjection(const std::string& chord, int frames);
     // The wheel (or a two-finger scroll) over (x, y): `notches` positive scrolls up (zooms in over the viewport).
     StepResult scroll(float x, float y, float notches, int events = 4);
     // A drag with the right button, as a person looks around.
@@ -266,6 +268,9 @@ public:
         float pixelsWide = 0.0f, pixelsHigh = 0.0f;
     };
     [[nodiscard]] OutputPicture outputPicture() const;
+    [[nodiscard]] bool projecting() const;
+    // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
+    void chooseWindowedProjection();
     // The project's output frame (render width and height).
     [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
     // The transport as the engine has it (what the strip under the viewport drives).
@@ -374,6 +379,7 @@ private:
         int mods = 0;     // SDL_Keymod
         bool down = true;
         std::string text;
+        std::uint32_t window = 0; // 0: the main window
         bool endOfFrame = false; // the last input this frame
     };
     void startTest();
