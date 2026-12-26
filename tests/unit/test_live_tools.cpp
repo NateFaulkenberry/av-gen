@@ -959,3 +959,31 @@ TEST_CASE("a slider gesture rolled back over a held key puts the value from befo
     rig.sink->abort();
     CHECK(rig.base("macros/drive") == Approx(0.25f));
 }
+
+TEST_CASE("what the show or a scene state writes over a held key stays at the release", "[live-tools][adr3342]") {
+    Rig rig;
+    heldKeyOnDrive(rig);
+    const auto kept = [&] { return rig.saved().at("parameters").value("macros/drive", json(-1.0)).get<double>(); };
+    const auto write = [&](float value) {
+        params::Preset preset;
+        preset.values["macros/drive"] = {value};
+        rig.engine.keyWrites().write(rig.engine.params(), preset,
+                                     [&] { rig.engine.params().find("macros/drive")->setBaseComponent(0, value); });
+    };
+    down(rig, 60);
+    rig.frames();
+    write(0.5f); // a cue
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(0.5f));
+    CHECK(kept() == Approx(0.25)); // the cue's value is the show's; yours is still the one from before the key
+
+    down(rig, 60);
+    rig.frames();
+    rig.engine.keyWrites().keep("macros/drive"); // a scene state run by hand: its values are yours
+    rig.engine.params().find("macros/drive")->setBaseComponent(0, 0.8f);
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(0.8f));
+    CHECK(kept() == Approx(0.8));
+}
