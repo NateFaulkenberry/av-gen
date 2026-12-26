@@ -865,3 +865,97 @@ TEST_CASE("a save while a key is held keeps the knob's value from before the key
     CHECK(rig.base("macros/drive") == Approx(0.2f));
     up(rig, 60);
 }
+
+// ---- playing while somebody else edits (ADR-3342) ---------------------------------------------------------------
+
+namespace {
+
+void heldKeyOnDrive(Rig& rig) {
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/drive"}, {"velocity", false},
+                                {"curve", "linear"}});
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.25}});
+}
+
+} // namespace
+
+TEST_CASE("releasing a key leaves a value that was set since the press", "[live-tools][adr3342]") {
+    Rig rig;
+    heldKeyOnDrive(rig);
+    down(rig, 60);
+    rig.frames();
+    REQUIRE(rig.base("macros/drive") == Approx(1.0f));
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.8}}); // an agent, or the person on the panel
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(0.8f));
+    CHECK(rig.saved().at("parameters").value("macros/drive", json(-1.0)).get<double>() == Approx(0.8));
+
+    // With nothing set since, a release writes the mapping's rest as before.
+    down(rig, 60);
+    rig.frames();
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(0.0f));
+
+    // A tap: pressed and released inside one frame, the value set before the gate closes on the next.
+    down(rig, 60);
+    up(rig, 60);
+    rig.frames(1);
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.6}});
+    rig.frames(1);
+    CHECK(rig.base("macros/drive") == Approx(0.6f));
+}
+
+TEST_CASE("a knob gliding over a held key's parameter is part of what is played, not an edit", "[live-tools][adr3342]") {
+    Rig rig;
+    heldKeyOnDrive(rig);
+    rig.ok("midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}, {"smoothMs", 2000.0}, {"curve", "linear"}});
+    const auto kept = [&] { return rig.saved().at("parameters").value("macros/drive", json(-1.0)).get<double>(); };
+    down(rig, 60);
+    rig.frames();
+    rig.cc(1, 0); // glides down from the pressed value
+    rig.frames(3);
+    const float falling = rig.base("macros/drive");
+    REQUIRE(falling < 0.999f);
+    REQUIRE(falling > 0.3f);
+    CHECK(kept() == Approx(0.25));
+    rig.cc(1, 127); // and back up
+    rig.frames(3);
+    REQUIRE(rig.base("macros/drive") > falling);
+    CHECK(kept() == Approx(0.25));
+    CHECK(rig.base("macros/drive") > falling); // a save changes nothing live
+}
+
+TEST_CASE("a rollback point taken while a key is held does not keep the key's value", "[live-tools][adr3342]") {
+    Rig rig;
+    heldKeyOnDrive(rig);
+    down(rig, 60);
+    rig.frames();
+    REQUIRE(rig.base("macros/drive") == Approx(1.0f));
+    const json point = ai::SnapshotStore::captureDocument(rig.engine);
+    CHECK(point.at("parameters").value("macros/drive", json(-1.0)).get<double>() == Approx(0.25));
+    CHECK(rig.base("macros/drive") == Approx(1.0f)); // taking it changes nothing live
+
+    const json txn = rig.ok("transaction.begin", {{"label", "Brighter"}});
+    api::CallOptions inside;
+    inside.transaction = txn.at("id").get<std::string>();
+    REQUIRE(rig.s->call("parameter.set", {{"path", "lights/sun/intensity"}, {"value", 5.0}}, inside).success);
+    up(rig, 60);
+    rig.frames();
+    rig.ok("transaction.rollback", {{"id", txn.at("id")}});
+    rig.frames();
+    CHECK(rig.base("lights/sun/intensity") == Approx(2.0f));
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+}
+
+TEST_CASE("a slider gesture rolled back over a held key puts the value from before the key", "[live-tools][adr3342]") {
+    Rig rig;
+    heldKeyOnDrive(rig);
+    down(rig, 60);
+    rig.frames();
+    rig.sink->beginValues("gesture", {"macros/drive"});
+    up(rig, 60);
+    rig.frames();
+    rig.sink->abort();
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+}
