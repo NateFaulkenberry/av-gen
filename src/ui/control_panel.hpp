@@ -257,6 +257,7 @@ public:
     bool liveCompact = false;
     void refreshLiveDevices();
     void drawLiveProjection(app::Engine& engine);
+    void drawProjectionButton();
     void drawLiveQuality(app::Engine& engine);
     void drawLiveAudio(app::Engine& engine);
     void drawLiveMidi(app::Engine& engine);

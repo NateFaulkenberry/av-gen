@@ -4,13 +4,14 @@
 // as found without a beat; music with a steady beat at any ordinary tempo, with kick-only, hat-only, syncopated and
 // swung patterns, is never called beatless, and gets exactly the sections it got before; a track too short or too quiet
 // is still refused; the new fields survive the analysis cache. The last case runs on the Music Lab's generated songs
-// when AVGEN_MUSIC_LAB_SONGS names their folder, and is skipped (with the reason) when not.
+// (tests/support/lab_songs.hpp).
 
 #include "analysis/analysis_cache.hpp"
 #include "analysis/analysis_track.hpp"
 #include "analysis/structure.hpp"
 #include "audio/audio_file.hpp"
 #include "music/song_job.hpp"
+#include "support/lab_songs.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -322,14 +323,10 @@ TEST_CASE("sections job: sections on a forced time grid are kept with the judgem
 // ---- the lab's generated songs -------------------------------------------------------------------------------------
 
 TEST_CASE("lab: only the ambient song has no steady beat, and it still gets sections", "[music][music-g][beatless][lab]") {
-    const char* root = std::getenv("AVGEN_MUSIC_LAB_SONGS");
-    if (root == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set: the Music Lab's generated songs are not on this machine");
-    }
     for (const char* id : {"g1-house", "g2-ambient", "g3-seven-eight", "g4-polyrhythm", "g5-ramp", "g6-relations",
                            "g7-two-choruses", "g8-traps"}) {
         INFO(id);
-        const fs::path dir = fs::path(root) / id;
+        const fs::path dir = testsupport::requireLabSong(id);
         std::ifstream in(dir / "truth.json");
         REQUIRE(in.good());
         const auto truth = nlohmann::json::parse(in);

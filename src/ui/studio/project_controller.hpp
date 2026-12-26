@@ -94,6 +94,8 @@ public:
     bool offerNeverSaved(const std::filesystem::path& copy);
     bool close();
     bool save();
+    // A save was asked for and did not happen: says why, in a toast (also over a show).
+    void sayNotSaved();
     // What `autosave` did. Started: a save is under way. Later: nothing now, ask again (another flow is running, a show
     // is live, or the store's unsaved flag has not caught up with the engine's yet). Never: this project is not saved on
     // its own (no file, not writable, an example); no question is asked and nothing is written.
@@ -190,6 +192,9 @@ private:
     std::unique_ptr<Port> port_;
     FlowRunner runner_;
 
+    [[nodiscard]] bool refuseSave(); // during a show or another action: says so, true when refused
+    void sayOnce(std::string text);
+    bool toldWaiting_ = false; // "saves when the show stops", said once
     std::string running_;                  // what the current flow is ("open", "save", ...)
     std::optional<std::string> openingName_;
     std::optional<Ask> ask_;

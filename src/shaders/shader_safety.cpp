@@ -611,6 +611,49 @@ void checkHeaderLimits(const ParsedShader& parsed, const SafetyLimits& limits, s
     }
 }
 
+// ADR-3330: the scene-depth names. Used without "DEPTH" they are the compiler's "unresolved value", which does not say
+// what to do; declared again with it they are a redefinition in code the author cannot see.
+void checkSceneDepthNames(const std::vector<Token>& tokens, const ParsedShader& parsed, std::vector<ShaderDiagnostic>& out) {
+    const auto text = [&](std::size_t i) { return i < tokens.size() ? std::string_view(tokens[i].text) : std::string_view{}; };
+    const auto add = [&](const Token& at, std::string message) {
+        ShaderDiagnostic d;
+        d.line = parsed.bodyLineOffset + at.line - 1;
+        d.column = at.line == 1 ? 0 : at.column; // body line 1 starts after the header, on the header's last line
+        d.where = "body";
+        d.message = std::move(message);
+        out.push_back(std::move(d));
+    };
+    std::set<std::string_view> own; // names the body declares itself, anywhere
+    for (const PassDesc& pass : parsed.description.passes) {
+        own.insert(pass.target);
+    }
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].kind != TokenKind::Ident || !isSceneDepthName(tokens[i].text)) {
+            continue;
+        }
+        const std::string_view before = i > 0 ? text(i - 1) : std::string_view{};
+        if (parsed.description.depth && (before == "fn" || before == "struct" || before == "alias")) {
+            add(tokens[i], fmt::format("'{}' is declared by the engine in a layer with \"DEPTH\": true; give yours another name",
+                                       tokens[i].text));
+        }
+        const bool declares = before == "fn" || before == "struct" || before == "alias" || before == "let" || before == "var" ||
+                              before == "const" || text(i + 1) == ":"; // `var<private> x: T`, and a parameter
+        if (declares) {
+            own.insert(tokens[i].text);
+        }
+    }
+    if (parsed.description.depth) {
+        return;
+    }
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const Token& t = tokens[i];
+        if (t.kind == TokenKind::Ident && isSceneDepthName(t.text) && !own.contains(t.text) && (i == 0 || text(i - 1) != ".")) {
+            add(t, fmt::format("'{}' reads the scene's depth; add \"DEPTH\": true to the header", t.text));
+            return; // one is enough: the fix is the same for all
+        }
+    }
+}
+
 } // namespace
 
 json ShaderDiagnostic::toJson() const {
@@ -688,6 +731,7 @@ SafetyReport checkShaderSafety(const std::string& source, const std::string& nam
     checkHeaderLimits(*parsed, limits, headerLine, report.diagnostics);
     const std::vector<Token> tokens = tokenize(parsed->body);
     BodyChecker(tokens, limits, parsed->bodyLineOffset, report.diagnostics).run(report);
+    checkSceneDepthNames(tokens, *parsed, report.diagnostics);
     report.ok = std::none_of(report.diagnostics.begin(), report.diagnostics.end(),
                              [](const ShaderDiagnostic& d) { return d.severity == "error"; });
     report.parsed = std::move(*parsed);

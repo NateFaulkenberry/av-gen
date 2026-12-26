@@ -96,6 +96,14 @@ std::optional<std::string> fileHas(const fs::path& file, const std::string& what
     return std::nullopt;
 }
 
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
@@ -727,6 +735,7 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+<<<<<<< HEAD
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
@@ -831,6 +840,50 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
                 d.autosaveEvery(0.0);
+=======
+        T t("project.save-during-import", "project",
+            "Cmd+S while a new project is still importing its music says that nothing was saved");
+        t.home()
+            .screen("Home > New Project...")
+            .component("Save, toasts")
+            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .tag("real-input")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Import Show");
+        t.step("a long song (the OS dialog's answer)",
+               [](Driver& d) {
+                   std::error_code ec;
+                   const fs::path file = projectsFolder() / "long take.wav";
+                   fs::create_directories(file.parent_path(), ec);
+                   std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
+                   for (std::size_t i = 0; i < samples.size(); ++i) {
+                       samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
+                   }
+                   if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
+                       return StepResult::fail("could not write the file");
+                   }
+                   d.answerNextDialog(file.string());
+                   return StepResult::done();
+               },
+               60.0)
+            .click("Add...", byId(kNewProject, "Add...##music"))
+            .frames("the answer arrives", 4)
+            .click("Create", exactly(kNewProject, "Create"))
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) {
+                         return toasted(d, "Not saved: Studio is still creating a project. Try again when it finishes.");
+                     },
+                     "the toast", 10.0)
+            .step("the project is made and saved",
+                  [](Driver& d) {
+                      return d.projectOpen() && !d.store().session.dirty()
+                                 ? StepResult::done()
+                                 : StepResult::running("waiting for the new project");
+                  },
+                  120.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+>>>>>>> fix/save-says-why
                 d.store().clearNotifications();
                 return StepResult::done();
             });

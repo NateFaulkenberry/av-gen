@@ -314,6 +314,12 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
 folder. It returns a job: `job.wait` for it, then read the image. Give a `width` of 1280 for a look (the height follows the project's aspect; go smaller
 only with a reason); `view: draft` is a fast look, and a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
 
+- **Belonging.** Judge each thing you add in the full frame: the same light direction, haze and palette as what is round it,
+  a shadow, and contact with the ground. If it looks pasted on, redo it.
+- **Real things are models.** A flower, a creature or a lantern is a model, placed as often as needed and moved by routes,
+  not a shape drawn in a shader layer. Measure the frame time with and without the copies before ruling them out.
+- **One first.** Prove one effect in a still (`render.capture`) and a short clip (`render.start`) before building the rest.
+
 ## Do not
 
 - Do not invent a tool, a parameter path or a node kind. If a tool is not in your list, you cannot do that thing: say so.

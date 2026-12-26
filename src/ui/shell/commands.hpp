@@ -75,6 +75,9 @@ struct Command {
     std::vector<session::ToolId> tools; // gated through the availability cache
     std::function<session::Gate()> gate; // and/or a predicate; empty: Enabled
     bool liveSafe = false;
+    // A refusal of this command is said out loud (`CommandRegistry::onRefused`): a Save that did not happen must not
+    // look like one that did.
+    bool sayWhenRefused = false;
     std::function<void()> run; // empty: declared but not bound yet (its gate is Disabled "not available")
     std::string help; // one line for the palette
     // G-2 (ADR-2398): for an Advanced panel, why it is still one. The View menu's tooltip and the palette show it.
@@ -150,6 +153,13 @@ public:
     [[nodiscard]] session::Gate gateOf(const Command& command, const GateContext& ctx) const;
     // Runs it when its gate is Enabled. Returns the gate it was refused with otherwise.
     session::Gate invoke(std::string_view id, const GateContext& ctx) const;
+    // Told when a command marked `sayWhenRefused` was asked for (key, menu or palette) and could not run.
+    std::function<void(const Command&, const session::Gate&)> onRefused;
+    void refused(const Command& command, const session::Gate& gate) const {
+        if (command.sayWhenRefused && onRefused) {
+            onRefused(command, gate);
+        }
+    }
 
     // The palette's command source: case-insensitive subsequence match on "category: label" and the id; better
     // matches first (prefix, then word start, then subsequence). `liveOnly`: only live-safe commands (Perform).

@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <algorithm>
 #include <fstream>
 #include <thread>
 #include <unistd.h>
@@ -478,4 +479,44 @@ TEST_CASE("Autosave waits while a show is live, and saves once it ends", "[studi
     REQUIRE(rig.controller->autosave() == ProjectController::Autosave::Started);
     REQUIRE(rig.settle());
     REQUIRE(rig.until([&] { return !rig.store.session.dirty(); }));
+}
+
+namespace {
+
+bool said(const Rig& rig, const std::string& what) {
+    const auto& notes = rig.store.notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const Notification& n) {
+        return n.title.find(what) != std::string::npos && n.toast;
+    });
+}
+
+} // namespace
+
+TEST_CASE("A save asked for while another project action runs says why nothing was saved",
+          "[studio][controller][save]") {
+    Rig rig;
+    openNewProject(rig, "Busy");
+    REQUIRE(rig.controller->check(rig.projects / "Busy" / "Busy.json")); // in flight until a frame answers it
+    CHECK_FALSE(rig.controller->save());
+    CHECK(said(rig, "Not saved: Studio is still checking the project. Try again when it finishes."));
+    CHECK_FALSE(rig.controller->saveAs(rig.projects, "Busy copy"));
+    REQUIRE(rig.settle());
+}
+
+TEST_CASE("Nothing saves during a show, and each way of asking says so", "[studio][controller][save]") {
+    Rig rig;
+    openNewProject(rig, "Shown");
+    const fs::path file = rig.projects / "Shown" / "Shown.json";
+    recordEdit(rig, 0.5f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    const auto written = fs::last_write_time(file);
+    rig.store.show.performanceMode = true;
+    CHECK_FALSE(rig.controller->save());
+    CHECK_FALSE(rig.controller->saveAs(rig.projects, "Shown copy"));
+    CHECK(said(rig, "Not saved: stop the show first, then save."));
+    CHECK(rig.controller->autosave() == ProjectController::Autosave::Later);
+    CHECK(said(rig, "Not saved yet: Studio saves when the show stops."));
+    CHECK_FALSE(rig.controller->busy());
+    CHECK((fs::last_write_time(file) == written)); // (a file time does not print)
+    rig.store.show.performanceMode = false;
 }

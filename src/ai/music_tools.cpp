@@ -15,6 +15,7 @@
 #include "audio/feeds.hpp"
 #include "audio/source_role.hpp"
 #include "core/log.hpp"
+#include "music/calibration.hpp"
 #include "music/compare.hpp"
 #include "music/events.hpp"
 #include "music/harmony.hpp"
@@ -191,6 +192,27 @@ json provenanceJson(const music::Provenance& p) {
         j["basis"] = p.basis;
     }
     return j;
+}
+
+// ADR-3211: the share of answers right at that margin, in place of the engine's margin.
+void putTold(json& j, const char* key, music::Claim claim, const std::optional<float>& raw) {
+    if (raw) {
+        j[key] = round3(music::toldConfidence(claim, *raw));
+    }
+}
+
+// ADR-3204's stored answers keep the source's own number; the engine's is told as what it proved to be worth.
+double toldStored(music::Claim claim, const music::AnswerFrom& from) {
+    if (from.source == music::kSourceEngine) {
+        return music::toldConfidence(claim, from.confidence);
+    }
+    if (from.source == music::kSourceApple) {
+        // Projects saved before ADR-3211 hold 0.85 and 0.6 for the same two cases.
+        return claim == music::Claim::SectionStart ? music::toldAppleSectionStart()
+               : from.confidence >= 0.7            ? music::kAppleKeyAgreed
+                                                   : music::kAppleKeyAlone;
+    }
+    return from.confidence;
 }
 
 json unavailableJson(const std::vector<music::Unavailable>& list) {
@@ -378,12 +400,15 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
 constexpr const char* kKeyNote =
     "A guess from the pitches heard, not a fact: on electronic music it was the exact key less than half the time in "
     "testing, and the relative or parallel key is the usual mistake. Check it by ear before building on it.";
+constexpr const char* kAppleKeyNote =
+    "Apple's reading, not a fact: the relative or parallel key is the usual mistake. Check it by ear before building on it.";
 
 constexpr const char* kNotWorkedOut = "Not worked out yet: run audio.analyze_song, then read this again.";
 
 json keyEstimateJson(const music::KeyEstimate& e) {
     json j = provenanceJson(e.provenance);
     j.erase("alternatives"); // the doubles of a tempo; a key's are named below
+    putTold(j, "confidence", music::Claim::Key, e.provenance.confidence);
     j["value"] = e.key ? json(e.key->name()) : json(nullptr);
     j["verdict"] = e.verdict;
     json alts = json::array();
@@ -414,10 +439,10 @@ void addKeyAndLoudness(const SongRead& read, json& out, std::vector<music::Unava
                  {"kind", k.from.source == music::kSourceEngine ? "estimated" : "model"},
                  {"source", k.from.source},
                  {"version", k.from.version},
-                 {"confidence", round3(k.from.confidence)},
+                 {"confidence", round3(toldStored(music::Claim::Key, k.from))},
                  {"basis", k.from.basis},
                  {"storedInProject", true},
-                 {"note", kKeyNote}};
+                 {"note", k.from.source == music::kSourceApple ? kAppleKeyNote : kKeyNote}};
         json alts = json::array();
         for (const auto& a : k.alternatives) {
             alts.push_back(json{{"key", music::keyName(a.tonic, a.minor)}, {"relation", a.relation}});
@@ -448,7 +473,7 @@ void addKeyAndLoudness(const SongRead& read, json& out, std::vector<music::Unava
                 continue; // only where it differs from the song's
             }
             json j{{"id", s.sectionId}, {"value", value}, {"kind", music::valueKindName(s.key.provenance.kind)}};
-            putIf(j, "confidence", s.key.provenance.confidence);
+            putTold(j, "confidence", music::Claim::Key, s.key.provenance.confidence);
             sections.push_back(std::move(j));
         }
         key["sections"] = std::move(sections);
@@ -508,7 +533,12 @@ json eventJson(const music::MusicEvent& e) {
         j["at"] = round3(e.span.start);
     }
     j["stems"] = e.stems;
-    putIf(j, "confidence", e.provenance.confidence);
+    const bool structural = e.type == music::EventType::Build || e.type == music::EventType::Drop || e.type == music::EventType::Break;
+    if (structural) {
+        putTold(j, "confidence", music::Claim::StructuralEvent, e.provenance.confidence);
+    } else {
+        putIf(j, "confidence", e.provenance.confidence);
+    }
     j["kind"] = music::valueKindName(e.provenance.kind);
     j["source"] = e.provenance.source;
     j["basis"] = e.provenance.basis;
@@ -542,19 +572,19 @@ void addSilences(const SongRead& read, json& out) {
 // the project keeps it (and so will play it the same on every Mac) or it is only in this Mac's cache.
 json storedAnalysisJson(const app::Engine& engine, const SongRead& read) {
     json j{{"inProject", engine.songAnalysis().has_value()}, {"forThisSong", read.stored != nullptr}};
-    const auto part = [&](const char* name, const auto& answer) {
+    const auto part = [&](const char* name, music::Claim claim, const auto& answer) {
         json p{{"source", answer.value ? json(answer.value->from.source) : json(nullptr)}};
         if (answer.value) {
-            p["confidence"] = round3(answer.value->from.confidence);
+            p["confidence"] = round3(toldStored(claim, answer.value->from));
         } else if (!answer.reason.empty()) {
             p["reason"] = answer.reason;
         }
         j[name] = std::move(p);
     };
     if (read.stored != nullptr) {
-        part("beats", read.stored->beats);
-        part("sections", read.stored->sections);
-        part("key", read.stored->key);
+        part("beats", music::Claim::Beats, read.stored->beats);
+        part("sections", music::Claim::SectionStart, read.stored->sections);
+        part("key", music::Claim::Key, read.stored->key);
     } else if (engine.songAnalysis()) {
         j["note"] = "The project holds stored answers for another song; they are ignored until this song's are stored "
                     "(audio.use_analysis).";
@@ -585,10 +615,14 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     }
 
     json out;
+    json warnings = json::array(); // what would spoil a plan if it were missed
     out["durationSec"] = round3(o.durationSeconds);
     if (o.tempoBpm) {
         json t = provenanceJson(o.tempo);
         t["bpm"] = round3(*o.tempoBpm);
+        if (o.tempo.confidence) {
+            t["confidence"] = round3(music::toldBeats(read.input.grid, static_cast<double>(*o.tempo.confidence)));
+        }
         if (o.tempo.confidence && *o.tempo.confidence < kWeakBeat) {
             t["note"] = "Weak evidence: this song may have no steady beat, or a different tempo. Check before building on the beat.";
         }
@@ -601,6 +635,10 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     bpb["assumed"] = o.meter.kind == music::ValueKind::Default;
     if (o.meter.kind == music::ValueKind::Default) {
         bpb["note"] = "Not detected. In 5/4, 7/8 and other metres the bar lines and bar counts here are wrong.";
+        warnings.push_back(fmt::format("BARS ARE ASSUMED, NOT DETECTED: {} beats to a bar is a default. If this song is in 3/4, 5/4, 7/8 or "
+                                       "any other metre, every bar line, bar number, downbeat and phrase AV Gen gives is wrong; AV Gen does not detect 5/4 or 7/8. Before "
+                                       "timing anything to a bar, check it against the drums; if it does not fit, use seconds.",
+                                       o.beatsPerBar));
     }
     if (o.meter.kind == music::ValueKind::Default && read.stored != nullptr && read.stored->beats.value &&
         !read.stored->beats.value->beatsPerBarNote.empty()) {
@@ -626,8 +664,15 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
                {"activeStems", s.activeStems},
                {"entering", s.entering},
                {"leaving", s.leaving}};
-        putIf(j, "confidence", s.section.confidence);
-        putIf(j, "startConfidence", s.section.startConfidence);
+        putTold(j, "confidence", music::Claim::SectionLabel, s.section.confidence);
+        if (s.section.start <= 0.0 || !s.section.startConfidence) {
+            putIf(j, "startConfidence", s.section.startConfidence); // the song's own start is no guess
+        } else {
+            const bool apple = read.sections.from == "stored" && read.stored != nullptr && read.stored->sections.value &&
+                               read.stored->sections.value->from.source == music::kSourceApple;
+            j["startConfidence"] = round3(apple ? music::toldAppleSectionStart()
+                                                : music::toldConfidence(music::Claim::SectionStart, *s.section.startConfidence));
+        }
         if (s.bars) {
             j["bars"] = round2(*s.bars);
         }
@@ -660,8 +705,11 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     addSteadyBeat(read, out, o.unavailable);
     addSilences(read, out);
     out["unavailable"] = unavailableJson(o.unavailable);
-    return ToolResult::ok(std::move(out), fmt::format("{} s, {} section(s), {} stem(s)", round3(o.durationSeconds),
-                                                      o.sections.size(), o.stems.size()));
+    const bool assumed = o.meter.kind == music::ValueKind::Default;
+    out["warnings"] = std::move(warnings);
+    return ToolResult::ok(std::move(out), fmt::format("{} s, {} section(s), {} stem(s){}", round3(o.durationSeconds),
+                                                      o.sections.size(), o.stems.size(),
+                                                      assumed ? "; bars are assumed, not detected" : ""));
 }
 
 // ---- audio.get_timeline ---------------------------------------------------------------------------------------------
@@ -768,6 +816,10 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
     }
     out["series"] = std::move(list);
     out["unavailable"] = unavailableJson(timeline->unavailable);
+    if (req.resolution == music::Resolution::Bar && read.input.grid.beatsPerBar == 0) {
+        out["note"] = fmt::format("These bars assume {} beats each, which was not detected: in any other metre the windows do not "
+                                  "start on bar lines.", read.input.meter.beatsPerBar);
+    }
     return ToolResult::ok(std::move(out), fmt::format("{} point(s) for {} series", timeline->windows.size(), timeline->series.size()));
 }
 
@@ -1002,7 +1054,7 @@ ToolResult compareStems(const json& args, ToolContext& ctx) {
         if (p.lagMs) j["lagMs"] = std::round(*p.lagMs);
         if (p.lagSpreadMs) j["lagSpreadMs"] = std::round(*p.lagSpreadMs);
         putIf(j, "alternation", p.alternation);
-        putIf(j, "confidence", p.provenance.confidence);
+        putTold(j, "confidence", music::Claim::StemRelation, p.provenance.confidence);
         j["sharedBands"] = p.sharedBands;
         pairs.push_back(std::move(j));
     }
@@ -1540,7 +1592,8 @@ void registerMusicTools(ToolRegistry& registry) {
     add(registry, "audio.analyze_song", "Analyse the song: sections, key, loudness",
         "Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). "
         "It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's "
-        "analysis (section starts and key). Returns at once with cached: true only when every part is already found and no "
+        "analysis (section starts and key). It does not look for chords, melody or odd time signatures (5/4, 7/8). "
+        "Returns at once with cached: true only when every part is already found and no "
         "installed source is left to ask; otherwise it does only what is missing, and `parts` says for each of beats, "
         "sections, key and loudness done, cached or unavailable, which `source` answered it, and in `passedOver` which other "
         "source did not and why (one failing does not lose the others). Needs the mix's analysis to be finished. Refused in "
@@ -1565,8 +1618,10 @@ void registerMusicTools(ToolRegistry& registry) {
         "looks steady (advice, worded as a doubt) and the silences. Reads finished analysis only and starts nothing: key, "
         "loudness and steadyBeat appear once audio.analyze_song has run. "
         "Sections are the project's own when it has them, else those audio.analyze_song found; sectionsFrom says which "
-        "(sectionTimeline, structure, analysis, none). Section labels are guesses from energy. `unavailable` names what "
-        "could not be given and what to do.",
+        "(sectionTimeline, structure, analysis, none). Section labels are guesses from energy. Not detected at all: chords, melody and time signatures such as 5/4 "
+        "or 7/8 (beatsPerBar is then an assumed 4). `unavailable` names what "
+        "could not be given and what to do. Read `warnings` first. A confidence is the share of such answers that were right on "
+        "test songs: 0.8 or more is dependable, below it check before building on it.",
         schema::object(json::object()), readAnnotations(),
         schema::object({{"durationSec", schema::number("The song's length in seconds")},
                         {"tempo", anything("{bpm, kind, source, confidence, alternatives}, or null with no beat grid")},
@@ -1578,6 +1633,7 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"silences", objects("{start, end, confidence, kind, basis}")},
                         {"sections", objects("In time order")},
                         {"stems", objects("One per stem")},
+                        {"warnings", schema::array(schema::string("One sentence"), "Read these first: what would spoil a plan, such as bars that are assumed")},
                         {"unavailable", objects("{what, reason}")}},
                        {"durationSec", "sectionsFrom", "sections", "stems", "unavailable"}, true),
         getSongOverview);
@@ -1603,6 +1659,7 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"ends", schema::array(schema::number("Window end, seconds"), "One per window")},
                         {"joined", schema::integer("Windows joined into each point; 1 when none were")},
                         {"series", objects("{source, feature, unit, mean, max}")},
+                        {"note", schema::string("Present for resolution bar when the bars are assumed, not detected")},
                         {"unavailable", objects("{what, reason}")}},
                        {"starts", "ends", "joined", "series"}, true),
         getTimeline);
@@ -1611,7 +1668,7 @@ void registerMusicTools(ToolRegistry& registry) {
         "Entrances and exits of stems, silences, builds, drops and breaks, found by rules over the finished analysis (no model, "
         "nothing named by an instrument). Each event has its type, when (start and end, or `at` for an instant), the stems "
         "it is about, a confidence, kind and the plain-words `basis` it was found from. Builds and drops are the least "
-        "certain: read the basis, and check a surprising one with audio.get_timeline. Filters: types, start and end, stem. "
+        "certain: read the basis, and check a surprising one with audio.get_timeline. No chord changes, melody or notes are found. Filters: types, start and end, stem. "
         "Time order; `limit` (default 40, most 200) cuts the list and `total`, `leftOut` and `note` say so. Starts nothing. "
         "Refused in a live show: it takes tens of milliseconds on a long song.",
         schema::object({{"types", schema::array(schema::string("An event type", {"entrance", "exit", "silence", "build", "drop", "break"}),

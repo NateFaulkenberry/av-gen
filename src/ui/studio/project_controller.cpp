@@ -260,7 +260,34 @@ bool ProjectController::openRecent(const fs::path& file) {
 
 bool ProjectController::close() { return start(makeCloseFlow(sessionFacts()), "close"); }
 
+void ProjectController::sayOnce(std::string text) {
+    store_->notify({.severity = Severity::Warning,
+                    .title = std::move(text),
+                    .source = "Project",
+                    .toast = true,
+                    .overShow = true},
+                   Clock::now());
+}
+
+void ProjectController::sayNotSaved() {
+    if (std::string text = notSavedText(appState(), running_); !text.empty()) {
+        sayOnce(std::move(text));
+    }
+}
+
+bool ProjectController::refuseSave() {
+    const AppState s = appState();
+    if (!s.showActive && !s.perform && !runner_.busy()) {
+        return false;
+    }
+    sayNotSaved();
+    return true;
+}
+
 bool ProjectController::save() {
+    if (refuseSave()) {
+        return false;
+    }
     SaveRequest r;
     r.example = isExample(store_->session.project.file);
     r.readOnly = store_->session.projectOpen() && !store_->session.project.writable;
@@ -269,17 +296,31 @@ bool ProjectController::save() {
 
 ProjectController::Autosave ProjectController::autosave() {
     const SessionSlice& s = store_->session;
-    if (!s.known || !s.projectOpen() || s.project.file.empty() || !s.project.writable || isExample(s.project.file)) {
+    if (!s.known || !s.projectOpen() || s.project.file.empty()) {
         return Autosave::Never;
     }
-    if (!s.dirty() || store_->show.active || runner_.busy() || ask_.has_value()) {
+    if (const bool example = isExample(s.project.file); example || !s.project.writable) {
+        if (s.dirty()) {
+            sayOnce(example ? "Not saved: this is an example. Use Save As to keep your changes."
+                            : "Not saved: this project's folder cannot be written. Save a copy to keep your changes.");
+        }
+        return Autosave::Never;
+    }
+    if (s.dirty() && (store_->show.active || store_->show.performanceMode)) {
+        if (!std::exchange(toldWaiting_, true)) {
+            sayOnce("Not saved yet: Studio saves when the show stops.");
+        }
         return Autosave::Later;
     }
-    return save() ? Autosave::Started : Autosave::Later;
+    if (!s.dirty() || runner_.busy() || ask_.has_value() || !save()) {
+        return Autosave::Later;
+    }
+    toldWaiting_ = false;
+    return Autosave::Started;
 }
 
 bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
-    if (runner_.busy() || !allow(location, "save the project")) {
+    if (refuseSave() || !allow(location, "save the project")) {
         return false;
     }
     return start(makeSaveAsFlow(location, name, hooks_.exists), "saveAs");

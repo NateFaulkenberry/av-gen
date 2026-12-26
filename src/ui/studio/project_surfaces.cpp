@@ -1028,10 +1028,17 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
         if (i > 0) {
             ImGui::SameLine();
         }
-        const session::Gate g = gateOf(a.enabled && !c.busy(), a.enabled ? std::string("Busy") : a.reason);
+        // Save follows the menu's rule; pressed while something else runs, or greyed, it says why nothing was saved.
+        const bool saves = a.id == "save";
+        const session::Gate g =
+            gateOf(a.enabled && (saves || !c.busy()), a.enabled ? std::string("Busy") : a.reason);
         ImGui::PushID(a.id.c_str());
         const bool pressed = kit::gatedButton(a.label.c_str(), g);
         ImGui::PopID();
+        if (saves && !g.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+            ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            c.sayNotSaved();
+        }
         if (!pressed) {
             continue;
         }
