@@ -913,6 +913,7 @@ void ControlSource::attach(SignalBus& bus, ParameterSet& /*params*/) {
     outputs_.resize(channels_.size(), kInvalidSignal);
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         outputs_[i] = bus.declare("control." + channels_[i], 0.0f, 1.0f, events_[i]);
+        bus.setEventKind(outputs_[i], events_[i]); // a signal already there may have been the other kind
     }
     needsAttach_ = false;
 }
@@ -930,7 +931,8 @@ void ControlSource::update(SignalBus& bus, const SourceContext& /*context*/) {
             bus.setEvent(outputs_[i], fired, fired ? pending_[i] : 0.0f);
             pending_[i] = -1.0f;
         } else {
-            bus.set(outputs_[i], values_[i]);
+            bus.set(outputs_[i], pending_[i] >= 0.0f ? pending_[i] : values_[i]);
+            pending_[i] = -1.0f;
         }
     }
 }
@@ -954,6 +956,18 @@ bool ControlSource::addChannel(const std::string& channel, bool isEvent) {
     outputs_.push_back(kInvalidSignal);
     needsAttach_ = true;
     return true;
+}
+
+void ControlSource::setEventChannel(const std::string& channel, bool isEvent) {
+    addChannel(channel, isEvent);
+    for (std::size_t i = 0; i < channels_.size(); ++i) {
+        if (channels_[i] == channel && events_[i] != isEvent) {
+            events_[i] = isEvent;
+            values_[i] = rests_[i];
+            moved_[i] = false;
+            needsAttach_ = true;
+        }
+    }
 }
 
 bool ControlSource::removeChannel(const std::string& channel) {
@@ -1037,7 +1051,9 @@ void ControlSource::pulse(const std::string& channel, float strength) {
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         if (channels_[i] == channel) {
             pending_[i] = std::clamp(strength, 0.0f, 1.0f);
-            values_[i] = pending_[i];
+            if (events_[i]) {
+                values_[i] = pending_[i]; // for a meter; a held channel keeps the value it holds
+            }
             return;
         }
     }
