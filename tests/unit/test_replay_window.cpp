@@ -1,7 +1,9 @@
 // ADR-3352: a preview replays a bounded stretch before its frame, and a replay can be stopped.
 
 #include "api/jobs.hpp"
+#include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "core/interaction_latency.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "scene/composition.hpp"
@@ -85,6 +87,19 @@ TEST_CASE("a seek's replay stops when it is told to", "[late-playhead][adr3352]"
     engine->seekSeconds(35000.0); // two million steps, if it ran them
     CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 1.0);
     engine->setReplayControl(nullptr);
+}
+
+TEST_CASE("a contact scan leaves the window's latency log alone", "[late-playhead][contact][adr3354]") {
+    (void)engineWithBodies(); // writes the project
+    core::InteractionLog& log = core::interactions();
+    log.clear();
+    log.beginWithoutInput(core::Interaction::TimelineDrag);
+    log.markCommand();
+    const auto scan = app::scanContacts(testsupport::processTempDir() / "replay_window" / "w.json", app::ContactScanKey{.fps = 60.0}, 1.0);
+    REQUIRE(scan.has_value());
+    log.markFrameVisible(); // files the record only when its presentation has been marked
+    CHECK(log.open());
+    log.clear();
 }
 
 TEST_CASE("a held replay waits between two steps, goes on, and lands where an unheld one does", "[late-playhead][adr3354]") {
