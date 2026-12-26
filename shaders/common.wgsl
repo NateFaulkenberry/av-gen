@@ -1050,7 +1050,7 @@ fn contactMark(p: vec3<f32>, n: vec3<f32>, view: vec3<f32>) -> GroundMark {
     let edge = max(rel.x, rel.y);
     // The finest that reaches here and is no finer than the picture; the next takes over a little at a time.
     let pixel = 2.0 * distance(p, frame.cameraPos.xyz) * frame.cameraUp.w * frame.targetSize.w;
-    let wanted = max(smoothstep(0.024, 0.0295, edge) + smoothstep(0.1, 0.118, edge), 0.5 * log2(max(0.8 * pixel / kMarkTexel0, 1.0)));
+    let wanted = max(smoothstep(0.012, 0.0295, edge) + smoothstep(0.06, 0.118, edge), 0.5 * log2(max(0.8 * pixel / kMarkTexel0, 1.0)));
     let level = clamp(wanted, 0.0, 2.0);
     let first = i32(floor(level));
     let by = smoothstep(0.55, 1.0, level - f32(first));
