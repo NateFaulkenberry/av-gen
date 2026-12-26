@@ -79,6 +79,7 @@
 #include <utility>
 #include <memory>
 #include <optional>
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -1423,6 +1424,15 @@ public:
     // checkpoints (they were taken on the other grid).
     void setSeekFrameRate(double fps);
     [[nodiscard]] double seekStepSeconds() const { return seekStep_; }
+    // ADR-3352: the most a seek may replay before its target, for a preview hours in. 0 (the default): everything from 0,
+    // which is what makes a seek land where a play does. With a window the characters, the crowd, the signals and the
+    // routes start that many seconds back, so what builds up over time is approximate there. A target inside the window
+    // is exact.
+    void setReplayWindow(double seconds) { replayWindow_ = seconds > 0.0 ? seconds : 0.0; }
+    [[nodiscard]] double replayWindow() const { return replayWindow_; }
+    // Asked at every step of a seek's replay; once true, the replay stops where it is. For an engine about to be thrown
+    // away (a cancelled render): what it holds afterwards is no moment of the piece. Must outlive the engine's seeks.
+    void setReplayStop(const std::atomic<bool>* stop) { replayStop_ = stop; }
     // ADR-2393 (on ADR-2239): whether a seek's replay rebuilds route `r`'s chain (its source is a pure function of the
     // instant), so the route's value in the frames after a seek is the one a render from 0 has. A route this says no
     // to (a control, an entity, an envelope or a random source) is reset by the seek and keeps the statistical tier.
@@ -1941,6 +1951,16 @@ private:
     std::vector<std::pair<std::string, signals::SignalId>> stagingSignals_;
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
     double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
+    double replayWindow_ = 0.0;       // ADR-3352
+    const std::atomic<bool>* replayStop_ = nullptr;
+    [[nodiscard]] bool replayStopped() const {
+        return replayStop_ != nullptr && replayStop_->load(std::memory_order_relaxed);
+    }
+    // The first of the frames 0..last, at `rate` a second, that a replay to `last` runs.
+    [[nodiscard]] std::uint64_t firstReplayed(std::uint64_t last, double rate) const {
+        const auto most = static_cast<std::uint64_t>(replayWindow_ * rate + 0.5);
+        return replayWindow_ > 0.0 && last > most ? last - most : 0;
+    }
     double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
     // ADR-3238: the events the scene's contact rules send, published as the staging beats are.
     struct ContactSignalId {

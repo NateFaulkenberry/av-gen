@@ -259,7 +259,7 @@ public:
         if (!onGrid) {
             last = static_cast<std::uint64_t>(std::floor(exactSteps));
         }
-        for (std::uint64_t k = 0; k <= last; ++k) {
+        for (std::uint64_t k = engine_.firstReplayed(last, 1.0 / dt); k <= last && !engine_.replayStopped(); ++k) {
             build(instant(k), k == 0 ? 0.0 : instant(k) - instant(k - 1));
         }
         if (!onGrid) {
@@ -3139,11 +3139,15 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
             ~ReplayedCues() { composition.setClipCueSource({}); }
         } const replayedCues{*composition};
         composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
+        const bool windowed = replayWindow_ > 0.0 && seconds > replayWindow_; // ADR-3352
+        composition->navigatedCrowd().setReplayWindow(replayWindow_);
+        composition->navigatedCrowd().setReplayStop(replayStop_);
         composition->seekWithDirector(seconds, params_,
-                                      entity::SeekBudget{.maxSeconds = 90.0,
+                                      entity::SeekBudget{.maxSeconds = windowed ? replayWindow_ : 90.0,
                                                          .maxBodySteps = seekBodyStepBudget_,
-                                                         .mode = seekMode,
-                                                         .rate = seekRate_},
+                                                         .mode = windowed ? entity::SeekMode::Window : seekMode,
+                                                         .rate = seekRate_,
+                                                         .stop = replayStop_},
                                       seekStep_, signalReplay); // ADR-2239: the play's grid
     }
     // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
@@ -3353,7 +3357,7 @@ void Engine::seekSeconds(double seconds) {
             probe.withoutRoutes();
             probe.reset();
             const auto frames = static_cast<std::uint64_t>(std::floor(std::max(seconds, 0.0) * fps + 1e-6));
-            for (std::uint64_t k = 0; k <= frames; ++k) {
+            for (std::uint64_t k = firstReplayed(frames, fps); k <= frames && !replayStopped(); ++k) {
                 const double now = static_cast<double>(k) / fps;
                 probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
                 palette_.step(now, probe.bus(), true);
@@ -3777,7 +3781,9 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_, 0.0, &runWrites_);
+    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
+    const std::uint64_t from = firstReplayed(frames, fps);
+    states_.reset(params_, presets_, static_cast<double>(from) / fps, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3802,10 +3808,9 @@ void Engine::replayControl(double target) {
         }
     }
     std::vector<std::vector<float>> sourceKnobs;
-    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
     // Through the frame at the target itself: the landing update that follows a seek runs at dt 0 (a render's first
     // tick after its seek), so it re-derives the outputs without stepping any integral, timer or transition again.
-    for (std::uint64_t k = 0; k <= frames; ++k) {
+    for (std::uint64_t k = from; k <= frames && !replayStopped(); ++k) {
         const double now = static_cast<double>(k) / fps;
         const double dt = k == 0 ? 0.0 : 1.0 / fps;
         replay.build(now, dt);

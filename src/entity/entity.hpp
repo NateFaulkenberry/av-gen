@@ -50,6 +50,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -934,6 +935,10 @@ struct SeekBudget {
     // The grid's rate when the caller has one (the render's fps): instants are spelled k / rate, as the film's clock
     // spells them, which is not k * (1 / rate) at a rate like 30000/1001. 0 keeps the step's own spelling.
     double rate = 0.0;
+    // Asked at every replayed step (ADR-3352): when it becomes true the replay stops where it is, for a caller that is
+    // throwing the world away. Null: never.
+    const std::atomic<bool>* stop = nullptr;
+    [[nodiscard]] bool stopped() const { return stop != nullptr && stop->load(std::memory_order_relaxed); }
     // The live editor's ceiling since ADR-700, raised from ADR-273's 180,000. That number bought
     // "the whole ninety-second window for up to 33 bodies"; with the window retired, the question
     // is instead whether a first scrub with no checkpoint yet can replay the whole film exactly.

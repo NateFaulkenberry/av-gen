@@ -766,6 +766,8 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
     FixedStepClock clock(fps);
     clock.restartAt(seconds);
     fresh->setSeekFrameRate(fps); // ADR-2239
+    const double window = previewReplayWindow(seconds, kExactStillSeconds); // ADR-3352
+    fresh->setReplayWindow(window);
     fresh->seekSeconds(seconds);
     const FrameTime t = fresh->tick(clock);
     fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
@@ -786,6 +788,9 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
              {"caveats", std::move(coverage["caveats"])},
              {"findings", std::move(coverage["findings"])},
              {"cached", false}};
+    if (window > 0.0) {
+        out["note"] = kPreviewReplayNote;
+    }
     {
         CoverageCache& cache = coverageCache();
         std::lock_guard lock(cache.mutex);
@@ -963,7 +968,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); "
         "neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame "
         "has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may "
-        "differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the "
+        "differ slightly on stateful content (envelopes, simulations). More than 10 minutes in, a still that is not "
+        "asked for with `history: play` is drawn from the last 60 seconds only, and the result's warnings say so: its "
+        "particles are not the exact ones; render.start is exact at any time. Returns a job id at once: job.wait for the "
         "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. "
         "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` "
         "looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
@@ -976,8 +983,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                 "inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
                                                 {"preview", "realtime", "high", "offline"})},
-                        {"history", schema::string("play (default): render from 0 and keep the last frame; seek: "
-                                                   "jump to the frame",
+                        {"history", schema::string("play (default up to 10 minutes in): render from 0 and keep the last frame; "
+                                                   "seek: jump to the frame",
                                                    {"play", "seek"})},
                         {"camera", cameraInputSchema()},
                         {"view", viewInputSchema()},
@@ -1020,6 +1027,13 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                     : args.value("time", 0.0);
             request.startSeconds = t;
             request.endSeconds = t + 1.0 / fps; // one frame: [t, t + 1/fps)
+            // ADR-3352: hours into a live project neither every frame from 0 nor an exact seek is a still's price.
+            if (t > kExactStillSeconds && !args.contains("history")) {
+                request.history = RenderHistory::Seek;
+            }
+            if (request.history == RenderHistory::Seek) {
+                request.replayWindowSeconds = previewReplayWindow(t, kExactStillSeconds);
+            }
             return submit(args, ctx, "render.capture", std::move(request), *path);
         });
 
@@ -1372,6 +1386,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                        "The tracer's caveats")},
              {"findings", schema::array(anything("{severity, code, feature, message, count}"),
                                         "The rows that are not full, and the caveats, under their finding codes")},
+             {"note", schema::string("Said when the frame is more than 10 minutes in and was worked out from the last 60 seconds")},
              {"cached", schema::boolean("The answer was kept from an earlier call for the same revisions and time")}},
             {"renderer", "time", "empty", "rows", "caveats", "findings", "cached"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult { return coverageAt(args, ctx); });
