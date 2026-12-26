@@ -67,6 +67,7 @@ struct RenderProgress {
     std::uint64_t preRollFrames = 0;
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;
+    double replayedSeconds = 0.0; // ADR-3352: the preview's bound, when it applied; 0: exact
     // ADR-2235: "continuous particle systems are not seam-exact: <names>" when a range starting after 0 has continuous
     // emitters live at its start (also logged as a warning, which the job result's `warnings` carries); else empty.
     std::string seamWarning;
@@ -95,6 +96,8 @@ enum class RenderHistory : std::uint8_t { Seek, Play };
 // not seam-exact. Since ADR-2393 (spawn-id seeding and ring slots) that is only a system the render cannot reproduce on
 // the CPU: a scatter-anchored swarm (its spawn count depends on the camera), or one driven by a route the seek's replay
 // cannot rebuild (a control, an entity, an envelope or a random source).
+// `window` (ADR-3352, a preview; 0: none) is the furthest back the frames may begin; no system is walked back to where its
+// pool was empty, and none is exact.
 struct EmissionIndex;
 struct ParticlePreRoll {
     std::uint64_t frames = 0;
@@ -115,7 +118,7 @@ struct ParticlePreRoll {
     // it). Repeats both until neither moves it; never below 0, where the range is a render from 0.
     [[nodiscard]] double settleStart(double candidate, double fps) const;
 };
-[[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps);
+[[nodiscard]] ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double window = 0.0);
 
 class RenderJob {
 public:
@@ -146,6 +149,11 @@ public:
     // frames are the same pixels. Before `start`/`startSlice`.
     void setYielding(bool on) { yielding_ = on; }
     [[nodiscard]] bool yielding() const { return yielding_; }
+    // ADR-3352: a preview's bound on what is replayed before its frame, in seconds; 0 (the default) is everything from 0,
+    // the render's own frames. A start inside the bound is exact and unmarked. Past it every seek, the particles'
+    // pre-roll and their spawn numbering begin at most this far back, and `replayedSeconds` and a warning say so. For a
+    // still or a check, never for a range that must join another. Not for `Play`. Before `start`/`startSlice`.
+    void setReplayWindow(double seconds) { replayWindow_ = seconds; }
     // Yielding only: one stage of `start()`. True once the job has started (then `step` renders it); false while a
     // stage waits for the GPU or has spent `budgetSeconds`; an error as `start()` returns it.
     [[nodiscard]] Result<bool> startSlice(double budgetSeconds);
@@ -323,6 +331,10 @@ private:
     // Yielding: the readbacks are in and the encoders have written every frame (polled).
     [[nodiscard]] bool outputSettled();
     bool yielding_ = false;
+    double replayWindow_ = 0.0;
+    [[nodiscard]] bool windowed() const {
+        return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
+    }
     enum class StartStage : std::uint8_t {
         Setup, WarmRenderer, WarmEngine, WarmSubmit, WarmWait, WarmCompile, Renderer, RendererSetup, Outputs, Position, Started
     };

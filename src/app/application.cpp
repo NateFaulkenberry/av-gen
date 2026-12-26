@@ -1564,6 +1564,8 @@ Application::~Application() {
     step("store_");
     worldBuilder_.reset();
     step("worldBuilder_");
+    power_.reset();
+    powerHost_.reset();
     jobs_.reset();
     step("jobs_");
     // The offline job, and it was missing from this list (ADR-364). A `RenderJob` owns a
@@ -1788,6 +1790,12 @@ void Application::serviceOperatorSession() {
     operatorClient_->beginFrame();
     const bool polled = operatorPoller_->tick(std::chrono::steady_clock::now(), store_->jobs.unfinished > 0);
     if (polled && operatorPoller_->latest()) {
+        (void)store_->applyInfo(*operatorPoller_->latest());
+    }
+    // The info view trails a show's start and end by up to a poll period; a save pressed in that gap would be
+    // refused for a show that has already stopped. The engine's own answer corrects the view at once.
+    if (operatorPoller_->latest() &&
+        operatorPoller_->correctShowActive((host_ != nullptr ? host_->local().showState() : currentShowState()).active)) {
         (void)store_->applyInfo(*operatorPoller_->latest());
     }
     (void)store_->noteEngineGeneration(engine_->projectGeneration());
@@ -2313,6 +2321,23 @@ ui::studio::PreviewView Application::performPreviewView(float maxWidth, float ma
 bool Application::showInProgress() const {
     return store_ != nullptr && (store_->workspace.current == ui::shell::WorkspaceId::Perform ||
                                  store_->show.performanceMode);
+}
+
+void Application::servicePower() {
+    if (!power_) {
+        powerHost_ = platform::makePowerHost();
+        power_ = std::make_unique<platform::PowerPolicy>(*powerHost_);
+    }
+    platform::PowerFacts facts;
+    facts.show = showInProgress() || (host_ != nullptr ? host_->local().showState() : currentShowState()).active;
+    const std::shared_ptr<ai::AgentTask> task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+    // A request waiting for the person (a plan to approve, a sign-in, a show) is not work.
+    const bool asking = task != nullptr && !task->finished() && task->state() != ai::TaskState::AwaitingApproval &&
+                        task->state() != ai::TaskState::Paused && task->state() != ai::TaskState::Held;
+    facts.working = asking || stillsBusy_ || (host_ != nullptr && host_->hasJobs());
+    facts.played = engine_ != nullptr ? engine_->control().personMessages() : 0;
+    facts.seconds = static_cast<double>(SDL_GetTicksNS()) / 1.0e9;
+    power_->update(facts);
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -3635,6 +3660,9 @@ void Application::initProjectExperience() {
         }
         rec.unresolved = std::move(list);
         return rec;
+    };
+    hooks.showActiveNow = [this] {
+        return (host_ != nullptr ? host_->local().showState() : currentShowState()).active;
     };
     hooks.otherActor = [this] {
         const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
@@ -5954,6 +5982,7 @@ void Application::resetProjectViewState(rendering::DebugViewOptions overlays, bo
     // The Director panel's preview stills were of the old project's plan.
     pendingStills_.reset();
     stillsSession_.reset();
+    stillsBusy_ = false;
     stillsSlots_ = 0;
     stillsPhase_.clear();
     if (renderer_ != nullptr) {
@@ -6310,6 +6339,7 @@ void Application::serviceDirectorStills() {
         stillsSession_ = std::make_unique<StillsSession>(*context_, *shaders_, std::filesystem::temp_directory_path());
     }
     const StillsSession::Progress p = stillsSession_->step();
+    stillsBusy_ = p.busy;
     if (!p.phase.empty() && p.phase != stillsPhase_) {
         stillsPhase_ = p.phase;
         log::info("director stills: {} ({} of {})", p.phase, p.done, p.total);
@@ -8498,6 +8528,7 @@ int Application::runLive() {
     for (;;) {
         const auto frameStart = std::chrono::steady_clock::now();
         prof.beginFrame();
+        servicePower();
         // ---- the frame cap (ADR-1107) ----------------------------------------------------------------
         //
         // Wait for the frame's slot on the target's grid, before the input is read, so the wait costs no
@@ -8956,6 +8987,13 @@ int Application::runLive() {
             // Nothing has been submitted to ImGui yet this frame -- the UI is built below, after
             // the wait -- so there is no frame to end here.
             log::warn("frame skipped: {}", view.error().message);
+            // ADR-3353: a window nobody can see may get no picture to draw into. Renders and assistant requests go on.
+            if (ai_) {
+                ai_->pump();
+            }
+            if (host_->hasJobs()) {
+                (void)host_->stepJobs();
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }

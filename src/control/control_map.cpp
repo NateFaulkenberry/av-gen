@@ -1113,34 +1113,40 @@ const ChannelRest* ControlMap::restFor(std::string_view channel) const {
 }
 
 std::vector<ControlMap::Channel> ControlMap::channels() const {
+    // ADR-3321: the bindings decide a channel's kind, whatever was declared first. A held binding (a knob, a note gate,
+    // an OSC value) makes it held, and a pulse on it shows for one frame; fed by event bindings alone it is an event.
     std::vector<Channel> out;
-    auto add = [&](const std::string& name, bool event) {
+    auto add = [&](const std::string& name, bool event, bool bound) {
         if (name.empty()) {
             return;
         }
-        for (const auto& c : out) {
+        for (auto& c : out) {
             if (c.name == name) {
+                if (bound) {
+                    c.event = c.bound ? c.event && event : event;
+                    c.bound = true;
+                }
                 return;
             }
         }
-        const ChannelRest* rest = event ? nullptr : restFor(name);
-        out.push_back({name, event, rest != nullptr ? rest->rest : 0.0f});
+        out.push_back({name, event, 0.0f, bound});
     };
     // ADR-1612: a declared channel exists (at its rest) even before a binding or OSC names it.
     for (const auto& c : channelRests) {
-        add(c.name, false);
+        add(c.name, false, false);
     }
-    for (const auto& b : midi) {
-        add(b.target.signal, b.kind == MidiBindKind::NoteEvent);
-    }
-    for (const auto& b : midiUser) { // ADR-1700
-        add(b.target.signal, b.kind == MidiBindKind::NoteEvent);
-    }
-    for (const auto& b : midiRig) { // ADR-1705: a rig channel exists in every scene
-        add(b.target.signal, b.kind == MidiBindKind::NoteEvent);
+    for (const auto* list : {&midi, &midiUser, &midiRig}) { // ADR-1700; ADR-1705: a rig channel exists in every scene
+        for (const auto& b : *list) {
+            add(b.target.signal, b.kind == MidiBindKind::NoteEvent, true);
+        }
     }
     for (const auto& b : osc) {
-        add(b.target.signal, b.event);
+        add(b.target.signal, b.event, true);
+    }
+    for (Channel& c : out) {
+        if (const ChannelRest* rest = c.event ? nullptr : restFor(c.name); rest != nullptr) {
+            c.rest = rest->rest;
+        }
     }
     return out;
 }

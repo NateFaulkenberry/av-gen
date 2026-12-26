@@ -47,6 +47,9 @@ struct ProjectHooks {
     std::function<void(const std::string&)> initialPrompt;
     // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.
     std::function<std::string()> otherActor;
+    // Whether a show is running right now, read from the engine itself. The session info that the gates read trails
+    // a show's end by up to a poll period (250 ms), and a save pressed in that moment would be refused. Optional.
+    std::function<bool()> showActiveNow;
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;

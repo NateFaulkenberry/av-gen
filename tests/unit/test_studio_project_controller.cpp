@@ -1,6 +1,8 @@
 // ADR-2272: the project flows bound to a real operator session on a real host. New project in the default folder,
 // open, a failed open over the open project, Close, Recent and the landing rule, the questions a flow asks.
 
+#include <optional>
+
 #include "api/session.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
@@ -44,6 +46,7 @@ struct Rig {
     std::unique_ptr<ProjectController> controller;
     std::vector<fs::path> current;
     std::string otherActor;
+    std::optional<bool> liveShow; // the engine's own show state, when a test sets it
     std::int64_t clock = 1764250000;
     int grants = 0;
 
@@ -62,6 +65,7 @@ struct Rig {
         ProjectHooks hooks;
         hooks.becameCurrent = [this](const fs::path& p) { current.push_back(p); };
         hooks.otherActor = [this] { return otherActor; };
+        hooks.showActiveNow = [this] { return liveShow.value_or(store.show.active); };
         hooks.now = [this] { return clock; };
         hooks.allowFolder = [this](const fs::path& folder) {
             ++grants;
@@ -519,4 +523,26 @@ TEST_CASE("Nothing saves during a show, and each way of asking says so", "[studi
     CHECK_FALSE(rig.controller->busy());
     CHECK((fs::last_write_time(file) == written)); // (a file time does not print)
     rig.store.show.performanceMode = false;
+}
+
+TEST_CASE("A save asked for as a show ends goes through, and one asked for as a show starts is refused",
+          "[studio][controller][save]") {
+    Rig rig;
+    openNewProject(rig, "Edge");
+    recordEdit(rig, 0.5f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    // The session info still says a show runs for a frame after it has ended: the engine's own answer decides.
+    rig.store.show.active = true;
+    rig.liveShow = false;
+    CHECK(rig.controller->save());
+    REQUIRE(rig.settle());
+    rig.store.show.active = false;
+    recordEdit(rig, 0.75f);
+    REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
+    // The other order: the show has started in the engine before the info shows it.
+    rig.liveShow = true;
+    CHECK_FALSE(rig.controller->save());
+    CHECK(said(rig, "Not saved: stop the show first, then save."));
+    CHECK_FALSE(rig.controller->busy());
+    rig.liveShow = std::nullopt;
 }

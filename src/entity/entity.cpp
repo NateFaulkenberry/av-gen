@@ -1773,7 +1773,7 @@ void EntityWorld::seekExact(double time, params::ParameterSet* params, const sig
     if (from != nullptr) {
         restoreCheckpoint(*from, hooks);
     }
-    for (std::uint64_t k = first; k <= last; ++k) {
+    for (std::uint64_t k = first; k <= last && !budget.stopped(); ++k) {
         replayStep(instant(k), k == 0 ? 0.0 : dt, k, bus, hooks, true, last - k + (partialDt > 0.0 ? 1u : 0u));
         if (useStore && k > 0 && k % checkpointInterval_ == 0) {
             const auto at = std::lower_bound(
@@ -1938,7 +1938,7 @@ void EntityWorld::seekWindow(double time, params::ParameterSet* params, const si
     // Measured on the autonomy demo: a scout 111 m from where the play left it at t = 75 s.
     const bool fromZero = steps > 0 && static_cast<double>(steps) * dt >= target - 1e-9;
     const std::uint64_t replaySteps = steps + (fromZero ? 1u : 0u);
-    for (std::uint64_t k = 0; k < replaySteps; ++k) {
+    for (std::uint64_t k = 0; k < replaySteps && !budget.stopped(); ++k) {
         const bool zeroStep = fromZero && k == 0;
         const std::uint64_t i = fromZero && k > 0 ? k - 1 : k;
         const double now = zeroStep ? 0.0 : target - static_cast<double>(steps - 1 - i) * dt;

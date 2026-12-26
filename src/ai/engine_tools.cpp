@@ -4,6 +4,7 @@
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
+#include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "assets/asset_catalog.hpp"
@@ -941,6 +942,7 @@ json outputSchemaFor(std::string_view name) {
     if (name == "render.probe") {
         return obj({{"camera", any("{position, target, fovYDegrees, aspect}")},
                     {"evaluatedAt", any("The time evaluated (seconds), or null: the camera now")},
+                    {"note", schema::string("Said when `time` is more than 10 minutes in and the frame was worked out from the last 60 seconds")},
                     {"node", any("With `node`: {node, onScreen, frame {left, right, top, bottom} (0..1 from the "
                                  "top-left), pixels?, rectangleFrom, heightFraction, distance, radius, ...}")},
                     {"visible", schema::array(any("As `node`"), "Without `node`: what is visible")}},
@@ -3525,6 +3527,7 @@ void registerParameterTools(ToolRegistry& registry) {
                 FixedStepClock clock(std::max(fps, 0.001));
                 clock.restartAt(*at);
                 fresh->setSeekFrameRate(fps); // ADR-2239: the replay steps as the render at this rate does
+                fresh->setReplayWindow(api::previewReplayWindow(*at, api::kExactStillSeconds)); // ADR-3352
                 fresh->seekSeconds(*at);
                 const FrameTime t = fresh->tick(clock);
                 fresh->setViewport(pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : fresh->renderSettings().width,
@@ -3627,6 +3630,9 @@ void registerParameterTools(ToolRegistry& registry) {
                                  {"fovYDegrees", camera.effectiveFovY() * 57.2957795f},
                                  {"aspect", aspect}};
             out["evaluatedAt"] = at ? json(*at) : json(nullptr);
+            if (at && api::previewReplayWindow(*at, api::kExactStillSeconds) > 0.0) {
+                out["note"] = api::kPreviewReplayNote;
+            }
             if (!only.empty()) {
                 if (comp->findNode(only) == nullptr) {
                     return ToolResult::failure(ToolErrorCode::NotFound,

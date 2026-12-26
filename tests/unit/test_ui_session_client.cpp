@@ -527,3 +527,33 @@ TEST_CASE("A tool this build does not have reads as Hidden, not in this build", 
     CHECK(absent.reason == "not available");
     CHECK(cache.gateByName("parameter.get").enabled());
 }
+
+TEST_CASE("The engine's own show answer corrects the polled view at once, and the next poll still comes",
+          "[ui][session][poller]") {
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    auto s = makeSession(host);
+    StepClock clock;
+    us::SessionClient::Options o;
+    o.now = clock;
+    us::SessionClient client(*s, o);
+    us::InfoPoller poller(client);
+    auto t = std::chrono::steady_clock::time_point{} + std::chrono::hours{2};
+    client.beginFrame();
+    CHECK(poller.tick(t));
+    REQUIRE(poller.latest().has_value());
+    const bool was = poller.latest()->show.active;
+    CHECK_FALSE(poller.correctShowActive(was)); // agreeing changes nothing
+    CHECK(poller.correctShowActive(!was));
+    CHECK(poller.latest()->show.active == !was);
+    CHECK_FALSE(poller.correctShowActive(!was));
+    client.beginFrame();
+    t += std::chrono::milliseconds{16};
+    CHECK(poller.tick(t)); // a poll was asked for: the view arrives within a frame or two, as the engine says it
+    for (int i = 0; i < 5 && poller.latest()->show.active != was; ++i) {
+        client.beginFrame();
+        t += std::chrono::milliseconds{16};
+        poller.tick(t);
+    }
+    CHECK(poller.latest()->show.active == was);
+}

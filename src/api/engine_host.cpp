@@ -914,6 +914,8 @@ void EngineHost::finishActive() {
         // ADR-2235: the seek path's pre-roll, or that it was skipped on request -- never silently absent
         {"preRoll", out.preRollSkipped ? json("skipped")
                                        : json{{"frames", out.preRollFrames}, {"seconds", out.preRollSeconds}}},
+        // ADR-3352: a preview drawn from this many seconds before its frame, not from 0; null when it is exact
+        {"replayedSeconds", out.replayedSeconds > 0.0 ? json(out.replayedSeconds) : json(nullptr)},
         {"frameHashes", std::move(hashes)},
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"lightSteps", lightStepsJson(out.frameBrightness, q.startSeconds, q.fps)}, // ADR-3206

@@ -11,6 +11,7 @@
 #include "app/camera_director.hpp"
 #include "app/contact_sound.hpp"
 #include "app/engine.hpp"
+#include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/live_drop_reason.hpp"
@@ -860,6 +861,12 @@ private:
     [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
     // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
     [[nodiscard]] bool showInProgress() const;
+    // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while
+    // there is work, and "someone is here" while a MIDI device is played.
+    void servicePower();
+    std::unique_ptr<platform::PowerHost> powerHost_;
+    std::unique_ptr<platform::PowerPolicy> power_; // releases into powerHost_, so it is declared after it
+    bool stillsBusy_ = false;
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
     // Reset before the client it calls through.
