@@ -219,7 +219,8 @@ Result<void> restore(const fs::path& projectFolder, const Version& version, Stop
     // From here on a crash finishes the job: `finishInterrupted` restores this version again, so the project and its
     // scene never end up from two different times.
     const fs::path journal = historyFolder(projectFolder) / kJournal;
-    const json record{{"version", version.folder.filename().string()}, {"files", json::array()}};
+    // "again": putting a version back twice is harmless, so a cut-off one is always redone.
+    const json record{{"version", version.folder.filename().string()}, {"files", json::array()}, {"again", true}};
     if (auto r = api::writeFileAtomic(journal, record.dump(2) + "\n"); !r) {
         return abandon(r.error().message);
     }
@@ -271,6 +272,12 @@ Result<Version> commit(const fs::path& projectFolder, const std::vector<fs::path
         discardStaged(targets);
         return fail("{}", why);
     };
+    // Putting a version back goes by file name into this folder, so nothing outside it may be replaced.
+    for (const fs::path& t : targets) {
+        if (t.parent_path() != projectFolder) {
+            return std::unexpected(abandon(fmt::format("'{}' is not in the project's folder", t.string())).error());
+        }
+    }
     auto before = keepVersion(projectFolder, keepAs, targets);
     if (!before) {
         discardStaged(targets);
@@ -333,15 +340,39 @@ Result<bool> finishInterrupted(const fs::path& projectFolder) {
         fs::remove(journal, ec);
         return false;
     }
+    std::vector<fs::path> targets;
+    for (const json& name : record->value("files", json::array())) {
+        targets.push_back(projectFolder / fs::path(name.get<std::string>()).filename());
+    }
+    if (!record->value("again", false)) {
+        // Every temporary renamed: the new files are complete and only the journal was left behind.
+        const bool unfinished = std::any_of(targets.begin(), targets.end(), [](const fs::path& t) {
+            std::error_code e;
+            return fs::exists(temporaryFor(t), e);
+        });
+        if (!unfinished) {
+            fs::remove(journal, ec);
+            return false;
+        }
+    }
     const auto version = readVersion(historyFolder(projectFolder) /
                                      fs::path(record->value("version", std::string())).filename());
     if (!version) {
         return fail("a save was interrupted and the version kept before it is not there");
     }
-    for (const json& name : record->value("files", json::array())) {
-        const fs::path target = projectFolder / fs::path(name.get<std::string>()).filename();
-        fs::remove(fs::path(target.string() + kTemporary), ec);
+    if (!record->value("again", false)) {
+        // What is there now goes to the earlier versions before it is put back; and from here the roll back is owed,
+        // whatever becomes of the temporaries.
+        if (auto kept = keepVersion(projectFolder, Kind::Autosave, targets); !kept) {
+            return std::unexpected(kept.error());
+        }
+        json owed = *record;
+        owed["again"] = true;
+        if (auto r = api::writeFileAtomic(journal, owed.dump(2) + "\n"); !r) {
+            return std::unexpected(r.error());
+        }
     }
+    discardStaged(targets);
     if (auto r = restore(projectFolder, *version); !r) {
         return std::unexpected(r.error());
     }

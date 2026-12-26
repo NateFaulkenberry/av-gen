@@ -111,7 +111,26 @@ void Autosaver::flush() {
     }
 }
 
-void Autosaver::start(std::packaged_task<Outcome()> task) {
+Autosaver::Outcome Autosaver::failed(Job& job, const char* what) {
+    log::warn("autosave: the writing thread stopped: {}", what);
+    {
+        const std::lock_guard lock(job.commit);
+        autosave::discardStaged(job.targets);
+    }
+    Outcome o;
+    o.error = "the project could not be turned into a file";
+    return o;
+}
+
+std::vector<fs::path> Autosaver::ownFiles() const {
+    std::vector<fs::path> files{project_};
+    if (const fs::path scene = sceneFile(); scene.parent_path() == project_.parent_path()) {
+        files.push_back(scene);
+    }
+    return files;
+}
+
+void Autosaver::launch(std::packaged_task<Outcome()> task) {
     inFlight_ = task.get_future();
     std::thread(std::move(task)).detach(); // detached: closing must be able to leave it behind
 }
@@ -141,7 +160,7 @@ void Autosaver::writeRecovery(const Conditions& c) {
     auto snapshot = engine_.recoveryDocument(to);
     auto guard = engine_.fileGuard();
     job_ = std::make_shared<Job>();
-    start(std::packaged_task<Outcome()>([to, guard, job = job_, at = guard->writes.load(),
+    start([to, guard, job = job_, at = guard->writes.load(),
                                          snapshot = std::move(snapshot)]() mutable {
         Outcome o;
         if (snapshot.live.present) {
@@ -179,7 +198,7 @@ void Autosaver::writeRecovery(const Conditions& c) {
             o.recovery = to;
         }
         return o;
-    }));
+    });
 }
 
 void Autosaver::service(const Conditions& c) {
@@ -255,7 +274,7 @@ void Autosaver::service(const Conditions& c) {
     const autosave::Kind keepAs =
         replaced_ || requestSaved_ ? autosave::Kind::Autosave : autosave::Kind::Saved;
     job_ = std::make_shared<Job>();
-    start(std::packaged_task<Outcome()>([hold = whileWritingForTest, job = job_, guard, keepAs, at = guard->writes.load(), project = project_,
+    start([hold = whileWritingForTest, job = job_, guard, keepAs, at = guard->writes.load(), project = project_,
                                                 scene = sceneFile(), projectStamp = projectStamp_,
                                                 sceneStamp = sceneStamp_, snapshot = std::move(*documents),
                                                 discardTo = discardTo_ ? discardTo_->folder : fs::path()]() mutable {
@@ -325,14 +344,18 @@ void Autosaver::service(const Conditions& c) {
             o.error = before.error().message;
             return o;
         }
-        autosave::prune(folder, autosave::kHistoryCap, autosave::kKeptAutosaves,
-                        discardTo.empty() ? before->folder : discardTo);
+        try {
+            autosave::prune(folder, autosave::kHistoryCap, autosave::kKeptAutosaves,
+                            discardTo.empty() ? before->folder : discardTo);
+        } catch (const std::exception& e) {
+            log::warn("autosave: old versions were not tidied: {}", e.what());
+        }
         o.before = std::move(*before);
         o.saved = true;
         o.project = autosave::stampOf(project);
         o.scene = autosave::stampOf(scene);
         return o;
-    }));
+    });
 }
 
 void Autosaver::keepBeforeRequestSave() {
@@ -344,7 +367,7 @@ void Autosaver::keepBeforeRequestSave() {
     requestSaveDue_ = true;
     auto guard = engine_.fileGuard();
     const std::lock_guard files(guard->mutex);
-    if (auto kept = autosave::keepVersion(project_.parent_path(), autosave::Kind::Saved, {project_, sceneFile()})) {
+    if (auto kept = autosave::keepVersion(project_.parent_path(), autosave::Kind::Saved, ownFiles())) {
         autosave::prune(project_.parent_path());
     } else {
         log::warn("autosave: {}", kept.error().message);
@@ -360,7 +383,7 @@ Result<void> Autosaver::discard() {
     auto guard = engine_.fileGuard();
     const std::lock_guard files(guard->mutex);
     const fs::path folder = project_.parent_path();
-    if (auto kept = autosave::keepVersion(folder, autosave::Kind::Autosave, {project_, sceneFile()}); !kept) {
+    if (auto kept = autosave::keepVersion(folder, autosave::Kind::Autosave, ownFiles()); !kept) {
         return std::unexpected(kept.error());
     }
     if (auto r = autosave::restore(folder, *discardTo_); !r) {

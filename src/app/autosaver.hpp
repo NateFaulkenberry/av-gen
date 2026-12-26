@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avgen::app {
@@ -80,7 +81,20 @@ private:
         std::atomic<bool> abandoned{false};
         std::vector<std::filesystem::path> targets; // whose temporaries are being written
     };
-    void start(std::packaged_task<Outcome()> task);
+    // Runs `work` on a thread of its own. Nothing it throws reaches the frame: it becomes the outcome's error.
+    template <class Work> void start(Work work) {
+        launch(std::packaged_task<Outcome()>([work = std::move(work), job = job_]() mutable {
+            try {
+                return work();
+            } catch (const std::exception& e) {
+                return failed(*job, e.what());
+            }
+        }));
+    }
+    void launch(std::packaged_task<Outcome()> task);
+    [[nodiscard]] static Outcome failed(Job& job, const char* what);
+    // Of the project's file and its scene's, those in the project's folder: the only ones this writes or keeps.
+    [[nodiscard]] std::vector<std::filesystem::path> ownFiles() const;
     void finishOrAbandon();
     void take();
     void follow(double now);
