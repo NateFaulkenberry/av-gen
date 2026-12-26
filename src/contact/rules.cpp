@@ -803,6 +803,16 @@ Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules)
     return c;
 }
 
+Cause causeOf(const ContactLog& log, const Print& print, const RuleSet& rules) {
+    Cause c = causeOf(log, print.record, rules);
+    c.at = print.at;
+    c.point = print.point;
+    c.normal = print.normal;
+    c.direction = print.direction;
+    c.sole = print.size;
+    return c;
+}
+
 Cause causeOf(const crowd::Footfall& f, std::string_view group, std::string_view surface) {
     Cause c;
     c.at = f.at;

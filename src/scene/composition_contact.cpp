@@ -191,9 +191,21 @@ contact::CrowdTally Composition::tallyCrowd(double seconds, const std::function<
     return contact::tallyCrowd(crowd_, crowdMembers(), contacts_ != nullptr ? contacts_->plants() : none, seconds, cancelled);
 }
 
+// What each rig of the scene moves.
+static std::vector<std::vector<const MeshData*>> skinsOf(const Scene& scene) {
+    std::vector<std::vector<const MeshData*>> out(scene.rigs.size());
+    for (const Entity& e : scene.entities) {
+        if (e.rig < out.size() && e.mesh < scene.meshes.size() && scene.meshes[e.mesh].skinned()) {
+            out[e.rig].push_back(&scene.meshes[e.mesh]);
+        }
+    }
+    return out;
+}
+
 std::vector<contact::CrowdMember> Composition::crowdMembers() const {
     std::vector<contact::CrowdMember> members;
     members.reserve(crowd_.size());
+    const std::vector<std::vector<const MeshData*>> skins = skinsOf(scene_);
     for (const crowd::AgentInit& a : crowd_.agents()) {
         contact::CrowdMember& m = members.emplace_back();
         const CompositionNode* const node = findNode(a.node);
@@ -206,6 +218,7 @@ std::vector<contact::CrowdMember> Composition::crowdMembers() const {
             m.skeleton = &rig.skeleton;
             m.clips = &rig.clips.get();
             m.contacts = &rig.clipContacts;
+            m.skins = skins[node->rigs.front()];
         }
     }
     return members;
@@ -220,6 +233,7 @@ bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing
     const bool matched = matchAsset_ != nullptr && provider == 0;
     out.rate = std::max(entity_.motionChainResult().result.playbackRate, 1e-3f);
     out.played = std::numeric_limits<float>::max(); // what a body walks and idles by goes round
+    out.settled = !memory.blending();
     if (matched) {
         const MotionDatabase& db = matchAsset_->db;
         if (memory.selection >= db.sampleClip.size()) {
@@ -476,6 +490,7 @@ void Composition::refreshContacts() {
     contact::SolidMeshes solids;
     std::map<MeshId, std::uint32_t> meshOf;
     const Scene* const scene = &scene_;
+    const std::vector<std::vector<const MeshData*>> skins = skinsOf(scene_);
     const auto solidMesh = [&](MeshId id) {
         if (const auto it = meshOf.find(id); it != meshOf.end()) {
             return it->second;
@@ -504,6 +519,7 @@ void Composition::refreshContacts() {
             contact::Body body;
             body.name = sinkOf[i] != nullptr ? sinkOf[i]->entityName() : node.name;
             body.skeleton = &r.skeleton;
+            body.skins = skins[rig];
             for (const ContactJoint& j : r.contactJoints) {
                 if (r.skeleton.find(j.joint) >= 0) {
                     body.feet.push_back(j.joint);
@@ -859,6 +875,9 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             body.playing.time = rig.player.stateTime(rig.clips, now);
             body.playing.rate = rig.player.currentSpeed();
             body.playing.played = rig.player.stateTime(now);
+            body.playing.settled = !rig.player.blending(now);
+            const AnimationPlayer::Clock clock = rig.player.clock();
+            body.playing.settledAt = clock.blendStart + static_cast<double>(clock.blendDuration);
             if (body.playing.clip < rig.clipContacts.size() && !rig.clipContacts[body.playing.clip].empty()) {
                 body.playing.contacts = &rig.clipContacts[body.playing.clip];
             }
@@ -1055,6 +1074,11 @@ void Composition::syncCrowdFeet() {
                 f.at = down.at;
                 f.point = down.point;
                 f.yaw = down.yaw;
+                f.toes = down.toes;
+                f.sole = down.sole;
+                f.print = down.print;
+                const float blend = crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[down.person].group)].gait.blend;
+                f.prints = down.at - down.since >= static_cast<double>(blend); // else half of another clip is still in the picture
                 const float height = feet->bodyOf(down.person).height;
                 f.intensity = contact::impactIntensity(down.speed, height);
                 f.size = height;
@@ -1065,6 +1089,11 @@ void Composition::syncCrowdFeet() {
                     f.point = ground.point;
                     f.water = ground.water;
                     surface = ground.surface;
+                }
+                f.print.y = f.point.y;
+                if (const contact::Ground ground = contactGround(f.print + glm::vec3(0.0f, knee, 0.0f), 2.0f * knee);
+                    ground.found && !ground.water && std::abs(ground.point.y - f.point.y) < 0.15f * height) {
+                    f.print.y = ground.point.y;
                 }
                 auto it = std::find(crowdSurfaces_.begin(), crowdSurfaces_.end(), surface);
                 if (it == crowdSurfaces_.end()) {
@@ -1113,15 +1142,19 @@ void Composition::growMarks(double now) {
     const std::uint64_t from = contacts_->generation() + 1;
     if (from != marksFrom_ || now < marksTo_) {
         marks_.clear();
-        markRecords_ = markSamples_ = 0;
+        markRecords_ = markPrints_ = markSamples_ = 0;
         marksTo_ = -1.0;
         marksFrom_ = from;
     }
     const contact::ContactLog& log = contacts_->log();
     for (; markRecords_ < log.records().size(); ++markRecords_) {
-        if (log.records()[markRecords_].state == contact::State::Touched) {
+        const contact::Record& r = log.records()[markRecords_];
+        if (r.state == contact::State::Touched && r.kind != contact::Kind::Foot) {
             marks_.add(contact::causeOf(log, static_cast<std::uint32_t>(markRecords_), contactRules_), responder_);
         }
+    }
+    for (; markPrints_ < log.prints().size(); ++markPrints_) {
+        marks_.add(contact::causeOf(log, log.prints()[markPrints_], contactRules_), responder_);
     }
     contact::Cause cause;
     for (; markSamples_ < log.path().size(); ++markSamples_) {
@@ -1131,9 +1164,12 @@ void Composition::growMarks(double now) {
     }
     const crowd::Footfalls& feet = crowd_.state().feet;
     for (std::size_t i = firstFrom(feet, marksTo_ - 1.0); i < feet.size() && feet[i].at <= now + 1.0; ++i) {
-        if (const crowd::Footfall& f = feet[i]; f.at > marksTo_ && f.at <= now) {
-            marks_.add(contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name, crowdSurfaces_[f.surface]),
-                       responder_);
+        if (const crowd::Footfall& f = feet[i]; f.prints && f.at > marksTo_ && f.at <= now) {
+            contact::Cause c = contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name, crowdSurfaces_[f.surface]);
+            c.point = f.print;
+            c.direction = glm::vec3(std::sin(f.toes), 0.0f, std::cos(f.toes));
+            c.sole = f.sole;
+            marks_.add(c, responder_);
         }
     }
     marksTo_ = std::max(marksTo_, now);

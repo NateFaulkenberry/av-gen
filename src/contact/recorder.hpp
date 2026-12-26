@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,7 @@ struct Body {
     // A character: its skeleton and the joints that are its feet.
     const scene::Skeleton* skeleton = nullptr;
     std::vector<std::string> feet;
+    std::vector<const scene::MeshData*> skins; // its meshes, for the shape of its soles; read by `configure` and not kept
     // A thing: its box, in its own space.
     glm::vec3 lo{0.0f}, hi{0.0f};
 };
@@ -50,6 +52,8 @@ struct Playing {
     std::size_t clip = 0;
     float time = 0.0f; // clip seconds
     float rate = 1.0f; // clip seconds in a second
+    bool settled = true; // none of another clip is still in the picture
+    double settledAt = -1.0; // the second it became so, where that is known
     float played = 0.0f; // clip seconds since it began: before that there was no earlier turn of a loop
 };
 
@@ -91,7 +95,11 @@ public:
     struct FootMemory {
         bool down = false;
         bool recorded = false;
+        bool waits = false;   // it has been down in a pose that was half another clip's, and is where it stands only after that
+        bool printed = false; // since it came down, or since that
         std::uint32_t record = 0;
+        glm::vec3 last{0.0f}; // where its print is, once this contact has one
+        bool any = false;
         [[nodiscard]] bool operator==(const FootMemory&) const = default;
     };
     struct Touching {
@@ -135,6 +143,8 @@ private:
     };
     [[nodiscard]] Shape shapeOf(std::size_t body, const glm::mat4& world) const;
     void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void layPrint(std::size_t body, double now, const BodyStep& in, FootMemory& foot, const FootSpan& span, float elapsed,
+                  const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
     void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
@@ -144,6 +154,7 @@ private:
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
+    std::vector<std::shared_ptr<const Soles>> soles_; // copies of a model share them
     std::vector<const scene::Skeleton*> shape_; // the first body's of its kind: copies of a model share what is known of its clips
     std::vector<std::vector<std::string>> parts_;
     PlantField plants_;

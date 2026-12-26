@@ -23,8 +23,10 @@ of the piece, and be there after a scrub to any second.
 - **A trail follows the log's path of a body** and a print its steps.
 - **8,192 for characters and 8,192 for crowds.** When there are more, the newest show. A newer one takes its place over a
   second and the last quarter of the places fade, so the oldest thins away and never goes at once.
-- **A crowd wears the ground.** A quarter of its share are its newest prints. The rest are places 0.7 m across, each deeper
-  at its 2nd, 6th, 16th and 40th step. How many there are depends on the ground a crowd covers, not on how long it walks.
+- **A crowd wears the ground.** A quarter of its share are its newest prints. The rest are places 0.7 m across, more of each
+  trodden at its 1st, 3rd, 8th, 20th and 45th step. Such a place is drawn as prints over one another, as deep as the ones it
+  takes over from, and only as those make room: nothing that shows goes. How many there are depends on the ground a crowd
+  covers, not on how long it walks.
 - **A place marked over or under another is of another storey**, as a bridge and the ground below it are. A mark takes the
   storey of the marks near it at its own height, so a ramp is one from end to end.
 

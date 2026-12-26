@@ -2654,7 +2654,7 @@ private:
     contact::Marks marks_;                   // what `marksTo_` seconds have left (ADR-3246)
     std::vector<contact::MarkNow> marksNow_;
     std::uint64_t marksFrom_ = 0;            // the log's generation when `marks_` was begun
-    std::size_t markRecords_ = 0, markSamples_ = 0; // of it that `marks_` has
+    std::size_t markRecords_ = 0, markPrints_ = 0, markSamples_ = 0; // of it that `marks_` has
     double marksTo_ = -1.0;                  // and the second up to which it has a crowd's
     std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
     std::vector<std::string> crowdSurfaces_; // only ever added to
