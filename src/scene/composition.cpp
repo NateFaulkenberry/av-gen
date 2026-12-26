@@ -8013,7 +8013,10 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
               // carrying a light left these two behind when it was deleted. Same failure as the
               // particle visitor above: an exact list (ADR-207 is right that it must be exact) that
               // nothing keeps in step with the registrar.
-              "lightIntensity", "lightColor"}) {
+              "lightIntensity", "lightColor",
+              // Registered only for a node with a tint (ADR-903) or a journey anchor (ADR-1042), and never removed:
+              // the same omission, found by comparing this table with registerNodeParameters.
+              "tint", "journey/distance"}) {
             params_->remove(base + suffix);
         }
         for (const auto& entry : node.morph) {
