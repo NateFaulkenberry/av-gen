@@ -66,6 +66,34 @@ struct Keys {
         (void)control::commitMidiLearn(engine.control().map(), engine.midiSceneKey(), b, control::MidiLearnCommit::Add);
         engine.control().mappingsChanged();
     }
+    // An event is gone from the bus by the end of its frame, so it is heard on a parameter a route writes it to.
+    std::string probe;
+    void listen(const std::string& signal) {
+        for (const params::IParameter* each : engine.params().ordered()) {
+            if (each->componentCount() != 1 || !each->flags().modulatable) {
+                continue;
+            }
+            params::IParameter* p = engine.params().find(each->path());
+            const float was = p->baseComponent(0);
+            p->setBaseComponent(0, 0.0f);
+            const bool low = p->baseComponent(0) == 0.0f;
+            p->setBaseComponent(0, 1.0f);
+            const bool high = p->baseComponent(0) == 1.0f;
+            p->setBaseComponent(0, was);
+            if (low && high) {
+                probe = p->path();
+                break;
+            }
+        }
+        REQUIRE_FALSE(probe.empty());
+        params::ModRoute route;
+        route.source = signal;
+        route.target = probe;
+        route.op = params::ModOp::Replace;
+        engine.modulator().addRoute(route);
+        engine.rebind();
+    }
+    float heard() { return engine.params().find(probe)->finalComponent(0); }
     // What the map says now is on the bus, as an edit of it would leave it.
     void apply() {
         (void)engine.controlSource();
@@ -103,11 +131,14 @@ TEST_CASE("A note mapped as an event reaches the bus on a channel declared first
     k.map(control::MidiBindKind::NoteEvent, 60, "hit");
     k.apply();
     CHECK(k.isEvent("control.hit"));
+    k.listen("control.hit");
+    k.frame();
+    CHECK(k.heard() == 0.0f);
     k.key(60, true);
     k.frame();
-    CHECK(k.signal("control.hit") > 0.5f);
+    CHECK(k.heard() > 0.5f);
     k.frame();
-    CHECK(k.signal("control.hit") == 0.0f);
+    CHECK(k.heard() == 0.0f);
 }
 
 TEST_CASE("A project saved with an event channel as a held one works on open and saves the right kind",
@@ -132,9 +163,10 @@ TEST_CASE("A project saved with an event channel as a held one works on open and
     REQUIRE(opened.engine.loadProject(file).has_value());
     opened.frame();
     CHECK(opened.isEvent("control.hit"));
+    opened.listen("control.hit");
     opened.key(60, true);
     opened.frame();
-    CHECK(opened.signal("control.hit") > 0.5f);
+    CHECK(opened.heard() > 0.5f);
     const fs::path again = opened.dir / "again.json";
     REQUIRE(opened.engine.saveProject(again).has_value());
     CHECK(savedAsEvent(read(again), "hit"));
@@ -199,12 +231,13 @@ TEST_CASE("An OSC event on a channel declared first reaches the bus", "[live-too
     k.engine.control().map().osc.push_back(b);
     k.apply();
     CHECK(k.isEvent("control.bang"));
+    k.listen("control.bang");
     control::OscMessage m;
     m.address = "/bang";
     m.args = {1.0f};
     k.engine.control().injectOsc(std::move(m));
     k.frame();
-    CHECK(k.signal("control.bang") > 0.5f);
+    CHECK(k.heard() > 0.5f);
 }
 
 TEST_CASE("The key mapping tool declares no rest for an event signal", "[live-tools][adr3321]") {
@@ -229,9 +262,10 @@ TEST_CASE("The key mapping tool declares no rest for an event signal", "[live-to
     CHECK(k.engine.control().map().restFor("hit_60") == nullptr);
     CHECK(k.engine.control().map().restFor("key_70") != nullptr);
     CHECK(k.isEvent("control.hit_60"));
+    k.listen("control.hit_60");
     k.key(60, true);
     k.frame();
-    CHECK(k.signal("control.hit_60") > 0.5f);
+    CHECK(k.heard() > 0.5f);
 }
 
 TEST_CASE("A character walks to the place its key's event chooses", "[live-tools][adr3321]") {
