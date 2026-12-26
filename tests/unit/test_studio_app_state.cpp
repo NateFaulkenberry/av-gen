@@ -475,3 +475,17 @@ TEST_CASE("App state: a missing file the report lists is not repeated by the eng
     CHECK(s.issues[3] == "route 29 does nothing");
     CHECK(s.warnings.size() == 4); // the open's own list is untouched
 }
+
+TEST_CASE("App state: during a show Save is refused like the rest, and each refusal has plain words",
+          "[studio][app_state][save]") {
+    json j = infoOpen();
+    j["show"] = {{"active", true}, {"reasons", json::array({"output"})}};
+    AppState s = deriveAppState(j, {});
+    CHECK_FALSE(s.save.enabled);
+    CHECK_FALSE(s.saveAs.enabled);
+    CHECK(notSavedText(s, "") == "Not saved: stop the show first, then save.");
+    s = deriveAppState(infoOpen(), {});
+    CHECK(notSavedText(s, "import") == "Not saved: Studio is still importing. Try again when it finishes.");
+    CHECK(notSavedText(s, "check") == "Not saved: Studio is still checking the project. Try again when it finishes.");
+    CHECK(notSavedText(s, "save").empty());
+}

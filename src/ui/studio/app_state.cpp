@@ -1,5 +1,6 @@
 #include "ui/studio/app_state.hpp"
 
+#include <cctype>
 #include <algorithm>
 #include <utility>
 
@@ -309,9 +310,35 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.newProject = s.open = s.close = live;
         if (hasWork) {
             s.import = live;
+            s.save = s.saveAs = refused("Stop the show first, then save");
         }
     }
     return s;
+}
+
+std::string notSavedText(const AppState& state, std::string_view running) {
+    if (state.showActive || state.perform) {
+        return "Not saved: stop the show first, then save.";
+    }
+    if (state.saving || running == "save" || running == "saveAs") {
+        return {}; // a save is under way
+    }
+    const char* doing = running == "import" ? "importing"
+                        : running == "open" || state.phase == AppPhase::Opening ? "opening a project"
+                        : running == "new"   ? "creating a project"
+                        : running == "close" ? "closing the project"
+                        : running == "check" ? "checking the project"
+                        : running.empty()    ? nullptr
+                                             : "busy";
+    if (doing != nullptr) {
+        return std::string("Not saved: Studio is still ") + doing + ". Try again when it finishes.";
+    }
+    std::string reason = state.scratch ? state.saveAs.reason : state.save.reason;
+    if (reason.empty()) {
+        return "Not saved: try again in a moment.";
+    }
+    reason.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(reason.front())));
+    return "Not saved: " + reason + ".";
 }
 
 std::string showIndicatorText(const AppState& state) {

@@ -83,6 +83,14 @@ std::optional<std::string> fileHas(const fs::path& file, const std::string& what
     return std::nullopt;
 }
 
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
@@ -705,6 +713,53 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
             .click("Don't Save", exactly(kAsk, "Don't Save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.save-during-import", "project", "Cmd+S while audio is being imported says that nothing was saved");
+        t.home()
+            .screen("File > Import into Project...")
+            .component("Save, toasts")
+            .expect("pressing Cmd+S while a long file is being imported raises a toast naming the import")
+            .tag("real-input")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Import Show");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .step("a long file to import",
+                  [](Driver& d) {
+                      std::error_code ec;
+                      const fs::path file = projectsFolder() / "long take.wav";
+                      fs::create_directories(file.parent_path(), ec);
+                      std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
+                      for (std::size_t i = 0; i < samples.size(); ++i) {
+                          samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
+                      }
+                      if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
+                          return StepResult::fail("could not write the file");
+                      }
+                      d.answerNextDialog(file.string());
+                      return StepResult::done();
+                  },
+                  60.0)
+            .step("File > Import", [](Driver& d) { return openMenuItem(d, "File", "Import into Project..."); })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) {
+                         return toasted(d, "Not saved: Studio is still importing. Try again when it finishes.");
+                     },
+                     "the toast", 5.0)
+            .waitFor("the import ends", [](Driver& d) { return toasted(d, "Imported"); }, "the import", 120.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
                 return StepResult::done();

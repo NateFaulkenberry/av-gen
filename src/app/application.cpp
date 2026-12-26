@@ -3661,6 +3661,9 @@ void Application::initProjectExperience() {
             }
         });
     }, gate(&AppState::open));
+    commands_.onRefused = [this](const ui::shell::Command&, const ui::session::Gate&) {
+        projectUi_->sayNotSaved(); // the app's own reason: a command gate's wording is for a tooltip
+    };
     commands_.rebind(cmd::kSaveProject, [this] {
         if (projectUi_->appState().scratch) {
             ui::studio::openSaveAsSheet(projectSurfaces_, "Untitled");
@@ -6299,6 +6302,14 @@ void Application::saveProjectTo(const std::filesystem::path& path) {
     storeOutputsToProject();
     if (auto r = engine_->saveProject(path); !r) {
         log::error("save project: {}", r.error().message);
+        if (store_ != nullptr) { // the panel's status line is not on screen in every workspace
+            store_->notify({.severity = ui::studio::Severity::Error,
+                            .title = "Not saved: " + r.error().message,
+                            .source = "Project",
+                            .toast = true,
+                            .overShow = true},
+                           std::chrono::steady_clock::now());
+        }
         if (panel_ != nullptr) {
             panel_->setStatus(r.error().message);
         }
