@@ -17,6 +17,18 @@ Write a shader layer when the look is something no setting makes: a painterly or
 pattern of your own design, a distortion, a feedback trail, an effect timed to the beat or shaped by the spectrum. A
 layer draws over the whole frame; it cannot change one model's surface.
 
+## Light and patterns, not things
+
+- A layer is for light, mist, liquid, patterns that follow a surface (cracks, veins, rings on the ground), the sky, and a
+  treatment of the whole picture.
+- A solid thing that stands in the scene (a flower, a creature, a lantern) should be a real model. It then gets the
+  scene's light, shadow, haze and occlusion. Drive its size, position and glow with routes. Drawn in a layer it looks
+  pasted on.
+- Scene depth lets a layer hide behind things. It does not make a flat drawing solid, or give it a shadow or contact with
+  the ground.
+- A few shared models placed several times can fit a live budget. Measure (`performance.get_stats` before and after)
+  before you rule them out.
+
 ## The loop
 
 1. `shader.check {name, source, stage}`. Static problems come back at once, refused, with `error.details.diagnostics`:
@@ -26,6 +38,8 @@ layer draws over the whole frame; it cannot change one model's surface.
    `outputs[0].path` and judge the look. `result.shaderCheck.estimatedMsAt1080p` is its cost (a live frame has about
    16 ms for everything); over about 25 ms it is refused.
 3. Iterate on the source and check again until the preview looks right. Pass `inputs` to preview other input values.
+   Judge it in the full frame: does it belong, as well as read? Same light direction, haze and palette as the scene, and
+   contact where it meets the ground. If it looks pasted on, redo it, as a model if it is a thing.
 4. `shader.add {check: <job id>}` adds it to the project, one undo step. Checking a new source under the same name and
    adding it replaces the layer.
 5. Tune it with `parameter.set` on `shader/<name>/<input>`; make it move with the music with `modulation.create` from a
@@ -230,6 +244,7 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 
 ## Do not
 
+- Do not build a set of effects before one of them is proven, in a still and in a short clip.
 - Do not write a layer for what a setting already does (a grade, bloom, a vignette): set the setting.
 - Do not add a layer whose preview you have not looked at.
 - Do not try to get round the limits (a loop counter changed inside, a loop with no number bound): the check refuses it,
