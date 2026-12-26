@@ -65,6 +65,11 @@ struct ProjectHooks {
     std::function<void(const std::filesystem::path&, std::function<void(bool changedMeanwhile)>)> prepareOpen;
     // The prepare's stage, for the Opening surface ("" when none). Optional.
     std::function<std::string()> openingStage;
+    // ADR-3351: the recovery copy to offer when `file` is opened ("" when there is none), making the opened copy the
+    // session's project, and keeping a copy the person passed over. Optional.
+    std::function<std::filesystem::path(const std::filesystem::path&)> recoveryFor;
+    std::function<void(const std::filesystem::path&)> adoptRecovered;
+    std::function<void(const std::filesystem::path& project, const std::filesystem::path& copy)> setAside;
 };
 
 // There is no projects folder (owner, 2026-12-13; ADR-2660): every new project names its own location.
@@ -85,6 +90,8 @@ public:
     bool newProject(NewProjectRequest request);
     bool open(const std::filesystem::path& file, bool example = false);
     bool openRecent(const std::filesystem::path& file);
+    // ADR-3351: offers the copy of a project that was never saved, found at start-up.
+    bool offerNeverSaved(const std::filesystem::path& copy);
     bool close();
     bool save();
     // What `autosave` did. Started: a save is under way. Later: nothing now, ask again (another flow is running, a show

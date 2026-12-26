@@ -207,7 +207,8 @@ std::optional<AssetRecord> recordForFile(const fs::path& file, const fs::path& p
     std::error_code ec;
     const std::string filename = file.filename().string();
     if (!fs::is_regular_file(file, ec) || typeFor(lower(file.extension().string())).empty() ||
-        filename == "manifest.json" || filename.starts_with(".")) { // as the catalogue: the lock file; staging copies
+        filename == "manifest.json" || filename.starts_with(".") ||
+        filename.ends_with(".recovery.json")) { // as the catalogue: the lock file; staging copies; autosave's copies
         return std::nullopt;
     }
     const fs::path path = fs::weakly_canonical(file, ec);
@@ -279,7 +280,8 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             }
             if (!entry.is_regular_file(ec)) continue;
             const std::string filename = entry.path().filename().string();
-            if (filename == "manifest.json" || filename.starts_with(".")) continue; // the lock file; staging copies
+            if (filename == "manifest.json" || filename.starts_with(".") || filename.ends_with(".recovery.json"))
+                continue; // the lock file; staging copies; autosave's recovery copies
             if (typeFor(lower(entry.path().extension().string())).empty()) continue;
             const auto path = fs::weakly_canonical(entry.path(), ec);
             if (ec) continue;

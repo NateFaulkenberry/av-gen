@@ -56,6 +56,7 @@ enum class AskKind : std::uint8_t {
     ExampleFirstSave, // the first save of an example opened in place: Save into the example / Save a copy
     ReadOnlySave,     // the folder cannot be written: Save a copy / Cancel
     ReplaceMusic,     // the project has music already: Replace it / Import as a stem / Cancel
+    RecoveredCopy,    // a newer recovery copy is there: Open it / Open the last saved one / Cancel (ADR-3351)
 };
 [[nodiscard]] const char* askKindName(AskKind kind);
 
@@ -69,6 +70,8 @@ enum class Choice : std::uint8_t {
     SaveACopy,
     Replace,
     AsStem,
+    OpenRecovered,
+    OpenSaved,
 };
 [[nodiscard]] const char* choiceName(Choice choice);
 
@@ -117,6 +120,10 @@ struct FlowDone {
     std::filesystem::path folder;
     bool home = false;            // the flow ended with no project (Close)
     bool created = false;         // a new project: the landing rule sends it to Create (Edit when manual-only)
+    // ADR-3351: the recovery copy was opened (`file` is the project it stands for, "" for one never saved), or it was
+    // passed over for the saved project and is to be kept with the earlier versions.
+    bool recovered = false;
+    std::filesystem::path passedOver;
     bool example = false;         // an example opened in place
     std::optional<std::string> initialPrompt; // "describe it now": handed to Create's composer
     std::vector<std::string> warnings;         // project.open's warnings (the degraded banner)
@@ -196,6 +203,8 @@ using ExistsProbe = std::function<bool(const std::filesystem::path&)>;
 struct OpenRequest {
     std::filesystem::path file;
     bool example = false; // opened in place from the examples catalogue
+    // ADR-3351: a recovery copy newer than `file`, to be offered. `file` itself for a project that was never saved.
+    std::filesystem::path recovery;
 };
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeOpenFlow(OpenRequest request, SessionFacts session);
 [[nodiscard]] std::unique_ptr<ProjectFlow> makeCloseFlow(SessionFacts session);

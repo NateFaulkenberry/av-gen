@@ -1256,10 +1256,13 @@ bool overwrites(const json& args) { return args.value("ifExists", std::string("r
 // the one serialise-and-compare (ADR-440) clears an edit that was set back to its saved value, so that is not refused.
 // A scene edited as a document (ADR-2170) is unsaved work the counters and the comparison both see.
 std::optional<ToolResult> dirtyRefusal(const json& args, ToolContext& ctx, std::string_view verb) {
+    app::Engine& engine = ctx.engine();
     if (args.value("ifDirty", std::string("refuse")) == "discard") {
+        if (engine.onDiscardUnsaved) {
+            engine.onDiscardUnsaved();
+        }
         return std::nullopt;
     }
-    app::Engine& engine = ctx.engine();
     if (!engine.revisions().dirty() && !engine.sceneDocumentEdited()) {
         return std::nullopt;
     }

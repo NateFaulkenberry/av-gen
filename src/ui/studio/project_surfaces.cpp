@@ -65,6 +65,8 @@ const char* choiceLabel(Choice c) {
     case Choice::SaveACopy: return "Save a Copy...";
     case Choice::Replace: return "Replace the Music";
     case Choice::AsStem: return "Import as a Stem";
+    case Choice::OpenRecovered: return "Open the Recovered Version";
+    case Choice::OpenSaved: return "Open the Last Saved One";
     }
     return "OK";
 }

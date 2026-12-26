@@ -1,0 +1,285 @@
+#include "app/autosaver.hpp"
+
+#include "api/open_for_write.hpp"
+#include "core/hash.hpp"
+#include "core/log.hpp"
+
+#include <chrono>
+
+namespace avgen::app {
+
+namespace fs = std::filesystem;
+
+fs::path Autosaver::sceneFile() const {
+    if (!engine_.compositionPath().empty()) {
+        return engine_.compositionPath();
+    }
+    return project_.empty() ? fs::path() : project_.parent_path() / (project_.stem().string() + ".scene.json");
+}
+
+void Autosaver::stamp() {
+    projectStamp_ = autosave::stampOf(project_);
+    sceneStamp_ = autosave::stampOf(sceneFile());
+}
+
+bool Autosaver::changedOnDisk() const {
+    return !project_.empty() &&
+           (autosave::stampOf(project_) != projectStamp_ || autosave::stampOf(sceneFile()) != sceneStamp_);
+}
+
+void Autosaver::removeRecovery() {
+    if (!recovery_.empty()) {
+        std::error_code ec;
+        fs::remove(recovery_, ec);
+        recovery_.clear();
+    }
+}
+
+// A project opened, closed or saved since the last look.
+void Autosaver::follow(double now) {
+    const std::uint64_t writes = engine_.fileGuard()->writes.load();
+    const bool other = !following_ || engine_.projectGeneration() != generation_ || engine_.projectPath() != project_;
+    if (!other && writes == writes_) {
+        return;
+    }
+    if (other) {
+        removeRecovery(); // the project it was for was closed or replaced, in the ordinary way
+        project_ = engine_.projectPath();
+        generation_ = engine_.projectGeneration();
+        written_ = engine_.revisions().project;
+        toldChanged_ = false;
+        requestSaveDue_ = requestSaved_ = false;
+    } else if (!engine_.revisions().dirty()) {
+        removeRecovery(); // a save
+        if (!project_.empty()) {
+            std::error_code ec; // ... and one an earlier run left
+            fs::remove(autosave::recoveryFile(project_, true, elsewhere_), ec);
+        }
+    }
+    if (!other) {
+        requestSaved_ = std::exchange(requestSaveDue_, false);
+    }
+    following_ = true;
+    writes_ = writes;
+    replaced_ = false;
+    discardTo_.reset();
+    lastWrite_ = now;
+    stamp();
+}
+
+void Autosaver::take() {
+    if (!inFlight_.valid() || inFlight_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    Outcome o = inFlight_.get();
+    if (!o.error.empty()) {
+        log::warn("autosave: {}", o.error);
+        notice_ = "Autosave could not write: " + o.error;
+        return;
+    }
+    if (!o.recovery.empty()) {
+        recovery_ = o.recovery;
+    }
+    if (o.saved) {
+        if (!replaced_) {
+            discardTo_ = o.before;
+        }
+        replaced_ = true;
+        projectStamp_ = o.project;
+        sceneStamp_ = o.scene;
+    }
+}
+
+void Autosaver::flush() {
+    if (inFlight_.valid()) {
+        inFlight_.wait();
+        take();
+    }
+}
+
+std::optional<std::string> Autosaver::takeNotice() { return std::exchange(notice_, std::nullopt); }
+
+void Autosaver::writeRecovery(const Conditions& c) {
+    const fs::path to = autosave::recoveryFile(project_, !project_.empty() && c.writable && !c.example, elsewhere_);
+    auto document = engine_.recoveryDocument(to);
+    auto guard = engine_.fileGuard();
+    inFlight_ = std::async(std::launch::async, [to, guard, at = guard->writes.load(), document = std::move(document)] {
+        Outcome o;
+        const std::string text = document.dump(2) + "\n";
+        const std::lock_guard files(guard->mutex);
+        if (guard->writes.load() != at) {
+            return o; // saved or replaced meanwhile: an older copy must not appear after it
+        }
+        std::error_code ec;
+        fs::create_directories(to.parent_path(), ec);
+        if (auto r = api::writeFileAtomic(to, text); !r) {
+            o.error = r.error().message;
+        } else {
+            o.recovery = to;
+        }
+        return o;
+    });
+}
+
+void Autosaver::service(const Conditions& c) {
+    take();
+    if (inFlight_.valid()) {
+        return;
+    }
+    follow(c.now);
+    const bool ended = request_ && !c.request;
+    request_ = c.request;
+    if (ended) {
+        // However the request ended (done, stopped, undone): what was copied during it may not be what is here now.
+        removeRecovery();
+        written_ = 0;
+    }
+    const bool dirty = engine_.revisions().dirty();
+    if (!dirty) {
+        removeRecovery(); // undone back to what is saved
+        if (replaced_ && !c.request && !c.gesture) {
+            // The person is back at their last save, so closing will not ask: the files must say the same.
+            if (auto r = discard(); !r) {
+                notice_ = "Your last save could not be put back: " + r.error().message;
+                replaced_ = false;
+            }
+        }
+    }
+    // A show takes no copies while it runs, so one is taken as it starts and one as it ends.
+    const bool showChanged = c.show != show_;
+    show_ = c.show;
+    if (showChanged && c.enabled && dirty && !c.request) {
+        lastWrite_ = c.now;
+        written_ = engine_.revisions().project;
+        writeRecovery(c);
+        return;
+    }
+    autosave::Facts f;
+    f.enabled = c.enabled;
+    f.now = c.now;
+    f.lastWrite = lastWrite_;
+    f.intervalSeconds = c.intervalSeconds;
+    f.revision = engine_.revisions().project;
+    f.written = written_;
+    f.dirty = dirty;
+    f.hasFile = !project_.empty();
+    f.writable = c.writable;
+    f.example = c.example;
+    f.request = c.request;
+    f.show = c.show;
+    f.gesture = c.gesture;
+    autosave::Action action = autosave::decide(f);
+    if (action == autosave::Action::Nothing) {
+        return;
+    }
+    // Looked at only when something is due: two stats.
+    if (action == autosave::Action::Save && changedOnDisk()) {
+        f.changedOnDisk = true;
+        action = autosave::decide(f);
+        if (!toldChanged_) {
+            toldChanged_ = true;
+            notice_ = "The project file was changed by something else, so autosave did not write over it. A recovery "
+                      "copy is kept beside it.";
+        }
+    }
+    lastWrite_ = c.now;
+    written_ = f.revision;
+    if (action == autosave::Action::Recovery) {
+        writeRecovery(c);
+        return;
+    }
+    auto documents = engine_.autosaveDocuments();
+    if (!documents) {
+        log::info("autosave: {}: writing a recovery copy instead", documents.error().message);
+        writeRecovery(c);
+        return;
+    }
+    auto guard = engine_.fileGuard();
+    const autosave::Kind keepAs =
+        replaced_ || requestSaved_ ? autosave::Kind::Autosave : autosave::Kind::Saved;
+    inFlight_ = std::async(std::launch::async, [guard, keepAs, at = guard->writes.load(), project = project_,
+                                                scene = sceneFile(), projectStamp = projectStamp_,
+                                                sceneStamp = sceneStamp_, documents = std::move(*documents),
+                                                discardTo = discardTo_ ? discardTo_->folder : fs::path()]() mutable {
+        Outcome o;
+        std::vector<autosave::Write> writes;
+        for (auto& d : documents) {
+            if (d.target == project && writes.size() == 1) {
+                // The project records the scene file's size and hash: those of the one written with it.
+                auto& document = d.document;
+                const nlohmann::json::json_pointer at_("/assets/scene/path");
+                if (document.contains(at_) && document.at(at_).is_object()) {
+                    document.at(at_)["size"] = writes.front().text.size();
+                    document.at(at_)["sha256"] = sha256Hex(std::string_view(writes.front().text));
+                }
+            }
+            writes.push_back({d.target, d.document.dump(2) + "\n"});
+        }
+        const std::lock_guard files(guard->mutex);
+        if (guard->writes.load() != at) {
+            return o;
+        }
+        if (autosave::stampOf(project) != projectStamp || autosave::stampOf(scene) != sceneStamp) {
+            o.error = "the project file was changed by something else";
+            return o;
+        }
+        const fs::path folder = project.parent_path();
+        auto before = autosave::replace(folder, writes, keepAs);
+        if (!before) {
+            o.error = before.error().message;
+            return o;
+        }
+        autosave::prune(folder, autosave::kHistoryCap, autosave::kKeptAutosaves,
+                        discardTo.empty() ? before->folder : discardTo);
+        o.before = std::move(*before);
+        o.saved = true;
+        o.project = autosave::stampOf(project);
+        o.scene = autosave::stampOf(scene);
+        return o;
+    });
+}
+
+void Autosaver::keepBeforeRequestSave() {
+    flush();
+    follow(lastWrite_);
+    if (project_.empty() || replaced_ || changedOnDisk()) {
+        return;
+    }
+    requestSaveDue_ = true;
+    auto guard = engine_.fileGuard();
+    const std::lock_guard files(guard->mutex);
+    if (auto kept = autosave::keepVersion(project_.parent_path(), autosave::Kind::Saved, {project_, sceneFile()})) {
+        autosave::prune(project_.parent_path());
+    } else {
+        log::warn("autosave: {}", kept.error().message);
+    }
+}
+
+Result<void> Autosaver::discard() {
+    flush();
+    removeRecovery();
+    if (!replaced_ || !discardTo_ || project_.empty()) {
+        return {};
+    }
+    auto guard = engine_.fileGuard();
+    const std::lock_guard files(guard->mutex);
+    const fs::path folder = project_.parent_path();
+    if (auto kept = autosave::keepVersion(folder, autosave::Kind::Autosave, {project_, sceneFile()}); !kept) {
+        return std::unexpected(kept.error());
+    }
+    if (auto r = autosave::restore(folder, *discardTo_); !r) {
+        return r;
+    }
+    replaced_ = false;
+    written_ = engine_.revisions().project;
+    autosave::prune(folder);
+    stamp();
+    return {};
+}
+
+void Autosaver::closed() {
+    flush();
+    removeRecovery();
+}
+
+} // namespace avgen::app

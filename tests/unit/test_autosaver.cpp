@@ -1,0 +1,217 @@
+// ADR-3351: the autosave over a real engine: what it writes, what Don't Save puts back, a file changed by something else,
+// and the recovery copy of a request. Temporary folders only.
+
+#include "api/session.hpp"
+#include "app/autosaver.hpp"
+#include "app/engine.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string read(const fs::path& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+struct Rig {
+    fs::path root;
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    std::unique_ptr<api::Session> s;
+    std::unique_ptr<app::Autosaver> saver;
+    app::Autosaver::Conditions now;
+
+    explicit Rig(const std::string& name)
+        : root(fs::temp_directory_path() / ("avgen_autosaver_" + name + "_" + std::to_string(::getpid()))) {
+        fs::remove_all(root);
+        fs::create_directories(root);
+        root = fs::canonical(root);
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "autosave", "1"};
+        o.permissions.readRoots = {root};
+        o.permissions.writeRoots = {root};
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        ok("project.create", {{"path", "show/show.json"}, {"scene", "empty"}});
+        ok("project.save", json::object());
+        saver = std::make_unique<app::Autosaver>(engine, root / "prefs");
+        now.enabled = true;
+        tick(0.0);
+    }
+    ~Rig() {
+        saver.reset();
+        s.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    void ok(const std::string& tool, const json& args) {
+        const api::CallResult r = s->call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+    }
+    void tick(double at) {
+        now.now = at;
+        saver->service(now);
+        saver->flush();
+    }
+    fs::path project() const { return engine.projectPath(); }
+    fs::path scene() const { return project().parent_path() / "show.scene.json"; }
+    fs::path recovery() const { return project().parent_path() / "show.recovery.json"; }
+    void edit(const std::string& light) {
+        ok("document.patch",
+           {{"document", "scene"},
+            {"patch", json::array({{{"op", "add"},
+                                    {"path", "/lights"},
+                                    {"value", json::array({{{"name", light}, {"type", "point"}, {"intensity", 4.0}}})}}})}});
+    }
+};
+
+} // namespace
+
+TEST_CASE("an autosave writes the files, leaves the project unsaved, and Don't Save puts the last save back",
+          "[autosave][engine]") {
+    Rig rig("discard");
+    const std::string savedProject = read(rig.project());
+    const std::string savedScene = read(rig.scene());
+    rig.edit("autosaved");
+    rig.tick(10.0);
+    CHECK(read(rig.project()) == savedProject); // not yet
+    rig.tick(400.0);
+    CHECK((read(rig.project()) + read(rig.scene())).find("autosaved") != std::string::npos);
+    CHECK(rig.engine.revisions().dirty());
+    {
+        app::Engine reopened(app::EngineMode::Offline);
+        REQUIRE(reopened.loadProject(rig.project()).has_value());
+        CHECK(reopened.composition()->toJson().dump().find("autosaved") != std::string::npos);
+        CHECK(reopened.composition()->toJson().at("lights").size() == 1);
+    }
+    REQUIRE(rig.saver->discard().has_value());
+    CHECK(read(rig.project()) == savedProject);
+    CHECK(read(rig.scene()) == savedScene);
+}
+
+TEST_CASE("a save after an autosave and an undo still writes the scene as it is", "[autosave][engine]") {
+    Rig rig("undone");
+    rig.edit("passing");
+    rig.tick(400.0);
+    rig.ok("document.patch", {{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/lights/0"}}})}});
+    rig.ok("project.save", json::object());
+    CHECK((read(rig.project()) + read(rig.scene())).find("passing") == std::string::npos);
+}
+
+TEST_CASE("a project file changed by something else is not written over", "[autosave][engine]") {
+    Rig rig("changed");
+    const std::string theirs = read(rig.project()) + "\n";
+    std::ofstream(rig.project()) << theirs;
+    rig.edit("mine");
+    rig.tick(400.0);
+    CHECK(read(rig.project()) == theirs);
+    CHECK(read(rig.recovery()).find("mine") != std::string::npos);
+    CHECK(rig.saver->takeNotice().has_value());
+}
+
+TEST_CASE("during a request only the recovery copy is written, and it does not outlast the request",
+          "[autosave][engine]") {
+    Rig rig("request");
+    const std::string saved = read(rig.project());
+    const std::string savedScene = read(rig.scene());
+    rig.now.request = true;
+    rig.edit("agent");
+    rig.tick(400.0);
+    CHECK(read(rig.project()) == saved);
+    CHECK(read(rig.scene()) == savedScene);
+    CHECK(read(rig.recovery()).find("agent") != std::string::npos);
+    CHECK(app::autosave::offerRecovery(rig.recovery(), rig.project()));
+    rig.now.request = false;
+    rig.tick(401.0);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+}
+
+TEST_CASE("a normal save removes the recovery copy, and a recovered copy opens as the project", "[autosave][engine]") {
+    Rig rig("recover");
+    rig.now.request = true;
+    rig.edit("rescued");
+    rig.tick(400.0);
+    REQUIRE(fs::exists(rig.recovery()));
+    {
+        app::Engine reopened(app::EngineMode::Offline);
+        REQUIRE(reopened.loadProject(rig.recovery()).has_value());
+        reopened.adoptRecovered(rig.project());
+        CHECK(reopened.revisions().dirty());
+        CHECK(reopened.composition()->toJson().dump().find("rescued") != std::string::npos);
+        CHECK(reopened.projectPath() == rig.project());
+    }
+    rig.ok("project.save", json::object());
+    rig.now.request = false;
+    rig.tick(402.0);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+}
+
+TEST_CASE("autosave does nothing unless it is switched on", "[autosave][engine]") {
+    Rig rig("off");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.now.enabled = false;
+    rig.edit("unsaved");
+    rig.tick(4000.0);
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+}
+
+TEST_CASE("closing with Don't Save through the project tool puts the last save back", "[autosave][engine]") {
+    Rig rig("tool");
+    const std::string savedProject = read(rig.project());
+    const std::string savedScene = read(rig.scene());
+    const fs::path project = rig.project();
+    const fs::path scene = rig.scene();
+    rig.edit("autosaved");
+    rig.tick(400.0);
+    REQUIRE((read(project) + read(scene)).find("autosaved") != std::string::npos);
+    rig.ok("project.close", {{"ifDirty", "discard"}});
+    CHECK(read(project) == savedProject);
+    CHECK(read(scene) == savedScene);
+}
+
+TEST_CASE("undoing back to the last save puts that save back in the files", "[autosave][engine]") {
+    // Closing would not ask, so the files must not keep what an autosave wrote.
+    Rig rig("back");
+    const std::string savedProject = read(rig.project());
+    const std::string savedScene = read(rig.scene());
+    const api::CallResult begun = rig.s->call("transaction.begin", {{"label", "a change taken back"}});
+    REQUIRE(begun.success);
+    rig.edit("passing");
+    rig.tick(400.0);
+    REQUIRE((read(rig.project()) + read(rig.scene())).find("passing") != std::string::npos);
+    rig.ok("transaction.rollback", {{"id", begun.result.at("id")}});
+    REQUIRE_FALSE(rig.engine.revisions().dirty());
+    rig.tick(401.0);
+    CHECK(read(rig.project()) == savedProject);
+    CHECK(read(rig.scene()) == savedScene);
+}
+
+TEST_CASE("a show takes a recovery copy as it starts and none while it runs", "[autosave][engine]") {
+    Rig rig("show");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.edit("before");
+    rig.now.show = true;
+    rig.tick(10.0);
+    CHECK(read(rig.recovery()).find("before") != std::string::npos);
+    rig.edit("during");
+    rig.tick(4000.0);
+    CHECK(read(rig.recovery()).find("during") == std::string::npos);
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+    rig.now.show = false;
+    rig.tick(4001.0);
+    CHECK(read(rig.recovery()).find("during") != std::string::npos);
+}

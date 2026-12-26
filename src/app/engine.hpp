@@ -70,6 +70,8 @@
 #include "signals/signal_bus.hpp"
 #include "signals/source.hpp"
 
+#include <mutex>
+#include <atomic>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -276,6 +278,29 @@ public:
     // timeline, plus the asset references (audio, scene, environment) that make a project a
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
+
+    // ADR-3351: what an autosave writes. Built here, on the engine's thread, and turned to text and written elsewhere.
+    // Nothing is adopted: the project stays unsaved, and the next save writes the scene file again.
+    struct AutosaveDocument {
+        std::filesystem::path target;
+        nlohmann::json document;
+    };
+    // The files a save of the open project would replace: the scene file first when it would be rewritten, then the
+    // project. Fails when a save could not simply replace them.
+    [[nodiscard]] Result<std::vector<AutosaveDocument>> autosaveDocuments();
+    // The project as `writeProjectCopy` would write it to `at`.
+    [[nodiscard]] nlohmann::json recoveryDocument(const std::filesystem::path& at) { return projectDocumentImpl(at, true); }
+    // After loading a recovery copy: the session is the project `project`, with unsaved changes.
+    void adoptRecovered(const std::filesystem::path& project);
+    // Told just before unsaved changes are dropped on purpose (Don't Save), so that what autosave wrote can be put back.
+    std::function<void()> onDiscardUnsaved;
+    // Held while the project's files are written, by a save and by an autosave's thread. `writes` moves whenever the
+    // session's files are read or written, so a write prepared before that is dropped.
+    struct FileGuard {
+        std::recursive_mutex mutex;
+        std::atomic<std::uint64_t> writes{0};
+    };
+    [[nodiscard]] const std::shared_ptr<FileGuard>& fileGuard() const { return fileGuard_; }
     // ADR-2170: what a save writes besides the project file. A project names its scene file by reference and
     // records only the session's node set, lights, heroes, effects, cameras and staging against it, plus the
     // parameter values; a scene edited as a DOCUMENT (`document.patch`: the background, a node's material, any key)
@@ -2047,6 +2072,9 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
+    const nlohmann::json* sceneFileOverride_ = nullptr; // ADR-3351: what the scene file is about to hold
+    std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
     [[nodiscard]] std::string sceneFileProblem() const;
     // ADR-3278: the folders this session's scene was written from before a save moved it, with where each file it named

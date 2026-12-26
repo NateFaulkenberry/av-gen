@@ -2,6 +2,7 @@
 // load that reads one back (`loadProject`, `newProject`), the unsaved-changes sample, and the asset references and
 // relinking both directions share. Split from engine.cpp (QA pass 2); the members are declared in engine.hpp.
 
+#include "app/autosave.hpp"
 #include "app/engine.hpp"
 #include "app/project_prepare.hpp"
 #include "analysis/analysis_cache.hpp"
@@ -1011,7 +1012,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // which already carries the `effects` array. A second copy beside it would be a second answer.
     if (const scene::Composition* comp = composition(); comp != nullptr && !inlineScene) {
         nlohmann::json sceneDoc;
-        if (std::ifstream sceneIn(compositionPath_); sceneIn) {
+        if (sceneFileOverride_ != nullptr) {
+            sceneDoc = *sceneFileOverride_;
+        } else if (std::ifstream sceneIn(compositionPath_); sceneIn) {
             sceneDoc = nlohmann::json::parse(sceneIn, nullptr, false);
         }
         // The file's own list, put through the parse the engine puts it through. An entry the parser
@@ -1547,6 +1550,9 @@ void Engine::noteSceneDocumentEdited(const nlohmann::json& before) {
 
 bool Engine::sceneDocumentEdited() const {
     const scene::Composition* comp = composition();
+    if (comp != nullptr && sceneFileAhead_) {
+        return true;
+    }
     if (comp == nullptr || (!sceneEdit_.active && sceneEdit_.removed.empty())) {
         return false;
     }
@@ -1649,7 +1655,84 @@ std::string Engine::sceneFileProblem() const {
     return scene.is_object() ? std::string{} : fmt::format("its scene file '{}' cannot be read as a scene", name);
 }
 
+Result<std::vector<Engine::AutosaveDocument>> Engine::autosaveDocuments() {
+    if (projectPath_.empty()) {
+        return fail("the project has no file");
+    }
+    if (const auto why = sceneFileProblem(); !why.empty()) {
+        return fail("{}", why);
+    }
+    std::vector<AutosaveDocument> out;
+    const auto sceneFile = sceneFileForSave(projectPath_, false);
+    if (sceneFile.empty()) {
+        out.push_back({projectPath_, projectDocument(projectPath_)});
+        return out;
+    }
+    std::error_code ec;
+    if (compositionPath_.empty() || (normalAbsolute(compositionPath_) != sceneFile &&
+                                     !std::filesystem::equivalent(compositionPath_, sceneFile, ec))) {
+        return fail("saving would write the scene to a new file");
+    }
+    // The scene as saveComposition would write it, with the session left as it is.
+    nlohmann::json scene;
+    {
+        auto* comp = composition();
+        const params::RunWrites::Authored run(runWrites_, params_);
+        const scene::Composition::AuthoredValues authored(*comp);
+        std::vector<std::filesystem::path> assets;
+        for (auto& node : comp->nodes()) {
+            assets.push_back(node->asset);
+            if (!node->asset.empty()) {
+                const auto resolved = registry_.resolve(node->asset);
+                const std::string id = registry_.assetId(resolved);
+                node->asset = id.empty() ? registry_.relativise(resolved) : std::filesystem::path(id);
+            }
+        }
+        const auto rigPath = comp->lightRigPath();
+        comp->setEnvironmentMap(environmentPath_.empty() ? std::filesystem::path()
+                                                         : registry_.relativise(registry_.resolve(environmentPath_)));
+        if (!rigPath.empty()) {
+            comp->rebaseLightRigPath(registry_.relativise(registry_.resolve(rigPath)));
+        }
+        scene = comp->toJson();
+        for (std::size_t i = 0; i < assets.size(); ++i) {
+            comp->nodes()[i]->asset = assets[i];
+        }
+        comp->setEnvironmentMap(environmentPath_);
+        if (!rigPath.empty()) {
+            comp->rebaseLightRigPath(rigPath);
+        }
+    }
+    // The project's lists are what differs from the scene file: compared with the one being written, not the old one.
+    SceneDocumentEdit edit = std::exchange(sceneEdit_, SceneDocumentEdit{});
+    const bool ahead = std::exchange(sceneFileAhead_, false);
+    sceneFileOverride_ = &scene;
+    nlohmann::json project = projectDocument(projectPath_);
+    sceneFileOverride_ = nullptr;
+    sceneEdit_ = std::move(edit);
+    sceneFileAhead_ = ahead;
+    out.push_back({sceneFile, std::move(scene)});
+    out.push_back({projectPath_, std::move(project)});
+    sceneFileAhead_ = true;
+    return out;
+}
+
+void Engine::adoptRecovered(const std::filesystem::path& project) {
+    projectPath_ = project;
+    // A copy of a scene that had been edited carries it inline; the project's own scene file takes it at the next save.
+    const auto sceneFile = project.parent_path() / (project.stem().string() + ".scene.json");
+    std::error_code ec;
+    if (composition() != nullptr && compositionPath_.empty() && std::filesystem::exists(sceneFile, ec)) {
+        compositionPath_ = sceneFile;
+        sceneFileAhead_ = true;
+    }
+    ++revisions_.project;
+    projectBaselineValid_ = false;
+}
+
 Result<void> Engine::saveProject(const std::filesystem::path& path) {
+    const std::lock_guard files(fileGuard_->mutex);
+    ++fileGuard_->writes;
     if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
         std::error_code ec;
         const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
@@ -2090,6 +2173,14 @@ void Engine::applyTransportBlock(const nlohmann::json* blockJson) {
 }
 
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.
+    {
+        const std::lock_guard files(fileGuard_->mutex);
+        ++fileGuard_->writes;
+        if (auto back = app::autosave::finishInterrupted(std::filesystem::absolute(path).parent_path()); !back) {
+            log::warn("autosave: {}", back.error().message);
+        }
+    }
     // ---- the stages, and what they cost -----------------------------------------------------
     //
     // The list is fixed and known before the first byte is read, which is what makes "stage 3 of 9"
@@ -2196,6 +2287,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     kept_ = KeptReferences{}; // ADR-2164: recorded below as each reference resolves or does not
     kept_.dir = dir;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document; nothing edited in it yet
+    sceneFileAhead_ = false;
     resetProjectBasis(); // ADR-2132: none of the last document's basis survives into this one
     projectWarnings_.clear();
     projectSceneError_.clear();

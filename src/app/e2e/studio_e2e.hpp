@@ -224,6 +224,8 @@ public:
     [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
     void openSettingsFromSheet();
+    // ADR-3351: switches autosave on for this run (a scripted run is otherwise never written) with this interval.
+    void autosaveEvery(double seconds);
     [[nodiscard]] const ui::e2e::ItemRegistry& items() const { return ui::e2e::ItemRegistry::get(); }
     [[nodiscard]] const Item* find(const Query& q) const { return items().find(q); }
     [[nodiscard]] bool present(const Query& q) const { return find(q) != nullptr; }

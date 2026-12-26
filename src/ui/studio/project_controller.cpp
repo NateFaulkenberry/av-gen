@@ -211,7 +211,18 @@ bool ProjectController::open(const fs::path& file, bool example) {
     if (!isEx && !runner_.busy() && !allowOpen(file)) {
         return false;
     }
-    return start(makeOpenFlow(OpenRequest{file, isEx}, sessionFacts()), "open");
+    const fs::path copy = hooks_.recoveryFor ? hooks_.recoveryFor(file) : fs::path();
+    if (!copy.empty() && !runner_.busy() && !allowOpen(copy)) {
+        return false;
+    }
+    return start(makeOpenFlow(OpenRequest{file, isEx, copy}, sessionFacts()), "open");
+}
+
+bool ProjectController::offerNeverSaved(const fs::path& copy) {
+    if (runner_.busy() || !allowOpen(copy)) {
+        return false;
+    }
+    return start(makeOpenFlow(OpenRequest{copy, false, copy}, sessionFacts()), "open");
 }
 
 bool ProjectController::allowOpen(const fs::path& file) {
@@ -528,6 +539,12 @@ void ProjectController::finished(const FlowStep& step) {
         }
         for (const std::string& n : d.notices) {
             store_->notify({.severity = Severity::Warning, .title = n, .source = "Project"}, now);
+        }
+        if (d.recovered && hooks_.adoptRecovered) {
+            hooks_.adoptRecovered(d.file);
+        }
+        if (!d.passedOver.empty() && hooks_.setAside) {
+            hooks_.setAside(d.file, d.passedOver);
         }
         const bool becomesCurrent = what == "new" || what == "open" || what == "saveAs" ||
                                     (what == "save" && !d.file.empty());

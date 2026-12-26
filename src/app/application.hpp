@@ -6,6 +6,7 @@
 // frame loop in offline mode (ADR-012). Both modes drive the same Engine and SceneRenderer.
 
 #include "app/ai_edit_sink.hpp"
+#include "app/autosaver.hpp"
 #include "app/edit_system.hpp"
 #include "app/camera_director.hpp"
 #include "app/contact_sound.hpp"
@@ -1209,6 +1210,16 @@ private:
     // The save after a Create request: when the request that was running ends, and the project has a file and unsaved
     // changes, Studio saves it (ProjectController::autosave). Never while a request is running.
     void serviceIterationAutosave();
+    // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
+    // unless a test sets `autosaveInScripted_`.
+    void serviceAutosave();
+    void restoreVersion(const std::string& name);
+    std::unique_ptr<Autosaver> autosaver_;
+    std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
+    bool autosaveInScripted_ = false;
+    double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes
+    bool requestSavePending_ = false; // the save ADR-3158 makes is about to be written
+    bool neverSavedOffered_ = false;
     std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
     bool autosaveSeen_ = false;
     bool autosavePending_ = false; // a request ended: save once the project can

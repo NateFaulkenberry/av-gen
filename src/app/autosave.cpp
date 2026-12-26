@@ -1,0 +1,341 @@
+#include "app/autosave.hpp"
+
+#include "api/open_for_write.hpp"
+
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <ctime>
+#include <fstream>
+#include <functional>
+
+#if defined(__APPLE__)
+#include <sys/clonefile.h>
+#endif
+
+namespace avgen::app::autosave {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+constexpr const char* kMarker = "version.json";
+constexpr const char* kJournal = "replacing.json";
+constexpr const char* kTemporary = ".autosave-tmp";
+
+std::string kindName(Kind k) { return k == Kind::Saved ? "saved" : "autosave"; }
+
+Result<void> copyFile(const fs::path& from, const fs::path& to) {
+#if defined(__APPLE__)
+    // A clone shares the blocks until one side is rewritten: an unchanged scene costs no disk.
+    if (::clonefile(from.c_str(), to.c_str(), 0) == 0) {
+        return {};
+    }
+#endif
+    return api::copyFileAtomic(from, to);
+}
+
+std::optional<json> readJson(const fs::path& file) {
+    std::ifstream in(file);
+    if (!in) {
+        return std::nullopt;
+    }
+    json j = json::parse(in, nullptr, false);
+    return j.is_object() ? std::optional<json>(std::move(j)) : std::nullopt;
+}
+
+std::optional<Version> readVersion(const fs::path& folder) {
+    std::error_code ec;
+    if (fs::is_symlink(folder, ec)) {
+        return std::nullopt;
+    }
+    const auto marker = readJson(folder / kMarker);
+    if (!marker || marker->value("avgenVersion", 0) != 1) {
+        return std::nullopt;
+    }
+    Version v;
+    v.folder = folder;
+    v.name = folder.filename().string();
+    v.kind = marker->value("kind", std::string()) == "saved" ? Kind::Saved : Kind::Autosave;
+    for (const json& name : marker->value("files", json::array())) {
+        const fs::path file = folder / fs::path(name.get<std::string>()).filename();
+        v.bytes += fs::file_size(file, ec);
+        v.files.push_back(file);
+    }
+    return v;
+}
+
+} // namespace
+
+Action decide(const Facts& f) {
+    if (!f.enabled || f.show || f.gesture || !f.dirty || f.revision == f.written ||
+        f.now - f.lastWrite < f.intervalSeconds) {
+        return Action::Nothing;
+    }
+    if (f.request || !f.hasFile || !f.writable || f.example || f.changedOnDisk) {
+        return Action::Recovery;
+    }
+    return Action::Save;
+}
+
+Stamp stampOf(const fs::path& file) {
+    std::error_code ec;
+    Stamp s;
+    const auto size = fs::file_size(file, ec);
+    if (ec) {
+        return s;
+    }
+    const auto written = fs::last_write_time(file, ec);
+    if (ec) {
+        return s;
+    }
+    return Stamp{true, size, written};
+}
+
+fs::path historyFolder(const fs::path& projectFolder) { return projectFolder / ".avgen" / "history"; }
+
+Result<Version> keepVersion(const fs::path& projectFolder, Kind kind, const std::vector<fs::path>& files) {
+    std::error_code ec;
+    const fs::path history = historyFolder(projectFolder);
+    fs::create_directories(history, ec);
+    if (ec) {
+        return fail("cannot make '{}': {}", history.string(), ec.message());
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    ::localtime_r(&now, &local);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", &local);
+    fs::path folder = history / fmt::format("{} {}", stamp, kindName(kind));
+    for (int n = 2; fs::exists(folder, ec) && n < 1000; ++n) {
+        folder = history / fmt::format("{}.{:03} {}", stamp, n, kindName(kind));
+    }
+    const fs::path partial = history / (folder.filename().string() + kTemporary);
+    fs::remove_all(partial, ec);
+    fs::create_directory(partial, ec);
+    if (ec) {
+        return fail("cannot keep a version in '{}': {}", history.string(), ec.message());
+    }
+    const auto abandon = [&](const std::string& why) {
+        std::error_code e;
+        fs::remove_all(partial, e);
+        return fail("cannot keep a version: {}", why);
+    };
+    json names = json::array();
+    for (const fs::path& file : files) {
+        if (!fs::exists(file, ec)) {
+            continue;
+        }
+        if (auto r = copyFile(file, partial / file.filename()); !r) {
+            return abandon(r.error().message);
+        }
+        names.push_back(file.filename().string());
+    }
+    const json marker{{"avgenVersion", 1}, {"kind", kindName(kind)}, {"files", names}};
+    if (auto r = api::writeFileAtomic(partial / kMarker, marker.dump(2) + "\n"); !r) {
+        return abandon(r.error().message);
+    }
+    fs::rename(partial, folder, ec);
+    if (ec) {
+        return abandon(ec.message());
+    }
+    if (auto v = readVersion(folder)) {
+        return *v;
+    }
+    return fail("cannot read back the version '{}'", folder.string());
+}
+
+std::vector<Version> versions(const fs::path& projectFolder) {
+    std::error_code ec;
+    std::vector<Version> out;
+    for (fs::directory_iterator it(historyFolder(projectFolder), ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().string().ends_with(kTemporary)) {
+            continue;
+        }
+        if (auto v = readVersion(it->path())) {
+            out.push_back(std::move(*v));
+        }
+    }
+    // The names start with the date and time, and a second one within a second has a number after it.
+    std::sort(out.begin(), out.end(), [](const Version& a, const Version& b) {
+        return a.name.substr(0, a.name.rfind(' ')) > b.name.substr(0, b.name.rfind(' '));
+    });
+    return out;
+}
+
+void prune(const fs::path& projectFolder, std::uint64_t cap, std::size_t autosaves, const fs::path& also) {
+    std::uint64_t used = 0;
+    std::size_t kept = 0;
+    bool savedKept = false;
+    const std::vector<Version> all = versions(projectFolder);
+    for (const Version& v : all) {
+        if (v.folder == also) {
+            used += v.bytes;
+        } else if (v.kind == Kind::Saved && !savedKept) {
+            used += v.bytes; // the person's last own save, whatever it costs
+        }
+        savedKept = savedKept || v.kind == Kind::Saved;
+    }
+    savedKept = false;
+    bool full = false;
+    for (const Version& v : all) {
+        const bool newestSaved = v.kind == Kind::Saved && !savedKept;
+        savedKept = savedKept || v.kind == Kind::Saved;
+        if (newestSaved || v.folder == also) {
+            continue;
+        }
+        full = full || used + v.bytes > cap || kept >= autosaves;
+        if (full) {
+            std::error_code ec;
+            fs::remove_all(v.folder, ec);
+        } else {
+            used += v.bytes;
+            ++kept;
+        }
+    }
+}
+
+Result<void> restore(const fs::path& projectFolder, const Version& version, Stop stop) {
+    std::error_code ec;
+    std::vector<fs::path> staged;
+    const auto abandon = [&](const std::string& why) {
+        for (const fs::path& s : staged) {
+            std::error_code e;
+            fs::remove(s, e);
+        }
+        return fail("cannot put the earlier version back: {}", why);
+    };
+    for (const fs::path& file : version.files) {
+        const fs::path temp = projectFolder / (file.filename().string() + kTemporary);
+        fs::remove(temp, ec);
+        if (auto r = copyFile(file, temp); !r) {
+            return abandon(r.error().message);
+        }
+        staged.push_back(temp);
+    }
+    // From here on a crash finishes the job: `finishInterrupted` restores this version again, so the project and its
+    // scene never end up from two different times.
+    const fs::path journal = historyFolder(projectFolder) / kJournal;
+    const json record{{"version", version.folder.filename().string()}, {"files", json::array()}};
+    if (auto r = api::writeFileAtomic(journal, record.dump(2) + "\n"); !r) {
+        return abandon(r.error().message);
+    }
+    for (std::size_t i = 0; i < staged.size(); ++i) {
+        fs::rename(staged[i], projectFolder / version.files[i].filename(), ec);
+        if (ec) {
+            return abandon(ec.message());
+        }
+        if (stop == Stop::AfterFirstRename) {
+            return fail("stopped");
+        }
+    }
+    fs::remove(journal, ec);
+    return {};
+}
+
+Result<Version> replace(const fs::path& projectFolder, const std::vector<Write>& writes, Kind keepAs, Stop stop) {
+    std::vector<fs::path> targets;
+    for (const Write& w : writes) {
+        if (w.target.parent_path() != projectFolder) {
+            return fail("'{}' is not in the project's folder", w.target.string());
+        }
+        targets.push_back(w.target);
+    }
+    auto before = keepVersion(projectFolder, keepAs, targets);
+    if (!before) {
+        return before;
+    }
+    std::error_code ec;
+    const auto temporary = [](const fs::path& target) { return fs::path(target.string() + kTemporary); };
+    const auto abandon = [&](const std::string& why) {
+        for (const fs::path& t : targets) {
+            std::error_code e;
+            fs::remove(temporary(t), e);
+        }
+        return fail("{}", why);
+    };
+    json names = json::array();
+    for (const Write& w : writes) {
+        if (auto r = api::writeFileAtomic(temporary(w.target), w.text); !r) {
+            return std::unexpected(abandon(r.error().message).error());
+        }
+        names.push_back(w.target.filename().string());
+    }
+    const fs::path journal = historyFolder(projectFolder) / kJournal;
+    const json record{{"version", before->folder.filename().string()}, {"files", names}};
+    if (auto r = api::writeFileAtomic(journal, record.dump(2) + "\n"); !r) {
+        return std::unexpected(abandon(r.error().message).error());
+    }
+    if (stop == Stop::AfterTemporaries) {
+        return fail("stopped");
+    }
+    for (std::size_t i = 0; i < writes.size(); ++i) {
+        fs::rename(temporary(writes[i].target), writes[i].target, ec);
+        if (ec) {
+            const std::string why = ec.message();
+            (void)finishInterrupted(projectFolder);
+            return fail("cannot write '{}': {}", writes[i].target.string(), why);
+        }
+        if (stop == Stop::AfterFirstRename) {
+            return fail("stopped");
+        }
+    }
+    fs::remove(journal, ec);
+    return before;
+}
+
+Result<bool> finishInterrupted(const fs::path& projectFolder) {
+    const fs::path journal = historyFolder(projectFolder) / kJournal;
+    std::error_code ec;
+    if (!fs::exists(journal, ec)) {
+        return false;
+    }
+    const auto record = readJson(journal);
+    if (!record) {
+        fs::remove(journal, ec);
+        return false;
+    }
+    const auto version = readVersion(historyFolder(projectFolder) /
+                                     fs::path(record->value("version", std::string())).filename());
+    if (!version) {
+        return fail("a save was interrupted and the version kept before it is not there");
+    }
+    for (const json& name : record->value("files", json::array())) {
+        const fs::path target = projectFolder / fs::path(name.get<std::string>()).filename();
+        fs::remove(fs::path(target.string() + kTemporary), ec);
+    }
+    if (auto r = restore(projectFolder, *version); !r) {
+        return std::unexpected(r.error());
+    }
+    fs::remove(journal, ec);
+    return true;
+}
+
+fs::path recoveryFile(const fs::path& project, bool besideProject, const fs::path& elsewhere) {
+    if (project.empty()) {
+        return elsewhere / "untitled.recovery.json";
+    }
+    const std::string name = project.stem().string();
+    if (besideProject) {
+        return project.parent_path() / (name + ".recovery.json");
+    }
+    // Two projects of one name are two files: the folder's path tells them apart.
+    const auto key = std::hash<std::string>{}(project.lexically_normal().string());
+    return elsewhere / fmt::format("{}-{:016x}.recovery.json", name, key);
+}
+
+bool isRecoveryFile(const fs::path& file) { return file.filename().string().ends_with(".recovery.json"); }
+
+bool offerRecovery(const fs::path& recovery, const fs::path& project) {
+    const Stamp copy = stampOf(recovery);
+    if (!copy.exists) {
+        return false;
+    }
+    const Stamp saved = stampOf(project);
+    const Stamp scene = stampOf(project.parent_path() / (project.stem().string() + ".scene.json"));
+    return (!saved.exists || copy.written > saved.written) && (!scene.exists || copy.written > scene.written);
+}
+
+} // namespace avgen::app::autosave

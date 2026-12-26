@@ -1951,6 +1951,7 @@ void Engine::newComposition() {
     comp->attach(params_, modulator_);
     compositionPath_.clear();
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document
+    sceneFileAhead_ = false;
     installController(std::move(comp));
     if (auto r = reapplyEnvironment(); !r) {
         log::warn("environment: {}", r.error().message);
@@ -1975,6 +1976,7 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const
     ++projectGeneration_; // ADR-1390: a scene opened on its own replaces the world as a project does
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the composition is what the file says
+    sceneFileAhead_ = false;
     auto installed = installComposition(std::move(*comp));
     const std::size_t released = registry_.releaseUnused();
     if (released > 0) {
@@ -2112,6 +2114,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     }
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file now holds the document
+    sceneFileAhead_ = false;
     sceneHoldsItsValues();
     return {};
 }

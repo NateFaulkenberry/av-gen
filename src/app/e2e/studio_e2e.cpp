@@ -390,6 +390,10 @@ ui::ControlPanel* Driver::advancedPanel() { return app_.panel_.get(); }
 std::size_t Driver::undoDepth() { return app_.edits_.history().undoSize(); }
 std::string Driver::undoLabel() { return app_.edits_.history().undoLabel(); }
 void Driver::openSettingsFromSheet() { app_.projectSurfaceHost().openSettings(); }
+void Driver::autosaveEvery(double seconds) {
+    app_.autosaveInScripted_ = seconds > 0.0;
+    app_.autosaveSecondsForTest_ = seconds;
+}
 
 bool Driver::projectOpen() const { return app_.store_ != nullptr && app_.store_->session.projectOpen(); }
 
