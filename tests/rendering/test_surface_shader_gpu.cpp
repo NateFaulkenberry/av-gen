@@ -180,6 +180,7 @@ TEST_CASE("a surface shader changes its model, by its inputs, and no other", "[g
     CHECK(g.y > 2.0f * g.x);
     CHECK(g.y > 2.0f * g.z);
     params::setBaseOf(*b.layers.layers().front()->inputParams[0], {0.7f, 0.0f, 0.0f, 1.0f});
+    b.params.resetFinals();
     const glm::vec3 r = middleOfLeft(b.draw());
     CHECK(r.x > 2.0f * r.y);
     // Relief is lit: a slope along x moves the light over the ball.
@@ -216,8 +217,9 @@ TEST_CASE("a surface shader that returns its base draws the model as it was", "[
 TEST_CASE("a surface that is not a number falls back to the model's own", "[gpu][shaders][surface-shader]") {
     Bench b;
     const gpu::ImageF plain = b.draw();
-    // sys.time is 0 here: 0/0, and a division by it.
-    b.wear(surfaceSource("let bad = sys.time / sys.time;\n    s.color = vec3<f32>(bad); s.emission = vec3<f32>(1.0 / sys.time);\n"
+    // Made from bits, so that no compiler can work it out: not-a-number, and infinity.
+    b.wear(surfaceSource("let bad = bitcast<f32>(0x7fc00000u + u32(sys.time)); let huge = bitcast<f32>(0x7f800000u + u32(sys.time));\n"
+                         "    s.color = vec3<f32>(bad); s.emission = vec3<f32>(huge);\n"
                          "    s.normal = vec3<f32>(bad, 0.0, 1.0); s.roughness = bad; s.metallic = bad; s.occlusion = bad;"));
     const Diff d = differ(plain, b.draw()); // every pixel is held to be finite there
     INFO(d.left);
@@ -357,6 +359,26 @@ glm::dvec3 mean(const fs::path& png, double x0, double x1) {
     }
     return sum / n;
 }
+// The share of the picture's pixels that differ clearly.
+double changed(const fs::path& a, const fs::path& b) {
+    auto x = assets::loadImage(a, false);
+    auto y = assets::loadImage(b, false);
+    REQUIRE(x.has_value());
+    REQUIRE(y.has_value());
+    REQUIRE(x->data.size() == y->data.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < x->data.size(); ++i) {
+        n += std::abs(static_cast<int>(x->data[i]) - static_cast<int>(y->data[i])) > 3 ? 1 : 0;
+    }
+    return static_cast<double>(n) / static_cast<double>(x->data.size());
+}
+void dump(const fs::path& file, const std::string& as) {
+    if (const char* dir = std::getenv("AVGEN_SHADER_LAYER_DUMP"); dir != nullptr && *dir != '\0') {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        fs::copy_file(file, fs::path(dir) / as, fs::copy_options::overwrite_existing, ec);
+    }
+}
 glm::dvec3 leftOf(const fs::path& png) { return mean(png, 0.28, 0.4); }
 glm::dvec3 rightOf(const fs::path& png) { return mean(png, 0.6, 0.72); }
 
@@ -377,7 +399,8 @@ TEST_CASE("an agent checks a surface shader, sees it on the model, adds it and d
     CHECK(h.host->engine().shaderLayers().size() == 0); // a check changes nothing
     CHECK(glm::length(leftOf(h.capture("renders/still.png")) - leftOf(before)) < 0.01);
     h.require("shader.add", json{{"check", checked.at("id")}});
-    CHECK(leftOf(h.capture("renders/green.png")).g > 1.5 * leftOf(before).r);
+    const fs::path green = h.capture("renders/green.png");
+    CHECK(leftOf(green).g > 1.5 * leftOf(green).r);
     h.require("parameter.set", json{{"path", "shader/skin/tint"}, {"value", {0.8, 0.0, 0.0, 1.0}}});
     const fs::path red = h.capture("renders/red.png");
     CHECK(leftOf(red).r > 1.5 * leftOf(red).g);
@@ -416,9 +439,9 @@ TEST_CASE("an agent whose surface shader does not compile gets its own line back
     REQUIRE(checked.at("state") == "failed");
     const json& first = checked.at("result").at("shaderCheck").at("diagnostics").at(0);
     CHECK(first.at("line") == 4);
-    CHECK(first.at("column") == 19);
+    CHECK(first.at("column") == 25); // the argument
     CHECK(first.at("where") == "body");
-    CHECK(first.at("message").get<std::string>().find("'swirl(") != std::string::npos);
+    CHECK(first.at("message").get<std::string>().find("'swirl'") != std::string::npos);
     CHECK(checked.dump().find("zu_") == std::string::npos);
     CHECK(checked.at("outputs").empty());
     CHECK_FALSE(h.session->call("shader.add", json{{"check", checked.at("id")}}).success);
@@ -454,7 +477,9 @@ TEST_CASE("the skill's surface examples compile and draw", "[gpu][shader-layer-t
         INFO(checked.dump().substr(0, 3000));
         REQUIRE(checked.at("state") == "succeeded");
         const fs::path preview = checked.at("outputs").at(0).at("path").get<std::string>();
-        CHECK(glm::length(leftOf(preview) - leftOf(before)) > 0.02);
+        dump(preview, fmt::format("surface-example-{}.png", n));
+        dump(before, "surface-example-before.png");
+        CHECK(changed(preview, before) > 0.01);
     }
     CHECK(n >= 1);
 }

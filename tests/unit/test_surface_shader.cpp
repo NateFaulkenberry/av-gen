@@ -350,7 +350,7 @@ TEST_CASE("shader.list says what a surface shader is on, at once, and when it dr
     CHECK(now.at("material") == "skin");
     CHECK(now.at("parts") == 1);
     CHECK_FALSE(now.contains("error"));
-    REQUIRE(code(rig.call("document.patch", json{{"patch", json::array({{{"op", "remove"}, {"path", "/nodes/0"}}})}})) == "none");
+    REQUIRE(code(rig.call("document.patch", json{{"document", "scene"}, {"patch", json::array({{{"op", "remove"}, {"path", "/nodes/0"}}})}})) == "none");
     const json gone = rig.listed("ripple");
     CHECK(gone.at("parts") == 0);
     REQUIRE(gone.contains("error"));

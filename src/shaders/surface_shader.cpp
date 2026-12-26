@@ -123,7 +123,7 @@ fn surfaceNumber(v: f32, instead: f32) -> f32 {
     return select(v, instead, (bitcast<u32>(v) & 0x7f800000u) == 0x7f800000u);
 }
 fn surfaceNumbers(v: vec3<f32>, instead: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(surfaceNumber(v.x, instead.x), surfaceNumber(v.y, instead.y), surfaceNumber(v.z, instead.z));
+    return select(v, instead, any((bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u)) == vec3<u32>(0x7f800000u)));
 }
 fn surfaceEvaluate(ctx: MaterialContext, materialBase: MaterialResult, marchDraw: bool, parallax: Parallax,
                    tangentFrame: mat3x3<f32>, texMask: u32, tier: u32) -> MaterialResult {
