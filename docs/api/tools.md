@@ -1012,7 +1012,7 @@ Output schema: `{"additionalProperties":true,"properties":{"environmentMap":{"de
 
 MCP name `environment_set`. Class `instant`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
 
-Set several environment parameters at once, which is how an atmosphere is actually changed -- fog, sun and sky colour move together or the result looks wrong. Each entry is a parameter path from environment.get and its new value. Unknown paths are reported rather than ignored.
+Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky colour move together or the result looks wrong), and it takes any parameter path, not only the environment's. Each entry is a path and its new value. Unknown paths are reported rather than ignored.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
@@ -1569,7 +1569,7 @@ Output schema: `{"additionalProperties":true,"properties":{"notFound":{"descript
 
 MCP name `parameter_set`. Class `instant`. Permissions: none. Requires: nothing. Since API 1. Flags: mutatesProject, idempotent, undoable.
 
-Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or colour. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked.
+Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or colour. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked. To set several parameters, make one environment.set call with {values: {path: value}} (it takes any parameter path) instead of many of these.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
