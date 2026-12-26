@@ -23,6 +23,7 @@
 #include "gpu/pipeline_compile.hpp"
 #include "rendering/procedural_renderer.hpp" // ADR-1493: compiledMaterialsActive
 #include "core/process_memory.hpp"
+#include "footage/reader.hpp"
 #include "core/json_file.hpp"
 #include "app/live_profile_session.hpp"
 #include "app/cli_batch.hpp"
@@ -1728,6 +1729,8 @@ void Application::applyClaudeSettings() {
             log::info("ai: the art agent has no Blender tools: {}", lane.reason);
         }
     }
+    // ADR-3296: the reader of filmed takes, once a person agreed to its licences there.
+    footage::setReaderFolder(c.agents.filmReaderAgreed ? std::filesystem::path(c.agents.filmReader) : std::filesystem::path{});
     // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
@@ -3992,6 +3995,7 @@ void Application::serviceClaudeAccounts() {
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
                 {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
                 {"claude", ui::SettingsPanel::Section::Claude},
+                {"filmed-takes", ui::SettingsPanel::Section::FilmedTakes},
                 {"advanced", ui::SettingsPanel::Section::Advanced}};
             for (const auto& [name, id] : kSections) {
                 if (section == name) {
@@ -8668,6 +8672,8 @@ int Application::runLive() {
                               ? assets::projectTextureCacheDir(std::filesystem::path(project.folder))
                               : std::filesystem::path{};
             tc.encodingAllowed = !(host_ != nullptr ? host_->local().showState() : currentShowState()).active;
+            footage::holdReading(!tc.encodingAllowed); // ADR-3296: a filmed take waits for the show to end
+            panel_->settings.poll();
             renderer_->setTextureCompression(tc);
         }
         // ---- the live quality ladder (§15-§17, ADR-1080..1085) ----------------------------------

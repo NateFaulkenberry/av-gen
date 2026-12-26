@@ -117,6 +117,11 @@ AgentRole artRole(const ArtApps& apps) {
         description += " It also makes texture maps; for a model already in the scene it hands back their paths, which "
                        "you (or the engine agent) put on with material.set_textures.";
     }
+    if (blender) {
+        description += " It also turns a video of a person acting, attached to the request, into performances for a "
+                       "character: pass on the video's path, the person's own words about what it contains, unchanged, and "
+                       "which character it is for.";
+    }
     std::string prompt = fmt::format("You are AV Gen's art agent. You make and change 3D assets in {} and hand them to the "
                                      "project.\n",
                                      names);
@@ -137,7 +142,11 @@ AgentRole artRole(const ArtApps& apps) {
                   "- To make a two-legged character act (a gesture, a reaction, an emotion, a walk, a library clip on it), use "
                   "character_inspect, motion_add and the performance tools, never your own keyframe code: you write the "
                   "acting as data and Studio's scripts do the rest. The character-performance skill has the steps and every "
-                  "field. Look at the outline pictures and judge the acting yourself; a clean measurement does not.\n";
+                  "field. Look at the outline pictures and judge the acting yourself; a clean measurement does not.\n"
+                  "- A video of a person acting: the footage tools find the actions the person describes, read the body's "
+                  "motion from them and show the result beside the take. The filmed-takes skill has the steps. Ask which "
+                  "part is meant only when it is really unclear, say which try you chose, and tell the person how long "
+                  "the reading takes before you start it.\n";
     }
     if (houdini) {
         // ADR-3092: what leaves Houdini on this licence: a GLB only when the licence says so (never on Apprentice).
@@ -280,7 +289,7 @@ bool roleMayCall(std::string_view role, std::string_view tool, const ToolRegistr
     if (role == "art") {
         if (tool == "asset.import" || tool == "asset.get" || tool == "render.capture" || tool == "reference.fetch_image" ||
             tool == "reference.fetch_file" || tool == "reference.fetch_texture_set" ||
-            tool == "reference.board") {
+            tool == "reference.board" || tool.starts_with("footage.")) { // ADR-3296: a take becomes a performance, its work
             return true;
         }
         const Tool* t = tools.find(tool);

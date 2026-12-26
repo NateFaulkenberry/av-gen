@@ -520,6 +520,15 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
             attached_.push_back(std::move(a));
             continue;
         }
+        if (isVideoAttachment(file)) { // ADR-3296: the same way, a phone's take being gigabytes
+            auto job = std::make_shared<Unpacking>();
+            job->project = folder;
+            job->doing = " (copying)";
+            job->result = std::async(std::launch::async, [file, folder] { return videoReference(file, folder); });
+            a.unpacking = std::move(job);
+            attached_.push_back(std::move(a));
+            continue;
+        }
         if ((kind == studio::ImportKind::Model || kind == studio::ImportKind::Audio) && client != nullptr) {
             const bool audio = kind == studio::ImportKind::Audio;
             attached_.push_back(a);
@@ -581,7 +590,7 @@ void CreateWorkspace::pollUnpacking() {
         it->copy = r->archiveCopy;
         it->unpacked = r->folder;
         it->relative = (ec || rel.empty() ? r->archiveCopy : rel).generic_string();
-        it->told = archiveAttachmentText(*r, project);
+        it->told = r->told.empty() ? archiveAttachmentText(*r, project) : r->told;
         ++it;
     }
     // A chip removed (or a project reset) while it unpacked: what it made goes once it is done.
@@ -627,7 +636,7 @@ void CreateWorkspace::drawAttachments() {
         if (i > 0) {
             ImGui::SameLine();
         }
-        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? " (unpacking)" : " (importing)") : a.name;
+        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? a.unpacking->doing : " (importing)") : a.name;
         (void)kit::chip("attached", label, withAlpha(p.accentMuted, 0.6f), ImGui::GetColorU32(ImGuiCol_Text),
                         a.relative.empty() ? nullptr : a.relative.c_str());
         ImGui::SameLine(0.0f, 2.0f);

@@ -251,6 +251,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerRenderTools(registry);
     registerAssetTools(registry);
     registerReferenceTools(registry);
+    registerFootageTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);

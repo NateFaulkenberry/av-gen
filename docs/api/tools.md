@@ -21,6 +21,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [entity](#entity) (1)
 - [environment](#environment) (2)
 - [field](#field) (2)
+- [footage](#footage) (4)
 - [job](#job) (4)
 - [lighting](#lighting) (1)
 - [material](#material) (2)
@@ -1037,6 +1038,65 @@ Put a music influence field in the scene. It scales the depth of the reactions i
 | `tags` | array of string |  |  | Entity tags or profile names it governs; empty means all |
 
 Output: not yet described (listed in `schemas/tools-without-output-schema.json`).
+
+## footage
+
+### `footage.look`: Look at filmed footage
+
+MCP name `footage_look`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `count` | integer |  | >= 1.0, <= 60.0 | How many pictures (default 24) |
+| `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
+| `from` | number |  | >= 0.0 | Start, in seconds (default: the beginning) |
+| `to` | number |  | >= 0.0 | End, in seconds (default: the end) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `footage.split`: Find the actions in filmed footage
+
+MCP name `footage_split`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Find where one person moves and where they are at rest in a video, on this Mac. Each part has its times, how much it moves, quiet moments to cut at, which other parts move alike (another try at the same thing), how long it would take to read, and why it cannot be used: the feet or head out of the picture, the person lost, two people, the camera moving. It also says where both feet leave the floor (`jumps`, with take-off, landing and height) and where a hand seems to rest on the floor or the body (`hands`). `tell` holds what the person should hear, in words: pass it on. A part never goes across a cut in an edited film (`cuts`). Sheets show each part in six pictures, with its number. It does not know what an action is: match the parts to the person's own description. At most 10 minutes at a time. A job: job.wait gives {video, parts, problems, tell, cuts, sheets, reader}.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
+| `from` | number |  | >= 0.0 | Start, in seconds (default: the beginning) |
+| `to` | number |  | >= 0.0 | End, in seconds (default: the end) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `footage.read`: Read a character's motion from filmed footage
+
+MCP name `footage_read`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+Read the body's motion from chosen parts of a video of one person into art/footage/<name>/motion.bvh, for motion.add (and then `filmed` true on the clip in performance.build). It reads the body only: no fingers and no face. It works on this Mac with the network off, one clip at a time, and is SLOW (about a minute for each second of footage; footage.split gives the time measured here): tell the person which parts you chose and how long it will take before you start. A job with progress over the whole set: job.wait gives {clips, failed}. A clip that cannot be read does not stop the others.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `clips` | array of object | yes |  | The parts to read (1 to 12, 5 minutes in all) |
+| `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+### `footage.compare`: Show a take beside the character
+
+MCP name `footage_compare`. Class `job`. Permissions: `write`. Requires: nothing. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress.
+
+The person's take on the left and the character on the right in one silent film, in step, for the person to judge in the review viewer: art/preview/<name>.mp4. `film` is what performance.look made with kind film; `match` says which second of the video belongs to which second of it. For a clip used with `at`, `from` and `speed`, read from second V of the video: [[at, V + from]], and a second entry [at + 1, V + from + speed] when the speed is not 1. A job: job.wait gives {film, seconds}.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `file` | string | yes |  | The video, relative to the project ("references/takes.mov") |
+| `film` | string | yes |  | The film of the character, relative to the project |
+| `match` | array of array of number | yes |  | Which moments belong together, in order: one entry is enough when both run at the same speed |
+| `name` | string |  |  | What to call the film (default: from the character's film) |
+
+Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"footage","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
 
 ## job
 

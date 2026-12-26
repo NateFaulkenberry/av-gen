@@ -63,7 +63,7 @@ struct MadeTake {
 [[nodiscard]] Result<MadeTake> readMadeTake(const nlohmann::json& doc);
 
 struct PerformanceFinding {
-    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
+    std::string code;   // foot_slide, foot_moves, turn, jump, shake, inside, behind, stretch, floor, reach, gaze, face, loop, length, engine, meet, through
     std::string what;   // for a person, with the numbers
     double at = 0.0;    // the second of the worst of it
     std::string joint;
@@ -97,10 +97,33 @@ struct Inside {
     float depth = 0.0f; // metres
     double at = 0.0;
 };
+// `known`: every joint with a part to play. Skin on another joint, a twist bone's say, then counts as that of the nearest of them above it; without
+// `known` it is nobody's.
 [[nodiscard]] Result<std::vector<Inside>> measureInside(const std::filesystem::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
-                                                        std::span<const BodyPart> arms, std::span<const BodyPart> body);
+                                                        std::span<const BodyPart> arms, std::span<const BodyPart> body,
+                                                        const std::vector<std::string>& known = {});
 // Adds what of it a person would see.
 void findInside(PerformanceReport& report, const MadeTake& made, std::span<const Inside> found);
+
+// A hand that hangs behind its own leg or through it, or between the two (ADR-3299): it is no fault to `measureInside`, since a hand is thin.
+struct HandAndLeg {
+    BodyPart hand;
+    BodyPart thigh; // the first joint is the hip
+    std::string knee;
+    std::string otherHip;
+    bool left = true;
+};
+struct Behind { // a stretch with much of the hand there
+    std::string part;
+    std::string in;
+    std::string joint;
+    double from = 0.0;
+    double to = 0.0;
+};
+[[nodiscard]] Result<std::vector<Behind>> measureBehind(const std::filesystem::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
+                                                        std::span<const HandAndLeg> sides, const std::vector<std::string>& known = {});
+// Adds what of it a person would see.
+void findBehind(PerformanceReport& report, std::span<const Behind> found);
 
 // How each arm turns and bends, counted as an arm counts it (ADR-3291): the forearm's turn is 0 with the thumb up and the elbow bent, above 0 with
 // the palm turned up, below 0 turned down.
@@ -146,6 +169,7 @@ struct Palm {
     glm::vec2 at{0.0f};              // where the model stands: x, z
     float turn = 0.0f;               // the node's, degrees about +Y
     float scale = 1.0f;
+    std::vector<std::string> known;  // as in `measureInside`
 };
 struct PalmMeeting {
     struct Moment {

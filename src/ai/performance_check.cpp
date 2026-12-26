@@ -48,6 +48,8 @@ constexpr float kShake = 0.0005f;
 constexpr float kShakeShare = 0.12f;
 constexpr double kShakeFor = 0.5; // ... for this long in all
 constexpr float kInside = 0.060f;
+constexpr float kBehind = 0.35f;     // of a hand's skin, behind the leg it hangs at ...
+constexpr double kBehindFor = 0.25; // ... for this long: a hand that swings past is there for less
 constexpr float kStretch = 0.001f;
 constexpr float kFloor = 0.010f;
 constexpr float kReach = 0.010f;
@@ -909,8 +911,14 @@ Result<Posed> posed(const Palm& palm, bool whole = false) {
     }
     out.joint = static_cast<std::size_t>(joint);
     std::vector<std::uint8_t> hand(rig.skeleton.palette.size(), 0);
+    const auto among = [](const std::vector<std::string>& names, const std::string& name) { return std::ranges::find(names, name) != names.end(); };
     for (std::size_t k = 0; k < hand.size(); ++k) {
-        hand[k] = whole || std::ranges::find(palm.joints, rig.skeleton.joints[rig.skeleton.palette[k]].name) != palm.joints.end() ? 1 : 0;
+        int j = static_cast<int>(rig.skeleton.palette[k]);
+        const auto name = [&] { return rig.skeleton.joints[static_cast<std::size_t>(j)].name; };
+        while (among(palm.known, palm.joint) && !among(palm.known, name()) && rig.skeleton.joints[static_cast<std::size_t>(j)].parent >= 0) {
+            j = rig.skeleton.joints[static_cast<std::size_t>(j)].parent;
+        }
+        hand[k] = whole || among(palm.joints, name()) ? 1 : 0;
     }
     std::set<scene::MeshId> seen;
     for (const scene::Entity& e : out.loaded->scene.entities) {
@@ -1116,7 +1124,7 @@ Result<PalmMeeting::Moment> measureThrough(const Palm& body, const StageBox& box
 }
 
 Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
-                                          std::span<const BodyPart> arms, std::span<const BodyPart> body) {
+                                          std::span<const BodyPart> arms, std::span<const BodyPart> body, const std::vector<std::string>& known) {
     std::vector<Palm> palms;
     palms.reserve(arms.size() + body.size());
     std::vector<Posed> all;
@@ -1128,6 +1136,7 @@ Result<std::vector<Inside>> measureInside(const fs::path& glb, const MadeTake& m
             palm.joint = p.joints.empty() ? std::string{} : p.joints.front();
             palm.joints = p.joints;
             palm.skin = skin;
+            palm.known = known;
             palms.push_back(std::move(palm));
             auto a = posed(palms.back());
             if (!a) {
@@ -1186,6 +1195,85 @@ void findInside(PerformanceReport& report, const MadeTake& made, std::span<const
         }
         report.findings.push_back({"inside", fmt::format("{} goes {} into {}", i.part, mm(i.depth), i.in), i.at, i.joint});
     }
+}
+
+Result<std::vector<Behind>> measureBehind(const fs::path& glb, const MadeTake& made, const std::vector<std::string>& skin,
+                                          std::span<const HandAndLeg> sides, const std::vector<std::string>& known) {
+    std::vector<Behind> out;
+    for (const HandAndLeg& side : sides) {
+        std::array<Palm, 2> palms;
+        for (const auto& [palm, part] : {std::pair{&palms[0], &side.hand}, std::pair{&palms[1], &side.thigh}}) {
+            palm->glb = glb;
+            palm->made = &made;
+            palm->joint = part->joints.empty() ? std::string{} : part->joints.front();
+            palm->joints = part->joints;
+            palm->skin = skin;
+            palm->known = known;
+        }
+        const auto hand = posed(palms[0]);
+        const auto leg = posed(palms[1]);
+        if (!hand || !leg) {
+            return std::unexpected(!hand ? hand.error() : leg.error());
+        }
+        const scene::Skeleton& skeleton = leg->loaded->rig().skeleton;
+        const int knee = skeleton.find(side.knee);
+        const int other = skeleton.find(side.otherHip);
+        if (knee < 0 || other < 0) {
+            return fail("no joint '{}' or '{}'", side.knee, side.otherHip);
+        }
+        Behind one{side.hand.name, side.thigh.name, side.hand.joints.front()};
+        double since = -1.0;
+        for (const double t : momentsBetween(0.0, made.seconds, made.fps / 2.0)) {
+            const glm::mat4 stage = leg->stage(t);
+            const std::vector<glm::mat4> pose = leg->pose(t);
+            const auto at = [&](std::size_t j) { return glm::vec3(stage * pose[j][3]); };
+            const glm::vec3 hip = at(leg->joint);
+            const glm::vec3 down = at(static_cast<std::size_t>(knee)) - hip;
+            const float length = glm::length(down);
+            const glm::vec3 along = down / std::max(length, 1.0e-6f);
+            glm::vec3 outward = hip - at(static_cast<std::size_t>(other));
+            outward -= along * glm::dot(outward, along);
+            outward /= std::max(glm::length(outward), 1.0e-6f);
+            // As the knee sees it: under the thigh of a seated body.
+            const glm::vec3 back = glm::cross(outward, along) * (side.left ? 1.0f : -1.0f);
+            std::vector<float> wide; // how far out the leg's own skin goes
+            for (const glm::vec3& p : leg->skin(t).points) {
+                if (const float u = glm::dot(p - hip, along); u > 0.3f * length && u < 0.9f * length) {
+                    wide.push_back(glm::dot(p - hip, outward));
+                }
+            }
+            if (wide.empty()) {
+                wide.push_back(0.15f * length);
+            }
+            const auto edge = wide.begin() + static_cast<std::ptrdiff_t>(0.9 * static_cast<double>(wide.size() - 1));
+            std::ranges::nth_element(wide, edge);
+            const std::vector<glm::vec3> points = hand->skin(t).points;
+            const auto there = std::ranges::count_if(points, [&](const glm::vec3& p) {
+                const glm::vec3 d = p - hip;
+                return glm::dot(d, along) > 0.15f * length && glm::dot(d, back) > 0.0f && glm::dot(d, outward) < *edge;
+            });
+            if (static_cast<float>(there) <= kBehind * static_cast<float>(points.size())) {
+                since = -1.0;
+            } else if (since < 0.0) {
+                since = one.from = one.to = t;
+                out.push_back(one);
+            } else {
+                out.back().to = t;
+            }
+        }
+    }
+    return out;
+}
+
+void findBehind(PerformanceReport& report, std::span<const Behind> found) {
+    double longest = 0.0;
+    for (const Behind& b : found) {
+        longest = std::max(longest, b.to - b.from);
+        if (b.to - b.from >= kBehindFor) {
+            report.findings.push_back({"behind", fmt::format("{} is behind {} or through it for {:.1f} s", b.part, b.in, b.to - b.from), b.from, b.joint});
+        }
+    }
+    report.measured["behindLegSeconds"] = std::round(longest * 100.0) / 100.0;
 }
 
 Result<std::vector<ArmMotion>> measureArms(const fs::path& glb, const MadeTake& made, std::span<const ArmJoints> arms) {

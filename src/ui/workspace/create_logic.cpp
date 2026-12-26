@@ -2,7 +2,9 @@
 
 #include "ai/control_plane.hpp"
 #include "ai/delegation.hpp"
+#include "api/footage_tools.hpp"
 #include "core/log.hpp"
+#include "footage/footage.hpp"
 #include "seq/timeline_organise.hpp"
 #include "ui/edit_history.hpp"
 #include "ui/workspace/create_claude.hpp"
@@ -12,6 +14,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <iterator>
@@ -992,6 +995,26 @@ Result<UnpackedReference> unpackReference(const std::filesystem::path& source, c
     }
     log::info("create: unpacked {} into {} ({} files, {} skipped)", source.filename().string(), target.string(),
               out.files.size(), out.skipped);
+    return out;
+}
+
+bool isVideoAttachment(const std::filesystem::path& file) {
+    std::string ext = file.extension().string();
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    static constexpr std::array<std::string_view, 6> kVideo{".mov", ".mp4", ".m4v", ".mkv", ".webm", ".avi"};
+    return std::ranges::find(kVideo, ext) != kVideo.end();
+}
+
+Result<UnpackedReference> videoReference(const std::filesystem::path& source, const std::filesystem::path& folder) {
+    std::string error;
+    UnpackedReference out;
+    out.archiveCopy = copyReference(source, folder, error);
+    if (out.archiveCopy.empty()) {
+        return fail(error);
+    }
+    const auto info = footage::inspect(out.archiveCopy);
+    out.told = "references/" + out.archiveCopy.filename().string() +
+               (info ? " (a video, " + api::footageText(*info) + ")" : " (a video this Mac cannot read: " + info.error().message + ")");
     return out;
 }
 

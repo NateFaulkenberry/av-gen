@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "app/settings.hpp"
+#include "footage/reader_install.hpp"
 
 namespace avgen::app {
 class Engine;
@@ -46,7 +47,7 @@ namespace avgen::ui {
 
 class SettingsPanel {
 public:
-    enum class Section : int { General = 0, Rendering, Claude, Advanced, Count };
+    enum class Section : int { General = 0, Rendering, Claude, FilmedTakes, Advanced, Count };
 
     // Installed by the host.
     // ADR-2298: the Claude accounts (Settings > Claude); null in a session with no preferences folder.
@@ -76,6 +77,8 @@ public:
     std::function<std::string(const std::string&)> readableFolderProblem;
 
     void draw(app::Engine& engine);
+    // Once a frame, shown or not: an installation that has finished is taken into use.
+    void poll();
     // Opens the panel on a section. Create's "Open Settings" button and the account menu call this.
     void show(Section section) { section_ = section; }
     // `--capture-ui-open settings:claude-agents`: Settings > Claude, scrolled to its Agents section (once).
@@ -86,6 +89,7 @@ private:
     void drawRendering();
     void drawClaude();
     void drawClaudeAgents(); // ADR-2451: Settings > Claude > Agents
+    void drawFilmReader();   // ADR-3296: Settings > Filmed takes
     void drawClaudeFolders(); // ADR-3085: Settings > Claude > Readable folders
     void drawAdvanced();
 
@@ -96,6 +100,14 @@ private:
     std::string claudePath_;
     bool claudePathSeeded_ = false;
     std::string blenderPath_, blenderMcpPath_, designerPath_, painterPath_, materialLibraryPath_; // the Agents section's path fields
+    footage::ReaderInstaller filmInstaller_; // ADR-3296
+    std::string filmFolder_;
+    bool filmSeeded_ = false;
+    bool filmAgreed_ = false;    // ticked in this window; the setting is written when a folder is taken into use
+    bool filmTaken_ = true;      // the installer's last result was acted on
+    double filmCheckedAt_ = -100.0;
+    bool filmReady_ = false;
+    std::string filmProblem_;
     std::string libraryNote_;
     std::string libraryNoteFor_;
     double libraryNoteAt_ = -100.0;
