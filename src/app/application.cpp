@@ -1789,6 +1789,12 @@ void Application::serviceOperatorSession() {
     if (polled && operatorPoller_->latest()) {
         (void)store_->applyInfo(*operatorPoller_->latest());
     }
+    // The info view trails a show's start and end by up to a poll period; a save pressed in that gap would be
+    // refused for a show that has already stopped. The engine's own answer corrects the view at once.
+    if (operatorPoller_->latest() &&
+        operatorPoller_->correctShowActive((host_ != nullptr ? host_->local().showState() : currentShowState()).active)) {
+        (void)store_->applyInfo(*operatorPoller_->latest());
+    }
     (void)store_->noteEngineGeneration(engine_->projectGeneration());
     (void)store_->syncSelection(); // ADR-2364: last frame's direct writes (the pick, the editor, an undo)
     if (jobFeed_.refresh(/*relistAll=*/polled)) {
@@ -3623,6 +3629,9 @@ void Application::initProjectExperience() {
         }
         rec.unresolved = std::move(list);
         return rec;
+    };
+    hooks.showActiveNow = [this] {
+        return (host_ != nullptr ? host_->local().showState() : currentShowState()).active;
     };
     hooks.otherActor = [this] {
         const auto task = ai_ != nullptr ? ai_->currentTask() : nullptr;
