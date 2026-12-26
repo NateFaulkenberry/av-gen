@@ -112,4 +112,5 @@ The engine and Beat This! gave the same answer in every repeat tried. **Apple's 
 
 - **Metal is not covered.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest.
 - **Sections on five songs were marked from stem levels, not heard.** They count for less.
+- **Windows was not measured.** Every figure here comes from one Mac, and the engine does not build on Windows yet. Apple's analysis does not exist there.
 - **Whether a scene looks better for it.** The next real scene made to music is the judge.
