@@ -28,7 +28,7 @@
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
-#include "app/perform_preview.hpp"
+#include "ui/studio/perform_preview.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -851,20 +851,14 @@ private:
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
-    // ADR-2424 (F-4): the output preview. `performPreviewView` is asked while Perform draws and arms the refresh;
-    // `servicePerformPreview` runs right after the frame's submit and copies the live target into the small texture.
-    std::unique_ptr<PerformPreview> performPreview_;
-    ui::studio::PreviewBudget previewBudget_;
-    ui::studio::PreviewDecision previewDecision_;
-    bool previewArmed_ = false;          // Perform drew the preview this frame
-    std::uint64_t previewFrame_ = 0;
-    // The measurement run (AVGEN_PERFORM_PREVIEW_TIMING=1): per-refresh costs and the frame interval, logged once.
-    bool previewMeasure_ = false, previewOff_ = false;
-    std::vector<double> previewCpuMs_, previewGpuMs_, previewTotalMs_, previewFrameMsLog_;
-    std::uint64_t previewMeasureFrames_ = 0;
-    bool previewMeasureLogged_ = false;
-    [[nodiscard]] ui::studio::PreviewView performPreviewView();
-    void servicePerformPreview();
+    // ADR-3343: the Output picture and the live target's size while Perform is on screen.
+    bool previewArmed_ = false;                 // Perform drew its Output picture this frame
+    ui::studio::PreviewSize performPanelPixels_; // the room that picture has
+    bool appliedFilm_ = true;                   // the view pushed to the composition this frame is the film's
+    bool drawnFilm_ = false;                    // ...and the world in the live target was drawn with it
+    [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
+    // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
+    [[nodiscard]] bool showInProgress() const;
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
     // Reset before the client it calls through.

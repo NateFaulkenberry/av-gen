@@ -84,10 +84,13 @@ void Marks::clear() {
 }
 
 // The one its neighbours are on; else the one that nothing near it is on. A ramp is one storey from end to end, since each
-// step's neighbours are near its own height.
+// step's neighbours are near its own height, until it is over or under something of that storey: a bridge that is walked up to
+// begins on the storey of the ground it crosses.
 std::uint32_t Marks::storeyOf(const glm::vec3& p) {
     constexpr float kSquare = 1.0f;
     constexpr float kApart = 0.6f; // metres up or down: further is another floor, or a high step
+    constexpr float kOver = 1.0f;  // metres: more than a slope climbs from one side of a square to the other
+    constexpr float kReach = 0.7f; // metres: as far as a print or a worn patch goes from its middle
     const auto square = [](float v) { return static_cast<std::int32_t>(std::floor(v / kSquare)); };
     const auto key = [](std::int32_t x, std::int32_t z) {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
@@ -96,14 +99,18 @@ std::uint32_t Marks::storeyOf(const glm::vec3& p) {
     float nearest = kApart;
     std::uint32_t storey = 0;
     std::array<bool, 2> taken{};
+    std::array<bool, 2> over{}; // that storey has another floor here
     for (std::int32_t dx = -1; dx <= 1; ++dx) {
         for (std::int32_t dz = -1; dz <= 1; ++dz) {
             const auto it = storeys_.find(key(x + dx, z + dz));
             if (it == storeys_.end()) {
                 continue;
             }
+            const bool touched = x + dx >= square(p.x - kReach) && x + dx <= square(p.x + kReach) && z + dz >= square(p.z - kReach) &&
+                                 z + dz <= square(p.z + kReach);
             for (const auto& [height, on] : it->second) {
                 taken[on] = true;
+                over[on] = over[on] || (touched && std::abs(height - p.y) >= kOver);
                 if (std::abs(height - p.y) < nearest) {
                     nearest = std::abs(height - p.y);
                     storey = on;
@@ -113,6 +120,9 @@ std::uint32_t Marks::storeyOf(const glm::vec3& p) {
     }
     if (nearest >= kApart) {
         storey = taken[0] && !taken[1] ? 1 : 0;
+    }
+    if (over[storey] && !over[1 - storey]) {
+        storey = 1 - storey;
     }
     auto& here = storeys_[key(x, z)];
     if (std::none_of(here.begin(), here.end(), [&](const auto& h) { return h.second == storey && std::abs(h.first - p.y) < 0.25f; })) {

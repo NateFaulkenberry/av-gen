@@ -1,5 +1,6 @@
 #include "api/engine_host.hpp"
 #include "api/light_steps.hpp"
+#include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
 
 #include "app/engine.hpp"
@@ -143,6 +144,7 @@ void writeRenderManifest(const JobRecord& record, const RenderRequest& q) {
              {"frameHashes", result.value("frameHashes", json::array())},
              {"sequenceHash", result.value("sequenceHash", json(nullptr))},
              {"lightSteps", result.value("lightSteps", json(nullptr))},
+             {"pictureChange", result.value("pictureChange", json(nullptr))},
              {"supersample", result.value("supersample", json(nullptr))},
              {"drawnSize", result.value("drawnSize", json(nullptr))},
              {"timing", result.value("timing", json(nullptr))},
@@ -915,6 +917,7 @@ void EngineHost::finishActive() {
         {"frameHashes", std::move(hashes)},
         {"sequenceHash", hashHex(out.sequenceHash)},
         {"lightSteps", lightStepsJson(out.frameBrightness, q.startSeconds, q.fps)}, // ADR-3206
+        {"pictureChange", pictureChangeJson(out.pictureChange, q.startSeconds, q.fps)}, // ADR-3209
         {"frameHash", out.frameHashes.empty() ? json(nullptr) : json(hashHex(out.frameHashes.back()))},
         {"outputs", outputs},
         {"timing",

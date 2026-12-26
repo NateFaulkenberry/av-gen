@@ -46,6 +46,13 @@ struct Body {
     glm::vec3 lo{0.0f}, hi{0.0f};
 };
 
+// What else a log was written among. One that is the same but for the ground and the plants goes on.
+struct Among {
+    std::string ground;            // the name contacts give the terrain
+    std::uint64_t groundShape = 0; // another number when it is another terrain
+    std::uint64_t others = 0;      // another number when the log must begin again whatever the bodies are
+};
+
 struct Playing {
     const std::vector<scene::AnimationClip>* clips = nullptr;
     const std::vector<scene::ContactTrack>* contacts = nullptr; // the clip's own, when the rig has them
@@ -68,7 +75,10 @@ class Recorder {
 public:
     void clear();
     // `plans` name bodies by their `name` (ADR-3284).
-    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {});
+    // Among the same bodies, with the same plans, what has happened stays: an edit of a prop is not another piece. Only what
+    // touched a thing that has changed since is forgotten, as its record would name a copy that is now another, or lie on
+    // ground that is no longer there.
+    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {}, const Among& among = {});
     // Back to nothing having happened.
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
@@ -115,6 +125,7 @@ public:
         std::vector<Touching> plants; // ascending
         std::vector<Touching> bodies; // ascending; those later in the list than this one
         bool resting = false;
+        bool anew = false; // what it rested on has changed: to be asked again, though it has not moved
         std::uint32_t restingRecord = 0;
         float gap = 0.0f; // a thing's, last step
         glm::vec3 lastSample{0.0f};
@@ -152,6 +163,7 @@ private:
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
+    void carryOn(const Fingerprints& before, const PlantField& plantsBefore);
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
@@ -160,6 +172,9 @@ private:
     std::vector<std::vector<std::string>> parts_;
     PlantField plants_;
     SolidMeshes solids_;
+    std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
+    Fingerprints things_;
+    std::uint64_t others_ = 0;
     FootLibrary feet_;
     ContactLog log_;
     std::vector<BodyMemory> memory_;

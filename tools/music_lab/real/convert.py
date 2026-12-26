@@ -712,6 +712,38 @@ def run_r5(lab, force=False):
                       notes=notes, force=force)
 
 
+# ---- sections nobody published --------------------------------------------------------------------------------------
+# Read from stem levels every few seconds and never heard, before any detector's answer was looked at. (start, label, group).
+READ_SECTIONS = {
+    "r6": [(0, "soft opening", "A"), (11, "full orchestra", "B"), (28, "quiet strings", "C"), (83, "full orchestra", "B"),
+           (108, "soft strings and winds", "D"), (123, "full orchestra", "B"), (169, "quiet winds and brass", "E"),
+           (250.5, "quiet strings", "C")],
+    "r7": [(0, "drone", "A")],     # no change of level, colour or layer worth a section: every boundary given is a false one
+    "r9": [(0, "intro", "I"), (6.9, "verse", "A"), (34.4, "verse with bass", "A"), (49.5, "link", "L"),
+           (54.3, "verse, full band", "A"), (82.4, "chorus", "C"), (98.0, "link", "L"), (102.7, "verse with solo", "A"),
+           (130.4, "chorus", "C"), (160.0, "link", "L"), (162.2, "verse", "A"), (171.8, "outro", "O")],
+    "r11": [(2.85, "groove", "A"), (14.14, "theme", "B"), (25.44, "brass", "C"), (36.73, "theme, full", "B"),
+            (46.6, "brass", "C"), (56.4, "calm theme", "E"), (66.3, "calm, no guitar", "F"), (81.8, "theme", "B"),
+            (92.9, "noise", "D"), (104.5, "brass and noise", "C"), (115.8, "theme, full", "B"), (125.6, "brass", "C"),
+            (135.5, "calm theme", "E"), (145.4, "calm, no guitar", "F")],
+    "r8": [(0, "intro", "I"), (3.87, "groove", "A"), (19.35, "verse", "B"), (50.32, "verse, fuller", "C"),
+           (81.29, "chorus", "D"), (116.13, "verse", "B"), (147.10, "bridge", "E"), (178.06, "chorus", "D"),
+           (212.90, "bridge", "E"), (228.39, "chorus", "D"), (259.35, "outro", "I")],
+}
+
+
+def read_sections(name):
+    """A build_core `extra` pair: the marked sections up to the song's end, and their provenance."""
+    def make(duration):
+        marks, out, seen = READ_SECTIONS[name], [], {}
+        for i, (start, label, group) in enumerate(marks):
+            end = marks[i + 1][0] if i + 1 < len(marks) else duration
+            out.append({"start": start, "end": round(end, 4), "label": label, "group": group, "occurrence": seen.get(group, 0)})
+            seen[group] = seen.get(group, 0) + 1
+        return out
+    return make
+
+
 # ---- r6 The Spheres excerpt, r7 Ghostly Ambience, r8 Living Room Floor ----------------------------------------------
 SPHERES_CUT = (310.0, 284.0)     # start, length in seconds: wide dynamics (about 27 dB between quiet and loud), cut at quiet points
 
@@ -743,9 +775,10 @@ def run_r6(lab, force=False):
              "the full-length stems, chosen for wide dynamics (about 27 dB between its quiet and loud seconds) and cut "
              "at quiet points." % (SPHERES_CUT[0], SPHERES_CUT[0] + SPHERES_CUT[1]),
              "Stems are the dataset's stereo instrument lines with natural bleed; no tempo, key or sections are published.",
-             "Sections and events are not marked yet."]
+             "Sections are read from the stems' levels, not heard; events are not marked."]
     r = build_core(lab, "r6-spheres", "The Spheres, Tchaikovsky excerpt", "CC BY-SA 4.0", "tune", raw, mix_path=None,
-                   groups=load_groups()["r6"], notes=notes, force=force)
+                   groups=load_groups()["r6"], notes=notes, force=force,
+                   extra={"sections": read_sections("r6"), "provenance": {"sections": "read"}})
     shutil.rmtree(cutdir, ignore_errors=True)
     return r
 
@@ -760,21 +793,74 @@ def run_r7(lab, force=False):
                     raw["layer%d" % i] = os.path.join(dp, fn)
     notes = ["Two long layers from the maker's download, the two the page names 'Ambience1' and 'Ambience2'. The page also "
              "offers a finished MP3, dry samples and a sample; none were downloaded.",
-             "No tempo, key, sections or events are published or marked yet."]
+             "No tempo, key, sections or events are published. Read from the levels, it is one steady section (not heard)."]
     return build_core(lab, "r7-ghostly", "Ghostly Ambience", "CC BY 3.0", "tune", raw, mix_path=None,
-                      roles={k: "other" for k in raw}, notes=notes, force=force)
+                      roles={k: "other" for k in raw}, notes=notes, force=force,
+                      extra={"sections": read_sections("r7"), "provenance": {"sections": "read"}})
 
 
 def run_r8(lab, force=False):
     d = os.path.join(lab, "downloads", "living-room-floor")
     raw = {lrf_key(fn): os.path.join(d, fn) for fn in sorted(os.listdir(d)) if fn.endswith(".wav")}
     notes = ["Twelve full-length stems; the upload has no mix. Tempo (124 BPM) is from the uploader's description.",
-             "Sections and events are not marked yet."]
-    extra = {"provenance": {"tempo": "published"},
+             "Sections are read from the stems' levels, not heard; events are not marked."]
+    extra = {"provenance": {"tempo": "published", "sections": "read"}, "sections": read_sections("r8"),
              "tempo": lambda d: [{"start": 0, "end": round(d, 4), "bpm": 124.0, "bpmEnd": 124.0}]}
     return build_core(lab, "r8-living-room-floor", "Living Room Floor", "CC BY 3.0", "tune", raw, mix_path=None,
                       groups=load_groups()["r8"], notes=notes, force=force,
                       extra=extra)
+
+
+# ---- r9 Take On The Seas (rock), r10 Letting You (industrial rock), r11 Eat My Shorts (experimental) --------------------
+def loose_key(fn):
+    return re.sub(r"[^a-z0-9]+", "_", os.path.splitext(fn)[0].lower()).strip("_")
+
+
+def run_r9(lab, force=False):
+    d = os.path.join(lab, "downloads", "albumdb", "stems_mixed")
+    raw = {loose_key(fn): os.path.join(d, fn) for fn in sorted(os.listdir(d)) if fn.endswith(".wav")}
+    notes = ["AlbumDB, song 07. No tempo, key, beats or sections are published.",
+             "Sections are read from the stems' levels, not heard; events are not marked."]
+    return build_core(lab, "r9-take-on-the-seas", "Take On The Seas (AlbumDB)", "CC BY 4.0", "tune", raw,
+                      groups=load_groups()["r9"], notes=notes, force=force,
+                      extra={"sections": read_sections("r9"), "provenance": {"sections": "read"}})
+
+
+# The markers of the maker's own MIDI file. Its bars are 4/4 at 659.341 ms a beat from zero, where every stem starts.
+LETTING_YOU = {"beat": 0.659341, "end": 232.09, "marks": [
+    (2.637, "intro", "I"), (7.912, "modular", "M"), (29.011, "verse", "V"), (39.560, "verse b", "B"), (50.110, "chorus", "C"),
+    (71.209, "drop", "D"), (76.484, "modular", "M"), (87.033, "verse", "V"), (97.582, "verse b", "B"),
+    (108.132, "chorus", "C"), (129.231, "middle eight", "E"), (139.780, "verse", "V"), (150.330, "chorus", "C"),
+    (171.429, "outro", "O")]}
+
+
+def run_r10(lab, force=False):
+    d = os.path.join(lab, "unpacked", "nin", "Letting You Multi-Tracks", "Audio FIles")
+    raw = {loose_key(fn).replace("lettingu_", ""): os.path.join(d, fn) for fn in sorted(os.listdir(d)) if fn.endswith(".flac")}
+    READ_SECTIONS["r10"] = LETTING_YOU["marks"]
+    beat, end = LETTING_YOU["beat"], LETTING_YOU["end"]
+    beats = [round(k * beat, 4) for k in range(4, int(end / beat) + 1)]
+    sections = lambda duration: read_sections("r10")(end)
+    extra = {"tempo": [{"start": 0, "end": end, "bpm": 91.0, "bpmEnd": 91.0}],
+             "meter": [{"start": 0, "beatsPerBar": 4, "beatUnit": 4}], "beats": beats, "downbeats": beats[::4],
+             "sections": sections,
+             "provenance": {k: "published" for k in ("tempo", "meter", "beats", "downbeats", "sections")}}
+    notes = ["Tempo, metre and sections are from the maker's readme and MIDI markers; beats are its MIDI grid.",
+             "Non-commercial: scored only."]
+    return build_core(lab, "r10-letting-you", "Letting You (multitrack release)", "CC BY-NC-SA 3.0 US", "score", raw,
+                      roles={"drums": "drums", "bass": "bass", "bv": "vocal", "lv": "vocal", "stabsynth": "synth",
+                             "outrosynth": "synth", "drone": "synth"}, notes=notes, force=force, extra=extra)
+
+
+def run_r11(lab, force=False):
+    d = os.path.join(lab, "downloads", "freeharmonics")
+    raw = {loose_key(fn.split(" - ")[-1]): os.path.join(d, fn) for fn in sorted(os.listdir(d)) if fn.endswith(".mp3")}
+    extra = {"tempo": lambda s: [{"start": 0, "end": round(s, 4), "bpm": 170.0, "bpmEnd": 170.0}],
+             "sections": read_sections("r11"), "provenance": {"tempo": "published", "sections": "read"}}
+    notes = ["Ten MP3 stems with one start; tempo from their file names.",
+             "Sections are read from the stems' levels, not heard; events are not marked."]
+    return build_core(lab, "r11-eat-my-shorts", "Eat My Shorts", "CC BY 3.0", "tune", raw,
+                      groups=load_groups()["r11"], notes=notes, force=force, extra=extra)
 
 
 # ---- JazzSAMBA ---------------------------------------------------------------------------------------------------
@@ -910,7 +996,8 @@ def run_r4(lab, force=False):
                       mix_path=mix, roles={k: jazz_role(k) for k in raw}, extra=extra, notes=JAZZ_NOTES, force=force)
 
 
-SETS = {"eif": run_eif, "cand": run_cand, "aam": run_aam, "gs": run_gs, "msx": run_msx, "r4": run_r4, "jazz": run_jazz, "r5": run_r5, "r6": run_r6, "r7": run_r7, "r8": run_r8}
+SETS = {"eif": run_eif, "cand": run_cand, "aam": run_aam, "gs": run_gs, "msx": run_msx, "r4": run_r4, "jazz": run_jazz, "r5": run_r5, "r6": run_r6, "r7": run_r7, "r8": run_r8,
+        "r9": run_r9, "r10": run_r10, "r11": run_r11}
 
 
 def main(argv=None):

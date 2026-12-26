@@ -308,7 +308,33 @@ void forEachParticleParam(ParticleParameters& p, F&& f) {
     f(p.scatterStrength);
     f(p.scatterAnisotropy);
     f(p.enabled);
+    // Registered only when the system has the block (latent, tendon, heat, shard, density, flake), or since ADR-3210
+    // for every system (direction). They were missing here, so a deleted particle node left them behind.
+    f(p.direction);
+    f(p.latentCoherence);
+    f(p.latentStrength);
+    f(p.latentFlow);
+    f(p.latentRelease);
+    f(p.latentWidth);
+    f(p.tendonSpeed);
+    f(p.heatInject);
+    f(p.heatSpeed);
+    f(p.shardFraction);
+    f(p.shardPixels);
+    f(p.densityWeight);
+    f(p.flakeTemper);
+    f(p.flakeGlint);
+    f(p.flakeTumble);
+    f(p.flakeFree);
+    f(p.flakeBound);
+    f(p.flakeSparkle);
+    f(p.flakeFuse);
 }
+
+// The guard that keeps the walk above whole: ParticleParameters is nothing but pointers (and the field-force array),
+// so a pointer added to the struct and not to the walk changes this size and stops the build, here, at the line to edit.
+static_assert(sizeof(ParticleParameters) == sizeof(void*) * (60 + kMaxFieldForces),
+              "ParticleParameters gained or lost a parameter pointer: add it to forEachParticleParam (and to this count)");
 
 // ---- transforms --------------------------------------------------------------------------------
 
@@ -2429,6 +2455,60 @@ Result<void> Composition::setStaging(stage::StagingDesc staging) {
     return {};
 }
 
+namespace {
+
+// What somebody set of the parameters under `prefix`, across their being registered again (ADR-3276).
+class SetValues {
+public:
+    SetValues(const params::ParameterSet& params, std::string prefix) : prefix_(std::move(prefix)) {
+        for (const params::IParameter* p : params.ordered()) {
+            // A property's value (`state/`) is the entity's own, which puts it back itself.
+            if (!p->path().starts_with(prefix_) || p->path().find("/state/", prefix_.size()) != std::string::npos) {
+                continue;
+            }
+            Value v{p->path(), {}, {}};
+            for (std::size_t i = 0; i < p->componentCount(); ++i) {
+                v.set.push_back(p->baseComponent(i));
+                v.described.push_back(p->defaultComponent(i));
+            }
+            if (v.set != v.described) {
+                values_.push_back(std::move(v));
+            }
+        }
+    }
+    // Where the description still says what it said: one that has changed since is the later word.
+    void putBack(params::ParameterSet& params) const {
+        for (const Value& v : values_) {
+            params::IParameter* p = params.find(v.path);
+            if (p == nullptr || p->componentCount() != v.set.size()) {
+                continue;
+            }
+            bool same = true;
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                same = same && p->defaultComponent(i) == v.described[i];
+            }
+            if (!same) {
+                continue;
+            }
+            for (std::size_t i = 0; i < v.set.size(); ++i) {
+                p->setBaseComponent(i, v.set[i]);
+            }
+            p->resetFinal();
+        }
+    }
+
+private:
+    struct Value {
+        std::string path;
+        std::vector<float> set;
+        std::vector<float> described;
+    };
+    std::string prefix_;
+    std::vector<Value> values_;
+};
+
+} // namespace
+
 void Composition::installEntities() {
     if (params_ == nullptr) {
         return;
@@ -2438,6 +2518,9 @@ void Composition::installEntities() {
         // against a stale one binds to the wrong thing.
         rebuild();
     }
+    // A project's values are in place before its characters are set up over its nodes, and an edit may set them up again.
+    const SetValues behaviour(*params_, prefix_ + "entity/");
+    const SetValues staged(*params_, prefix_ + "staging/");
     entityWorld_.unregisterParameters(*params_);
     entityWorld_.setEntities(entityDescs_, worldSeed());
 
@@ -2513,6 +2596,7 @@ void Composition::installEntities() {
     // cleared the ones it had; bind() is what matches fields to entities once the anchors are set.
     entityWorld_.setFields(fieldDescs_);
     entityWorld_.registerParameters(*params_, prefix_ + "entity/");
+    behaviour.putBack(*params_);
     entityWorld_.bind(*params_, prefix_ + "entity/");
 
     // The director's knobs, registered here for the same reason a field's are: a scene swap has
@@ -2524,6 +2608,7 @@ void Composition::installEntities() {
         log::warn("staging: {}", ok.error().message);
     }
     staging_.registerParameters(*params_, prefix_ + "staging/");
+    staged.putBack(*params_);
 
     // Hand every entity that declared clips a sink onto the node's rig. An entity that declared
     // none gets one too and it does nothing -- which is the point: a craft, a rock and a character
@@ -4783,6 +4868,7 @@ std::uint64_t Composition::replayInputKey() const {
 void Composition::seekWithDirector(double seconds, params::ParameterSet& params,
                                    entity::SeekBudget budget, double step,
                                    entity::ReplaySignalSource* signals) {
+    ensureBuilt(); // an edit since the last frame: what is replayed is the scene as it now is (ADR-3251)
     // ADR-2225 (115): the one seek entry point seeks the navigated crowd too, to the same second, on the crowd's own
     // fixed 1/60 grid whatever step the entity replay uses (ADR-2239: `step` is the play's frame grid). It keeps its own checkpoints (it reads no entity, no bus and no route); the day
     // it reads an entity, or an entity reads it, it joins the hooks below -- the mixed-scene test in
@@ -7928,7 +8014,10 @@ void Composition::unregisterNodeParameters(CompositionNode& node) {
               // carrying a light left these two behind when it was deleted. Same failure as the
               // particle visitor above: an exact list (ADR-207 is right that it must be exact) that
               // nothing keeps in step with the registrar.
-              "lightIntensity", "lightColor"}) {
+              "lightIntensity", "lightColor",
+              // Registered only for a node with a tint (ADR-903) or a journey anchor (ADR-1042), and never removed:
+              // the same omission, found by comparing this table with registerNodeParameters.
+              "tint", "journey/distance"}) {
             params_->remove(base + suffix);
         }
         for (const auto& entry : node.morph) {
@@ -8614,7 +8703,12 @@ void Composition::rebuild() {
     scene_.meshes.clear();
     scene_.textures.clear();
     scene_.entities.clear();
-    scene_.rigs.clear(); // ADR-086: rebuilt from the nodes' assets below
+    // ADR-086: rebuilt from the nodes' assets below; ADR-3248: and each goes on from where it was
+    std::vector<SkinnedRig> rigsBefore = std::exchange(scene_.rigs, {});
+    std::uint64_t newestPalette = 0;
+    for (const SkinnedRig& rig : rigsBefore) {
+        newestPalette = std::max(newestPalette, rig.paletteVersion);
+    }
     const std::vector<std::shared_ptr<const RigAnalysis>> analysesBefore = std::exchange(rigAnalyses_, {});
     scene_.particles.clear();
     scene_.procedurals.clear();
@@ -8884,6 +8978,7 @@ void Composition::rebuild() {
             // things; sharing one pose between them is the bug, not the saving.
             const auto rigOffset = static_cast<RigId>(scene_.rigs.size());
             range.firstRig = scene_.rigs.size();
+            bool carriedOn = node.rigs.size() == asset.scene.rigs.size() && !node.rigs.empty();
             for (const SkinnedRig& src : asset.scene.rigs) {
                 SkinnedRig rig = src;
                 rig.name = node.name + "/" + src.name;
@@ -8945,6 +9040,12 @@ void Composition::rebuild() {
                         log::warn("node '{}' rig '{}': {}", node.name, src.name, problem);
                     }
                 }
+                const std::size_t nth = scene_.rigs.size() - range.firstRig;
+                if (nth < node.rigs.size() && node.rigs[nth] < rigsBefore.size() && rig.carryOn(rigsBefore[node.rigs[nth]])) {
+                    rig.paletteVersion = ++newestPalette; // another rig may have had this place
+                } else {
+                    carriedOn = false;
+                }
                 scene_.rigs.push_back(std::move(rig));
             }
             range.rigCount = scene_.rigs.size() - range.firstRig;
@@ -8978,8 +9079,9 @@ void Composition::rebuild() {
                 node.rigs.push_back(rigOffset + static_cast<RigId>(r));
             }
             // Re-apply the node's request to the fresh rigs, at the timeline second it was first
-            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept.
-            node.animationPushed = false;
+            // made: a rebuild must not restart a walk cycle, so `animationAppliedAt` is kept. One that
+            // goes on has had it, and a behaviour may have changed its rate since.
+            node.animationPushed = node.animationPushed && carriedOn;
             // ADR-2020: what each of the node's water materials took, for its WaterSurface and its one info line.
             struct WaterTally {
                 std::size_t entities = 0;

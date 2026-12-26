@@ -422,3 +422,7 @@ I check each result myself before reporting it: read the change, rerun its tests
 - Speed and memory of every model on this machine.
 - Stem contents of Tiny AAM and "Ghostly Ambience", and the drum content of the 5/4 recording.
 - What key and section scores our own analysis reaches.
+
+## Closed on 2026-12-25
+
+The owner decided to finish without chords, melody and time signatures such as 5/4 and 7/8, and without an "Analyze song" button for now (ADR-3212). Results are in [05-evaluation.md](05-evaluation.md).

@@ -1,6 +1,6 @@
 # ADR-2424: The Perform output preview: a GPU downscale, under a 0.2 ms budget
 
-- Status: Accepted (2026-12-08), ui/114-f4-preview (Studio UI overhaul plan Phase F, piece F-4). The look awaits the owner's
+- Status: Superseded by ADR-3343. Accepted (2026-12-08), ui/114-f4-preview (Studio UI overhaul plan Phase F, piece F-4). The look awaits the owner's
   approval before merge.
 - Builds on ADR-2416 (the Perform screen: the body had an empty area under the monitor) and ADR-2407 (the monitor). Risk RF2 of
   the plan: "the output preview costs frames".

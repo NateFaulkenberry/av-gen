@@ -59,6 +59,28 @@ const char* reasonName(Reason reason) {
 
 ContactLog::ContactLog() : names_{std::string{}} {}
 
+std::vector<std::uint32_t> ContactLog::keepOnly(const std::function<bool(const Record&)>& keep) {
+    std::vector<std::uint32_t> went(records_.size(), kForgotten);
+    ChunkedList<Record> kept;
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+        if (keep(records_[i])) {
+            went[i] = static_cast<std::uint32_t>(kept.size());
+            kept.push(records_[i]);
+        }
+    }
+    records_ = std::move(kept);
+    ChunkedList<Print> prints;
+    for (std::size_t i = 0; i < prints_.size(); ++i) {
+        Print p = prints_[i];
+        p.record = went[p.record];
+        if (p.record != kForgotten) {
+            prints.push(p);
+        }
+    }
+    prints_ = std::move(prints);
+    return went;
+}
+
 void ContactLog::clear() {
     names_.assign(1, std::string{});
     ordinals_.clear();

@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -142,6 +143,10 @@ public:
     void end(std::uint32_t index, double at);
     void path(const PathSample& sample) { path_.push(sample); }
     void print(const Print& print) { prints_.push(print); }
+    // Forgets the records `keep` is false for, and says where each went: its new index, or kForgotten. A print goes with
+    // the contact it is of. Names, ordinals and paths stay.
+    static constexpr std::uint32_t kForgotten = 0xFFFFFFFFu;
+    std::vector<std::uint32_t> keepOnly(const std::function<bool(const Record&)>& keep);
 
     [[nodiscard]] const ChunkedList<Record>& records() const { return records_; }
     [[nodiscard]] const ChunkedList<PathSample>& path() const { return path_; }

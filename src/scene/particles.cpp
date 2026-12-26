@@ -413,6 +413,13 @@ ParticleParameters registerParticleParameters(params::ParameterSet& params, cons
     p.burst = &params.add(f(base, "burst", s.burst, 0.0f, 100000.0f, 0.0f, 500.0f));
     p.lifetime = &params.add(f(base, "lifetime", 1.0f, 0.01f, 20.0f, 0.1f, 4.0f));
     p.speed = &params.add(f(base, "speed", 1.0f, 0.0f, 50.0f, 0.0f, 5.0f));
+    // The scene's own direction may have any length (the shader normalizes it), so only the slider stops at 1.
+    {
+        params::ParamDesc<glm::vec3> d = v3(base, "direction", s.direction, -1.0e5f, 1.0e5f);
+        d.softMin = glm::vec3(-1.0f);
+        d.softMax = glm::vec3(1.0f);
+        p.direction = &params.add(std::move(d));
+    }
     p.spread = &params.add(f(base, "spread", s.spread, 0.0f, 1.0f, 0.0f, 1.0f));
     // Art Pass 2 (M1b): a world position, like a node's; the old +-1000 m hard range silently clamped an emitter
     // placed further out (the Strange Attractor's campfire, 1.35 km from the origin, drew its flames 350 m away)
@@ -534,6 +541,7 @@ void applyParticleParameters(const ParticleParameters& p, const ParticleSystem& 
     s.lifetimeMax = rest.lifetimeMax * p.lifetime->value();
     s.speedMin = rest.speedMin * p.speed->value();
     s.speedMax = rest.speedMax * p.speed->value();
+    s.direction = p.direction->value();
     s.spread = p.spread->value();
     s.position = p.position->value();
     s.extent = p.extent->value();

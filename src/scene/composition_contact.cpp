@@ -44,6 +44,23 @@ bool isSheet(const Box& box) {
     return across > 6.0f && s.y < 0.3f * across;
 }
 
+// Enough of a model to tell it from another of its size: how much there is of it, and a thousand of its corners.
+std::uint64_t shapeOf(const MeshData& mesh) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](std::uint64_t v) {
+        h = (h ^ v) * 1099511628211ull;
+        h ^= h >> 29;
+    };
+    mix(mesh.vertices.size());
+    mix(mesh.indices.size());
+    for (std::size_t i = 0; i < mesh.vertices.size(); i += std::max<std::size_t>(mesh.vertices.size() / 1024, 1)) {
+        for (int k = 0; k < 3; ++k) {
+            mix(std::bit_cast<std::uint32_t>(mesh.vertices[i].position[k]));
+        }
+    }
+    return h;
+}
+
 contact::Plant plantIn(const Box& box, std::uint32_t kind, std::int32_t instance) {
     const glm::vec3 s = box.size();
     contact::Plant p;
@@ -504,7 +521,7 @@ void Composition::refreshContacts() {
                 return id < scene->meshes.size() ? std::shared_ptr<const MeshData>(std::shared_ptr<const MeshData>{}, &scene->meshes[id])
                                                  : std::shared_ptr<const MeshData>{};
             },
-            lo, hi);
+            lo, hi, shapeOf(scene_.meshes[id]));
         meshOf.emplace(id, made);
         return made;
     };
@@ -713,7 +730,7 @@ void Composition::refreshContacts() {
                         auto made = makeSourceMesh(spec);
                         return made ? std::make_shared<const MeshData>(std::move(*made)) : nullptr;
                     },
-                    c - half, c + half);
+                    c - half, c + half, part.meshHash);
                 const std::string surface = surfaceNamed(node, {}, surfaceFrom, "ground");
                 for (std::size_t n = 0; n < lead.instances.size(); ++n) {
                     solids.addPiece(mesh, placeOf(lead.instances[n]) * part.sourceTransform.matrix(),
@@ -876,7 +893,26 @@ void Composition::refreshContacts() {
             }
         }
     }
-    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans));
+    contact::Among among;
+    among.ground = contactTerrain_.empty() ? "ground" : contactTerrain_;
+    const auto also = [](std::uint64_t& into, std::uint64_t v) { into = (into ^ v) * 0x9e3779b97f4a7c15ull + (into >> 29) + 1; };
+    for (const auto& node : nodes_) {
+        if (node->kind == NodeKind::Terrain) {
+            also(among.groundShape, node->worldMap.structuralHash());
+            const glm::mat4 at = composed(root, nodeWorldTransform(*node)).matrix();
+            for (int i = 0; i < 16; ++i) {
+                also(among.groundShape, std::bit_cast<std::uint32_t>(at[i / 4][i % 4]));
+            }
+        }
+    }
+    for (const std::string& surface : contactTerrainSurfaces_) {
+        also(among.groundShape, std::hash<std::string>{}(surface));
+    }
+    for (const crowd::AgentInit& a : crowd_.agents()) {
+        also(among.others, std::hash<std::string>{}(a.node));
+        also(among.others, static_cast<std::uint64_t>(a.group));
+    }
+    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans), among);
 }
 
 float Composition::kneeOf(const entity::Entity& body) const {
