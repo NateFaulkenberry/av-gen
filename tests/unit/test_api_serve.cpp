@@ -13,19 +13,26 @@
 #include "api/session.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
+#include "audio/audio_file.hpp"
 #include "core/log.hpp"
+#include "music/song_job.hpp"
 #include "support/gltf_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/base_sink.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -234,7 +241,8 @@ int socketCount() {
 
 // Runs `avgen call ...` in-process with fd 1 sent to a file, as `avgen call ... > out.json` does. Returns the exit
 // code and what was printed.
-std::pair<int, std::string> runCall(std::vector<std::string> args, const fs::path& capture) {
+std::pair<int, std::string> runCall(std::vector<std::string> args, const fs::path& capture,
+                                    music::SongProviders providers = {}) {
     args.insert(args.begin(), {"avgen", "call"});
     std::vector<char*> argv;
     for (std::string& a : args) {
@@ -246,7 +254,7 @@ std::pair<int, std::string> runCall(std::vector<std::string> args, const fs::pat
     REQUIRE(file >= 0);
     ::dup2(file, STDOUT_FILENO);
     ::close(file);
-    const int code = api::runCallCommand(static_cast<int>(argv.size()), argv.data());
+    const int code = api::runCallCommand(static_cast<int>(argv.size()), argv.data(), {}, std::move(providers));
     std::fflush(stdout);
     ::dup2(saved, STDOUT_FILENO);
     ::close(saved);
@@ -257,6 +265,70 @@ std::pair<int, std::string> runCall(std::vector<std::string> args, const fs::pat
 void writeText(const fs::path& p, const std::string& text) {
     fs::create_directories(p.parent_path());
     std::ofstream(p) << text;
+}
+
+// Everything logged while it lives.
+class LogCapture final : public spdlog::sinks::base_sink<std::mutex> {
+public:
+    [[nodiscard]] std::string text() {
+        const std::lock_guard lock(mutex_);
+        return text_;
+    }
+
+protected:
+    void sink_it_(const spdlog::details::log_msg& m) override {
+        text_.append(m.payload.data(), m.payload.size());
+        text_ += '\n';
+    }
+    void flush_() override {}
+
+private:
+    std::string text_;
+};
+
+struct LogTap {
+    std::shared_ptr<LogCapture> sink = std::make_shared<LogCapture>();
+    LogTap() { spdlog::default_logger()->sinks().push_back(sink); }
+    ~LogTap() { std::erase(spdlog::default_logger()->sinks(), spdlog::sink_ptr(sink)); }
+    LogTap(const LogTap&) = delete;
+    LogTap& operator=(const LogTap&) = delete;
+};
+
+// A project with eight seconds of music and nothing else: `audio.analyze_song` starts a CPU job on it.
+fs::path songProject(const fs::path& root) {
+    constexpr int kRate = 22050;
+    std::vector<float> samples(static_cast<std::size_t>(kRate) * 8);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        samples[i] = static_cast<float>(0.4 * std::sin(2.0 * 3.14159265358979 * 220.0 * t) * std::exp(-6.0 * std::fmod(t, 0.5)));
+    }
+    fs::create_directories(root / "song");
+    REQUIRE(audio::AudioFile::fromInterleaved(std::move(samples), 1, kRate).writeWav(root / "song" / "mix.wav").has_value());
+    writeText(root / "song" / "song.json",
+              json{{"format", "avgen-project"},
+                   {"version", 4},
+                   {"assets", {{"scene", {{"kind", "orb"}}}, {"audio", (root / "song" / "mix.wav").string()}}},
+                   {"parameters", json::object()},
+                   {"routes", json::array()}}
+                  .dump(1));
+    return root / "song" / "song.json";
+}
+
+// Providers whose first one runs `body` with the job's control. The version is new each time, so no answer of an
+// earlier run is in the analysis cache.
+music::SongProviders slowProviders(std::function<void(const music::providers::RunControl&)> body) {
+    namespace prov = music::providers;
+    const std::string version =
+        "serve-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    music::SongProviders p;
+    p.beatThis.version = [version]() -> prov::Outcome<std::string> { return version; };
+    p.beatThis.run = [body](const audio::AudioFile&, const prov::RunControl& control)
+        -> prov::Outcome<prov::beat_this::BeatThisResult> {
+        body(control);
+        return prov::unavailable(control.cancelled() ? "cancelled" : "the test's provider has no beats");
+    };
+    p.apple.version = []() -> prov::Outcome<std::string> { return prov::unavailable("not in this test"); };
+    return p;
 }
 
 } // namespace
@@ -616,6 +688,82 @@ TEST_CASE("avgen call: one tool, its envelope on stdout, and the exit codes", "[
     CHECK(runCall({"capability.list", "--root", (dir / "absent").string()}, capture).first == 2);
     CHECK(runCall({"capability.list", "--frobnicate"}, capture).first == 2);
     CHECK(runCall({"--calls", (dir / "absent.json").string()}, capture).first == 2);
+}
+
+TEST_CASE("avgen call: a worker-thread job nobody waited for runs to its end before the process exits",
+          "[api][serve][call][jobs]") {
+    const fs::path root = freshDir("call_cpu_job");
+    const fs::path project = songProject(root);
+    std::atomic<bool> asked{false};
+    std::atomic<bool> cancelled{false};
+    LogTap logs;
+    const auto [code, text] = runCall({"audio.analyze_song", "--project", project.string()}, root / "out.json",
+                                      slowProviders([&](const music::providers::RunControl& control) {
+                                          asked = true;
+                                          for (int i = 0; i < 50 && !control.cancelled(); ++i) {
+                                              std::this_thread::sleep_for(std::chrono::milliseconds{20});
+                                          }
+                                          cancelled = control.cancelled();
+                                      }));
+    INFO(text);
+    INFO(logs.sink->text());
+    CHECK(json::parse(text).at("result").contains("job"));
+    CHECK(asked);
+    CHECK_FALSE(cancelled);
+    CHECK(code == 0);
+    CHECK(logs.sink->text().find("job-1 succeeded") != std::string::npos);
+}
+
+TEST_CASE("avgen call: a job that fails after its call succeeded gives exit 1 and says which job and why",
+          "[api][serve][call][jobs]") {
+    const fs::path root = freshDir("call_job_fails");
+    writeText(root / "broken.glb", "this is not a model");
+    const fs::path capture = root / "out.json";
+    const json args{{"id", (root / "broken.glb").string()}, {"depth", "load"}};
+
+    LogTap logs;
+    const auto [code, text] = runCall({"asset.inspect", args.dump(), "--read-root", root.string()}, capture);
+    INFO(text);
+    INFO(logs.sink->text());
+    CHECK(json::parse(text).at("success") == true); // the call itself worked: it started the job
+    CHECK(code == 1);
+    CHECK(logs.sink->text().find("job-1 (asset.inspect) failed: ") != std::string::npos);
+
+    // In a list, the whole list is not a success either.
+    writeText(root / "calls.json", json::array({json{{"tool", "asset.inspect"}, {"arguments", args}}}).dump());
+    const auto [listCode, listText] =
+        runCall({"--calls", (root / "calls.json").string(), "--read-root", root.string()}, capture);
+    INFO(listText);
+    CHECK(listCode == 1);
+    CHECK(json::parse(listText).at("success") == false);
+}
+
+TEST_CASE("avgen call: Ctrl-C cancels the jobs still running and exits 130 with the envelope printed",
+          "[api][serve][call][jobs][interrupt]") {
+    const fs::path root = freshDir("call_interrupt");
+    const fs::path project = songProject(root);
+    std::atomic<bool> cancelled{false};
+    struct sigaction before{};
+    REQUIRE(::sigaction(SIGINT, nullptr, &before) == 0);
+    LogTap logs;
+    const auto [code, text] = runCall({"audio.analyze_song", "--project", project.string()}, root / "out.json",
+                                      slowProviders([&](const music::providers::RunControl& control) {
+                                          ::kill(::getpid(), SIGINT); // what the terminal sends
+                                          for (int i = 0; i < 500 && !control.cancelled(); ++i) {
+                                              std::this_thread::sleep_for(std::chrono::milliseconds{20});
+                                          }
+                                          cancelled = control.cancelled();
+                                      }));
+    INFO(text);
+    INFO(logs.sink->text());
+    CHECK(code == 130);
+    CHECK(cancelled);
+    CHECK(json::parse(text).at("result").contains("job"));
+    CHECK(logs.sink->text().find("job-1 cancelled") != std::string::npos);
+    // The caller's own handling of Ctrl-C is back.
+    struct sigaction after{};
+    REQUIRE(::sigaction(SIGINT, nullptr, &after) == 0);
+    CHECK(after.sa_handler == before.sa_handler);
 }
 
 TEST_CASE("avgen call --calls: the evaluation's probe sequence, refused without roots and run with them",

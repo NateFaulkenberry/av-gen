@@ -88,6 +88,10 @@ What an agent is told, on songs that had no part in setting it (jazz, mshoxxDB, 
 
 The counts are `tests/data/music/confidence.json`, and a test holds the promise (ADR-3211).
 
+## The same song twice
+
+The engine and Beat This! gave the same answer in every repeat tried. **Apple's analysis does not, quite.** On 40 songs run twice, all its section starts came within half a second of the first run on 37 (92 %), and the key was the same on all 40. On the other three a start moved, or one appeared. This is why an answer is chosen once and stored in the project, and why no section start is told as sure.
+
 ## Against the targets
 
 | Target | Result | |
@@ -101,10 +105,12 @@ The counts are `tests/data/music/confidence.json`, and a test holds the promise 
 | Entrances and exits 0.8 | 0.99 | met |
 | Integrated loudness within 0.1 LU | Yes, in the unit tests | met |
 | High confidence right 80 % of the time | Yes, after recalibration | met |
+| Two runs agree on 90 % of songs | 92 % | met |
 | Notes 0.60 (Basic Pitch) | 0.16 | dropped |
 
 ## What this does not show
 
 - **Metal is not covered.** No metal song with aligned stems and a free licence was found. The industrial rock song is the nearest.
 - **Sections on five songs were marked from stem levels, not heard.** They count for less.
+- **Windows was not measured.** Every figure here comes from one Mac, and the engine does not build on Windows yet. Apple's analysis does not exist there.
 - **Whether a scene looks better for it.** The next real scene made to music is the judge.
