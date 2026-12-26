@@ -26,7 +26,7 @@ layer draws over the whole frame; it cannot change one model's surface.
   pasted on.
 - Scene depth lets a layer hide behind things. It does not make a flat drawing solid, or give it a shadow or contact with
   the ground.
-- A few shared models placed several times can fit a live budget. Measure (`performance.get_stats` before and after)
+- A few shared models placed several times can fit a live budget. Measure the frame time before and after
   before you rule them out.
 
 ## The loop
