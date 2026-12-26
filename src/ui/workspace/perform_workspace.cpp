@@ -413,30 +413,25 @@ void PerformWorkspace::drawSetList() {
     ImGui::Spacing();
 }
 
-// ADR-2424 (F-4): what the audience sees, small, under the monitor. A downscaled copy of the live target (a GPU blit into a
-// small texture, one frame behind), or a line saying why there is none.
+// ADR-3343: what the audience sees, under the monitor: the live target itself, or a line saying why there is none.
 void PerformWorkspace::drawPreview() {
     picture_ = {};
     if (!host.preview) {
         return;
     }
-    const studio::PreviewView v = host.preview();
     ImGui::Spacing();
     ImGui::Separator();
     heading("Output");
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
     const float maxW = avail.x;
-    const float maxH = avail.y - captionHeight;
+    const float maxH = avail.y - ImGui::GetTextLineHeightWithSpacing();
     if (maxW < 80.0f || maxH < 45.0f) {
         return; // no room: the monitor is what matters
     }
-    const std::string placeholder = studio::previewPlaceholder(v.decision);
+    const studio::PreviewView v = host.preview(maxW, maxH);
     float w = maxW;
-    float h = maxW * 9.0f / 16.0f;
-    if (v.width > 0 && v.height > 0) {
-        h = maxW * static_cast<float>(v.height) / static_cast<float>(v.width);
-    }
+    float h = v.frame.width > 0 ? maxW * static_cast<float>(v.frame.height) / static_cast<float>(v.frame.width)
+                                : maxW * 9.0f / 16.0f;
     if (h > maxH) {
         w *= maxH / h;
         h = maxH;
@@ -448,18 +443,16 @@ void PerformWorkspace::drawPreview() {
         ImGui::Image(static_cast<ImTextureID>(v.texture), ImVec2(w, h));
         picture_ = {true, v.width, v.height, w, h};
         list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
-        char cost[112];
-        std::snprintf(cost, sizeof(cost), "a copy of the output: %ux%u at %u Hz, %.2f ms a refresh (budget %.1f ms)", v.width,
-                      v.height, 60u / static_cast<unsigned>(studio::kPreviewEveryFrames), v.cost.median,
-                      studio::kPreviewBudgetMs);
-        muted(cost, false);
+        char size[48];
+        std::snprintf(size, sizeof(size), "%u x %u", v.width, v.height);
+        muted(size, false);
     } else {
+        const std::string placeholder = studio::previewPlaceholder(v.decision);
         ImGui::Dummy(ImVec2(w, h));
         list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), p.lane);
         list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
         const ImVec2 size = ImGui::CalcTextSize(placeholder.c_str());
-        list->AddText(ImVec2(at.x + (w - size.x) * 0.5f, at.y + (h - size.y) * 0.5f),
-                      v.decision.mode == studio::PreviewMode::OverBudget ? p.warning : p.textMuted, placeholder.c_str());
+        list->AddText(ImVec2(at.x + (w - size.x) * 0.5f, at.y + (h - size.y) * 0.5f), p.textMuted, placeholder.c_str());
     }
 }
 
