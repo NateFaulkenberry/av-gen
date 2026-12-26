@@ -18,7 +18,12 @@ copy of at most 640x360 stretched over the panel. What it showed was not what th
    whole frame while an output or a share is shown it. A running projection sizes it to its window, as before. The size is kept
    while the panel changes a little, so the renderer's targets are not rebuilt for a line of text.
 3. The Output picture is the live target itself: no copy, no pass, no budget. A film frame of the right shape must have been
-   drawn first; until then it says it is waiting.
+   drawn first; until then it says it is waiting. It stays while outputs or the projection are open, so the person keeps sight
+   of the show: the same texture the output windows are given, drawn once more as a panel image. While projecting it has the
+   projection window's shape.
 4. Perform's top bar has the projection's button, which calls what Show setup's calls and shows the same state. Start is a
    click. Stop is held, as leaving by the keys is. Inside a show, Stop leaves the transport running.
 5. During a show Page Up, Page Down and the held leave chord also work when the projection window has the keyboard.
+6. Show setup can be opened while an output or the projection is running outside Perform, so there is always a way to close
+   them. Its projection button is in the fixed top row beside "Go live...", above everything that scrolls. What a show may not
+   change there (devices, quality, the set list) stays closed; performance mode still refuses the page.

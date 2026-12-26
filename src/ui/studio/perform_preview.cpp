@@ -1,7 +1,5 @@
 #include "ui/studio/perform_preview.hpp"
 
-#include <fmt/format.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -24,24 +22,12 @@ CostSummary summarise(std::vector<double> samples) {
     return s;
 }
 
-PreviewDecision decidePreview(const PreviewInputs& in) {
-    PreviewDecision d;
-    if (in.outputsOpen > 0) {
-        d.mode = PreviewMode::OnOutput;
-        d.output = in.firstOutputNumber == 0 ? 1 : in.firstOutputNumber;
-    } else {
-        d.mode = in.pictureReady ? PreviewMode::Live : PreviewMode::Waiting;
-    }
-    return d;
+PreviewDecision decidePreview(bool pictureReady) {
+    return {pictureReady ? PreviewMode::Live : PreviewMode::Waiting};
 }
 
 std::string previewPlaceholder(const PreviewDecision& d) {
-    switch (d.mode) {
-    case PreviewMode::Live: return {};
-    case PreviewMode::OnOutput: return fmt::format("picture is on output {}", d.output);
-    case PreviewMode::Waiting: return "waiting for a frame";
-    }
-    return {};
+    return d.mode == PreviewMode::Waiting ? std::string("waiting for a frame") : std::string();
 }
 
 PreviewSize performTargetSize(PreviewSize frame, double panelWidth, double panelHeight, bool published) {

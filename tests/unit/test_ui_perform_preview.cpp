@@ -6,23 +6,11 @@
 
 namespace st = avgen::ui::studio;
 
-TEST_CASE("an open output wins: the picture is on output N", "[ui][perform][preview]") {
-    st::PreviewInputs in;
-    in.outputsOpen = 1;
-    in.firstOutputNumber = 2;
-    in.pictureReady = true;
-    const st::PreviewDecision d = st::decidePreview(in);
-    CHECK(d.mode == st::PreviewMode::OnOutput);
-    CHECK(st::previewPlaceholder(d) == "picture is on output 2");
-}
-
 TEST_CASE("the picture is drawn once there is a film frame of the right shape", "[ui][perform][preview]") {
-    st::PreviewInputs in;
-    CHECK(st::decidePreview(in).mode == st::PreviewMode::Waiting);
-    CHECK_FALSE(st::previewPlaceholder(st::decidePreview(in)).empty());
-    in.pictureReady = true;
-    CHECK(st::decidePreview(in).mode == st::PreviewMode::Live);
-    CHECK(st::previewPlaceholder(st::decidePreview(in)).empty());
+    CHECK(st::decidePreview(false).mode == st::PreviewMode::Waiting);
+    CHECK_FALSE(st::previewPlaceholder(st::decidePreview(false)).empty());
+    CHECK(st::decidePreview(true).mode == st::PreviewMode::Live);
+    CHECK(st::previewPlaceholder(st::decidePreview(true)).empty());
 }
 
 TEST_CASE("Perform's live target is the output frame's shape at the panel's pixels", "[ui][perform][preview]") {

@@ -2241,6 +2241,7 @@ void Application::initShowSetup() {
     h.drawOsc = [this] { panel_->drawLiveOsc(*engine_); };
     h.drawOutputs = [this] { panel_->drawOutputs(*engine_); };
     h.drawProjection = [this] { panel_->drawLiveProjection(*engine_); };
+    h.drawProjectionButton = [this] { panel_->drawProjectionButton(); };
     h.drawQuality = [this] { panel_->drawLiveQuality(*engine_); };
     h.drawFeel = [this] { panel_->drawLiveFeel(*engine_); };
     h.setList = [this] { return setListView(); };
@@ -2289,16 +2290,15 @@ ui::studio::PreviewView Application::performPreviewView(float maxWidth, float ma
     ui::studio::PreviewView v;
     const RenderSettings& frame = engine_->renderSettings();
     v.frame = {frame.width, frame.height};
-    ui::studio::PreviewInputs in;
-    in.outputsOpen = outputs_.openCount();
-    for (std::size_t i = 0; i < outputs_.outputs().size() && in.firstOutputNumber == 0; ++i) {
-        if (outputs_.outputs()[i]->open()) {
-            in.firstOutputNumber = i + 1;
-        }
+    // While projecting, the target has the projection window's shape: show the picture at that shape.
+    const bool projecting = projection_.state() == Projection::State::Running;
+    if (projecting && finalWidth_ > 0 && finalHeight_ > 0) {
+        v.frame = {finalWidth_, finalHeight_};
     }
-    in.pictureReady = drawnFilm_ && finalView_ &&
-                      (options_.canvasSize || ui::studio::sameShape({finalWidth_, finalHeight_}, v.frame));
-    v.decision = ui::studio::decidePreview(in);
+    // The same texture the outputs are given, drawn once more as a panel image: nothing is rendered or copied for it.
+    v.decision = ui::studio::decidePreview(
+        drawnFilm_ && finalView_ &&
+        (options_.canvasSize || ui::studio::sameShape({finalWidth_, finalHeight_}, v.frame)));
     if (v.decision.mode == ui::studio::PreviewMode::Live) {
         v.texture = reinterpret_cast<std::uint64_t>(finalView_.Get());
         v.width = finalWidth_;
