@@ -4,13 +4,14 @@
 // What these tests hold to: the stored 2048-point spectra cannot separate two semitones in the bass and the chroma pass
 // can; a drum pattern does not move the key; noise and a chromatic wash are "no clear key", not a guess; a section gets
 // its own key; the tuning of the music is removed; the answer names the relative and parallel keys; the chroma track
-// survives the analysis cache and refuses damage. The last cases run on the Music Lab's generated songs when
-// AVGEN_MUSIC_LAB_SONGS names their folder, and are skipped (with the reason) when not.
+// survives the analysis cache and refuses damage. The last cases run on the Music Lab's generated songs
+// (tests/support/lab_songs.hpp).
 
 #include "analysis/analysis_cache.hpp"
 #include "analysis/analysis_track.hpp"
 #include "audio/audio_file.hpp"
 #include "music/harmony.hpp"
+#include "support/lab_songs.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -389,8 +390,6 @@ TEST_CASE("chroma: nothing to hear gives nothing", "[music][music-g][harmony][ch
 
 namespace {
 
-const char* labSongs() { return std::getenv("AVGEN_MUSIC_LAB_SONGS"); }
-
 struct LabKey {
     int tonic;
     bool minor;
@@ -410,13 +409,10 @@ LabKey truthKeyAt(const nlohmann::json& truth, double t) {
 } // namespace
 
 TEST_CASE("lab: the generated songs' keys, from the mix, section by section", "[music][music-g][harmony][lab]") {
-    if (labSongs() == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set: the Music Lab's generated songs are not on this machine");
-    }
     // g5 changes key at 55.6 s and g8 at 40 s, g7 is G major, g1 is A minor. g2's pad changes key every 20 s (its truth names five).
     for (const char* id : {"g1-house", "g5-ramp", "g7-two-choruses", "g8-traps"}) {
         INFO(id);
-        const fs::path dir = fs::path(labSongs()) / id;
+        const fs::path dir = testsupport::requireLabSong(id);
         std::ifstream in(dir / "truth.json");
         REQUIRE(in.good());
         const auto truth = nlohmann::json::parse(in);
