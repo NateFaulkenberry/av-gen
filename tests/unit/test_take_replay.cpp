@@ -159,6 +159,7 @@ History runSonic(const std::vector<float>& samples, bool threaded, const std::ve
         live.frame(setup, &timbre, bus, static_cast<double>(t) * 1e-9, take::replayHostNs(t));
         out.bus.push_back(snapshot(bus));
     }
+    runner.stop(); // before the tap it feeds goes
     return out;
 }
 
