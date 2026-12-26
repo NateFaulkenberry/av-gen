@@ -50,7 +50,7 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
         T("regress.filmed-takes-setup", "regress", "Settings > Filmed takes installs the reader only after a person agreed, and can be taken back")
             .screen("Settings > Filmed takes")
             .component("the licences, the agreement, the folder, Install, Stop")
-            .expect("Install does nothing until the licences are agreed to and a folder is named; then it installs, says Ready, and "
+            .expect("Install is there but cannot be pressed until the licences are agreed to; then it installs, says Ready, and "
                     "settings.json names the folder; unticking the agreement takes it out of use")
             .tag("regress")
             .tag("real-input")
@@ -65,11 +65,17 @@ void addFilmedTakesTests(std::vector<TestDef>& out) {
             })
             .type("the folder", byId(kSettings, "##film-folder"), readerPlace().string())
             .key("Enter", "Enter")
-            .click("Install, before agreeing", exactly(kSettings, "Install"))
-            .frames("a moment", 40)
-            .check("nothing was installed", [](Driver&) -> std::optional<std::string> {
-                std::error_code ec;
-                return fs::exists(readerPlace(), ec) ? std::optional<std::string>("it installed without a yes") : std::nullopt;
+            .check("Install cannot be pressed before agreeing", [](Driver& d) -> std::optional<std::string> {
+                for (const char* name : {"Install", "Use an existing one"}) {
+                    const auto* it = d.find(exactly(kSettings, name));
+                    if (it == nullptr) {
+                        return std::string(name) + " is not there";
+                    }
+                    if (!it->disabled) {
+                        return std::string(name) + " can be pressed without a yes";
+                    }
+                }
+                return std::nullopt;
             })
             .click("the agreement", exactly(kSettings, "I have read the licences and agree to them"))
             .click("Install", exactly(kSettings, "Install"))

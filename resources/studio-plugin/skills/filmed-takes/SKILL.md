@@ -62,7 +62,7 @@ Any of them can be set apart: `"clear": false`, `"wrists": 45`. After that:
 **Hands and face by hand.** `hands` of a part says where a hand seems to rest on something; one flat picture can be wrong about it, so look. Take the arms from the poses where the hands matter (hands on the knees, a chin that is touched, a phone that is held; another body is another length, so a filmed hand
 misses or goes in, and `clear` cannot know that it should touch): the clip for the rest of the body with `parts`, or a second copy of the
 clip for `arm.R` whose `influence` goes to 0 while a posed hand is `on` the chin. `curl` closes the fingers. For a face with `shapes`, look at the footage at the beats (`footage.look`) and write
-`face` on the seconds it changes.
+`face` on the seconds it changes. Look at arms that only hang, too: on a character with thicker thighs a hand can hang in or behind its own leg, and `performance.check` does not see that. Pose both hands `on` the `side` there and give the arms' clip an `influence` that begins where they start to act.
 
 ## Judge it
 
