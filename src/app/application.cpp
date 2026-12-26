@@ -2196,6 +2196,7 @@ void Application::initPerformWorkspace() {
         }
     };
     h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
+    h.playingLine = [this] { return playingStatusLine(); }; // ADR-3342
     commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
 }
 

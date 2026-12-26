@@ -38,6 +38,9 @@ A recording of a performance (ADR-3336, ADR-3338) takes its input before the lay
    viewport camera of `render.capture` when the viewport follows the film. Renders already work from a copy.
    `performance.get_stats` can only count the screen's frames, and says so (`includesLivePlaying`).
 
+10. Perform has no status bar, so it shows the same line beside its Monitor heading, on that row: nothing moves when it
+    comes or goes.
+
 ## Limits
 
 - The second evaluation has no play history, and is made again after a project change or two seconds. On a large scene a
