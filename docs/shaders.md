@@ -77,7 +77,7 @@ What the engine provides to the body:
 | `linearSampler` | sampler | clamp, linear |
 | `inputImage` | texture_2d | Post stage: the HDR scene image; else 1x1 black |
 | `audioSpectrum` | texture_2d | binCount x 1: r = log spectrum 0..1, g = linear magnitude |
-| `<TARGET>` | texture_2d | one per named pass target; PERSISTENT targets hold last frame's result |
+| `<TARGET>` | texture_2d | one per named pass target; PERSISTENT targets hold last frame's result; any other target reads black in the pass that draws it |
 
 Rules: identifiers are WGSL identifiers and may not shadow generated names (`sys`, `inputs`,
 `mainImage`, …); `std` is a WGSL reserved word. Passes run in order; a persistent target is

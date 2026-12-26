@@ -154,14 +154,14 @@ struct Tally {
 
 // Every pixel against the ray through its centre. A pixel on an edge may belong to either surface that meets there, so it is
 // held to one of the answers half a pixel round it -- which an averaged depth is not.
-Tally compare(const gpu::ImageF& image, const scene::Scene& s, glm::vec3 origin = glm::vec3(0.0f)) {
+Tally compare(const gpu::ImageF& image, const scene::Scene& s, glm::vec3 origin = glm::vec3(0.0f), double off = 0.3) {
     Tally t;
     for (std::uint32_t y = 0; y < image.height; ++y) {
         for (std::uint32_t x = 0; x < image.width; ++x) {
             const float* px = image.pixel(x, y);
             double error = 1e30;
-            for (const double dx : {0.5, 0.2, 0.8}) {
-                for (const double dy : {0.5, 0.2, 0.8}) {
+            for (const double dx : {0.5, 0.5 - off, 0.5 + off}) {
+                for (const double dy : {0.5, 0.5 - off, 0.5 + off}) {
                     const Expected e = expectAt(s, origin, (x + dx) / image.width, (y + dy) / image.height,
                                                 static_cast<double>(image.width) / image.height);
                     if (dx == 0.5 && dy == 0.5) {
@@ -232,13 +232,14 @@ TEST_CASE("the position holds kilometres from the origin", "[gpu][shaders][adr33
                 continue; // an edge, or ground so far that a pixel spans metres
             }
             const float* px = image.pixel(x, y);
-            worst = std::max(worst, glm::length(glm::dvec3(px[0], px[1], px[2]) + glm::dvec3(origin) - e.position));
+            worst = std::max(worst, glm::length(glm::dvec3(px[0], px[1], px[2]) + glm::dvec3(origin) - e.position) / e.distance);
             ++n;
         }
     }
-    INFO("worst " << worst << " m over " << n << " pixels");
+    INFO("worst " << worst * 100.0 << "% of the distance, over " << n << " pixels");
     REQUIRE(n > 1000);
-    CHECK(worst < 0.03);
+    // The rasteriser's own depth is good to within 1% this far out (ADR-1870's test); the position adds nothing to that.
+    CHECK(worst < 0.01);
 }
 
 TEST_CASE("distances do not depend on the resolution, and a half-size pass reads the same places", "[gpu][shaders][adr3330]") {
@@ -274,7 +275,8 @@ TEST_CASE("distances do not depend on the resolution, and a half-size pass reads
             small.rgba.insert(small.rgba.end(), image.pixel(x * 2, y * 2), image.pixel(x * 2, y * 2) + 4);
         }
     }
-    const Tally t = compare(small, s);
+    // A half-size pixel's centre is the corner of four full-size ones, and the depth is one of theirs, unmixed.
+    const Tally t = compare(small, s, glm::vec3(0.0f), 0.25);
     INFO("half-size pass: worst " << t.worst << ", wrong " << t.wrong);
     CHECK(t.wrong == 0);
 }

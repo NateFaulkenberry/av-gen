@@ -242,7 +242,8 @@ void ShaderLayerGpu::ensureTargets(const shaders::ShaderLayer& layer, const Shad
     (void)layer;
 }
 
-wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx) {
+wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx,
+                                              const Target* writing) {
     std::vector<wgpu::BindGroupEntry> entries;
     auto add = [&](std::uint32_t binding) -> wgpu::BindGroupEntry& {
         wgpu::BindGroupEntry e{};
@@ -265,7 +266,10 @@ wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const Shade
     add(4).textureView = ctx.audioSpectrum ? ctx.audioSpectrum : black_.view;
     std::uint32_t binding = 5;
     for (const auto& target : targets_) {
-        add(binding++).textureView = target.readView();
+        // A target that is not persistent has one texture, which a pass cannot read while it draws into it: the
+        // whole frame would be refused. That pass reads black there instead.
+        const bool drawnNow = &target == writing && !target.persistent;
+        add(binding++).textureView = drawnNow ? black_.view : target.readView();
     }
     if (description_.depth) {
         add(binding++).textureView = ctx.sceneDepth ? ctx.sceneDepth : noDepth_;
@@ -325,7 +329,7 @@ void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::
             return;
         }
         writeUniforms(passIndex, layer, ctx, target.width, target.height);
-        wgpu::BindGroup group = makeBindGroup(passIndex, ctx);
+        wgpu::BindGroup group = makeBindGroup(passIndex, ctx, &target);
         wgpu::RenderPassColorAttachment color{};
         color.view = target.writeView();
         color.loadOp = wgpu::LoadOp::Clear;
@@ -367,7 +371,7 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
         bytes.resize(inputsBufferSize_, 0);
         gpu::writeBuffer(context_.queue(), inputsBuffer_, 0, bytes.data(), bytes.size());
     }
-    wgpu::BindGroup group = makeBindGroup(passIndex, ctx);
+    wgpu::BindGroup group = makeBindGroup(passIndex, ctx, nullptr);
     pass.SetPipeline(*pipeline);
     pass.SetBindGroup(0, group);
     pass.Draw(3);
