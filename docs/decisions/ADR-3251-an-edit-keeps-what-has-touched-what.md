@@ -8,8 +8,8 @@ Adding, deleting or changing one object builds the scene's drawn parts again, an
 touch. The record of contacts was begun again each time. Everything that answers contacts reads that record, so in a piece that
 is playing an edit of a prop stood every trodden plant up at once, however far from the prop it was.
 
-This is what ADR-3248 listed as distant plants whose single pixels differ after an edit. The renderer was not at fault: the
-plants were given another lean.
+It was found while looking for why single pixels of distant plants differ after an edit (ADR-3248). It is another fault, and
+that one is still there: see the limits.
 
 ## Decision
 
@@ -34,3 +34,7 @@ plants were given another lean.
 
 - An edit of one copy forgets the contacts of every copy under the same name until the next scrub or replay.
 - Another model is told apart by how much there is of it and a thousand of its corners, not by every one.
+- Single pixels still differ in the frames after an edit, on the edges of plants. In Glowmere Valley 3 at 960x540, adding and
+  deleting an empty group changed 4,508, 4,403 and 2,270 pixels of the next three frames, 326, 321 and 230 of them by more
+  than 8 of 255 and the most by 116. The leans, the copies and the settings of the plants were the same with and without the
+  edit, and a new renderer showed it too. Its cause is not known.

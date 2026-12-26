@@ -26,5 +26,5 @@ up went back to its first rate. In a piece that is playing, every edit made ever
 
 - **Brought back by an undo.** A character that is deleted and brought back starts its clip again until the next scrub.
 - **`document.patch`** reads the whole scene again and replays it, so nothing here goes on through it. ADR-3249 says what does.
-- **What the characters had trodden** was forgotten by an edit, which showed as single pixels of distant plants. ADR-3251
+- **What the characters had trodden** was forgotten by an edit, which stood the plants up. ADR-3251
   ends that.
