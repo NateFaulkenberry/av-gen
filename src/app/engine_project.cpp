@@ -1434,14 +1434,43 @@ bool Engine::isProjectKey(std::string_view key) {
     return std::find(std::begin(kProjectKeys), std::end(kProjectKeys), key) != std::end(kProjectKeys);
 }
 
+namespace {
+
+// A shader layer and the meter belong to the project, not the scene: they stay, with their values, when the scene is
+// replaced. So their value at that moment is not "the scene's own", which a save leaves out; their default is.
+bool staysAcrossScenes(std::string_view path) {
+    return path.starts_with("shader/") || path.starts_with("music/meter/");
+}
+
+} // namespace
+
+void Engine::captureSceneOwnedOrigins() {
+    params::ParameterSet owned;
+    const scene::PostParameters post = scene::registerPostParameters(owned, scene::PostSettings{});
+    (void)scene::registerTemporalParameters(owned, scene::TemporalSettings{});
+    (void)scene::registerCameraParameters(owned, scene::LensSettings{}, scene::ExposureSettings{},
+                                          scene::FocusSettings{});
+    if (const scene::Composition* comp = composition()) {
+        if (auto r = scene::applyPostJson(comp->postJson(), post); !r) {
+            log::warn("scene post block: {}", r.error().message); // the install said so already
+        }
+    }
+    for (const params::IParameter* param : owned.ordered()) {
+        if (param->flags().serialized) {
+            parameterBasis_.origins[param->path()] = params::parameterToJson(*param);
+        }
+    }
+}
+
 void Engine::captureParameterOrigins() {
     nlohmann::json origins = nlohmann::json::object();
     for (const params::IParameter* param : params_.ordered()) {
-        if (param != nullptr && param->flags().serialized) {
+        if (param != nullptr && param->flags().serialized && !staysAcrossScenes(param->path())) {
             origins[param->path()] = params::parameterToJson(*param);
         }
     }
     parameterBasis_.origins = std::move(origins);
+    captureSceneOwnedOrigins();
     originsPinnedAt_ = params_.registrations();
 }
 

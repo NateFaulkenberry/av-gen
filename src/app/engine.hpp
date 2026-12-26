@@ -2035,6 +2035,9 @@ private:
     // every parameter's origin is its value now.
     void resetProjectBasis();
     void captureParameterOrigins();
+    // Post, temporal and camera settings stay on screen when the scene is replaced, so their value then is not the
+    // scene's. What the scene owns of them is their default, or what its own post block names.
+    void captureSceneOwnedOrigins();
     std::uint64_t originsPinnedAt_ = 0; // ADR-3244: ParameterSet::registrations() when every parameter last had an origin
     // ADR-2154.
     ProjectRevisions revisions_;
