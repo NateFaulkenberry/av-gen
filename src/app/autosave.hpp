@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -100,6 +101,17 @@ struct Write {
     std::string text;
 };
 
+
+// Where a file's new text waits until it takes the file's place.
+[[nodiscard]] std::filesystem::path temporaryFor(const std::filesystem::path& target);
+// The first half of a replace, which touches no file anyone reads: each text is written to its temporary. It takes as
+// long as the files are large, so it needs no lock. `abandoned` is asked between pieces.
+[[nodiscard]] Result<void> stage(const std::vector<Write>& writes, const std::function<bool()>& abandoned = {});
+// The second half, quick: keeps the files as they are and renames the temporaries over them. `replace` is both.
+[[nodiscard]] Result<Version> commit(const std::filesystem::path& projectFolder,
+                                     const std::vector<std::filesystem::path>& targets, Kind keepAs,
+                                     Stop stop = Stop::Never);
+void discardStaged(const std::vector<std::filesystem::path>& targets);
 
 // Keeps the files as they are now as a version of kind `keepAs` (and writes nothing if that fails), then replaces all of
 // them. A journal written first lets `finishInterrupted` put the old files back if it did not get to the end.

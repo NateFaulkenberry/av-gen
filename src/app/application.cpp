@@ -3892,7 +3892,9 @@ void Application::serviceAutosave() {
     c.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const std::shared_ptr<ai::AgentTask> task = ai_ != nullptr ? ai_->currentTask() : nullptr;
     c.request = task != nullptr && !task->finished();
-    c.show = store_ != nullptr && (store_->show.active || store_->show.performanceMode);
+    // The live answer: the store's copy of the show state trails it by a frame.
+    c.show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
+             (store_ != nullptr && store_->show.performanceMode);
     c.gesture = ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
     // A due write waits for a quiet moment (nothing playing, no input for two seconds), for a bounded time.
     const ImGuiIO& io = ImGui::GetIO();

@@ -7,10 +7,14 @@
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
 
+#include <atomic>
 #include <functional>
 #include <future>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace avgen::app {
 
@@ -39,7 +43,7 @@ public:
     }
     ~Autosaver() {
         engine_.onDiscardUnsaved = nullptr;
-        flush();
+        finishOrAbandon();
     }
     Autosaver(const Autosaver&) = delete;
     Autosaver& operator=(const Autosaver&) = delete;
@@ -47,6 +51,8 @@ public:
     void service(const Conditions& now);
     // For tests: called on the writing thread once the files' text is on its way to disk, before they are replaced.
     std::function<void()> whileWritingForTest;
+    // How long closing or quitting waits for a write in flight before dropping it.
+    static constexpr double kQuitWaitSeconds = 1.0;
     // Waits for the write in flight.
     void flush();
     // Before a save Studio makes on its own when a request ends: the person's last own save is kept first.
@@ -68,6 +74,14 @@ private:
         std::filesystem::path recovery;          // the copy written
         autosave::Stamp project, scene;
     };
+    // Shared with the writing thread, which may outlive this object: everything it needs, it owns.
+    struct Job {
+        std::mutex commit; // held while the temporaries take the files' places, and to give the write up
+        std::atomic<bool> abandoned{false};
+        std::vector<std::filesystem::path> targets; // whose temporaries are being written
+    };
+    void start(std::packaged_task<Outcome()> task);
+    void finishOrAbandon();
     void take();
     void follow(double now);
     void stamp();
@@ -94,6 +108,7 @@ private:
     bool requestSaved_ = false;
     std::filesystem::path recovery_;
     std::future<Outcome> inFlight_;
+    std::shared_ptr<Job> job_;
     std::optional<std::string> notice_;
     bool toldChanged_ = false;
 };

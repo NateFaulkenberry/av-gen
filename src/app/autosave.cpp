@@ -236,33 +236,49 @@ Result<void> restore(const fs::path& projectFolder, const Version& version, Stop
     return {};
 }
 
-Result<Version> replace(const fs::path& projectFolder, const std::vector<Write>& writes, Kind keepAs, Stop stop) {
-    std::vector<fs::path> targets;
+fs::path temporaryFor(const fs::path& target) { return fs::path(target.string() + kTemporary); }
+
+void discardStaged(const std::vector<fs::path>& targets) {
+    for (const fs::path& t : targets) {
+        std::error_code ec;
+        fs::remove(temporaryFor(t), ec);
+    }
+}
+
+Result<void> stage(const std::vector<Write>& writes, const std::function<bool()>& abandoned) {
+    constexpr std::size_t kPiece = 1U << 20U;
     for (const Write& w : writes) {
-        if (w.target.parent_path() != projectFolder) {
-            return fail("'{}' is not in the project's folder", w.target.string());
+        const fs::path temp = temporaryFor(w.target);
+        std::error_code ec;
+        fs::remove(temp, ec); // never written through a link left under this name
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        for (std::size_t at = 0; out && at < w.text.size(); at += kPiece) {
+            if (abandoned && abandoned()) {
+                return fail("abandoned");
+            }
+            out.write(w.text.data() + at, static_cast<std::streamsize>(std::min(kPiece, w.text.size() - at)));
         }
-        targets.push_back(w.target);
+        out.close();
+        if (!out) {
+            return fail("cannot write '{}'", temp.string());
+        }
     }
-    auto before = keepVersion(projectFolder, keepAs, targets);
-    if (!before) {
-        return before;
-    }
-    std::error_code ec;
-    const auto temporary = [](const fs::path& target) { return fs::path(target.string() + kTemporary); };
+    return {};
+}
+
+Result<Version> commit(const fs::path& projectFolder, const std::vector<fs::path>& targets, Kind keepAs, Stop stop) {
     const auto abandon = [&](const std::string& why) {
-        for (const fs::path& t : targets) {
-            std::error_code e;
-            fs::remove(temporary(t), e);
-        }
+        discardStaged(targets);
         return fail("{}", why);
     };
+    auto before = keepVersion(projectFolder, keepAs, targets);
+    if (!before) {
+        discardStaged(targets);
+        return before;
+    }
     json names = json::array();
-    for (const Write& w : writes) {
-        if (auto r = api::writeFileAtomic(temporary(w.target), w.text); !r) {
-            return std::unexpected(abandon(r.error().message).error());
-        }
-        names.push_back(w.target.filename().string());
+    for (const fs::path& t : targets) {
+        names.push_back(t.filename().string());
     }
     const fs::path journal = historyFolder(projectFolder) / kJournal;
     const json record{{"version", before->folder.filename().string()}, {"files", names}};
@@ -272,12 +288,13 @@ Result<Version> replace(const fs::path& projectFolder, const std::vector<Write>&
     if (stop == Stop::AfterTemporaries) {
         return fail("stopped");
     }
-    for (std::size_t i = 0; i < writes.size(); ++i) {
-        fs::rename(temporary(writes[i].target), writes[i].target, ec);
+    std::error_code ec;
+    for (const fs::path& target : targets) {
+        fs::rename(temporaryFor(target), target, ec);
         if (ec) {
             const std::string why = ec.message();
             (void)finishInterrupted(projectFolder);
-            return fail("cannot write '{}': {}", writes[i].target.string(), why);
+            return fail("cannot write '{}': {}", target.string(), why);
         }
         if (stop == Stop::AfterFirstRename) {
             return fail("stopped");
@@ -285,6 +302,21 @@ Result<Version> replace(const fs::path& projectFolder, const std::vector<Write>&
     }
     fs::remove(journal, ec);
     return before;
+}
+
+Result<Version> replace(const fs::path& projectFolder, const std::vector<Write>& writes, Kind keepAs, Stop stop) {
+    std::vector<fs::path> targets;
+    for (const Write& w : writes) {
+        if (w.target.parent_path() != projectFolder) {
+            return fail("'{}' is not in the project's folder", w.target.string());
+        }
+        targets.push_back(w.target);
+    }
+    if (auto r = stage(writes); !r) {
+        discardStaged(targets);
+        return std::unexpected(r.error());
+    }
+    return commit(projectFolder, targets, keepAs, stop);
 }
 
 Result<bool> finishInterrupted(const fs::path& projectFolder) {

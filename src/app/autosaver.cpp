@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <thread>
 
 namespace avgen::app {
 
@@ -110,33 +111,75 @@ void Autosaver::flush() {
     }
 }
 
+void Autosaver::start(std::packaged_task<Outcome()> task) {
+    inFlight_ = task.get_future();
+    std::thread(std::move(task)).detach(); // detached: closing must be able to leave it behind
+}
+
+void Autosaver::finishOrAbandon() {
+    if (!inFlight_.valid()) {
+        return;
+    }
+    if (inFlight_.wait_for(std::chrono::duration<double>(kQuitWaitSeconds)) == std::future_status::ready) {
+        take();
+        return;
+    }
+    {
+        // Waits only if the files are being renamed this moment, and then they are whole.
+        const std::lock_guard lock(job_->commit);
+        job_->abandoned = true;
+        autosave::discardStaged(job_->targets);
+    }
+    log::warn("autosave: a write was still going; the last complete save stands");
+    inFlight_ = {};
+}
+
 std::optional<std::string> Autosaver::takeNotice() { return std::exchange(notice_, std::nullopt); }
 
 void Autosaver::writeRecovery(const Conditions& c) {
     const fs::path to = autosave::recoveryFile(project_, !project_.empty() && c.writable && !c.example, elsewhere_);
     auto snapshot = engine_.recoveryDocument(to);
     auto guard = engine_.fileGuard();
-    inFlight_ = std::async(std::launch::async, [to, guard, at = guard->writes.load(), snapshot = std::move(snapshot)]() mutable {
+    job_ = std::make_shared<Job>();
+    start(std::packaged_task<Outcome()>([to, guard, job = job_, at = guard->writes.load(),
+                                         snapshot = std::move(snapshot)]() mutable {
         Outcome o;
         if (snapshot.live.present) {
             // An unreadable or missing scene records every list the session holds: the safe direction for a copy.
             Engine::addSceneOverlays(snapshot.documents.front().document, snapshot.live, readJsonFile(snapshot.sceneFile));
         }
-        const std::string text = snapshot.documents.front().document.dump(2) + "\n";
+        const std::vector<autosave::Write> writes{{to, snapshot.documents.front().document.dump(2) + "\n"}};
         snapshot = {}; // freed here, not on the frame that collects the outcome
-        const std::lock_guard files(guard->mutex);
-        if (guard->writes.load() != at) {
-            return o; // saved or replaced meanwhile: an older copy must not appear after it
+        {
+            const std::lock_guard lock(job->commit);
+            if (job->abandoned) {
+                return o;
+            }
+            job->targets = {to};
         }
         std::error_code ec;
         fs::create_directories(to.parent_path(), ec);
-        if (auto r = api::writeFileAtomic(to, text); !r) {
-            o.error = r.error().message;
+        const auto staged = autosave::stage(writes, [&] { return job->abandoned.load(); });
+        const std::lock_guard files(guard->mutex);
+        const std::lock_guard lock(job->commit);
+        if (job->abandoned || guard->writes.load() != at) {
+            autosave::discardStaged({to}); // saved or replaced meanwhile: an older copy must not appear after it
+            return o;
+        }
+        if (!staged) {
+            o.error = staged.error().message;
+            autosave::discardStaged({to});
+            return o;
+        }
+        fs::rename(autosave::temporaryFor(to), to, ec);
+        if (ec) {
+            o.error = ec.message();
+            autosave::discardStaged({to});
         } else {
             o.recovery = to;
         }
         return o;
-    });
+    }));
 }
 
 void Autosaver::service(const Conditions& c) {
@@ -211,7 +254,8 @@ void Autosaver::service(const Conditions& c) {
     auto guard = engine_.fileGuard();
     const autosave::Kind keepAs =
         replaced_ || requestSaved_ ? autosave::Kind::Autosave : autosave::Kind::Saved;
-    inFlight_ = std::async(std::launch::async, [hold = whileWritingForTest, guard, keepAs, at = guard->writes.load(), project = project_,
+    job_ = std::make_shared<Job>();
+    start(std::packaged_task<Outcome()>([hold = whileWritingForTest, job = job_, guard, keepAs, at = guard->writes.load(), project = project_,
                                                 scene = sceneFile(), projectStamp = projectStamp_,
                                                 sceneStamp = sceneStamp_, snapshot = std::move(*documents),
                                                 discardTo = discardTo_ ? discardTo_->folder : fs::path()]() mutable {
@@ -243,19 +287,40 @@ void Autosaver::service(const Conditions& c) {
             writes.push_back({d.target, d.document.dump(2) + "\n"});
         }
         snapshot = {};
+        const fs::path folder = project.parent_path();
+        std::vector<fs::path> targets;
+        for (const autosave::Write& w : writes) {
+            targets.push_back(w.target);
+        }
+        {
+            const std::lock_guard lock(job->commit);
+            if (job->abandoned) {
+                return o;
+            }
+            job->targets = targets;
+        }
+        // The long part, with no lock: a Save meanwhile does not wait for it, and makes this write moot.
+        const auto staged = autosave::stage(writes, [&] { return job->abandoned.load(); });
+        if (hold) {
+            hold();
+        }
         const std::lock_guard files(guard->mutex);
-        if (guard->writes.load() != at) {
+        const std::lock_guard lock(job->commit);
+        if (job->abandoned || guard->writes.load() != at) {
+            autosave::discardStaged(targets);
+            return o;
+        }
+        if (!staged) {
+            o.error = staged.error().message;
+            autosave::discardStaged(targets);
             return o;
         }
         if (autosave::stampOf(project) != projectStamp || autosave::stampOf(scene) != sceneStamp) {
             o.error = "the project file was changed by something else";
+            autosave::discardStaged(targets);
             return o;
         }
-        const fs::path folder = project.parent_path();
-        if (hold) {
-            hold();
-        }
-        auto before = autosave::replace(folder, writes, keepAs);
+        auto before = autosave::commit(folder, targets, keepAs);
         if (!before) {
             o.error = before.error().message;
             return o;
@@ -267,7 +332,7 @@ void Autosaver::service(const Conditions& c) {
         o.project = autosave::stampOf(project);
         o.scene = autosave::stampOf(scene);
         return o;
-    });
+    }));
 }
 
 void Autosaver::keepBeforeRequestSave() {
@@ -309,7 +374,7 @@ Result<void> Autosaver::discard() {
 }
 
 void Autosaver::closed() {
-    flush();
+    finishOrAbandon();
     removeRecovery();
 }
 
