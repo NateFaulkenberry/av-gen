@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <limits>
 
 namespace avgen::contact {
@@ -49,6 +50,29 @@ bool sameBones(const scene::Skeleton& a, const scene::Skeleton& b) {
     });
 }
 
+std::uint64_t bonesOf(const Body& body) {
+    std::uint64_t h = 0;
+    const auto mix = [&h](const void* from, std::size_t bytes) {
+        const auto* b = static_cast<const unsigned char*>(from);
+        for (std::size_t i = 0; i < bytes; ++i) {
+            h = (h ^ b[i]) * 1099511628211ull;
+        }
+        h ^= h >> 29;
+    };
+    if (body.skeleton == nullptr) {
+        return 0;
+    }
+    h = 1469598103934665603ull;
+    for (const scene::Joint& j : body.skeleton->joints) {
+        mix(j.name.data(), j.name.size());
+        mix(&j.parent, sizeof(j.parent));
+        mix(&j.rest.position, sizeof(j.rest.position));
+        mix(&j.rest.rotation, sizeof(j.rest.rotation));
+        mix(&j.rest.scale, sizeof(j.rest.scale));
+    }
+    return h;
+}
+
 } // namespace
 
 float impactIntensity(float speed, float height) {
@@ -75,10 +99,27 @@ void Recorder::clear() {
     generation_ = generation;
 }
 
-void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans) {
+void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans, const Among& among) {
+    std::vector<std::uint64_t> bones;
+    for (const Body& b : bodies) {
+        bones.push_back(bonesOf(b));
+    }
+    const bool goesOn = begun() && among.others == others_ && plans == plans_ && bones == bones_ &&
+                        std::equal(bodies.begin(), bodies.end(), bodies_.begin(), bodies_.end(), [](const Body& a, const Body& b) {
+                            return a.name == b.name && a.feet == b.feet && a.lo == b.lo && a.hi == b.hi;
+                        });
+    Fingerprints things;
+    plants.fingerprint(things);
+    solids.fingerprint(things);
+    if (!among.ground.empty()) {
+        things[among.ground] ^= among.groundShape;
+    }
+    const Fingerprints before = std::exchange(things_, std::move(things));
+    const PlantField plantsBefore = std::exchange(plants_, std::move(plants));
+    bones_ = std::move(bones);
+    others_ = among.others;
     bodies_ = std::move(bodies);
     plans_ = std::move(plans);
-    plants_ = std::move(plants);
     solids_ = std::move(solids);
     feet_.clear();
     sizes_.clear();
@@ -104,7 +145,71 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
             parts.push_back(same > 0 ? part + "_" + std::to_string(same + 1) : part);
         }
     }
-    reset();
+    if (goesOn) {
+        carryOn(before, plantsBefore);
+    } else {
+        reset();
+    }
+}
+
+void Recorder::carryOn(const Fingerprints& before, const PlantField& plantsBefore) {
+    const auto stays = [&](const Record& r) {
+        if (r.other == kNoName || r.with == With::Character || r.with == With::Object) {
+            return true; // nothing, or another body: those are the same
+        }
+        const auto was = before.find(log_.name(r.other));
+        const auto is = things_.find(log_.name(r.other));
+        return was != before.end() && is != things_.end() && was->second == is->second;
+    };
+    std::vector<std::uint32_t> went;
+    for (std::size_t i = 0; i < log_.records().size() && went.empty(); ++i) {
+        if (!stays(log_.records()[i])) {
+            went = log_.keepOnly(stays);
+            ++generation_;
+        }
+    }
+    const auto still = [&](std::uint32_t& record) {
+        record = went.empty() ? record : went[record];
+        return record != ContactLog::kForgotten;
+    };
+    for (BodyMemory& m : memory_) {
+        for (FootMemory& f : m.feet) {
+            if (f.recorded && !still(f.record)) {
+                f = FootMemory{}; // it comes down on what is there now
+            }
+        }
+        if (m.resting && !still(m.restingRecord)) {
+            m.resting = false;
+            m.anew = true;
+        }
+        // The plants are numbered afresh. One that has not changed is where it was, under its name and number.
+        std::erase_if(m.plants, [&](Touching& t) {
+            if (!still(t.record)) {
+                return true;
+            }
+            const Plant& was = plantsBefore[t.what];
+            const glm::vec2 at = xz(was.root);
+            bool found = false;
+            plants_.near(at, at, [&](std::uint32_t p) {
+                const Plant& is = plants_[p];
+                if (!found && is.instance == was.instance && is.root == was.root && plants_.kind(is).node == plantsBefore.kind(was).node) {
+                    t.what = p;
+                    found = true;
+                }
+            });
+            if (!found) {
+                log_.end(t.record, last_);
+            }
+            return !found;
+        });
+        std::sort(m.plants.begin(), m.plants.end(), [](const Touching& a, const Touching& b) { return a.what < b.what; });
+        std::erase_if(m.bodies, [&](Touching& t) { return !still(t.record); });
+    }
+    for (PlanMemory& p : planned_) {
+        if (p.open && !still(p.record)) {
+            p = {};
+        }
+    }
 }
 
 void Recorder::reset() {
@@ -464,9 +569,10 @@ void Recorder::stepBodies(double now, std::span<const BodyStep> bodies) {
 
 void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground) {
     BodyMemory& m = memory_[i];
-    if (m.seen && jumped_[i] == 0 && m.world == in.world) {
+    if (m.seen && !m.anew && jumped_[i] == 0 && m.world == in.world) {
         return;
     }
+    m.anew = false;
     const float size = std::max(shape.height, 2.0f * shape.radius);
     const float touch = std::clamp(0.01f * size, 0.01f, 0.08f);
     const float up = 0.3f * shape.height;

@@ -1,6 +1,8 @@
 // An edit changes what it changes (ADR-3248): the characters, the signals and the particles that it does not name carry on
 // as if it had not been made, while the piece plays and after a scrub.
 
+#include <catch2/catch_approx.hpp>
+#include "contact/recorder.hpp"
 #include "ai/transaction.hpp"
 #include "api/session.hpp"
 #include "app/ai_edit_sink.hpp"
@@ -33,14 +35,14 @@ namespace fs = std::filesystem;
 namespace {
 
 struct Playing {
-    app::Engine engine{app::EngineMode::Offline};
+    app::Engine engine;
     api::LocalHost host{engine};
     std::unique_ptr<api::Session> session;
     app::EditSystem edits;
     std::unique_ptr<app::EditHistoryTransactionSink> sink;
     FixedStepClock clock{60.0}; // the rate a scrub steps at
 
-    explicit Playing(const fs::path& piece) {
+    explicit Playing(const fs::path& piece, app::EngineMode mode = app::EngineMode::Offline) : engine(mode) {
         api::SessionOptions o;
         o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
         o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
@@ -156,6 +158,28 @@ struct Playing {
                 put("value " + p->path(), p->finalComponent(i));
             }
         }
+        for (const auto& [name, list] : {std::pair{"leaning now", &scene.presses.now}, std::pair{"leaning before", &scene.presses.before}}) {
+            mix(name, list->size());
+            for (const contact::Press& p : *list) {
+                vec(name, {p.at.x, p.at.y, p.radius});
+                vec(name, {p.along.x, p.along.y, p.amount});
+            }
+        }
+        if (const contact::Recorder* const contacts = engine.composition()->contacts(); contacts != nullptr) {
+            const contact::ContactLog& log = contacts->log();
+            for (std::size_t i = 0; i < log.records().size(); ++i) {
+                const contact::Record& r = log.records()[i];
+                const std::string name = "touched " + log.name(r.other);
+                mix(name, std::bit_cast<std::uint64_t>(r.begin));
+                mix(name, std::bit_cast<std::uint64_t>(r.end));
+                vec(name, r.point);
+                mix(name, static_cast<std::uint32_t>(r.instance));
+            }
+            for (std::size_t i = 0; i < log.path().size(); ++i) {
+                vec("went", log.path()[i].position);
+                mix("went", std::bit_cast<std::uint64_t>(log.path()[i].at));
+            }
+        }
         for (const params::ModRoute& r : engine.modulator().routes()) {
             put("route " + r.source + " to " + r.target, r.lastOutput);
         }
@@ -230,12 +254,16 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
             for (const Do& step : steps) {
                 step(right);
             }
+            bool scrubbed = std::string_view(name).find("plant") == std::string_view::npos;
             const auto same = [&](const std::string& when) {
                 auto want = left.drawn();
                 if (std::string_view(name) == "a plant deleted") {
                     std::erase_if(want, [&](const auto& e) { return e.first.find(goes) != std::string::npos || e.first.starts_with("drawn ") || e.first.starts_with("mesh ") ||
                                e.first.starts_with("copies "); // the rest move up a place
                     });
+                }
+                if (!scrubbed) { // what touched the plant that went is forgotten until the piece is gone over again
+                    want.erase("touched " + goes);
                 }
                 const std::string differ = changes(want, right.drawn());
                 INFO(when);
@@ -251,6 +279,7 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
             }
             left.scrub(1.5);
             right.scrub(1.5);
+            scrubbed = true;
             for (int i = 0; i < 5; ++i) {
                 left.frames(1);
                 right.frames(1);
@@ -259,5 +288,61 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
                 }
             }
         }
+    }
+}
+
+// A live transport moves on before the frame is worked out, so the frame after a patch must still know the last one's second.
+TEST_CASE("A patch keeps the drawn pose while the piece plays live", "[api][transport][adr3249]") {
+    const fs::path piece = test::contacts::scratch() / "plays-live.scene.json";
+    std::ofstream(piece) << test::contacts::clearing().dump(1);
+    Playing left(piece, app::EngineMode::Live);
+    Playing right(piece, app::EngineMode::Live);
+    for (Playing* p : {&left, &right}) {
+        REQUIRE(p->engine.play().has_value());
+        p->frames(150);
+    }
+    REQUIRE(left.engine.transport().positionSeconds() > 2.0);
+    REQUIRE(changes(left.drawn(), right.drawn()) == "");
+    right.call("document.patch", {{"document", "scene"}, {"patch", {{{"op", "add"}, {"path", "/nodes/-"}, {"value", {{"name", "extra"}, {"kind", "group"}}}}}}});
+    for (int i = 0; i < 40; ++i) {
+        left.frames(1);
+        right.frames(1);
+        INFO(i + 1 << " frames on");
+        REQUIRE(changes(left.drawn(), right.drawn()) == "");
+    }
+}
+
+// After an edit, a second is the same played to, scrubbed to and played to from part-way.
+TEST_CASE("After an edit a play, a scrub and a start from part-way agree on what touched what", "[api][seek][determinism][adr3251]") {
+    const fs::path piece = test::contacts::scratch() / "agrees.scene.json";
+    std::ofstream(piece) << test::contacts::clearing().dump(1);
+    const auto edit = [](Playing& p) {
+        p.call("scene.create_node", {{"kind", "group"}, {"name", "extra"}});
+        p.call("scene.delete_node", {{"name", "extra"}});
+    };
+    const auto touched = [](Playing& p) {
+        auto all = p.drawn();
+        std::erase_if(all, [](const auto& e) { return !e.first.starts_with("touched ") && e.first != "went" && e.first != "leaning now"; });
+        return all;
+    };
+    Playing played(piece);
+    played.frames(150);
+    edit(played);
+    played.frames(90);
+    const double at = played.engine.transport().positionSeconds();
+    const auto want = touched(played);
+    REQUIRE(want.size() > 3);
+    for (const double from : {at, 2.0}) {
+        INFO("from " << from);
+        Playing other(piece);
+        other.frames(30);
+        edit(other);
+        other.frames(1);
+        other.scrub(from);
+        for (int i = 0; i < 400 && (i == 0 || other.engine.transport().positionSeconds() < at - 1e-6); ++i) {
+            other.frames(1);
+        }
+        REQUIRE(other.engine.transport().positionSeconds() == Catch::Approx(at).margin(1e-6));
+        CHECK(changes(want, touched(other)) == "");
     }
 }

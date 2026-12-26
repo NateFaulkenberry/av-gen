@@ -1677,6 +1677,7 @@ private:
         double seconds = 0.0;
         std::vector<params::ModRoute> routes;
         std::map<std::string, Drawn> drawn; // by the rig's name
+        std::vector<contact::Press> pressed; // what the plants leaned from
     };
     BeforeReread beforeReread_;
     // ADR-1998: the moving ground's music over the whole song, for the composition (`setTileMotionSeries`). Offline,
