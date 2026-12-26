@@ -21,6 +21,8 @@ constexpr std::size_t kPasses = 8;
 constexpr std::size_t kCandidates = 5;
 constexpr std::size_t kWorst = 3;
 constexpr std::size_t kComparisons = 4;
+constexpr std::size_t kCategories = 10;
+constexpr std::size_t kStages = 6;
 
 // The value at `pointer`, or null.
 json at(const json& j, const char* pointer) {
@@ -71,6 +73,22 @@ json passes(const json& record) {
                      [](const json& a, const json& b) { return a.at("ms").get<double>() > b.at("ms").get<double>(); });
     all.resize(std::min(all.size(), kPasses));
     return all;
+}
+
+// The most expensive entries of a list of {name, medianMs}: a stage nothing timed is left out. Null when there are none.
+json largest(const json& list, const char* from, const char* to, std::size_t n) {
+    std::vector<json> all;
+    if (list.is_array()) {
+        for (const json& entry : list) {
+            if (const json ms = at(entry, "/medianMs"); ms.is_number()) {
+                all.push_back({{to, entry.value(from, std::string())}, {"ms", ms}});
+            }
+        }
+    }
+    std::stable_sort(all.begin(), all.end(),
+                     [](const json& a, const json& b) { return a.at("ms").get<double>() > b.at("ms").get<double>(); });
+    all.resize(std::min(all.size(), n));
+    return all.empty() ? json(nullptr) : json(all);
 }
 
 json comparison(const json& c) {
@@ -133,9 +151,19 @@ private:
 
 json summariseProfile(const json& record) {
     json out = json::object();
-    for (const char* key : {"status", "headroom", "summary", "contended", "applying", "applyingBasis"}) {
+    for (const char* key : {"status", "headroom", "summary", "applying", "applyingBasis"}) {
         put(out, key, at(record, (std::string("/") + key).c_str()));
     }
+    put(out, "note", at(record, "/contended")); // Studio shared the GPU: said in the answer, not only in the file
+    put(out, "percentUnderBudget", at(record, "/frame/budget/percentUnder"));
+    if (const json over = at(record, "/frame/budget/overBudget"); over.is_number()) {
+        json slow{{"count", over}};
+        put(slow, "of", at(record, "/frame/budget/frames"));
+        put(slow, "worstMs", at(record, "/frame/frameMs/max"));
+        out["slowFrames"] = std::move(slow);
+    }
+    put(out, "gpuByCategory", largest(at(record, "/gpu"), "category", "category", kCategories));
+    put(out, "cpuByStage", largest(at(record, "/cpu"), "name", "stage", kStages));
     put(out, "verdict", at(record, "/criticalPath/verdict"));
     put(out, "explanation", shortText(at(record, "/criticalPath/explanation"), 300));
     json conditions = json::object();
