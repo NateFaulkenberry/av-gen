@@ -416,6 +416,7 @@ void PerformWorkspace::drawSetList() {
 // ADR-2424 (F-4): what the audience sees, small, under the monitor. A downscaled copy of the live target (a GPU blit into a
 // small texture, one frame behind), or a line saying why there is none.
 void PerformWorkspace::drawPreview() {
+    picture_ = {};
     if (!host.preview) {
         return;
     }
@@ -445,6 +446,7 @@ void PerformWorkspace::drawPreview() {
     const Palette& p = palette();
     if (v.decision.mode == studio::PreviewMode::Live && v.texture != 0) {
         ImGui::Image(static_cast<ImTextureID>(v.texture), ImVec2(w, h));
+        picture_ = {true, v.width, v.height, w, h};
         list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
         char cost[112];
         std::snprintf(cost, sizeof(cost), "a copy of the output: %ux%u at %u Hz, %.2f ms a refresh (budget %.1f ms)", v.width,

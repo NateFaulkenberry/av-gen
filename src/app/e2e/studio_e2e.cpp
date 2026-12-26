@@ -6,6 +6,7 @@
 #include "assets/image.hpp"
 #include "core/log.hpp"
 #include "platform/window.hpp"
+#include "ui/workspace/perform_workspace.hpp"
 #include "gpu/readback.hpp"
 #include "params/parameter.hpp"
 #include "scene/composition.hpp"
@@ -1294,6 +1295,26 @@ void Driver::setCleanView(bool on) {
 Driver::Pose Driver::viewportPose() const {
     const CameraPose p = app_.viewportPose();
     return {{p.eye.x, p.eye.y, p.eye.z}, {p.target.x, p.target.y, p.target.z}};
+}
+
+Driver::Pose Driver::drawnPose() const {
+    const scene::Camera& c = app_.engine_->scene().camera;
+    return {{c.position.x, c.position.y, c.position.z}, {c.target.x, c.target.y, c.target.z}};
+}
+
+Driver::OutputPicture Driver::outputPicture() const {
+    OutputPicture out;
+    if (app_.perform_ != nullptr) {
+        const auto& p = app_.perform_->shownPicture();
+        const float scale = std::max(app_.window_->pixelScale(), 1e-3f);
+        out = {p.shown, p.width, p.height, p.shownWidth * scale, p.shownHeight * scale};
+    }
+    return out;
+}
+
+std::array<std::uint32_t, 2> Driver::outputFrame() const {
+    const RenderSettings& s = app_.engine_->renderSettings();
+    return {s.width, s.height};
 }
 
 Driver::TransportNow Driver::transportNow() const {
