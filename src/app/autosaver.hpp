@@ -23,6 +23,7 @@ public:
         bool request = false;  // an agent request is running
         bool show = false;     // a live show is running
         bool gesture = false;  // a drag or an edit is under the person's hand
+        bool busy = false;     // something is playing, or there was input in the last moments
         bool writable = true;  // the project's folder can be written
         bool example = false;  // a bundled example, or a file under the repository's examples
     };
@@ -58,6 +59,7 @@ public:
 private:
     struct Outcome {
         std::string error;
+        bool sceneUnreadable = false;            // nothing was written: a recovery copy is owed
         std::optional<autosave::Version> before; // the version a save kept
         bool saved = false;                      // the project's files were replaced
         std::filesystem::path recovery;          // the copy written
@@ -81,7 +83,7 @@ private:
     double lastWrite_ = 0.0;
     std::uint64_t written_ = 0;
     bool request_ = false;
-    bool show_ = false;
+    bool recoveryDue_ = false;
     bool replaced_ = false;      // the files on disk are an autosave's (or a request's), not what Don't Save means
     std::optional<autosave::Version> discardTo_;
     // ADR-3158's save when a request ends is Studio's, not the person's: what it leaves is kept as an autosave.

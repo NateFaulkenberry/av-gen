@@ -13,8 +13,11 @@ person's last one can lose something they meant to keep.
 Autosave is on by default, every 5 minutes, with one switch and the interval in Settings.
 
 **When it writes the project's own files.** The project has a file, has unsaved changes, and something changed since the last
-write. It waits while a drag or a field is under the person's hand. During a live show nothing is written: one recovery copy
-is taken as the show starts and one as it ends.
+write. It waits while a drag or a field is under the person's hand. During a live show nothing is written, neither the
+files nor a recovery copy.
+
+**Quiet moments.** A due write (of either kind) waits until nothing is playing and there has been no input for 2 seconds.
+It waits at most 2 minutes past due, then writes anyway: someone may leave a piece playing for hours. A show still holds it.
 
 **When it writes a recovery copy instead.** While an agent request runs; for an example or anything in the app's own content;
 for a folder that cannot be written; for a project that was never saved; and when the project or scene file on disk is not
@@ -42,5 +45,10 @@ start.
 
 **Where it is off.** Headless runs, `serve`, `call`, scripted and measured windows, unless a test turns it on.
 
-The documents are built on the engine's thread, at most once an interval; text, hashing, copying and writing are on a thread
-of their own.
+**What the frame pays.** The documents are built on the engine's thread, at most once an interval. Reading the scene file
+back (to check it can be read, and to record what the session holds that it does not), turning documents to text, hashing,
+copying and writing are on a thread of their own, over data nothing else holds. Both files come from one moment, and they
+are the bytes Save would have written then. Reading the file on the frame had cost 2.4 seconds on the largest project
+(a 164 MB scene, mostly scattered-point arrays).
+
+MEASURED_HERE

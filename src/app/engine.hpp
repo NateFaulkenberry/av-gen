@@ -279,17 +279,31 @@ public:
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
 
+    // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
+    // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
+    struct SceneLive {
+        bool present = false; // there is a composition that is not carried inline
+        nlohmann::json effects, heroes, nodes, lights, cameras, staging;
+    };
+    static void addSceneOverlays(nlohmann::json& project, const SceneLive& live, const nlohmann::json& sceneFile);
+
     // ADR-3351: what an autosave writes. Built here, on the engine's thread, and turned to text and written elsewhere.
     // Nothing is adopted: the project stays unsaved, and the next save writes the scene file again.
     struct AutosaveDocument {
         std::filesystem::path target;
         nlohmann::json document;
     };
-    // The files a save of the open project would replace: the scene file first when it would be rewritten, then the
-    // project. Fails when a save could not simply replace them.
-    [[nodiscard]] Result<std::vector<AutosaveDocument>> autosaveDocuments();
-    // The project as `writeProjectCopy` would write it to `at`.
-    [[nodiscard]] nlohmann::json recoveryDocument(const std::filesystem::path& at) { return projectDocumentImpl(at, true); }
+    struct AutosaveSnapshot {
+        std::vector<AutosaveDocument> documents; // the scene first when it would be rewritten, then the project
+        SceneLive live;                          // to be added to the project document against the scene
+        // The scene file to read for that, and to check is readable. Empty: none, or compare with documents.front().
+        std::filesystem::path sceneFile;
+    };
+    // The files a save of the open project would replace. Fails when a save could not simply replace them. Reads no file
+    // that grows with the scene: the caller reads `sceneFile` off the frame.
+    [[nodiscard]] Result<AutosaveSnapshot> autosaveDocuments();
+    // The project as `writeProjectCopy` would write it to `at`, taken the same way.
+    [[nodiscard]] AutosaveSnapshot recoveryDocument(const std::filesystem::path& at);
     // After loading a recovery copy: the session is the project `project`, with unsaved changes.
     void adoptRecovered(const std::filesystem::path& project);
     // Told just before unsaved changes are dropped on purpose (Don't Save), so that what autosave wrote can be put back.
@@ -2088,7 +2102,6 @@ private:
     };
     SceneDocumentEdit sceneEdit_;
     bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
-    const nlohmann::json* sceneFileOverride_ = nullptr; // ADR-3351: what the scene file is about to hold
     std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
     [[nodiscard]] std::string sceneFileProblem() const;
@@ -2114,7 +2127,9 @@ private:
     params::RunWrites runWrites_;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
-    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);
+    // With `live`, the scene comparison is left to the caller: its live side is put there and no scene file is read.
+    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy,
+                                                     SceneLive* live = nullptr);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced
     // ADR-902. At the end of a project load: every dead or hazardous route, track and effect,
     // logged once (the modulator's log-once set, shared with its bind), and every dead one added to

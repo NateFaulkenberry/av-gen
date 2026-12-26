@@ -71,7 +71,8 @@ std::optional<Version> readVersion(const fs::path& folder) {
 
 Action decide(const Facts& f) {
     if (!f.enabled || f.show || f.gesture || !f.dirty || f.revision == f.written ||
-        f.now - f.lastWrite < f.intervalSeconds) {
+        f.now - f.lastWrite < f.intervalSeconds ||
+        (f.busy && f.now - f.lastWrite < f.intervalSeconds + kQuietWaitSeconds)) {
         return Action::Nothing;
     }
     if (f.request || !f.hasFile || !f.writable || f.example || f.changedOnDisk) {

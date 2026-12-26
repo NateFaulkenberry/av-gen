@@ -1214,6 +1214,7 @@ private:
     double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes
     bool requestSavePending_ = false; // the save ADR-3158 makes is about to be written
     bool neverSavedOffered_ = false;
+    double lastInputSeconds_ = 0.0; // autosave waits for a quiet moment
     std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
     bool autosaveSeen_ = false;
     bool autosavePending_ = false; // a request ended: save once the project can

@@ -16,6 +16,9 @@ namespace avgen::app::autosave {
 
 // ---- when ----------------------------------------------------------------------------------------------------------
 
+// How long a due write waits for a quiet moment before it happens anyway.
+inline constexpr double kQuietWaitSeconds = 120.0;
+
 struct Facts {
     bool enabled = true;
     double now = 0.0;             // seconds on a monotonic clock
@@ -32,6 +35,7 @@ struct Facts {
     bool request = false;         // an agent request is running
     bool show = false;            // a live show is running
     bool gesture = false;         // a drag or an edit is under the person's hand
+    bool busy = false;            // playing, or input in the last moments: taking the copy would be felt
 };
 
 enum class Action : std::uint8_t {

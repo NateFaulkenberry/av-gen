@@ -4,6 +4,7 @@
 #include "api/session.hpp"
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
+#include "scene/composition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -209,18 +210,99 @@ TEST_CASE("undoing back to the last save puts that save back in the files", "[au
     CHECK(read(rig.scene()) == savedScene);
 }
 
-TEST_CASE("a show takes a recovery copy as it starts and none while it runs", "[autosave][engine]") {
+TEST_CASE("nothing is written while a show runs, and the due write follows it", "[autosave][engine]") {
     Rig rig("show");
     const std::string saved = read(rig.project()) + read(rig.scene());
     rig.edit("before");
     rig.now.show = true;
     rig.tick(10.0);
-    CHECK(read(rig.recovery()).find("before") != std::string::npos);
     rig.edit("during");
-    rig.tick(4000.0);
-    CHECK(read(rig.recovery()).find("during") == std::string::npos);
+    rig.tick(4000.0); // long past due: a show still holds it
+    CHECK_FALSE(fs::exists(rig.recovery()));
     CHECK(read(rig.project()) + read(rig.scene()) == saved);
     rig.now.show = false;
     rig.tick(4001.0);
-    CHECK(read(rig.recovery()).find("during") != std::string::npos);
+    CHECK((read(rig.project()) + read(rig.scene())).find("during") != std::string::npos);
+}
+
+namespace {
+// What an autosave wrote, then what Cmd+S writes at the same moment.
+void sameAsSave(Rig& rig, double at) {
+    rig.tick(at);
+    const std::string project = read(rig.project());
+    const std::string scene = read(rig.scene());
+    REQUIRE(rig.engine.saveProject(rig.project()).has_value());
+    CHECK(read(rig.project()) == project);
+    CHECK(read(rig.scene()) == scene);
+}
+params::IParameter& aNumber(app::Engine& engine) {
+    params::IParameter* p = engine.params().find("camera/lens/focalLength");
+    REQUIRE(p != nullptr);
+    return *p;
+}
+} // namespace
+
+TEST_CASE("an autosave writes what Save writes: scene edits", "[autosave][engine][bytes]") {
+    Rig rig("same_scene");
+    const std::string before = read(rig.project());
+    rig.edit("added");
+    sameAsSave(rig, 400.0);
+    CHECK(read(rig.scene()).find("added") != std::string::npos);
+}
+
+TEST_CASE("an autosave writes what Save writes: only knobs", "[autosave][engine][bytes]") {
+    Rig rig("same_knobs");
+    const std::string before = read(rig.project());
+    const std::string scene = read(rig.scene());
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    sameAsSave(rig, 400.0);
+    CHECK(read(rig.project()) != before);
+    CHECK(read(rig.scene()) == scene);
+}
+
+TEST_CASE("an autosave writes what Save writes: a value held by a key is not saved", "[autosave][engine][bytes]") {
+    Rig rig("same_held");
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    params::IParameter& lens = aNumber(rig.engine);
+    rig.engine.keyWrites().keyDown(lens);
+    lens.setBaseComponent(0, 90.0f);
+    rig.engine.keyWrites().keyWrote(lens);
+    sameAsSave(rig, 400.0);
+    CHECK(read(rig.project()).find("90.0") == std::string::npos);
+    CHECK(read(rig.project()).find("61.0") != std::string::npos);
+    CHECK(lens.baseComponent(0) == 90.0f); // still held
+}
+
+TEST_CASE("an autosave writes what Save writes: after the scene is replaced", "[autosave][engine][bytes]") {
+    Rig rig("same_swap");
+    rig.engine.newComposition();
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    rig.tick(10.0);
+    sameAsSave(rig, 800.0);
+}
+
+// The case the comparison with the scene file exists for: something the project carries itself, so the scene is not
+// written and the autosave must work out the difference from the file, on its own thread.
+TEST_CASE("an autosave writes what Save writes: a change the project carries", "[autosave][engine][bytes]") {
+    Rig rig("same_carried");
+    const std::string scene = read(rig.scene());
+    world::HeroPoint hero;
+    hero.name = "starred";
+    rig.engine.composition()->setHeroes({hero});
+    rig.engine.bumpProjectRevision();
+    sameAsSave(rig, 400.0);
+    CHECK(read(rig.project()).find("starred") != std::string::npos);
+    CHECK(read(rig.scene()) == scene);
+}
+
+TEST_CASE("a due autosave waits for a quiet moment, two minutes at most", "[autosave][engine][quiet]") {
+    Rig rig("quiet");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.edit("patient");
+    rig.now.busy = true;
+    rig.tick(310.0);
+    rig.tick(419.0);
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+    rig.tick(421.0);
+    CHECK((read(rig.project()) + read(rig.scene())).find("patient") != std::string::npos);
 }

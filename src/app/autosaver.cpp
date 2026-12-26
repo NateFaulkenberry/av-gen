@@ -5,10 +5,18 @@
 #include "core/log.hpp"
 
 #include <chrono>
+#include <fstream>
 
 namespace avgen::app {
 
 namespace fs = std::filesystem;
+
+namespace {
+nlohmann::json readJsonFile(const fs::path& file) {
+    std::ifstream in(file);
+    return in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+}
+} // namespace
 
 fs::path Autosaver::sceneFile() const {
     if (!engine_.compositionPath().empty()) {
@@ -72,6 +80,11 @@ void Autosaver::take() {
         return;
     }
     Outcome o = inFlight_.get();
+    if (o.sceneUnreadable) {
+        log::warn("autosave: the scene file cannot be read: writing a recovery copy instead");
+        recoveryDue_ = true;
+        return;
+    }
     if (!o.error.empty()) {
         log::warn("autosave: {}", o.error);
         notice_ = "Autosave could not write: " + o.error;
@@ -101,11 +114,16 @@ std::optional<std::string> Autosaver::takeNotice() { return std::exchange(notice
 
 void Autosaver::writeRecovery(const Conditions& c) {
     const fs::path to = autosave::recoveryFile(project_, !project_.empty() && c.writable && !c.example, elsewhere_);
-    auto document = engine_.recoveryDocument(to);
+    auto snapshot = engine_.recoveryDocument(to);
     auto guard = engine_.fileGuard();
-    inFlight_ = std::async(std::launch::async, [to, guard, at = guard->writes.load(), document = std::move(document)] {
+    inFlight_ = std::async(std::launch::async, [to, guard, at = guard->writes.load(), snapshot = std::move(snapshot)]() mutable {
         Outcome o;
-        const std::string text = document.dump(2) + "\n";
+        if (snapshot.live.present) {
+            // An unreadable or missing scene records every list the session holds: the safe direction for a copy.
+            Engine::addSceneOverlays(snapshot.documents.front().document, snapshot.live, readJsonFile(snapshot.sceneFile));
+        }
+        const std::string text = snapshot.documents.front().document.dump(2) + "\n";
+        snapshot = {}; // freed here, not on the frame that collects the outcome
         const std::lock_guard files(guard->mutex);
         if (guard->writes.load() != at) {
             return o; // saved or replaced meanwhile: an older copy must not appear after it
@@ -127,6 +145,10 @@ void Autosaver::service(const Conditions& c) {
         return;
     }
     follow(c.now);
+    if (std::exchange(recoveryDue_, false)) {
+        writeRecovery(c);
+        return;
+    }
     const bool ended = request_ && !c.request;
     request_ = c.request;
     if (ended) {
@@ -145,15 +167,6 @@ void Autosaver::service(const Conditions& c) {
             }
         }
     }
-    // A show takes no copies while it runs, so one is taken as it starts and one as it ends.
-    const bool showChanged = c.show != show_;
-    show_ = c.show;
-    if (showChanged && c.enabled && dirty && !c.request) {
-        lastWrite_ = c.now;
-        written_ = engine_.revisions().project;
-        writeRecovery(c);
-        return;
-    }
     autosave::Facts f;
     f.enabled = c.enabled;
     f.now = c.now;
@@ -168,6 +181,7 @@ void Autosaver::service(const Conditions& c) {
     f.request = c.request;
     f.show = c.show;
     f.gesture = c.gesture;
+    f.busy = c.busy;
     autosave::Action action = autosave::decide(f);
     if (action == autosave::Action::Nothing) {
         return;
@@ -199,11 +213,24 @@ void Autosaver::service(const Conditions& c) {
         replaced_ || requestSaved_ ? autosave::Kind::Autosave : autosave::Kind::Saved;
     inFlight_ = std::async(std::launch::async, [guard, keepAs, at = guard->writes.load(), project = project_,
                                                 scene = sceneFile(), projectStamp = projectStamp_,
-                                                sceneStamp = sceneStamp_, documents = std::move(*documents),
+                                                sceneStamp = sceneStamp_, snapshot = std::move(*documents),
                                                 discardTo = discardTo_ ? discardTo_->folder : fs::path()]() mutable {
         Outcome o;
+        {
+            // Read and compared here: the file grows with the scene, and reading it on the frame froze Studio.
+            nlohmann::json onDisk;
+            if (!snapshot.sceneFile.empty()) {
+                onDisk = readJsonFile(snapshot.sceneFile);
+                if (!onDisk.is_object()) {
+                    o.sceneUnreadable = true;
+                    return o;
+                }
+            }
+            const nlohmann::json& against = snapshot.documents.size() > 1 ? snapshot.documents.front().document : onDisk;
+            Engine::addSceneOverlays(snapshot.documents.back().document, snapshot.live, against);
+        }
         std::vector<autosave::Write> writes;
-        for (auto& d : documents) {
+        for (auto& d : snapshot.documents) {
             if (d.target == project && writes.size() == 1) {
                 // The project records the scene file's size and hash: those of the one written with it.
                 auto& document = d.document;
@@ -215,6 +242,7 @@ void Autosaver::service(const Conditions& c) {
             }
             writes.push_back({d.target, d.document.dump(2) + "\n"});
         }
+        snapshot = {};
         const std::lock_guard files(guard->mutex);
         if (guard->writes.load() != at) {
             return o;

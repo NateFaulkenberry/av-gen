@@ -3866,6 +3866,17 @@ void Application::serviceAutosave() {
     c.request = task != nullptr && !task->finished();
     c.show = store_ != nullptr && (store_->show.active || store_->show.performanceMode);
     c.gesture = ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
+    // A due write waits for a quiet moment (nothing playing, no input for two seconds), for a bounded time.
+    const ImGuiIO& io = ImGui::GetIO();
+    bool input = c.gesture || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
+                 io.MouseWheelH != 0.0f || !io.InputQueueCharacters.empty();
+    for (int key = ImGuiKey_NamedKey_BEGIN; !input && key < ImGuiKey_NamedKey_END; ++key) {
+        input = ImGui::IsKeyDown(static_cast<ImGuiKey>(key));
+    }
+    if (input) {
+        lastInputSeconds_ = c.now;
+    }
+    c.busy = engine_->isPlaying() || c.now - lastInputSeconds_ < 2.0;
     const std::filesystem::path file = engine_->projectPath();
     if (!file.empty()) {
         c.writable = ::access(file.parent_path().c_str(), W_OK) == 0;
