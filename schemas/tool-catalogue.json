@@ -13534,6 +13534,374 @@
       "annotations": {
         "destructive": false,
         "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "How many pictures (default 24)",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "from": {
+            "description": "Start, in seconds (default: the beginning)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "End, in seconds (default: the end)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_look",
+      "name": "footage.look",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Look at filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Find where one person moves and where they are at rest in a video, on this Mac. Each part has its times, how much it moves, quiet moments to cut at, which other parts move alike (another try at the same thing), how long it would take to read, and why it cannot be used: the feet or head out of the picture, the person lost, two people, the camera moving. It also says where both feet leave the floor (`jumps`, with take-off, landing and height) and where a hand seems to rest on the floor or the body (`hands`). `tell` holds what the person should hear, in words: pass it on. A part never goes across a cut in an edited film (`cuts`). Sheets show each part in six pictures, with its number. It does not know what an action is: match the parts to the person's own description. At most 10 minutes at a time. A job: job.wait gives {video, parts, problems, tell, cuts, sheets, reader}.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "from": {
+            "description": "Start, in seconds (default: the beginning)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "End, in seconds (default: the end)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_split",
+      "name": "footage.split",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Find the actions in filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Read the body's motion from chosen parts of a video of one person into art/footage/<name>/motion.bvh, for motion.add (and then `filmed` true on the clip in performance.build). It reads the body only: no fingers and no face. It works on this Mac with the network off, one clip at a time, and is SLOW (about a minute for each second of footage; footage.split gives the time measured here): tell the person which parts you chose and how long it will take before you start. A job with progress over the whole set: job.wait gives {clips, failed}. A clip that cannot be read does not stop the others.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clips": {
+            "description": "The parts to read (1 to 12, 5 minutes in all)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "Start, in seconds",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "name": {
+                  "description": "What to call it: letters, digits, - and _",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "End, in seconds: 0.5 to 60 after the start",
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "clips"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_read",
+      "name": "footage.read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read a character's motion from filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "The person's take on the left and the character on the right in one silent film, in step, for the person to judge in the review viewer: art/preview/<name>.mp4. `film` is what performance.look made with kind film; `match` says which second of the video belongs to which second of it. For a clip used with `at`, `from` and `speed`, read from second V of the video: [[at, V + from]], and a second entry [at + 1, V + from + speed] when the speed is not 1. A job: job.wait gives {film, seconds}.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "film": {
+            "description": "The film of the character, relative to the project",
+            "type": "string"
+          },
+          "match": {
+            "description": "Which moments belong together, in order: one entry is enough when both run at the same speed",
+            "items": {
+              "description": "[second of the film, second of the video]",
+              "items": {
+                "description": "seconds",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "What to call the film (default: from the character's film)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "film",
+          "match"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_compare",
+      "name": "footage.compare",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Show a take beside the character"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
         "executionClass": "read",
         "expensive": false,
         "idempotent": true,

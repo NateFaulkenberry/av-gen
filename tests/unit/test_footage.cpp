@@ -99,10 +99,16 @@ void drawPerson(Canvas& c, double cx, double down, double raise) {
         c.limb(cx + s * 34, 200 + down, ex, ey, 20, shirt);
         c.limb(ex, ey, cx + s * (50 + 60 * raise), 325 + down - 150 * raise, 16, skin);
     }
-    c.box(cx - 40, 188 + down, cx + 40, 350 + down, shirt);
+    for (const double s : {-1.0, 1.0}) { // round corners: the finder takes a square trunk for a drawing
+        c.limb(cx + s * 20, 205 + down, cx + s * 20, 330 + down, 40, shirt);
+    }
+    c.box(cx - 20, 185 + down, cx + 20, 350 + down, shirt);
     c.limb(cx, 185 + down, cx, 165 + down, 20, skin);
-    c.limb(cx, 134 + down, cx, 128 + down, 52, dark);
-    c.limb(cx, 142 + down, cx, 150 + down, 46, skin);
+    c.limb(cx, 136 + down, cx, 148 + down, 48, skin);
+    for (int y = -27; y < 0; ++y) { // hair, on the upper half
+        const double half = 26.0 * std::sqrt(1.0 - (y / 27.0) * (y / 27.0));
+        c.box(cx - half, 133 + y + down, cx + half, 134 + y + down, {50, 30, 20});
+    }
     for (const double s : {-1.0, 1.0}) {
         c.limb(cx + s * 9, 141 + down, cx + s * 9, 142 + down, 6, dark);
     }
@@ -256,6 +262,18 @@ TEST_CASE("the split finds the movements and the rests, says which movements are
     const Split h = split(close, 10.0, 0.5625);
     REQUIRE(h.problems.size() == 1);
     CHECK(h.problems[0].why == "the head is out of the picture");
+
+    // A person is found and none of the joints is: that is not somebody who stands still.
+    std::vector<Look> wrapped = looks;
+    for (Look& l : wrapped) {
+        for (Joint& j : l.person.joints) {
+            j.confidence = 0.0;
+        }
+    }
+    const Split w = split(wrapped, 10.0, 0.5625);
+    REQUIRE(w.problems.size() == 1);
+    CHECK(w.problems[0].why == "the arms and legs cannot be made out");
+    CHECK(std::ranges::none_of(w.stretches, &Stretch::usable));
 
     // A second person, a moving camera and nobody at all are said in words.
     for (int k = 20; k < 40; ++k) {
@@ -687,7 +705,7 @@ TEST_CASE("footage.read runs the reader shut in: no network, nothing of the home
     CHECK(said.find("home shut") != std::string::npos);
     CHECK(said.find("outside shut") != std::string::npos);
     CHECK(said.find("net 1\n") != std::string::npos); // not permitted, rather than refused by the port
-    CHECK(said.find("nice 15") != std::string::npos);
+    CHECK(std::ranges::any_of(std::array{"nice 15", "nice 16", "nice 17", "nice 18", "nice 19", "nice 20"}, [&](const char* n) { return said.find(n) != std::string::npos; })); // on top of the test's own
     CHECK_FALSE(fs::exists(outside));
     CHECK(takesLeft().empty());
     const json note = json::parse(slurp(rig.project / "art" / "footage" / "wave" / "take.json"));

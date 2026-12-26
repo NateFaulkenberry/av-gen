@@ -238,6 +238,9 @@ const char* wrongWith(const Look& look) {
     if (look.camera > kCameraMoves) {
         return "the camera moves";
     }
+    if (std::ranges::count_if(s.joints, [](const Joint& j) { return j.confidence >= kSeen; }) < 6) {
+        return "the arms and legs cannot be made out"; // loose clothes, too dark, a blur, or no person at all
+    }
     if (feetOut(s)) {
         return "the feet are out of the picture";
     }
