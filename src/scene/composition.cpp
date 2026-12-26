@@ -20,7 +20,9 @@
 #include "assets/mesh_lod.hpp"
 #include "entity/gait.hpp"
 #include "entity/obstacles.hpp"
+#include "contact/feet.hpp"
 #include "scene/camera.hpp"
+#include "scene/first_step.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/asset_parts.hpp"
 #include "scene/material_optics.hpp"
@@ -3410,11 +3412,40 @@ void readFootContact(const SkinnedRig& rig, PoseLayer& layer, double time) {
 }
 } // namespace
 
+bool Composition::AnimationSink::placeFirstStep(CompositionNode& node) {
+    const bool wanted = entity_.desc().gait.firstStep;
+    bool any = false;
+    for (const RigId id : node.rigs) {
+        if (id >= owner_.scene_.rigs.size()) {
+            continue;
+        }
+        SkinnedRig& rig = owner_.scene_.rigs[id];
+        if (!wanted) {
+            rig.firstStep.reset();
+            continue;
+        }
+        if (!rig.valid()) {
+            continue;
+        }
+        if (rig.firstStep == nullptr) {
+            const std::array<std::string, 2> walks{entity_.clipFor(entity::Activity::Walk), entity_.clipFor(entity::Activity::Run)};
+            rig.firstStep = std::make_shared<const FirstStep>(
+                findFirstStep(rig.skeleton, rig.clips, rig.player.states(), contact::footJoints(rig.skeleton), walks));
+        }
+        if (rig.firstStep->usable()) {
+            rig.firstStepWorld = owner_.nodeWorldTransform(node).matrix();
+            any = true;
+        }
+    }
+    return any;
+}
+
 void Composition::AnimationSink::driveLayers(const entity::LocomotionState& state) {
     CompositionNode* node = owner_.findNode(node_);
     if (node == nullptr || node->rigs.empty()) {
         return;
     }
+    placeFirstStep(*node);
 
     // ---- Phase B: the base pose, when this body opted in ----------------------------------------
     //
@@ -4319,6 +4350,7 @@ public:
         struct Rig {
             AnimationPlayer::Clock clock;
             std::vector<PoseLayer::StanceMemory> stances; // the locking layers', in order
+            std::optional<FirstStepMemory> firstStep;     // ADR-3253: where the feet stood when the walk began
             double posedAt = -1.0;
         };
         struct Node {
@@ -4388,6 +4420,7 @@ public:
             for (const RigSlot& r : slot.rigs) {
                 SkinnedRig& rig = comp_.scene_.rigs[r.id];
                 rig.player.resetClock();
+                rig.firstStepMemory = {};
                 if (!moving_) {
                     continue;
                 }
@@ -4445,7 +4478,23 @@ public:
                 rig.posedByReplay = true;
             }
         }
-        if (writeOffsets) {
+        // ADR-3253: where the feet stand on the step a walk begins, which nothing after it can say.
+        bool placed = writeOffsets;
+        for (Slot& slot : slots_) {
+            for (RigSlot& r : slot.rigs) {
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                if (slot.sink == nullptr || !rig.enabled || !rig.firstStepBegins(now, rig.rateFor(0.0f)) || !slot.sink->entity().active()) {
+                    continue;
+                }
+                if (!offsetsApplied && !placed) {
+                    comp_.entityWorld_.applyAllOffsets();
+                    placed = true;
+                }
+                slot.sink->placeFirstStep(*slot.node);
+                rig.rememberFirstStep(now, rig.rateFor(0.0f));
+            }
+        }
+        if (placed) {
             params.resetFinals();
         }
     }
@@ -4464,6 +4513,9 @@ public:
                 Memory::Rig& kept = node.rigs.emplace_back();
                 kept.clock = rig.player.clock();
                 kept.posedAt = r.posedAt;
+                if (rig.firstStepMemory.on) {
+                    kept.firstStep = rig.firstStepMemory;
+                }
                 for (const PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance()) {
                         kept.stances.push_back(layer.stance);
@@ -4493,6 +4545,7 @@ public:
                 const Memory::Rig& kept = memory.nodes[i].rigs[k];
                 rig.player.setClock(kept.clock);
                 r.posedAt = kept.posedAt;
+                rig.firstStepMemory = kept.firstStep.value_or(FirstStepMemory{});
                 std::size_t n = 0;
                 for (PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance() && n < kept.stances.size()) {
@@ -4515,7 +4568,7 @@ public:
             mix(slot.sink != nullptr ? slot.sink->chainKey() : 0);
             for (const RigSlot& r : slot.rigs) {
                 mix(r.id);
-                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u));
+                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u) | (comp_.scene_.rigs[r.id].firstStep != nullptr ? 4u : 0u));
             }
         }
         return base ^ (h + 0x9e3779b97f4a7c15ull + (base << 6) + (base >> 2));
@@ -4543,6 +4596,9 @@ private:
         Slot slot;
         slot.node = node;
         slot.sink = sink;
+        if (sink != nullptr) {
+            sink->placeFirstStep(*node);
+        }
         for (const RigId id : node->rigs) {
             if (id >= comp_.scene_.rigs.size()) {
                 continue;

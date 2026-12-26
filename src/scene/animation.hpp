@@ -18,6 +18,7 @@
 
 #include "core/time.hpp"
 #include "scene/clip_semantics.hpp"
+#include "scene/first_step_memory.hpp"
 #include "scene/motion_analysis.hpp"
 #include "scene/pose_layers.hpp"
 #include "scene/root_motion.hpp"
@@ -270,10 +271,11 @@ public:
     void evaluate(const std::vector<AnimationClip>& clips, const Skeleton& skeleton, double now, Pose& pose,
                   Pose& scratch) const;
 
-private:
-    [[nodiscard]] bool looping(const Playing& playing) const;
     // Unwrapped clip seconds of a play at `now`: its held second at speed 0, else the clock.
     [[nodiscard]] static double elapsed(const Playing& playing, double now);
+
+private:
+    [[nodiscard]] bool looping(const Playing& playing) const;
     [[nodiscard]] float localTime(const Playing& playing, const std::vector<AnimationClip>& clips,
                                   double now) const;
     // The pose offset an inertialized transition decays away: what the outgoing state was doing at
@@ -459,6 +461,17 @@ struct SkinnedRig {
     // with an opt-in that is playing something else, which is the case worth being able to tell
     // apart from "no opt-in at all" -- the same distinction `SocketResolution` exists for.
     bool rootMotionApplied = false;
+
+    // ---- the first step of a walk (ADR-3253) ------------------------------------------------
+    // Null on a character that does not ask for it, whose pose is then exactly the clip's. Whoever knows where the
+    // character stands writes `firstStepWorld` before each `evaluate()`.
+    std::shared_ptr<const FirstStep> firstStep;
+    FirstStepMemory firstStepMemory;
+    glm::mat4 firstStepWorld{1.0f};
+    // Whether a walk begins at `now` that nothing has been remembered of, and remembering it without posing the rig: what
+    // a seek's replay does on the step a walk begins.
+    [[nodiscard]] bool firstStepBegins(double now, float hz) const;
+    void rememberFirstStep(double now, float hz);
 
     // ---- evaluated -------------------------------------------------------------------------
     Pose pose;                              // the local pose the player produced, then layered

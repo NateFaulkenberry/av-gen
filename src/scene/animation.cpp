@@ -1,5 +1,7 @@
 #include "scene/animation.hpp"
 
+#include "scene/first_step.hpp"
+
 #include "scene/scene.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -704,6 +706,9 @@ std::uint64_t SkinnedRig::poseKey(double now, float hz) const {
     if (player.blending(t)) {
         return 0;
     }
+    if (firstStep != nullptr && ((firstStepMemory.on && !firstStepMemory.done) || firstStepBegins(now, hz))) {
+        return 0; // its feet are where this body stood
+    }
     const int state = player.currentStateIndex();
     if (state < 0) {
         return 0;
@@ -745,6 +750,18 @@ bool SkinnedRig::adoptPose(const SkinnedRig& source, double now, float hz) {
     paletteTime = t;
     ++paletteVersion;
     return true;
+}
+
+bool SkinnedRig::firstStepBegins(double now, float hz) const {
+    return firstStep != nullptr && firstStep->usable() && !hasExternalPose && rootMotion.empty() &&
+           scene::firstStepBegins(*firstStep, firstStepMemory, player, sampleTime(now, hz));
+}
+
+void SkinnedRig::rememberFirstStep(double now, float hz) {
+    const double t = sampleTime(now, hz);
+    Pose begun;
+    player.evaluate(clips, skeleton, t, begun, scratchPose);
+    applyFirstStep(*firstStep, firstStepMemory, skeleton, clips, player, t, firstStepWorld, begun, scratchModel);
 }
 
 bool SkinnedRig::evaluate(double now, float hz) {
@@ -790,6 +807,9 @@ bool SkinnedRig::evaluate(double now, float hz) {
     } else {
         hasExternalPose = false;
         player.evaluate(clips, skeleton, t, pose, scratchPose);
+        if (firstStep != nullptr && rootMotion.empty()) { // a clip that carries its body has its own first step
+            applyFirstStep(*firstStep, firstStepMemory, skeleton, clips, player, t, firstStepWorld, pose, scratchModel);
+        }
     }
     // ADR-300, and the order is the whole of it: the player first, the layers on top of what it
     // produced, and only then the palette. `t` rather than `now`, so a rate-limited rig's layers
