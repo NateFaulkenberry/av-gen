@@ -241,7 +241,53 @@ A project saved before the shot language existed has an analysis and no film; op
 A project that already has a timeline is never re-derived on load — that would be a silent
 re-analysis, which is the one thing this whole model exists to prevent.
 
+## Song analysis for agents
+
+`src/music/` answers questions about a whole song from the finished analysis (ADR-3200 to ADR-3204, ADR-3211, ADR-3212).
+It is what the `audio.*` tools and the Studio's agents read. It publishes no signal and changes nothing that plays.
+
+| Question | Code | Tool |
+|---|---|---|
+| Length, tempo, sections, stems, key, loudness, silences | `music/overview`, `harmony`, `loudness` | `audio.get_song_overview` |
+| How a level or band moves | `music/timeline`, `series` | `audio.get_timeline` |
+| Entrances, exits, silences, builds, drops, breaks | `music/events` | `audio.find_events` |
+| Whether two stems move together; how two sections differ | `music/compare`, `sections_compare` | `audio.compare_stems`, `audio.compare_sections` |
+| Finding all of it, and keeping it | `music/song_job`, `song_answers` | `audio.analyze_song`, `audio.use_analysis` |
+
+**Sources.** The engine can answer everything by itself. Two optional sources, `src/music/providers/`, are asked first
+where they are better: Beat This! for beats and bar lines, Apple's MusicUnderstanding for section starts and key. A source
+that is absent, fails or takes too long is passed over, with its reason in the job's result.
+
+- **Beat This!** needs its model folder. `python3 tools/models/fetch_beat_this.py` makes it in `models/beat_this/`
+  (gitignored); the package step bundles it. The app checks the folder against
+  a pinned checksum at every load. `AVGEN_BEAT_THIS_DIR` names the only folder to look in, and an empty folder there is
+  how a test runs without the model. It runs on the CPU and the Neural Engine, never the GPU.
+- **Apple's analysis** needs macOS 27 to run and its SDK to build. It is a helper program, `avgen_apple_music`, so a crash
+  or a hang there cannot reach the app. Its output must never be used to tune or train anything (its licence).
+
+**Storage.** Raw answers go in the analysis cache, keyed on the decoded audio and the source's version. The chosen beats,
+sections and key go in the project block `songAnalysis`, with the song's content hash. A project with that block plays
+the same on a Mac that has neither source.
+
+**A live show** never starts an analysis: the tools that do real work refuse with a reason.
+
+**Confidence.** The detectors' numbers are margins. The tools tell the share of such answers that was right on annotated
+songs (`music/calibration`), so 0.8 can be relied on. Anything that changes a detector needs the counts made again:
+`tools/music_lab/score/confidence.py` writes `tests/data/music/confidence.json`, and `[calibration]` tests it.
+
+**Adding a source.** A provider is one function: decoded audio in, an answer or a reason out
+(`music/providers/provider.hpp`). Give it a version that changes whenever
+its answers could, map its times to the decoded song, and add it to the order in `song_answers`. Before it goes first
+anywhere it has to win on the sets and rules in `docs/music-intelligence/04-targets.md`. Results so far:
+`docs/music-intelligence/05-evaluation.md`.
+
+**Tests.** `[music]` in `avgen_tests`. The `[lab]` cases run on eight generated songs, made on the spot by
+`tools/music_lab/generate/make_songs.py`.
+
 ## What is not attempted
+
+**Chords, melody and time signatures such as 5/4 and 7/8** (ADR-3212). Bars are four beats unless Beat This! counted
+another number, and the tools say when four is only assumed.
 
 Following the brief's own list, and worth stating so nobody looks for it: no genre classification, no
 lyric understanding, no full harmonic analysis, no machine-learned cinematography, and no automatic
