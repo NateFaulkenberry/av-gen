@@ -29,6 +29,7 @@
 #include "core/hash.hpp"
 #include "core/log.hpp"
 #include "core/time.hpp"
+#include "music/calibration.hpp"
 #include "params/serialization.hpp"
 #include "scene/composition.hpp"
 #include "scene/procedural.hpp"
@@ -5847,7 +5848,10 @@ void registerAudioTools(ToolRegistry& registry) {
                                   {"downbeatBeat", meter.downbeat},
                                   {"downbeatDetected", meterFrom.downbeatDetected},
                                   {"phraseDetected", meterFrom.phraseDetected},
-                                  {"downbeatConfidence", meterFrom.downbeatConfidence}};
+                                  {"beatsPerBarDetected", engine.beatGrid().beatsPerBar > 0},
+                                  {"downbeatConfidence", meterFrom.downbeatDetected
+                                                             ? music::toldBarLines(engine.beatGrid(), meterFrom.downbeatConfidence)
+                                                             : 0.0}};
             // ADR-897: the level-free measures; ADR-1604: the latest onset's register.
             json levels = json::array();
             for (std::uint32_t i = 0; i < f.bandCount && i < analysis::kMaxBands; ++i) {

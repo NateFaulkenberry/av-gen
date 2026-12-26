@@ -41,6 +41,11 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
 - **The rule to hold: a save after playing writes what a save without playing writes.** Checked on the example projects and on every scene no
   project names, 20 s of each and past the last cue or portal where there is one: no difference in either file.
 - **A project keeps the visibility and transform of a staged body** like any other node's, since they are now the author's.
+- **What somebody set for a behaviour, a sense, a personality, a gait, a field or a scenario outlives the characters being set up again.**
+  `Composition::installEntities` registers those parameters anew. A project load calls it after the project's values are in, because the project
+  can move the nodes (ADR-264), so every such value was replaced by the scene's, and the next save wrote the scene's over it. `field.create` did the
+  same to an open project. The values are now put back. Where the description itself has changed since, the description's new value counts. A
+  property (`state/`) is left out: it is what the character is at this moment, and the entity keeps it.
 
 ## Consequences
 
@@ -55,6 +60,12 @@ ADR-264 had the project drop the visibility and transform of every body a scenar
 - A rollback point keeps which values were the piece's when it was taken. Without it, a rollback after some frames of a cue on its
   way in put a moment of the cue into the project.
 - A value set by hand to exactly what the piece had left there cannot be told from the piece's own, and is not saved.
+- A project that recorded such a value and was opened with the scene's plays with its own from now on, so its picture can change. Three shipped
+  projects held 27 that differed from their scene's: `glowmere-valley-2` and `glowmere-valley-2-song` (`slopeAlign` of twelve animals) and
+  `glowmere-valley-2-multicam` (three `interest` settings of Sage). They were copies of what the scene said when the project was saved. The scenes
+  were tuned later on purpose: the animals lie along a slope and no longer walk into it, and Sage changes activity less often. The 27 are removed
+  from the projects, which go on playing as they did. So are two of `glowmere-valley-3`, the `rate` of the scout's `hover` and `drift`: 0.071005
+  and 0.040021 where its scene says 0.071 and 0.04. They came with the scene, and no reason for them is recorded.
 - A project last saved before ADR-264 keeps a moment that was recorded in it then; the save no longer strips it.
 
 ## Rejected

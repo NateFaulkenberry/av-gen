@@ -63,4 +63,4 @@ project's `shaders` list and drawn by the offline render. What was missing:
   or delete it like any other edit, and it saves and reopens with the project.
 - The editor's own "add shader layer" path is unchanged: it does not run the check (a person picks a file they trust).
   A file the person edits on disk still hot-reloads without a check.
-- Not done: shaders on a model's surfaces, compute shaders, a depth input, and a layer per camera or per shot.
+- Not done: shaders on a model's surfaces, compute shaders, and a layer per camera or per shot. A depth input came with ADR-3330.

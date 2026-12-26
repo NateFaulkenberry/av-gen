@@ -16283,9 +16283,7 @@
     "entity/scout/bank/degrees": 5.0,
     "entity/scout/bank/responseMs": 1500.0,
     "entity/scout/drift/radius": 1.44,
-    "entity/scout/drift/rate": 0.040021,
     "entity/scout/hover/amplitude": 0.51,
-    "entity/scout/hover/rate": 0.071005,
     "entity/scout/hover/tilt": 1.7000000476837158,
     "nodes/scout-beam/emissiveBoost": 1.0,
     "nodes/scout-beam/lightColor": [
