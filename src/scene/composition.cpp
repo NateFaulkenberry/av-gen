@@ -5203,6 +5203,26 @@ bool Composition::takeInPlace(const nlohmann::json& from, const nlohmann::json& 
 
 std::string Composition::groundProgramName(const std::string& terrain) { return terrainGroundProgramName(terrain); }
 
+std::optional<std::string> Composition::tintWithoutEffect(const std::string& name) const {
+    const CompositionNode* node = findNode(name);
+    if (node == nullptr || node->kind != NodeKind::Terrain) {
+        return std::nullopt;
+    }
+    // The generated ground (from maps or biome colours) always writes the base colour; an authored program may not.
+    bool programColours = node->terrainMaterial.program.empty() &&
+                          (!node->materialTextures.empty() || !node->worldMap.biomes.empty());
+    for (const MaterialProgram& p : materialPrograms_) {
+        programColours = programColours || (p.name == node->terrainMaterial.program && p.baseColorRegister >= 0);
+    }
+    if (!programColours) {
+        return std::nullopt;
+    }
+    return fmt::format("the tint of '{}' has no effect: this terrain's ground takes its colour from a material program "
+                       "(its ground and rock maps, its biome colours or an authored program). Change those to change "
+                       "its colour.",
+                       name);
+}
+
 void Composition::removeGroundProgram(const std::string& terrain) { eraseMaterialProgram(terrainGroundProgramName(terrain)); }
 
 std::string Composition::uniqueName(const std::string& base) const {

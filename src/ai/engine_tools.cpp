@@ -436,6 +436,20 @@ json outcomeJson(const params::IParameter& param, const SetOutcome& outcome) {
     return j;
 }
 
+// Says, on the outcome of setting `nodes/<name>/tint`, when the tint will not show.
+void noteTintWithoutEffect(app::Engine& engine, const std::string& path, json& outcome) {
+    constexpr std::string_view prefix = "nodes/";
+    constexpr std::string_view suffix = "/tint";
+    const auto* comp = engine.composition();
+    if (comp == nullptr || !path.starts_with(prefix) || !path.ends_with(suffix) ||
+        path.size() <= prefix.size() + suffix.size()) {
+        return;
+    }
+    if (auto why = comp->tintWithoutEffect(path.substr(prefix.size(), path.size() - prefix.size() - suffix.size()))) {
+        outcome["warning"] = *why;
+    }
+}
+
 // ---- node helpers ----------------------------------------------------------------------------
 
 const scene::CompositionNode* findNode(app::Engine& engine, const std::string& name) {
@@ -689,7 +703,8 @@ json outputSchemaFor(std::string_view name) {
                                  {"previous", value},
                                  {"value", value},
                                  {"clamped", schema::boolean("The value was clamped to the hard range")},
-                                 {"overridden", any("Routes or tracks that overwrite it every frame")}},
+                                 {"overridden", any("Routes or tracks that overwrite it every frame")},
+                                 {"warning", schema::string("Why the value set will not show")}},
                                 {"path", "previous", "value"});
     const json route = obj({{"index", schema::integer("Its index (modulation.set_depth, modulation.set_route and modulation.remove take it)")},
                             {"source", schema::string("Signal")},
@@ -4187,8 +4202,9 @@ void registerParameterTools(ToolRegistry& registry) {
                                fmt::format("{} -> {}", valueJson(outcome.before).dump(),
                                            valueJson(outcome.after).dump()),
                                outcome.clamped);
-            return ToolResult::ok(outcomeJson(*p, outcome),
-                                  fmt::format("{} = {}", path, valueJson(outcome.after).dump()));
+            json out = outcomeJson(*p, outcome);
+            noteTintWithoutEffect(ctx.engine(), path, out);
+            return ToolResult::ok(std::move(out), fmt::format("{} = {}", path, valueJson(outcome.after).dump()));
         });
 
     add(registry, "parameter.reset", "Reset a parameter",
@@ -5095,6 +5111,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 const SetOutcome outcome = setParameter(ctx.engine(), *p, *parsed, -1);
                 applied[path] = outcomeJson(*p, outcome);
+                noteTintWithoutEffect(ctx.engine(), path, applied[path]);
                 ctx.changes().note(path, valueJson(outcome.after).dump(), outcome.clamped);
             }
             if (applied.empty()) {

@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <optional>
 #include <atomic>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -960,6 +961,32 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
              {"parametersRemoved", std::move(disappeared)},
              {"overrides", json{{"kept", outcome->kept}, {"yielded", outcome->yielded}, {"dropped", outcome->dropped}}},
              {"findings", json::array()}};
+    // A tint that was just written and will not show is said, not left for a render to find.
+    json warnings = json::array();
+    std::set<std::size_t> nodesSeen;
+    for (const json& change : out["changed"]) {
+        if (!after.contains("nodes")) {
+            break;
+        }
+        const std::string path = change.value("path", std::string{});
+        if (!path.starts_with("/nodes/")) {
+            continue;
+        }
+        std::size_t index = 0;
+        const char* begin = path.data() + 7;
+        const auto [end, error] = std::from_chars(begin, path.data() + path.size(), index);
+        const std::string_view rest(end, static_cast<std::size_t>(path.data() + path.size() - end));
+        if (error != std::errc{} || !(rest.empty() || rest.starts_with("/tint")) || index >= after["nodes"].size() ||
+            !after["nodes"][index].contains("tint") || !nodesSeen.insert(index).second) {
+            continue;
+        }
+        if (auto why = engine.composition()->tintWithoutEffect(after["nodes"][index].value("name", std::string{}))) {
+            warnings.push_back(std::move(*why));
+        }
+    }
+    if (!warnings.empty()) {
+        out["warnings"] = std::move(warnings);
+    }
     return ToolResult::ok(std::move(out), fmt::format("patched the scene: {} operation(s), {} path(s) changed",
                                                       patch.size(), changedCount));
 }
@@ -1835,6 +1862,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hashBefore", schema::string("The scene document's hash before")},
                         {"hashAfter", schema::string("Its hash after (equal to hashBefore on a dry run)")},
                         {"predictedHash", schema::string("dryRun: the hash of the patched document as sent")},
+                        {"warnings", schema::array(schema::string("warning"), "What the patch wrote that will not show")},
                         {"changed", schema::array(anything("{op, path}: a JSON pointer that changed"),
                                                   "What changed in the scene document (scene patches)")},
                         {"blocks", schema::array(anything("{key, changed: [{op, path}]}: a project block this patch changed"),

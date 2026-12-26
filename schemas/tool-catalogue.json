@@ -2958,6 +2958,10 @@
           },
           "value": {
             "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "warning": {
+            "description": "Why the value set will not show",
+            "type": "string"
           }
         },
         "required": [
@@ -3028,6 +3032,10 @@
           },
           "value": {
             "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "warning": {
+            "description": "Why the value set will not show",
+            "type": "string"
           }
         },
         "required": [
@@ -3419,6 +3427,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3447,6 +3459,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3475,6 +3491,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3757,6 +3777,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3793,6 +3817,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3821,6 +3849,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4081,6 +4113,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4113,6 +4149,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4141,6 +4181,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -18183,6 +18227,14 @@
           "predictedHash": {
             "description": "dryRun: the hash of the patched document as sent",
             "type": "string"
+          },
+          "warnings": {
+            "description": "What the patch wrote that will not show",
+            "items": {
+              "description": "warning",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

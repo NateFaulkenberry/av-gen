@@ -1816,6 +1816,9 @@ public:
     Result<void> addMaterialProgram(MaterialProgram program); // registers parameters when attached
     // The one the scene makes for a terrain's ground.
     [[nodiscard]] static std::string groundProgramName(const std::string& terrain);
+    // Why a tint on this node would not show, or nothing: a terrain whose ground takes its colour from a material
+    // program ignores the base colour a node tint multiplies.
+    [[nodiscard]] std::optional<std::string> tintWithoutEffect(const std::string& node) const;
     void removeGroundProgram(const std::string& terrain);
     void ensureBuilt(); // rebuild() when dirty
     // Takes the scene file `to` where it stands when it differs from `from`, the scene as it is, in nothing but what a
