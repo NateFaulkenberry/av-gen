@@ -21,6 +21,7 @@ struct FirstStep {
     struct Swing {
         float from = 0.0f;
         float length = 0.0f;
+        float leaves = 0.0f; // how long before that it is already rolling off the ground
     };
     std::array<Leg, 2> legs;
     std::vector<std::array<Swing, 2>> swings; // by player state; empty lengths for a state that is no walk
@@ -31,8 +32,8 @@ struct FirstStep {
     [[nodiscard]] bool usable() const { return legs[0].foot >= 0 && legs[1].foot >= 0 && !swings.empty(); }
 };
 
-// Where the feet stood when the walk began. It is taken once, in the frame the walk begins, and never changes after; what is
-// drawn follows from it, the clip's clock and where the body is.
+// Where the feet stood when the walk began, taken in the frame it begins, and how far off the planted one is when it is lifted,
+// taken in that frame. What is drawn follows from them, the clip's clock and where the body is.
 struct FirstStepMemory {
     bool on = false;
     bool done = false;   // both feet have stepped
@@ -43,6 +44,9 @@ struct FirstStepMemory {
     std::array<glm::vec3, 2> ankle{};
     std::array<glm::vec3, 2> ball{};
     std::array<float, 2> stretch{}; // how straight each leg stood, 0..1
+    // The planted foot, once the clip lifts it: how far it stood from where the clip has it. It goes the clip's way from there.
+    std::array<bool, 2> lifted{};
+    std::array<glm::vec3, 2> off{};
 };
 
 } // namespace avgen::scene

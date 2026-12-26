@@ -16,7 +16,8 @@ A scripted walk made it worse: it was at full speed in its first frame.
 ## Decision
 
 - **The first step is made, not faded.** When a walk or a run begins from a clip that is neither, where both feet stand is
-  remembered in the world. The planted foot stays there until the clip lifts it. The other is lifted from where it stood and put
+  remembered in the world. The planted foot stays there until the clip lifts it, and goes the clip's way from then on, losing the
+  few centimetres it was off by as it goes. The other is lifted from where it stood and put
   down where, and when, the clip puts it down. From then on the pose is the clip's.
 - **A leg does not straighten to do it.** Near its full length the heel comes up over the ball of the foot, as a foot left
   behind does, and the leg never gets past the greater of 98.8 percent of its length and what it stood at.
@@ -26,8 +27,8 @@ A scripted walk made it worse: it was at full speed in its first frame.
   it is where it was written to be at the end of every segment, as long as its clip can be played fast enough for the feet to
   match the ground. Turns go with the distance, so the path is the same path. Where the clip cannot keep up, the walk arrives
   later, a stand after it is shortened by as much, and the tool's answer gives the new time.
-- **What is remembered is a function of the step the walk begins on.** A seek's replay takes it on that step, without posing the
-  character on any other, and the checkpoints carry it.
+- **What is remembered is taken on two steps**: the one the walk begins on and the one that lifts the planted foot. A seek's replay
+  works those out and no others, and the checkpoints carry them.
 
 ## Consequences
 

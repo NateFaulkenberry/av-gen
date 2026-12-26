@@ -468,9 +468,9 @@ struct SkinnedRig {
     std::shared_ptr<const FirstStep> firstStep;
     FirstStepMemory firstStepMemory;
     glm::mat4 firstStepWorld{1.0f};
-    // Whether a walk begins at `now` that nothing has been remembered of, and remembering it without posing the rig: what
-    // a seek's replay does on the step a walk begins.
-    [[nodiscard]] bool firstStepBegins(double now, float hz) const;
+    // Whether there is something to remember at `now` (`scene::firstStepRemembers`), and remembering it without posing the rig:
+    // what a seek's replay does on those steps.
+    [[nodiscard]] bool firstStepRemembers(double now, float hz) const;
     void rememberFirstStep(double now, float hz);
 
     // ---- evaluated -------------------------------------------------------------------------

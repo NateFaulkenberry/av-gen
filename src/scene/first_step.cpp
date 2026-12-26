@@ -134,9 +134,69 @@ FirstStep::Swing swingOf(const Skeleton& skeleton, const AnimationClip& clip, in
             from = i;
         }
     }
-    // Less than a tenth of the clip is a shuffle and not a step.
-    return best < kSamples / 10 ? FirstStep::Swing{}
-                                : FirstStep::Swing{length * static_cast<float>(from) / kSamples, length * static_cast<float>(best) / kSamples};
+    if (best < kSamples / 10) { // a shuffle and not a step
+        return {};
+    }
+    // On the ground it goes back as fast as the body goes on. At half of that it is on its way.
+    const auto at = [&](int k) { return z[static_cast<std::size_t>((k + 2 * kSamples) % kSamples)]; };
+    const float back = (at(from + best) - at(from)) / static_cast<float>(kSamples - best); // a sample
+    int early = 0;
+    while (early < kSamples / 6 && at(from - early - 1) - at(from - early) < 0.5f * back) {
+        ++early;
+    }
+    const float sample = length / kSamples;
+    return {sample * static_cast<float>(from), sample * static_cast<float>(best), sample * static_cast<float>(early)};
+}
+
+// Where a walk is in the first swing of each foot.
+struct Phase {
+    bool air = false; // the clip began with it in the air
+    float u = 1.0f;   // how far through; below 0, still planted
+};
+std::array<Phase, 2> phasesOf(const std::array<FirstStep::Swing, 2>& swings, double length, double entry, double played) {
+    std::array<Phase, 2> phase;
+    for (std::size_t s = 0; s < 2; ++s) {
+        const FirstStep::Swing& swing = swings[s];
+        if (swing.length <= 0.0f) {
+            continue;
+        }
+        const double into = wrapped(entry - swing.from, length);
+        const double since = played - entry;
+        if (into < 0.93 * swing.length) {
+            phase[s] = {true, static_cast<float>(since / (swing.length - into))};
+        } else {
+            const double until = std::max(wrapped(swing.from - entry, length) - swing.leaves, 0.0);
+            phase[s] = {false, static_cast<float>((since - until) / (swing.length + swing.leaves))};
+        }
+    }
+    return phase;
+}
+
+// The walk `memory` is of and how much of it is in the picture: another clip may already be taking over. Null for neither.
+const AnimationPlayer::Playing* walkOf(const FirstStepMemory& memory, const AnimationPlayer& player, const AnimationPlayer::Clock& clock,
+                                       double now, float& share) {
+    share = 1.0f;
+    if (memory.on && clock.current.state == memory.state && clock.blendStart == memory.since && now >= memory.since) {
+        return &clock.current;
+    }
+    if (memory.on && clock.previous.state == memory.state && clock.blendStart > memory.since && now >= clock.blendStart) {
+        share = 1.0f - player.blendWeight(now);
+        return share > 0.0f ? &clock.previous : nullptr;
+    }
+    return nullptr;
+}
+
+bool begins(const FirstStep& step, const FirstStepMemory& memory, const AnimationPlayer::Clock& clock, double now) {
+    if (!step.steps(clock.current.state) || clock.previous.state < 0 || step.steps(clock.previous.state)) {
+        return false;
+    }
+    const bool seen = memory.on && memory.since == clock.blendStart && memory.state == clock.current.state;
+    return !seen && now >= clock.blendStart && now - clock.blendStart <= kSeen;
+}
+
+double lengthOf(const AnimationPlayer& player, const std::vector<AnimationClip>& clips, int state) {
+    const std::uint32_t clip = player.states()[static_cast<std::size_t>(state)].clip;
+    return clip < clips.size() ? static_cast<double>(clips[clip].length()) : 0.0;
 }
 
 } // namespace
@@ -167,13 +227,25 @@ FirstStep findFirstStep(const Skeleton& skeleton, const std::vector<AnimationCli
     return out;
 }
 
-bool firstStepBegins(const FirstStep& step, const FirstStepMemory& memory, const AnimationPlayer& player, double now) {
+bool firstStepRemembers(const FirstStep& step, const FirstStepMemory& memory, const std::vector<AnimationClip>& clips,
+                        const AnimationPlayer& player, double now) {
     const AnimationPlayer::Clock clock = player.clock();
-    if (!step.steps(clock.current.state) || clock.previous.state < 0 || step.steps(clock.previous.state)) {
+    if (begins(step, memory, clock, now)) {
+        return true;
+    }
+    float share = 0.0f;
+    const AnimationPlayer::Playing* walk = memory.done ? nullptr : walkOf(memory, player, clock, now, share);
+    if (walk == nullptr) {
         return false;
     }
-    const bool seen = memory.on && memory.since == clock.blendStart && memory.state == clock.current.state;
-    return !seen && now >= clock.blendStart && now - clock.blendStart <= kSeen;
+    const double length = lengthOf(player, clips, walk->state);
+    if (length <= 0.0) {
+        return false;
+    }
+    const auto phase = phasesOf(step.swings[static_cast<std::size_t>(walk->state)], length, memory.entry, AnimationPlayer::elapsed(*walk, now));
+    return std::ranges::any_of(std::array<std::size_t, 2>{0, 1}, [&](std::size_t s) {
+        return !phase[s].air && !memory.lifted[s] && phase[s].u >= 0.0f && phase[s].u < 1.0f;
+    });
 }
 
 void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
@@ -182,49 +254,18 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         return;
     }
     const AnimationPlayer::Clock clock = player.clock();
-    const bool begins = firstStepBegins(step, memory, player, now);
-    // The walk the step belongs to, and how much of it is in the picture: another clip may already be taking over.
-    const AnimationPlayer::Playing* walk = nullptr;
+    const bool begun = begins(step, memory, clock, now);
     float share = 1.0f;
-    if (begins || (memory.on && clock.current.state == memory.state && clock.blendStart == memory.since && now >= memory.since)) {
-        walk = &clock.current;
-    } else if (memory.on && clock.previous.state == memory.state && clock.blendStart > memory.since && now >= clock.blendStart) {
-        walk = &clock.previous;
-        share = 1.0f - player.blendWeight(now);
-    }
-    if (walk == nullptr || share <= 0.0f) {
-        memory.on = false;
-        return;
-    }
-    const std::array<FirstStep::Swing, 2>& swings = step.swings[static_cast<std::size_t>(walk->state)];
-    const double played = AnimationPlayer::elapsed(*walk, now);
-    const std::uint32_t clip = player.states()[static_cast<std::size_t>(walk->state)].clip;
-    const double length = clip < clips.size() ? static_cast<double>(clips[clip].length()) : 0.0;
+    const AnimationPlayer::Playing* walk = begun ? &clock.current : walkOf(memory, player, clock, now, share);
+    const double length = walk != nullptr ? lengthOf(player, clips, walk->state) : 0.0;
     if (length <= 0.0) {
         memory.on = false;
         return;
     }
-
-    struct Phase {
-        bool air = false; // the clip began with it in the air
-        float u = 1.0f;   // how far through its first swing; below 0, still planted
-    };
-    std::array<Phase, 2> phase;
-    const double entry = begins ? AnimationPlayer::elapsed(*walk, clock.blendStart) : memory.entry;
-    for (std::size_t s = 0; s < 2; ++s) {
-        const FirstStep::Swing& swing = swings[s];
-        if (swing.length <= 0.0f) {
-            continue;
-        }
-        const double into = wrapped(entry - swing.from, length);
-        const double since = played - entry;
-        if (into < 0.93 * swing.length) {
-            phase[s] = {true, static_cast<float>(since / (swing.length - into))};
-        } else {
-            phase[s] = {false, static_cast<float>((since - wrapped(swing.from - entry, length)) / swing.length)};
-        }
-    }
-    if (!begins && phase[0].u >= 1.0f && phase[1].u >= 1.0f) {
+    const double played = AnimationPlayer::elapsed(*walk, now);
+    const double entry = begun ? AnimationPlayer::elapsed(*walk, clock.blendStart) : memory.entry;
+    const std::array<Phase, 2> phase = phasesOf(step.swings[static_cast<std::size_t>(walk->state)], length, entry, played);
+    if (!begun && phase[0].u >= 1.0f && phase[1].u >= 1.0f) {
         memory.done = true;
         return;
     }
@@ -236,7 +277,7 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         return glm::vec3(model[static_cast<std::size_t>(leg.foot)] * glm::vec4(leg.ball, 1.0f));
     };
     const glm::mat4 local = glm::inverse(world);
-    if (begins) {
+    if (begun) {
         memory = {.on = true, .since = clock.blendStart, .state = walk->state, .entry = entry};
         memory.heading = glm::normalize(glm::vec3(world[2]));
         for (std::size_t s = 0; s < 2; ++s) {
@@ -279,6 +320,13 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         } else {
             const float held = 1.0f - smooth(u / 0.8f);
             glm::vec3 by = glm::vec3(local * glm::vec4(memory.ball[s], 1.0f)) - ball;
+            if (u >= 0.0f && !memory.lifted[s]) {
+                memory.lifted[s] = true;
+                memory.off[s] = glm::mat3(world) * by;
+            }
+            if (memory.lifted[s]) {
+                by = glm::mat3(local) * memory.off[s];
+            }
             by -= up * glm::dot(up, by); // the ground under the body is the clip's floor
             turn = glm::angleAxis(turned * held * share, up);
             onto = ball + (by * held + up * (u > 0.0f ? kClear * reach * arc(u) : 0.0f)) * share;
@@ -294,23 +342,27 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         };
         const float limit = allowed(to);
         if (glm::distance(hip, to) > limit + 1e-6f * reach) {
-            glm::vec3 ahead = onto - to;
+            // About the line across the foot as it stood: over its toes, a foot's own would turn round.
+            glm::vec3 ahead = glm::mat3(local) * (memory.ball[s] - memory.ankle[s]);
             ahead -= up * glm::dot(up, ahead);
-            if (glm::length(ahead) > 1e-6f * reach) {
-                const glm::vec3 side = glm::normalize(glm::cross(up, ahead));
-                const glm::vec3 foot = to - onto;
+            ahead = glm::length(ahead) > 1e-6f * reach ? ahead : then;
+            const glm::vec3 side = glm::normalize(glm::cross(up, ahead));
+            const glm::vec3 foot = to - onto;
+            const auto across = [&](const glm::vec3& v) { return v - side * glm::dot(side, v); };
+            const glm::vec3 a = across(foot);
+            const glm::vec3 b = across(hip - onto);
+            // The roll that brings the heel nearest the hip, and of the ones up to it the least that is near enough.
+            float hi = std::clamp(std::atan2(glm::dot(side, glm::cross(a, b)), glm::dot(a, b)), 0.0f, kRoll);
+            const auto rolled = [&](float q) { return onto + glm::angleAxis(q, side) * foot; };
+            if (glm::distance(hip, rolled(hi)) <= limit) {
                 float lo = 0.0f;
-                float hi = kRoll;
-                const auto rolled = [&](float q) { return onto + glm::angleAxis(q, side) * foot; };
-                if (glm::distance(hip, rolled(hi)) <= limit) {
-                    for (int i = 0; i < 24; ++i) {
-                        const float mid = 0.5f * (lo + hi);
-                        (glm::distance(hip, rolled(mid)) > limit ? lo : hi) = mid;
-                    }
+                for (int i = 0; i < 24; ++i) {
+                    const float mid = 0.5f * (lo + hi);
+                    (glm::distance(hip, rolled(mid)) > limit ? lo : hi) = mid;
                 }
-                to = rolled(hi);
-                turn = glm::angleAxis(hi, side) * turn;
             }
+            to = rolled(hi);
+            turn = glm::angleAxis(hi, side) * turn;
             const float d = glm::distance(hip, to);
             if (d > most * reach) {
                 to = hip + (to - hip) * (most * reach / d);

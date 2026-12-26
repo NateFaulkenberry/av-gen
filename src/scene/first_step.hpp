@@ -23,8 +23,10 @@ namespace avgen::scene {
                                       const std::vector<AnimationState>& states, std::span<const std::string> feet,
                                       std::span<const std::string> walks);
 
-// Whether a walk that `player` began at or just before `now` is one `memory` has not seen: a seek poses that step.
-[[nodiscard]] bool firstStepBegins(const FirstStep& step, const FirstStepMemory& memory, const AnimationPlayer& player, double now);
+// Whether `now` is a moment `memory` has yet to take something from: a walk begins, or its planted foot is lifted. A seek poses
+// those steps and no others.
+[[nodiscard]] bool firstStepRemembers(const FirstStep& step, const FirstStepMemory& memory, const std::vector<AnimationClip>& clips,
+                                      const AnimationPlayer& player, double now);
 
 // Moves the legs of `pose`. `world` places the model's space in the world.
 void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,

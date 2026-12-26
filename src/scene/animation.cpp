@@ -706,7 +706,7 @@ std::uint64_t SkinnedRig::poseKey(double now, float hz) const {
     if (player.blending(t)) {
         return 0;
     }
-    if (firstStep != nullptr && ((firstStepMemory.on && !firstStepMemory.done) || firstStepBegins(now, hz))) {
+    if (firstStep != nullptr && ((firstStepMemory.on && !firstStepMemory.done) || firstStepRemembers(now, hz))) {
         return 0; // its feet are where this body stood
     }
     const int state = player.currentStateIndex();
@@ -752,9 +752,9 @@ bool SkinnedRig::adoptPose(const SkinnedRig& source, double now, float hz) {
     return true;
 }
 
-bool SkinnedRig::firstStepBegins(double now, float hz) const {
+bool SkinnedRig::firstStepRemembers(double now, float hz) const {
     return firstStep != nullptr && firstStep->usable() && !hasExternalPose && rootMotion.empty() &&
-           scene::firstStepBegins(*firstStep, firstStepMemory, player, sampleTime(now, hz));
+           scene::firstStepRemembers(*firstStep, firstStepMemory, clips, player, sampleTime(now, hz));
 }
 
 void SkinnedRig::rememberFirstStep(double now, float hz) {

@@ -185,12 +185,12 @@ void requireSame(const Stage& a, const Stage& b, const std::string& how) {
 } // namespace
 
 TEST_CASE("Setting off from standing, the feet stay on the ground they stand on", "[scene][animation][adr3253]") {
-    // Its first second of walking: the first foot is up and down again, and the other has left the ground.
+    // Until the planted foot leaves the ground: by then the first is up and down again. A foot that swings passes low in the walk too.
     for (const std::string name : {"stands", "turns", "pivots"}) {
         Stage without(document(false));
         Stage with(document(true));
-        const auto was = slides(without, name, 58, 100);
-        const auto is = slides(with, name, 58, 100);
+        const auto was = slides(without, name, 58, 91);
+        const auto is = slides(with, name, 58, 91);
         INFO(name << ": " << was[0] << " and " << was[1] << " m without, " << is[0] << " and " << is[1] << " m with");
         CHECK(std::max(was[0], was[1]) > 0.15f);
         CHECK(std::max(is[0], is[1]) < 0.07f);
@@ -227,6 +227,9 @@ TEST_CASE("Off, a character is posed by its clips and nothing else", "[scene][an
         off.tick();
         for (const std::string& name : kCast) {
             const scene::SkinnedRig& rig = off.rig(name);
+            if (rig.updateHz > 0.0f && i % 2 != 0) {
+                continue; // it holds the pose of the frame before
+            }
             const double now = scene::SkinnedRig::sampleTime(static_cast<double>(i) / off.fps, rig.updateHz);
             rig.player.evaluate(rig.clips, rig.skeleton, now, pose, scratch);
             REQUIRE(rig.firstStep == nullptr);

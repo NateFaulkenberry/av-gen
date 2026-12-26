@@ -4478,12 +4478,13 @@ public:
                 rig.posedByReplay = true;
             }
         }
-        // ADR-3253: where the feet stand on the step a walk begins, which nothing after it can say.
+        // ADR-3253: where the feet stand on the step a walk begins, and on the one that lifts the planted foot, which nothing after
+        // them can say.
         bool placed = writeOffsets;
         for (Slot& slot : slots_) {
             for (RigSlot& r : slot.rigs) {
                 SkinnedRig& rig = comp_.scene_.rigs[r.id];
-                if (slot.sink == nullptr || !rig.enabled || !rig.firstStepBegins(now, rig.rateFor(0.0f)) || !slot.sink->entity().active()) {
+                if (slot.sink == nullptr || !rig.enabled || !rig.firstStepRemembers(now, rig.rateFor(0.0f)) || !slot.sink->entity().active()) {
                     continue;
                 }
                 if (!offsetsApplied && !placed) {
