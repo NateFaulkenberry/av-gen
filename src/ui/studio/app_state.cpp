@@ -323,13 +323,15 @@ std::string notSavedText(const AppState& state, std::string_view running) {
     if (state.saving || running == "save" || running == "saveAs") {
         return {}; // a save is under way
     }
-    const char* doing = running == "import" ? "importing"
-                        : running == "open" || state.phase == AppPhase::Opening ? "opening a project"
+    // The flow the person started names itself first: a new project is also "opening" while it is made.
+    const char* doing = running == "import"  ? "importing"
+                        : running == "open"  ? "opening a project"
                         : running == "new"   ? "creating a project"
                         : running == "close" ? "closing the project"
                         : running == "check" ? "checking the project"
-                        : running.empty()    ? nullptr
-                                             : "busy";
+                        : state.phase == AppPhase::Opening ? "opening a project"
+                        : running.empty()                  ? nullptr
+                                                           : "busy";
     if (doing != nullptr) {
         return std::string("Not saved: Studio is still ") + doing + ". Try again when it finishes.";
     }

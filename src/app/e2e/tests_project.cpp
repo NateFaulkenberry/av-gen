@@ -722,44 +722,47 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
-        T t("project.save-during-import", "project", "Cmd+S while audio is being imported says that nothing was saved");
+        T t("project.save-during-import", "project",
+            "Cmd+S while a new project is still importing its music says that nothing was saved");
         t.home()
-            .screen("File > Import into Project...")
+            .screen("Home > New Project...")
             .component("Save, toasts")
-            .expect("pressing Cmd+S while a long file is being imported raises a toast naming the import")
+            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
             .tag("real-input")
             .step("Home", atHome, 20.0);
         fillNewProject(t, "Import Show");
-        t.click("Create", exactly(kNewProject, "Create"))
-            .step("the project opens",
-                  [](Driver& d) {
-                      return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project");
-                  },
-                  30.0)
-            .step("a long file to import",
-                  [](Driver& d) {
-                      std::error_code ec;
-                      const fs::path file = projectsFolder() / "long take.wav";
-                      fs::create_directories(file.parent_path(), ec);
-                      std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
-                      for (std::size_t i = 0; i < samples.size(); ++i) {
-                          samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
-                      }
-                      if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
-                          return StepResult::fail("could not write the file");
-                      }
-                      d.answerNextDialog(file.string());
-                      return StepResult::done();
-                  },
-                  60.0)
-            .step("File > Import", [](Driver& d) { return openMenuItem(d, "File", "Import into Project..."); })
+        t.step("a long song (the OS dialog's answer)",
+               [](Driver& d) {
+                   std::error_code ec;
+                   const fs::path file = projectsFolder() / "long take.wav";
+                   fs::create_directories(file.parent_path(), ec);
+                   std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
+                   for (std::size_t i = 0; i < samples.size(); ++i) {
+                       samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
+                   }
+                   if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
+                       return StepResult::fail("could not write the file");
+                   }
+                   d.answerNextDialog(file.string());
+                   return StepResult::done();
+               },
+               60.0)
+            .click("Add...", byId(kNewProject, "Add...##music"))
+            .frames("the answer arrives", 4)
+            .click("Create", exactly(kNewProject, "Create"))
             .key("Cmd+S", "Cmd+S")
             .waitFor("it says why",
                      [](Driver& d) {
-                         return toasted(d, "Not saved: Studio is still importing. Try again when it finishes.");
+                         return toasted(d, "Not saved: Studio is still creating a project. Try again when it finishes.");
                      },
-                     "the toast", 5.0)
-            .waitFor("the import ends", [](Driver& d) { return toasted(d, "Imported"); }, "the import", 120.0)
+                     "the toast", 10.0)
+            .step("the project is made and saved",
+                  [](Driver& d) {
+                      return d.projectOpen() && !d.store().session.dirty()
+                                 ? StepResult::done()
+                                 : StepResult::running("waiting for the new project");
+                  },
+                  120.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
                 return StepResult::done();

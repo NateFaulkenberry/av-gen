@@ -354,13 +354,14 @@ TEST_CASE("App state: a show comes from show.active, with its reasons and the GP
     CHECK(s.gpuLockHeld);
     CHECK_FALSE(s.gpuLockHolder.has_value());
     CHECK(showIndicatorText(s) == "Show: output, share");
-    // No project is replaced or imported into during a show; saving is still allowed.
+    // No project is replaced, imported into or saved during a show.
     CHECK_FALSE(s.open.enabled);
     CHECK_FALSE(s.newProject.enabled);
     CHECK_FALSE(s.close.enabled);
     CHECK_FALSE(s.import.enabled);
     CHECK_THAT(s.open.reason, ContainsSubstring("A show is running (output, share)"));
-    CHECK(s.save.enabled);
+    CHECK_FALSE(s.save.enabled);
+    CHECK_FALSE(s.saveAs.enabled);
 
     // The show-definition branch's performance reason, and another process holding the lock.
     j["show"]["reasons"] = {"performance"};
@@ -488,4 +489,8 @@ TEST_CASE("App state: during a show Save is refused like the rest, and each refu
     CHECK(notSavedText(s, "import") == "Not saved: Studio is still importing. Try again when it finishes.");
     CHECK(notSavedText(s, "check") == "Not saved: Studio is still checking the project. Try again when it finishes.");
     CHECK(notSavedText(s, "save").empty());
+    // Making a new project opens it on the way: what the person asked for is what is named.
+    s.phase = AppPhase::Opening;
+    CHECK(notSavedText(s, "new") == "Not saved: Studio is still creating a project. Try again when it finishes.");
+    CHECK(notSavedText(s, "") == "Not saved: Studio is still opening a project. Try again when it finishes.");
 }
