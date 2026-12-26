@@ -477,6 +477,37 @@ TEST_CASE("each shader edit is one undo step, and undo of a removal brings the l
     CHECK(rig.layer("tint") != nullptr);
 }
 
+TEST_CASE("undo of an edit to a layer that reads depth gives back its source, stage and value",
+          "[shader-layer-tool][api][undo][adr3330]") {
+    Rig rig("undodepth");
+    ui::EditHistory history;
+    const auto step = [&](const char* label, const char* tool, const json& args) {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        REQUIRE(rig.call(tool, args).success);
+        history.push(capture.finish(rig.engine, label));
+    };
+    const auto depth = [&] { return rig.layer("mist")->parsed.description.depth; };
+    step("Add layer", "shader.add", json{{"check", rig.passedCheck("mist", kMist)}});
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/mist/metres"}, {"value", 80.0}}).success);
+    step("Move layer", "shader.set", json{{"name", "mist"}, {"stage", "late"}});
+    step("Replace layer", "shader.add", json{{"check", rig.passedCheck("mist", kTint, "background")}});
+    REQUIRE(rig.layer("mist") != nullptr);
+    CHECK_FALSE(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Background);
+    REQUIRE(history.undo(rig.engine).ok()); // the replacement
+    CHECK(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Late);
+    CHECK(rig.layer("mist")->moduleSource.find("sceneDepthImage") != std::string::npos);
+    REQUIRE(rig.engine.params().find("shader/mist/metres") != nullptr);
+    CHECK(rig.engine.params().find("shader/mist/metres")->baseComponent(0) == Approx(80.0f));
+    REQUIRE(history.undo(rig.engine).ok()); // the move
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Post);
+    REQUIRE(history.redo(rig.engine).ok());
+    REQUIRE(history.redo(rig.engine).ok());
+    CHECK_FALSE(depth());
+}
+
 TEST_CASE("a rolled-back transaction takes the layer out and its new file with it", "[shader-layer-tool][api][undo]") {
     Rig rig("rollback");
     const auto begun = rig.call("transaction.begin", json{{"label", "look"}});
