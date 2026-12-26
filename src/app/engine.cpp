@@ -665,6 +665,9 @@ void Engine::ensureControlSource() {
     auto* control = dynamic_cast<signals::ControlSource*>(existing);
     for (const auto& channel : controlHub_.map().channels()) {
         control->addChannel(channel.name, channel.event);
+        if (channel.bound) {
+            control->setEventChannel(channel.name, channel.event); // ADR-3321: a saved kind may be wrong
+        }
         if (!channel.event) {
             control->setRest(channel.name, channel.rest); // ADR-1612 (0 when undeclared: as before)
         }
