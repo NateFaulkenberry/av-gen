@@ -12802,12 +12802,19 @@ void Composition::applyParameters() {
         const AuthoredLight& a = authoredLights_[i];
         PunctualLight& light = scene_.lights[lightIndex];
         const Transform& world = ranges_[nodeIndex].world;
-        light.position = transformPoint(world, a.light.position);
-        light.direction = transformDirection(world, a.light.direction);
+        // ADR-3355: from the values just applied above, in the node's frame, so a route or a key on a riding light
+        // still moves it; the authored ones only where there is no parameter to have applied.
+        const bool applied = i < authoredLightParams_.size();
+        light.position = transformPoint(world, applied ? light.position : a.light.position);
+        light.direction = transformDirection(world, applied ? light.direction : a.light.direction);
         light.up = transformDirection(world, a.light.up);
         // A hidden node's light goes out with it, which is what hiding a lamp means -- the same
         // rule, in the same words, as the asset lights ten lines up.
-        light.intensity = nodeVisible(*nodes_[nodeIndex]) ? a.light.intensity : 0.0f;
+        if (!nodeVisible(*nodes_[nodeIndex])) {
+            light.intensity = 0.0f;
+        } else if (!applied) {
+            light.intensity = a.light.intensity;
+        }
     }
 
     // Own material programs: finals into the scene copies.
