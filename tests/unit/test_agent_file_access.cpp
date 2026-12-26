@@ -502,8 +502,11 @@ TEST_CASE("No agent reads a take's audio: the launch rules, the art agent's guar
     CHECK_FALSE(take::isTakeAudio("/p/takes/night/take.json"));
     CHECK_FALSE(take::isTakeAudio("/p/assets/audio.wav"));
 
-    ai::ClaudeLaunchConfig c;
-    c.projectDir = "/Users/someone/Projects/Tide";
+    ai::ClaudeSessionConfig c;
+    c.executable = "/usr/local/bin/claude";
+    c.configDir = "/acc";
+    c.projectDir = "/projects/Tide";
+    c.projectKey = "p";
     c.roleText = "role";
     const auto argv = ai::claudeArguments(c, "/run/mcp.json", "11111111-1111-4111-8111-111111111111", std::nullopt);
     CHECK(at(argv, "--disallowedTools").find("Read(//**/takes/*/audio.wav)") != std::string::npos);
