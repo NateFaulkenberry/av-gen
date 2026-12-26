@@ -14,6 +14,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -111,7 +112,7 @@ TEST_CASE("Results are grouped by the iteration that made them, newest first, th
     const json result{{"outputs", json::array({output("a", "capture", "2026-11-30T10:35:00Z",
                                                       json::array({file("/p/a.png")})),
                                                output("b", "sequence", "2026-11-30T10:20:00Z",
-                                                      json::array({file("/p/b/f1.png", true, 1)})),
+                                                      json::array({file("/p/b/f1.png", true, 1), file("/p/b/f2.png", true, 2)})),
                                                output("c", "capture", "2026-11-30T10:05:00Z",
                                                       json::array({file("/p/c.png")})),
                                                output("d", "capture", "2026-11-30T10:10:00Z",
@@ -205,4 +206,66 @@ TEST_CASE("A fetched texture set is a result card: its colour map, the site it c
     CHECK(cards[0].at == "2026-12-21T15:00:00Z");
     CHECK(cards[0].job == "ref:references/textures/moss 2k/Moss_Color.png");
     fs::remove_all(project);
+}
+
+TEST_CASE("a render of one picture is a still, however it was asked for", "[ui][create][results][still]") {
+    const json result{
+        {"outputs",
+         json::array({// render.start over a one-frame range: kind "sequence", one PNG in a folder named for the render
+                      output("one", "sequence", "2026-11-30T10:01:00Z",
+                             json::array({file("/p/renders/hero-shot/frame_000000.png", true, 0)})),
+                      // two frames are a clip and still play
+                      output("two", "sequence", "2026-11-30T10:02:00Z",
+                             json::array({file("/p/renders/wave/frame_000000.png", true, 0),
+                                          file("/p/renders/wave/frame_000001.png", true, 1)})),
+                      // a video of one frame stays a clip
+                      output("video", "sequence", "2026-11-30T10:03:00Z", json::array({file("/p/renders/one-frame.mp4")})),
+                      // one PNG whose file is gone is still a still, shown as missing
+                      output("gone", "sequence", "2026-11-30T10:04:00Z",
+                             json::array({file("/p/renders/lost/frame_000000.png", false, 0)})),
+                      // a video next to one PNG is a clip
+                      output("both", "sequence", "2026-11-30T10:05:00Z",
+                             json::array({file("/p/renders/both/frame_000000.png", true, 0), file("/p/renders/both/out.mp4")}))})}};
+    const std::vector<ResultCard> cards = parseOutputs(result);
+    REQUIRE(cards.size() == 5);
+    const auto find = [&](const char* job) -> const ResultCard& {
+        for (const ResultCard& c : cards) {
+            if (c.job == job) {
+                return c;
+            }
+        }
+        FAIL("no card for " << job);
+        return cards.front();
+    };
+    const ResultCard& one = find("one");
+    CHECK(one.kind == ResultKind::Still);
+    CHECK_FALSE(one.sequence);
+    CHECK(one.video.empty()); // nothing to play
+    CHECK(one.image == "/p/renders/hero-shot/frame_000000.png");
+    CHECK(one.title == "hero-shot"); // the folder's name, not frame_000000 on every card
+    CHECK(one.present);
+    CHECK(find("two").kind == ResultKind::Clip);
+    CHECK(find("two").sequence);
+    CHECK(find("two").frames == 2);
+    CHECK(find("video").kind == ResultKind::Clip);
+    CHECK(find("video").video == "/p/renders/one-frame.mp4");
+    const ResultCard& gone = find("gone");
+    CHECK(gone.kind == ResultKind::Still);
+    CHECK_FALSE(gone.present);
+    CHECK(gone.title == "lost");
+    CHECK(find("both").kind == ResultKind::Clip);
+
+    // the filters: the one picture is in Stills and not in Clips
+    const auto jobsOf = [&](ResultFilter f) {
+        std::vector<std::string> jobs;
+        for (const ResultGroup& g : groupResults(parseOutputs(result), {}, f, {})) {
+            for (const ResultCard& c : g.cards) {
+                jobs.push_back(c.job);
+            }
+        }
+        std::sort(jobs.begin(), jobs.end());
+        return jobs;
+    };
+    CHECK(jobsOf(ResultFilter::Stills) == std::vector<std::string>{"gone", "one"});
+    CHECK(jobsOf(ResultFilter::Clips) == std::vector<std::string>{"both", "two", "video"});
 }

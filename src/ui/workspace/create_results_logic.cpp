@@ -267,6 +267,7 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         const nlohmann::json* first = nullptr;
         std::int64_t firstFrame = 0;
         bool anyPresent = false;
+        int pngFiles = 0;
         for (const nlohmann::json& f : *files) {
             if (!f.is_object()) {
                 continue;
@@ -276,6 +277,7 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
                 anyPresent = true;
             }
             if (endsWith(path, ".png")) {
+                ++pngFiles;
                 const std::int64_t frame = f.value("frame", std::int64_t{0});
                 if (first == nullptr || frame < firstFrame) {
                     first = &f;
@@ -291,6 +293,13 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
             c.image = str(*first, "path");
             c.imageHash = str(*first, "sha256");
         }
+        // A render of one picture (a one-frame range written as PNG) is a still, not a clip of one frame: nothing to play.
+        // Two or more PNGs stay a sequence, and a video stays a clip. It keeps its folder's name: every one would be
+        // called frame_000000 otherwise.
+        const bool onePicture = c.kind == ResultKind::Clip && c.video.empty() && pngFiles == 1;
+        if (onePicture) {
+            c.kind = ResultKind::Still;
+        }
         // A rendered image sequence plays in the viewer like a video: it is named by its first frame.
         c.sequence = c.kind == ResultKind::Clip && c.video.empty() && !c.image.empty();
         if (c.sequence) {
@@ -298,8 +307,9 @@ std::vector<ResultCard> parseOutputs(const nlohmann::json& result) {
         }
         const std::string named = !c.image.empty() ? c.image : !c.video.empty() ? c.video : str(files->front(), "path");
         const std::filesystem::path p(named);
-        c.title = c.kind == ResultKind::Clip && (c.video.empty() || c.sequence) ? p.parent_path().filename().string()
-                                                                 : p.stem().string();
+        c.title = (c.kind == ResultKind::Clip && (c.video.empty() || c.sequence)) || onePicture
+                      ? p.parent_path().filename().string()
+                      : p.stem().string();
         if (c.title.empty()) {
             c.title = c.job;
         }
