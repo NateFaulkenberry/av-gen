@@ -1,0 +1,21 @@
+# ADR-3343: A show is drawn with the film's camera, at the output's shape
+
+- Status: Accepted. Supersedes ADR-2424 (the Output preview's small copy and its 0.2 ms budget).
+- Code: `app/application.cpp` (`showInProgress`, `performPreviewView`, the live target's size), `ui/studio/perform_preview.*`,
+  `ui/workspace/perform_workspace.*`.
+- Tests: `tests/unit/test_ui_perform_preview.cpp`, `src/app/e2e/tests_perform.cpp`.
+
+## Context
+
+With no output or share open, Perform drew through the editor's own movable viewpoint, at the editor canvas's aspect, and showed a
+copy of at most 640x360 stretched over the panel. What it showed was not what the audience would see.
+
+## Decision
+
+1. In the Perform workspace and in performance mode the view is the film's, and no gesture, fly key or glide moves a camera.
+   The person's viewpoint choice and pose are not touched; they are there when the show is left. `camera/*` is never written.
+2. In Perform the live target has the project's output frame shape: the Output picture's pixels, never above the frame, and the
+   whole frame while an output or a share is shown it. A running projection sizes it to its window, as before. The size is kept
+   while the panel changes a little, so the renderer's targets are not rebuilt for a line of text.
+3. The Output picture is the live target itself: no copy, no pass, no budget. A film frame of the right shape must have been
+   drawn first; until then it says it is waiting.

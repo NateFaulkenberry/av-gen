@@ -1532,7 +1532,6 @@ Application::~Application() {
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
     setup_.reset();   // ADR-2426
     perform_.reset(); // ADR-2416: it calls through the operator's client
-    performPreview_.reset();
     performerPort_.reset();
     performController_.reset();
     render_.reset();  // ADR-2398: likewise
@@ -2178,7 +2177,7 @@ void Application::initPerformWorkspace() {
     h.modals = &shell_.modals();
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
-    h.preview = [this] { return performPreviewView(); };
+    h.preview = [this](float w, float hgt) { return performPreviewView(w, hgt); };
     h.setRung = [this](std::size_t choice) {
         settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
         saveSettings(); // serviceLiveQuality applies it on the next frame
@@ -2275,92 +2274,36 @@ void Application::initShowSetup() {
         });
 }
 
-// ADR-2424 (F-4). Asked while Perform draws its body. Decides from the live state whether the preview may run, and arms the
-// refresh `servicePerformPreview` does after the frame's submit.
-ui::studio::PreviewView Application::performPreviewView() {
+// ADR-3343. Asked while Perform draws its body: the Output picture is the live target itself.
+ui::studio::PreviewView Application::performPreviewView(float maxWidth, float maxHeight) {
+    const float scale = std::max(window_->pixelScale(), 1e-3f);
+    performPanelPixels_ = {static_cast<std::uint32_t>(std::max(0.0f, maxWidth * scale)),
+                           static_cast<std::uint32_t>(std::max(0.0f, maxHeight * scale))};
+    previewArmed_ = true;
+    ui::studio::PreviewView v;
+    const RenderSettings& frame = engine_->renderSettings();
+    v.frame = {frame.width, frame.height};
     ui::studio::PreviewInputs in;
     in.outputsOpen = outputs_.openCount();
-    if (in.outputsOpen > 0) {
-        for (std::size_t i = 0; i < outputs_.outputs().size(); ++i) {
-            if (outputs_.outputs()[i]->open()) {
-                in.firstOutputNumber = i + 1;
-                break;
-            }
+    for (std::size_t i = 0; i < outputs_.outputs().size() && in.firstOutputNumber == 0; ++i) {
+        if (outputs_.outputs()[i]->open()) {
+            in.firstOutputNumber = i + 1;
         }
     }
-    in.overBudget = previewBudget_.over();
-    in.hasFrame = performPreview_ != nullptr && performPreview_->hasFrame();
-    ui::studio::PreviewView v;
+    in.pictureReady = drawnFilm_ && finalView_ &&
+                      (options_.canvasSize || ui::studio::sameShape({finalWidth_, finalHeight_}, v.frame));
     v.decision = ui::studio::decidePreview(in);
-    previewDecision_ = v.decision;
-    previewArmed_ = true;
-    if (v.decision.mode == ui::studio::PreviewMode::Live && performPreview_ != nullptr) {
-        v.texture = performPreview_->textureId();
-        v.width = performPreview_->width();
-        v.height = performPreview_->height();
-        v.cost = previewBudget_.recent();
+    if (v.decision.mode == ui::studio::PreviewMode::Live) {
+        v.texture = reinterpret_cast<std::uint64_t>(finalView_.Get());
+        v.width = finalWidth_;
+        v.height = finalHeight_;
     }
     return v;
 }
 
-void Application::servicePerformPreview() {
-    const bool armed = previewArmed_;
-    previewArmed_ = false;
-    if (!armed) {
-        // Perform is not showing (or no show): nothing is kept alive for it, and the next show starts clean.
-        if (performPreview_ != nullptr && performPreview_->hasFrame()) {
-            performPreview_->release();
-            imgui_->forgetCachedTextures();
-        }
-        previewBudget_.reset();
-        previewMeasureFrames_ = 0;
-        return;
-    }
-    ++previewFrame_;
-    if (performPreview_ == nullptr) {
-        // Measurement only: TIMING times the pass on the GPU (a timestamp readback the show never does); OFF skips the
-        // refresh, so the same run gives the frame interval without the preview.
-        const bool timing = std::getenv("AVGEN_PERFORM_PREVIEW_TIMING") != nullptr;
-        previewOff_ = std::getenv("AVGEN_PERFORM_PREVIEW_OFF") != nullptr;
-        previewMeasure_ = timing || previewOff_;
-        performPreview_ = std::make_unique<PerformPreview>(*context_, *mapper_, timing);
-    }
-    if (previewMeasure_) {
-        previewFrameMsLog_.push_back(performFrameMs_);
-        ++previewMeasureFrames_;
-    }
-    if (!previewOff_ && previewDecision_.shouldRefresh(previewFrame_) && finalView_ && finalTexture_) {
-        const PerformPreview::Refresh r = performPreview_->refresh(finalView_, finalWidth_, finalHeight_);
-        if (r.resized) {
-            imgui_->forgetCachedTextures();
-        }
-        if (r.encoded) {
-            const double lastGpu = performPreview_->gpuMs();
-            const double total = r.cpuMs + (lastGpu > 0.0 ? lastGpu : 0.0);
-            if (previewMeasure_) {
-                previewCpuMs_.push_back(r.cpuMs);
-                if (lastGpu >= 0.0) {
-                    previewGpuMs_.push_back(lastGpu);
-                }
-                previewTotalMs_.push_back(total);
-            }
-            // The caption reads this window; a measuring run fills it too but never latches (it reports whatever it costs).
-            previewBudget_.add(total, !previewMeasure_);
-        }
-    }
-    performPreview_->collect();
-    if (previewMeasure_ && !previewMeasureLogged_ && previewMeasureFrames_ >= 600) {
-        previewMeasureLogged_ = true;
-        const auto line = [](const char* name, const std::vector<double>& v) {
-            const ui::studio::CostSummary s = ui::studio::summarise(v);
-            log::info("perform preview {}: {} samples, median {:.4f} ms, p99 {:.4f} ms, max {:.4f} ms", name, s.samples,
-                      s.median, s.p99, s.max);
-        };
-        line("cpu (encode+submit)", previewCpuMs_);
-        line("gpu (pass)", previewGpuMs_);
-        line("total per refresh", previewTotalMs_);
-        line("frame interval", previewFrameMsLog_);
-    }
+bool Application::showInProgress() const {
+    return store_ != nullptr && (store_->workspace.current == ui::shell::WorkspaceId::Perform ||
+                                 store_->show.performanceMode);
 }
 
 ui::studio::MonitorInputs Application::performMonitorInputs() {
@@ -6509,7 +6452,7 @@ scene::ViewportView Application::effectiveViewportView() const {
     // saved Output Frame mode used to pin their canvas to the film unseen: the viewpoint menu and the fly keys did nothing.
     if (ui::viewportShowsFilm(viewportView_.showsFilm(),
                               panel_ != nullptr && !viewportKeepsFilm() && ui::modeShowsOutputFrame(panel_->preview.mode),
-                              outputs_.openCount() > 0 || share_.isOpen(),
+                              outputs_.openCount() > 0 || share_.isOpen() || showInProgress(),
                               /*hasComposition=*/true)) {
         return {};
     }
@@ -6577,7 +6520,7 @@ CameraPose Application::viewportPose() const {
 }
 
 void Application::setViewportPose(const CameraPose& pose) {
-    if (engine_ == nullptr) {
+    if (engine_ == nullptr || showInProgress()) { // ADR-3343: nothing moves a camera while the show is on
         return;
     }
     const scene::ViewportView view = effectiveViewportView();
@@ -6626,7 +6569,7 @@ void Application::setViewportPose(const CameraPose& pose) {
 }
 
 void Application::ensureFreeCamera(bool deliberate) {
-    if (engine_ == nullptr) {
+    if (engine_ == nullptr || showInProgress()) {
         return;
     }
     // **ADR-391: off the path of an ordinary drag.**
@@ -7060,6 +7003,11 @@ void Application::serviceViewportMotion() {
                          : std::min(std::chrono::duration<float>(now - lastMotionTick_).count(), 0.1f);
     lastMotionTick_ = now;
     if (engine_ == nullptr) {
+        return;
+    }
+    if (showInProgress()) {
+        flyKeys_ = 0;
+        viewportGlide_.cancel();
         return;
     }
     if (flyKeys_ != 0 && !viewportKeysLive()) {
@@ -8589,6 +8537,22 @@ int Application::runLive() {
             cw = previewExtent.width;
             ch = previewExtent.height;
         }
+        // ADR-3343: in Perform the live target is what the audience is shown: the project's output frame shape, at the
+        // Output picture's pixels, or the whole frame when an output or a share takes it.
+        if (store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Perform) {
+            const RenderSettings& frame = engine_->renderSettings();
+            const bool published = share_.isOpen() || outputs_.openCount() > 0;
+            const ui::studio::PreviewSize wanted = ui::studio::performTargetSize(
+                {frame.width, frame.height}, performPanelPixels_.width, performPanelPixels_.height, published);
+            const ui::studio::PreviewSize current{renderWidth_, renderHeight_};
+            if (wanted.width > 0 && !(published ? current == wanted : ui::studio::keepTarget(current, wanted))) {
+                cw = wanted.width;
+                ch = wanted.height;
+            } else if (renderWidth_ > 0) {
+                cw = renderWidth_;
+                ch = renderHeight_;
+            }
+        }
         // ADR-2363: a pinned canvas is exactly what it says, whatever the window, the layout, the render scale or the
         // output frame. The panel letterboxes the picture at this aspect, so a click still resolves to its pixel.
         if (options_.canvasSize) {
@@ -8774,7 +8738,7 @@ int Application::runLive() {
                 } else if (engine_->composition() == nullptr) {
                     panel_->viewportViewNote = "this scene has one fixed camera";
                 } else {
-                    panel_->viewportViewNote = "an output or share is presenting this frame";
+                    panel_->viewportViewNote = showInProgress() ? "a show is on" : "an output or share is presenting this frame";
                 }
             }
         }
@@ -8957,6 +8921,7 @@ int Application::runLive() {
         // `update`, so a mode pushed after it would be one frame late -- which is exactly long
         // enough for a click to be picked against the previous frame's camera.
         applyViewportView();
+        appliedFilm_ = effectiveViewportView().showsFilm();
         {
             const std::uint64_t allocsBefore = core::allocCounters().allocations;
             const auto updateStart = std::chrono::steady_clock::now();
@@ -9235,6 +9200,7 @@ int Application::runLive() {
             }
             // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
+            drawnFilm_ = appliedFilm_;
             ++worldFramesDrawn_;
             const double recordMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordStart).count();
@@ -9297,7 +9263,7 @@ int Application::runLive() {
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
-        servicePerformPreview(); // ADR-2424: after the frame's own submit, so it copies the finished frame
+        previewArmed_ = false;
         // The editor, as a picture. After Submit so Dear ImGui's draw has actually happened, and
         // before `present()` because the swapchain texture is only ours until then. This is the one
         // capture that contains the interface: `--capture` re-renders the scene and shows the world

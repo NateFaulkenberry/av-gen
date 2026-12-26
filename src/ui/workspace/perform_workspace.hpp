@@ -61,8 +61,8 @@ struct PerformHost {
     std::function<studio::SetListView()> setList;
     std::function<void(int index)> cue;
     std::function<void(int delta)> step; // -1 previous, +1 next
-    // ADR-2424 (F-4): the output preview's decision and small texture, asked once a frame while Perform shows.
-    std::function<studio::PreviewView()> preview;
+    // ADR-3343: the Output picture, asked once a frame while Perform shows, with the room it has (points).
+    std::function<studio::PreviewView(float maxWidth, float maxHeight)> preview;
     kit::ModalPolicy* modals = nullptr;
 };
 
