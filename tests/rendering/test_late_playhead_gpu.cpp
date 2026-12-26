@@ -431,7 +431,7 @@ TEST_CASE("a project closed, or the app quit, in the middle of a replay does not
           }) < 2.0);
 }
 
-TEST_CASE("a show that starts in the middle of a replay holds it, and it goes on after", "[gpu][api][late-playhead][adr3354]") {
+TEST_CASE("a show that starts in the middle of a replay holds it, it goes on after, and a save gets through", "[gpu][api][late-playhead][adr3354]") {
     Rig rig("show");
     bool on = false;
     rig.host->local().setShowState([&on] {
@@ -442,8 +442,26 @@ TEST_CASE("a show that starts in the middle of a replay holds it, and it goes on
         rig.drive("render.start", lateRange(9000.0, "ref")).record.at("result").at("sequenceHash");
     const std::string id = rig.start("render.start", lateRange(9000.0, "held"));
     rig.untilReplaying(id);
+    // A save is written, or refused with a reason. `edit` names something only a file written now can hold.
+    const auto save = [&](const std::string& edit) {
+        rig.require("signal.create_source", json{{"kind", "lfo"}, {"name", edit}});
+        const api::CallResult r = rig.session->call("project.save", json::object());
+        std::ifstream in(rig.root / "late.json");
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        INFO(edit << ": " << r.toWire().dump().substr(0, 1000));
+        CHECK((text.find(edit) != std::string::npos) == r.success);
+        if (!r.success) {
+            REQUIRE(r.error.has_value());
+            CHECK_FALSE(r.error->message.empty());
+        }
+        return r.success;
+    };
+    CHECK(save("while_replaying"));
+    CHECK(rig.phase(id).find("replaying to") != std::string::npos); // it did not wait for the replay, nor end it
     on = true;
     rig.host->updateShow();
+    (void)rig.host->stepJobs();
+    WARN("a save during the show: " << (save("during_the_show") ? "written" : "refused, with a reason"));
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(12); // several times what is left of it
     while (std::chrono::steady_clock::now() < until) {
         (void)rig.host->stepJobs();
@@ -452,6 +470,7 @@ TEST_CASE("a show that starts in the middle of a replay holds it, and it goes on
     CHECK(rig.phase(id).find("show") != std::string::npos);
     on = false;
     rig.host->updateShow();
+    CHECK(save("right_after_the_show"));
     (void)rig.host->stepJobs();
     (void)rig.host->stepJobs();
     CHECK(rig.phase(id).find("replaying to 2:30:00") != std::string::npos); // it had not gone on behind the show
