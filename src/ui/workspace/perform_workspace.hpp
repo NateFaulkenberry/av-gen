@@ -63,6 +63,8 @@ struct PerformHost {
     std::function<void(int delta)> step; // -1 previous, +1 next
     // ADR-2424 (F-4): the output preview's decision and small texture, asked once a frame while Perform shows.
     std::function<studio::PreviewView()> preview;
+    // ADR-3342: the status bar's line about playing while the assistant works; Perform has no status bar.
+    std::function<std::string()> playingLine;
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -72,6 +74,8 @@ public:
                      studio::EnginePerformerPort& port)
         : client_(&client), store_(&store), controller_(&controller), port_(&port), controls_(port) {}
     PerformHost host;
+    // The playing line as last drawn here ("" when none).
+    [[nodiscard]] const std::string& shownPlayingLine() const { return playingShown_; }
 
     // The Perform command: the Go-live sheet (or, with nothing to decide, straight in). Does nothing in Perform.
     void requestGoLive();
@@ -94,6 +98,7 @@ public:
     void putRidesBack();
 
 private:
+    std::string playingShown_;
     void perform(const studio::GoLiveStep& step);
     void begin();      // performance mode came on
     void ended();      // it went off

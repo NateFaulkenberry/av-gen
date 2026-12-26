@@ -85,6 +85,7 @@ void addSceneTests(std::vector<TestDef>& out);
 void addAssetTests(std::vector<TestDef>& out);
 void addRenderTests(std::vector<TestDef>& out);
 void addRegressTests(std::vector<TestDef>& out);
+void addPlayingTests(std::vector<TestDef>& out);
 void addInventoryTests(std::vector<TestDef>& out);
 void addEdgeTests(std::vector<TestDef>& out);
 void addDropdownTests(std::vector<TestDef>& out);

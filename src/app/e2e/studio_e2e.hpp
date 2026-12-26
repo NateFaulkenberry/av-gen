@@ -192,6 +192,9 @@ public:
 
     // ---- what a step can read ----
     [[nodiscard]] Application& app() { return app_; }
+    // ADR-3342: the line about playing while the assistant works, as the status bar was given it and as Perform drew it.
+    [[nodiscard]] std::string statusPlayingLine() const;
+    [[nodiscard]] std::string performPlayingLine() const;
     // Studio's parts a test reads (the driver is the Application's friend; the tests are not).
     [[nodiscard]] ui::studio::StudioStore& store();
     [[nodiscard]] ui::shell::StudioShell& shell();

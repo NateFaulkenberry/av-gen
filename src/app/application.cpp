@@ -3630,6 +3630,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
     facts.playingLine = playingStatusLine();
+    playingLineShown_ = facts.playingLine;
     shell_.draw(host, facts);
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
