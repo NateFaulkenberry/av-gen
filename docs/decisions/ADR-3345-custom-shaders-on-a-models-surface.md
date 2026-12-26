@@ -1,6 +1,6 @@
 # ADR-3345: Custom shaders on a model's surface
 
-Status: proposed (design only; nothing is built)
+Status: accepted for version 1; not built yet. Movement and scattered copies are not part of it.
 
 ## Decision in short
 
@@ -18,12 +18,16 @@ one for skinned, each only if used. Its transparency and sidedness come from the
 - **Compile time:** a program variant recompiles the same shader, and those took 1 to 46 s cold and 12 to 20 ms once cached (ADR-1812, ADR-1815). Metal compiles two at a time, so eight new materials could
   take minutes, once per machine.
 - **Memory:** not measured anywhere in the code or records. Step 1 measures it, and the limit of eight stands or falls on it.
-- **Feature switches:** program variants are rebuilt when the scene starts using, say, fog. Custom ones are built with every lighting feature on, so a show never waits for that. It costs GPU time:
-  5.6 ms a frame in the worst scene measured. Step 1 measures it for one model.
+- **Feature switches:** program variants are rebuilt when the scene starts using, say, fog. Custom ones are built with every lighting feature on, so a show never waits for that. The worst
+  measured cost of that is 5.6 ms a frame. Step 1 measures it on a model that fills the picture and on a small one, against the same material with only the scene's features. If the gap is over about 1 ms,
+  the proposal becomes: build for the scene's features, rebuild in the background when they change, and keep the last good version meanwhile.
 
 **Live.** A new material shows the model's plain material until its pipeline lands; a changed one keeps its last good version. The compile runs in the background, but the first cold variant on a machine
-also stopped the picture for about 1.1 s when measured. So the tools are held during a show, as for shader layers, and opening a project builds every custom material before the show starts. An offline
+also stopped the picture for about 1.1 s when measured. So the tools are held during a show, as for shader layers, and opening a project starts building every custom material. An offline
 render waits for all of them before its first frame, and stops with the material's name if one fails.
+
+**Opening a project that is not cached.** It opens at once, with plain materials. A progress line says how many custom materials are left. Pressing Play in live mode before they are ready warns that they
+show plain until then, and that the picture may stop briefly.
 
 ## Inputs and binding space
 
@@ -73,6 +77,12 @@ materials are drawn solid there today, so a see-through custom material is refus
   spread through bloom.
 - **Not reached:** shadows and cutouts follow the model's own shape and texture. Glass refraction and the extra glossy reflection pass skip a custom material, which keeps environment reflections.
 - **Path-traced and hybrid renders:** they cannot run it. They use the plain material, and the render says which materials were replaced.
+
+## What version 1 cannot do, and how it says so
+
+The skill and the tool text state it plainly: the outline does not move, and scattered copies and path-traced renders use the plain material. The tools never let that pass in silence. Putting a custom
+material on a scatter layer is refused with the reason. A path-traced or hybrid render names the materials it replaced, before it starts and in its result. `list` gives each material's state: ready,
+building, or failed with the plain or last good version showing.
 
 ## Tools, preview, undo, save, export
 
