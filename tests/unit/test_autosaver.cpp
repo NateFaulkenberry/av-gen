@@ -44,6 +44,7 @@ struct Rig {
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
         s = std::move(*made);
+        s->pump(); // this thread is the one the tools run on
         ok("project.create", {{"path", "show/show.json"}, {"scene", "empty"}});
         ok("project.save", json::object());
         saver = std::make_unique<app::Autosaver>(engine, root / "prefs");
@@ -69,12 +70,20 @@ struct Rig {
     fs::path project() const { return engine.projectPath(); }
     fs::path scene() const { return project().parent_path() / "show.scene.json"; }
     fs::path recovery() const { return project().parent_path() / "show.recovery.json"; }
-    void edit(const std::string& light) {
-        ok("document.patch",
-           {{"document", "scene"},
+    void edit(const std::string& light, const std::string& transaction = {}) {
+        api::CallOptions options;
+        if (!transaction.empty()) {
+            options.transaction = transaction;
+        }
+        const api::CallResult r = s->call(
+            "document.patch",
+            {{"document", "scene"},
             {"patch", json::array({{{"op", "add"},
                                     {"path", "/lights"},
-                                    {"value", json::array({{{"name", light}, {"type", "point"}, {"intensity", 4.0}}})}}})}});
+                                    {"value", json::array({{{"name", light}, {"type", "point"}, {"intensity", 4.0}}})}}})}},
+            options);
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
     }
 };
 
@@ -190,7 +199,7 @@ TEST_CASE("undoing back to the last save puts that save back in the files", "[au
     const std::string savedScene = read(rig.scene());
     const api::CallResult begun = rig.s->call("transaction.begin", {{"label", "a change taken back"}});
     REQUIRE(begun.success);
-    rig.edit("passing");
+    rig.edit("passing", begun.result.at("id").get<std::string>());
     rig.tick(400.0);
     REQUIRE((read(rig.project()) + read(rig.scene())).find("passing") != std::string::npos);
     rig.ok("transaction.rollback", {{"id", begun.result.at("id")}});
