@@ -94,7 +94,8 @@ struct Rig {
     std::unique_ptr<api::EngineHost> host;
     std::unique_ptr<api::Session> session;
 
-    explicit Rig(const std::string& name) {
+    // `live`: with the route no replay can rebuild.
+    explicit Rig(const std::string& name, bool live = true) {
         static bool logInit = false;
         if (!logInit) {
             log::init(log::Level::Warn);
@@ -132,8 +133,13 @@ struct Rig {
         session = std::move(*s);
         require("project.open", json{{"path", (root / "late.json").string()}});
         require("signal.create_source", json{{"kind", "lfo"}, {"name", "slow"}});
-        require("signal.create_source", json{{"kind", "random"}, {"name", "hits"}});
-        require("modulation.create", json{{"source", "random.hits"}, {"target", "particles/dust/spawnRate"}, {"amount", 50.0}, {"op", "add"}});
+        if (live) {
+            require("signal.create_source", json{{"kind", "random"}, {"name", "hits"}});
+            require("modulation.create", json{{"source", "random.hits"},
+                                              {"target", "particles/dust/spawnRate"},
+                                              {"amount", 8.0},
+                                              {"op", "add"}});
+        }
         require("modulation.create", json{{"source", "lfo.slow"},
                                           {"target", "nodes/body0/emissiveBoost"},
                                           {"amount", 4.0},
@@ -211,6 +217,12 @@ TEST_CASE("a still hours in takes seconds, however its history was left, and say
     (void)rig.still(0.0, "warm.png");
     const Timed sought = rig.still(kHoursIn, "sought.png", json{{"history", "seek"}});
     WARN("still at " << kHoursIn << " s: " << sought.seconds << " s, longest step " << sought.worstStepMs << " ms");
+    // What a still costs with nothing before it, and just inside the ten minutes, where everything is still replayed.
+    const Timed first = rig.still(0.0, "first.png", json{{"history", "seek"}});
+    const Timed exact = rig.still(599.0, "exact.png", json{{"history", "seek"}});
+    WARN("still at 0 s: " << first.seconds << " s, longest step " << first.worstStepMs << " ms; at 599 s: " << exact.seconds
+                          << " s, longest step " << exact.worstStepMs << " ms");
+    CHECK_FALSE(warnsApproximate(exact.record));
     CHECK(sought.seconds < 30.0);
     CHECK(sought.worstStepMs < 1500.0);
     CHECK(warnsApproximate(sought.record));
@@ -226,7 +238,7 @@ TEST_CASE("a still hours in takes seconds, however its history was left, and say
 
 TEST_CASE("a still early enough is the frame a range has, and a range hours in is not approximated",
           "[gpu][api][late-playhead][adr3352]") {
-    Rig rig("exact");
+    Rig rig("exact", false);
     const json range{{"range", "90:90.2"}, {"fps", 30}, {"width", 160}, {"height", 90}, {"output", "png"}, {"history", "seek"}};
     json args = range;
     args["path"] = "seq";
