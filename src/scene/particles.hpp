@@ -549,6 +549,7 @@ struct ParticleParameters {
     params::Parameter<float>* burst = nullptr;
     params::Parameter<float>* lifetime = nullptr;      // scales lifetimeMin/Max
     params::Parameter<float>* speed = nullptr;         // scales speedMin/Max
+    params::Parameter<glm::vec3>* direction = nullptr; // the way new particles set off
     params::Parameter<float>* spread = nullptr;
     params::Parameter<glm::vec3>* position = nullptr;
     // Absolute, and seeded from the scene -- not a multiplier. See the note on

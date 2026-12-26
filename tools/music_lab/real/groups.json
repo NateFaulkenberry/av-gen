@@ -346,6 +346,134 @@
      "vocals_all"
     ]
    }
+  },
+  "r11": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "beat",
+     "drums",
+     "cowbell"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "bass"
+    ]
+   },
+   "guitar": {
+    "role": "other",
+    "label": "Guitar",
+    "members": [
+     "phase_guitar"
+    ]
+   },
+   "keys": {
+    "role": "synth",
+    "label": "Keys",
+    "members": [
+     "rhodes",
+     "mallet_end_organ"
+    ]
+   },
+   "synths": {
+    "role": "synth",
+    "label": "Synths",
+    "members": [
+     "brass_synth",
+     "heaven_synth"
+    ]
+   },
+   "noise": {
+    "role": "other",
+    "label": "Noise",
+    "members": [
+     "atari_punk_noise"
+    ]
+   }
+  },
+  "r9": {
+   "drums": {
+    "role": "drums",
+    "label": "Drums",
+    "members": [
+     "drums_cymbal",
+     "drums_kick",
+     "drums_overheads",
+     "drums_snare",
+     "drums_snare_2"
+    ]
+   },
+   "bass": {
+    "role": "bass",
+    "label": "Bass",
+    "members": [
+     "bass"
+    ]
+   },
+   "acoustic": {
+    "role": "other",
+    "label": "Acoustic guitars",
+    "members": [
+     "guitar_acoustic_main",
+     "guitar_acoustic_strummed_l",
+     "guitar_acoustic_strummed_r"
+    ]
+   },
+   "acoustic_solo": {
+    "role": "other",
+    "label": "Acoustic solo",
+    "members": [
+     "guitar_acoustic_solo_hi",
+     "guitar_acoustic_solo_l",
+     "guitar_acoustic_solo_lo",
+     "guitar_acoustic_solo_r"
+    ]
+   },
+   "electric": {
+    "role": "other",
+    "label": "Electric guitars",
+    "members": [
+     "guitar_electric_main",
+     "guitar_electric_strummed_l",
+     "guitar_electric_strummed_r",
+     "guitar_electric_solo_harmony",
+     "guitar_electric_solo_l",
+     "guitar_electric_solo_r"
+    ]
+   },
+   "keys": {
+    "role": "synth",
+    "label": "Keys",
+    "members": [
+     "keys_synth_1",
+     "keys_synth_2",
+     "keys_synth_3"
+    ]
+   },
+   "lead_vocal": {
+    "role": "vocal",
+    "label": "Lead vocal",
+    "members": [
+     "vox_lead"
+    ]
+   },
+   "backing": {
+    "role": "vocal",
+    "label": "Backing vocals",
+    "members": [
+     "vox_backing_c",
+     "vox_backing_c_hi",
+     "vox_backing_c_hi_2",
+     "vox_backing_l",
+     "vox_backing_l_2",
+     "vox_backing_r",
+     "vox_backing_r_2"
+    ]
+   }
   }
  }
 }

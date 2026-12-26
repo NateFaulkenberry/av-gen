@@ -1262,7 +1262,7 @@
     ],
     "attractorStrength": 3.2,
     "attractorRadius": 60.0,
-    "orbit": -4.2,
+    "orbit": -0.3,
     "sizeStart": 0.16,
     "sizeEnd": 0.04,
     "sizeVariance": 0.5,
@@ -1328,7 +1328,7 @@
     ],
     "attractorStrength": 3.2,
     "attractorRadius": 60.0,
-    "orbit": -4.2,
+    "orbit": -0.3,
     "sizeStart": 0.09,
     "sizeEnd": 0.03,
     "colorStart": [
@@ -1651,7 +1651,7 @@
     ],
     "attractorStrength": 3.2,
     "attractorRadius": 60.0,
-    "orbit": -4.2,
+    "orbit": -0.3,
     "sizeStart": 0.12,
     "sizeEnd": 0.03,
     "colorStart": [

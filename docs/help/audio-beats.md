@@ -6,7 +6,7 @@ summary: How AV Gen finds the pulse, why the live and offline answers differ, an
 order: 22
 tags: beat, tempo, bpm, structure, drop, build, section, downbeat
 keywords: how do i sync to the beat; why is the bpm wrong; what is a drop event; beat phase; tempo confidence
-related: audio/analysis, audio/signals, sequencer/camera-direction, modulation/recipes
+related: audio/song-analysis, audio/analysis, audio/signals, sequencer/camera-direction, modulation/recipes
 features: subsystem.analysis
 ---
 

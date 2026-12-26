@@ -6,7 +6,7 @@ summary: Nothing reacts, the tempo is wrong, the controller does nothing.
 order: 83
 tags: troubleshooting, audio, midi, osc, reactive, tempo
 keywords: nothing reacts to the music; no midi devices; bpm is wrong; osc not working; audio is silent; the scene does not move
-related: audio/input, audio/analysis, audio/beats, modulation/external-control, modulation/routes
+related: audio/song-analysis, audio/input, audio/analysis, audio/beats, modulation/external-control, modulation/routes
 ---
 
 # Audio and Control

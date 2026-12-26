@@ -2,6 +2,8 @@
 
 #include "music/song_answers.hpp"
 
+#include "music/calibration.hpp"
+
 #include "analysis/meter.hpp"
 
 #include <fmt/format.h>
@@ -870,25 +872,25 @@ std::optional<StoredKey> keyFromApple(const ap::AppleAnalysis& a, const std::str
         why = "it gave no key range inside the song";
         return std::nullopt;
     }
-    // Apple gives no confidence. It is how often Apple's key was exactly right on 558 test songs where the engine's own
-    // reading agreed with it (0.85) and where it did not (0.6), ADR-3204.
+    // Apple gives no confidence. It is about how often Apple's key was exactly right on annotated songs where the engine's
+    // own reading agreed with it and where it did not (ADR-3204, ADR-3211).
     const auto mine = dominantKey(k.ranges);
     bool agrees = false;
     std::string basis;
     if (engine) {
         const auto theirs = dominantKey(engine->ranges);
         agrees = mine == theirs;
-        basis = agrees ? "the engine's own reading of the pitches names the same key (exactly right 89% of the time on "
-                         "558 test songs when the two agreed)"
-                       : "the engine's own reading names another key (Apple was exactly right 70% of the time on 558 "
-                         "test songs when the two disagreed)";
+        basis = agrees ? "the engine's own reading of the pitches names the same key (exactly right 85% of the time on "
+                         "499 test songs where the two agreed, 73% on the hardest set)"
+                       : "the engine's own reading names another key (Apple was exactly right 63% of the time on 429 "
+                         "test songs where the two disagreed)";
         if (!agrees) {
             k.alternatives.push_back({theirs.first, theirs.second, "the engine's reading"});
         }
     } else {
         basis = "there was no reading of the engine's to compare with, so the lower of the two measured rates is used";
     }
-    k.from = {kSourceApple, clip(version, kMaxStoredName), agrees ? 0.85 : 0.6, std::move(basis)};
+    k.from = {kSourceApple, clip(version, kMaxStoredName), agrees ? kAppleKeyAgreed : kAppleKeyAlone, std::move(basis)};
     if (auto p = checkKey(k, duration)) {
         why = *p;
         return std::nullopt;

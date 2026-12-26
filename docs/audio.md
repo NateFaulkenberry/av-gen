@@ -244,6 +244,12 @@ By default the mix drives everything. A project's top-level `feeds` block lets a
   source's (the Inputs table's Gain column). The range is -24 to +24 dB, applied before analysis.
 - A trim lifts a quiet source over the gate and into the detectors. It does not make levels bigger.
 
+## Song analysis
+
+The questions about a whole song (sections, key, loudness, events, how stems relate) are answered from the finished
+analysis by `src/music/`, in the background, and never in playback: [`song-analyzer.md`](song-analyzer.md), "Song
+analysis for agents".
+
 ## Lifecycle and threading
 
 `Engine::loadAudio` decodes the file, installs it in the player (device recreated at the file's
@@ -267,5 +273,5 @@ capture device.
 
 ## Later
 
-Beat tracking and tempo (0.3), loudness via libebur128, pffft/vDSP behind `RealFFT`, streaming
+pffft/vDSP behind `RealFFT`, streaming
 decode for very long files, duplex (monitor the live input) devices.

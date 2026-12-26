@@ -692,19 +692,8 @@
   },
   {
    "source": "visual.plunge",
-   "target": "particles/fragments/speedMin",
-   "amount": -3.4,
-   "op": "add",
-   "polarity": "unipolar",
-   "chain": {
-    "attackMs": 0,
-    "decayMs": 0
-   }
-  },
-  {
-   "source": "visual.plunge",
-   "target": "particles/fragments/speedMax",
-   "amount": -3.4,
+   "target": "particles/fragments/speed",
+   "amount": -0.63,
    "op": "add",
    "polarity": "unipolar",
    "chain": {

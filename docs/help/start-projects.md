@@ -6,7 +6,7 @@ summary: What a project holds, what it does not, and every file type AV Gen can 
 order: 14
 tags: project, save, load, files, assets, bundle, examples
 keywords: how do i save my work; what is in a project file; where did my file go; can i move a project to another machine; what files can i open
-related: start/interface, rendering/offline-render, troubleshooting/projects-and-assets
+related: audio/song-analysis, start/interface, rendering/offline-render, troubleshooting/projects-and-assets
 features: command.file.save-project, command.file.export-bundle
 ---
 
