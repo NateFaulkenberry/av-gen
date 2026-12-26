@@ -153,7 +153,7 @@ Recorder::Shape Recorder::shapeOf(std::size_t i, const glm::mat4& world) const {
     return out;
 }
 
-void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground) {
+void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface) {
     if (now <= last_ || bodies.size() != bodies_.size()) {
         return;
     }
@@ -186,7 +186,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
         samplePath(i, now, shapes_[i], ground);
     }
     stepBodies(now, bodies);
-    stepPlans(now, bodies);
+    stepPlans(now, bodies, surface);
     for (std::size_t i = 0; i < n; ++i) {
         memory_[i].seen = bodies[i].active;
         memory_[i].world = bodies[i].world;

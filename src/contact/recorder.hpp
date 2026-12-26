@@ -69,7 +69,8 @@ public:
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
     // playhead draws the same second again and again.
-    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground);
+    // `surface` answers for the things that plans name.
+    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface = {});
 
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
@@ -137,7 +138,7 @@ private:
     void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
-    void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
+    void stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);

@@ -768,6 +768,21 @@ std::optional<Nearest> nearestTo(const ContactScan& scan, const Range& range, Na
 std::string plannedSentence(const ContactScan& scan, const Record& r) {
     const std::string& other = scan.log.name(r.other);
     const std::string& part = scan.log.name(r.part);
+    if (r.with != With::Character) { // ADR-3250
+        const std::string other = r.instance >= 0 ? fmt::format("{} (copy {})", scan.log.name(r.other), r.instance) : scan.log.name(r.other);
+        switch (r.reason) {
+        case contact::Reason::NotThere:
+            return fmt::format("Its {} was to meet {} at {:.2f} s, but that is not in the scene then.", part, other, r.begin);
+        case contact::Reason::OutOfReach:
+            return fmt::format("Its {} was to meet {} at {:.2f} s and stopped {} from its surface.", part, other, r.begin, centimetres(r.gap));
+        case contact::Reason::NotMeasured:
+            return fmt::format("Its {} was to meet {} at {:.2f} s, but how near it came is not known: either it is not drawing its performance exactly as made "
+                               "then, or {} has no surface to measure.", part, other, r.begin, other);
+        default:
+            return r.gap < 0.0f ? fmt::format("Its {} meets {} from {:.2f} s, {} into its surface.", part, other, r.begin, centimetres(-r.gap))
+                                : fmt::format("Its {} meets {} from {:.2f} s, {} from its surface.", part, other, r.begin, centimetres(r.gap));
+        }
+    }
     switch (r.reason) {
     case contact::Reason::NotThere:
         return fmt::format("Its {} was to meet {} at {:.2f} s, but one of the two is not in the scene then.", part, other, r.begin);
@@ -783,6 +798,16 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
 
 // What to do about one that failed.
 std::string plannedAdvice(const Record& r) {
+    if (r.with != With::Character) {
+        switch (r.reason) {
+        case contact::Reason::NotThere: return "show it at that second, and check that the contact names a node of the scene or a layer of its plants";
+        case contact::Reason::OutOfReach:
+            return fmt::format("move the character or the thing: the nearest of the surface is at [{:.2f}, {:.2f}, {:.2f}] and has to come {} nearer to the hand", r.point.x,
+                               r.point.y, r.point.z, centimetres(r.gap));
+        case contact::Reason::NotMeasured: return "let the cue play with adjust final, blended in before the contact; a character is named by its actor, not by its node";
+        default: return {};
+        }
+    }
     switch (r.reason) {
     case contact::Reason::NotThere: return "show both characters at that second, and check that the contact names the other by the id of its sequence actor";
     case contact::Reason::OutOfReach: return "place both with performance.actor from the same position, heading, start and speed";
@@ -910,7 +935,7 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
         bool planned = false;
         for (std::size_t i = 0; hand != contact::kNoName && i < scan.log.records().size(); ++i) {
             const Record& r = scan.log.records()[i];
-            if (r.entity != owner || r.part != hand || r.kind != Kind::Hand) {
+            if (r.entity != owner || r.part != hand || r.origin != contact::Origin::Authored) {
                 continue;
             }
             planned = true;

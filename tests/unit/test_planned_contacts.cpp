@@ -348,3 +348,208 @@ TEST_CASE("a cue's contacts: the file, and one that makes no sense", "[seq][adr3
         CHECK(opened->actors.front().clips.front().contacts.empty());
     }
 }
+
+// ---- a hand on a thing of the scene (ADR-3250) ----
+
+namespace {
+
+// The hand comes from +Z and turns back at `kMeet`; the wall's face is `past` metres past the furthest it goes.
+struct Wall {
+    double past = 0.0;
+    bool visible = true;
+    bool moves = false; // it comes along with a key track, and stands where it should at the meeting
+    bool there = true;
+    json with = {{"node", "wall"}};
+    std::string adjust = "final";
+};
+
+json wallDoc(const Wall& w) {
+    Setup s;
+    s.other = false;
+    json out = doc(s);
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    if (w.there) {
+        const double z = static_cast<double>(hand.z) + 0.2 + w.past; // 0.4 deep
+        out["nodes"].push_back({{"name", "wall"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"visible", w.visible}, {"position", {hand.x, 1.0, z}},
+                                {"procedural", {{"source", {{"kind", "box"}, {"size", {4.0, 3.0, 0.4}}}}, {"distribution", {{"kind", "single"}}}}}});
+    }
+    out["contacts"] = json::parse(R"({"rules": [{"name": "wakes", "when": {"kind": "hand", "with": "object"},
+        "do": [{"signal": {"name": "contact.hand"}}, {"pulse": {"parameter": "nodes/{other}/emissiveBoost", "amount": 2, "fade": 0.5}}]}]})");
+    return out;
+}
+
+seq::Sequence wallPiece(const Wall& w) {
+    Setup s;
+    s.other = false;
+    json saved = piece(s).toJson();
+    saved["actors"].erase(1);
+    json& cue = saved["actors"][0]["clips"][0];
+    cue["adjust"] = w.adjust;
+    cue["contacts"][0]["with"] = w.with;
+    if (w.moves) {
+        const json at = wallDoc(w)["nodes"][1]["position"];
+        const double when = s.start + kMeet;
+        json keys = json::array();
+        for (const double t : {0.0, when, 8.0}) {
+            keys.push_back({{"time", t}, {"position", {at[0], at[1], at[2].get<double>() + 0.3 * std::abs(when - t)}}, {"rotation", {0.0, 0.0, 0.0}}, {"interp", "linear"}});
+        }
+        saved["actors"].push_back({{"id", "W"}, {"node", "wall"}, {"keys", keys}});
+    }
+    auto made = seq::Sequence::fromJson(saved);
+    REQUIRE(made.has_value());
+    return *made;
+}
+
+struct WallShow : Show {
+    explicit WallShow(const Wall& w, double rate = 60.0) : Show(Setup{}, rate) {
+        REQUIRE(engine.setCompositionJson(wallDoc(w)).has_value());
+        REQUIRE(engine.setSequence(wallPiece(w)).has_value());
+        engine.composition()->setContactRecording(true);
+    }
+    [[nodiscard]] Record hand() {
+        const std::vector<Record> all = hands();
+        REQUIRE(all.size() == 1);
+        return all.front();
+    }
+};
+
+} // namespace
+
+TEST_CASE("a hand planned for a wall is measured to the wall", "[contact][seq][adr3250]") {
+    const double at = 0.5137 + kMeet;
+    struct Case {
+        double past;
+        bool touched;
+    };
+    for (const Case& c : {Case{0.0, true}, Case{0.05, false}, Case{-0.03, true}, Case{0.5, false}}) {
+        for (const double fps : {60.0, 24.0}) {
+            Wall w;
+            w.past = c.past;
+            WallShow show(w, fps);
+            show.playTo(3.0);
+            const Record r = show.hand();
+            INFO(c.past << " at " << fps << ": gap " << r.gap << " " << contact::reasonName(r.reason));
+            CHECK(r.begin == at);
+            CHECK((r.state == contact::State::Touched) == c.touched);
+            CHECK(r.reason == (c.touched ? contact::Reason::None : contact::Reason::OutOfReach));
+            CHECK(std::abs(r.gap - c.past) < 2e-3);
+            CHECK(r.normal.z < -0.99f);
+            CHECK(r.with == contact::With::Object);
+            CHECK(r.origin == contact::Origin::Authored);
+            CHECK(show.log().name(r.other) == "wall");
+            CHECK(r.surface != contact::kNoName);
+        }
+    }
+}
+
+TEST_CASE("a hand on a thing is the same played, sought and scrubbed, also when the thing moves", "[contact][seek][determinism][seq][adr3250]") {
+    for (const bool moves : {false, true}) {
+        for (const double fps : {60.0, 24.0}) {
+            INFO((moves ? "moving" : "still") << " at " << fps);
+            Wall w;
+            w.moves = moves;
+            WallShow play(w, fps);
+            WallShow seek(w, fps);
+            play.playTo(3.0);
+            seek.seekTo(3.0);
+            CHECK(play.hand().state == contact::State::Touched);
+            CHECK(play.log() == seek.log());
+            seek.seekTo(0.5);
+            seek.seekTo(3.0);
+            CHECK(play.log() == seek.log());
+        }
+    }
+}
+
+TEST_CASE("one place on a thing: the hand may lie beside it, not off it", "[contact][seq][adr3250]") {
+    const auto gap = [](json point, json normal) {
+        Wall w;
+        w.with = {{"node", "wall"}, {"point", std::move(point)}};
+        if (!normal.is_null()) {
+            w.with["normal"] = std::move(normal);
+        }
+        WallShow show(w);
+        show.playTo(3.0);
+        return show.hand();
+    };
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    const double up = hand.y - 1.0;
+    CHECK(gap({0.0, up, -0.2}, nullptr).state == contact::State::Touched);
+    CHECK(gap({0.05, up, -0.2}, {0.0, 0.0, -1.0}).state == contact::State::Touched);
+    CHECK(gap({0.05, up, -0.2}, nullptr).reason == contact::Reason::OutOfReach);
+    CHECK(gap({1.0, up, -0.2}, {0.0, 0.0, -1.0}).reason == contact::Reason::OutOfReach);
+}
+
+TEST_CASE("a hand on a thing that is not there, or not measurable, says so", "[contact][seq][adr3250]") {
+    const auto why = [](const Wall& w) {
+        WallShow show(w);
+        show.playTo(3.0);
+        CHECK(show.hand().state == contact::State::AttemptFailed);
+        return show.hand().reason;
+    };
+    Wall hidden;
+    hidden.visible = false;
+    CHECK(why(hidden) == contact::Reason::NotThere);
+    Wall gone;
+    gone.there = false;
+    CHECK(why(gone) == contact::Reason::NotThere);
+    Wall fitted;
+    fitted.adjust = "fit";
+    CHECK(why(fitted) == contact::Reason::NotMeasured);
+}
+
+TEST_CASE("the wall answers the hand, and only a hand that touched", "[contact][seq][adr3250]") {
+    for (const bool touches : {true, false}) {
+        Wall w;
+        w.past = touches ? 0.0 : 0.2;
+        WallShow show(w);
+        params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+        REQUIRE(glow != nullptr);
+        show.playTo(0.5137 + kMeet - 0.05);
+        const float before = glow->finalComponent(0);
+        show.playTo(0.5137 + kMeet + 0.05);
+        CHECK((glow->finalComponent(0) > before + 0.5f) == touches);
+    }
+}
+
+TEST_CASE("contact.explain says how far a hand was from a thing", "[contact][api][tools][seq][adr3250]") {
+    Wall w;
+    w.past = 0.05;
+    WallShow asked(w);
+    api::LocalHost host{asked.engine};
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+    auto session = api::Session::create(std::move(o), host);
+    REQUIRE(session.has_value());
+    (*session)->pump();
+    const json args{{"entity", "one"}, {"target", "wall"}, {"end", 3.0}};
+    auto r = (*session)->call("contact.explain", args);
+    REQUIRE(r.success);
+    if (r.result.value("state", std::string{}) == "scanning") {
+        REQUIRE((*session)->call("job.wait", json{{"id", r.result.at("job")}, {"timeoutMs", 120000}}).success);
+        r = (*session)->call("contact.explain", args);
+        REQUIRE(r.success);
+    }
+    INFO(r.result.dump(1));
+    CHECK(r.result.at("answer") == "attempted");
+    CHECK(r.result.at("reason") == "out_of_reach");
+    CHECK(r.result.at("detail").get<std::string>().find("5.0 cm from its surface") != std::string::npos);
+    CHECK(r.result.at("suggest").get<std::string>().find("nearer to the hand") != std::string::npos);
+}
+
+TEST_CASE("a cue's contact with a thing: the file, and one that makes no sense", "[seq][adr3250]") {
+    Wall w;
+    w.with = {{"node", "wall"}, {"point", {0.0, 0.5, -0.25}}, {"normal", {0.0, 0.0, -1.0}}, {"instance", 2}};
+    const json saved = wallPiece(w).toJson();
+    CHECK(saved["actors"][0]["clips"][0]["contacts"][0]["with"] == w.with);
+    auto again = seq::Sequence::fromJson(saved);
+    REQUIRE(again.has_value());
+    CHECK(again->toJson() == saved);
+    for (const json& bad : {json{{"node", ""}}, json{{"node", "wall"}, {"actor", "B"}}, json{{"node", "wall"}, {"normal", {0.0, 0.0, 1.0}}},
+                            json{{"node", "wall"}, {"point", {0.0, 0.0, 0.0}}, {"normal", {0.0, 0.0, 0.0}}}, json{{"node", "wall"}, {"instance", -1}}}) {
+        INFO(bad.dump());
+        json list = contactsOf(1.0);
+        list[0]["with"] = bad;
+        CHECK_FALSE(seq::plannedContactsFromJson(list).has_value());
+    }
+}

@@ -2632,6 +2632,24 @@ private:
     std::vector<ContactSlot> contactSlots_;
     std::vector<contact::BodyStep> contactBodies_;
     std::vector<contact::Plan> plannedContacts_;
+    // ADR-3250: what the things that plans name are made of, as authored, by the name the plan uses.
+    struct TouchedPart {
+        int node = -1;                          // `local` is in this node's space; -1: in the world, and it stays
+        MeshId mesh = kInvalidMesh;             // of the scene; or
+        std::shared_ptr<const MeshData> model;  // a copied model's
+        glm::mat4 local{1.0f};
+        glm::vec3 lo{0.0f}, hi{0.0f};           // the mesh's own box
+        std::string material;
+        contact::With with = contact::With::Object;
+        std::int32_t instance = -1;
+    };
+    struct TouchedThing {
+        int node = -1; // the node, or the terrain that carries the copies
+        std::vector<TouchedPart> parts;
+    };
+    std::map<std::string, TouchedThing> touchedThings_;
+    [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,
+                                             const world::HistoryAutomation* automation) const;
     bool contactMeasuring_ = false;
     bool seekForRender_ = false;
     bool contactsWanted_ = false;   // somebody asked for the record
