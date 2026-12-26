@@ -529,6 +529,7 @@ namespace {
 // ADR-2409: the base components of the named parameters now (a missing path is skipped).
 std::map<std::string, std::vector<float>> baseValues(app::Engine& engine, const std::vector<std::string>& paths) {
     std::map<std::string, std::vector<float>> out;
+    const params::RunWrites::Authored keys(engine.keyWrites(), engine.params(), params::RunWrites::Authored::KeysOnly{});
     for (const std::string& path : paths) {
         if (const params::IParameter* p = engine.params().find(path); p != nullptr) {
             std::vector<float> components(p->componentCount());

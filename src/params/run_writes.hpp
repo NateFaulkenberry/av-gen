@@ -5,7 +5,8 @@
 // A cue, a scene state and a staging scenario write parameter *bases*: the same values the author sets and a save
 // records. So each write keeps what it wrote over (`authored`) and what it left (`last`), and a document is written with
 // the authored value. A component that no longer holds `last` was set by somebody since: that value is theirs.
-// A MIDI key held down writes a base the same way, for as long as it is held (ADR-3320).
+// A MIDI key held down writes a base the same way, for as long as it is held (ADR-3320). What somebody else writes while
+// it is held is theirs: the release leaves it alone.
 
 #include "params/parameter_set.hpp"
 #include "params/preset.hpp"
@@ -65,6 +66,15 @@ public:
             write->authored = authoredOf(param, write->authored, write->last);
             write->last = std::move(now);
         }
+        // Writing over a held key: what the author set is what the key's record has, not the pressed value.
+        if (const auto key = keys_.find(param.path()); key != keys_.end()) {
+            const RunWrite& held = *key->second;
+            for (std::size_t c = 0; c < write->authored.size() && c < held.last.size() && c < held.authored.size(); ++c) {
+                if (write->authored[c] == held.last[c]) {
+                    write->authored[c] = held.authored[c];
+                }
+            }
+        }
         return write;
     }
     // `apply` writes `preset` as part of the piece.
@@ -84,15 +94,17 @@ public:
     // What `path` holds is the author's from here on.
     void keep(std::string_view path) {
         writes_.erase(std::string(path));
-        keys_.erase(std::string(path));
+        if (const auto it = keys_.find(std::string(path)); it != keys_.end()) {
+            it->second->last.clear(); // a key still holding it: the release writes nothing
+        }
     }
     void clear() {
         writes_.clear();
         keys_.clear();
     }
 
-    // A held key: `keyDown` before each write a press makes, `keyWrote` after every write while a key holds the
-    // parameter, `keyUp` when the last one lets go. Kept apart from the run's writes: it is over at the release, and it
+    // A held key: `keyDown` before each write a press makes, `keyWrote` after every write a MIDI mapping makes while a key
+    // holds the parameter, `keyUp` when the last one lets go. Kept apart from the run's writes: it is over at the release, and it
     // is no part of what `held` carries through the history.
     void keyDown(const IParameter& param) {
         std::shared_ptr<RunWrite>& write = keys_[param.path()];
@@ -104,11 +116,29 @@ public:
             write->last = std::move(now);
         }
     }
-    void keyWrote(const IParameter& param) {
-        if (const auto it = keys_.find(param.path()); it != keys_.end()) {
-            it->second->last = baseOf(param);
+    // `component` -1: every component.
+    void keyWrote(const IParameter& param, int component) {
+        const auto it = keys_.find(param.path());
+        if (it == keys_.end() || it->second->last.size() != param.componentCount()) {
+            return;
+        }
+        std::vector<float>& last = it->second->last;
+        for (std::size_t c = 0; c < last.size(); ++c) {
+            if (component < 0 || static_cast<std::size_t>(component) == c) {
+                last[c] = param.baseComponent(c);
+            }
         }
     }
+    // Whether somebody who is not a MIDI mapping set this component since the key pressed it.
+    [[nodiscard]] bool keyTaken(const IParameter& param, std::size_t component) const {
+        const auto it = keys_.find(param.path());
+        if (it == keys_.end()) {
+            return false;
+        }
+        const std::vector<float>& last = it->second->last;
+        return last.empty() || (component < last.size() && param.baseComponent(component) != last[component]);
+    }
+    [[nodiscard]] bool holdsKeys() const { return !keys_.empty(); }
     void keyUp(const std::string& path) { keys_.erase(path); }
 
     // {path: what the author set} for every parameter that holds something else.
@@ -147,6 +177,11 @@ public:
         Authored(const RunWrites& writes, ParameterSet& params) : params_(params) {
             apply(writes.keys_); // a key was pressed on top of whatever the run had written
             apply(writes.writes_);
+        }
+        // Held keys only: for a copy of the values that will be put back, which keeps what the piece has written.
+        struct KeysOnly {};
+        Authored(const RunWrites& writes, ParameterSet& params, KeysOnly /*tag*/) : params_(params) {
+            apply(writes.keys_);
         }
         ~Authored() {
             for (auto it = run_.rbegin(); it != run_.rend(); ++it) {

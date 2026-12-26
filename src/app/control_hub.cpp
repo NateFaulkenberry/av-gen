@@ -63,9 +63,25 @@ public:
             engine_.keyWrites().keyDown(*p);
         }
     }
-    void keyWrote(const std::string& path) override {
+    void keyWrote(const std::string& path, int component) override {
+        if (!engine_.keyWrites().holdsKeys()) {
+            return; // every mapped write comes through here
+        }
         if (const params::IParameter* p = engine_.params().find(path); p != nullptr) {
-            engine_.keyWrites().keyWrote(*p);
+            engine_.keyWrites().keyWrote(*p, component);
+        }
+    }
+    void releaseParameter(const std::string& path, int component, float value) override {
+        params::IParameter* p = engine_.params().find(path);
+        if (p == nullptr) {
+            return;
+        }
+        params::RunWrites& keys = engine_.keyWrites();
+        for (std::size_t c = 0; c < p->componentCount(); ++c) {
+            if ((component < 0 || static_cast<std::size_t>(component) == c) && !keys.keyTaken(*p, c)) {
+                p->setBaseComponent(c, value);
+                keys.keyWrote(*p, static_cast<int>(c));
+            }
         }
     }
     void keyUp(const std::string& path) override { engine_.keyWrites().keyUp(path); }
