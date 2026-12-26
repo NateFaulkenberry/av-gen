@@ -3,6 +3,7 @@
 
 #include "app/e2e/tests_common.hpp"
 
+#include "app/engine.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -39,6 +40,15 @@ std::vector<StepFn> confirmGoLiveParts() {
             [](Driver& x) {
                 return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
             }};
+}
+// A show plays the film, and leaving it does not stop the transport (the person chooses). The next test in a full run
+// starts from a stopped transport, so a test that went live stops it on the way out.
+StepResult stopTransport(Driver& d) {
+    if (Engine* engine = d.engine(); engine != nullptr && engine->isPlaying()) {
+        d.note("the show left the transport playing; stopped it");
+        engine->stop();
+    }
+    return StepResult::done();
 }
 StepResult confirmGoLive(Driver& d) {
     if (d.workspace() == "perform") {
@@ -181,6 +191,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .cleanup("leave the show", [](Driver& d) {
                 return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
             })
+            .cleanup("stop the film", stopTransport)
             .take());
 
     // ---- the projection from inside a show ------------------------------------------------------------------------
@@ -369,6 +380,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                 }
                 return StepResult::done();
             })
+            .cleanup("stop the film", stopTransport)
             .take());
 }
 
