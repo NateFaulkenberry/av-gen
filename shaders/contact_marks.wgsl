@@ -15,8 +15,7 @@ struct Mark {
 struct Layer {
     toClip: f32, // 2 / the metres it is across
     texel: f32,  // metres
-    unusedA: f32,
-    unusedB: f32,
+    middle: vec2<f32>, // the map's, world xz
 };
 
 @group(0) @binding(0) var<storage, read> marks: array<Mark>;
@@ -32,6 +31,7 @@ struct MarkOut {
 const kFoot = 0.0;
 const kHoof = 1.0;
 const kRound = 2.0;
+const kWorn = 4.0;
 
 // Half as big as it is drawn: one finer than the map spreads over a texel or two, and is shallower for it.
 fn drawnHalf(half: vec2<f32>) -> vec2<f32> { return max(half, vec2<f32>(0.75 * layer.texel)); }
@@ -78,6 +78,17 @@ fn joined(a: f32, b: f32, k: f32) -> f32 {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
+// Ground many feet have trodden: lumps and hollows about as big as a foot. It is a property of the place and not of the
+// mark, so neighbouring patches agree where they meet, and the deepest of them is one piece of ground.
+fn trodden(at: vec2<f32>) -> f32 {
+    let lean = vec2<f32>(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y); // off the axes of the noise's own grid
+    var lumps = markNoise(3.1 * lean);
+    if (layer.texel < 0.1) {
+        lumps = 0.62 * lumps + 0.38 * markNoise(7.7 * at + vec2<f32>(31.0, 17.0));
+    }
+    return lumps;
+}
+
 struct MarkTargets {
     @location(0) ground: vec4<f32>,
     @location(1) stain: vec4<f32>,
@@ -89,6 +100,14 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
     let half = drawnHalf(m.along.zw);
     let edge = edgeOf(half);
     let shape = m.at.w;
+    if (shape == kWorn) {
+        let there = 1.0 - smoothstep(0.35, 1.0, length(in.at / half));
+        let ground = 0.4 + 0.6 * trodden(in.place + m.at.xz + layer.middle);
+        var worn: MarkTargets;
+        worn.ground = vec4<f32>(m.amount.x * there * ground, 0.0, 0.0, m.at.y + dot(m.slope.xy, in.place));
+        worn.stain = vec4<f32>(m.stain.rgb, 1.0) * (m.stain.w * there * ground);
+        return worn;
+    }
     // No two edges alike, and none ruled: it wanders by a part of its softness.
     // Only the finest square can show it, and it is most of what a mark costs.
     var p = in.at;
@@ -125,7 +144,7 @@ fn fs_mark(in: MarkOut) -> MarkTargets {
     let ends = select(1.0, deep, shape > kRound);
     var t: MarkTargets;
     t.ground = vec4<f32>(m.amount.x * inside * deep * fine, m.amount.y * rim * seen * fine * ends,
-                         m.amount.z * (1.0 - smoothstep(-0.3, 1.3, d / edge)) * fine * ends, m.at.y + dot(m.slope.xy, in.place));
+                         m.amount.z * (1.0 - smoothstep(-0.2, 2.2, d / edge)) * fine * ends, m.at.y + dot(m.slope.xy, in.place));
     let stain = m.stain.w * inside * fine * ends;
     t.stain = vec4<f32>(m.stain.rgb * stain, stain);
     return t;

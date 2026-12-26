@@ -156,8 +156,8 @@ void Marks::wear(const Mark& print, const Answer& answer) {
     if (fresh) {
         Worn& w = worn_.emplace_back();
         w.mark = print;
-        w.mark.shape = MarkShape::Round;
-        w.mark.length = w.mark.width = 1.7f * kWornCell;
+        w.mark.shape = MarkShape::Worn;
+        w.mark.length = w.mark.width = 2.6f * kWornCell; // well over the next one's, so that no patch shows as one
         w.mark.rim = 0.0f; // where many walk no edge is left
         w.at.fill(kOpen);
     }

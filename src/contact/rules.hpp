@@ -26,7 +26,7 @@ namespace avgen::contact {
 
 enum class Do : std::uint8_t { Glow, Burst, Ripple, Signal, Pulse, Sound, Mark };
 inline constexpr std::size_t kDoCount = 7;
-enum class MarkShape : std::uint8_t { Foot, Hoof, Round, Trail }; // as the choices of a mark's `shape`
+enum class MarkShape : std::uint8_t { Foot, Hoof, Round, Trail, Worn }; // as the choices of a mark's `shape`; Worn is what a crowd makes of any
 
 enum class FieldKind : std::uint8_t { Number, Color, Choice, Text };
 struct FieldDesc {

@@ -208,12 +208,12 @@ TEST_CASE("a crowd wears the ground, and what it leaves does not grow with how l
     const auto late = made.at(240.0);
     CHECK(late.size() <= 400);
     CHECK(sum(late) >= depths.front());
-    const std::size_t worn = static_cast<std::size_t>(std::count_if(late.begin(), late.end(), [](const MarkNow& m) { return m.mark->shape == MarkShape::Round; }));
+    const std::size_t worn = static_cast<std::size_t>(std::count_if(late.begin(), late.end(), [](const MarkNow& m) { return m.mark->shape == MarkShape::Worn; }));
     CHECK(worn > 80); // the whole path
     CHECK(worn < 140);
     // Worn all the way down, and nowhere beside the path.
     for (const MarkNow& m : late) {
-        if (m.mark->shape == MarkShape::Round) {
+        if (m.mark->shape == MarkShape::Worn) {
             CHECK(m.depth == Catch::Approx(m.mark->depth));
             CHECK((m.mark->point.z >= 0.0f && m.mark->point.z <= 2.0f));
         }

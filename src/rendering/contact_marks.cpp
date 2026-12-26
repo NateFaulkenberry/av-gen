@@ -135,9 +135,11 @@ void ContactMarksRenderer::update(std::span<const scene::ContactMark> marks, con
             bd.size = sizeof(glm::vec4);
             bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
             levels_[l] = device.CreateBuffer(&bd);
-            const glm::vec4 level(2.0f / markLevelMetres(l), markTexel(l), 0.0f, 0.0f);
-            gpu::writeBuffer(context_->queue(), levels_[l], 0, &level, sizeof(level));
         }
+    }
+    for (std::uint32_t l = 0; l < kMarkLevels; ++l) {
+        const glm::vec4 level(2.0f / markLevelMetres(l), markTexel(l), centre);
+        gpu::writeBuffer(context_->queue(), levels_[l], 0, &level, sizeof(level));
     }
     const std::uint64_t bytes = packed_.marks.size() * sizeof(GpuMark);
     if (bytes > capacity_) {
