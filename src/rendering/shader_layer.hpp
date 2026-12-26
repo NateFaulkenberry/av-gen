@@ -32,6 +32,10 @@ struct ShaderFrameContext {
     std::uint32_t height = 0;
     wgpu::TextureView inputImage;    // post stage: the current HDR scene; else null (1x1 black used)
     wgpu::TextureView audioSpectrum; // binCount x 1 RGBA16F; null = 1x1 black
+    // ADR-3330: what a layer with "DEPTH" reads: the scene's depth buffer (whole and no longer written: post and late
+    // stages) and the camera it was drawn with. Null: the layer sees sky everywhere (a background layer).
+    wgpu::TextureView sceneDepth;
+    shaders::SceneCameraUniforms sceneCamera;
     std::uint64_t frameIndex = 0;
     // The frame timeline a layer's intermediate passes mark themselves on (gpu/frame_timeline.hpp);
     // null leaves them untimed, in which case their cost lands on the next marked pass.
@@ -75,6 +79,7 @@ private:
     wgpu::BindGroup makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx);
     void writeUniforms(std::size_t passIndex, const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx,
                        std::uint32_t passWidth, std::uint32_t passHeight);
+    void writeSceneCamera(const ShaderFrameContext& ctx);
     Result<wgpu::ShaderModule> compileModule(const std::string& source, const std::string& label);
 
     gpu::Context& context_;
@@ -92,6 +97,8 @@ private:
     std::size_t inputsBufferSize_ = 0;
     wgpu::Sampler sampler_;
     gpu::GpuTexture black_;
+    wgpu::Buffer sceneCameraBuffer_; // ADR-3330: these two only for a layer with "DEPTH"
+    wgpu::TextureView noDepth_;      // 1x1, bound where there is no scene depth; the generated code never reads it then
     std::vector<Target> targets_; // named targets in pass order (output pass has none)
     std::uint32_t targetsWidth_ = 0;
     std::uint32_t targetsHeight_ = 0;
