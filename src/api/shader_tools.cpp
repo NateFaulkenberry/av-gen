@@ -227,7 +227,27 @@ constexpr const char* kContract =
     "NAME, TYPE, DEFAULT and for numbers MIN and MAX; each becomes the parameter shader/<layer>/<input>. Limits: no "
     "loop or while; a for loop must count a var from a number to a number (or a const) by a fixed step, at most 256 "
     "times, and nested loops multiply (at most 4096 loop trips per pixel); at most 4 passes, no pass target larger "
-    "than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding.";
+    "than the frame, at most 2 FLOAT targets, at most 32 inputs, 64 KB of source; declare no @group or @binding. "
+    "Scene depth: \"DEPTH\": true in the header of a post or late layer (not a background one, which draws before the "
+    "scene) adds sceneDistance(uv) (metres from the camera), scenePosition(uv) (world position), sceneRay(uv) (world "
+    "direction), sceneIsSky(uv) (nothing solid there; the distance is then 1e7), sceneProject(world) (xy = uv, z = "
+    "distance, negative behind the camera), sceneHidden(world, margin) (1 when something solid stands more than margin "
+    "metres in front of a world position, 0 when it can be seen or is outside the picture) and sceneCamera.position. "
+    "Only solid surfaces are in the depth: see-through surfaces, water, most particles, ribbons, clouds and fog are not, "
+    "and a pixel of one has the distance of what is behind it (for water, the bed). Reads take the nearest pixel, never "
+    "an average, so an edge has no false distances; do not blur or average distances yourself.";
+
+// ADR-3330: a background layer draws before the scene, so there is no depth for it to read.
+std::optional<ToolResult> refuseBackgroundDepth(const std::string& name, shaders::LayerStage stage, const shaders::ShaderDescription& d) {
+    if (stage != shaders::LayerStage::Background || !d.depth) {
+        return std::nullopt;
+    }
+    return refuse(ToolErrorCode::InvalidArguments,
+                  fmt::format("'{}' reads the scene's depth (\"DEPTH\": true), and a background layer draws before the scene", name),
+                  "use the stage post or late (sceneIsSky(uv) finds the pixels a background layer would draw), or take DEPTH "
+                  "out of the header",
+                  json{{"field", "stage"}});
+}
 
 } // namespace
 
@@ -269,6 +289,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
              {"replaces", schema::boolean("A layer of this name is in the project and the check is for its replacement")},
              {"inputs", schema::array(anything("{name, type, parameter, default, min?, max?}"), "The layer's inputs")},
              {"workPerPixel", schema::integer("Loop trips per pixel, as the static check counts them")},
+             {"depth", schema::boolean("It reads the scene's depth; result.shaderCheck.estimatedDepthMsAt1080p is then roughly "
+                                       "what those reads cost")},
              {"path", schema::string("Where the preview frame will be written")}},
             {"job", "name", "stage", "replaces", "inputs", "path"}, true);
         ai::ToolAnnotations a;
@@ -305,6 +327,9 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                               fmt::format("the shader is refused before the GPU sees it: {}", report.firstError()),
                               "fix the lines error.details.diagnostics names (line numbers are your source's) and check again",
                               json{{"field", "source"}, {"diagnostics", diagnosticsJson(report.diagnostics)}});
+            }
+            if (auto bad = refuseBackgroundDepth(name, *stage, report.parsed->description)) {
+                return *bad;
             }
             json values;
             if (auto bad = readInputValues(args.value("inputs", json()), report.parsed->description, values)) {
@@ -396,6 +421,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                      {"replaces", replaces},
                      {"inputs", inputsJson(name, report.parsed->description)},
                      {"workPerPixel", report.workPerPixel},
+                     {"depth", report.parsed->description.depth},
                      {"path", preview->string()}};
             return ToolResult::ok(std::move(out), fmt::format("{}: checking '{}' on the GPU; job.wait for the verdict and the preview", id, name));
         };
@@ -586,7 +612,8 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.description =
             "Switch a shader layer on or off (`enabled`), change its `stage` (post, late or background), or move it in "
             "the drawing order (`position`: 0 is first; post layers apply in this order). Its inputs are parameters: set "
-            "them with parameter.set on shader/<name>/<input>. To change its code, check the new source with "
+            "them with parameter.set on shader/<name>/<input>. A layer that reads the scene's depth cannot be a background "
+            "layer. To change its code, check the new source with "
             "shader.check under the same name and shader.add it. One undo step. `dryRun` changes nothing.";
         tool.definition.inputSchema = schema::object(
             {{"name", schema::string("The layer")},
@@ -629,6 +656,11 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                 if (!shaders::layerStageFromName(s)) {
                     return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a stage", s), "post, late or background",
                                   json{{"field", "stage"}});
+                }
+                if (const auto* layer = engine.shaderLayers().findByName(name)) {
+                    if (auto bad = refuseBackgroundDepth(name, *shaders::layerStageFromName(s), layer->parsed.description)) {
+                        return *bad;
+                    }
                 }
                 entry["stage"] = s;
             }
@@ -721,10 +753,10 @@ void registerShaderTools(ai::ToolRegistry& registry) {
         tool.definition.title = "List the shader layers";
         tool.definition.description =
             "The project's shader layers in drawing order: each one's name, stage, whether it draws, its file, its "
-            "description, its passes, and its inputs with the parameter path that drives each and its value now.";
+            "description, its passes, whether it reads the scene's depth, and its inputs with the parameter path that drives each and its value now.";
         tool.definition.inputSchema = schema::object(json::object());
         tool.definition.outputSchema = schema::object(
-            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, inputs: [{name, type, "
+            {{"layers", schema::array(anything("{name, stage, enabled, file, description, passes, depth, inputs: [{name, type, "
                                                "parameter, value, default, min?, max?}], error?}"),
                                       "The layers, in drawing order")}},
             {"layers"}, true);
@@ -756,6 +788,7 @@ void registerShaderTools(ai::ToolRegistry& registry) {
                          {"file", (!rel.empty() && *rel.begin() != "..") ? rel.generic_string() : l->path.generic_string()},
                          {"description", l->parsed.description.description},
                          {"passes", l->parsed.description.passes.size()},
+                         {"depth", l->parsed.description.depth},
                          {"inputs", std::move(inputs)}};
                 if (!l->parseError.empty()) {
                     one["error"] = l->parseError;
