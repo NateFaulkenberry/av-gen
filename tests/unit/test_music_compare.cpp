@@ -4,7 +4,7 @@
 // is compared; two parts on one dense grid are "same grid", never "together", because the chance level is the grid's own
 // and is computed WITH THE SAME LAG; a pair with too few onsets says so and gives no share; alternation is judged on
 // activity; every refusal names what exists. Cases generate audio and run the real analyzers. The last cases run on the
-// Music Lab's generated songs when AVGEN_MUSIC_LAB_SONGS names their folder, and are skipped (with the reason) when not.
+// Music Lab's generated songs (tests/support/lab_songs.hpp).
 
 #include "analysis/analysis_track.hpp"
 #include "analysis/stem_analysis.hpp"
@@ -12,6 +12,7 @@
 #include "music/compare.hpp"
 #include "music/overview.hpp"
 #include "music/timeline.hpp"
+#include "support/lab_songs.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -430,17 +431,12 @@ struct LabSong {
     nlohmann::json truth;
 };
 
-// A folder named by the environment holds one folder per song. Not present: nullptr, and the case skips.
-const LabSong* labSong(const std::string& id) {
+const LabSong& labSong(const std::string& id) {
     static std::map<std::string, LabSong> cache;
-    const char* env = std::getenv("AVGEN_MUSIC_LAB_SONGS");
-    if (env == nullptr || !fs::is_directory(fs::path(env) / id)) {
-        return nullptr;
-    }
     if (const auto it = cache.find(id); it != cache.end()) {
-        return &it->second;
+        return it->second;
     }
-    const fs::path dir = fs::path(env) / id;
+    const fs::path dir = testsupport::requireLabSong(id);
     LabSong lab;
     std::ifstream in(dir / "truth.json");
     lab.truth = nlohmann::json::parse(in);
@@ -479,7 +475,7 @@ const LabSong* labSong(const std::string& id) {
         si.kind = ValueKind::Stated;
         lab.song.sections.push_back(si);
     }
-    return &cache.emplace(id, std::move(lab)).first->second;
+    return cache.emplace(id, std::move(lab)).first->second;
 }
 
 const nlohmann::json* relationOf(const LabSong& lab, const std::string& a, const std::string& b) {
@@ -508,10 +504,7 @@ StemPair pairOf(const LabSong& lab, const std::string& a, const std::string& b) 
 } // namespace
 
 TEST_CASE("lab g6: the four designed relations", "[music][music-d][compare][lab]") {
-    if (labSong("g6-relations") == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set to a folder holding g6-relations");
-    }
-    const auto& lab = *labSong("g6-relations");
+    const auto& lab = labSong("g6-relations");
 
     const auto kb = pairOf(lab, "kick", "bass");
     CHECK(kb.relation == "together");
@@ -531,10 +524,7 @@ TEST_CASE("lab g6: the four designed relations", "[music][music-d][compare][lab]
 }
 
 TEST_CASE("lab g1: each stem's activity edges are within 0.6 s of the truth", "[music][music-d][overview][lab]") {
-    if (labSong("g1-house") == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set to a folder holding g1-house");
-    }
-    const auto& lab = *labSong("g1-house");
+    const auto& lab = labSong("g1-house");
     // The truth's edges are a -60 dB line, so this case listens 50 dB down. The product's default stays at 40: on real
     // multitracks 50 counts reverb tails as playing (a pluck stem goes from 67% of the song to 93%).
     ActivityConfig config;
@@ -556,10 +546,7 @@ TEST_CASE("lab g1: each stem's activity edges are within 0.6 s of the truth", "[
 }
 
 TEST_CASE("lab g7: the strings enter only in the second chorus", "[music][music-d][overview][lab]") {
-    if (labSong("g7-two-choruses") == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set to a folder holding g7-two-choruses");
-    }
-    const auto& lab = *labSong("g7-two-choruses");
+    const auto& lab = labSong("g7-two-choruses");
     const auto o = songOverview(lab.song);
     REQUIRE(o.sections.size() == 6);
     for (const auto& sec : o.sections) {
@@ -577,10 +564,7 @@ TEST_CASE("lab g7: the strings enter only in the second chorus", "[music][music-
 }
 
 TEST_CASE("lab: time taken by each function on the longest generated song", "[music][music-d][lab][timing]") {
-    if (labSong("g8-traps") == nullptr) {
-        SKIP("AVGEN_MUSIC_LAB_SONGS is not set to a folder holding g8-traps");
-    }
-    const auto& lab = *labSong("g8-traps");
+    const auto& lab = labSong("g8-traps");
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point a) {
         return std::chrono::duration<double, std::milli>(Clock::now() - a).count();
