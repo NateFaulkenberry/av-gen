@@ -1666,7 +1666,19 @@ private:
     // The part of a seek that takes the characters, the scenarios and the camera's events to `seconds`.
     void replayComposition(double seconds, ReplaySignals* signalReplay);
     void replayRereadScene();
+    void carryRouteStates(std::vector<params::ModRoute> before);
     bool rereadUnderPlayhead_ = false;
+    // ADR-3249: as things ran and stood in the last frame before the scene was read again.
+    struct BeforeReread {
+        struct Drawn {
+            std::vector<glm::mat4> palette;
+            std::vector<float> weights;
+        };
+        double seconds = 0.0;
+        std::vector<params::ModRoute> routes;
+        std::map<std::string, Drawn> drawn; // by the rig's name
+    };
+    BeforeReread beforeReread_;
     // ADR-1998: the moving ground's music over the whole song, for the composition (`setTileMotionSeries`). Offline,
     // the routes on the ground's parameters are run once over the song on a fixed 60 Hz grid (a signal replay from
     // zero), their outputs recorded, and composed onto the parameters' bases and timeline keys; a route, a source, the

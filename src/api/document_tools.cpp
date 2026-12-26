@@ -46,6 +46,7 @@
 #include "scene/route_liveness.hpp"
 
 #include <fmt/format.h>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -752,9 +753,28 @@ struct OverrideOutcome {
 
 // Steps 4-6 after the rebuild: the routes back, then each override re-applied unless the patch decided
 // the value (see the header). `overrides` is path -> value as `overrideParameters` wrote it.
+// Three angles spell one turn in more than one way: 180, 71, 180 is 0, 109, 0.
+bool sameTurn(const glm::vec3& a, const glm::vec3& b) {
+    const glm::dquat x(glm::radians(glm::dvec3(a)));
+    const glm::dquat y(glm::radians(glm::dvec3(b)));
+    return 1.0 - std::abs(glm::dot(x, y)) < 1e-12;
+}
+
 Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overrides, const json& routes) {
     OverrideOutcome outcome;
     const scene::Composition* comp = engine.composition();
+    for (const auto& [path, value] : overrides.items()) {
+        // ADR-3249: a rebuild spells every rotation its own way. One that turns the same way is as the session had it.
+        if (!path.starts_with("nodes/") || !path.ends_with("/rotation")) {
+            continue;
+        }
+        if (auto* rotation = engine.params().findAs<glm::vec3>(path); rotation != nullptr) {
+            const glm::vec3 now = rotation->base();
+            if (!params::parameterFromJson(*rotation, value) || !sameTurn(now, rotation->base())) {
+                rotation->setBase(now);
+            }
+        }
+    }
     const json rebuilt = comp != nullptr ? comp->toJson() : json();
     json candidates = json::object(); // path -> the live value before the patch
     json rebuiltValues = json::object();

@@ -185,6 +185,10 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
         piece = fs::path(AVGEN_SOURCE_DIR) / real;
     } else {
         json doc = test::contacts::clearing();
+        json shrub = *std::find_if(doc["nodes"].begin(), doc["nodes"].end(), [](const json& n) { return n["name"] == "bush"; });
+        shrub["name"] = "shrub";
+        shrub["position"] = {-20.0, 0.0, -20.0};
+        doc["nodes"].push_back(shrub);
         doc["nodes"].push_back({{"name", "motes"}, {"kind", "particles"}, {"particles", {{"spawnRate", 200.0}, {"capacity", 512}}}});
         piece = test::contacts::scratch() / "carries-on.scene.json";
         std::ofstream(piece) << doc.dump(1);
@@ -197,6 +201,9 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
         {"added and undone", {add, undo}},
         {"added and deleted", {add, [](Playing& p) { p.call("scene.delete_node", {{"name", "extra"}}); }}},
     };
+    arms.push_back({"added by a patch", {[](Playing& p) {
+        p.call("document.patch", {{"document", "scene"}, {"patch", {{{"op", "add"}, {"path", "/nodes/-"}, {"value", {{"name", "extra"}, {"kind", "group"}}}}}}});
+    }}});
     if (real == nullptr) {
         arms.push_back({"a plant deleted", {[&](Playing& p) { p.call("scene.delete_node", {{"name", goes}}); }}});
         arms.push_back({"a plant deleted and put back", {[&](Playing& p) { p.call("scene.delete_node", {{"name", goes}}); }, undo}});
@@ -205,6 +212,18 @@ TEST_CASE("What an edit does not name carries on, while the piece plays and afte
         DYNAMIC_SECTION(name) {
             Playing left(piece);
             Playing right(piece);
+            if (real == nullptr) {
+                for (Playing* p : {&left, &right}) { // a smoothed signal, and angles a rebuild spells as 0, 109, 0
+                    auto* turn = p->engine.params().findAs<glm::vec3>("nodes/shrub/rotation");
+                    REQUIRE(turn != nullptr);
+                    turn->setBase({180.0f, 71.0f, 180.0f});
+                    p->call("signal.create_source", {{"kind", "lfo"}, {"name", "breath"}});
+                    params::ModRoute glow{.source = "lfo.breath", .target = "nodes/shrub/emissiveBoost"};
+                    glow.chain.attackMs = 4000.0f;
+                    p->engine.modulator().addRoute(glow);
+                    p->engine.rebind();
+                }
+            }
             left.frames(150);
             right.frames(150);
             REQUIRE(changes(left.drawn(), right.drawn()) == "");

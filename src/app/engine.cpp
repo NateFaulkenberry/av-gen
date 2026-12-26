@@ -2000,6 +2000,14 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     // "the director moved my camera" report by another road. A project *load* goes through
     // `loadComposition` and does not carry it, because a viewpoint in one world means nothing in
     // another.
+    if (!rereadUnderPlayhead_) { // read twice before a frame: the first had the state
+        beforeReread_ = {.seconds = transport_.positionSeconds(), .routes = modulator_.routes(), .drawn = {}};
+        if (const scene::Composition* was = composition(); was != nullptr) {
+            for (const scene::SkinnedRig& rig : was->scene().rigs) {
+                beforeReread_.drawn[rig.name] = {rig.palette, rig.pose.weights};
+            }
+        }
+    }
     std::optional<scene::CameraPose> keepViewpoint;
     if (const scene::Composition* was = composition(); was != nullptr && was->editorCameraSeeded()) {
         keepViewpoint = was->editorCamera();
@@ -3149,8 +3157,10 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
 // they are replayed: the piece's own signals never stopped.
 void Engine::replayRereadScene() {
     rereadUnderPlayhead_ = false;
+    BeforeReread before = std::exchange(beforeReread_, {});
+    carryRouteStates(std::move(before.routes));
     scene::Composition* comp = composition();
-    const double seconds = transport_.positionSeconds();
+    const double seconds = before.seconds; // the last frame's: a live transport is already at this one's
     if (comp == nullptr || seconds <= 0.0) {
         return;
     }
@@ -3166,6 +3176,37 @@ void Engine::replayRereadScene() {
     }
     replayComposition(seconds, signalReplay);
     modulator_.routes() = std::move(routes);
+    // The next frame's motion is from where the last one drew them. The replay poses only those whose pose has a history;
+    // the rest take the pose that was drawn.
+    for (scene::SkinnedRig& rig : comp->scene().rigs) {
+        if (rig.posedByReplay) {
+            rig.reseedPrevious = false;
+        } else if (const auto drawn = before.drawn.find(rig.name);
+                   drawn != before.drawn.end() && !rig.palette.empty() && drawn->second.palette.size() == rig.palette.size() &&
+                   drawn->second.weights.size() == rig.pose.weights.size()) {
+            rig.palette = std::move(drawn->second.palette);
+            rig.pose.weights = std::move(drawn->second.weights);
+            rig.reseedPrevious = false;
+        }
+    }
+}
+
+// ADR-3249: a route that is the same after the scene was read again goes on from where it was: its smoothing, its envelope,
+// its level. One that is new or was changed starts empty.
+void Engine::carryRouteStates(std::vector<params::ModRoute> before) {
+    std::vector<bool> taken(before.size(), false);
+    for (params::ModRoute& now : modulator_.routes()) {
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const params::ModRoute& was = before[i];
+            if (!taken[i] && was.source == now.source && was.target == now.target && was.component == now.component &&
+                params::routeToJson(was).at("chain") == params::routeToJson(now).at("chain")) {
+                now.state = was.state;
+                now.lastOutput = was.lastOutput;
+                taken[i] = true;
+                break;
+            }
+        }
+    }
 }
 
 void Engine::seekSeconds(double seconds) {
