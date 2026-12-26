@@ -8,6 +8,7 @@
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
+#include "api/mcp_shaper.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/trace_coverage.hpp"
@@ -1628,6 +1629,104 @@ TEST_CASE("show: the profiler starts no child process while a show runs", "[api]
     const api::CallResult r = (*session)->call("performance.profile_scene", json::object());
     CHECK(started == 1); // reached the hook (which refuses), so the show was the only thing in the way
     CHECK(r.error->code != ai::ToolErrorCode::Busy);
+    (*session)->close();
+}
+
+namespace {
+
+// A finished profile with a record as long as a real scene's.
+class FinishedProfile final : public ai::DeferredResult {
+public:
+    FinishedProfile(json record, json* settled) : record_(std::move(record)), settled_(settled) {}
+    [[nodiscard]] bool done() const override { return true; }
+    [[nodiscard]] std::string phase() const override { return "profiling"; }
+    [[nodiscard]] Result<json> take() override { return record_; }
+    void cancel() override {}
+    void settle(app::Engine&, const json& value) override { *settled_ = value; }
+
+private:
+    json record_;
+    json* settled_;
+};
+
+json longProfile() {
+    json gpu = json::array();
+    json candidates = json::array();
+    json entities = json::array();
+    for (int c = 0; c < 12; ++c) {
+        json labels = json::array();
+        for (int l = 0; l < 6; ++l) {
+            labels.push_back({{"label", fmt::format("pass{}_{}", c, l)}, {"medianMs", 0.1 * c + 0.01 * l}});
+        }
+        gpu.push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 1.0 * c}, {"labels", labels}});
+        candidates.push_back({{"id", c}, {"title", std::string(200, 't')}, {"suggestion", std::string(400, 's')},
+                              {"lever", fmt::format("lever{}", c)}, {"estimatedSavingMs", {{"low", 0.1}, {"high", 0.2}}},
+                              {"risk", "low"}, {"verified", false}});
+    }
+    for (int e = 0; e < 200; ++e) {
+        entities.push_back({{"name", fmt::format("entity{}", e)}, {"distance", 10.0}, {"importance", "normal"}});
+    }
+    return json{{"schema", "avgen.liveprofile/1"},
+                {"status", "below target"},
+                {"headroom", false},
+                {"summary", "below target (12 candidate(s))"},
+                {"conditions", {{"mode", "headless"}, {"targetFps", 60.0}, {"budgetMs", 16.67},
+                                {"output", {{"width", 1920}, {"height", 1080}}}}},
+                {"frame", {{"basis", "max(GPU span, CPU work)"},
+                           {"frameMs", {{"mean", 22.5}, {"p50", 22.0}, {"p95", 30.0}, {"max", 48.0}}},
+                           {"budget", {{"frames", 300}, {"overBudget", 290}, {"percentUnder", 3.3}}}}},
+                {"criticalPath", {{"verdict", "GPU"}, {"explanation", "the GPU is the longest stage"}}},
+                {"worstFrames", json::array({{{"atSeconds", 1.5}, {"frameMs", 48.0}}})},
+                {"gpu", gpu},
+                {"candidates", candidates},
+                {"entities", entities},
+                {"optimization", {{"reached", true}, {"chosen", {"lever1"}}, {"lowRisk", {"lever2"}}}}};
+}
+
+} // namespace
+
+TEST_CASE("The profiler's answer is short enough to be read, and the whole record is in a file",
+          "[api][jobs][profile]") {
+    Rig rig("short_profile");
+    const json full = longProfile();
+    REQUIRE(full.dump().size() > api::kMcpAnswerBudgetChars);
+    json settled;
+    rig.host->local().setProfileHook([&](app::Engine&, const ai::ProfileRequest&)
+                                         -> Result<std::shared_ptr<ai::DeferredResult>> {
+        return std::make_shared<FinishedProfile>(full, &settled);
+    });
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "profile", "1"};
+    so.permissions.subprocess = true;
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto session = api::Session::create(std::move(so), *rig.host);
+    REQUIRE(session.has_value());
+    REQUIRE((*session)->call("project.create", json{{"path", "prof/prof.json"}, {"scene", "empty"}}).success);
+    for (const char* tool : {"performance.profile_scene", "performance.optimize_scene"}) {
+        api::CallArtifacts artifacts;
+        const api::CallResult r = (*session)->call(tool, json::object(), {}, &artifacts);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(artifacts.deferredResult);
+        const Result<json> answer = artifacts.deferredResult->take();
+        REQUIRE(answer.has_value());
+        INFO(answer->dump(1).substr(0, 4000));
+        CHECK(answer->dump().size() < 8000);
+        CHECK(answer->at("status") == "below target");
+        CHECK(answer->at("verdict") == "GPU");
+        CHECK(answer->at("frameMs").at("average") == 22.5);
+        CHECK(answer->at("frameMs").at("worst") == 48.0);
+        CHECK(answer->at("passes").at(0).at("pass") == "pass11_5");
+        CHECK(answer->at("optimization").at("chosen") == json::array({"lever1"}));
+        const fs::path record = answer->at("record").get<std::string>();
+        REQUIRE(fs::is_regular_file(record));
+        std::ifstream in(record);
+        CHECK(json::parse(in) == full);
+        // What the answer means for the project is still decided from the whole record.
+        artifacts.deferredResult->settle(rig.host->engine(), *answer);
+        CHECK(settled == full);
+    }
     (*session)->close();
 }
 

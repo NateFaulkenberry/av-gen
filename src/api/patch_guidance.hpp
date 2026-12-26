@@ -97,4 +97,7 @@ struct LoaderAdvice {
 // which is what it does and must come to the same (ADR-3245).
 [[nodiscard]] nlohmann::json newSceneFindingsJson(const nlohmann::json& before, const nlohmann::json& patched, bool whole);
 
+// The candidates that look like `key` (the same but for case, a typo, a shared stem), best first.
+[[nodiscard]] std::vector<std::string> nearKeys(const std::vector<std::string>& candidates, const std::string& key);
+
 } // namespace avgen::api

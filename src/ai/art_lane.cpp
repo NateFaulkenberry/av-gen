@@ -14,6 +14,8 @@
 #include <regex>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cxxabi.h>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -396,6 +398,7 @@ struct RunEnd {
     enum class How : std::uint8_t { Exited, Cancelled, TimedOut, NotStarted };
     How how = How::NotStarted;
     int exitCode = -1;
+    int signal = 0; // the signal that ended it; 0 when it exited
     std::string message;
     std::string log; // the last kLogCap bytes of its stdout and stderr
 };
@@ -523,8 +526,141 @@ RunEnd runGroup(const std::vector<std::string>& argv, const std::vector<std::str
         killedFor = RunEnd::How::Cancelled;
     }
     end.how = killedFor;
+    end.signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     end.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
     return end;
+}
+
+// ---- a crash of Blender itself ---------------------------------------------------------------------------------------
+
+constexpr std::size_t kCrashCap = 256 * 1024;
+
+std::string signalName(int signal) {
+    switch (signal) {
+    case SIGSEGV: return "SIGSEGV";
+    case SIGBUS: return "SIGBUS";
+    case SIGABRT: return "SIGABRT";
+    case SIGILL: return "SIGILL";
+    case SIGFPE: return "SIGFPE";
+    case SIGTRAP: return "SIGTRAP";
+    case SIGKILL: return "SIGKILL";
+    case SIGTERM: return "SIGTERM";
+    default: return fmt::format("signal {}", signal);
+    }
+}
+
+// Removes the crash reports a run left in its temporary folder, so that only this run's is ever read.
+void clearCrashReports(const fs::path& tmp) {
+    if (!isRealFolder(tmp)) {
+        return;
+    }
+    std::error_code ec;
+    std::vector<fs::path> old;
+    for (fs::directory_iterator it(tmp, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename().string().ends_with(".crash.txt")) {
+            old.push_back(it->path());
+        }
+    }
+    for (const fs::path& f : old) {
+        fs::remove(f, ec);
+    }
+}
+
+// Blender names its report after the open .blend (`blender.crash.txt` without one). Read as any file a run chose.
+std::string readCrashReport(const fs::path& tmp) {
+    auto folder = openRunFolder(tmp);
+    if (!folder) {
+        return {};
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(tmp, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.ends_with(".crash.txt")) {
+            bool over = false;
+            if (auto text = readRunFile(*folder, name, kCrashCap, over)) {
+                return *text;
+            }
+        }
+    }
+    return {};
+}
+
+// `ccl::svm_node_attr_surface` from a backtrace line's mangled symbol, without its arguments.
+std::string frameFunction(const std::string& line) {
+    std::istringstream words(line);
+    std::string number, module, address, symbol;
+    if (!(words >> number >> module >> address >> symbol)) {
+        return line.substr(0, 200);
+    }
+    int status = 0;
+    char* demangled = abi::__cxa_demangle(symbol.c_str(), nullptr, nullptr, &status);
+    std::string name = status == 0 && demangled != nullptr ? std::string(demangled) : symbol;
+    std::free(demangled);
+    std::string plain;
+    int depth = 0;
+    for (const char c : name) {
+        depth += c == '<' ? 1 : 0;
+        if (depth == 0) {
+            plain += c;
+        }
+        depth -= c == '>' && depth > 0 ? 1 : 0;
+    }
+    for (std::size_t at = plain.find('('); at != std::string::npos; at = plain.find('(', at + 1)) {
+        if (plain.compare(at, 10, "(anonymous") != 0) {
+            plain.resize(at);
+            break;
+        }
+    }
+    if (const std::size_t space = plain.rfind(' '); space != std::string::npos && plain.find("(anonymous") == std::string::npos) {
+        plain.erase(0, space + 1); // a template's return type
+    }
+    return plain.substr(0, 160);
+}
+
+// The parts of Blender's crash report that say what it was doing: the operations it listed, where it died, and the
+// script lines Python was in.
+std::string crashSummary(const std::string& report) {
+    std::vector<std::string> operations;
+    std::vector<std::string> frames;
+    std::vector<std::string> python;
+    int section = 0; // 0: before the backtrace; 1: the backtrace; 2: Python's
+    std::istringstream lines(report);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.starts_with("# backtrace")) {
+            section = 1;
+        } else if (line.starts_with("# Python backtrace")) {
+            section = 2;
+        } else if (line.empty() || line.front() == '#') {
+            continue;
+        } else if (section == 0) {
+            operations.push_back(line.substr(0, 200));
+        } else if (section == 1) {
+            frames.push_back(line);
+        } else {
+            python.push_back(line.substr(0, 200));
+        }
+    }
+    // The frames up to the signal handler's trampoline are the crash handler's own.
+    std::size_t first = 0;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (frames[i].find("_sigtramp") != std::string::npos) {
+            first = i + 1;
+        }
+    }
+    std::string out;
+    const std::size_t from = operations.size() > 5 ? operations.size() - 5 : 0;
+    for (std::size_t i = from; i < operations.size(); ++i) {
+        out += (i == from ? "\nLast operations:\n  " : "\n  ") + operations[i];
+    }
+    for (std::size_t i = first; i < frames.size() && i < first + 4; ++i) {
+        out += (i == first ? "\nCrashed in: " : ", called from ") + frameFunction(frames[i]);
+    }
+    const std::size_t pyFrom = python.size() > 6 ? python.size() - 6 : 0;
+    for (std::size_t i = pyFrom; i < python.size(); ++i) {
+        out += (i == pyFrom ? "\nPython was at:\n" : "\n") + python[i];
+    }
+    return out;
 }
 
 // A new file Studio writes for a run in its control folder: never over an existing file or through a link.
@@ -2429,8 +2565,10 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     command.push_back((jobDir / "run.py").string());
     const std::vector<std::string> argv = sandboxedArgv(profile, command);
     const std::vector<std::string> env = blenderEnvironment(scratch_);
+    const fs::path crashDir = scratch_ / "tmp";
     lock.unlock();
 
+    clearCrashReports(crashDir);
     const ArtFolderState before = scanArtFolder(project);
     const ArtScratchState scratchBefore = scanArtScratch(project);
     const auto began = std::chrono::steady_clock::now();
@@ -2529,6 +2667,34 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
         }
         return text;
     };
+    // No result, and the process died of a signal (or reported one): Blender failed, not the script's Python.
+    const std::string report = doc.is_object() ? std::string() : readCrashReport(crashDir);
+    // A wrapper that reports a signal as an exit code says 128 + the signal.
+    const int code = end.exitCode - 128;
+    const bool reported = code == SIGSEGV || code == SIGBUS || code == SIGABRT || code == SIGILL || code == SIGFPE;
+    const int signal = end.signal != 0 ? end.signal : (reported ? code : 0);
+    if (!doc.is_object() && signal != 0) {
+        details["signal"] = signalName(signal);
+        std::string said = crashSummary(report);
+        if (said.empty() && !end.log.empty()) {
+            said = "\nIts last output:\n" +
+                   (end.log.size() > 1500 ? "..." + end.log.substr(end.log.size() - 1500) : end.log);
+        }
+        if (signal == SIGKILL) {
+            return refused(ToolErrorCode::Internal,
+                           "Blender was killed from outside (SIGKILL) before it could finish, which usually means the "
+                           "machine ran out of memory. This is not a Python error from your script." + said,
+                           "use less memory: smaller images and bakes, fewer subdivisions, or the work split over "
+                           "several runs",
+                           std::move(details));
+        }
+        return refused(ToolErrorCode::Internal,
+                       fmt::format("Blender itself crashed ({}). This is not a Python error from your script.{}",
+                                   signalName(signal), said),
+                       "the same script will probably crash it again: do that step another way (another operator, a "
+                       "simpler setup, the data stored differently), and run less at a time to find which step it is",
+                       std::move(details));
+    }
     if (!doc.is_object()) {
         std::string tail = end.log.size() > 4000 ? "..." + end.log.substr(end.log.size() - 4000) : end.log;
         return refused(ToolErrorCode::Internal,

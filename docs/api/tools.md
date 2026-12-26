@@ -17,7 +17,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [contact](#contact) (9)
 - [crowd](#crowd) (7)
 - [director](#director) (12)
-- [document](#document) (4)
+- [document](#document) (5)
 - [entity](#entity) (1)
 - [environment](#environment) (2)
 - [field](#field) (2)
@@ -921,13 +921,26 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `document_get`. Class `read`. Permissions: none. Requires: nothing. Since API 2. Flags: readOnly, idempotent.
 
-The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. Read it before patching.
+The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. It is long: to read particular values use document.read.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
 | `document` | string, one of `scene`, `project` | yes |  | Which document |
 
 Output schema: `{"additionalProperties":true,"properties":{"content":{"description":"The document"},"document":{"description":"scene or project","type":"string"},"hash":{"description":"sha256:<hex> of the document's canonical JSON text","type":"string"}},"required":["document","content","hash"],"type":"object"}`
+
+### `document.read`: Read values from a document
+
+MCP name `document_read`. Class `read`. Permissions: none. Requires: nothing. Since API 4. Flags: readOnly, idempotent.
+
+The values at one or more JSON pointers of the scene (or project) document, as document.patch addresses them: "/nodes/3/position", "/environment/fogDensity", "/lights". Use it to read a value before or after a change. Ask for several pointers in one call. A long value comes shortened (`shortened` true): an object shows its short members and says what the others are, an array gives its `length`, the `names` of its items where they have them, and its first items; read a longer pointer ("/nodes/3", "/nodes/3/material") to go deeper. A pointer the document does not have answers `found` false with `nearest` (the closest key that exists) and the `keys` at that level; a key that is absent has its default (document.schema gives it). It reads the scene as it is now, saved or not. Read-only.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `document` | string, one of `scene`, `project` |  |  | scene (the default) or project |
+| `pointers` | array of string | yes |  | What to read |
+
+Output schema: `{"additionalProperties":true,"properties":{"document":{"description":"scene or project","type":"string"},"values":{"description":"One answer per pointer, in the order asked","items":{"description":"{pointer, found, type, value, shortened, length, names, keysNotShown, reached, nearest, keys}"},"type":"array"}},"required":["document","values"],"type":"object"}`
 
 ### `document.schema`: Look up a document's keys
 
@@ -1594,7 +1607,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `performance_profile_scene`. Class `job`. Permissions: `subprocess`. Requires: `profile`. Since API 1. Flags: readOnly, expensive.
 
-Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path (GPU, CPU or sync), GPU time by category, CPU time by stage, resources, and optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). Headless by default (deterministic, no present); "live" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.
+Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst frame time, the most expensive passes and the first optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); "live" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|

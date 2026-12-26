@@ -80,6 +80,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"sequencer.move_key", LiveShow::Never}, // ADR-2408
     {"sequencer.delete_key", LiveShow::Never},
     {"document.get", LiveShow::Never},
+    {"document.read", LiveShow::Never},
     {"document.validate", LiveShow::Never},
     {"project.validate", LiveShow::Never},
     {"project.validate_start", LiveShow::Never}, // ADR-2443: a CPU job

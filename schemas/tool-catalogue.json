@@ -7676,7 +7676,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path (GPU, CPU or sync), GPU time by category, CPU time by stage, resources, and optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). Headless by default (deterministic, no present); \"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
+      "description": "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst frame time, the most expensive passes and the first optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); \"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
       "domain": "performance",
       "inputSchema": {
         "additionalProperties": false,
@@ -17506,7 +17506,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. Read it before patching.",
+      "description": "The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. It is long: to read particular values use document.read.",
       "domain": "document",
       "inputSchema": {
         "additionalProperties": false,
@@ -17551,6 +17551,83 @@
       },
       "since": 2,
       "title": "Get a document"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it serialises the whole document",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The values at one or more JSON pointers of the scene (or project) document, as document.patch addresses them: \"/nodes/3/position\", \"/environment/fogDensity\", \"/lights\". Use it to read a value before or after a change. Ask for several pointers in one call. A long value comes shortened (`shortened` true): an object shows its short members and says what the others are, an array gives its `length`, the `names` of its items where they have them, and its first items; read a longer pointer (\"/nodes/3\", \"/nodes/3/material\") to go deeper. A pointer the document does not have answers `found` false with `nearest` (the closest key that exists) and the `keys` at that level; a key that is absent has its default (document.schema gives it). It reads the scene as it is now, saved or not. Read-only.",
+      "domain": "document",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "scene (the default) or project",
+            "enum": [
+              "scene",
+              "project"
+            ],
+            "type": "string"
+          },
+          "pointers": {
+            "description": "What to read",
+            "items": {
+              "description": "A JSON pointer; \"\" is the whole document, shortened",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pointers"
+        ],
+        "type": "object"
+      },
+      "mcpName": "document_read",
+      "name": "document.read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "document": {
+            "description": "scene or project",
+            "type": "string"
+          },
+          "values": {
+            "description": "One answer per pointer, in the order asked",
+            "items": {
+              "description": "{pointer, found, type, value, shortened, length, names, keysNotShown, reached, nearest, keys}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document",
+          "values"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read values from a document"
     },
     {
       "annotations": {

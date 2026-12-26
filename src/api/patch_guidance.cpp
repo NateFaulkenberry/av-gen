@@ -885,4 +885,20 @@ std::optional<json> describeSchemaAt(const json& schemaRoot, std::string_view po
     return out;
 }
 
+std::vector<std::string> nearKeys(const std::vector<std::string>& candidates, const std::string& key) {
+    std::vector<std::pair<std::size_t, std::string>> near;
+    for (const std::string& c : candidates) {
+        if (const auto score = closeness(key, c)) {
+            near.emplace_back(*score, c);
+        }
+    }
+    std::sort(near.begin(), near.end());
+    std::vector<std::string> out;
+    out.reserve(near.size());
+    for (auto& [_, c] : near) {
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 } // namespace avgen::api

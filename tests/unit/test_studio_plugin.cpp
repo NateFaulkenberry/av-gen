@@ -72,6 +72,14 @@ TEST_CASE("The tracked plugin is a plugin, and its skills are the ones the agent
     CHECK(found == named);
 }
 
+TEST_CASE("The Blender hand-off skill warns that a second UV map read in Cycles can crash Blender", "[ai][skills][crash]") {
+    std::ifstream in(sourcePlugin() / "skills" / "art-handoff" / "SKILL.md");
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(text.find("can crash") != std::string::npos);
+    CHECK(text.find("UV Map node") != std::string::npos);
+    CHECK(text.find("CORNER") != std::string::npos);
+}
+
 TEST_CASE("The plugin's tracked files name no user, machine or ADR", "[ai][skills][adr2452][security]") {
     for (const auto& entry : fs::recursive_directory_iterator(sourcePlugin())) {
         if (!entry.is_regular_file()) {

@@ -1,3 +1,4 @@
+#include "ai/profile_answer.hpp"
 #include "ai/engine_tools.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/signal_source_tools.hpp"
@@ -6835,6 +6836,22 @@ void registerModulationTools(ToolRegistry& registry) {
 // performance.*
 // ================================================================================================
 
+namespace {
+
+// The profiler's answer as a summary, the whole record in the project's reports folder.
+std::shared_ptr<DeferredResult> shortAnswer(ToolContext& ctx, std::shared_ptr<DeferredResult> handle,
+                                            const char* kind) {
+    std::filesystem::path dir;
+    if (const std::filesystem::path folder = ctx.paths().projectFolder(); !folder.empty()) {
+        if (const auto allowed = ctx.paths().forWrite((folder / "reports" / "performance").string())) {
+            dir = *allowed;
+        }
+    }
+    return shortProfileResult(std::move(handle), std::move(dir), kind);
+}
+
+} // namespace
+
 void registerPerformanceTools(ToolRegistry& registry) {
     add(registry, "performance.get_stats", "Performance",
         "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, "
@@ -6893,9 +6910,10 @@ void registerPerformanceTools(ToolRegistry& registry) {
     profiles = withLive(profiles, LiveShow::Never, kLiveWhyJob);
     add(registry, "performance.profile_scene", "Profile the scene for live performance",
         "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and "
-        "return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path "
-        "(GPU, CPU or sync), GPU time by category, CPU time by stage, resources, and optimization candidates with "
-        "ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). Headless by default (deterministic, no present); "
+        "answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst "
+        "frame time, the most expensive passes and the first optimization candidates with ESTIMATED savings (and "
+        "MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every "
+        "entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); "
         "\"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so "
         "the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
         schema::object({{"mode", schema::string("headless (default) or live", {"headless", "live"})},
@@ -6931,7 +6949,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
             if (!handle) {
                 return ToolResult::failure(ToolErrorCode::Internal, "the profile did not start: " + handle.error().message);
             }
-            ctx.deferResult(std::move(*handle));
+            ctx.deferResult(shortAnswer(ctx, std::move(*handle), "profile"));
             return ToolResult::ok(json{{"profiling", true}}, "profiling");
         });
     // ---- ADR-1113: Phase 5 for agents -- optimize, apply the low-risk set, benchmark before/after ----
@@ -6962,7 +6980,7 @@ void registerPerformanceTools(ToolRegistry& registry) {
         if (!handle) {
             return ToolResult::failure(ToolErrorCode::Internal, "the run did not start: " + handle.error().message);
         }
-        ctx.deferResult(std::move(*handle));
+        ctx.deferResult(shortAnswer(ctx, std::move(*handle), request.optimize ? "optimize" : "compare"));
         return ToolResult::ok(json{{"running", true}}, "running");
     };
     const auto phase5Args = [](json extra) {

@@ -20,6 +20,7 @@
 //                          write its pid to <file>
 //   launch <app>           ask Launch Services to open an application bundle, as a script could through ctypes
 //   fail <message>         answer as a failed tool call (isError)
+//   crash <signal> [nofile]  as Blender crashing: write a crash report in TMPDIR (unless `nofile`) and die from that signal
 //   symlink <target> <path> make a symbolic link at <path>
 //   plant <result|source> <symlink|hardlink|fifo> <target>   as the run ends, replace the run's result file (a direct
 //                          run, or Houdini's) or the source scene Studio's epilogue saved with a link to <target> (or a
@@ -546,6 +547,26 @@ json runScript(const std::string& script, bool& failed, std::string& failure) {
             json st = step(op, "self", true, 0);
             st["value"] = std::to_string(::getpid());
             steps.push_back(st);
+        } else if (op == "crash") {
+            std::string how;
+            words >> how;
+            if (const char* tmp = std::getenv("TMPDIR"); tmp != nullptr && how != "nofile") {
+                const std::string report =
+                    "# Blender 5.2.1, Commit date: 2026-08-24 16:50, Hash 0000000000\n"
+                    "bpy.ops.object.bake(type='EMIT')  # Operator\n\n"
+                    "# backtrace\n"
+                    "0   Blender                             0x0000000105898878 _ZN7blender33BLI_system_backtrace_with_os_infoEP7__sFILEPKv + 56\n"
+                    "1   Blender                             0x0000000104f96f6c _ZN7blenderL19sig_handle_crash_fnEi + 84\n"
+                    "2   libsystem_platform.dylib            0x000000019fd12144 _sigtramp + 56\n"
+                    "3   Blender                             0x00000001084189a0 _ZN3cclL21svm_node_attr_surfaceEPKNS_22ThreadKernelGlobalsCPUEPNS_10ShaderDataEPfRKNS_11SVMNodeAttrE + 1396\n"
+                    "4   Blender                             0x000000010843f3f0 _ZN3cclL17integrate_surfaceILj1979EEEiPKNS_22ThreadKernelGlobalsCPUE + 2676\n"
+                    "\n# Python backtrace\n";
+                int err = 0;
+                writeFile(std::string(tmp) + "blender.crash.txt", report, err);
+            }
+            std::cout << "Fra:1 baking\n" << std::flush;
+            ::signal(std::atoi(arg.c_str()), SIG_DFL);
+            ::raise(std::atoi(arg.c_str()));
         } else if (op == "die") {
             std::cout.flush();
             ::_exit(std::atoi(arg.c_str()));
