@@ -3,6 +3,7 @@
 
 #include "assets/asset_registry.hpp"
 #include "contact/feet.hpp"
+#include "contact/recorder.hpp"
 #include "core/time.hpp"
 #include "entity/entity.hpp"
 #include "params/modulation.hpp"
@@ -364,4 +365,38 @@ TEST_CASE("setting out and stopping leave no print where no foot is, however a f
     const Worst half = slower.judge(250, 0);
     matches("at thirty frames a second", half, 24);
     CHECK(slower.comp->scene().answers.marks.size() == played[500].size());
+}
+
+TEST_CASE("what answers a step starts under the middle of the drawn sole", "[contact][adr3231][adr3252]") {
+    Walk walk(steady(false), {"ash", "birch", "cedar"});
+    std::size_t seen = 0;
+    int judged = 0;
+    float worst = 0.0f; // of a sole's length
+    while (walk.frame < 60 * 8) {
+        walk.tick();
+        const contact::ContactLog& log = walk.comp->contacts()->log();
+        for (; seen < log.records().size(); ++seen) {
+            const contact::Record r = log.records()[seen];
+            const std::string who = log.name(r.entity);
+            const double now = static_cast<double>(walk.frame - 1) / 60.0;
+            if (r.kind != contact::Kind::Foot || walk.comp->scene().rigs[walk.comp->findNode(who)->rigs.front()].player.blending(now)) {
+                continue; // half of another clip is still in the picture
+            }
+            float nearest = 1e9f;
+            for (const std::vector<glm::vec3>& foot : walk.feet(who)) {
+                glm::vec3 lo(1e9f), hi(-1e9f);
+                for (const glm::vec3& p : foot) {
+                    lo = glm::min(lo, p);
+                    hi = glm::max(hi, p);
+                }
+                const glm::vec3 middle = 0.5f * (lo + hi);
+                nearest = std::min(nearest, glm::length(glm::vec2(middle.x - r.point.x, middle.z - r.point.z)));
+            }
+            worst = std::max(worst, nearest / (0.195f * r.size));
+            ++judged;
+        }
+    }
+    WARN("worst of " << judged << ": " << 100.0f * worst << "% of a sole");
+    CHECK(judged > 20);
+    CHECK(worst < 0.10f); // its heel comes down first, and it moves a frame's worth
 }

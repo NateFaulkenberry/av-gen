@@ -85,7 +85,7 @@ void CrowdFeet::step(const crowd::CrowdWorld& crowd, const std::function<void(co
                         const glm::vec2 gone = crowd.state().vel[i] * static_cast<float>(d.at + after - now);
                         return pose.position + glm::vec3(c * p.x + sn * p.z, 0.0f, c * p.z - sn * p.x) * m.scale + glm::vec3(gone.x, 0.0f, gone.y);
                     };
-                    d.point = place(s.joint, 0.0);
+                    d.point = place(s.middle(0.0f), 0.0);
                     d.print = place(s.middle(s.flatFrom), static_cast<double>(s.flatFrom) / rate);
                     d.toes = pose.yaw + std::atan2(s.toes.x, s.toes.z);
                     d.sole = s.size * m.scale;

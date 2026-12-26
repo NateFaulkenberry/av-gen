@@ -308,6 +308,19 @@ void Recorder::stepFeet(std::size_t i, double now, const BodyStep& in, const Sha
         r.normal = g.normal;
         r.with = g.water ? With::Water : With::Ground;
         r.gap = sole.y - g.point.y;
+        // Whatever answers it starts under the middle of the sole. Its height was told from under the joint, as the clip has it.
+        const glm::vec3 middle(in.world * glm::vec4(in_->middle(0.0f), 1.0f));
+        const glm::vec3 middleWas = m.seen ? glm::vec3(m.world * glm::vec4(in_->middle(0.0f), 1.0f)) : middle;
+        const glm::vec3 spot = glm::mix(middleWas, middle, part);
+        if (const Ground s = ground(spot + glm::vec3(0.0f, knee, 0.0f), knee + 0.5f * shape.height);
+            s.found && std::abs(s.point.y - g.point.y) < 0.1f * shape.height) {
+            r.point = s.point;
+            r.normal = s.normal;
+            r.other = log_.intern(s.node);
+            r.surface = log_.intern(s.surface);
+            r.instance = s.instance;
+            r.with = s.water ? With::Water : With::Ground;
+        }
         const glm::vec3 falling = glm::mat3(in.world) * in_->falling * rate;
         r.speed = track.always ? 0.0f : std::max(0.0f, -glm::dot(falling, g.normal));
         r.intensity = track.always ? 0.05f : impactIntensity(r.speed, shape.height);

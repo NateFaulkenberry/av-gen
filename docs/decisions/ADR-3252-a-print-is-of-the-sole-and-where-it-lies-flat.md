@@ -23,6 +23,8 @@ picture, when the clip that is coming has the foot somewhere it is not drawn.
   flat, and none if it has lifted. A foot that has not moved since leaves no second.
 - **One of a crowd leaves its print as it touches, at the place it is about to lie flat**, going on as it goes. In the first
   moments of a new clip it leaves none.
+- **Every other answer to a step starts under the middle of the sole too**, as it touches: a glow, rings, dust. How far a foot is
+  from the ground is still told from under its joint.
 - A size given in a rule is still the print's length, and its width follows the sole.
 
 ## Consequences
