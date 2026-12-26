@@ -2015,6 +2015,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     const scene::ViewportView keepView =
         composition() != nullptr ? composition()->viewportView() : scene::ViewportView{};
     auto installed = installComposition(std::move(*comp));
+    captureSceneOwnedOrigins(); // the document may name other settings than the one it replaces
     if (scene::Composition* now = composition(); now != nullptr) {
         now->setViewportView(keepView);
         if (keepViewpoint) {
