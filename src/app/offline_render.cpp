@@ -76,7 +76,13 @@ public:
         if (tracer_) {
             tracer_->interrupt();
         }
+        if (job_) {
+            job_->holdReplay();
+        }
     }
+    bool replaying() const override { return job_ && job_->replaying(); }
+    void setReplayScope(std::function<void(const std::function<void()>&)> scope) override { replayScope_ = std::move(scope); }
+    std::string startPhase() const override { return job_ ? job_->startPhase() : std::string{}; }
     void cancel() override {
         if (tracer_) {
             tracer_->cancel();
@@ -130,6 +136,7 @@ private:
     // ADR-3187: the shader.check probe, run once before the RenderJob is made.
     std::string probeLayer_;
     double replayWindow_ = 0.0;
+    ReplayWorker::Scope replayScope_;
     nlohmann::json probe_ = nullptr;
     bool probeFailed_ = false;
     // Runs the probe the first time; true when the job should go on to render.
@@ -147,6 +154,7 @@ void GpuJob::makeJob() {
     job_->setHistory(history_);
     job_->setYielding(yielding_);
     job_->setReplayWindow(replayWindow_);
+    job_->setReplayScope(replayScope_);
     if (tracer_) {
         HybridFrameTracer* tracer = tracer_.get();
         RenderJob* job = job_.get();

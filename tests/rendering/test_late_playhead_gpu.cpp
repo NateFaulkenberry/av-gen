@@ -8,7 +8,12 @@
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 #include "app/offline_render.hpp"
+#include "app/engine.hpp"
 #include "core/log.hpp"
+#include "core/time.hpp"
+#include "gpu/context.hpp"
+#include "gpu/shader_library.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,8 +24,12 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace avgen;
 using nlohmann::json;
@@ -97,7 +106,9 @@ struct Rig {
     std::unique_ptr<api::Session> session;
 
     // `live`: with the route no replay can rebuild.
-    explicit Rig(const std::string& name, bool live = true) {
+    // `studio`: jobs are stepped by the thread that draws the window; else each blocks until it is done, as a
+    // command-line render does.
+    explicit Rig(const std::string& name, bool live = true, bool studio = true) {
         static bool logInit = false;
         if (!logInit) {
             log::init(log::Level::Warn);
@@ -119,8 +130,8 @@ struct Rig {
         app::GpuBackendOptions gpuOptions;
         gpuOptions.shaderSearchDirs = {fs::path(AVGEN_SHADER_SOURCE_DIR)};
         gpuOptions.pipelineCache = false;
-        gpuOptions.yieldingJobs = true;
-        o.prepareOnWorker = true;
+        gpuOptions.yieldingJobs = studio;
+        o.prepareOnWorker = studio;
         o.sliceMs = 10.0;
         o.renderBackend = app::gpuRenderBackendFactory(std::move(gpuOptions));
         o.gpuLockPath = root / "avgen-gpu.lock"; // the suite already runs under the machine's lock
@@ -147,6 +158,39 @@ struct Rig {
                                           {"amount", 4.0},
                                           {"op", "add"},
                                           {"chain", {{"attackMs", 20.0}, {"decayMs", 400.0}}}});
+    }
+    std::string start(const std::string& tool, const json& args) {
+        const api::CallResult r = require(tool, args);
+        REQUIRE(r.job.has_value());
+        return *r.job;
+    }
+    json record(const std::string& id) {
+        const auto rec = session->jobs().get(id);
+        REQUIRE(rec.has_value());
+        return rec->toJson();
+    }
+    std::string phase(const std::string& id) { return record(id).at("phase").get<std::string>(); }
+    // Steps until the job says it is replaying, some way in.
+    void untilReplaying(const std::string& id) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        while (phase(id).find("replaying to") == std::string::npos) {
+            INFO(record(id).dump());
+            REQUIRE_FALSE(api::jobFinished(session->jobs().get(id)->state));
+            REQUIRE(std::chrono::steady_clock::now() < until);
+            (void)host->stepJobs();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    json finish(const std::string& id) {
+        for (;;) {
+            json rec = record(id);
+            const std::string state = rec.at("state");
+            if (state == "succeeded" || state == "failed" || state == "cancelled") {
+                return rec;
+            }
+            (void)host->stepJobs();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
     ~Rig() {
         if (session) {
@@ -276,5 +320,185 @@ TEST_CASE("the tools that read a frame without drawing it do not replay hours ei
         CHECK(out.value("note", std::string()).find("last 60 seconds") != std::string::npos);
         const json early = rig.require(tool, json{{"time", 5.0}}).result;
         CHECK(early.value("note", std::string()).empty());
+    }
+}
+
+namespace {
+
+json lateRange(double from, const std::string& path) {
+    return {{"range", fmt::format("{}:{}", from, from + 0.1)}, {"fps", 30}, {"width", 160}, {"height", 90},
+            {"output", "png"}, {"history", "seek"}, {"path", path}};
+}
+
+double secondsOf(const std::function<void()>& work) {
+    const auto t0 = std::chrono::steady_clock::now();
+    work();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+} // namespace
+
+TEST_CASE("a range hours in and a still just inside ten minutes replay beside the window, and are the same frames",
+          "[gpu][api][late-playhead][adr3354]") {
+    std::string range;
+    std::string still;
+    json warnings;
+    {
+        Rig blocking("blocking", true, false);
+        const json r = blocking.drive("render.start", lateRange(3000.0, "seq")).record.at("result");
+        range = r.at("sequenceHash");
+        warnings = r.at("warnings");
+        still = blocking.still(599.0, "still.png", json{{"history", "seek"}}).record.at("result").at("frameHash");
+    }
+    Rig rig("beside");
+    (void)rig.still(0.0, "warm.png");
+    const Timed near = rig.drive("render.start", lateRange(3000.0, "seq"));
+    CHECK(near.record.at("result").at("sequenceHash") == range);
+    // What the replay logged on its own thread is the job's to report, as when it ran on the host's.
+    CHECK_FALSE(warnings.empty());
+    CHECK(near.record.at("result").at("warnings") == warnings);
+    const Timed exact = rig.still(599.0, "still.png", json{{"history", "seek"}});
+    CHECK(exact.record.at("result").at("frameHash") == still);
+
+    // Hours in, where the count of the particles alone takes many seconds. What the job says moves.
+    const std::string id = rig.start("render.start", lateRange(kHoursIn, "late"));
+    std::set<std::string> phases;
+    double worst = 0.0;
+    const auto began = std::chrono::steady_clock::now();
+    while (!api::jobFinished(rig.session->jobs().get(id)->state)) {
+        worst = std::max(worst, secondsOf([&] { (void)rig.host->stepJobs(); }));
+        phases.insert(rig.phase(id));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    WARN("range at " << kHoursIn << " s: " << took << " s, longest step " << worst * 1000.0 << " ms, " << phases.size()
+                     << " phases; at 3000 s longest step " << near.worstStepMs << " ms; still at 599 s longest step "
+                     << exact.worstStepMs << " ms");
+    CHECK(rig.record(id).at("state") == "succeeded");
+    CHECK(worst * 1000.0 < kLongestStepMs);
+    CHECK(phases.size() > 10);
+    CHECK(std::ranges::any_of(phases, [](const std::string& p) { return p.starts_with("preparing: replaying to 9:43:20 (pass "); }));
+}
+
+TEST_CASE("a replay is cancelled within a second, one at a time, and the next job is unharmed",
+          "[gpu][api][late-playhead][adr3354]") {
+    Rig rig("cancel");
+    const std::string reference = rig.still(2.0, "ref.png").record.at("result").at("frameHash");
+    for (int i = 0; i < 3; ++i) {
+        const std::string id = rig.start("render.start", lateRange(kHoursIn, fmt::format("gone{}", i)));
+        rig.untilReplaying(id);
+        const double seconds = secondsOf([&] {
+            rig.require("job.cancel", json{{"id", id}});
+            CHECK(rig.finish(id).at("state") == "cancelled");
+        });
+        CHECK(seconds < 1.0);
+    }
+    // Asked for while the cancelled one may still be stopping.
+    const Timed after = rig.still(2.0, "after.png");
+    CHECK(after.record.at("result").at("frameHash") == reference);
+    // The same for a still that is replayed in full.
+    const std::string id = rig.start("render.capture", json{{"time", 599.0}, {"fps", 30}, {"width", 160}, {"height", 90},
+                                                            {"path", "exact.png"}, {"history", "seek"}});
+    rig.untilReplaying(id);
+    CHECK(secondsOf([&] {
+              rig.require("job.cancel", json{{"id", id}});
+              CHECK(rig.finish(id).at("state") == "cancelled");
+          }) < 1.0);
+}
+
+TEST_CASE("a project closed, or the app quit, in the middle of a replay does not wait for it",
+          "[gpu][api][late-playhead][adr3354]") {
+    {
+        Rig rig("close");
+        const std::string id = rig.start("render.start", lateRange(kHoursIn, "gone"));
+        rig.untilReplaying(id);
+        CHECK(secondsOf([&] {
+                  rig.session->close();
+                  (void)rig.host->stepJobs();
+              }) < 1.0);
+        rig.session.reset();
+        for (int i = 0; i < 200; ++i) { // the window goes on, and lets go of the job when its thread has stopped
+            (void)rig.host->stepJobs();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    Rig rig("quit");
+    const std::string id = rig.start("render.start", lateRange(kHoursIn, "gone"));
+    rig.untilReplaying(id);
+    CHECK(secondsOf([&] {
+              rig.session.reset();
+              rig.host.reset();
+          }) < 2.0);
+}
+
+TEST_CASE("a show that starts in the middle of a replay holds it, and it goes on after", "[gpu][api][late-playhead][adr3354]") {
+    Rig rig("show");
+    bool on = false;
+    rig.host->local().setShowState([&on] {
+        return on ? api::showStateFor(api::ShowFacts{.outputsOpen = 1, .transportPlaying = true})
+                  : api::showStateFor(api::ShowFacts{});
+    });
+    const std::string reference =
+        rig.drive("render.start", lateRange(9000.0, "ref")).record.at("result").at("sequenceHash");
+    const std::string id = rig.start("render.start", lateRange(9000.0, "held"));
+    rig.untilReplaying(id);
+    on = true;
+    rig.host->updateShow();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(12); // several times what is left of it
+    while (std::chrono::steady_clock::now() < until) {
+        (void)rig.host->stepJobs();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(rig.phase(id).find("show") != std::string::npos);
+    on = false;
+    rig.host->updateShow();
+    (void)rig.host->stepJobs();
+    (void)rig.host->stepJobs();
+    CHECK(rig.phase(id).find("replaying to 2:30:00") != std::string::npos); // it had not gone on behind the show
+    const json done = rig.finish(id);
+    INFO(done.dump().substr(0, 2000));
+    REQUIRE(done.at("state") == "succeeded");
+    CHECK(done.at("result").at("sequenceHash") == reference);
+}
+
+// Not a check: what the window's own frame costs beside a replay (run it alone, on a quiet machine).
+TEST_CASE("the window's frame time beside a replay", "[.measure][gpu][late-playhead-frame-time]") {
+    Rig rig("frames");
+    (void)rig.still(0.0, "warm.png");
+    auto context = gpu::Context::create(gpu::ContextDesc{});
+    REQUIRE(context.has_value());
+    gpu::ShaderLibrary shaders(**context, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(**context, shaders);
+    REQUIRE(renderer.init().has_value());
+    app::Engine playing(app::EngineMode::Offline);
+    REQUIRE(playing.loadProject(rig.root / "late.json").has_value());
+    FixedStepClock clock(60.0);
+    const auto measure = [&](const char* what, const std::function<bool()>& more) {
+        std::vector<double> ms;
+        while (more()) {
+            ms.push_back(1000.0 * secondsOf([&] {
+                             const FrameTime t = playing.tick(clock);
+                             playing.setViewport(1280, 720);
+                             playing.update(t);
+                             REQUIRE(renderer.renderToImage(playing.scene(), t, 1280, 720).has_value());
+                             (void)rig.host->stepJobs();
+                         }));
+        }
+        REQUIRE(ms.size() > 20);
+        std::ranges::sort(ms);
+        WARN(what << ": " << ms.size() << " frames, median " << ms[ms.size() / 2] << " ms, 95% " << ms[ms.size() * 95 / 100]
+                  << " ms, longest " << ms.back() << " ms");
+    };
+    const auto count = [n = 0](int most) mutable { return n++ < most; };
+    measure("warming", [c = count]() mutable { return c(200); });
+    for (int round = 0; round < 3; ++round) {
+        measure("alone", [c = count]() mutable { return c(600); });
+        const std::string id = rig.start("render.start", lateRange(kHoursIn, fmt::format("r{}", round)));
+        rig.untilReplaying(id);
+        measure("beside a replay", [&, c = count]() mutable {
+            return c(600) && rig.phase(id).find("replaying to") != std::string::npos;
+        });
+        rig.require("job.cancel", json{{"id", id}});
+        (void)rig.finish(id);
     }
 }

@@ -29,9 +29,10 @@
 #include "entity/locomotion.hpp"
 #include "nav/nav_surface.hpp"
 
+#include "core/replay_control.hpp"
+
 #include <glm/glm.hpp>
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -196,8 +197,8 @@ public:
     // ADR-3352: the most a move of the clock may run, for a preview: a target further on than that starts the crowd from
     // its first state `seconds` before the target. 0 (the default): every step from 0, which is what a render draws.
     void setReplayWindow(double seconds) { replayWindow_ = seconds > 0.0 ? seconds : 0.0; }
-    // Asked at every step; true stops the crowd where it is. Null: never.
-    void setReplayStop(const std::atomic<bool>* stop) { replayStop_ = stop; }
+    // Asked at every step: it can stop or hold the crowd where it is. Null: it runs to its target.
+    void setReplayControl(core::ReplayControl* control) { replayControl_ = control; }
     void setThreads(int threads) { threads_ = threads < 1 ? 1 : threads; }
 
     // Static walls as the avoidance sees them (segments), for the debug view.
@@ -245,7 +246,7 @@ private:
     std::vector<float> speedScale_; // per group, this step's (quantised) scale; transient, derived from the step
     bool checkpointsOn_ = true;
     double replayWindow_ = 0.0;
-    const std::atomic<bool>* replayStop_ = nullptr;
+    core::ReplayControl* replayControl_ = nullptr;
     int threads_ = 1;
     StepStats lastStep_;
 };

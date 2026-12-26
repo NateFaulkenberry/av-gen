@@ -14,6 +14,7 @@
 // scene-linear RGBA16F image before tone mapping; PNG and video read the tone-mapped RGBA8.
 
 #include "api/picture_change.hpp"
+#include "app/replay_worker.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
 #include "params/timeline.hpp"
@@ -154,6 +155,15 @@ public:
     // pre-roll and their spawn numbering begin at most this far back, and `replayedSeconds` and a warning say so. For a
     // still or a check, never for a range that must join another. Not for `Play`. Before `start`/`startSlice`.
     void setReplayWindow(double seconds) { replayWindow_ = seconds; }
+    // ADR-3354, yielding only: the engine is positioned on a worker thread (the warm-up's seek, then everything before the
+    // range), so the window goes on drawing however far in the range is. While `replaying()`, the engine is the worker's.
+    // `cancel` stops it at its next step; `holdReplay` makes it wait (a show runs) until the next `startSlice`. Destroying
+    // the job stops it and waits for that step.
+    [[nodiscard]] bool replaying() const { return replay_.working(); }
+    void holdReplay() { replay_.hold(true); }
+    void setReplayScope(ReplayWorker::Scope scope) { replay_.setScope(std::move(scope)); }
+    // What the start is doing, while it replays; empty otherwise.
+    [[nodiscard]] std::string startPhase() const;
     // Yielding only: one stage of `start()`. True once the job has started (then `step` renders it); false while a
     // stage waits for the GPU or has spent `budgetSeconds`; an error as `start()` returns it.
     [[nodiscard]] Result<bool> startSlice(double budgetSeconds);
@@ -316,7 +326,8 @@ private:
     double gpuMsMax_ = 0.0; // ADR-2341: the frame a Pending hook holds, re-offered on the next step
     // The stages `start()` runs in one go and `startSlice` one at a time.
     [[nodiscard]] Result<void> startSetup();
-    [[nodiscard]] Result<void> startWarmEngine();
+    [[nodiscard]] Result<void> startWarmEngine(); // the engine's half, on the worker
+    [[nodiscard]] Result<void> startWarmTarget();
     [[nodiscard]] Result<void> startRenderer();
     [[nodiscard]] Result<void> startRendererSetup();
     [[nodiscard]] Result<void> startOutputs();
@@ -332,6 +343,7 @@ private:
     [[nodiscard]] bool outputSettled();
     bool yielding_ = false;
     double replayWindow_ = 0.0;
+    ReplayWorker replay_; // destroyed after the destructor has stopped it and waited
     [[nodiscard]] bool windowed() const {
         return replayWindow_ > 0.0 && history_ == RenderHistory::Seek && settings_.startSeconds > replayWindow_;
     }
