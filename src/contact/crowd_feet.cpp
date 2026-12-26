@@ -15,6 +15,7 @@ CrowdFeet::CrowdFeet(std::vector<CrowdMember> members) : members_(std::move(memb
         if (fresh) {
             it->second.size = bodySize(*m.skeleton);
             it->second.feet = contact::footJoints(*m.skeleton);
+            it->second.soles = solesOf(*m.skeleton, it->second.feet, m.skins);
         }
         lookOf_[i] = &it->second;
     }
@@ -65,7 +66,7 @@ void CrowdFeet::step(const crowd::CrowdWorld& crowd, const std::function<void(co
         const double length = static_cast<double>(clip.length());
         const double to = (now - pose.clipOrigin) * rate;
         const double from = (std::max(now - kStep, pose.activityStart) - pose.clipOrigin) * rate;
-        for (const FootTrack& track : look->tracks.tracks(*m.skeleton, *m.clips, index, look->feet, known)) {
+        for (const FootTrack& track : look->tracks.tracks(*m.skeleton, *m.clips, index, look->feet, known, &look->soles)) {
             if (track.always) {
                 continue;
             }
@@ -79,9 +80,16 @@ void CrowdFeet::step(const crowd::CrowdWorld& crowd, const std::function<void(co
                     d.yaw = pose.yaw;
                     const float c = std::cos(pose.yaw);
                     const float sn = std::sin(pose.yaw);
-                    const glm::vec3 sole = s.sole * m.scale;
-                    const glm::vec2 back = crowd.state().vel[i] * static_cast<float>(now - d.at);
-                    d.point = pose.position + glm::vec3(c * sole.x + sn * sole.z - back.x, 0.0f, c * sole.z - sn * sole.x - back.y);
+                    // Where something at `p` of the model is `after` seconds from its coming down, if they go on as they do.
+                    const auto place = [&](const glm::vec3& p, double after) {
+                        const glm::vec2 gone = crowd.state().vel[i] * static_cast<float>(d.at + after - now);
+                        return pose.position + glm::vec3(c * p.x + sn * p.z, 0.0f, c * p.z - sn * p.x) * m.scale + glm::vec3(gone.x, 0.0f, gone.y);
+                    };
+                    d.point = place(s.middle(0.0f), 0.0);
+                    d.print = place(s.middle(s.flatFrom), static_cast<double>(s.flatFrom) / rate);
+                    d.toes = pose.yaw + std::atan2(s.toes.x, s.toes.z);
+                    d.sole = s.size * m.scale;
+                    d.since = pose.activityStart;
                     d.speed = std::max(-s.falling.y * m.scale * pose.clipRate, 0.0f);
                     down(d);
                 }

@@ -51,6 +51,7 @@
 #include "scene/root_motion.hpp"
 #include "contact/crowd_tally.hpp"
 #include "contact/recorder.hpp"
+#include "contact/marks.hpp"
 #include "contact/rules.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
@@ -2650,6 +2651,11 @@ private:
     std::vector<contact::Cause> causes_;     // scratch
     std::vector<contact::Answer> answers_;
     std::vector<contact::Answer> pulses_;    // scratch
+    contact::Marks marks_;                   // what `marksTo_` seconds have left (ADR-3246)
+    std::vector<contact::MarkNow> marksNow_;
+    std::uint64_t marksFrom_ = 0;            // the log's generation when `marks_` was begun
+    std::size_t markRecords_ = 0, markPrints_ = 0, markSamples_ = 0; // of it that `marks_` has
+    double marksTo_ = -1.0;                  // and the second up to which it has a crowd's
     std::set<std::string> pulseless_;        // paths a pulse named and nothing has; said once
     std::vector<std::string> crowdSurfaces_; // only ever added to
     std::map<std::string, std::vector<ContactSignal>> sent_;
@@ -2664,6 +2670,7 @@ private:
     // The contacts that began in [from, to], in no order.
     void contactCauses(double from, double to, std::vector<contact::Cause>& out) const;
     void answerContacts(const FrameTime& time);
+    void growMarks(double now);
     [[nodiscard]] std::vector<contact::CrowdMember> crowdMembers() const;
     // Has the crowd note its footfalls when a rule could answer one. Another world under it starts it again.
     void syncCrowdFeet();

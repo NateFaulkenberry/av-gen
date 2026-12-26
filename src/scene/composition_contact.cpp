@@ -44,6 +44,23 @@ bool isSheet(const Box& box) {
     return across > 6.0f && s.y < 0.3f * across;
 }
 
+// Enough of a model to tell it from another of its size: how much there is of it, and a thousand of its corners.
+std::uint64_t shapeOf(const MeshData& mesh) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](std::uint64_t v) {
+        h = (h ^ v) * 1099511628211ull;
+        h ^= h >> 29;
+    };
+    mix(mesh.vertices.size());
+    mix(mesh.indices.size());
+    for (std::size_t i = 0; i < mesh.vertices.size(); i += std::max<std::size_t>(mesh.vertices.size() / 1024, 1)) {
+        for (int k = 0; k < 3; ++k) {
+            mix(std::bit_cast<std::uint32_t>(mesh.vertices[i].position[k]));
+        }
+    }
+    return h;
+}
+
 contact::Plant plantIn(const Box& box, std::uint32_t kind, std::int32_t instance) {
     const glm::vec3 s = box.size();
     contact::Plant p;
@@ -191,9 +208,21 @@ contact::CrowdTally Composition::tallyCrowd(double seconds, const std::function<
     return contact::tallyCrowd(crowd_, crowdMembers(), contacts_ != nullptr ? contacts_->plants() : none, seconds, cancelled);
 }
 
+// What each rig of the scene moves.
+static std::vector<std::vector<const MeshData*>> skinsOf(const Scene& scene) {
+    std::vector<std::vector<const MeshData*>> out(scene.rigs.size());
+    for (const Entity& e : scene.entities) {
+        if (e.rig < out.size() && e.mesh < scene.meshes.size() && scene.meshes[e.mesh].skinned()) {
+            out[e.rig].push_back(&scene.meshes[e.mesh]);
+        }
+    }
+    return out;
+}
+
 std::vector<contact::CrowdMember> Composition::crowdMembers() const {
     std::vector<contact::CrowdMember> members;
     members.reserve(crowd_.size());
+    const std::vector<std::vector<const MeshData*>> skins = skinsOf(scene_);
     for (const crowd::AgentInit& a : crowd_.agents()) {
         contact::CrowdMember& m = members.emplace_back();
         const CompositionNode* const node = findNode(a.node);
@@ -206,6 +235,7 @@ std::vector<contact::CrowdMember> Composition::crowdMembers() const {
             m.skeleton = &rig.skeleton;
             m.clips = &rig.clips.get();
             m.contacts = &rig.clipContacts;
+            m.skins = skins[node->rigs.front()];
         }
     }
     return members;
@@ -220,6 +250,7 @@ bool Composition::AnimationSink::playing(const SkinnedRig& rig, contact::Playing
     const bool matched = matchAsset_ != nullptr && provider == 0;
     out.rate = std::max(entity_.motionChainResult().result.playbackRate, 1e-3f);
     out.played = std::numeric_limits<float>::max(); // what a body walks and idles by goes round
+    out.settled = !memory.blending();
     if (matched) {
         const MotionDatabase& db = matchAsset_->db;
         if (memory.selection >= db.sampleClip.size()) {
@@ -452,10 +483,20 @@ void Composition::refreshContacts() {
 
     for (Entity& entity : scene_.entities) {
         entity.press = {};
+        entity.unmarked = false;
     }
     for (ProceduralGeometry& pg : scene_.procedurals) {
         pg.pressGive = 0.0f;
+        pg.unmarked = false;
     }
+    const auto takesNoMarks = [&](const NodeRange& range) { // ADR-3247
+        for (std::size_t e = 0; e < range.entityCount; ++e) {
+            scene_.entities[range.firstEntity + e].unmarked = true;
+        }
+        for (std::size_t k = 0; range.proceduralIndex >= 0 && k <= range.proceduralSubCount; ++k) {
+            scene_.procedurals[static_cast<std::size_t>(range.proceduralIndex) + k].unmarked = true;
+        }
+    };
 
     // ---- the bodies ----
     std::vector<contact::Body> bodies;
@@ -466,6 +507,7 @@ void Composition::refreshContacts() {
     contact::SolidMeshes solids;
     std::map<MeshId, std::uint32_t> meshOf;
     const Scene* const scene = &scene_;
+    const std::vector<std::vector<const MeshData*>> skins = skinsOf(scene_);
     const auto solidMesh = [&](MeshId id) {
         if (const auto it = meshOf.find(id); it != meshOf.end()) {
             return it->second;
@@ -476,7 +518,7 @@ void Composition::refreshContacts() {
                 return id < scene->meshes.size() ? std::shared_ptr<const MeshData>(std::shared_ptr<const MeshData>{}, &scene->meshes[id])
                                                  : std::shared_ptr<const MeshData>{};
             },
-            lo, hi);
+            lo, hi, shapeOf(scene_.meshes[id]));
         meshOf.emplace(id, made);
         return made;
     };
@@ -484,14 +526,17 @@ void Composition::refreshContacts() {
     for (std::size_t i = 0; i < nodes_.size() && i < ranges_.size(); ++i) {
         CompositionNode& node = *nodes_[i];
         if (crowd.contains(node.name) || !node.animation.crowd.empty() || !shown(i)) {
+            takesNoMarks(ranges_[i]);
             continue;
         }
         const RigId rig = node.rigs.empty() ? kInvalidRig : node.rigs.front();
         if (rig != kInvalidRig && rig < scene_.rigs.size() && scene_.rigs[rig].skeleton.valid()) {
+            takesNoMarks(ranges_[i]);
             const SkinnedRig& r = scene_.rigs[rig];
             contact::Body body;
             body.name = sinkOf[i] != nullptr ? sinkOf[i]->entityName() : node.name;
             body.skeleton = &r.skeleton;
+            body.skins = skins[rig];
             for (const ContactJoint& j : r.contactJoints) {
                 if (r.skeleton.find(j.joint) >= 0) {
                     body.feet.push_back(j.joint);
@@ -509,6 +554,7 @@ void Composition::refreshContacts() {
         const Growth nodeGrowth = growthOf(node, node.asset);
         if (mover >= 0 && nodeGrowth != Growth::Plant) {
             // Part of a moving thing: its box, in the space of whatever moves.
+            takesNoMarks(range);
             const auto m = static_cast<std::size_t>(mover);
             // Worked out from what each node is to its parent, so that it is the same wherever the thing is just now.
             glm::mat4 local(1.0f);
@@ -557,6 +603,7 @@ void Composition::refreshContacts() {
                 for (const std::size_t e : meshes) {
                     Entity& entity = scene_.entities[e];
                     entity.press = {1.0f, box.lo.y - entity.transform.matrix()[3].y, std::max(box.size().y, 1e-3f)};
+                    entity.unmarked = true;
                 }
             };
             for (std::size_t e = 0; e < range.entityCount; ++e) {
@@ -660,6 +707,7 @@ void Composition::refreshContacts() {
                 }
                 for (std::size_t k = first; k < first + count; ++k) {
                     scene_.procedurals[k].pressGive = 1.0f;
+                    scene_.procedurals[k].unmarked = true;
                 }
                 return;
             }
@@ -679,7 +727,7 @@ void Composition::refreshContacts() {
                         auto made = makeSourceMesh(spec);
                         return made ? std::make_shared<const MeshData>(std::move(*made)) : nullptr;
                     },
-                    c - half, c + half);
+                    c - half, c + half, part.meshHash);
                 const std::string surface = surfaceNamed(node, {}, surfaceFrom, "ground");
                 for (std::size_t n = 0; n < lead.instances.size(); ++n) {
                     solids.addPiece(mesh, placeOf(lead.instances[n]) * part.sourceTransform.matrix(),
@@ -744,7 +792,26 @@ void Composition::refreshContacts() {
             }
         }
     }
-    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans));
+    contact::Among among;
+    among.ground = contactTerrain_.empty() ? "ground" : contactTerrain_;
+    const auto also = [](std::uint64_t& into, std::uint64_t v) { into = (into ^ v) * 0x9e3779b97f4a7c15ull + (into >> 29) + 1; };
+    for (const auto& node : nodes_) {
+        if (node->kind == NodeKind::Terrain) {
+            also(among.groundShape, node->worldMap.structuralHash());
+            const glm::mat4 at = composed(root, nodeWorldTransform(*node)).matrix();
+            for (int i = 0; i < 16; ++i) {
+                also(among.groundShape, std::bit_cast<std::uint32_t>(at[i / 4][i % 4]));
+            }
+        }
+    }
+    for (const std::string& surface : contactTerrainSurfaces_) {
+        also(among.groundShape, std::hash<std::string>{}(surface));
+    }
+    for (const crowd::AgentInit& a : crowd_.agents()) {
+        also(among.others, std::hash<std::string>{}(a.node));
+        also(among.others, static_cast<std::uint64_t>(a.group));
+    }
+    contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans), among);
 }
 
 float Composition::kneeOf(const entity::Entity& body) const {
@@ -844,6 +911,9 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
             body.playing.time = rig.player.stateTime(rig.clips, now);
             body.playing.rate = rig.player.currentSpeed();
             body.playing.played = rig.player.stateTime(now);
+            body.playing.settled = !rig.player.blending(now);
+            const AnimationPlayer::Clock clock = rig.player.clock();
+            body.playing.settledAt = clock.blendStart + static_cast<double>(clock.blendDuration);
             if (body.playing.clip < rig.clipContacts.size() && !rig.clipContacts[body.playing.clip].empty()) {
                 body.playing.contacts = &rig.clipContacts[body.playing.clip];
             }
@@ -893,6 +963,7 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
 void Composition::pressPlants(const FrameTime& time) {
     Scene::Presses& out = scene_.presses;
     if (contacts_ == nullptr || !contactResponses_ || !contactsRespond_) {
+        marksNow_.clear();
         out.now.clear();
         out.before.clear();
         return;
@@ -903,6 +974,20 @@ void Composition::pressPlants(const FrameTime& time) {
     }
     contacts_->present(present_);
     contact::pressesAt(contacts_->log(), present_, time.renderTime, out.now);
+    growMarks(time.renderTime);
+    for (const contact::MarkNow& n : marksNow_) { // ADR-3246: grass that stays down
+        const contact::Mark& m = *n.mark;
+        const float far = glm::length(glm::vec2(m.point.x - scene_.camera.position.x, m.point.z - scene_.camera.position.z));
+        const float lies = n.flatten * (1.0f - glm::smoothstep(60.0f, 80.0f, far));
+        if (lies > 0.0f) {
+            contact::Press p;
+            p.at = glm::vec2(m.point.x, m.point.z);
+            p.along = 0.8f * glm::vec2(m.direction.x, m.direction.z);
+            p.radius = std::max(0.75f * std::max(m.length, m.width), 0.5f);
+            p.amount = lies;
+            out.now.push_back(p);
+        }
+    }
 
     if (const wind::CameraWakeParams& wake = scene_.environment.wind.wake; wake.enabled) {
         const Camera& camera = scene_.camera;
@@ -973,6 +1058,7 @@ void Composition::setContactRules(contact::RuleSet rules) {
     responder_.set(contactRules_, contactShots_);
     contactsStale_ = true; // it may name the surfaces otherwise, or be the first thing here that answers anything
     sentFrom_ = 0;
+    marksFrom_ = 0;
     pulseless_.clear();
 }
 
@@ -989,6 +1075,7 @@ void Composition::setContactShots(std::vector<contact::ShotSpan> shots) {
     }
     responder_.set(contactRules_, contactShots_);
     sentFrom_ = 0;
+    marksFrom_ = 0;
 }
 
 std::string Composition::surfaceNamed(const CompositionNode& node, std::string_view material, std::string_view name,
@@ -1023,8 +1110,14 @@ void Composition::syncCrowdFeet() {
                 f.at = down.at;
                 f.point = down.point;
                 f.yaw = down.yaw;
+                f.toes = down.toes;
+                f.sole = down.sole;
+                f.print = down.print;
+                const float blend = crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[down.person].group)].gait.blend;
+                f.prints = down.at - down.since >= static_cast<double>(blend); // else half of another clip is still in the picture
                 const float height = feet->bodyOf(down.person).height;
                 f.intensity = contact::impactIntensity(down.speed, height);
+                f.size = height;
                 f.agent = static_cast<std::uint32_t>(down.person);
                 const float knee = 0.27f * height;
                 std::string_view surface = "ground";
@@ -1032,6 +1125,11 @@ void Composition::syncCrowdFeet() {
                     f.point = ground.point;
                     f.water = ground.water;
                     surface = ground.surface;
+                }
+                f.print.y = f.point.y;
+                if (const contact::Ground ground = contactGround(f.print + glm::vec3(0.0f, knee, 0.0f), 2.0f * knee);
+                    ground.found && !ground.water && std::abs(ground.point.y - f.point.y) < 0.15f * height) {
+                    f.print.y = ground.point.y;
                 }
                 auto it = std::find(crowdSurfaces_.begin(), crowdSurfaces_.end(), surface);
                 if (it == crowdSurfaces_.end()) {
@@ -1071,16 +1169,73 @@ void Composition::contactCauses(double from, double to, std::vector<contact::Cau
     }
 }
 
+// What is marked at `now`. The log up to then: only what has been added since the last frame, or all of it after a seek.
+void Composition::growMarks(double now) {
+    marksNow_.clear();
+    if (!responder_.wants(contact::Do::Mark)) {
+        return;
+    }
+    const std::uint64_t from = contacts_->generation() + 1;
+    if (from != marksFrom_ || now < marksTo_) {
+        marks_.clear();
+        markRecords_ = markPrints_ = markSamples_ = 0;
+        marksTo_ = -1.0;
+        marksFrom_ = from;
+    }
+    const contact::ContactLog& log = contacts_->log();
+    for (; markRecords_ < log.records().size(); ++markRecords_) {
+        const contact::Record& r = log.records()[markRecords_];
+        if (r.state == contact::State::Touched && r.kind != contact::Kind::Foot) {
+            marks_.add(contact::causeOf(log, static_cast<std::uint32_t>(markRecords_), contactRules_), responder_);
+        }
+    }
+    for (; markPrints_ < log.prints().size(); ++markPrints_) {
+        marks_.add(contact::causeOf(log, log.prints()[markPrints_], contactRules_), responder_);
+    }
+    contact::Cause cause;
+    for (; markSamples_ < log.path().size(); ++markSamples_) {
+        if (contact::causeOf(log, static_cast<std::uint32_t>(markSamples_), contactRules_, cause)) {
+            marks_.add(cause, responder_);
+        }
+    }
+    const crowd::Footfalls& feet = crowd_.state().feet;
+    for (std::size_t i = firstFrom(feet, marksTo_ - 1.0); i < feet.size() && feet[i].at <= now + 1.0; ++i) {
+        if (const crowd::Footfall& f = feet[i]; f.prints && f.at > marksTo_ && f.at <= now) {
+            contact::Cause c = contact::causeOf(f, crowdDesc_.groups[static_cast<std::size_t>(crowd_.agents()[f.agent].group)].name, crowdSurfaces_[f.surface]);
+            c.point = f.print;
+            c.direction = glm::vec3(std::sin(f.toes), 0.0f, std::cos(f.toes));
+            c.sole = f.sole;
+            marks_.add(c, responder_);
+        }
+    }
+    marksTo_ = std::max(marksTo_, now);
+    marks_.at(now, contactRules_, marksNow_);
+}
+
 void Composition::answerContacts(const FrameTime& time) {
     ContactAnswers& out = scene_.answers;
     out.glows.clear();
     out.bursts.clear();
     out.ripples.clear();
+    out.marks.clear();
     answers_.clear();
     if (contacts_ == nullptr || !contactResponses_ || responder_.idle()) {
         return;
     }
     const double now = time.renderTime;
+    if (!marksNow_.empty()) {
+        out.marks.reserve(marksNow_.size());
+        for (const contact::MarkNow& n : marksNow_) {
+            const contact::Mark& m = *n.mark;
+            const glm::vec2 way(m.direction.x, m.direction.z);
+            const float far = glm::length(way);
+            out.marks.push_back({m.point, m.normal, far > 1e-4f ? way / far : glm::vec2(0.0f, 1.0f), m.length, m.width, n.depth, n.rim, n.wet, n.stain,
+                                 n.glow, m.color, static_cast<std::uint32_t>(m.shape), m.storey, n.trodden, m.tread});
+            if (n.glow > 0.0f) {
+                out.glows.push_back({m.point, 0.62f * std::max(m.length, m.width) + 0.05f, m.color * n.glow});
+            }
+        }
+    }
     contactCauses(now - responder_.longest(), now, causes_);
     responder_.at(causes_, now, answers_);
     for (const contact::Answer& a : answers_) {
@@ -1124,7 +1279,8 @@ void Composition::answerContacts(const FrameTime& time) {
             break;
         case contact::Do::Signal:
         case contact::Do::Pulse:
-        case contact::Do::Sound: break;
+        case contact::Do::Sound:
+        case contact::Do::Mark: break;
         }
     }
 }
