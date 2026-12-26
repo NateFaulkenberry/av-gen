@@ -6235,6 +6235,52 @@ CompositionNode* Composition::findNode(const std::string& name) {
     return it == nodes_.end() ? nullptr : it->get();
 }
 
+void Composition::clearSurfaceShaders() {
+    for (Entity& e : scene_.entities) {
+        e.surfaceShader = 0;
+    }
+}
+
+void Composition::setSurfaceShader(const std::string& node, const std::string& material, std::uint32_t shader) {
+    ensureBuilt();
+    const auto it = std::find_if(nodes_.begin(), nodes_.end(), [&](const std::unique_ptr<CompositionNode>& n) { return n->name == node; });
+    const auto index = static_cast<std::size_t>(std::distance(nodes_.begin(), it));
+    if (it == nodes_.end() || index >= ranges_.size()) {
+        return;
+    }
+    const NodeRange& range = ranges_[index];
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        Entity& entity = scene_.entities[e];
+        if (entity.rig == kInvalidRig && (material.empty() || entity.materialName == material)) {
+            entity.surfaceShader = shader;
+        }
+    }
+}
+
+Composition::SurfaceParts Composition::surfaceParts(const std::string& node, const std::string& material) {
+    ensureBuilt();
+    SurfaceParts out;
+    const auto it = std::find_if(nodes_.begin(), nodes_.end(), [&](const std::unique_ptr<CompositionNode>& n) { return n->name == node; });
+    const auto index = static_cast<std::size_t>(std::distance(nodes_.begin(), it));
+    if (it == nodes_.end() || index >= ranges_.size()) {
+        return out;
+    }
+    const NodeRange& range = ranges_[index];
+    for (std::size_t e = range.firstEntity; e < range.firstEntity + range.entityCount && e < scene_.entities.size(); ++e) {
+        const Entity& entity = scene_.entities[e];
+        if (entity.rig != kInvalidRig) {
+            ++out.skinned;
+            continue;
+        }
+        ++out.still;
+        out.matching += material.empty() || entity.materialName == material ? 1 : 0;
+        if (!entity.materialName.empty() && std::ranges::find(out.materials, entity.materialName) == out.materials.end()) {
+            out.materials.push_back(entity.materialName);
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> Composition::waterMaterialProblems() const {
     std::vector<std::string> out;
     for (const auto& node : nodes_) {

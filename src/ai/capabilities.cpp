@@ -96,9 +96,11 @@ const std::vector<DomainCapability> kDomains = {
      "Full-frame WGSL shader layers written for a look the engine's settings cannot make: over the scene before tone "
      "mapping (post), after the trails (late) or behind it (background), with time, audio bands, onsets, beat and bar "
      "phase, the audio spectrum, the scene image, the scene's depth (post and late) and feedback targets to read. A layer is checked on the GPU (compiled, "
-     "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them.",
+     "timed, previewed) before it joins; its inputs are parameters, so routes and keys drive them. A shader can also draw a "
+     "model's surface (stage surface): colour, roughness, metalness, emission, opacity and fine relief, lit by the engine.",
      true,
-     "Not exposed: shaders on a model's surfaces (materials) and compute shaders. A loop must "
+     "Not exposed: a surface shader on an animated character, a scatter or a primitive, one that "
+     "moves the outline, and compute shaders. A loop must "
      "have a fixed bound; a layer over the frame-time budget is refused."},
     // ADR-3320: the live tools' mappings and channels (project.set_live_mode is in the project domain).
     {"midi", "MIDI mappings and control channels",

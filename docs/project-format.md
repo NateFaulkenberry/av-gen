@@ -877,6 +877,8 @@ on the interval, not per frame. With no scenario running the per-frame cost is o
 "shaders": [ { "path": "shaders/glow.wgsl", "stage": "post", "size": 1201, "sha256": "…" } ]
 ```
 
+A shader entry of the stage `surface` also has `"node"`, the model it draws, and `"material"`, the one material of it (empty: all).
+
 `assets.scene.kind` is `orb`, `gltf` (with `path`) or `composition` (with `path`, or `inline`
 holding a whole scene document when the composition was never saved to a file). Every file
 reference (`audio`, `environment`, `scene.path`, `shaders[].path`) is an object

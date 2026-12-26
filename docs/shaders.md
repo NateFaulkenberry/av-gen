@@ -100,6 +100,18 @@ particles, ribbons, clouds and fog write no depth. A background layer runs befor
 (the tools refuse one; opening a file warns). A layer without the key gets none of this and costs nothing more
 (ADR-3330).
 
+**A model's surface.** A shader of the stage `surface` defines `fn surface(p: SurfacePoint, base: Surface) -> Surface`
+instead of `mainImage`, and its project entry names a `node` (a model file's) and, if it draws one of its materials only,
+a `material`. `base` is the model's material with its textures applied; the engine lights what the function returns.
+`SurfacePoint` has `position`, `local`, `normal`, `view`, `uv`, `distance` and `pixel`; `Surface` has `color`,
+`roughness`, `emission`, `metallic`, `normal`, `opacity` and `occlusion`; `surfaceBump` and `surfaceBumpLocal` tilt a
+normal by a height's slope. `sys` and `inputs` are a layer's. There are no textures, PASSES or DEPTH. The body is compiled
+into a copy of the entity shader (`src/shaders/surface_shader.cpp`), its own names prefixed so they cannot meet the
+engine's; other models keep their pipelines. Live, the model shows its own material until the pipeline is ready and the
+last good version while a new one compiles; a render waits, and stops with the shader's name and line if it fails.
+Skinned models, scatters and primitives do not take one; path-traced pictures, glass refraction and the glossy
+reflection pass use the model's own material (ADR-3345).
+
 **Hot reload.** The file is polled every 0.25 s; on change it is re-parsed and recompiled. Parse
 or compile errors keep the previous pipelines (or show a magenta stripe pattern when there were
 none) and the message appears in the Shaders tab with Tint's line numbers; `bodyLineOffset` and
