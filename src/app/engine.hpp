@@ -1672,7 +1672,8 @@ private:
     struct BeforeReread {
         struct Drawn {
             std::vector<glm::mat4> palette;
-            std::vector<float> weights;
+            scene::Pose pose;
+            double at = -1.0; // the second it was drawn for: one posed at a rate holds it for a few frames
         };
         double seconds = 0.0;
         std::vector<params::ModRoute> routes;

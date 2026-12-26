@@ -2004,7 +2004,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
         beforeReread_ = {.seconds = transport_.positionSeconds(), .routes = modulator_.routes(), .drawn = {}, .pressed = {}};
         if (const scene::Composition* was = composition(); was != nullptr) {
             for (const scene::SkinnedRig& rig : was->scene().rigs) {
-                beforeReread_.drawn[rig.name] = {rig.palette, rig.pose.weights};
+                beforeReread_.drawn[rig.name] = {rig.palette, rig.pose, rig.paletteTime};
             }
             beforeReread_.pressed = was->scene().presses.now;
         }
@@ -3177,17 +3177,20 @@ void Engine::replayRereadScene() {
     }
     replayComposition(seconds, signalReplay);
     modulator_.routes() = std::move(routes);
-    // The next frame's motion is from where the last one drew them. The replay poses only those whose pose has a history;
-    // the rest take the pose that was drawn. So with the plants: how they leaned is where their motion is from.
+    // The next frame's motion is from where the last one drew them, and a character posed at a rate holds that pose until its
+    // next beat. Standing still, one is posed again at once, as the edit may be of its pose. So with the plants: how they
+    // leaned is where their motion is from.
     comp->scene().presses.now = std::move(before.pressed);
     for (scene::SkinnedRig& rig : comp->scene().rigs) {
-        if (rig.posedByReplay) {
-            rig.reseedPrevious = false;
-        } else if (const auto drawn = before.drawn.find(rig.name);
-                   drawn != before.drawn.end() && !rig.palette.empty() && drawn->second.palette.size() == rig.palette.size() &&
-                   drawn->second.weights.size() == rig.pose.weights.size()) {
+        const auto drawn = before.drawn.find(rig.name);
+        if (drawn != before.drawn.end() && !rig.palette.empty() && drawn->second.palette.size() == rig.palette.size() &&
+            drawn->second.pose.local.size() == rig.skeleton.joints.size() && drawn->second.pose.weights.size() == rig.pose.weights.size()) {
             rig.palette = std::move(drawn->second.palette);
-            rig.pose.weights = std::move(drawn->second.weights);
+            rig.pose = std::move(drawn->second.pose);
+            rig.paletteTime = isPlaying() ? drawn->second.at : -1.0;
+            rig.posedByReplay = false;
+            rig.reseedPrevious = false;
+        } else if (rig.posedByReplay) {
             rig.reseedPrevious = false;
         }
     }

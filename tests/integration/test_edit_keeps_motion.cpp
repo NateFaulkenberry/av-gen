@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -167,17 +168,21 @@ struct Playing {
         }
         if (const contact::Recorder* const contacts = engine.composition()->contacts(); contacts != nullptr) {
             const contact::ContactLog& log = contacts->log();
+            // A live transport adds its steps up, and a replay multiplies them: the same second, but for its last bits.
+            const auto second = [&](const std::string& name, double at) {
+                mix(name, at < 1.0e9 ? static_cast<std::uint64_t>(std::llround(at * 1.0e6)) : ~0ull);
+            };
             for (std::size_t i = 0; i < log.records().size(); ++i) {
                 const contact::Record& r = log.records()[i];
                 const std::string name = "touched " + log.name(r.other);
-                mix(name, std::bit_cast<std::uint64_t>(r.begin));
-                mix(name, std::bit_cast<std::uint64_t>(r.end));
+                second(name, r.begin);
+                second(name, r.end);
                 vec(name, r.point);
                 mix(name, static_cast<std::uint32_t>(r.instance));
             }
             for (std::size_t i = 0; i < log.path().size(); ++i) {
                 vec("went", log.path()[i].position);
-                mix("went", std::bit_cast<std::uint64_t>(log.path()[i].at));
+                second("went", log.path()[i].at);
             }
         }
         for (const params::ModRoute& r : engine.modulator().routes()) {
