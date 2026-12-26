@@ -17,7 +17,9 @@ headless and windowed, and nothing was watching.
 
 Read-only. Exits non-zero if anything is wrong, so it can gate a commit.
 
-    python3 tools/check_project_integrity.py
+    python3 tools/check_project_integrity.py [REPO_ROOT]
+
+REPO_ROOT (default: this repository) is the folder whose `examples/` is read; the tests point it at a small one.
 """
 import glob, hashlib, json, os, sys
 
@@ -35,7 +37,9 @@ def projects():
         except Exception as exc:
             yield path, exc
             continue
-        if isinstance(doc, dict):
+        # A project is a JSON object whose `assets` (when it has any) is an object too: the kit manifests under examples/
+        # are objects with an `assets` LIST, and the index files are lists; neither is a project.
+        if isinstance(doc, dict) and isinstance(doc.get('assets', {}), dict):
             yield path, doc
 
 
@@ -138,4 +142,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        REPO = os.path.abspath(sys.argv[1])
     sys.exit(main())

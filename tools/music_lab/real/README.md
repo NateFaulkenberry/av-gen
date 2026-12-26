@@ -23,6 +23,9 @@ $PY -m pytest tools/music_lab/real     # tests on small made-up inputs
 `convert.py` lists each archive first, refuses absolute or `..` paths and symbolic links, and never runs anything from
 them. Run the converters and verifier with `python -I`.
 
+`r10` is a 7z archive: unpack it first with `bsdtar xf $LAB/downloads/nin/LettingYouMulti-tracks.7z` inside an empty
+`$LAB/unpacked/nin/`. AlbumDB's one song is read out of its large zip by byte range, so the rest is never downloaded.
+
 ## Convert sets
 
 | Set | Songs | Truth fields |
@@ -31,6 +34,7 @@ them. Run the converters and verifier with `python -I`.
 | `r4` | `r4-take-five` | tempo, meter, beats, downbeats, chords, sections, soloists (extra field), activity |
 | `r5` | `r5-ches` | tempo, meter, beats, downbeats, onsets (from MIDI), activity |
 | `r6`, `r7`, `r8` | The Spheres excerpt, Ghostly Ambience, Living Room Floor | activity (rule); `r8` also tempo (uploader) |
+| `r9`, `r10`, `r11` | Take On The Seas (rock), Letting You (industrial rock), Eat My Shorts (experimental) | sections, activity; `r10` also tempo, meter, beats, downbeats; `r11` tempo |
 | `jazz` | `jazz-NN`, `jazz-NN-alt` | as `r4`, preferred and alternate take of each of the 50 async songs |
 | `msx` | `msx-ms_NNN` | tempo, meter, beats, downbeats, onsets |
 | `cand` | `cand-<name>` | beats, downbeats, meter |
@@ -49,5 +53,6 @@ stems.
   gaps under 1 s are joined and bursts under 0.25 s dropped. Provenance `rule`.
 - For the CC0 songs the supplied master stays as `mix.wav`; where the stems sit in it is
   agreed stem by stem on their attacks, stored in `masterAlignment`, and activity times are moved into master time.
-- Sections and events are left out wherever the dataset does not publish them.
+- Sections nobody published are left out, except on `r6` to `r9` and `r11`: `READ_SECTIONS` in `convert.py` holds them, read
+  from the stems' levels before any detector's answer was looked at, provenance `read`. Events are left out.
 - Non-commercial material has `use: score`. `r3-lithium` is `holdout`.

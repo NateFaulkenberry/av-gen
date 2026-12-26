@@ -317,6 +317,30 @@
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },
   {
+   "command": "perform.projection-previous-scene",
+   "keys": "Pageup",
+   "context": "Projection window (during a show)",
+   "description": "Open the previous scene while the projection window has the keyboard during a show (the main window's Page Up, from the projection window).",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the event filter for the projection window"
+  },
+  {
+   "command": "perform.projection-next-scene",
+   "keys": "Pagedown",
+   "context": "Projection window (during a show)",
+   "description": "Open the next scene while the projection window has the keyboard during a show (the main window's Page Down, from the projection window).",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the event filter for the projection window"
+  },
+  {
+   "command": "perform.projection-leave",
+   "keys": "Cmd+Shift+L",
+   "context": "Projection window (during a show)",
+   "description": "Leave or enter Perform while the projection window has the keyboard during a show.",
+   "document": "reference/keyboard-shortcuts",
+   "callSite": "src/app/application.cpp, the event filter for the projection window"
+  },
+  {
    "command": "transport.previous-marker",
    "keys": "Up",
    "context": "General",
