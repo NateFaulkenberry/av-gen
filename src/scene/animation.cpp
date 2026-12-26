@@ -674,6 +674,7 @@ bool SkinnedRig::carryOn(SkinnedRig& before) {
     paletteVersion = before.paletteVersion;
     reseedPrevious = before.reseedPrevious;
     posedByReplay = before.posedByReplay;
+    firstStepMemory = before.firstStepMemory;
     externalPose = std::move(before.externalPose);
     hasExternalPose = before.hasExternalPose;
     externalPoseFrames = before.externalPoseFrames;

@@ -342,6 +342,47 @@ TEST_CASE("A scripted walk that gains its speed is where it was written to be wh
     CHECK(glm::distance(off.body("turns"), on.body("turns")) < 0.05f);
 }
 
+TEST_CASE("An edit in the middle of a first step does not disturb it", "[api][determinism][adr3248][adr3253]") {
+    enum class Edit { None, InPlace, ReadAgain };
+    const auto play = [](Edit edit) {
+        app::Engine engine{app::EngineMode::Offline};
+        REQUIRE(engine.setCompositionJson(document(true)).has_value());
+        engine.setDetailLimits(scene::DetailLimits::offlineDefault());
+        api::LocalHost host{engine};
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
+        auto session = api::Session::create(std::move(o), host);
+        REQUIRE(session.has_value());
+        (*session)->pump();
+        FixedStepClock clock{60.0};
+        std::vector<std::vector<glm::mat4>> drawn;
+        for (int f = 0; f < 110; ++f) {
+            if (f == 75 && edit == Edit::InPlace) { // the first foot is in the air, the other planted
+                REQUIRE((*session)->call("scene.create_node", json{{"kind", "group"}, {"name", "extra"}}).success);
+            } else if (f == 75 && edit == Edit::ReadAgain) {
+                json now = engine.composition()->toJson();
+                now["nodes"].push_back({{"name", "extra"}, {"kind", "group"}});
+                REQUIRE(engine.setCompositionJson(now).has_value());
+                engine.settleRereadScene();
+            }
+            engine.update(engine.tick(clock));
+            const auto& comp = *engine.composition();
+            drawn.push_back(comp.scene().rigs[comp.findNode("stands")->rigs.front()].palette);
+        }
+        return drawn;
+    };
+    const auto left = play(Edit::None);
+    for (const Edit edit : {Edit::InPlace, Edit::ReadAgain}) {
+        INFO((edit == Edit::InPlace ? "in place" : "read again"));
+        const auto edited = play(edit);
+        int other = 0;
+        for (std::size_t f = 0; f < left.size(); ++f) {
+            other += left[f] == edited[f] ? 0 : 1;
+        }
+        CHECK(other == 0);
+    }
+}
+
 TEST_CASE("The setting is written only when it is on, and a crowd refuses it", "[entity][lossless][adr3253]") {
     CHECK_FALSE(entity::gaitToJson(entity::GaitSettings{}).contains("firstStep"));
     const auto on = entity::gaitFromJson({{"firstStep", true}});

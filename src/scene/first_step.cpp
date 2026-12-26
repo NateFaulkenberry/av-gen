@@ -19,6 +19,8 @@ constexpr float kLift = 0.12f;      // how high the first foot is lifted, of a l
 constexpr float kClear = 0.06f;     // and the second, over what the clip lifts it
 constexpr float kBend = 0.95f;      // from here on a leg is kept from straightening ...
 constexpr float kStraight = 0.988f; // ... and never gets past this
+constexpr float kGives = 0.86f;     // the same as kBend, for one that has left the ground and is still far behind
+constexpr float kEarly = 0.3f;      // how much sooner than the clip the planted foot goes, of its time in the air: it has further to go
 constexpr float kRoll = 0.87f;      // radians the heel may come up over the ball for that
 
 float smooth(float t) {
@@ -165,8 +167,13 @@ std::array<Phase, 2> phasesOf(const std::array<FirstStep::Swing, 2>& swings, dou
         if (into < 0.93 * swing.length) {
             phase[s] = {true, static_cast<float>(since / (swing.length - into))};
         } else {
-            const double until = std::max(wrapped(swing.from - entry, length) - swing.leaves, 0.0);
-            phase[s] = {false, static_cast<float>((since - until) / (swing.length + swing.leaves))};
+            // Not before the other foot is down.
+            const FirstStep::Swing& other = swings[1 - s];
+            const double otherInto = wrapped(entry - other.from, length);
+            const double down = other.length > 0.0f && otherInto < 0.93 * other.length ? other.length - otherInto : 0.0;
+            const double lifts = wrapped(swing.from - entry, length);
+            const double until = std::max(lifts - swing.leaves - kEarly * swing.length, std::min(down, std::max(lifts - swing.leaves, 0.0)));
+            phase[s] = {false, static_cast<float>((since - until) / (lifts + swing.length - until))};
         }
     }
     return phase;
@@ -306,6 +313,7 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         const glm::vec3 ankle = at(leg.foot);
         const glm::vec3 ball = ballOf(leg);
         const float reach = glm::distance(hip, knee) + glm::distance(knee, ankle);
+        const float held = 1.0f - smooth(u / 0.8f);
         glm::vec3 to;     // where the ankle goes
         glm::vec3 onto;   // and the ball under it
         glm::quat turn;
@@ -318,7 +326,6 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
             to = glm::mix(ankle, to, share);
             onto = to + turn * (ball - ankle);
         } else {
-            const float held = 1.0f - smooth(u / 0.8f);
             glm::vec3 by = glm::vec3(local * glm::vec4(memory.ball[s], 1.0f)) - ball;
             if (u >= 0.0f && !memory.lifted[s]) {
                 memory.lifted[s] = true;
@@ -334,8 +341,10 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
         }
         // Short of straight. The heel comes up over the ball for it, as a foot left behind does.
         const float own = std::max(glm::distance(hip, ankle) / reach, memory.stretch[s]);
-        const float from = std::clamp(own, kBend, std::max(kStraight, own) - 0.004f);
-        const float most = std::max(kStraight, from + 0.004f);
+        const float most = std::max(kStraight, std::clamp(own, kBend, std::max(kStraight, own) - 0.004f) + 0.004f);
+        // One that is off the ground and still far behind comes out of its stretch over a longer way, or the knee gives at once.
+        const float loose = phase[s].air || u <= 0.0f ? 0.0f : smooth(u / 0.25f) * held * share;
+        const float from = glm::mix(std::clamp(own, kBend, std::max(kStraight, own) - 0.004f), kGives, loose);
         const auto allowed = [&](const glm::vec3& p) {
             const float d = glm::distance(hip, p) / reach;
             return (d <= from ? d : from + (most - from) * (1.0f - std::exp(-(d - from) / (most - from)))) * reach;
@@ -364,8 +373,8 @@ void applyFirstStep(const FirstStep& step, FirstStepMemory& memory, const Skelet
             to = rolled(hi);
             turn = glm::angleAxis(hi, side) * turn;
             const float d = glm::distance(hip, to);
-            if (d > most * reach) {
-                to = hip + (to - hip) * (most * reach / d);
+            if (d > limit) {
+                to = hip + (to - hip) * (limit / d);
             }
         }
         const TwoBoneChain chain{hip, knee, ankle};

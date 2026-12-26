@@ -16,11 +16,12 @@ A scripted walk made it worse: it was at full speed in its first frame.
 ## Decision
 
 - **The first step is made, not faded.** When a walk or a run begins from a clip that is neither, where both feet stand is
-  remembered in the world. The planted foot stays there until the clip lifts it, and goes the clip's way from then on, losing the
-  few centimetres it was off by as it goes. The other is lifted from where it stood and put
+  remembered in the world. The planted foot stays there until shortly before the clip lifts it, never before the other is down,
+  and goes the clip's way from then on, losing what it was off by as it goes. The other is lifted from where it stood and put
   down where, and when, the clip puts it down. From then on the pose is the clip's.
 - **A leg does not straighten to do it.** Near its full length the heel comes up over the ball of the foot, as a foot left
-  behind does, and the leg never gets past the greater of 98.8 percent of its length and what it stood at.
+  behind does, and the leg never gets past the greater of 98.8 percent of its length and what it stood at. Once the foot is off the ground the
+  leg comes out of that stretch over 13 percent of its length, or the knee gives in one frame.
 - **It is a setting of the character, `gait.firstStep`, off unless a scene says so.** Off, the pose is the clip's to the bit. A
   character that a patch adds, with a walk among its clips, has it on unless the patch says otherwise.
 - **A scripted walk of such a character gains its speed at `gait.accel`.** It goes a little faster than written after that, so
@@ -36,6 +37,12 @@ A scripted walk made it worse: it was at full speed in its first frame.
   way do not move. Those of a scripted one do, because its body gains speed.
 - It is two legs of a hip, a knee and a foot. A character without them is posed as before, and so is one whose pose comes from a
   motion provider and one whose clips carry its body.
+
+- Measured at 60 frames a second on two bodies, the alien and a human skeleton with longer legs, from standing, while pivoting and while
+  turning, at the clip's speed and at 0.6 of it. Feet near the ground slid 15 to 25 cm instead of 43 to 103 on the human, and 96 to
+  178 instead of 174 to 298 on the alien, whose clip slides in every step. The knee bends at most 7.5 degrees a frame instead of
+  6.4 on the human and 14.9 instead of 14.1 on the alien. Some of that is the scripted walk going faster to be on time: the steady walk after it has 6.8
+  and 14.9. The human is not in the repository, so its part was measured by hand and no test repeats it.
 
 ## Limits
 
