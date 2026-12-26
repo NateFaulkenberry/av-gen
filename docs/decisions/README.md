@@ -1543,3 +1543,10 @@ confirm the citation you are about to change is your own.
 | [3294](ADR-3294-an-arm-a-clip-gives-back-keeps-its-hold-on-the-body.md) | A pose says that the elbow's marker rides on the chest, so an arm that a fading clip gives back does not flip on the last frame. |
 | [3295](ADR-3295-a-clip-takes-a-hand-over-the-short-way.md) | Where a clip fades in or out, its turns are written the way of what lies under it, so a hand does not go right round between two poses that are nearly alike. |
 | [3320](ADR-3320-an-agent-sets-up-a-live-scene-through-its-own-tools.md) | An agent makes a project live, maps MIDI and declares control channels through dedicated tools that never open a device or touch the person's mappings, and a signal that cannot run says so. |
+| [3335](ADR-3335-a-take-keeps-what-was-played-as-inputs-on-one-clock.md) | A recorded performance keeps the MIDI, OSC, transport and input audio on one clock with its starting state, written by its own thread and recoverable after a crash. |
+| [3336](ADR-3336-only-a-person-records-and-recording-leaves-the-picture-alone.md) | Only a person records; agents cannot read a take's audio; pressing Record changes nothing in the live picture, and the take holds its own count-in. |
+| [3337](ADR-3337-a-take-is-played-on-a-fixed-clock-through-the-live-code.md) | One player feeds a take through the live code on a fixed clock, with no device, no app actions and no learn. |
+| [3338](ADR-3338-a-replay-steps-the-live-analysis-on-its-own-thread.md) | A replay steps the live analysis on the caller's thread, so the result does not depend on the machine's load; live mode is unchanged. |
+| [3339](ADR-3339-a-frame-of-a-take-is-the-take-played-up-to-it.md) | Seeking in a take replays it from the start, held keys, pedal and toggles included. |
+| [3340](ADR-3340-a-render-job-can-take-a-take.md) | A render job renders a take with its sound, and records the take's hash. |
+| [3341](ADR-3341-an-agent-rehearses-on-made-input-in-its-own-engine.md) | An agent rehearses with made-up notes and sounds in an isolated engine, never on a device or the open session. |
