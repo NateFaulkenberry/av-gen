@@ -15,6 +15,7 @@
 #include "ui/studio/playing_line.hpp"
 #include "support/temp_dir.hpp"
 
+#include <future>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -91,7 +92,17 @@ struct Rig {
         fs::remove_all(root, ec);
     }
 
-    api::CallResult call(const std::string& tool, const json& args = json::object()) { return s->call(tool, args); }
+    // This thread runs the frames, so a read that needs the copy built off it is told to ask again (ADR-3342).
+    api::CallResult call(const std::string& tool, const json& args = json::object()) {
+        for (int i = 0;; ++i) {
+            api::CallResult r = s->call(tool, args);
+            if (i == 6000 || !r.error || r.error->code != ai::ToolErrorCode::Busy ||
+                r.error->details.value("field", std::string{}) != "playing") {
+                return r;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
     json ok(const std::string& tool, const json& args = json::object()) {
         const auto r = call(tool, args);
         INFO(tool << " " << args.dump() << ": " << (r.error ? r.error->message : std::string("ok")));
@@ -1325,4 +1336,35 @@ TEST_CASE("frame statistics say when they include live playing", "[live-tools][a
     CHECK_FALSE(rig.ok("performance.get_stats").contains("includesLivePlaying"));
     rig.cc(1, 127);
     CHECK(rig.ok("performance.get_stats").value("includesLivePlaying", false));
+}
+
+TEST_CASE("a read while playing never loads a project on the frame thread", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 127);
+    rig.frames();
+    const std::uint64_t loads = app::Engine::projectLoadsOnThisThread();
+
+    // The assistant asks from its own thread, as Studio's does, while this one runs the frames.
+    std::future<api::CallResult> asked =
+        std::async(std::launch::async, [&] { return rig.s->call("signal.list", {{"query", "macro."}}); });
+    int drawn = 0;
+    while (asked.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) {
+        rig.s->pump();
+        rig.frames(1);
+        ++drawn;
+        REQUIRE(drawn < 30000);
+    }
+    const api::CallResult r = asked.get();
+    INFO((r.error ? r.error->message : std::string("ok")));
+    CHECK(r.success);
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+
+    // And one made on the frame thread itself is answered or put off, never loaded there.
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.5}}); // the copy is out of date
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+    (void)rig.s->call("signal.list", {{"query", "macro."}});
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
+    CHECK(rig.ok("camera.get").is_object()); // asked again until the copy is ready
+    CHECK(app::Engine::projectLoadsOnThisThread() == loads);
 }

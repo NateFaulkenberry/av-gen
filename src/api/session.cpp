@@ -718,8 +718,34 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         return waitOnCaller(args, options);
     }
     CallResult out;
-    const bool ran = host_->queue().run([&] { out = runOnHost(*tool, args, options, artifacts); }, options.cancel,
-                                        options.timeout);
+    std::optional<std::shared_future<void>> pending;
+    std::uint64_t asked = 0;
+    bool ran = host_->queue().run(
+        [&] {
+            asked = host_->engine().seenCopiesStarted();
+            out = runOnHost(*tool, args, options, artifacts, pending);
+        },
+        options.cancel, options.timeout);
+    // ADR-3342: the call reads a copy that is still being built. It is waited for here, on the caller's thread, and the
+    // call run again. A caller on the host thread is not made to wait: it is told to ask again.
+    for (int attempt = 0; ran && pending && !host_->queue().onPumpingThread() && attempt < 3; ++attempt) {
+        const auto deadline = std::chrono::steady_clock::now() + options.timeout;
+        while (pending->wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+            if (options.cancel.cancelled() || std::chrono::steady_clock::now() > deadline) {
+                return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
+                                               fmt::format("'{}' stopped waiting for the scene to be read", toolName),
+                                               "retry; nothing was applied"));
+            }
+        }
+        pending.reset();
+        ran = host_->queue().run(
+            [&] {
+                host_->engine().setSeenOwed(asked);
+                out = runOnHost(*tool, args, options, artifacts, pending);
+                host_->engine().setSeenOwed(std::nullopt);
+            },
+            options.cancel, options.timeout);
+    }
     if (!ran) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
                                        fmt::format("'{}' did not run: the call was cancelled or the host did not "
@@ -731,7 +757,7 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
 }
 
 CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const CallOptions& options,
-                              CallArtifacts* artifacts) {
+                              CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending) {
     if (state() == SessionState::Closed) {
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
@@ -850,6 +876,18 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     CompensationLog callFiles(key);
     for (const ai::ToolContext::FileEvent& event : ctx.files()) {
         callFiles.record(event);
+    }
+    if ((pending = engine.takeSeenPending())) {
+        // It stopped before reading: whatever it began goes back, and the answer is made when the copy is there.
+        if (implicit) {
+            implicit->rollback();
+            engine.restoreProjectRevisions(revisionsBefore);
+        }
+        static_cast<void>(callFiles.rollback([this](const fs::path& p) { return referencedOutside(p); }));
+        return CallResult::refused(err(ai::ToolErrorCode::Busy,
+                                       "the scene is being read without the live playing; nothing was applied",
+                                       "ask again in a moment",
+                                       json{{"field", "playing"}, {"retryAfterMs", 500}}));
     }
 
     CallResult out;

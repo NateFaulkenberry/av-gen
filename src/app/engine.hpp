@@ -220,6 +220,8 @@ struct EngineStats {
 
 class ContactScans;
 
+struct SeenCopy;
+
 class Engine {
 public:
     explicit Engine(EngineMode mode);
@@ -466,6 +468,14 @@ public:
     // What an agent may look at: this engine, or while live playing is heard, a second evaluation of the project as it
     // stands, with no live input (kept for a couple of seconds, or until the project changes).
     [[nodiscard]] Engine& seenByAgent();
+    // The copy is built on a worker, never on this thread (app/seen_copy.hpp). When it is not ready, seenByAgent starts
+    // it, throws, and leaves here what to wait for, away from this thread (api::Session does).
+    [[nodiscard]] std::optional<std::shared_future<void>> takeSeenPending();
+    // A call that waited runs again with what `seenCopiesStarted` was when it first asked: a copy made since will do.
+    [[nodiscard]] std::uint64_t seenCopiesStarted() const;
+    void setSeenOwed(std::optional<std::uint64_t> since) { seenOwedSince_ = since; }
+    // Project loads started on the calling thread, ever: what a frame thread paid for.
+    [[nodiscard]] static std::uint64_t projectLoadsOnThisThread();
     [[nodiscard]] params::PerformanceLayer& performance() { return performance_; }
     [[nodiscard]] const params::PerformanceLayer& performance() const { return performance_; }
     // Scene switches, app actions and the like that were played meanwhile and not performed.
@@ -2097,10 +2107,10 @@ private:
     params::RunWrites runWrites_;
     params::PerformanceLayer performance_; // ADR-3342
     PlayedApart playedApart_;
-    std::shared_ptr<Engine> seen_;
-    std::uint64_t seenProject_ = 0;
-    std::uint64_t seenScene_ = 0;
-    std::chrono::steady_clock::time_point seenAt_{};
+    std::unique_ptr<SeenCopy> seen_;
+    std::optional<std::shared_future<void>> seenPending_;
+    std::optional<std::uint64_t> seenOwedSince_;
+    void startSeenCopy(bool current);
     bool agentWriter_ = false;
     bool agentTransaction_ = false;
     std::optional<std::chrono::steady_clock::time_point> agentCall_;
@@ -2108,7 +2118,10 @@ private:
     std::size_t heldBack_ = 0;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
-    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);
+    // `sceneInline`: carry the live scene whole instead of by its file and the differences from it, which costs reading
+    // and parsing that file (ADR-3342: the copy taken on the frame thread).
+    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy,
+                                                     bool sceneInline = false);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced
     // ADR-902. At the end of a project load: every dead or hazardous route, track and effect,
     // logged once (the modulator's log-once set, shared with its bind), and every dead one added to

@@ -1,5 +1,6 @@
 #include "app/engine.hpp"
 #include "api/open_for_write.hpp"
+#include "app/seen_copy.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/contact_scan.hpp"
@@ -3858,39 +3859,133 @@ bool Engine::playingHeard() const {
            (!performance_.empty() || controlHub_.messagesApplied() > 0 || (input_ != nullptr && liveSonic()));
 }
 
+namespace {
+
+// The copy at `position`, as a render sees it.
+void evaluateAt(Engine& engine, double position, int width, int height) {
+    FixedStepClock clock(std::max(engine.renderSettings().fps, 1.0));
+    clock.restartAt(position);
+    engine.setViewport(width, height);
+    engine.update(engine.tick(clock));
+}
+
+} // namespace
+
+SeenCopy::SeenCopy() = default;
+
+SeenCopy::~SeenCopy() {
+    if (worker.joinable()) {
+        worker.join();
+    }
+}
+
+std::string SeenCopy::collect() {
+    if (!job || building.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return {};
+    }
+    worker.join();
+    std::string error = std::move(job->error);
+    retire(std::move(engine));
+    engine = std::move(job->engine);
+    project = jobProject;
+    scene = jobScene;
+    serial = jobSerial;
+    at = std::chrono::steady_clock::now();
+    job.reset();
+    return error;
+}
+
+void SeenCopy::retire(std::unique_ptr<Engine> old) {
+    std::erase_if(retiring, [](const std::future<void>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    if (old) {
+        retiring.push_back(std::async(std::launch::async, [dead = std::move(old)]() mutable { dead.reset(); }));
+    }
+}
+
+std::uint64_t Engine::seenCopiesStarted() const { return seen_ ? seen_->started : 0; }
+
+std::optional<std::shared_future<void>> Engine::takeSeenPending() {
+    return std::exchange(seenPending_, std::nullopt);
+}
+
 Engine& Engine::seenByAgent() {
     if (!playingHeard()) {
         return *this;
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (seen_ != nullptr && seenProject_ == revisions_.project && seenScene_ == revisions_.scene &&
-        now - seenAt_ < std::chrono::seconds(2)) {
-        return *seen_;
+    if (!seen_) {
+        seen_ = std::make_unique<SeenCopy>();
+    }
+    SeenCopy& s = *seen_;
+    if (const std::string error = s.collect(); !error.empty()) {
+        throw std::runtime_error(fmt::format("the scene could not be read without the live playing: {}", error));
+    }
+    const bool current = s.engine && s.project == revisions_.project && s.scene == revisions_.scene;
+    // Owed: one made since the call asked will do, though the person has edited again since. One made before it will
+    // not: it may lack the caller's own last edit.
+    const bool owed = seenOwedSince_ && s.serial > *seenOwedSince_;
+    if (s.engine && (owed || (current && std::chrono::steady_clock::now() - s.at < std::chrono::seconds(2)))) {
+        return *s.engine;
+    }
+    if (!s.job) {
+        startSeenCopy(current);
+    }
+    seenPending_ = s.building;
+    throw std::runtime_error("the scene is being read without the live playing; ask again in a moment");
+}
+
+void Engine::startSeenCopy(bool current) {
+    SeenCopy& s = *seen_;
+    auto job = std::make_shared<SeenCopy::Job>();
+    s.job = job;
+    s.building = job->done.get_future().share();
+    s.jobProject = revisions_.project;
+    s.jobScene = revisions_.scene;
+    s.jobSerial = ++s.started;
+    const double position = transport().snapshot().positionSeconds;
+    const int width = renderSettings().width;
+    const int height = renderSettings().height;
+    if (current) {
+        // Nothing was edited: the copy it has is brought to now.
+        s.worker = std::thread([job, engine = std::move(s.engine), position, width, height]() mutable {
+            try {
+                evaluateAt(*engine, position, width, height);
+                job->engine = std::move(engine);
+            } catch (const std::exception& e) {
+                job->error = e.what();
+            }
+            job->done.set_value();
+        });
+        return;
     }
     static std::atomic<std::uint64_t> serial{0};
     std::error_code ec;
-    const std::filesystem::path copy = std::filesystem::temp_directory_path(ec) /
-                                       fmt::format("avgen-seen-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
-    if (auto r = writeProjectCopy(copy); !r) {
-        throw std::runtime_error(fmt::format("the scene could not be read without the live playing: {}", r.error().message));
-    }
-    auto fresh = std::make_shared<Engine>(EngineMode::Offline);
-    fresh->setLiveControl(false);
-    auto loaded = fresh->loadProject(copy);
-    std::filesystem::remove(copy, ec);
-    if (!loaded) {
-        throw std::runtime_error(
-            fmt::format("the scene could not be read without the live playing: {}", loaded.error().message));
-    }
-    FixedStepClock clock(std::max(fresh->renderSettings().fps, 1.0));
-    clock.restartAt(transport().snapshot().positionSeconds);
-    fresh->setViewport(renderSettings().width, renderSettings().height);
-    fresh->update(fresh->tick(clock));
-    seen_ = std::move(fresh);
-    seenProject_ = revisions_.project;
-    seenScene_ = revisions_.scene;
-    seenAt_ = now;
-    return *seen_;
+    std::filesystem::path copy = std::filesystem::temp_directory_path(ec) /
+                                 fmt::format("avgen-seen-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+    // The document is taken here, as the project stands; writing it out and loading it are the worker's.
+    nlohmann::json doc = projectDocumentImpl(copy, true, true);
+    s.worker = std::thread([job, doc = std::move(doc), copy = std::move(copy), position, width, height] {
+        std::error_code removed;
+        try {
+            if (auto wrote = api::writeFileAtomic(copy, doc.dump(2) + "\n"); !wrote) {
+                job->error = wrote.error().message;
+            } else {
+                auto fresh = std::make_unique<Engine>(EngineMode::Offline);
+                fresh->setLiveControl(false);
+                if (auto loaded = fresh->loadProject(copy); !loaded) {
+                    job->error = loaded.error().message;
+                } else {
+                    evaluateAt(*fresh, position, width, height);
+                    job->engine = std::move(fresh);
+                }
+            }
+        } catch (const std::exception& e) {
+            job->error = e.what();
+        }
+        std::filesystem::remove(copy, removed);
+        job->done.set_value();
+    });
 }
 
 void Engine::servicePlayingApart() {
@@ -3900,7 +3995,10 @@ void Engine::servicePlayingApart() {
         performance_.begin(params_, runWrites_);
     } else if (performance_.active()) {
         agentCall_.reset();
-        seen_.reset();
+        if (seen_) {
+            seen_->retire(std::move(seen_->engine));
+            seen_->jobProject = ~std::uint64_t{0}; // a copy still being built is of the playing that has ended
+        }
         playedApart_.result = performance_.end(params_, runWrites_);
         ++playedApart_.count;
         heldBack_ = 0;

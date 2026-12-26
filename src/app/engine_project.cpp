@@ -842,7 +842,7 @@ nlohmann::json Engine::shotSpansJson() const {
 
 nlohmann::json Engine::projectDocument(const std::filesystem::path& path) { return projectDocumentImpl(path, false); }
 
-nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy) {
+nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bool forCopy, bool sceneInline) {
     // ADR-3276: what the author set, wherever the playhead is.
     std::optional<scene::Composition::AuthoredValues> authored;
     if (const scene::Composition* comp = composition(); comp != nullptr) {
@@ -855,7 +855,7 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     // ADR-2170: a copy (a render's snapshot, a validation) of a session whose scene was edited as a document carries
     // the live document inline: the scene file on disk is stale, and the project's overlays do not cover every key.
     const bool inlineScene =
-        composition() != nullptr && (compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
+        composition() != nullptr && (sceneInline || compositionPath_.empty() || (forCopy && sceneDocumentEdited()));
     doc["app"] = {{"name", "avgen"}, {"version", api::kEngineVersion}}; // ADR-2150: the one version
     // Shader layer paths relative to the project, with size and content hash for relinking.
     nlohmann::json shaders = shaderLayers_.toJson();
@@ -2089,7 +2089,14 @@ void Engine::applyTransportBlock(const nlohmann::json* blockJson) {
     }
 }
 
+namespace {
+thread_local std::uint64_t tlsProjectLoads = 0;
+} // namespace
+
+std::uint64_t Engine::projectLoadsOnThisThread() { return tlsProjectLoads; }
+
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    ++tlsProjectLoads;
     // ---- the stages, and what they cost -----------------------------------------------------
     //
     // The list is fixed and known before the first byte is read, which is what makes "stage 3 of 9"

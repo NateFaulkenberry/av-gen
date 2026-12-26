@@ -481,8 +481,9 @@ private:
                                                                  bool showApproved = false);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
+    // `pending`: set when the call has to wait, away from the host thread, for the copy it reads (ADR-3342).
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
-                                       CallArtifacts* artifacts);
+                                       CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
     // ADR-2405: affected.attribution -- who named each target in `affected` (a join on the call log).
     [[nodiscard]] static nlohmann::json attribution(const nlohmann::json& affected, const nlohmann::json& callLog);
