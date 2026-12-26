@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 namespace avgen::app::e2e {
@@ -125,6 +128,63 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
             })
             .cleanup("leave the show", [](Driver& d) {
+                d.store().clearNotifications();
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
+    // A person who ends a show and presses Cmd+S straight away gets a save: the refusal is for a show that is on, not
+    // for one that has just stopped.
+    out.push_back(
+        T("perform.save-right-after-the-show", "perform", "Cmd+S the moment a show ends saves the project")
+            .screen("Perform")
+            .component("Save")
+            .expect("after leaving Perform, the first Cmd+S writes the project file and does not say to stop the show")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("change something",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 37.25 + 0.01 * static_cast<double>(std::time(nullptr) % 100)}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail(err);
+                  })
+            .waitFor("the project is unsaved", [](Driver& d) { return d.store().session.dirty(); }, "unsaved", 10.0)
+            .step("note the file",
+                  [](Driver& d) {
+                      std::ifstream in(d.projectFile());
+                      std::stringstream text;
+                      text << in.rdbuf();
+                      d.vars["fileBefore"] = text.str();
+                      d.store().clearNotifications();
+                      return StepResult::done();
+                  })
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", confirmGoLive)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .frames("the show runs", 30)
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .waitFor("out of Perform", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
+            .key("Cmd+S", "Cmd+S")
+            .frames("it answers", 10)
+            .check("it did not say to stop the show",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return toasted(d, "Not saved: stop the show first, then save.")
+                                  ? std::optional<std::string>("Cmd+S straight after the show said to stop the show first")
+                                  : std::nullopt;
+                   })
+            .waitFor("the file on disk changed",
+                     [](Driver& d) {
+                         std::ifstream in(d.projectFile());
+                         std::stringstream text;
+                         text << in.rdbuf();
+                         return text.str() != d.vars["fileBefore"];
+                     },
+                     "the saved file", 3.0)
+            .cleanup("notifications", [](Driver& d) {
                 d.store().clearNotifications();
                 return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
             })

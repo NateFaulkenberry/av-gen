@@ -718,6 +718,10 @@ AppState ProjectController::appState(bool compiling) const {
         return deriveAppState(json(nullptr), f);
     }
     json info = infoJsonFromStore(*store_);
+    // The info snapshot trails the engine by up to a poll period (250 ms): the live show state decides whether a show is running.
+    if (hooks_.showActiveNow && info.contains("show") && info["show"].is_object()) {
+        info["show"]["active"] = hooks_.showActiveNow();
+    }
     // A "Check again" answer is newer than session.info until the project's revision moves (it bumps none itself).
     if (assetReport_.is_object() && assetKey_ == revisionKey() && info.at("project").is_object()) {
         for (const auto& [key, value] : assetReport_.items()) {
