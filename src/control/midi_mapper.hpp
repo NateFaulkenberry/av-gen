@@ -91,6 +91,8 @@ public:
     void advance(double dtSeconds, MidiTargets& targets);
     // Every gate low (a scene change, MIDI turned off).
     void releaseAll(MidiTargets& targets);
+    // The toggle of the mapping `id` is on (ADR-3335: a take starts with the toggles it was recorded with).
+    void latchToggle(std::string_view id);
     // A knob's pickup latches let go (something else moved the targets: a project load, a preset).
     void resetPickup();
 

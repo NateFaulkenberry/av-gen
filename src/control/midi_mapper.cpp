@@ -341,6 +341,14 @@ void MidiMapper::beginFrame(MidiTargets& targets) {
     }
 }
 
+void MidiMapper::latchToggle(std::string_view id) {
+    for (Entry& e : entries_) {
+        if (e.binding.id == id && e.binding.toggle) {
+            e.rt.toggle = true;
+        }
+    }
+}
+
 void MidiMapper::releaseAll(MidiTargets& targets) {
     for (Entry& e : entries_) {
         if (gateOpen(e.rt)) {

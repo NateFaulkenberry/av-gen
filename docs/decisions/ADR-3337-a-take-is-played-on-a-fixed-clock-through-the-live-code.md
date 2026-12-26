@@ -1,6 +1,6 @@
 # ADR-3337: A take is played on a fixed clock through the live code
 
-Status: accepted (the clock seams are built; the player is not)
+Status: accepted (the player is built as app::TakePlayer; nothing in the app or the tools calls it yet)
 
 ## Decision
 
@@ -17,3 +17,18 @@ One take player feeds a take back through the code that handled it live, on a fi
 What cannot be identical to the night: live frames have uneven lengths, the live analysis can drop or delay a hop, quality and resolution differ, and anything moved with the mouse is absent.
 
 The replay tests include the rules of ADR-3320: a press and release inside one frame still shows, and a held key is not saved as the knob's value.
+
+## The setup the player restores
+
+Every key of the take header's `setup` is optional: `values` (parameter path to components: knob positions, response
+controls, toggled values), `toggles` (ids of toggle mappings that were on), `pedals` (device slot and channel of each
+sustain pedal down), `devices` (the device table the messages' slots index), `sources` and `main` (the input's sources
+and main channels), `control` (the mappings of the night) and `liveSonic`. The recorder has to write these.
+
+## Not handled
+
+- Loop on and off in the transport lines are ignored.
+- A recorded scene switch and device change are ignored.
+- A take with no audio does not drive `audio.*`; a project's own track is read at the render time, not at the
+  transport position the take's lines give.
+- A key held by live Sonic's note model at Stop is dropped with the session.

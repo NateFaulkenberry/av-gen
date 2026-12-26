@@ -1,4 +1,5 @@
 #include "app/control_hub.hpp"
+#include "app/take_run.hpp"
 
 #include "app/engine.hpp"
 #include "control/midi_rig.hpp"
@@ -135,6 +136,22 @@ void ControlHub::syncDevices() {
                              disabledDevices_.end();
     }
     mapper_.setDevices(devices_);
+}
+
+void ControlHub::releaseGates(Engine& engine) {
+    EngineTargets targets(engine, map_, *this);
+    mapper_.releaseAll(targets);
+}
+
+void ControlHub::latchToggles(Engine& engine, const std::vector<std::string>& ids) {
+    EngineTargets targets(engine, map_, *this);
+    setSceneKey(engine.midiSceneKey()); // or the first frame rebuilds afresh and drops them
+    if (rebuildPending_) {
+        rebuildMappings(targets);
+    }
+    for (const std::string& id : ids) {
+        mapper_.latchToggle(id);
+    }
 }
 
 void ControlHub::noteRigChange() {
@@ -333,13 +350,26 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
     midiScratch_.clear();
     midi_.drain(midiScratch_);
     syncDevices(); // a device that connected while those were queued (its slot is in them)
-    const double now = clockSeconds();
+    const TakeRun* take = engine.takeRun();
+    double now = clockSeconds();
+    if (take != nullptr) {
+        // ADR-3337: what is played now is thrown away; the frame's messages are the take's, on the take's clock.
+        midiScratch_ = take->midi;
+        now = static_cast<double>(take->nanos) * 1e-9;
+    }
     for (const auto& m : midiScratch_) {
         applyMidiWith(engine, m, targets, now);
         ++count;
     }
     mapper_.advance(time.deltaTime, targets); // smoothing, this frame
-    performActions(engine);                    // ADR-1705
+    if (take != nullptr) {
+        // A recorded button starts no show and switches no scene.
+        pendingPlayToggles_ = 0;
+        pendingReturnToStart_ = false;
+        liveSceneSteps_ = 0;
+        programChange_.reset();
+    }
+    performActions(engine); // ADR-1705
     clock_.advance(frameNs_);
     oscScratch_.clear();
     osc_.drain(oscScratch_);
@@ -347,11 +377,16 @@ std::size_t ControlHub::update(Engine& engine, const FrameTime& time) {
         oscScratch_.push_back(std::move(m));
     }
     injectedOsc_.clear();
+    if (take != nullptr) {
+        oscScratch_ = take->osc;
+    }
     for (const auto& m : oscScratch_) {
         applyOsc(engine, m);
         ++count;
     }
-    pushFeedback(engine);
+    if (take == nullptr) {
+        pushFeedback(engine);
+    }
     oscWritten_.clear();
     return count;
 }
@@ -403,7 +438,9 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             activity_[message.device].lastSeconds = now;
         }
         if (monitor_.showClock()) {
-            monitor_.push(message, now, 0, false);
+            if (engine.takeRun() == nullptr) {
+                monitor_.push(message, now, 0, false);
+            }
         }
         return;
     }
@@ -415,7 +452,9 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             nrpn_.resetDevice(message.device);
         }
         mapper_.apply(message, targets, now);
-        monitor_.push(message, now, 0, false);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(message, now, 0, false);
+        }
         return;
     }
     if (known) {
@@ -428,17 +467,24 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     }
     control::MidiMessage raw = message;
     const std::optional<control::MidiMessage> decoded = nrpn_.feed(raw); // marks raw as an NRPN part when it is one
-    if (!deviceEnabled(message.device)) {
+    if (engine.takeRun() == nullptr && !deviceEnabled(message.device)) {
         // Switched off on this machine: seen (so the person can tell it is sending), never applied.
-        monitor_.push(raw, now, 0, true);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(raw, now, 0, true);
+        }
         if (decoded) {
-            monitor_.push(*decoded, now, 0, true);
+            if (engine.takeRun() == nullptr) {
+                monitor_.push(*decoded, now, 0, true);
+            }
         }
         ++ignored_;
         return;
     }
     lastMidi_ = raw;
-    learn_.feed(raw);
+    const bool replayed = engine.takeRun() != nullptr; // not Learn's, not the monitor's, not this machine's filters
+    if (!replayed) {
+        learn_.feed(raw);
+    }
     // ADR-1025: live Sonic input takes the notes (and the sustain pedal) into its note model. Mappings still see every
     // message, so a project can also map a key or a CC as it always could.
     bool matched = engine.liveSonic() && engine.liveSonicMidi(raw);
@@ -447,12 +493,18 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
         matched = true;
     }
     const int moved = mapper_.apply(raw, targets, now);
-    monitor_.push(raw, now, static_cast<std::uint16_t>(moved), false);
+    if (engine.takeRun() == nullptr) {
+        monitor_.push(raw, now, static_cast<std::uint16_t>(moved), false);
+    }
     matched = matched || moved > 0;
     if (decoded) {
-        learn_.feed(*decoded);
+        if (!replayed) {
+            learn_.feed(*decoded);
+        }
         const int movedDecoded = mapper_.apply(*decoded, targets, now);
-        monitor_.push(*decoded, now, static_cast<std::uint16_t>(movedDecoded), false);
+        if (engine.takeRun() == nullptr) {
+            monitor_.push(*decoded, now, static_cast<std::uint16_t>(movedDecoded), false);
+        }
         matched = matched || movedDecoded > 0;
     } else if ((raw.flags & control::kMidiNrpnPart) != 0 && !matched) {
         return; // a parameter select: half of a message, neither applied nor unmatched
@@ -476,6 +528,13 @@ void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
         if (auto cmd = control::parseDirectOsc(message, map_.oscPrefix)) {
             using K = control::DirectCommand::Kind;
             matched = true;
+            const bool machine = cmd->kind == K::Play || cmd->kind == K::Pause || cmd->kind == K::Stop ||
+                                 cmd->kind == K::Toggle || cmd->kind == K::Seek || cmd->kind == K::Query ||
+                                 cmd->kind == K::QueryAll || cmd->kind == K::QueryPresets;
+            if (machine && engine.takeRun() != nullptr) {
+                ++applied_; // the take's transport lines move the transport, and a replay answers nobody
+                return;
+            }
             switch (cmd->kind) {
             case K::SetParameter:
                 if (auto* p = engine.params().find(cmd->path)) {

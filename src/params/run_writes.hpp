@@ -86,6 +86,23 @@ public:
         writes_.erase(std::string(path));
         keys_.erase(std::string(path));
     }
+    // ADR-3339: the writes to `paths` are over: each parameter still holding what was written gets the author's value.
+    template <class Paths>
+    void putBack(ParameterSet& params, const Paths& paths) {
+        for (const std::string& path : paths) {
+            IParameter* p = params.find(path);
+            for (auto* writes : {&keys_, &writes_}) {
+                const auto it = writes->find(path);
+                if (it == writes->end()) {
+                    continue;
+                }
+                if (p != nullptr && p->componentCount() == it->second->last.size()) {
+                    setBaseOf(*p, authoredOf(*p, it->second->authored, it->second->last));
+                }
+                writes->erase(it);
+            }
+        }
+    }
     void clear() {
         writes_.clear();
         keys_.clear();

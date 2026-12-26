@@ -1,6 +1,6 @@
 # ADR-3338: A replay steps the live analysis on the caller's thread
 
-Status: accepted (built at component level; the engine does not use it yet)
+Status: accepted (built; the engine uses it while app::TakePlayer plays)
 
 ## Context
 
@@ -18,7 +18,7 @@ The replay runs the same code without the threads:
 Live mode is unchanged: the threads are started as before and run the same function they ran (`AnalysisRunner::step` is the body of the old loop, moved), `ChannelAnalysis`'s thread is untouched, and `LiveSonic::begin` calls `beginAt` with the host time it used before.
 Tests compare the stepped and threaded paths frame for frame and signal for signal, and a replay on a quiet machine with one under load.
 
-## Where the engine must read the take's clock (step 3)
+## Where the engine reads the take's clock
 
 Line numbers are those of main 7e6ce47e2.
 

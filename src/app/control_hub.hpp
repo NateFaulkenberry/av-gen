@@ -36,6 +36,7 @@
 namespace avgen::app {
 
 class Engine;
+class TakePlayer;
 
 class ControlHub {
 public:
@@ -103,6 +104,10 @@ public:
     [[nodiscard]] const std::string& sceneKey() const { return sceneKey_; }
     // The UI changed map()'s MIDI mappings: rebuilt before the next message, keeping held gates and pickup latches.
     void mappingsChanged() { rebuildPending_ = true; }
+    // Lets every held key go, writing what a release writes.
+    void releaseGates(Engine& engine);
+    // Builds the mappings if they are due, and marks the toggles of `ids` as on.
+    void latchToggles(Engine& engine, const std::vector<std::string>& ids);
 
     // ---- ADR-1705: the rig ----
     // Replaces the rig (the app's file, at start-up): applied on the next update, fresh (gates released).
@@ -178,6 +183,7 @@ private:
     void rebuildMappings(control::MidiTargets& targets);
     void noteRigChange();
     friend class HubTargets;
+    friend class TakePlayer; // ADR-3337: a take's device table stands in for this machine's
     void queueAction(control::MidiAction action);
     void performActions(Engine& engine);
     // Query replies and feedback.

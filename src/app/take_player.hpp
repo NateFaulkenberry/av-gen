@@ -1,0 +1,81 @@
+#pragma once
+
+// Plays a take back through the code that handled it live, one fixed-step frame at a time (ADR-3337..ADR-3339).
+// Studio playback, an offline render and a rehearsal all drive this. It opens no capture device and no MIDI input.
+//
+// A frame of a take is the take played up to it: seeking forwards steps the frames between, and seeking backwards
+// loads the project again (from a copy made when the player opened) and steps from the start.
+
+#include "app/take_run.hpp"
+#include "audio/input_source.hpp"
+#include "core/error.hpp"
+#include "core/time.hpp"
+#include "take/replay_input.hpp"
+#include "take/take_reader.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace avgen::app {
+
+class Engine;
+
+struct TakePlayerOptions {
+    take::FrameRate rate{60, 1};
+    bool useTakeMappings = false; // the take's own mappings instead of the project's (ADR-3337)
+};
+
+class TakePlayer {
+public:
+    // `engine` has the project loaded. It is the player's until `stop`.
+    [[nodiscard]] static Result<std::unique_ptr<TakePlayer>> open(Engine& engine, const std::filesystem::path& takeDir,
+                                                                 TakePlayerOptions options = {});
+    ~TakePlayer();
+    TakePlayer(const TakePlayer&) = delete;
+    TakePlayer& operator=(const TakePlayer&) = delete;
+
+    // The engine shows frame `frame` of the take when this returns (the last frame, for one past the end).
+    [[nodiscard]] Result<void> seek(std::uint64_t frame);
+    // Ends playback: held keys let go, every value the take wrote back to the author's, the input as it was.
+    void stop();
+
+    [[nodiscard]] std::uint64_t frames() const { return frames_; }
+    // The frame the engine shows; 0 before the first seek.
+    [[nodiscard]] std::uint64_t frame() const { return next_ == 0 ? 0 : next_ - 1; }
+
+private:
+    struct Timed {
+        std::int64_t nanos = 0;
+        take::TakeEvent event;
+    };
+    TakePlayer(Engine& engine, take::Take taken, TakePlayerOptions options);
+    [[nodiscard]] Result<void> begin(); // the project as loaded -> the take's first frame not yet drawn
+    void step();
+
+    Engine& engine_;
+    take::Take take_;
+    TakePlayerOptions options_;
+    std::filesystem::path projectCopy_;
+    std::vector<Timed> events_;
+    std::unique_ptr<take::WavReader> wav_;
+    take::TakeCapture* capture_ = nullptr; // owned by the engine's input
+    std::unique_ptr<take::AudioFeeder> feeder_;
+    std::unique_ptr<FixedStepClock> clock_;
+    TakeRun run_;
+    std::set<std::string> written_; // parameters the take has written
+    std::uint64_t frames_ = 0;
+    std::uint64_t next_ = 0;
+    std::size_t nextEvent_ = 0;
+    bool playing_ = false; // the take's transport
+    double positionBase_ = 0.0;
+    std::int64_t playingSince_ = 0;
+    bool running_ = false;
+    std::vector<audio::InputSource> sourcesBefore_;
+    std::vector<std::uint32_t> mainBefore_;
+};
+
+} // namespace avgen::app

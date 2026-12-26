@@ -219,7 +219,11 @@ struct EngineStats {
 
 class ContactScans;
 
+struct TakeRun;
+class TakePlayer;
+
 class Engine {
+    friend class TakePlayer; // ADR-3337: the only way into playing a take
 public:
     explicit Engine(EngineMode mode);
     ~Engine();
@@ -881,6 +885,8 @@ public:
     // Seconds on the live clock at the start of the current frame.
     [[nodiscard]] double liveSonicSeconds() const { return liveFrameSeconds_; }
     [[nodiscard]] std::uint64_t liveSonicFrameNs() const { return liveFrameNs_; }
+    // ADR-3337: the take frame being drawn, or null.
+    [[nodiscard]] const TakeRun* takeRun() const { return takeRun_; }
     // ADR-1605: the events the last update fired, kept past its end-of-frame clearEvents() for a per-frame log (the
     // --sonic-live-log). Indexed by SignalId: the event's strength, or 0 when it did not fire. Off unless asked for.
     void setKeepFrameEvents(bool keep) { keepFrameEvents_ = keep; }
@@ -1766,7 +1772,9 @@ private:
     [[nodiscard]] bool wantsMultichannelPath() const { return !inputSources_.empty() || !inputMain_.empty(); }
     std::vector<signals::StemSignals> inputSignals_;
     std::vector<analysis::LiveStemLatch> inputLatches_;
-    std::vector<std::chrono::steady_clock::time_point> inputLastFrame_;
+    std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
+    [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
+    TakeRun* takeRun_ = nullptr;
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
     std::size_t inputLatencyNext_ = 0;
