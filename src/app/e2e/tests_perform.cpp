@@ -93,9 +93,43 @@ bool same(const Driver::Pose& a, const Driver::Pose& b) { return apart(a.eye, b.
 
 std::string where(const Driver::Pose& p) { return fmt::format("({:.2f}, {:.2f}, {:.2f})", p.eye[0], p.eye[1], p.eye[2]); }
 
+
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 } // namespace
 
 void addPerformTests(std::vector<TestDef>& out) {
+    out.push_back(
+        T("perform.save-is-refused-aloud", "perform", "Cmd+S during a show says that nothing was saved")
+            .screen("Perform")
+            .component("Save, toasts")
+            .expect("going live and pressing Cmd+S raises a toast, over the show, saying to stop the show first")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", confirmGoLive)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) { return toasted(d, "Not saved: stop the show first, then save."); },
+                     "the toast", 5.0)
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                d.store().clearNotifications();
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
     out.push_back(
         T("perform.shows-the-film", "perform", "A show draws the film's camera at the output's shape, and gives the viewpoint back")
             .screen("Perform")
