@@ -1,12 +1,13 @@
 #include "ai/profile_answer.hpp"
 
+#include "api/open_for_write.hpp"
+
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <chrono>
 #include <ctime>
-#include <fstream>
 #include <vector>
 
 namespace avgen::ai {
@@ -118,10 +119,8 @@ private:
         for (int n = 2; fs::exists(file, ec) && n < 1000; ++n) {
             file = dir_ / fmt::format("{}-{}-{}.json", kind_, stamp, n);
         }
-        std::ofstream out(file);
-        out << record_.dump(2) << '\n';
-        out.close();
-        return out ? file.string() : std::string();
+        // A temporary file then a rename, so a link left under that name is replaced and not written through.
+        return api::writeFileAtomic(file, record_.dump(2) + "\n") ? file.string() : std::string();
     }
 
     std::shared_ptr<DeferredResult> inner_;
