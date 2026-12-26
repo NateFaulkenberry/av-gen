@@ -78,7 +78,7 @@ inline constexpr std::uint64_t kHistoryCap = 2ULL * 1024 * 1024 * 1024;
 [[nodiscard]] std::filesystem::path historyFolder(const std::filesystem::path& projectFolder);
 
 // Where a test stops a replace, as a crash would.
-enum class Stop : std::uint8_t { Never, AfterTemporaries, AfterFirstRename };
+enum class Stop : std::uint8_t { Never, AfterTemporaries, AfterFirstRename, AfterRenames };
 
 // Copies `files` (those that exist) into a new version. A file system that can share a file's blocks does. Fails whole:
 // a version that could not be completed is not left behind.

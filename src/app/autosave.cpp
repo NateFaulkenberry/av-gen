@@ -300,6 +300,9 @@ Result<Version> commit(const fs::path& projectFolder, const std::vector<fs::path
             return fail("stopped");
         }
     }
+    if (stop == Stop::AfterRenames) {
+        return fail("stopped");
+    }
     fs::remove(journal, ec);
     return before;
 }

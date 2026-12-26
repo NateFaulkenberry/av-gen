@@ -188,3 +188,44 @@ TEST_CASE("a process killed while it replaces the files leaves a matching pair",
         CHECK(read(project) == read(scene));
     }
 }
+
+TEST_CASE("a replace that had renamed every file is complete: the new files stay", "[autosave]") {
+    const Folder folder("complete");
+    const fs::path project = folder.path / "p.json";
+    const fs::path scene = folder.path / "p.scene.json";
+    put(project, "project 1");
+    put(scene, "scene 1");
+    CHECK_FALSE(replace(folder.path, {{scene, "scene 2"}, {project, "project 2"}}, Kind::Saved, Stop::AfterRenames).has_value());
+    const auto back = finishInterrupted(folder.path);
+    REQUIRE(back.has_value());
+    CHECK_FALSE(*back);
+    CHECK(read(project) == "project 2");
+    CHECK(read(scene) == "scene 2");
+}
+
+TEST_CASE("rolling a cut-off replace back first keeps what was there", "[autosave]") {
+    const Folder folder("rollback_keeps");
+    const fs::path project = folder.path / "p.json";
+    const fs::path scene = folder.path / "p.scene.json";
+    put(project, "project 1");
+    put(scene, "scene 1");
+    CHECK_FALSE(replace(folder.path, {{scene, "scene 2"}, {project, "project 2"}}, Kind::Saved, Stop::AfterFirstRename).has_value());
+    REQUIRE(finishInterrupted(folder.path).has_value());
+    CHECK(read(scene) == "scene 1");
+    bool kept = false;
+    for (const Version& v : versions(folder.path)) {
+        kept = kept || (v.kind == Kind::Autosave && read(v.folder / "p.scene.json") == "scene 2");
+    }
+    CHECK(kept);
+}
+
+TEST_CASE("a file outside the project's folder is never replaced", "[autosave]") {
+    const Folder folder("outside");
+    const Folder other("outside_other");
+    const fs::path shared = other.path / "shared.scene.json";
+    put(shared, "shared");
+    REQUIRE(stage({{shared, "changed"}}).has_value());
+    CHECK_FALSE(commit(folder.path, {shared}, Kind::Autosave).has_value());
+    CHECK(read(shared) == "shared");
+    CHECK_FALSE(fs::exists(temporaryFor(shared)));
+}

@@ -371,3 +371,44 @@ TEST_CASE("quitting waits about a second for a write, then drops it", "[autosave
     CHECK(read(rig.project()) + read(rig.scene()) == saved);
     CHECK(temporaries(rig.project().parent_path()) == 0);
 }
+
+TEST_CASE("a scene shared from another folder is never written, kept or put back", "[autosave][engine]") {
+    Rig rig("shared");
+    const fs::path shared = rig.root / "shared" / "set.scene.json";
+    fs::create_directories(shared.parent_path());
+    REQUIRE(rig.engine.saveComposition(shared).has_value());
+    REQUIRE(rig.engine.saveProject(rig.project()).has_value());
+    REQUIRE(fs::equivalent(rig.engine.compositionPath(), shared));
+    const std::string before = read(shared);
+    rig.tick(1.0);
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    rig.tick(400.0);
+    CHECK(read(shared) == before);
+    rig.edit("shared edit"); // a scene edit: Save would move the scene into the project's folder, so only a copy
+    rig.tick(800.0);
+    CHECK(read(shared) == before);
+    CHECK(fs::exists(rig.recovery()));
+    REQUIRE(rig.saver->discard().has_value());
+    CHECK(read(shared) == before);
+    rig.saver->keepBeforeRequestSave();
+    for (const app::autosave::Version& v : app::autosave::versions(rig.project().parent_path())) {
+        CHECK_FALSE(fs::exists(v.folder / "set.scene.json"));
+    }
+}
+
+TEST_CASE("a write that throws is reported and leaves the files as they were", "[autosave][engine]") {
+    Rig rig("throws");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    world::HeroPoint hero;
+    hero.name = "\xff\xfe not text";
+    rig.engine.composition()->setHeroes({hero});
+    rig.engine.bumpProjectRevision();
+    for (const bool request : {false, true}) {
+        rig.now.request = request;
+        rig.engine.bumpProjectRevision();
+        REQUIRE_NOTHROW(rig.tick(request ? 800.0 : 400.0));
+        CHECK(rig.saver->takeNotice().has_value());
+        CHECK(read(rig.project()) + read(rig.scene()) == saved);
+        CHECK(temporaries(rig.project().parent_path()) == 0);
+    }
+}
