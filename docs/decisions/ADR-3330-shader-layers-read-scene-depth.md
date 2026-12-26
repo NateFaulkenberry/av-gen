@@ -15,7 +15,7 @@ A header key, `"DEPTH": true`. Only then does the generated module declare the d
 The layer reads the scene's own depth buffer. The scene pass always stores it, it is always sampleable and never multisampled, it has the picture's size at every quality level and supersampling factor,
 and nothing writes it between the scene and the late layers. Signed-distance, traced and environment passes and bands cut for the GPU guard all store into it. No prepass is added.
 
-Distance comes from the projection's own mapping (ADR-1870) and position from the camera's basis (ADR-1807), not from an inverse matrix, so both hold kilometres from the origin.
+Distance comes from the projection's own mapping (ADR-1870) and position from the camera's basis (ADR-1807), not from an inverse matrix, so neither adds an error far from the origin. What remains there is the rasteriser's own depth error: 7 km out, positions of things within 20 m were up to 4 cm off.
 
 - Edges: the nearest texel, never filtered. An averaged depth is a distance nothing is at, and draws a halo.
 - Sky: depth 1, `sceneIsSky`, a distance of 1e7. A portal's crossing writes depth 0 because the other world is the whole picture; that is sky too.

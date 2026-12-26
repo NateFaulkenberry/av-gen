@@ -76,7 +76,8 @@ private:
 
     Result<wgpu::RenderPipeline> pipelineFor(wgpu::TextureFormat format, bool withDepth);
     void ensureTargets(const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
-    wgpu::BindGroup makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx);
+    // `writing` is the target the pass draws into, null for the output pass.
+    wgpu::BindGroup makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx, const Target* writing);
     void writeUniforms(std::size_t passIndex, const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx,
                        std::uint32_t passWidth, std::uint32_t passHeight);
     void writeSceneCamera(const ShaderFrameContext& ctx);
