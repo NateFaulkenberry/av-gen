@@ -5,6 +5,7 @@
 #include "take/take_writer.hpp"
 #include "take/wav_file.hpp"
 
+#include "support/alloc_probe.hpp"
 #include "support/temp_dir.hpp"
 #include "support/synth.hpp"
 
@@ -312,4 +313,69 @@ TEST_CASE("The writer's own thread records without being serviced", "[take]") {
         notes += e.kind == TakeEventKind::Midi ? 1u : 0u;
     }
     CHECK(notes == 20);
+}
+
+TEST_CASE("The calls a recording takes on the capture and engine threads do not allocate", "[take]") {
+    const fs::path takes = freshDir();
+    auto o = options(takes, "quiet");
+    o.bufferSeconds = 0.01; // small enough that later blocks are lost, so the loss path is counted too
+    auto made = TakeWriter::create(o);
+    REQUIRE(made.has_value());
+    TakeWriter& writer = **made;
+    const std::vector<float> interleaved(2 * 2000, 0.1f);
+    const std::vector<float> plane(2000, 0.1f);
+    const std::array<const float*, 2> planes{plane.data(), plane.data()};
+    const TakeEvent note = noteOn(5'000'000'100ull, 60);
+
+    // The probe sees this thread's allocations.
+    const std::uint64_t probeBefore = testsupport::threadAllocations();
+    void* volatile probe = ::operator new(16);
+    ::operator delete(probe);
+    REQUIRE(testsupport::threadAllocations() == probeBefore + 1);
+
+    const std::uint64_t before = testsupport::threadAllocations();
+    for (int i = 0; i < 200; ++i) {
+        writer.audioPlanar(planes.data(), 2, 100);
+        writer.audioInterleaved(interleaved.data(), 2, 100);
+        writer.audioInterleaved(interleaved.data(), 2, 2000); // never fits: lost
+        writer.audioGap(10);
+        writer.event(note);
+    }
+    CHECK(testsupport::threadAllocations() == before);
+    CHECK(writer.droppedFrames() > 0);
+    REQUIRE(writer.stop(6'000'000'000ull).has_value());
+}
+
+TEST_CASE("An address too long to keep is refused and reported, never cut", "[take]") {
+    const fs::path takes = freshDir();
+    auto made = TakeWriter::create(options(takes, "long", 0));
+    REQUIRE(made.has_value());
+    TakeWriter& writer = **made;
+    TakeEvent fits;
+    fits.kind = TakeEventKind::Osc;
+    fits.hostNs = 1;
+    CHECK(fits.setText("/" + std::string(TakeEvent::kTextCapacity - 2, 'a')));
+    TakeEvent cut = fits;
+    CHECK_FALSE(cut.setText("/" + std::string(TakeEvent::kTextCapacity - 2, 'a') + "b"));
+    CHECK(cut.textView() == fits.textView()); // what cutting it would have done
+    CHECK(writer.event(fits));
+    CHECK_FALSE(writer.event(cut));
+    TakeEvent device;
+    device.kind = TakeEventKind::Device;
+    device.hostNs = 2;
+    device.setText("short-id\x1f" + std::string(200, 'n'));
+    CHECK(writer.event(device)); // a cut name is harmless
+    device.setText(std::string(200, 'i') + "\x1f" "name");
+    CHECK_FALSE(writer.event(device));
+    writer.service();
+    // Already in the header while recording, so a recovered take says it too.
+    {
+        std::ifstream f(takes / "long" / kHeaderFile);
+        CHECK(nlohmann::json::parse(f).at("refusedAddresses") == 2);
+    }
+    REQUIRE(writer.stop(10).has_value());
+    const auto take = loadTake(takes / "long");
+    REQUIRE(take.has_value());
+    CHECK(take->header.refusedAddresses == 2);
+    CHECK(take->events.size() == 2);
 }

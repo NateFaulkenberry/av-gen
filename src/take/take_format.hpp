@@ -51,6 +51,8 @@ struct TakeEvent {
     std::array<float, kMaxArgs> args{};  // Osc: the numeric arguments
     std::array<char, kTextCapacity> text{}; // Osc: address. Scene: name. Device: id, '\x1f', name
 
+    bool truncated = false;              // `text` was cut: the writer refuses an address or device id that was
+
     // False when `value` did not fit and was cut.
     bool setText(std::string_view value);
     [[nodiscard]] std::string_view textView() const;
@@ -67,6 +69,8 @@ struct TakeHeader {
     std::uint64_t events = 0;        // lines written to events.log
     std::uint64_t droppedFrames = 0; // input lost; each loss is a gap of silence in the file
     std::uint64_t droppedEvents = 0;
+    // OSC addresses (or device ids) too long to keep. A cut one could name something else, so it is not recorded.
+    std::uint64_t refusedAddresses = 0;
     std::uint64_t clippedSamples = 0; // input beyond full scale, which 24-bit cannot hold
     std::string problem;              // why it failed, in words for the person
     nlohmann::json setup = nlohmann::json::object(); // ADR-3335: the state playback starts from

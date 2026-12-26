@@ -141,6 +141,12 @@ void TakeWriter::audioGap(std::uint64_t frames) noexcept {
 }
 
 bool TakeWriter::event(const TakeEvent& e) noexcept {
+    // A device's name may be cut; its id may not (no separator left means the cut fell inside the id).
+    if (e.truncated && (e.kind == TakeEventKind::Osc ||
+                        (e.kind == TakeEventKind::Device && e.textView().find('\x1f') == std::string_view::npos))) {
+        refusedAddresses_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
     if (!failed() && queue_.push(e)) {
         return true;
     }
@@ -236,6 +242,15 @@ void TakeWriter::flushFiles() {
     if (ring_) {
         ok = wav_.flush() && ok;
     }
+    // Losses go into the header as they happen, so a take recovered after a crash still says what it is missing.
+    const std::uint64_t losses = droppedFrames() + droppedEvents() + refusedAddresses();
+    if (ok && losses != reportedLosses_) {
+        header_.droppedFrames = droppedFrames();
+        header_.droppedEvents = droppedEvents();
+        header_.refusedAddresses = refusedAddresses();
+        ok = writeHeader(dir_, header_).has_value();
+        reportedLosses_ = losses;
+    }
     if (!ok) {
         fail_("the take cannot be put on disk; recording stopped");
     }
@@ -286,6 +301,7 @@ Result<void> TakeWriter::stop(std::uint64_t endHostNs) {
     header_.events = lines_;
     header_.droppedFrames = droppedFrames();
     header_.droppedEvents = droppedEvents();
+    header_.refusedAddresses = refusedAddresses();
     header_.clippedSamples = wav_.clipped();
     header_.state = failed() ? "failed" : "complete";
     header_.problem = problem();

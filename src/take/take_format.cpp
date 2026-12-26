@@ -53,7 +53,8 @@ bool TakeEvent::setText(std::string_view value) {
     const std::size_t n = std::min(value.size(), kTextCapacity - 1);
     text.fill('\0');
     std::memcpy(text.data(), value.data(), n);
-    return n == value.size();
+    truncated = n != value.size();
+    return !truncated;
 }
 
 std::string_view TakeEvent::textView() const {
@@ -79,6 +80,7 @@ nlohmann::json headerToJson(const TakeHeader& h) {
                      {"events", h.events},
                      {"droppedFrames", h.droppedFrames},
                      {"droppedEvents", h.droppedEvents},
+                     {"refusedAddresses", h.refusedAddresses},
                      {"clippedSamples", h.clippedSamples},
                      {"setup", h.setup}};
     if (h.hasAudio()) {
@@ -107,6 +109,7 @@ Result<TakeHeader> headerFromJson(const nlohmann::json& j) {
         h.events = j.value("events", std::uint64_t{0});
         h.droppedFrames = j.value("droppedFrames", std::uint64_t{0});
         h.droppedEvents = j.value("droppedEvents", std::uint64_t{0});
+        h.refusedAddresses = j.value("refusedAddresses", std::uint64_t{0});
         h.clippedSamples = j.value("clippedSamples", std::uint64_t{0});
         h.problem = j.value("problem", std::string{});
         h.setup = j.value("setup", nlohmann::json::object());
@@ -201,7 +204,9 @@ std::optional<TakeEvent> eventFromLine(std::string_view line) {
             e.midi.flags = j.at("f").get<std::uint8_t>();
         } else if (k == "osc") {
             e.kind = TakeEventKind::Osc;
-            e.setText(j.at("addr").get<std::string>());
+            if (!e.setText(j.at("addr").get<std::string>())) {
+                return std::nullopt; // a cut address could name something else
+            }
             const nlohmann::json& args = j.at("args");
             e.argCount = static_cast<std::uint8_t>(std::min(args.size(), TakeEvent::kMaxArgs));
             for (std::size_t i = 0; i < e.argCount; ++i) {

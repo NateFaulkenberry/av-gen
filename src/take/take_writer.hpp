@@ -56,7 +56,7 @@ public:
     void audioGap(std::uint64_t frames) noexcept; // input the device produced and nobody received
 
     // ---- the engine thread ----
-    bool event(const TakeEvent& e) noexcept; // false: dropped (and counted)
+    bool event(const TakeEvent& e) noexcept; // false: dropped or refused (and counted)
 
     // ---- the writer's own work (its thread, or the caller's with startThread false) ----
     void service();
@@ -70,6 +70,7 @@ public:
     // Any thread: for the recording indicator.
     [[nodiscard]] std::uint64_t framesWritten() const { return framesWritten_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t droppedFrames() const { return droppedFrames_.load(std::memory_order_relaxed); }
+    [[nodiscard]] std::uint64_t refusedAddresses() const { return refusedAddresses_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t droppedEvents() const { return droppedEvents_.load(std::memory_order_relaxed); }
 
 private:
@@ -107,11 +108,13 @@ private:
     Gap nextGap_{};
     bool haveGap_ = false;
     std::uint64_t lines_ = 0;
+    std::uint64_t reportedLosses_ = 0; // what the header on disk already says
     std::chrono::steady_clock::time_point lastFlush_{};
 
     std::atomic<std::uint64_t> framesWritten_{0};
     std::atomic<std::uint64_t> droppedFrames_{0};
     std::atomic<std::uint64_t> droppedEvents_{0};
+    std::atomic<std::uint64_t> refusedAddresses_{0};
     std::atomic<bool> failed_{false};
     mutable std::mutex problemMutex_;
     std::string problem_;
