@@ -271,6 +271,9 @@ public:
     [[nodiscard]] bool projecting() const;
     // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
     void chooseWindowedProjection();
+    // The longest time between two frames since the last reset.
+    void resetWorstFrame() { worstFrameMs_ = 0.0; }
+    [[nodiscard]] double worstFrameMs() const { return worstFrameMs_; }
     // The project's output frame (render width and height).
     [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
     // The transport as the engine has it (what the strip under the viewport drives).
@@ -404,6 +407,8 @@ private:
     int phase_ = 0;
     bool started_ = false;
     bool done_ = false;
+    std::chrono::steady_clock::time_point lastFrameAt_{};
+    double worstFrameMs_ = 0.0;
     bool injecting_ = false;
     int failures_ = 0;
     int warmup_ = 0;

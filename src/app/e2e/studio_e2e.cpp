@@ -1521,6 +1521,11 @@ StepResult Driver::seq(const std::vector<StepFn>& parts) {
 
 void Driver::step() {
     ++frames_;
+    const auto frameAt = std::chrono::steady_clock::now();
+    if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
+        worstFrameMs_ = std::max(worstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count());
+    }
+    lastFrameAt_ = frameAt;
     if (!started_) {
         started_ = true;
         runBegan_ = std::chrono::steady_clock::now();
