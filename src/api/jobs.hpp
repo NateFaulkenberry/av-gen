@@ -19,6 +19,7 @@
 //                                compile)
 
 #include "ai/tool_api.hpp"
+#include "api/picture_change.hpp"
 #include "app/render_settings.hpp"
 #include "core/error.hpp"
 
@@ -200,6 +201,7 @@ struct GpuJobOutcome {
     std::string error; // empty on success
     std::vector<std::uint64_t> frameHashes;
     std::vector<double> frameBrightness; // ADR-3206: per frame, 0..255 as written; empty for EXR
+    PictureChange pictureChange;         // ADR-3209: of the same frames
     std::uint64_t sequenceHash = 0;
     std::uint64_t framesWritten = 0;
     std::uint64_t gpuErrors = 0;

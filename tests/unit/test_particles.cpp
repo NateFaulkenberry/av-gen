@@ -198,6 +198,22 @@ TEST_CASE("The trail memory budget refuses over-large ribbon systems", "[scene][
     CHECK_FALSE(scene::validateParticleSystem(tooMany).has_value());
 }
 
+TEST_CASE("a particle system's direction is the scene's until something drives it", "[particles]") {
+    avgen::scene::ParticleSystem sys;
+    sys.name = "stream";
+    sys.direction = glm::vec3(0.5f, -3.0f, 0.0f); // not unit length: it must arrive as it was written
+    avgen::params::ParameterSet ps;
+    const auto p = avgen::scene::registerParticleParameters(ps, sys);
+    avgen::scene::ParticleSystem live = sys;
+    avgen::scene::applyParticleParameters(p, sys, live);
+    CHECK(live.direction == sys.direction);
+    REQUIRE(ps.find("particles/stream/direction") != nullptr);
+    p.direction->setBase(glm::vec3(1.0f, 0.0f, 0.0f));
+    ps.resetFinals();
+    avgen::scene::applyParticleParameters(p, sys, live);
+    CHECK(live.direction == glm::vec3(1.0f, 0.0f, 0.0f));
+}
+
 TEST_CASE("an emitter far from the origin keeps its place through its parameters", "[particles][pass2]") {
     // The position's hard range was +-1000 m and clamped a campfire placed 1.35 km out (Art Pass 2, M1b).
     avgen::scene::ParticleSystem sys;

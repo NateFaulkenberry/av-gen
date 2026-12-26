@@ -16,6 +16,7 @@
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "app/song_providers.hpp"
+#include "music/calibration.hpp"
 #include "music/providers/beat_this_model.hpp"
 #include "audio/audio_file.hpp"
 #include "music/song_answers.hpp"
@@ -525,7 +526,7 @@ TEST_CASE("the choice follows the ADR's order: Beat This! then the engine for be
     CHECK(c.answers.sections.value->list[1].start == 16.3);
     REQUIRE(c.answers.key.value.has_value());
     CHECK(c.answers.key.value->from.source == "apple");
-    CHECK(c.answers.key.value->from.confidence == 0.85); // the engine's reading agrees (A minor)
+    CHECK(c.answers.key.value->from.confidence == music::kAppleKeyAgreed); // the engine's reading agrees (A minor)
     // Apple's beats are never used, and the answer says so.
     const bool saidSo = std::any_of(c.passedOver.begin(), c.passedOver.end(),
                                     [](const PassedOver& p) { return p.part == "beats" && p.source == "apple"; });
@@ -542,7 +543,7 @@ TEST_CASE("a key Apple names that the engine does not is 0.6 and carries the eng
     in.appleVersion = "ap";
     const Chosen c = chooseAnswers(in);
     REQUIRE(c.answers.key.value.has_value());
-    CHECK(c.answers.key.value->from.confidence == 0.6);
+    CHECK(c.answers.key.value->from.confidence == music::kAppleKeyAlone);
     REQUIRE_FALSE(c.answers.key.value->alternatives.empty());
     CHECK(c.answers.key.value->alternatives[0].tonic == 9);
 }

@@ -1,4 +1,5 @@
 #include "api/light_steps.hpp"
+#include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
 #include "gpu/pipeline_compile.hpp"
@@ -874,6 +875,7 @@ Result<void> RenderJob::startPosition() {
     // before it (ADR-1932): the pre-roll leaves the clock and the engine exactly where a plain start would, one frame
     // short of the range, with the ring full.
     clock_ = std::make_unique<FixedStepClock>(settings_.fps);
+    pictureChange_ = api::PictureChangeMeter(settings_.fps);
     if (history_ == RenderHistory::Play && playHistoryFrames() > 0) {
         // ADR-2159: play from (near) 0 and discard up to the range in `step()`. This subsumes the temporal pre-roll:
         // the whole history is rendered, not only the ring's length of it.
@@ -1922,6 +1924,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
     frameHashes_.push_back(lastHash_);
     if (frame.format != gpu::ReadbackRing::Format::Rgba16Float) {
         frameBrightness_.push_back(api::meanBrightness(frame.image.rgba)); // ADR-3206
+        pictureChange_.add(frame.image.rgba, frame.image.width, frame.image.height); // ADR-3209
     }
     ++readBack_;
     log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
