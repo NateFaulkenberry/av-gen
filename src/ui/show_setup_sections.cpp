@@ -13,6 +13,7 @@
 #include "platform/window.hpp"
 #include "sonic/notes.hpp"
 #include "ui/feeds_row.hpp"
+#include "ui/projection_button.hpp"
 #include "ui/style.hpp"
 #include "ui/studio/perform_monitor.hpp"
 #include "ui/theme.hpp"
@@ -309,20 +310,13 @@ void ControlPanel::drawLiveProjection(app::Engine& engine) {
     // ---- projection (ADR-1026): first, because it is the one thing done in front of an audience ----
     {
         const bool active = projection.active;
-        const ImU32 base = active ? palette().error : palette().accent;
-        ImGui::PushStyleColor(ImGuiCol_Button, base);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, mixColour(base, IM_COL32(255, 255, 255, 255), 0.15f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, mixColour(base, IM_COL32(0, 0, 0, 255), 0.15f));
-        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
-        const char* label = !active ? "Start projection" : "Stop projection";
-        if (ImGui::Button(label, liveCompact ? ImVec2(0.0f, 0.0f) : ImVec2(-1, ImGui::GetFrameHeight() * 1.6f))) {
+        if (projectionButton(active, liveCompact ? ImVec2(0.0f, 0.0f) : ImVec2(-1, ImGui::GetFrameHeight() * 1.6f))) {
             if (active && onStopProjection) {
                 onStopProjection();
             } else if (!active && onStartProjection) {
                 onStartProjection();
             }
         }
-        ImGui::PopStyleColor(4);
         if (ImGui::IsItemHovered()) {
             tooltip("Opens a clean window with just the picture of this project, with no panels, for a projector or a "
                     "second screen. Esc in the projection window, closing it, or Stop ends it. To project a live "

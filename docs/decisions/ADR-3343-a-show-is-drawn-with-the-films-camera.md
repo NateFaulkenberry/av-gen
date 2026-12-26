@@ -1,8 +1,8 @@
-# ADR-3343: A show is drawn with the film's camera, at the output's shape
+# ADR-3343: A show is drawn with the film's camera, at the output's shape, and Perform can start the projection
 
 - Status: Accepted. Supersedes ADR-2424 (the Output preview's small copy and its 0.2 ms budget).
 - Code: `app/application.cpp` (`showInProgress`, `performPreviewView`, the live target's size), `ui/studio/perform_preview.*`,
-  `ui/workspace/perform_workspace.*`.
+  `ui/workspace/perform_workspace.*`, `ui/projection_button.hpp`.
 - Tests: `tests/unit/test_ui_perform_preview.cpp`, `src/app/e2e/tests_perform.cpp`.
 
 ## Context
@@ -19,3 +19,6 @@ copy of at most 640x360 stretched over the panel. What it showed was not what th
    while the panel changes a little, so the renderer's targets are not rebuilt for a line of text.
 3. The Output picture is the live target itself: no copy, no pass, no budget. A film frame of the right shape must have been
    drawn first; until then it says it is waiting.
+4. Perform's top bar has the projection's button, which calls what Show setup's calls and shows the same state. Start is a
+   click. Stop is held, as leaving by the keys is. Inside a show, Stop leaves the transport running.
+5. During a show Page Up, Page Down and the held leave chord also work when the projection window has the keyboard.

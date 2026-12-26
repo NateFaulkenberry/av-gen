@@ -2178,6 +2178,12 @@ void Application::initPerformWorkspace() {
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
     h.preview = [this](float w, float hgt) { return performPreviewView(w, hgt); };
+    h.projecting = [this] { return projection_.active(); };
+    h.canProject = [this] {
+        return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
+    };
+    h.startProjection = [this] { startProjection(); };
+    h.stopProjection = [this] { stopProjection(); };
     h.setRung = [this](std::size_t choice) {
         settings_.liveQualityPinned = ui::studio::rungFromChoice(choice);
         saveSettings(); // serviceLiveQuality applies it on the next frame
@@ -7301,6 +7307,19 @@ void Application::handleInputEvent(const SDL_Event& event) {
             }
             // Output windows share the SDL queue; only the main window's input reaches ImGui.
             if (SDL_Window* from = SDL_GetWindowFromEvent(&event); from != nullptr && from != window_->handle()) {
+                // ADR-3343: except the show's own keys. A projection on this screen takes the keyboard when it opens.
+                if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && showInProgress()) {
+                    switch (event.key.key) {
+                    case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_L: case SDLK_LGUI: case SDLK_RGUI:
+                    case SDLK_LCTRL: case SDLK_RCTRL: case SDLK_LSHIFT: case SDLK_RSHIFT: {
+                        SDL_Event here = event;
+                        here.key.windowID = window_->id();
+                        handleInputEvent(here);
+                        return;
+                    }
+                    default: break;
+                    }
+                }
                 ++uiFilteredEvents_;
                 return;
             }
@@ -10989,7 +11008,8 @@ void Application::stopProjection() {
         outputs_.remove(kProjectionOutputName);
         log::info("projection stopped");
         // ADR-1342: ...and Stop projection stops it (a live project only; any other keeps its transport).
-        if (engine_ != nullptr && engine_->projectIsLive()) {
+        // ADR-3343: not inside a show, which goes on without the window.
+        if (engine_ != nullptr && engine_->projectIsLive() && !(store_ != nullptr && store_->show.performanceMode)) {
             engine_->stop();
         }
     }

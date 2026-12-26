@@ -4,6 +4,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/projection_button.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
 
@@ -278,9 +279,15 @@ void PerformWorkspace::drawHeader() {
     const std::string hint = "or hold Cmd+Shift+L";
     const float buttonWidth = ImGui::CalcTextSize("Leave Perform").x + ImGui::GetStyle().FramePadding.x * 2.0f;
     const float hintWidth = ImGui::CalcTextSize(hint.c_str()).x;
+    const float projectionWidth =
+        std::max(ImGui::CalcTextSize("Start projection").x, ImGui::CalcTextSize("Stop projection").x) +
+        ImGui::GetStyle().FramePadding.x * 2.0f;
+    constexpr float kApart = 32.0f; // Stop and Leave are not neighbours
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f,
-                             ImGui::GetWindowWidth() - buttonWidth - hintWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f -
-                                 ImGui::GetStyle().WindowPadding.x));
+                             ImGui::GetWindowWidth() - projectionWidth - kApart - buttonWidth - hintWidth -
+                                 ImGui::GetStyle().ItemSpacing.x * 2.0f - ImGui::GetStyle().WindowPadding.x));
+    drawProjectionButton(projectionWidth);
+    ImGui::SameLine(0.0f, kApart);
     muted(hint, false);
     ImGui::SameLine();
     if (ImGui::Button("Leave Perform")) {
@@ -301,6 +308,32 @@ void PerformWorkspace::drawHeader() {
         const float w = ImGui::GetWindowWidth();
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y), ImVec2(at.x + w * static_cast<float>(chord_.progress()), at.y + 3.0f),
                                                   p.live);
+    }
+}
+
+// ADR-3343: Start is a click. Stop takes the picture off the audience's screen, so it is held, as leaving by the keys is.
+void PerformWorkspace::drawProjectionButton(float width) {
+    if (!host.projecting || !host.startProjection || !host.stopProjection) {
+        return;
+    }
+    const bool active = host.projecting();
+    const bool usable = !host.canProject || host.canProject();
+    ImGui::BeginDisabled(!active && !usable);
+    const bool clicked = projectionButton(active, ImVec2(width, 0.0f));
+    ImGui::EndDisabled();
+    const bool held = active && ImGui::IsItemActive();
+    const ImVec2 from = ImGui::GetItemRectMin();
+    const ImVec2 to = ImGui::GetItemRectMax();
+    if (stopProjectionHold_.update(held, dt_)) {
+        host.stopProjection();
+        return;
+    }
+    if (stopProjectionHold_.holding()) {
+        const float x = from.x + (to.x - from.x) * static_cast<float>(stopProjectionHold_.progress());
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(from.x, to.y - 3.0f), ImVec2(x, to.y), IM_COL32_WHITE);
+    }
+    if (clicked && !active) {
+        host.startProjection();
     }
 }
 
