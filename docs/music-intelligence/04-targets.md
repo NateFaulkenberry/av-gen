@@ -25,6 +25,8 @@ It is **clearly better** at a capability when all of these hold:
 
 Some truth is offset by a constant from the audio (several Candombe and mshoxxDB songs by 110 to 170 ms). Beat scores are therefore given twice: as they are, and with one constant shift per song removed for every method alike. The shifted score decides beats; the plain one is always printed beside it.
 
+**Note, 2026-12-25: one exception.** Apple's key loses 0.055 on Tiny AAM (20 computer-composed songs) and gains 0.14 or more on GiantSteps+, JazzSAMBA and 300 Beatport songs. By rule 3 it is not clearly better. It is kept first all the same; the reasons are in ADR-3204. The rule stands for everything else.
+
 ## Conditions for adopting any provider
 
 - Two runs on the same file agree: beats within 20 ms and sections within half a second, on at least 90% of songs. Where they do not, the result must be stored once and marked uncertain.

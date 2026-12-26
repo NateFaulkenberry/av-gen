@@ -61,9 +61,30 @@ middle gap alone read 125 for a song at 124.
 
 **Odd metres.** On the generated 7/8 song the model follows the eighth notes (beat score 0.91, the engine 0.66), but its
 bar lines are wrong (0.38, the engine 0.13). No bar length is stored, and the overview says that 4 is assumed and why.
+Odd metres are out of scope (ADR-3212).
 
 **Audio for Apple** is a temporary WAV of the decoded song, in the system's temporary folder, deleted when the helper
 ends. It hears the arrangement the project plays, not only one file of it, and the time origin is ours.
+
+## Amendment, 2026-12-25: Apple's key stays first, against our own rule
+
+The rule for calling a source clearly better (`docs/music-intelligence/04-targets.md`) says no set of ten or more songs
+may lose more than 0.02. Apple's key breaks it on one small set, and is kept first all the same:
+
+| Set | Songs | Apple | Engine | |
+|---|---|---|---|---|
+| GiantSteps+ (electronic) | 572 | 0.84 | 0.70 | weighted key score |
+| JazzSAMBA | 50 | 0.86 | 0.63 | weighted key score |
+| Beatport | 300 | 0.68 | 0.54 | weighted key score; not used in any earlier decision |
+| Tiny AAM (computer-composed) | 20 | 0.605 | 0.660 | weighted key score: a loss of 0.055 |
+
+Three sets of recorded music, 922 songs, gain 0.14 or more. The one loss is about one song in twenty, on music a program
+composed. Choosing the engine's key would make the answer worse for nearly everybody to satisfy a rule written to catch
+the opposite mistake. The rule itself is unchanged for every other capability.
+
+The Beatport songs were harder than the sets the confidence had been set on: where Apple and the engine agreed, Apple was
+exactly right 73 % of the time, not 89 %. So a new analysis states 0.75 and 0.6 in place of 0.85 and 0.6, and the tools tell
+older projects' answers the same way (ADR-3211).
 
 ## Alternatives considered
 

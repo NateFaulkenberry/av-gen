@@ -10,6 +10,9 @@ Marker: AVGEN-SKILL audio-analysis
 You cannot hear the song. You read what the engine measured on the finished audio. This sheet is about finding out what
 the music does; it does not choose what the scene should do about it.
 
+**Not detected, by any tool here: chords, chord changes, melody, notes, and time signatures such as 5/4 or 7/8.** Do not
+state one, and do not infer one from a key, a band or a tempo. If the request turns on it, say so and ask the person.
+
 ## Read as much as the question needs, and stop
 
 Start from the request, not from the tools.
@@ -20,7 +23,8 @@ Start from the request, not from the tools.
 - **The whole song** (a scene, a cut or a plan built on it): every step, in order.
 
 1. `audio.get_song_overview`: length, tempo, sections, what each stem does, the key, the loudness, whether the beat looks
-   steady, and the silences. Read `unavailable` and every `note` first: they say what is missing and how to get it.
+   steady, and the silences. Read `warnings` first, then `unavailable` and every `note`: they say what would spoil a
+   plan, what is missing and how to get it.
 2. If it has no sections, key or loudness and the question needs them, run `audio.analyze_song`, `job.wait {id}` with
    the `job` it returns, then `audio.use_analysis` once for a new song. With `cached` true there is no job. `parts`
    names each source and why another did not answer. Never replace a project's stored analysis unless asked. A song too
@@ -64,19 +68,23 @@ If your interpretation disagrees with a measurement, the measurement stands, or 
   in odd metre. The speed can also double for part of a song, and the bar counts of those sections are then wrong.
 - **A beat is reported even when the music has none.** Low confidence and `steadyBeat` in the overview are the warnings,
   and both are advice, not proof. Do not build on a beat you have not checked.
-- **Beats per bar is assumed unless the overview says a model found it.** If assumed, in 5/4 or 7/8 every bar line is
-  wrong: give times in seconds unless you have a reason to believe the bars.
+- **Beats per bar is assumed unless the overview says a model found it**, and then `warnings` says so. In 5/4 or 7/8 it
+  is always 4 and every bar line, bar number and phrase is wrong. Before you time anything to an assumed bar, check that
+  the drums' pattern repeats every four beats (`audio.get_timeline`, `onsetRate` by beat); if it does not, or you can't
+  tell, use seconds. When a model did count the beats, believe it.
 - **Section edges** are often off by a second or more. Before anything has to land on one, find the change itself with a
   fine timeline, or as an event from `audio.find_events`. Builds and drops are its least certain events: read the
   basis it gives, and check one that would change your plan.
 - **Section labels** are guesses from energy: music with no verse or drop still gets those words. Say what the section
   does and leave the label out unless the person uses it.
-- **The key is a guess.** On electronic music it was the exact key less than half the time in testing, and the relative
-  or parallel key is the usual miss: give it with its confidence and say "check by ear". No chords are reported: an edge
+- **The key is a guess.** Apple's reading is the better one; the engine's own was the exact key less than half the time on
+  electronic music in testing. The relative or parallel key is the usual miss: give the source and the confidence, and say
+  "check by ear". No chords are reported: an edge
   where level, density and brightness all hold may be a change of harmony or a mistake, and you can't tell which. Two
   parts you find alike may still have different chords, so say "alike in level and density", not "the same".
-- **Confidence** is a rough guide, not a probability. A tempo at double speed and a "drop" that is only a riser can both
-  score high.
+- **Confidence** is how often such an answer was right on test songs. At 0.8 or more you may build on it. Below that,
+  check it a second way first; near 0.5 it is a coin toss. Section labels, builds, drops and stem relations have no real
+  songs behind their number, so it stops at 0.7 or below: go by the basis.
 - **"together"** means two stems coincide more than chance would give. It never means one drives the other. "same grid"
   is not a relationship at all. "too little to say" is normal for slow parts with few onsets; compare their level over
   time instead.

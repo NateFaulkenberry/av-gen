@@ -450,3 +450,18 @@ def test_steady_beat_is_right_when_it_agrees_with_whether_the_truth_has_a_tempo(
     est2 = perfect_estimate(t2)
     est2["steadyBeat"] = {"steady": False, "confidence": 0.8}
     assert M(sc(t2, est2))["steadyBeatRight"] == 1.0
+
+
+def test_confidence_counts_an_answer_at_the_number_it_was_given():
+    import confidence
+    truth = {"beats": [0.5 * i for i in range(40)], "tempo": [{"start": 0, "end": 20, "bpm": 120}],
+             "keys": [{"start": 0, "end": 20, "tonic": "Db", "mode": "minor"}]}
+    engine = {"beats": [1.0 * i for i in range(20)], "beatsConfidence": 0.9,  # half speed: not right
+              "tempo": [{"start": 0, "end": 20, "bpm": 60, "confidence": 0.9}],
+              "keys": [{"start": 0, "end": 20, "tonic": "C#", "mode": "minor", "confidence": 0.7}]}
+    apple = {"keys": [{"start": 0, "end": 20, "tonic": "E", "mode": "major"}]}
+    got = {k: (c, ok) for k, c, ok in confidence.items("jazz-x", truth, engine, None, apple)}
+    assert got == {"engine beats": (0.9, False), "engine tempo": (0.9, False), "engine key": (0.7, True),
+                   "apple key": (0.0, False)}
+    assert confidence.set_of("g3-seven-eight") == "generated" and confidence.set_of("gs-12") == "gs"
+    assert confidence.set_of("r8-x") == "core-real" and confidence.set_of("r10-x") == "late"
