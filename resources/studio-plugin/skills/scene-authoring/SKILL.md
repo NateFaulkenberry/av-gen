@@ -317,7 +317,7 @@ only with a reason); `view: draft` is a fast look, and a Draft frame is never a 
 - **Belonging.** Judge each thing you add in the full frame: the same light direction, haze and palette as what is round it,
   a shadow, and contact with the ground. If it looks pasted on, redo it.
 - **Real things are models.** A flower, a creature or a lantern is a model, placed as often as needed and moved by routes,
-  not a shape drawn in a shader layer. Measure what the copies cost (`performance.get_stats`) before ruling them out.
+  not a shape drawn in a shader layer. Measure the frame time with and without the copies before ruling them out.
 - **One first.** Prove one effect in a still (`render.capture`) and a short clip (`render.start`) before building the rest.
 
 ## Do not
