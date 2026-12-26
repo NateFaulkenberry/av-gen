@@ -284,6 +284,7 @@ std::string sessionUid(std::uint64_t id) {
 Session::Session(SessionOptions options, Host& host)
     : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), uid_(sessionUid(id_)), client_(std::move(options.client)),
       policy_(options.policy), webFetchPolicy_(std::move(options.webFetchPolicy)),
+      keepsPlayingApart_(options.keepsPlayingApart),
       permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
       host_(&host) {
     jobs_->setIdPrefix(uid_ + "/");
@@ -744,6 +745,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
                                        fmt::format("'{}' needs the GPU: {}", tool.definition.name, kNoGpuHost),
                                        "run it in avgen serve or avgen call (their host renders), on a machine with a GPU",
                                        json{{"field", "gpu"}}));
+    }
+    // ADR-3342: from an agent's call on, what is played stays apart from what the call reads and writes.
+    if (keepsPlayingApart_ && effectiveActor(options).role != "person") {
+        host_->engine().noteAgentCall();
     }
     const std::string& name = tool.definition.name;
     const bool sessionTool = isSessionTool(tool);
@@ -1226,6 +1231,9 @@ ai::ToolResult Session::beginTransaction(const std::string& label, const std::st
     t.revisionsScene = revisions.scene;
     t.revisionsSavedAt = revisions.savedAt;
     explicit_ = std::move(t);
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(true);
+    }
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("opened {}", explicit_->id));
 }
 
@@ -1275,6 +1283,9 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     t.files.commit();
     FileClaims::instance().committed(transactionKey(t.id));
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     const json& domains = out["affected"]["domains"];
     std::string touched;
     for (const json& d : domains) {
@@ -1325,6 +1336,9 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     out["files"] = files.toJson();
     out["notRestored"] = json{{"tools", t.irreversible}, {"files", files.kept}};
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     // The summary is built before `out` is moved (the unsequenced read capability.list once shipped).
     const std::string summary = fmt::format("rolled back {}{}", id, out.value("partial", false) ? " (partial)" : "");
     return ai::ToolResult::ok(std::move(out), summary);

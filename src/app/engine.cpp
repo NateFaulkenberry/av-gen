@@ -3827,6 +3827,43 @@ void Engine::replayControl(double target) {
     ++stats_.controlReplays;
 }
 
+// ---- playing while an agent works (ADR-3342) --------------------------------------------------
+
+void Engine::setAgentWriter(bool held) {
+    agentWriter_ = held;
+    if (held) {
+        performance_.begin(params_, runWrites_); // at once: nothing played from here reaches the project
+    }
+}
+
+void Engine::setAgentTransaction(bool open) {
+    agentTransaction_ = open;
+    if (open) {
+        performance_.begin(params_, runWrites_);
+    } else {
+        agentCall_ = std::chrono::steady_clock::now(); // the quiet time runs from the end
+    }
+}
+
+void Engine::noteAgentCall() {
+    agentCall_ = std::chrono::steady_clock::now();
+    performance_.begin(params_, runWrites_);
+}
+
+void Engine::servicePlayingApart() {
+    const bool recent = agentCall_ && std::chrono::duration<double>(std::chrono::steady_clock::now() - *agentCall_).count() <
+                                          agentQuietSeconds_;
+    if (agentWriter_ || agentTransaction_ || recent) {
+        performance_.begin(params_, runWrites_);
+    } else if (performance_.active()) {
+        agentCall_.reset();
+        playedApart_.result = performance_.end(params_, runWrites_);
+        ++playedApart_.count;
+        heldBack_ = 0;
+        controlHub_.mapper().resetPickup(); // a base may not be where its knob left it
+    }
+}
+
 // ---- the interactive seek -------------------------------------------------------------------
 
 void Engine::requestSeek(double seconds, bool gestureHeld) {
@@ -6007,12 +6044,17 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
 
     // Live control first: MIDI clock messages feed this frame's beat clock, transport commands
     // move the position the time signals read, parameter writes precede modulation.
+    if (projectGeneration_ != midiKeyProjectGeneration_ && performance_.active()) {
+        // ADR-3342: what was played belonged to the other project. (A rollback rebuilds the scene, not the project.)
+        performance_.restart(params_);
+    }
     if (sceneGeneration_ != midiKeySceneGeneration_ || projectGeneration_ != midiKeyProjectGeneration_) {
         // ADR-1700: another scene or project, so another set of scene-scope MIDI mappings (asked only when one changed).
         midiKeySceneGeneration_ = sceneGeneration_;
         midiKeyProjectGeneration_ = projectGeneration_;
         controlHub_.setSceneKey(midiSceneKey());
     }
+    servicePlayingApart();
     controlHub_.update(*this, time);
     if (controlSource().needsAttach()) {
         sources_.attach(bus_, params_); // new control channels: declare and rebind routes
@@ -6056,6 +6098,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
     }
     params_.resetFinals();
+    performance_.apply(params_); // ADR-3342: what is played while an agent works, over the bases
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a
     // field that follows a baked actor reads the position that actor has *at this instant* --

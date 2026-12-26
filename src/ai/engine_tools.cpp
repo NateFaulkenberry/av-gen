@@ -251,7 +251,10 @@ json valueJson(const std::vector<float>& values) {
 
 // Compact by default (§39): path, kind and value. `full` adds the metadata an agent needs before
 // it decides what to write -- ranges, default, group, label.
-json paramJson(const params::IParameter& p, bool full) {
+// ADR-3342: what an agent is told instead of a value the person is playing.
+constexpr const char* kHeldBack = "held back: live input";
+
+json paramJson(const params::IParameter& p, bool full, const params::PerformanceLayer* played = nullptr) {
     json j;
     j["path"] = p.path();
     j["kind"] = paramKindName(p.kind());
@@ -260,7 +263,11 @@ json paramJson(const params::IParameter& p, bool full) {
     if (fin != baseValues(p)) {
         // The modulated value this frame. Different from the base means something is driving it,
         // which is exactly the thing an agent must notice before it "sets" a value.
-        j["modulatedValue"] = valueJson(fin);
+        if (played != nullptr && played->holds(p.path())) {
+            j["modulatedValue"] = kHeldBack;
+        } else {
+            j["modulatedValue"] = valueJson(fin);
+        }
     }
     if (full) {
         j["label"] = p.label();
@@ -640,7 +647,7 @@ json outputSchemaFor(std::string_view name) {
     const json param = obj({{"path", schema::string("Canonical parameter path")},
                             {"kind", schema::string("float, int, bool, vec2, vec3, vec4, color, enum")},
                             {"value", value},
-                            {"modulatedValue", any("The value in effect this frame, when a route or track moves it")},
+                            {"modulatedValue", any("The value in effect this frame, when a route or track moves it; \"held back: live input\" while the person is playing it")},
                             {"label", schema::string("What it is")},
                             {"group", schema::string("Its group")},
                             {"default", value},
@@ -1369,7 +1376,7 @@ json signalJson(const signals::SignalBus& bus, signals::SignalId id, const std::
 
 json signalEntrySchema() {
     return schema::object({{"name", schema::string("The signal's name, as modulation.create takes it")},
-                           {"value", schema::number("Its value now")},
+                           {"value", anything("Its value now, or \"held back: live input\" while the person's playing is kept apart")},
                            {"min", schema::number("Declared minimum")},
                            {"max", schema::number("Declared maximum")},
                            {"isEvent", schema::boolean("A momentary event rather than a level")},
@@ -1377,6 +1384,20 @@ json signalEntrySchema() {
                                                      "is the strength it carried in that frame)")},
                            {"label", schema::string("What it is")}},
                           {"name", "value", "min", "max", "isEvent"});
+}
+
+// Whether a signal answers what is being played: the MIDI and OSC channels, and in a live project everything the live
+// input drives.
+bool fromLiveInput(std::string_view name, bool live) {
+    if (name.starts_with("control.")) {
+        return true;
+    }
+    for (const std::string_view prefix : {"notes.", "response.", "sonic.", "timbre.", "audio.", "music."}) {
+        if (live && name.starts_with(prefix)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Every signal on the bus whose name starts with `prefix`, in declaration order: what signal.list reads.
@@ -4057,7 +4078,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             json list = json::array();
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
-                list.push_back(paramJson(*matches[i], false));
+                list.push_back(paramJson(*matches[i], false, &ctx.engine().performance()));
             }
             const std::size_t returned = list.size();
             json out;
@@ -4089,7 +4110,7 @@ void registerParameterTools(ToolRegistry& registry) {
                     missing.push_back(path);
                     continue;
                 }
-                json j = paramJson(*p, true);
+                json j = paramJson(*p, true, &ctx.engine().performance());
                 const auto notes = overridesFor(ctx.engine(), path, -1);
                 if (!notes.empty()) {
                     j["overridden"] = notes;
@@ -5011,7 +5032,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
             json absent = json::array();
             for (const char* path : kEnvironmentPaths) {
                 if (const params::IParameter* p = ctx.engine().params().find(path)) {
-                    present[path] = paramJson(*p, true);
+                    present[path] = paramJson(*p, true, &ctx.engine().performance());
                 } else {
                     absent.push_back(path);
                 }
@@ -5193,7 +5214,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(paramJson(*p, true));
+                    list.push_back(paramJson(*p, true, &ctx.engine().performance()));
                 }
             }
             json out;
@@ -5907,6 +5928,10 @@ void registerAudioTools(ToolRegistry& registry) {
                 ++matched;
                 if (list.size() < limit) {
                     json entry = signalJson(bus, id, &frameEvents);
+                    if (engine.playingApart() && fromLiveInput(info.name, engine.liveSonic())) {
+                        entry["value"] = kHeldBack; // ADR-3342
+                        entry.erase("fired");
+                    }
                     // ADR-3320: a signal that cannot run in the project as it stands says so.
                     const params::liveness::SignalFacts source = facts.signal(info.name);
                     if (const std::string& why = source.silentBecause.empty() ? source.liveOnlyBecause

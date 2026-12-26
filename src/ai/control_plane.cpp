@@ -33,6 +33,7 @@ api::SessionOptions studioSessionOptions() {
     options.permissions.openProjectFolder = true;
     options.permissions.subprocess = true;
     options.permissions.network = true; // ADR-3102: reference.fetch_image, under assets/web_fetch.hpp's rules
+    options.keepsPlayingApart = true;   // ADR-3342: the owner may be playing while it works
     return options;
 }
 

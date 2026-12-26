@@ -45,6 +45,7 @@
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
+#include "params/performance_layer.hpp"
 #include "params/preset.hpp"
 #include "params/run_writes.hpp"
 #include "params/serialization.hpp"
@@ -451,6 +452,26 @@ public:
     // and the same put back over the values of then, so a rollback in the middle of a cue still knows which is which.
     // What held MIDI keys have written over, so a save and the history leave it out (ADR-3320).
     [[nodiscard]] params::RunWrites& keyWrites() { return runWrites_; }
+    // ---- playing while an agent works (ADR-3342) ----
+    // While one does, MIDI and OSC write the performance layer and not the project. "Works": Studio's task holds the
+    // writer, an agent's session has a transaction open, or it called a tool within the quiet time.
+    void setAgentWriter(bool held);
+    void setAgentTransaction(bool open);
+    void noteAgentCall();
+    void setAgentQuietSeconds(double seconds) { agentQuietSeconds_ = seconds; }
+    void servicePlayingApart(); // once a frame, before live control
+    [[nodiscard]] bool playingApart() const { return performance_.active(); }
+    [[nodiscard]] params::PerformanceLayer& performance() { return performance_; }
+    [[nodiscard]] const params::PerformanceLayer& performance() const { return performance_; }
+    // Scene switches, app actions and the like that were played meanwhile and not performed.
+    void noteHeldBack() { ++heldBack_; }
+    [[nodiscard]] std::size_t heldBack() const { return heldBack_; }
+    // What the last time apart left behind; `count` moves each time one ends.
+    struct PlayedApart {
+        std::uint64_t count = 0;
+        params::PerformanceLayer::Result result;
+    };
+    [[nodiscard]] const PlayedApart& playedApart() const { return playedApart_; }
     [[nodiscard]] nlohmann::json heldByThePiece() const { return runWrites_.held(params_); }
     void setHeldByThePiece(const nlohmann::json& held) { runWrites_.setHeld(held, params_); }
     // ---- ADR-2132: what a save compares against ----
@@ -2069,6 +2090,13 @@ private:
     // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
     // under a `RunWrites::Authored`.
     params::RunWrites runWrites_;
+    params::PerformanceLayer performance_; // ADR-3342
+    PlayedApart playedApart_;
+    bool agentWriter_ = false;
+    bool agentTransaction_ = false;
+    std::optional<std::chrono::steady_clock::time_point> agentCall_;
+    double agentQuietSeconds_ = 30.0;
+    std::size_t heldBack_ = 0;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);

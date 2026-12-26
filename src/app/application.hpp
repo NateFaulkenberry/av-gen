@@ -933,6 +933,9 @@ private:
     std::vector<double> editDemoPressMs_; // mouse-down cost of each demo drag, milliseconds
     bool editDemoUndone_ = false;
     std::uint64_t seenRefusedWrites_ = 0; // C1: refused edits already announced
+    [[nodiscard]] std::string playingStatusLine(); // ADR-3342
+    std::uint64_t seenPlayedApart_ = 0;
+    std::chrono::steady_clock::time_point playedApartAt_{};
     bool frameAllRequested_ = false; // Shift-F, or Inspect's "Frame all"
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).
     void serviceInspectCapture();

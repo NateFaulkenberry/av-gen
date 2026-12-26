@@ -323,6 +323,9 @@ struct SessionOptions {
     // https, public addresses only. Only a test sets one, to reach its own local server; a hygiene test checks that
     // nothing under src/ does.
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy;
+    // ADR-3342: an agent's session on an engine somebody may be playing. While it works, MIDI and OSC are kept apart
+    // from the project. Set for Studio's assistant.
+    bool keepsPlayingApart = false;
 };
 
 enum class SessionState : std::uint8_t { Ready, Closing, Closed };
@@ -496,6 +499,7 @@ private:
     ClientInfo client_;
     HostPolicy policy_;
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy_;
+    bool keepsPlayingApart_ = false; // ADR-3342
     mutable std::mutex permissionsMutex_;
     mutable std::mutex readableMutex_;
     ReadAccessSource readAccessSource_;

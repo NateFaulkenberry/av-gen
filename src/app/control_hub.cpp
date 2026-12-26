@@ -23,6 +23,21 @@ std::uint64_t steadyNs() {
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+// A live control's write: the parameter's base, or the performance layer while an agent works (ADR-3342).
+// Component -1: every component.
+void writeComponents(Engine& engine, params::IParameter& p, int component, float value) {
+    for (std::size_t c = 0; c < p.componentCount(); ++c) {
+        if (component >= 0 && static_cast<std::size_t>(component) != c) {
+            continue;
+        }
+        if (engine.playingApart()) {
+            engine.performance().write(p, c, value);
+        } else {
+            p.setBaseComponent(c, value);
+        }
+    }
+}
+
 // ADR-1700: the mapper's destinations on the engine: parameter bases by path (found per write, never a cached pointer,
 // so a scene load that clears the parameter set cannot leave a mapping holding a dangling one) and the control source.
 //
@@ -39,32 +54,29 @@ public:
         if (p == nullptr || c >= p->componentCount()) {
             return std::nullopt;
         }
-        return p->baseComponent(c);
+        return engine_.playingApart() ? engine_.performance().read(*p, c) : p->baseComponent(c);
     }
     void setParameter(const std::string& path, int component, float value) override {
         params::IParameter* p = engine_.params().find(path);
         if (p == nullptr) {
             return;
         }
-        const std::size_t n = p->componentCount();
-        if (component < 0) {
-            for (std::size_t c = 0; c < n; ++c) {
-                p->setBaseComponent(c, value);
-            }
-        } else if (static_cast<std::size_t>(component) < n) {
-            p->setBaseComponent(static_cast<std::size_t>(component), value);
-        }
+        writeComponents(engine_, *p, component, value);
     }
     float signal(const std::string& name) override { return control_.value(name); }
     bool signalHasRest(const std::string& name) override { return map_.restFor(name) != nullptr; }
     void setSignal(const std::string& name, float value) override { control_.set(name, value); }
     void keyDown(const std::string& path) override {
         if (const params::IParameter* p = engine_.params().find(path); p != nullptr) {
-            engine_.keyWrites().keyDown(*p);
+            if (engine_.playingApart()) {
+                engine_.performance().keyDown(*p);
+            } else {
+                engine_.keyWrites().keyDown(*p);
+            }
         }
     }
     void keyWrote(const std::string& path, int component) override {
-        if (!engine_.keyWrites().holdsKeys()) {
+        if (engine_.playingApart() || !engine_.keyWrites().holdsKeys()) {
             return; // every mapped write comes through here
         }
         if (const params::IParameter* p = engine_.params().find(path); p != nullptr) {
@@ -76,6 +88,10 @@ public:
         if (p == nullptr) {
             return;
         }
+        if (engine_.playingApart()) {
+            engine_.performance().keyUp(path); // the key is let go: what it played goes, the project was never touched
+            return;
+        }
         params::RunWrites& keys = engine_.keyWrites();
         for (std::size_t c = 0; c < p->componentCount(); ++c) {
             if ((component < 0 || static_cast<std::size_t>(component) == c) && !keys.keyTaken(*p, c)) {
@@ -84,7 +100,10 @@ public:
             }
         }
     }
-    void keyUp(const std::string& path) override { engine_.keyWrites().keyUp(path); }
+    void keyUp(const std::string& path) override {
+        engine_.performance().keyUp(path);
+        engine_.keyWrites().keyUp(path);
+    }
     void pulseSignal(const std::string& name, float strength) override { control_.pulse(name, strength); }
     void action(control::MidiAction a) override;
 
@@ -104,7 +123,13 @@ public:
 };
 
 namespace {
-void EngineTargets::action(control::MidiAction a) { HubTargets::queue(hub_, a); }
+void EngineTargets::action(control::MidiAction a) {
+    if (engine_.playingApart()) {
+        engine_.noteHeldBack(); // ADR-3342: transport and scene steps change what the agent is working on
+        return;
+    }
+    HubTargets::queue(hub_, a);
+}
 } // namespace
 
 ControlHub::ControlHub()
@@ -382,15 +407,7 @@ void ControlHub::applyTarget(Engine& engine, const control::BindingTarget& targe
     }
     if (!target.parameter.empty()) {
         if (auto* p = engine.params().find(target.parameter)) {
-            const float v = target.min + (target.max - target.min) * match.value;
-            const std::size_t n = p->componentCount();
-            if (target.component < 0) {
-                for (std::size_t c = 0; c < n; ++c) {
-                    p->setBaseComponent(c, v);
-                }
-            } else if (static_cast<std::size_t>(target.component) < n) {
-                p->setBaseComponent(static_cast<std::size_t>(target.component), v);
-            }
+            writeComponents(engine, *p, target.component, target.min + (target.max - target.min) * match.value);
         }
     }
 }
@@ -459,7 +476,11 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
     // message, so a project can also map a key or a CC as it always could.
     bool matched = engine.liveSonic() && engine.liveSonicMidi(raw);
     if (engine.liveSonic() && raw.kind == K::ProgramChange) {
-        programChange_ = static_cast<int>(raw.data1); // ADR-1063: the scene switcher
+        if (engine.playingApart()) {
+            engine.noteHeldBack(); // ADR-3342
+        } else {
+            programChange_ = static_cast<int>(raw.data1); // ADR-1063: the scene switcher
+        }
         matched = true;
     }
     const int moved = mapper_.apply(raw, targets, now);
@@ -492,16 +513,26 @@ void ControlHub::applyOsc(Engine& engine, const control::OscMessage& message) {
         if (auto cmd = control::parseDirectOsc(message, map_.oscPrefix)) {
             using K = control::DirectCommand::Kind;
             matched = true;
+            // ADR-3342: while an agent works, what changes the project or moves the transport waits.
+            const bool waits = engine.playingApart() &&
+                               (cmd->kind == K::PresetRecall || cmd->kind == K::PresetMorph || cmd->kind == K::StateGo ||
+                                cmd->kind == K::ControlReset || cmd->kind == K::Play || cmd->kind == K::Pause ||
+                                cmd->kind == K::Stop || cmd->kind == K::Toggle || cmd->kind == K::Seek);
+            if (waits) {
+                engine.noteHeldBack();
+                ++applied_;
+                return;
+            }
             switch (cmd->kind) {
             case K::SetParameter:
                 if (auto* p = engine.params().find(cmd->path)) {
                     const std::size_t n = std::min(p->componentCount(), cmd->values.size());
                     for (std::size_t c = 0; c < n; ++c) {
-                        p->setBaseComponent(c, cmd->values[c]);
+                        writeComponents(engine, *p, static_cast<int>(c), cmd->values[c]);
                     }
                     if (cmd->values.size() == 1) {
                         for (std::size_t c = 1; c < p->componentCount(); ++c) {
-                            p->setBaseComponent(c, cmd->values[0]);
+                            writeComponents(engine, *p, static_cast<int>(c), cmd->values[0]);
                         }
                     }
                     oscWritten_.insert(p->path());

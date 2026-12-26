@@ -2710,7 +2710,7 @@
                   "type": "boolean"
                 },
                 "modulatedValue": {
-                  "description": "The value in effect this frame, when a route or track moves it"
+                  "description": "The value in effect this frame, when a route or track moves it; \"held back: live input\" while the person is playing it"
                 },
                 "overridden": {
                   "description": "What overwrites it every frame (routes, tracks)"
@@ -2851,7 +2851,7 @@
                   "type": "boolean"
                 },
                 "modulatedValue": {
-                  "description": "The value in effect this frame, when a route or track moves it"
+                  "description": "The value in effect this frame, when a route or track moves it; \"held back: live input\" while the person is playing it"
                 },
                 "overridden": {
                   "description": "What overwrites it every frame (routes, tracks)"
@@ -5649,8 +5649,7 @@
                   "type": "string"
                 },
                 "value": {
-                  "description": "Its value now",
-                  "type": "number"
+                  "description": "Its value now, or \"held back: live input\" while the person's playing is kept apart"
                 }
               },
               "required": [

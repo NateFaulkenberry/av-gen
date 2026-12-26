@@ -12,6 +12,7 @@
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
 #include "core/time.hpp"
+#include "ui/studio/playing_line.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -51,7 +52,7 @@ struct Rig {
 
     explicit Rig(app::EngineMode mode = app::EngineMode::Live,
                  api::HostPolicy policy = api::HostPolicy::Authoring,
-                 api::ClientKind kind = api::ClientKind::StudioAgent)
+                 api::ClientKind kind = api::ClientKind::StudioAgent, bool apart = false)
         : engine(mode) {
         static int serial = 0;
         root = fs::weakly_canonical(testsupport::processTempDir()) / fmt::format("live_tools_{}", ++serial);
@@ -63,6 +64,7 @@ struct Rig {
         o.permissions.readRoots = {root};
         o.permissions.writeRoots = {root};
         o.policy = policy;
+        o.keepsPlayingApart = apart;
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
         s = std::move(*made);
@@ -986,4 +988,233 @@ TEST_CASE("what the show or a scene state writes over a held key stays at the re
     rig.frames();
     CHECK(rig.base("macros/drive") == Approx(0.8f));
     CHECK(kept() == Approx(0.8));
+}
+
+// ---- playing while an agent works (ADR-3342): the performance layer ---------------------------------------------
+
+namespace {
+
+// Studio's assistant on an engine somebody is playing: a knob on CC 1 and a key, note 60, both on the drive macro.
+struct Apart : Rig {
+    Apart() : Rig(app::EngineMode::Live, api::HostPolicy::Authoring, api::ClientKind::StudioAgent, true) {
+        ok("midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}, {"curve", "linear"}});
+        ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/drive"}, {"velocity", false},
+                                {"curve", "linear"}});
+        ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.25}});
+        finish(); // the setup is not the work under test
+    }
+    float shown() {
+        const params::IParameter* p = engine.params().find("macros/drive");
+        REQUIRE(p != nullptr);
+        return p->finalComponent(0);
+    }
+    // The assistant starts working: it looks at the project.
+    json look() { return ok("parameter.get", {{"paths", json::array({"macros/drive"})}}); }
+    // The quiet time passes.
+    void finish() {
+        engine.setAgentQuietSeconds(0.0);
+        frames();
+        engine.setAgentQuietSeconds(30.0);
+    }
+    void osc(const std::string& address, std::vector<control::OscArg> args = {}) {
+        control::OscMessage m;
+        m.address = "/avgen/" + address;
+        m.args = std::move(args);
+        engine.control().injectOsc(std::move(m));
+        frames();
+    }
+    // A parameter.set inside an open transaction.
+    void setIn(const json& txn, const std::string& path, double value) {
+        api::CallOptions o;
+        o.transaction = txn.at("id").get<std::string>();
+        const auto r = s->call("parameter.set", {{"path", path}, {"value", value}}, o);
+        INFO((r.error ? r.error->message : std::string("ok")));
+        REQUIRE(r.success);
+    }
+    std::string copy() {
+        const fs::path to = root / "piece" / "copy.json";
+        REQUIRE(engine.writeProjectCopy(to).has_value());
+        std::ifstream in(to);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+};
+
+} // namespace
+
+TEST_CASE("what an agent reads does not change while a key is held and a knob turned", "[live-tools][adr3342]") {
+    Apart rig;
+    const json before = rig.look();
+    rig.cc(1, 127);
+    CHECK(rig.shown() == Approx(1.0f)); // the picture answers
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    rig.cc(1, 0);
+    down(rig, 60);
+    rig.frames();
+    CHECK(rig.shown() == Approx(1.0f));
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    const json after = rig.look();
+    CHECK(after.dump().find("held back: live input") != std::string::npos);
+    CHECK(after.at("parameters").at(0).at("value") == before.at("parameters").at(0).at("value"));
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.shown() == Approx(0.0f)); // back to where the knob is
+}
+
+TEST_CASE("a render copy is the same with and without playing", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    const std::string quiet = rig.copy();
+    rig.cc(1, 127);
+    down(rig, 60);
+    rig.frames();
+    CHECK(rig.copy() == quiet);
+}
+
+TEST_CASE("save, undo and rollback hold nothing that was played", "[live-tools][adr3342]") {
+    Apart rig;
+    const json clean = rig.saved().at("parameters");
+    const json txn = rig.ok("transaction.begin", {{"label", "work"}});
+    rig.cc(1, 127);
+    down(rig, 60);
+    rig.frames();
+    rig.setIn(txn, "lights/sun/intensity", 5.0);
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    rig.ok("transaction.commit", {{"id", txn.at("id")}});
+    CHECK(rig.saved().at("parameters").value("macros/drive", json()) == clean.value("macros/drive", json()));
+    rig.undo();
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    CHECK(rig.base("lights/sun/intensity") == Approx(2.0f));
+    rig.redo();
+    const json second = rig.ok("transaction.begin", {{"label", "again"}});
+    rig.setIn(second, "lights/sun/intensity", 7.0);
+    rig.ok("transaction.rollback", {{"id", second.at("id")}});
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    CHECK(rig.base("lights/sun/intensity") == Approx(5.0f));
+    CHECK(rig.shown() == Approx(1.0f)); // still playing
+    up(rig, 60);
+}
+
+TEST_CASE("a value an agent sets stays when a key is tapped, and wins on screen over the knob before it",
+          "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 127);
+    rig.ok("parameter.set", {{"path", "macros/drive"}, {"value", 0.8}});
+    rig.frames();
+    CHECK(rig.shown() == Approx(0.8f));
+    down(rig, 60);
+    up(rig, 60);
+    rig.frames(4);
+    CHECK(rig.base("macros/drive") == Approx(0.8f));
+    CHECK(rig.shown() == Approx(0.8f));
+    rig.finish();
+    CHECK(rig.base("macros/drive") == Approx(0.8f));
+    REQUIRE(rig.engine.playedApart().result.theirs.size() == 1);
+    CHECK(rig.engine.playedApart().result.theirs.front() == "macros/drive");
+}
+
+TEST_CASE("when the agent finishes a knob's position is kept and a held key is let go", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 64);
+    const float knob = rig.shown();
+    down(rig, 60);
+    rig.frames();
+    rig.finish();
+    CHECK_FALSE(rig.engine.playingApart());
+    CHECK(rig.base("macros/drive") == Approx(knob));
+    CHECK(rig.shown() == Approx(knob));
+    CHECK(rig.engine.playedApart().result.kept == 1);
+    up(rig, 60); // the key that was held all along: its release writes nothing
+    rig.frames(4);
+    CHECK(rig.base("macros/drive") == Approx(knob));
+    down(rig, 60); // and it plays as usual again
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(1.0f));
+    up(rig, 60);
+}
+
+TEST_CASE("a key held when the agent starts is taken out of what the agent sees", "[live-tools][adr3342]") {
+    Apart rig;
+    down(rig, 60);
+    rig.frames();
+    REQUIRE(rig.base("macros/drive") == Approx(1.0f));
+    rig.look();
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    rig.frames();
+    CHECK(rig.shown() == Approx(1.0f));
+    up(rig, 60);
+    rig.frames();
+    CHECK(rig.shown() == Approx(0.25f));
+}
+
+TEST_CASE("app actions, preset recall, state changes and transport wait while an agent works",
+          "[live-tools][adr3342]") {
+    Apart rig;
+    control::MidiBinding play;
+    play.scope = control::MidiScope::Project;
+    play.number = 30;
+    play.target.action = control::MidiAction::TransportPlay;
+    (void)control::commitMidiLearn(rig.engine.control().map(), rig.engine.midiSceneKey(), play,
+                                   control::MidiLearnCommit::Add);
+    rig.engine.control().mappingsChanged();
+    rig.look();
+    const std::uint64_t fired = rig.engine.control().actionsFired();
+    rig.cc(30, 127);
+    CHECK(rig.engine.control().actionsFired() == fired);
+    rig.osc("transport/play");
+    CHECK_FALSE(rig.engine.isPlaying());
+    rig.osc("preset/recall", {std::string("any")});
+    rig.osc("state/go", {std::string("any")});
+    CHECK(rig.engine.heldBack() == 4);
+    rig.osc("param/macros/drive", {0.9f});
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    CHECK(rig.shown() == Approx(0.9f));
+    rig.finish();
+    rig.cc(30, 0);
+    rig.cc(30, 127); // no agent: the action fires as before
+    CHECK(rig.engine.control().actionsFired() == fired + 1);
+}
+
+TEST_CASE("an agent's read of a live signal says it is held back", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.ok("midi.add_mapping", {{"number", 2}, {"control", "intensity"}});
+    rig.cc(2, 127);
+    CHECK(rig.signal("control.intensity") == Approx(1.0f)); // the picture has it
+    const json read = rig.ok("signal.list", {{"query", "control.intensity"}});
+    CHECK(read.at("signals").at(0).at("value") == "held back: live input");
+}
+
+TEST_CASE("the person's own edit during agent work stays", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.look();
+    rig.cc(1, 127);
+    rig.engine.params().find("macros/drive")->setBaseComponent(0, 0.5f); // the panel
+    rig.frames();
+    CHECK(rig.shown() == Approx(0.5f));
+    rig.cc(1, 0); // playing on after the edit moves the picture, not the edit
+    CHECK(rig.shown() == Approx(0.0f));
+    CHECK(rig.base("macros/drive") == Approx(0.5f));
+    rig.finish();
+    CHECK(rig.base("macros/drive") == Approx(0.5f));
+}
+
+TEST_CASE("Studio's task holding the writer keeps playing apart, and the status line says so",
+          "[live-tools][adr3342]") {
+    Apart rig;
+    rig.engine.setAgentWriter(true);
+    rig.engine.setAgentQuietSeconds(0.0);
+    rig.cc(1, 127);
+    CHECK(rig.base("macros/drive") == Approx(0.25f));
+    ui::studio::PlayingFacts facts;
+    facts.apart = rig.engine.playingApart();
+    CHECK(ui::studio::playingLine(facts) == "Your playing is not being saved while the assistant works");
+    rig.engine.setAgentWriter(false);
+    rig.frames();
+    CHECK(rig.base("macros/drive") == Approx(1.0f));
+    facts = {};
+    facts.kept = 2;
+    facts.theirs = {"Drive"};
+    CHECK(ui::studio::playingLine(facts) == "Kept 2 knob positions; the assistant's value stayed for Drive");
 }

@@ -139,6 +139,10 @@ public:
         return last.empty() || (component < last.size() && param.baseComponent(component) != last[component]);
     }
     [[nodiscard]] bool holdsKeys() const { return !keys_.empty(); }
+    // The held keys' records, given up: for a performance layer that takes the keys over (ADR-3342).
+    [[nodiscard]] std::map<std::string, std::shared_ptr<RunWrite>> takeKeys() { return std::exchange(keys_, {}); }
+    // A key still held whose release is to write nothing.
+    void deadKey(const std::string& path) { keys_[path] = std::make_shared<RunWrite>(); }
     void keyUp(const std::string& path) { keys_.erase(path); }
 
     // {path: what the author set} for every parameter that holds something else.
