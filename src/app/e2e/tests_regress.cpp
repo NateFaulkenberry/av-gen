@@ -1379,6 +1379,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                        }
                        return "no card";
                    })
+            .click("show one picture, not a comparison", exactly("###create.results", "Single"))
             .step("click its card",
                   [](Driver& d) {
                       int index = 0;

@@ -16,6 +16,24 @@ namespace {
 
 constexpr const char* kCanvas = "###inspect.canvas";
 constexpr const char* kGoLive = "###perform.golive";
+
+// The sheet refuses to go live while the project has unsaved changes until the person picks one of its two ways out, and
+// an earlier test in a full run has usually edited the project. A person would pick "Go live unsaved"; so does the test.
+StepResult confirmGoLive(Driver& d) {
+    if (d.workspace() == "perform") {
+        return StepResult::done("no sheet");
+    }
+    return d.seq({[](Driver& x) {
+                      if (x.find(in(kGoLive, "Go live unsaved")) != nullptr) {
+                          return x.click(in(kGoLive, "Go live unsaved"));
+                      }
+                      return StepResult::done("saved");
+                  },
+                  [](Driver& x) { return x.wait(6); },
+                  [](Driver& x) {
+                      return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
+                  }});
+}
 constexpr const char* kPerform = "###perform.body";
 
 // The menu beside Perform has a picture for a label, so it is found by its id.
@@ -91,12 +109,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             })
             .key("go live", "Cmd+Shift+L")
             .frames("the sheet", 6)
-            .step("confirm", [](Driver& d) {
-                if (d.workspace() == "perform") {
-                    return StepResult::done("no sheet");
-                }
-                return d.click(in(kGoLive, "Go Live"));
-            })
+            .step("confirm", confirmGoLive)
             .step("every picture is the film's", [](Driver& d) {
                 if (d.workspace() != "perform") {
                     return StepResult::running("waiting for Perform");
@@ -164,7 +177,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             return StepResult::done("already");
         }
         return d.seq({[](Driver& x) { return x.key("Cmd+Shift+L"); }, [](Driver& x) { return x.wait(6); },
-                      [](Driver& x) { return x.click(in(kGoLive, "Go Live")); }});
+                      confirmGoLive});
     };
     // The longest frame from just before the press until 30 frames after it, as the window opens or closes.
     const auto watchFrames = [](Driver& d) {
