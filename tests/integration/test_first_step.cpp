@@ -185,8 +185,6 @@ void requireSame(const Stage& a, const Stage& b, const std::string& how) {
 } // namespace
 
 TEST_CASE("Setting off from standing, the feet stay on the ground they stand on", "[scene][animation][adr3253]") {
-    Stage off(document(false));
-    Stage on(document(true));
     // Its first second of walking: the first foot is up and down again, and the other has left the ground.
     for (const std::string name : {"stands", "turns", "pivots"}) {
         Stage without(document(false));
@@ -289,7 +287,8 @@ TEST_CASE("The setting moves no contact of a character that finds its own way", 
     const auto of = [](const Stage& s) {
         std::vector<std::tuple<std::string, double, double, glm::vec3>> out;
         const contact::ContactLog& log = s.comp->contacts()->log();
-        for (const contact::Record& r : log.records()) {
+        for (std::size_t i = 0; i < log.records().size(); ++i) {
+            const contact::Record& r = log.records()[i];
             if (log.idOf(r).find("wanders") != std::string::npos) {
                 out.emplace_back(log.idOf(r), r.begin, r.end, r.point);
             }
