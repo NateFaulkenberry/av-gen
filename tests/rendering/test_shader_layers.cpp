@@ -144,6 +144,35 @@ TEST_CASE("Post shader layer inverts the scene image", "[gpu][shaders]") {
     std::filesystem::remove(path);
 }
 
+TEST_CASE("A pass target that is not persistent is drawn at its own size and read by the next pass", "[gpu][shaders]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    params::ParameterSet params;
+    shaders::ShaderLayerSet layers(params, 0.0);
+    // The first pass also names the target it writes, as any shader with one body for both passes does.
+    const auto path = writeShader("halfsize", R"(/*{ "PASSES": [{"TARGET": "small", "WIDTH": "$WIDTH/2", "HEIGHT": "$HEIGHT/2"}, {}] }*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    let held = textureSampleLevel(small, linearSampler, uv, 0.0);
+    if (sys.passIndex < 0.5) {
+        return vec4<f32>(held.r, 1.0, 0.0, 1.0);
+    }
+    return held;
+}
+)");
+    REQUIRE(layers.add(path, shaders::LayerStage::Post).has_value());
+    scene::Scene empty;
+    FrameTime time{};
+    layers.update(time, shaders::StdUniforms{});
+    rendering::ShaderFrameInputs inputs{&layers, nullptr};
+    auto image = renderer.renderToImage(empty, time, 32, 32, &inputs);
+    CHECK(ctx->errorCount() == 0);
+    REQUIRE(image.has_value());
+    CHECK(image->pixel(16, 16)[1] > image->pixel(16, 16)[0] + 100);
+    std::filesystem::remove(path);
+}
+
 TEST_CASE("Persistent pass target accumulates across frames and resets with the layer", "[gpu][shaders]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});

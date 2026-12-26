@@ -66,6 +66,16 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
 }
 )";
 
+constexpr const char* kMist = R"(/*{
+  "DEPTH": true,
+  "INPUTS": [{"NAME": "metres", "TYPE": "float", "DEFAULT": 50.0, "MIN": 1.0, "MAX": 500.0}]
+}*/
+fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
+    let scene = textureSampleLevel(inputImage, linearSampler, uv, 0.0).rgb;
+    return vec4<f32>(mix(vec3<f32>(0.5), scene, exp(-sceneDistance(uv) / inputs.metres)), 1.0);
+}
+)";
+
 constexpr const char* kTintV2 = R"(/*{
   "INPUTS": [
     {"NAME": "tint", "TYPE": "color", "DEFAULT": [0.2, 0.2, 1.0, 1.0]},
@@ -294,6 +304,30 @@ TEST_CASE("the skill's examples pass the static guard", "[shader-layer-tool][saf
     CHECK(text.find("ADR") == std::string::npos); // no development wording in agent-facing text
 }
 
+TEST_CASE("a layer that reads depth without asking for it is told what to add, at its line", "[shader-layer-tool][safety][adr3330]") {
+    const auto r = check(withBody("    let d = 1.0;\n    let far = d > sceneDistance(uv);"));
+    REQUIRE_FALSE(r.ok);
+    REQUIRE(r.diagnostics.size() == 1);
+    CHECK(r.diagnostics[0].line == 5);
+    CHECK(r.diagnostics[0].column == 19);
+    CHECK(mentions(r, "\"DEPTH\": true"));
+    CHECK(mentions(check(withBody("    let p = sceneCamera.position;")), "\"DEPTH\": true"));
+    CHECK(check(kMist).ok);
+    // Names of the author's own were always allowed, and still are.
+    const auto own = check("fn sceneDistance(p: vec2<f32>) -> f32 { return p.x; }\n" + withBody("    let d = sceneDistance(uv);"));
+    INFO(own.firstError());
+    CHECK(own.ok);
+    CHECK(check("fn f(sceneRay: f32) -> f32 { return sceneRay; }\n" + withBody("")).ok);
+    CHECK(check("/*{\"INPUTS\": [{\"NAME\": \"sceneHidden\", \"TYPE\": \"float\"}]}*/\n"
+                "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(inputs.sceneHidden); }\n").ok);
+    // With DEPTH a function of that name would be a second one.
+    const auto twice = check("/*{\"DEPTH\": true}*/\nfn sceneDistance(p: vec2<f32>) -> f32 { return p.x; }\n"
+                             "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n");
+    REQUIRE_FALSE(twice.ok);
+    CHECK(twice.diagnostics[0].line == 2);
+    CHECK(mentions(twice, "another name"));
+}
+
 // ---- the tools, with no GPU --------------------------------------------------------------------------------------------
 
 TEST_CASE("shader.check on a host with no GPU says so and queues nothing", "[shader-layer-tool][api]") {
@@ -443,6 +477,37 @@ TEST_CASE("each shader edit is one undo step, and undo of a removal brings the l
     CHECK(rig.layer("tint") != nullptr);
 }
 
+TEST_CASE("undo of an edit to a layer that reads depth gives back its source, stage and value",
+          "[shader-layer-tool][api][undo][adr3330]") {
+    Rig rig("undodepth");
+    ui::EditHistory history;
+    const auto step = [&](const char* label, const char* tool, const json& args) {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        REQUIRE(rig.call(tool, args).success);
+        history.push(capture.finish(rig.engine, label));
+    };
+    const auto depth = [&] { return rig.layer("mist")->parsed.description.depth; };
+    step("Add layer", "shader.add", json{{"check", rig.passedCheck("mist", kMist)}});
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/mist/metres"}, {"value", 80.0}}).success);
+    step("Move layer", "shader.set", json{{"name", "mist"}, {"stage", "late"}});
+    step("Replace layer", "shader.add", json{{"check", rig.passedCheck("mist", kTint, "background")}});
+    REQUIRE(rig.layer("mist") != nullptr);
+    CHECK_FALSE(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Background);
+    REQUIRE(history.undo(rig.engine).ok()); // the replacement
+    CHECK(depth());
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Late);
+    CHECK(rig.layer("mist")->moduleSource.find("sceneDepthImage") != std::string::npos);
+    REQUIRE(rig.engine.params().find("shader/mist/metres") != nullptr);
+    CHECK(rig.engine.params().find("shader/mist/metres")->baseComponent(0) == Approx(80.0f));
+    REQUIRE(history.undo(rig.engine).ok()); // the move
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Post);
+    REQUIRE(history.redo(rig.engine).ok());
+    REQUIRE(history.redo(rig.engine).ok());
+    CHECK_FALSE(depth());
+}
+
 TEST_CASE("a rolled-back transaction takes the layer out and its new file with it", "[shader-layer-tool][api][undo]") {
     Rig rig("rollback");
     const auto begun = rig.call("transaction.begin", json{{"label", "look"}});
@@ -456,6 +521,25 @@ TEST_CASE("a rolled-back transaction takes the layer out and its new file with i
     REQUIRE(rig.call("transaction.rollback", json{{"id", *in.transaction}}).success);
     CHECK(rig.layer("tint") == nullptr);
     CHECK_FALSE(fs::exists(rig.folder / "shaders" / "tint.wgsl"));
+}
+
+TEST_CASE("a layer that reads depth cannot become a background layer, and is listed, undone and reopened as one that does",
+          "[shader-layer-tool][api][undo][adr3330]") {
+    Rig rig("depth");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("mist", kMist)}}).success);
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    const auto listed = rig.call("shader.list", json::object());
+    REQUIRE(listed.success);
+    CHECK(listed.result.at("layers").at(0).at("depth") == true);
+    CHECK(listed.result.at("layers").at(1).at("depth") == false);
+    CHECK(code(rig.call("shader.set", json{{"name", "mist"}, {"stage", "background"}})) == "INVALID_ARGUMENTS");
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Post);
+    REQUIRE(rig.call("shader.set", json{{"name", "mist"}, {"stage", "late"}}).success);
+    REQUIRE(rig.call("project.save", json::object()).success);
+    REQUIRE(rig.call("project.open", json{{"path", rig.project.string()}, {"ifDirty", "discard"}}).success);
+    REQUIRE(rig.layer("mist") != nullptr);
+    CHECK(rig.layer("mist")->parsed.description.depth);
+    CHECK(rig.layer("mist")->stage == shaders::LayerStage::Late);
 }
 
 TEST_CASE("shader.set switches, restages and reorders; the layers save and reopen with their names and values",

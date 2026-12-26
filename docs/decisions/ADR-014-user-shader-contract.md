@@ -58,5 +58,5 @@ without restarting.
   later work. GLSL ISF files are not accepted yet.
 - The standard uniform block is part of the contract; fields are only appended.
 - Background layers ignore depth, so they cannot occlude geometry; use a Post layer to composite
-  over the scene.
+  over the scene. ADR-3330 lets a Post or Late layer read the scene's depth.
 - Non-persistent targets keep stale content until their pass runs each frame.

@@ -77,7 +77,7 @@ What the engine provides to the body:
 | `linearSampler` | sampler | clamp, linear |
 | `inputImage` | texture_2d | Post stage: the HDR scene image; else 1x1 black |
 | `audioSpectrum` | texture_2d | binCount x 1: r = log spectrum 0..1, g = linear magnitude |
-| `<TARGET>` | texture_2d | one per named pass target; PERSISTENT targets hold last frame's result |
+| `<TARGET>` | texture_2d | one per named pass target; PERSISTENT targets hold last frame's result; any other target reads black in the pass that draws it |
 
 Rules: identifiers are WGSL identifiers and may not shadow generated names (`sys`, `inputs`,
 `mainImage`, …); `std` is a WGSL reserved word. Passes run in order; a persistent target is
@@ -91,6 +91,14 @@ and presets, and keep their values across hot reloads.
 **Stages.** Background layers draw full-screen inside the scene pass before geometry (depth
 write off, so geometry occludes them). Post layers read the HDR scene and write a ping-pong HDR
 target before tone mapping; several post layers chain in list order.
+
+**Scene depth.** `"DEPTH": true` in the header lets a post or late layer read what the camera sees at a pixel:
+`sceneDistance(uv)` (metres along the line of sight, 1e7 for sky), `scenePosition(uv)`, `sceneRay(uv)`,
+`sceneIsSky(uv)`, `sceneProject(world)`, `sceneHidden(world, margin)` and `sceneCamera.position`. The reads take the
+nearest texel of the depth buffer the scene pass stored; no prepass is needed. Transparent surfaces, water, most
+particles, ribbons, clouds and fog write no depth. A background layer runs before the geometry and sees sky everywhere
+(the tools refuse one; opening a file warns). A layer without the key gets none of this and costs nothing more
+(ADR-3330).
 
 **Hot reload.** The file is polled every 0.25 s; on change it is re-parsed and recompiled. Parse
 or compile errors keep the previous pipelines (or show a magenta stripe pattern when there were
@@ -118,7 +126,8 @@ Such a layer must pass a static guard before any GPU sees it, then a compile and
 - compile errors are reported on the author's lines; the layer alone is drawn at 64x36 first (each frame waited for
   with a timeout) and refused when its estimated cost at 1920x1080 is over 25 ms.
 
-Files a person loads or edits are not held to this (ADR-3186, ADR-3187, ADR-3188).
+Files a person loads or edits are not held to this (ADR-3186, ADR-3187, ADR-3188). A layer that reads depth is probed against a stand-in depth
+picture, and the verdict adds `estimatedDepthMsAt1080p`.
 
 ## Later
 

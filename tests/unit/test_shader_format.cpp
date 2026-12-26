@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
@@ -462,6 +463,46 @@ TEST_CASE("generateModuleSource pads an empty Inputs struct and numbers targets"
                                          "@binding(6) var b: texture_2d<f32>;\n// ---- user body ----\n"));
     // A body without a trailing newline still gets the entry points on their own lines.
     CHECK_THAT(module, ContainsSubstring("return vec4<f32>(1.0); }\n// ---- entry points ----\n"));
+}
+
+TEST_CASE("DEPTH adds the scene's depth after every other binding, and nothing without it", "[shaders][adr3330]") {
+    const std::string body = "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }\n";
+    const std::string passes = R"("PASSES": [{"TARGET": "a"}, {"TARGET": "b"}, {}])";
+    const auto module = [&](const std::string& header) {
+        const auto parsed = parseShaderSource("/*{" + header + "}*/\n" + body, "d");
+        REQUIRE(parsed.has_value());
+        return generateModuleSource(parsed->description, parsed->body);
+    };
+    const std::string plain = module(passes);
+    for (const char* name : {"sceneDistance", "sceneCamera", "SceneCamera", "sceneDepthImage", "sceneHidden"}) {
+        INFO(name);
+        CHECK(isSceneDepthName(name));
+        CHECK(plain.find(name) == std::string::npos);
+    }
+    CHECK(module(passes + R"(, "DEPTH": false)") == plain);
+
+    const std::string with = module(passes + R"(, "DEPTH": true)");
+    CHECK_THAT(with, ContainsSubstring("@group(0) @binding(6) var b: texture_2d<f32>;\nstruct SceneCamera {"));
+    CHECK_THAT(with, ContainsSubstring("@group(0) @binding(7) var sceneDepthImage: texture_depth_2d;\n"
+                                       "@group(0) @binding(8) var<uniform> sceneCamera: SceneCamera;\n"));
+    // Everything declared is a name the guard knows, and the body still starts where the first line says.
+    for (std::size_t at = with.find("\nfn scene"); at != std::string::npos; at = with.find("\nfn scene", at + 1)) {
+        const std::string name = with.substr(at + 4, with.find('(', at) - at - 4);
+        INFO(name);
+        CHECK(isSceneDepthName(name));
+    }
+    const std::size_t marker = with.find("// ---- user body ----\n");
+    REQUIRE(marker != std::string::npos);
+    const auto lines = std::count(with.begin(), with.begin() + static_cast<std::ptrdiff_t>(marker), '\n') + 1;
+    CHECK_THAT(with, ContainsSubstring(": " + std::to_string(lines) + " prologue lines;"));
+
+    CHECK_FALSE(parseShaderSource("/*{\"DEPTH\": \"yes\"}*/\n" + body, "d").has_value());
+    CHECK_FALSE(parseShaderSource("/*{\"DEPTH\": true, \"PASSES\": [{\"TARGET\": \"sceneRay\"}, {}]}*/\n" + body, "d").has_value());
+    CHECK(parseShaderSource("/*{\"PASSES\": [{\"TARGET\": \"sceneRay\"}, {}]}*/\n" + body, "d").has_value());
+
+    static_assert(offsetof(SceneCameraUniforms, available) == 12);
+    static_assert(offsetof(SceneCameraUniforms, right) == 16);
+    static_assert(offsetof(SceneCameraUniforms, depthRange) == 64);
 }
 
 TEST_CASE("Std struct field order matches StdUniforms", "[shaders]") {

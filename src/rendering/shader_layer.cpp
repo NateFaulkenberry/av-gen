@@ -62,7 +62,8 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
         error_.clear();
     }
 
-    // Bind group layout: std, inputs, sampler, inputImage, audioSpectrum, one per named target.
+    // Bind group layout: std, inputs, sampler, inputImage, audioSpectrum, one per named target; with "DEPTH", the depth
+    // and the camera.
     std::vector<wgpu::BindGroupLayoutEntry> entries;
     auto uniform = [&](std::uint32_t binding) {
         wgpu::BindGroupLayoutEntry e{};
@@ -95,6 +96,11 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
         if (!pass.target.empty()) {
             texture(binding++);
         }
+    }
+    if (layer.parsed.description.depth) {
+        texture(binding++);
+        entries.back().texture.sampleType = wgpu::TextureSampleType::Depth;
+        uniform(binding++);
     }
     wgpu::BindGroupLayoutDescriptor ldesc{};
     ldesc.label = "shader-layer-layout";
@@ -129,6 +135,23 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
     idesc.size = inputsBufferSize_;
     idesc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
     inputsBuffer_ = context_.device().CreateBuffer(&idesc);
+
+    sceneCameraBuffer_ = nullptr;
+    noDepth_ = nullptr;
+    if (description_.depth) {
+        wgpu::BufferDescriptor cdesc{};
+        cdesc.label = "shader-layer-camera";
+        cdesc.size = sizeof(shaders::SceneCameraUniforms);
+        cdesc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+        sceneCameraBuffer_ = context_.device().CreateBuffer(&cdesc);
+        wgpu::TextureDescriptor tdesc{};
+        tdesc.label = "shader-layer-no-depth";
+        tdesc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::RenderAttachment;
+        tdesc.dimension = wgpu::TextureDimension::e2D;
+        tdesc.size = {1, 1, 1};
+        tdesc.format = wgpu::TextureFormat::Depth24Plus;
+        noDepth_ = context_.device().CreateTexture(&tdesc).CreateView();
+    }
 
     if (!error_.empty()) {
         return fail("{}", error_);
@@ -219,7 +242,8 @@ void ShaderLayerGpu::ensureTargets(const shaders::ShaderLayer& layer, const Shad
     (void)layer;
 }
 
-wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx) {
+wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx,
+                                              const Target* writing) {
     std::vector<wgpu::BindGroupEntry> entries;
     auto add = [&](std::uint32_t binding) -> wgpu::BindGroupEntry& {
         wgpu::BindGroupEntry e{};
@@ -242,7 +266,16 @@ wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const Shade
     add(4).textureView = ctx.audioSpectrum ? ctx.audioSpectrum : black_.view;
     std::uint32_t binding = 5;
     for (const auto& target : targets_) {
-        add(binding++).textureView = target.readView();
+        // A target that is not persistent has one texture, which a pass cannot read while it draws into it: the
+        // whole frame would be refused. That pass reads black there instead.
+        const bool drawnNow = &target == writing && !target.persistent;
+        add(binding++).textureView = drawnNow ? black_.view : target.readView();
+    }
+    if (description_.depth) {
+        add(binding++).textureView = ctx.sceneDepth ? ctx.sceneDepth : noDepth_;
+        auto& e = add(binding++);
+        e.buffer = sceneCameraBuffer_;
+        e.size = sizeof(shaders::SceneCameraUniforms);
     }
     wgpu::BindGroupDescriptor desc{};
     desc.label = "shader-layer-bind-group";
@@ -261,11 +294,21 @@ void ShaderLayerGpu::writeUniforms(std::size_t passIndex, const shaders::ShaderL
     u.passSize[0] = static_cast<float>(passWidth);
     u.passSize[1] = static_cast<float>(passHeight);
     gpu::writeBuffer(context_.queue(), stdBuffers_[passIndex], 0, &u, sizeof(u));
+    writeSceneCamera(ctx);
     if (passIndex == 0) {
         std::vector<std::uint8_t> bytes = layer.packedInputs;
         bytes.resize(inputsBufferSize_, 0);
         gpu::writeBuffer(context_.queue(), inputsBuffer_, 0, bytes.data(), bytes.size());
     }
+}
+
+void ShaderLayerGpu::writeSceneCamera(const ShaderFrameContext& ctx) {
+    if (!description_.depth) {
+        return;
+    }
+    shaders::SceneCameraUniforms camera = ctx.sceneCamera;
+    camera.available = ctx.sceneDepth ? 1.0f : 0.0f;
+    gpu::writeBuffer(context_.queue(), sceneCameraBuffer_, 0, &camera, sizeof(camera));
 }
 
 void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::ShaderLayer& layer,
@@ -286,7 +329,7 @@ void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::
             return;
         }
         writeUniforms(passIndex, layer, ctx, target.width, target.height);
-        wgpu::BindGroup group = makeBindGroup(passIndex, ctx);
+        wgpu::BindGroup group = makeBindGroup(passIndex, ctx, &target);
         wgpu::RenderPassColorAttachment color{};
         color.view = target.writeView();
         color.loadOp = wgpu::LoadOp::Clear;
@@ -328,7 +371,7 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
         bytes.resize(inputsBufferSize_, 0);
         gpu::writeBuffer(context_.queue(), inputsBuffer_, 0, bytes.data(), bytes.size());
     }
-    wgpu::BindGroup group = makeBindGroup(passIndex, ctx);
+    wgpu::BindGroup group = makeBindGroup(passIndex, ctx, nullptr);
     pass.SetPipeline(*pipeline);
     pass.SetBindGroup(0, group);
     pass.Draw(3);
