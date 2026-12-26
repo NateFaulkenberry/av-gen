@@ -726,6 +726,7 @@ def build(char, spec, name, clips=None):
             char.layer(tremble(char, sec, l), 0, "COMBINE")
     char.solo()
     char.clear = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("clear", c.get("filmed"))]
+    char.filmed = [(c["at"], c.get("until", sec)) for c in spec.get("clips", []) if c.get("filmed")]
     if spec.get("clear"):
         char.clear = [(0.0, sec)]
     char.lent = {s: [] for s, _ in SIDES}

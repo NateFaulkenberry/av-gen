@@ -182,6 +182,7 @@ struct Fault {
     double hand = 0.0;    // degrees the right hand is bent on its forearm, all the time, and the elbow with it
     double flick = 0.0;   // degrees the left arm goes out and back within a quarter of a second, once
     double leap = 0.0;    // degrees the left arm is higher from one frame to the next, and stays
+    double heel = 0.0;    // degrees the left foot is tipped back on its heel, all the time
     int shuffles = 10;    // the frame the shuffle begins
 };
 std::string captured(const Fault& fault = {}) {
@@ -222,8 +223,9 @@ std::string captured(const Fault& fault = {}) {
             const double turn = name == "RightHand" ? fault.hand : name == "RightForeArm" && fault.hand > 0.0 ? 50.0 : name == "LeftArm" ? -80.0 - fault.inward + flick + (f < 15 ? 0.0 : fault.leap) : name == "RightArm" ? 80.0 - (3.0 * f) : 0.0;
             const double gone = std::clamp((f - fault.shuffles) / 12.0, 0.0, 1.0);
             const double leg = name == "LeftUpLeg" ? -fault.shuffle * gone * gone * (3.0 - (2.0 * gone)) : 0.0;
+            const double tip = name == "LeftFoot" ? -fault.heel : 0.0;
             const double off = fault.wild * ((f % 2 == 0 ? 1.0 : -1.0) + (0.5 * std::sin((13.0 * f) + static_cast<double>(i))));
-            out += fmt::format(" {:.3f} {:.3f} 0", turn + off, leg);
+            out += fmt::format(" {:.3f} {:.3f} 0", turn + off, leg + tip);
         }
         out += "\n";
     }
@@ -367,6 +369,15 @@ TEST_CASE("Real headless Blender: a made-up body is inspected, performs, is meas
         CHECK(has(leapt.first, "jump"));
         CHECK(!has(led.first, "jump"));
         CHECK(std::abs(led.second.at(joint("hand.L"))[29][1].get<double>() - leapt.second.at(joint("hand.L"))[29][1].get<double>()) < 0.02);
+        // A foot that seems to stand on its heel is laid down; one with the toes well up is meant.
+        const auto ball = [&](double tipped, const json& options) {
+            return clipped(fmt::format("heel{:.0f}", tipped), {.heel = tipped}, options).second.at(joint("toe.L"))[15][1].template get<double>();
+        };
+        const double flat0 = ball(0.0, json::object());
+        INFO(who << " ball at " << flat0 << ", tipped " << ball(8.0, json::object()) << ", laid " << ball(8.0, {{"filmed", true}}) << "; well up " << ball(35.0, {{"filmed", true}}));
+        CHECK(ball(8.0, json::object()) - flat0 > 0.008);
+        CHECK(ball(8.0, {{"filmed", true}}) - flat0 < 0.004);
+        CHECK(ball(35.0, {{"filmed", true}}) - flat0 > 0.04);
         // Cut while a foot shuffles off: too late for a step, so it stays.
         const auto cut = clipped("cut", {.shuffle = 14.0, .shuffles = 22}, {{"filmed", true}});
         INFO(who << " is cut in a shuffle " << cut.first.dump(1));
