@@ -132,16 +132,8 @@ struct Rig {
         REQUIRE(s.has_value());
         session = std::move(*s);
         require("project.open", json{{"path", (root / "late.json").string()}});
-        require("signal.create", json{{"kind", "lfo"}, {"name", "slow"}});
-        const json made = require("signal.list", json::object()).result;
-        std::string output;
-        for (const json& src : made.at("sources")) {
-            if (src.at("name") == "slow") {
-                output = src.at("outputs").at(0).is_string() ? src.at("outputs").at(0).get<std::string>()
-                                                             : src.at("outputs").at(0).at("name").get<std::string>();
-            }
-        }
-        require("modulation.create", json{{"source", output},
+        require("signal.create_source", json{{"kind", "lfo"}, {"name", "slow"}});
+        require("modulation.create", json{{"source", "lfo.slow"},
                                           {"target", "nodes/body0/emissiveBoost"},
                                           {"amount", 4.0},
                                           {"op", "add"},
