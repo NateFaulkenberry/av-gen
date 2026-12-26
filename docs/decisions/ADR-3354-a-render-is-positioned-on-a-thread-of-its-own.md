@@ -30,4 +30,10 @@ that does not answer.
 ## Consequences
 
 - The replay takes as long as before. What changes is that the window draws meanwhile and a cancel gets through.
-- A job's own loading and its graphics setup are not part of this.
+- The longest step left is the renderer's own setup, which this does not change. `SceneRenderer::initPart` builds the fixed
+  pipelines in three parts of about 1.1, 0.9 and 0.6 s, for the warm-up renderer and again for the job's own, before either
+  has seen the scene. They are the same at 0 s, 599 s and 35,000 s, and the same before this change. With a filled pipeline
+  cache, as in Studio, each is under 0.1 s. A cache that is empty makes the first render on it wait much longer (29 s for one
+  part on a busy machine); that code is unchanged.
+- Measured on the made-up scene at 35,000 s: the longest step went from 16 s to 1.1 s without a pipeline cache, all of it
+  that setup. A window's frame of 5.6 ms (median) took 5.7 ms while a replay ran beside it.
