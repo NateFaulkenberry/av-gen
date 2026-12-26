@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <ranges>
 #include <nlohmann/json.hpp>
 
@@ -724,6 +725,37 @@ TEST_CASE("Every shortcut in the reference is bound, and every binding is in the
                 "instead of going unmentioned.");
         CHECK(db.getShortcut(bound.keys) != nullptr);
     }
+}
+
+TEST_CASE("A modifier key on its own is not a shortcut the scan reports") {
+    // The projection window forwards Ctrl, Shift and Cmd to the studio so a chord that starts there works. A line
+    // that names SDLK_LCTRL binds nothing; a line that names SDLK_PAGEUP does.
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "avgen-help-modifier-scan";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "src" / "app");
+    {
+        std::ofstream out(root / "src" / "app" / "application.cpp");
+        out << "switch (event.key.key) {\n"
+               "case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_LGUI: case SDLK_RGUI:\n"
+               "case SDLK_LCTRL: case SDLK_RCTRL: case SDLK_LSHIFT: case SDLK_RSHIFT: {\n"
+               "    break;\n"
+               "}\n"
+               "}\n"
+               "if (event.key.key == SDLK_RCTRL) { return; }\n"
+               "if (event.key.key == SDLK_G) { group(); }\n";
+    }
+    const help::AppSurface surface = help::scanApplicationSource(root, help::RegisteredSurface{});
+    std::vector<std::string> keys;
+    for (const help::AppShortcut& shortcut : surface.shortcuts) {
+        keys.push_back(shortcut.keys);
+    }
+    CHECK(std::ranges::find(keys, "Pageup") != keys.end());
+    CHECK(std::ranges::find(keys, "G") != keys.end());
+    for (const char* modifier : {"Lctrl", "Rctrl", "Lshift", "Rshift", "Lgui", "Rgui"}) {
+        INFO(modifier);
+        CHECK(std::ranges::find(keys, modifier) == keys.end());
+    }
+    std::filesystem::remove_all(root);
 }
 
 // ---------------------------------------------------------------------------------------------

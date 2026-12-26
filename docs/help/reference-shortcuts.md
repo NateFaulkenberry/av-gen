@@ -60,6 +60,17 @@ They are suppressed whenever a text field or another widget wants the keyboard. 
 so holding `Left` walks the piece backwards frame by frame. `Left`/`Right` step a frame unless the world editor
 consumed them to nudge a selection.
 
+## Projection window (during a show)
+
+A projection that opens on this screen takes the keyboard. While a show is on, these keys still reach the studio from it.
+
+| Keys | Does |
+|---|---|
+| `PageUp`, `PageDown` | the previous or next scene |
+| `Cmd+Shift+L` | enter or leave Perform |
+
+The modifier keys on their own (`Ctrl`, `Shift`, `Cmd`) pass through too, so a chord that starts in the projection window still works. They are not shortcuts of their own.
+
 ## World editor (the viewport)
 
 | Keys | Does |
