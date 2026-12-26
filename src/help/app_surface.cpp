@@ -125,6 +125,18 @@ std::string prettyKeyName(std::string_view symbol) {
     return out;
 }
 
+// The names prettyKeyName gives the modifier keys themselves (SDLK_LCTRL, SDLK_RSHIFT, SDLK_LGUI, ...): a line that
+// forwards or tests one is not binding a shortcut, so the scan does not report it as one.
+bool isBareModifierKey(std::string_view keys) {
+    for (const std::string_view name : {"Lctrl", "Rctrl", "Lshift", "Rshift", "Lalt", "Ralt", "Lgui", "Rgui", "Lcmd",
+                                        "Rcmd", "Ctrl", "Shift", "Alt", "Gui", "Cmd", "Super"}) {
+        if (keys == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool mentionsModifier(std::string_view line) {
     for (const std::string_view token : {"KMOD_", "SDL_KMOD_", "ImGuiMod_", "KeyCtrl", "KeyShift", "KeyAlt",
                                          "KeySuper", "event.key.mod"}) {
@@ -257,8 +269,8 @@ void scanShortcuts(const SourceFile& file, AppSurface& surface) {
         }
         symbol.resize(end);
         std::string keys = prettyKeyName(symbol);
-        if (keys.empty()) {
-            continue;
+        if (keys.empty() || isBareModifierKey(keys)) {
+            continue; // a modifier held on its own is half of a chord, never a shortcut
         }
 
         AppShortcut shortcut;

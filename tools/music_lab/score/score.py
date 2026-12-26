@@ -36,8 +36,8 @@ BEAT_WINDOW = 0.070
 ONSET_WINDOW = 0.050
 BOUNDARY_WINDOWS = (("boundaryF05", 0.5), ("boundaryF3", 3.0))
 FRAME = 0.020                     # activity frames
-BANDS = (("low", 0.0, 1 / 3), ("mid", 1 / 3, 2 / 3), ("high", 2 / 3, 1.0001))
-RIGHT_BEAT_F = 0.5                # a song-level beat / downbeat claim counts as right at or above this F
+BANDS = (("low", 0.0, 0.5), ("mid", 0.5, 0.8), ("high", 0.8, 1.0001))   # "high" is ADR-3211's
+RIGHT_BEAT_F = 0.8                # a song-level beat / downbeat claim counts as right at or above this F
 
 FIELD_ALIASES = {"key": "keys", "keys": "keys", "chord": "chords", "event": "events", "relation": "relations"}
 FAMILY_FIELD = {  # measure -> truth field it comes from (for provenance)
@@ -622,7 +622,7 @@ def score_song(truth, est, option=None):
 
     def steady():
         # The song has a steady beat when its truth lists a tempo; an empty list is "known to have none".
-        if not _has(truth, "tempo") or not isinstance(est.get("steadyBeat"), dict):
+        if est is None or not _has(truth, "tempo") or not isinstance(est.get("steadyBeat"), dict):
             return
         m["steadyBeatRight"] = 1.0 if bool(est["steadyBeat"].get("steady")) == bool(truth["tempo"]) else 0.0
 

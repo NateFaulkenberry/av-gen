@@ -86,6 +86,74 @@ bool isReservedIdentifier(std::string_view name) {
            kReservedIdentifiers.end();
 }
 
+constexpr auto kSceneDepthNames = std::to_array<std::string_view>({
+    "SceneCamera", "sceneCamera", "sceneDepthImage", "sceneViewVector", "sceneDepthValue", "sceneDistance", "scenePosition",
+    "sceneRay", "sceneIsSky", "sceneProject", "sceneHidden",
+});
+
+// ADR-3330. The nearest pixel's depth, never a filtered one: an average over an edge is a distance nothing is at, and
+// draws a halo there. `textureDimensions` rather than sys.renderSize, so a uv means the same place in every pass.
+// A depth of exactly 0 is a portal's crossing, where the other world is the whole picture and has no distance here
+// (portal.wgsl): sky, and not a wall at the lens. sceneHidden takes the farthest of the four pixels round the point: on a surface seen edge-on the nearest one can be a
+// metre in front of a point that lies on that surface, and the four always reach past it. Its least margin covers what
+// rounding is left, and is not taken from the picture's size, or a live frame at another resolution would answer
+// differently from the render.
+constexpr std::string_view kSceneDepthFunctions = R"(fn sceneViewVector(uv: vec2<f32>) -> vec3<f32> {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return sceneCamera.forward.xyz + (ndc.x * sceneCamera.right.w) * sceneCamera.right.xyz
+         + (ndc.y * sceneCamera.up.w) * sceneCamera.up.xyz;
+}
+fn sceneDepthValue(uv: vec2<f32>) -> f32 {
+    if (sceneCamera.available < 0.5) {
+        return 1.0;
+    }
+    let size = vec2<f32>(textureDimensions(sceneDepthImage));
+    let texel = clamp(floor(uv * size), vec2<f32>(0.0), size - vec2<f32>(1.0));
+    let depth = textureLoad(sceneDepthImage, vec2<i32>(texel), 0);
+    return select(depth, 1.0, depth <= 0.0);
+}
+fn sceneIsSky(uv: vec2<f32>) -> bool {
+    return sceneDepthValue(uv) >= 1.0;
+}
+fn sceneDistance(uv: vec2<f32>) -> f32 {
+    let depth = sceneDepthValue(uv);
+    if (depth >= 1.0) {
+        return 1.0e7;
+    }
+    let along = sceneCamera.depthRange.x / max((1.0 - depth) + sceneCamera.depthRange.y, 1e-30);
+    return max(along, 1e-4) * length(sceneViewVector(uv));
+}
+fn sceneRay(uv: vec2<f32>) -> vec3<f32> {
+    return normalize(sceneViewVector(uv));
+}
+fn scenePosition(uv: vec2<f32>) -> vec3<f32> {
+    return sceneCamera.position + sceneRay(uv) * sceneDistance(uv);
+}
+fn sceneProject(world: vec3<f32>) -> vec3<f32> {
+    let v = world - sceneCamera.position;
+    let along = dot(v, sceneCamera.forward.xyz);
+    let scale = max(abs(along), 1e-6);
+    let ndc = vec2<f32>(dot(v, sceneCamera.right.xyz) / (scale * sceneCamera.right.w),
+                        dot(v, sceneCamera.up.xyz) / (scale * sceneCamera.up.w));
+    return vec3<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, select(-length(v), length(v), along > 0.0));
+}
+fn sceneHidden(world: vec3<f32>, margin: f32) -> f32 {
+    let p = sceneProject(world);
+    if (p.z <= 0.0) {
+        return 1.0;
+    }
+    if (any(p.xy < vec2<f32>(0.0)) || any(p.xy > vec2<f32>(1.0))) {
+        return 0.0;
+    }
+    let size = vec2<f32>(textureDimensions(sceneDepthImage));
+    let corner = floor(p.xy * size - vec2<f32>(0.5)) + vec2<f32>(0.5);
+    let far = max(max(sceneDistance(corner / size), sceneDistance((corner + vec2<f32>(1.0, 0.0)) / size)),
+                  max(sceneDistance((corner + vec2<f32>(0.0, 1.0)) / size), sceneDistance((corner + vec2<f32>(1.0, 1.0)) / size)));
+    let least = max(margin, p.z * 0.002);
+    return smoothstep(least, least * 2.0, p.z - far);
+}
+)";
+
 bool isIdentifierStart(char c) {
     return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_';
 }
@@ -387,6 +455,16 @@ Result<ShaderDescription> parseHeader(const std::string& headerText, const std::
         return std::unexpected(ok.error());
     }
 
+    if (const auto it = header.find("DEPTH"); it != header.end() && !it->is_null()) {
+        if (it->is_boolean()) {
+            description.depth = it->get<bool>();
+        } else if (it->is_number()) {
+            description.depth = it->get<double>() != 0.0; // as PERSISTENT and FLOAT
+        } else {
+            return fail("shader '{}': DEPTH must be a boolean", name);
+        }
+    }
+
     if (const auto it = header.find("INPUTS"); it != header.end() && !it->is_null()) {
         if (!it->is_array()) {
             return fail("shader '{}': INPUTS must be an array", name);
@@ -415,6 +493,9 @@ Result<ShaderDescription> parseHeader(const std::string& headerText, const std::
                 return std::unexpected(pass.error());
             }
             if (!pass->target.empty()) {
+                if (description.depth && isSceneDepthName(pass->target)) {
+                    return fail("shader '{}': pass target name '{}' is one the DEPTH header declares", name, pass->target);
+                }
                 const bool duplicate =
                     std::any_of(description.passes.begin(), description.passes.end(),
                                 [&](const PassDesc& p) { return p.target == pass->target; });
@@ -735,6 +816,19 @@ std::string generateModuleSource(const ShaderDescription& description, const std
         line(fmt::format("@group(0) @binding({}) var {}: texture_2d<f32>;", binding, pass.target));
         ++binding;
     }
+    if (description.depth) { // ADR-3330: after the pass targets, so nothing before it moves
+        line("struct SceneCamera {");
+        line("    position: vec3<f32>,");
+        line("    available: f32,");
+        line("    right: vec4<f32>,");
+        line("    up: vec4<f32>,");
+        line("    forward: vec4<f32>,");
+        line("    depthRange: vec4<f32>,");
+        line("};");
+        line(fmt::format("@group(0) @binding({}) var sceneDepthImage: texture_depth_2d;", binding));
+        line(fmt::format("@group(0) @binding({}) var<uniform> sceneCamera: SceneCamera;", binding + 1));
+        prologue.append(kSceneDepthFunctions);
+    }
     line(kBodyMarker);
 
     const std::size_t prologueLines =
@@ -807,6 +901,10 @@ Result<std::uint32_t> evaluateSizeExpression(const std::string& expr, std::uint3
 }
 
 // ---- type names ------------------------------------------------------------------------------
+
+bool isSceneDepthName(std::string_view name) {
+    return std::find(kSceneDepthNames.begin(), kSceneDepthNames.end(), name) != kSceneDepthNames.end();
+}
 
 const char* inputTypeName(InputType type) {
     switch (type) {

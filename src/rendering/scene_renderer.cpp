@@ -6553,6 +6553,16 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
     wgpu::TextureView finalHdr = hdr_.colorView();
     hdrOutput_ = hdr_.colorTexture();
     int ping = 0;
+    shaders::SceneCameraUniforms layerCamera; // ADR-3330
+    for (int c = 0; c < 4; ++c) {
+        if (c < 3) {
+            layerCamera.position[c] = frame.cameraPos[c];
+        }
+        layerCamera.right[c] = frame.cameraRight[c];
+        layerCamera.up[c] = frame.cameraUp[c];
+        layerCamera.forward[c] = frame.cameraForward[c];
+        layerCamera.depthRange[c] = frame.depthRange[c];
+    }
     // ADR-1935: one loop for both image stages -- Post before the temporal stage, Late after it.
     const auto runImageLayers = [&](shaders::LayerStage which) -> Result<void> {
         if (layerSet == nullptr) {
@@ -6571,6 +6581,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             }
             ShaderFrameContext postCtx = shaderCtx;
             postCtx.inputImage = finalHdr;
+            // ADR-3330: the depth buffer itself, which the scene pass always stores, and not the linear depth, which is
+            // there only when something asked for the prepass. Nothing writes it from here to the debug pass.
+            postCtx.sceneDepth = hdr_.depthView();
+            postCtx.sceneCamera = layerCamera;
             gpuLayer->renderPasses(encoder, *layer, postCtx);
             wgpu::RenderPassColorAttachment color{};
             color.view = post_[ping].colorView();
