@@ -229,6 +229,13 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return same(d.drawnPose(), kept(d, "show")) ? std::nullopt
                                                            : std::optional<std::string>("the camera changed");
             })
+            .check("the performer still sees the picture", [](Driver& d) -> std::optional<std::string> {
+                const auto p = d.outputPicture();
+                if (!p.shown) {
+                    return std::string("Output shows no picture while projecting");
+                }
+                return p.width > 0 && p.height > 0 ? std::nullopt : std::optional<std::string>("an empty picture");
+            })
             .capture("perform-projecting")
             .click("tap Stop", in(kPerform, "Stop projection"))
             .frames("settle", 20)
@@ -262,26 +269,53 @@ void addPerformTests(std::vector<TestDef>& out) {
             .check("still projecting", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() ? std::nullopt : std::optional<std::string>("leaving closed the projection");
             })
-            // Show setup and Perform are one projection: stop it here, start it there, stop it here again.
-            .step("back into the show", goLive)
-            .waitFor("in Perform again", [](Driver& d) { return d.workspace() == "perform"; }, "Perform")
-            .frames("settle", 20)
-            .step("hold Stop again", holdStop)
-            .frames("closed", 10)
-            .step("leave", leaveShow)
-            .frames("left", 10)
-            .step("leave, the question answered", leaveShow)
-            .frames("settle", 20)
+            // Outside the show with the projection open: Show setup is still the way in, and Stop is in plain sight,
+            // where Start was. What a show blocks on that page stays blocked.
             .click("the Perform menu", byPartOfId(kProjectBar, "##perform-menu"))
+            .frames("open", 4)
+            .check("Show setup is offered while projecting", [](Driver& d) -> std::optional<std::string> {
+                const Item* item = d.find(in("##Popup_", "Show setup"));
+                if (item == nullptr || item->disabled) {
+                    return std::string("Show setup is greyed out while a projection is running");
+                }
+                return std::nullopt;
+            })
             .click("Show setup", in("##Popup_", "Show setup"))
             .frames("settle", 20)
+            .check("Stop is in plain sight", [](Driver& d) -> std::optional<std::string> {
+                const Item* stop = d.find(in("###setup.body", "Stop projection"));
+                if (stop == nullptr) {
+                    return std::string("no Stop projection in sight on Show setup");
+                }
+                d.setNum("stopX", stop->rect.x0);
+                d.setNum("stopY", stop->rect.y0);
+                return std::nullopt;
+            })
+            .check("the set list stays closed to a show", [](Driver& d) -> std::optional<std::string> {
+                const Item* add = d.find(in("###setup.body", "Add the open project"));
+                return add != nullptr && add->disabled
+                           ? std::nullopt
+                           : std::optional<std::string>("the set list can be changed during a show");
+            })
+            .capture("show-setup-projecting")
+            .click("stop it from Show setup", in("###setup.body", "Stop projection"))
+            .frames("closed", 20)
+            .check("Start is where Stop was", [](Driver& d) -> std::optional<std::string> {
+                if (d.projecting()) {
+                    return std::string("Stop projection left the projection open");
+                }
+                const Item* start = d.find(in("###setup.body", "Start projection"));
+                if (start == nullptr) {
+                    return std::string("no Start projection in sight");
+                }
+                if (std::abs(start->rect.x0 - d.num("stopX")) > 1.0 || std::abs(start->rect.y0 - d.num("stopY")) > 1.0) {
+                    return fmt::format("Stop was at ({:.0f}, {:.0f}), Start is at ({:.0f}, {:.0f})", d.num("stopX"),
+                                       d.num("stopY"), start->rect.x0, start->rect.y0);
+                }
+                return std::nullopt;
+            })
             .click("start it from Show setup", in("###setup.body", "Start projection"))
             .frames("open", 30)
-            // The open output's own settings push the Projection section below the fold.
-            .step("scroll to the projection",
-                  [](Driver& d) { return d.scroll(d.windowWidth() * 0.3f, d.windowHeight() * 0.7f, -40.0f); })
-            .frames("scrolled", 10)
-            .capture("show-setup-projecting")
             .check("Show setup says it is running", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() && d.present(in("###setup.body", "Stop projection"))
                            ? std::nullopt
