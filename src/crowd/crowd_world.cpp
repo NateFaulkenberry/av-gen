@@ -1159,8 +1159,15 @@ std::int64_t CrowdWorld::advanceToStep(std::int64_t target) {
             reset();
         }
     }
+    if (replayWindow_ > 0.0) {
+        const auto most = static_cast<std::int64_t>(std::llround(replayWindow_ * kStepsPerSecond));
+        if (target - state_.step > most) {
+            reset();
+            state_.step = target - most;
+        }
+    }
     std::int64_t ran = 0;
-    while (state_.step < target) {
+    while (state_.step < target && !(replayStop_ != nullptr && replayStop_->load(std::memory_order_relaxed))) {
         stepOnce();
         ++ran;
     }
