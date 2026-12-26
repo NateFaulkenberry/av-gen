@@ -50,8 +50,8 @@ never recompiles. Models that share a material share its values.
 Refused in version 1. Normals alone are convincing for fine ripples, scales, facets and pores, seen from the front and with moving light. They fail where the outline should move, up close at a grazing
 angle, and where a wave should cast a shadow. As a rule of thumb, not a measurement: good up to about 1% of the model's size, poor above 3%.
 
-The engine already moves vertices for its breathing, pulsation and shockwave effects, in the entry the lit, depth and shadow passes share. Those may already serve for slow swelling. A later version would
-use that place and needs:
+The engine already moves vertices of plain meshes for its breathing and pulsation effects, in the entry that the lit, depth and shadow passes share, so slow swelling works there today. Skinned characters
+take only the shockwave's push, so rippling skin needs new work. A later version needs:
 
 - the movement in depth, depth-with-normal and shadow passes too: up to five more pipelines for each material, smaller ones;
 - last frame's inputs, so motion blur is right, and normals worked out again from the moved surface, about three times the movement's cost for each vertex;
