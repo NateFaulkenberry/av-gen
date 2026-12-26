@@ -568,6 +568,112 @@ TEST_CASE("shader.set switches, restages and reorders; the layers save and reope
     CHECK(rig.engine.params().find("shader/second/amount")->baseComponent(0) == Approx(0.9f));
 }
 
+namespace {
+
+// A layer and a meter value set by hand, which belong to the project whatever scene it holds.
+void setProjectValues(Rig& rig) {
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/tint/amount"}, {"value", 0.9}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "shader/tint/tint"}, {"value", {0.1, 0.2, 0.3, 1.0}}}).success);
+    REQUIRE(rig.call("parameter.set", json{{"path", "music/meter/phraseBars"}, {"value", 8}}).success);
+}
+
+// The values in the copy a render loads, and in the project once saved and reopened.
+void checkValuesKept(Rig& rig, const std::string& after) {
+    const auto holds = [](const fs::path& file, const char* what) {
+        INFO(what);
+        app::Engine read(app::EngineMode::Offline); // what a render loads with
+        REQUIRE(read.loadProject(file).has_value());
+        const auto* amount = read.params().find("shader/tint/amount");
+        const auto* tint = read.params().find("shader/tint/tint");
+        const auto* bars = read.params().find("music/meter/phraseBars");
+        REQUIRE(amount != nullptr);
+        REQUIRE(tint != nullptr);
+        REQUIRE(bars != nullptr);
+        CHECK(amount->baseComponent(0) == Approx(0.9f));
+        CHECK(tint->baseComponent(2) == Approx(0.3f));
+        CHECK(bars->baseComponent(0) == Approx(8.0f));
+    };
+    INFO(after);
+    const fs::path copy = rig.work / (after + ".json");
+    REQUIRE(rig.engine.writeProjectCopy(copy).has_value());
+    holds(copy, "the render's copy");
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    holds(rig.project, "the saved project");
+}
+
+fs::path otherScene(const Rig& rig) {
+    const fs::path file = rig.folder / "other.scene.json";
+    std::ofstream(file) << R"({"format":"avgen-scene","version":1,"name":"other","nodes":[]})";
+    return file;
+}
+
+} // namespace
+
+TEST_CASE("a new composition keeps a layer's and the meter's values", "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-new");
+    setProjectValues(rig);
+    rig.engine.newComposition();
+    checkValuesKept(rig, "new-composition");
+}
+
+TEST_CASE("loading another scene keeps a layer's and the meter's values", "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-load");
+    setProjectValues(rig);
+    REQUIRE(rig.engine.loadComposition(otherScene(rig)).has_value());
+    checkValuesKept(rig, "scene-load");
+}
+
+TEST_CASE("patching the scene document, and undoing it, keeps a layer's and the meter's values",
+          "[shader-layer-tool][save][swap][undo]") {
+    Rig rig("swap-patch");
+    setProjectValues(rig);
+    ui::EditHistory history;
+    {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        const auto r = rig.call("document.patch",
+                                json{{"document", "scene"},
+                                     {"patch", json::array({{{"op", "replace"},
+                                                             {"path", "/environment/background"},
+                                                             {"value", {1.0, 0.0, 0.0}}}})}});
+        INFO(code(r));
+        REQUIRE(r.success);
+        history.push(capture.finish(rig.engine, "Patch the scene"));
+    }
+    checkValuesKept(rig, "patch");
+    REQUIRE(history.undo(rig.engine).ok());
+    checkValuesKept(rig, "undo");
+}
+
+TEST_CASE("undoing an edit made before the scene was replaced keeps a layer's values",
+          "[shader-layer-tool][save][swap][undo]") {
+    Rig rig("swap-undo");
+    setProjectValues(rig);
+    rig.engine.newComposition();
+    ui::EditHistory history;
+    {
+        app::EditCapture capture;
+        capture.begin(rig.engine);
+        REQUIRE(rig.call("shader.remove", json{{"name", "tint"}}).success);
+        history.push(capture.finish(rig.engine, "Remove layer"));
+    }
+    REQUIRE(history.undo(rig.engine).ok());
+    checkValuesKept(rig, "undo-remove");
+}
+
+TEST_CASE("replacing the scene does not turn the scene's own values into the project's",
+          "[shader-layer-tool][save][swap]") {
+    Rig rig("swap-own");
+    REQUIRE(rig.call("shader.add", json{{"check", rig.passedCheck("tint", kTint)}}).success);
+    REQUIRE(rig.engine.loadComposition(otherScene(rig)).has_value());
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    std::ifstream in(rig.project);
+    const json saved = json::parse(in);
+    INFO(saved.at("parameters").dump());
+    CHECK(saved.at("parameters").empty()); // nothing was set by hand, so a later scene edit still reaches it
+}
+
 TEST_CASE("during a show the shader edits are held for an outside client and the list still answers",
           "[shader-layer-tool][api][live]") {
     app::Engine engine(app::EngineMode::Offline);
