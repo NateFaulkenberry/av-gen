@@ -303,25 +303,28 @@ void ControlPanel::refreshLiveDevices() {
 // ADR-2426 (F-8): the sections Show setup hosts in place. The scene stepper, the response sliders and the cost lines
 // moved to Perform (G-5).
 
+void ControlPanel::drawProjectionButton() {
+    const bool active = projection.active;
+    if (projectionButton(active, ImVec2(0.0f, 0.0f))) {
+        if (active && onStopProjection) {
+            onStopProjection();
+        } else if (!active && onStartProjection) {
+            onStartProjection();
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        tooltip("Opens a clean window with just the picture of this project, with no panels, for a projector or a "
+                "second screen. Esc in the projection window, closing it, or Stop ends it. To project a live "
+                "scene, pick it under Scene first.");
+    }
+}
+
 void ControlPanel::drawLiveProjection(app::Engine& engine) {
     [[maybe_unused]] app::AppSettings* machine = settings.settings;
     [[maybe_unused]] const bool on = engine.liveSonic();
     [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- projection (ADR-1026): first, because it is the one thing done in front of an audience ----
+    // ---- projection (ADR-1026): where it opens and how. Its button is drawProjectionButton ----
     {
-        const bool active = projection.active;
-        if (projectionButton(active, liveCompact ? ImVec2(0.0f, 0.0f) : ImVec2(-1, ImGui::GetFrameHeight() * 1.6f))) {
-            if (active && onStopProjection) {
-                onStopProjection();
-            } else if (!active && onStartProjection) {
-                onStartProjection();
-            }
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Opens a clean window with just the picture of this project, with no panels, for a projector or a "
-                    "second screen. Esc in the projection window, closing it, or Stop ends it. To project a live "
-                    "scene, pick it under Scene first.");
-        }
         if (machine != nullptr) {
             auto& pj = machine->projection;
             bool changed = false;

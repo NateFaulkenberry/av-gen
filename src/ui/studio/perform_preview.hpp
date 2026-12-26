@@ -23,22 +23,15 @@ struct CostSummary {
 [[nodiscard]] CostSummary summarise(std::vector<double> samples);
 
 enum class PreviewMode : std::uint8_t {
-    Live,     // the live target is the film at the right shape: draw it
-    OnOutput, // an output window is open: the picture is there
-    Waiting,  // no film frame of the right shape yet
+    Live,    // the live target holds the film at the shape shown: draw it, whatever else is being shown it
+    Waiting, // no film frame of that shape yet
 };
 
-struct PreviewInputs {
-    std::size_t outputsOpen = 0;
-    std::size_t firstOutputNumber = 0; // 1-based, the first open output's place in the project's list
-    bool pictureReady = false;
-};
 struct PreviewDecision {
     PreviewMode mode = PreviewMode::Waiting;
-    std::size_t output = 0;
 };
-[[nodiscard]] PreviewDecision decidePreview(const PreviewInputs& in);
-// "picture is on output 2", "waiting for a frame"; empty for Live.
+[[nodiscard]] PreviewDecision decidePreview(bool pictureReady);
+// "waiting for a frame"; empty for Live.
 [[nodiscard]] std::string previewPlaceholder(const PreviewDecision& d);
 
 struct PreviewSize {
@@ -61,7 +54,7 @@ struct PreviewView {
     std::uint64_t texture = 0; // an ImGui texture id
     std::uint32_t width = 0;   // its texels
     std::uint32_t height = 0;
-    PreviewSize frame;         // the project's output frame: the shape of the picture's place
+    PreviewSize frame;         // the shape of the picture's place: the output frame, or the projection window's
 };
 
 } // namespace avgen::ui::studio
