@@ -253,7 +253,7 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
         }
         carryReached_.push_back({report.entity, p.with, p.who.joint, p.from, surface});
         if (!surface.there) {
-            refuse("it is not shown at that second");
+            refuse("it is not shown at that second, or has no size");
             continue;
         }
         if (!surface.found) {

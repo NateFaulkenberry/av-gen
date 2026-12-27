@@ -332,6 +332,18 @@ bool Composition::shownForContacts(const CompositionNode& node, const world::His
         if (own < 0.5f) {
             return false;
         }
+        // As small as a size can be set is what a size of 0 comes to: it is not there.
+        glm::vec3 size = n->scaleParam != nullptr ? n->scaleParam->value() : n->transform.scale;
+        glm::vec3 least(0.0f);
+        if (n->scaleParam != nullptr) {
+            if (automation != nullptr) {
+                (void)automation->transformAt(*n->scaleParam, now, size);
+            }
+            least = {n->scaleParam->hardMin(0), n->scaleParam->hardMin(1), n->scaleParam->hardMin(2)};
+        }
+        if (glm::all(glm::lessThanEqual(size, least))) {
+            return false;
+        }
         n = n->parent.empty() ? nullptr : findNode(n->parent);
     }
     return true;
