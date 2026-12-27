@@ -380,7 +380,8 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
             continue;
         }
         c.older = !c.current;
-        const auto made = parseIsoTime(c.at);
+        c.madeAt = parseIsoTime(c.at);
+        const auto made = c.madeAt;
         const IterationWindow* owner = nullptr;
         if (const auto a = attached.find(c.job); a != attached.end()) {
             for (const IterationWindow& w : windows) {
@@ -429,12 +430,14 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         for (ResultGroup& g : groups) {
             if (!a.iteration.empty() && g.iteration == a.iteration) {
                 g.cards.push_back(a);
+                g.cards.back().madeAt = parseIsoTime(a.at);
                 placed = true;
                 break;
             }
         }
         if (!placed && a.reference) {
             other.cards.push_back(a); // a reference kept before any iteration here, or from an earlier session
+            other.cards.back().madeAt = parseIsoTime(a.at);
         }
     }
     if (filter == ResultFilter::ThisIteration) {
@@ -453,10 +456,8 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         if (a.review() && a.momentTime != b.momentTime) {
             return a.momentTime < b.momentTime;
         }
-        const auto ta = parseIsoTime(a.at);
-        const auto tb = parseIsoTime(b.at);
-        if (ta && tb && *ta != *tb) {
-            return *ta > *tb;
+        if (a.madeAt && b.madeAt && *a.madeAt != *b.madeAt) {
+            return *a.madeAt > *b.madeAt;
         }
         return a.job > b.job;
     };
@@ -464,6 +465,57 @@ std::vector<ResultGroup> groupResults(std::vector<ResultCard> cards, const std::
         std::stable_sort(g.cards.begin(), g.cards.end(), newestFirst);
     }
     return groups;
+}
+
+namespace {
+
+// The local calendar day, as a number that changes at local midnight.
+long localDay(std::chrono::system_clock::time_point now) {
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm local{};
+    localtime_r(&t, &local);
+    return (local.tm_year + 1900) * 1000L + local.tm_yday;
+}
+
+void addCard(std::string& key, const ResultCard& c) {
+    key += fmt::format("{}|{}|{}|{}|{}|{}|{}|{}|{}\n", c.job, c.title, c.at, c.iteration, c.image, c.video, c.author,
+                       c.present, c.current);
+}
+
+} // namespace
+
+const std::vector<ResultGroup>& ResultGroupCache::get(const Inputs& in, const std::function<std::vector<ResultCard>()>& cards) {
+    static const std::map<std::string, std::string> noSources;
+    static const std::map<std::string, ResultAttachment> noAttached;
+    static const std::vector<ResultCard> noCards;
+    static const std::vector<IterationWindow> noWindows;
+    const auto& windows = in.windows != nullptr ? *in.windows : noWindows;
+    const auto& sources = in.sources != nullptr ? *in.sources : noSources;
+    const auto& attached = in.attached != nullptr ? *in.attached : noAttached;
+    const auto& agentCards = in.agentCards != nullptr ? *in.agentCards : noCards;
+
+    std::string key = fmt::format("{}/{}/{}\n", in.outputsRevision, static_cast<int>(in.filter), localDay(in.now));
+    for (const IterationWindow& w : windows) {
+        key += fmt::format("w{}|{}|{}|{}\n", w.id, w.n, w.from.time_since_epoch().count(),
+                           w.to ? w.to->time_since_epoch().count() : -1);
+    }
+    for (const auto& [job, who] : sources) {
+        key += fmt::format("s{}|{}\n", job, who);
+    }
+    for (const auto& [job, a] : attached) {
+        key += fmt::format("a{}|{}|{}|{}\n", job, a.iteration, a.moment, a.time);
+    }
+    for (const ResultCard& c : agentCards) {
+        addCard(key, c);
+    }
+    if (have_ && key == key_) {
+        return groups_;
+    }
+    groups_ = groupResults(cards(), windows, in.filter, sources, attached, agentCards);
+    key_ = std::move(key);
+    have_ = true;
+    ++regroups_;
+    return groups_;
 }
 
 } // namespace avgen::ui::workspace

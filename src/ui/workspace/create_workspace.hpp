@@ -162,7 +162,7 @@ public:
     // status line under the composer; an iteration's outcome as Details shows it; every delegation row opened.
     void setDraft(const std::string& text);
     [[nodiscard]] std::string draft() const { return draft_; }
-    [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); }
+    [[nodiscard]] std::vector<ResultGroup> results() const { return resultGroups(ResultFilter::Everything); } // a copy
     void showChanges(const std::string& role) {
         detailsOpen_ = true;
         changesFilter_ = role;
@@ -239,7 +239,10 @@ private:
     void drawResults();
     void drawResultsMenu(const std::string& whyNoReview);
     void drawCard(const ResultCard& card, float width);
-    [[nodiscard]] std::vector<ResultGroup> resultGroups(ResultFilter filter) const;
+    // The groups for a filter, kept between frames: made again only when what they are made from changed.
+    [[nodiscard]] const std::vector<ResultGroup>& resultGroups(ResultFilter filter) const;
+    mutable std::array<ResultGroupCache, 4> groupCaches_;
+    std::uint64_t outputsRevision_ = 0; // bumps whenever outputs_ is replaced or cleared
     // The reference pictures read from the project folder, kept for a second between reads (resultGroups runs every frame).
     mutable std::filesystem::path referenceFolder_;
     mutable std::chrono::steady_clock::time_point referencesRead_{};
