@@ -479,6 +479,12 @@ public:
     [[nodiscard]] static std::string snapshotText(AutosaveSnapshot snapshot);
     // ADR-3356: the one worker that looks at private copies of this project off the thread that draws.
     [[nodiscard]] OfflineWorker& offlineWorker() { return *offlineWorker_; }
+    // ADR-3356: told every frame whether a show runs: the kept engine (about 1.6 GB on a big project) is let go of then.
+    void noteShowState(bool active) {
+        if (active) {
+            offlineWorker_->release();
+        }
+    }
     // ADR-3233: the latest scan of what touches what in this project (app/contact_scan.hpp).
     [[nodiscard]] const std::shared_ptr<ContactScans>& contactScans() const { return contactScans_; }
     // Restores the assets first (a missing one is a warning, see projectWarnings()), then the

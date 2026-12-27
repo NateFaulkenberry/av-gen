@@ -313,7 +313,7 @@ public:
     // it (a bare context, a test) `look` runs the work here, on a private worker state, and returns its answer.
     void setCanOffload(bool on) { canOffload_ = on; }
     [[nodiscard]] ToolResult look(OffloadFn fn) {
-        if (canOffload_) {
+        if (canOffload_ && !app::offline::runInline()) {
             offload_ = std::move(fn);
             return ToolResult::ok(nlohmann::json::object(), "looking at the project");
         }

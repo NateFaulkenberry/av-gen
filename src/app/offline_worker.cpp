@@ -26,6 +26,18 @@ std::atomic<std::int64_t> gTestDelayMs{0};
 
 void setTestDelay(std::chrono::milliseconds delay) { gTestDelayMs.store(delay.count(), std::memory_order_relaxed); }
 
+std::atomic<std::int64_t> gKeepForMs{10'000};
+
+std::atomic<bool> gRunInline{false};
+
+void setRunInline(bool on) { gRunInline.store(on, std::memory_order_relaxed); }
+
+bool runInline() { return gRunInline.load(std::memory_order_relaxed); }
+
+void setKeepFor(std::chrono::milliseconds keep) { gKeepForMs.store(keep.count(), std::memory_order_relaxed); }
+
+std::chrono::milliseconds keepFor() { return std::chrono::milliseconds(gKeepForMs.load(std::memory_order_relaxed)); }
+
 std::chrono::milliseconds testDelay() { return std::chrono::milliseconds(gTestDelayMs.load(std::memory_order_relaxed)); }
 
 } // namespace offline
@@ -138,12 +150,12 @@ struct OfflineWorker::State {
     bool stopping = false;
     bool finished = false; // the thread has left its loop
     bool dropViews = false; // retire(): free the kept engine before the next job
+    std::atomic<bool> kept{false}; // an engine is held (written by the worker thread)
     OfflineViews views;     // the worker thread's alone; the reads in holding() and built() are for tests, at rest
     std::thread thread;
 };
 
 namespace {
-constexpr auto kKeepFor = std::chrono::seconds(30);
 } // namespace
 
 OfflineWorker::OfflineWorker() : state_(std::make_shared<State>()) {}
@@ -216,6 +228,17 @@ std::shared_ptr<OfflineJob> OfflineWorker::submit(std::function<void(OfflineEnv&
     return job;
 }
 
+bool OfflineWorker::kept() const { return state_->kept.load(std::memory_order_relaxed); }
+
+void OfflineWorker::release() {
+    if (!kept()) {
+        return;
+    }
+    const std::lock_guard lock(state_->mutex);
+    state_->dropViews = true;
+    state_->wake.notify_all();
+}
+
 void OfflineWorker::retire() {
     const std::lock_guard lock(state_->mutex);
     for (const auto& job : state_->queue) {
@@ -235,11 +258,10 @@ std::size_t OfflineWorker::pending() const {
 
 bool OfflineWorker::holding() const {
     const std::lock_guard lock(state_->mutex);
-    return !state_->running && state_->views.holding();
+    return !state_->running && state_->kept.load(std::memory_order_relaxed);
 }
 
 std::uint64_t OfflineWorker::built() const {
-    const std::lock_guard lock(state_->mutex);
     return state_->views.built();
 }
 
@@ -247,29 +269,43 @@ void OfflineWorker::run(std::shared_ptr<State> st) {
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0); // one below the window's thread
 #endif
+    // The kept engine is freed here, outside the lock: it is a large allocation and releasing it must not hold up a
+    // caller that is only asking whether the worker is busy.
+    const auto drop = [&] {
+        st->views.clear();
+        st->kept.store(false, std::memory_order_relaxed);
+    };
     while (true) {
         std::shared_ptr<OfflineJob> job;
+        bool dropNow = false;
         {
             std::unique_lock lock(st->mutex);
-            if (!st->wake.wait_for(lock, kKeepFor, [&] { return st->stopping || st->dropViews || !st->queue.empty(); })) {
-                st->views.clear(); // idle for a while: the engine's memory goes back
-                continue;
+            const bool woke = st->wake.wait_for(lock, offline::keepFor(),
+                                                [&] { return st->stopping || st->dropViews || !st->queue.empty(); });
+            if (!woke) {
+                dropNow = true; // idle for a while: the engine's memory goes back
+            } else {
+                dropNow = std::exchange(st->dropViews, false);
             }
-            if (st->dropViews) {
-                st->views.clear();
-                st->dropViews = false;
+            if (!dropNow && woke && !st->stopping && !st->queue.empty()) {
+                job = std::move(st->queue.front());
+                st->queue.pop_front();
+                st->running = job;
             }
+        }
+        if (dropNow) {
+            drop();
+        }
+        {
+            const std::lock_guard lock(st->mutex);
             if (st->stopping) {
                 st->finished = true;
                 st->idle.notify_all();
                 return;
             }
-            if (st->queue.empty()) {
-                continue;
-            }
-            job = std::move(st->queue.front());
-            st->queue.pop_front();
-            st->running = job;
+        }
+        if (!job) {
+            continue;
         }
         if (!job->cancelled()) {
             OfflineEnv env{job->control_, st->views};
@@ -281,14 +317,16 @@ void OfflineWorker::run(std::shared_ptr<State> st) {
             }
         }
         job->work_ = nullptr; // what it captured (a copy of the project) is freed here, not by the caller
+        bool dropAfter = false;
         {
             const std::lock_guard lock(st->mutex);
             st->running = nullptr;
-            if (st->dropViews) {
-                st->views.clear();
-                st->dropViews = false;
-            }
+            dropAfter = std::exchange(st->dropViews, false);
         }
+        if (dropAfter) {
+            drop();
+        }
+        st->kept.store(st->views.holding(), std::memory_order_relaxed);
         finish(*job);
     }
 }

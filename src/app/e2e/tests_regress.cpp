@@ -19,6 +19,8 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include "core/log.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -2863,14 +2865,16 @@ void addRegressTests(std::vector<TestDef>& out) {
             .frames("the picture loads", 40)
             .step("the look at the scene takes 3 s", [](Driver&) {
                 app::offline::setTestDelay(std::chrono::milliseconds(3000));
+                // AVGEN_E2E_PICK_INLINE=1: the look is made on the frame thread, as before the worker; this test must go red.
+                app::offline::setRunInline(std::getenv("AVGEN_E2E_PICK_INLINE") != nullptr);
                 return StepResult::done();
             })
             .step("Space + drag, timing every frame",
                   [stageRect, timing](Driver& d) -> StepResult {
                       const auto now = std::chrono::steady_clock::now();
                       Timing& w = *timing;
-                      if (w.started) {
-                          w.worstMs = std::max(w.worstMs, std::chrono::duration<double, std::milli>(now - w.last).count());
+                      if (!w.started) {
+                          d.resetWorstFrame(); // the window starts here: the frames from the drag on
                       }
                       w.started = true;
                       w.last = now;
@@ -2891,6 +2895,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                           return StepResult::running("dragging");
                       }
                       ++w.framesAfterDrag;
+                      w.worstMs = d.worstFrameMs(); // the longest FRAME since the drag began, not the time between steps
                       if (w.fieldAtFrame < 0 && d.create()->notes().composing()) {
                           w.fieldAtFrame = w.framesAfterDrag;
                       }
@@ -2918,6 +2923,7 @@ void addRegressTests(std::vector<TestDef>& out) {
                    })
             .cleanup("no delay", [](Driver&) {
                 app::offline::setTestDelay(std::chrono::milliseconds(0));
+                app::offline::setRunInline(false);
                 return StepResult::done();
             })
             .key("close the note", "Escape")

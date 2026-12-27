@@ -401,3 +401,41 @@ TEST_CASE("Measure: what a look costs on a big project", "[offline-measure][.]")
     caller.join();
     std::printf("MEASURE while a different-moment look ran: %d camera.get calls served, worst %.1f ms\n", served, worst);
 }
+
+TEST_CASE("The kept engine is let go of: after a short idle time, when a show starts, on close, and before a validation builds its own",
+          "[offline][adr3356]") {
+    const auto waitFor = [](auto done) {
+        const auto until = std::chrono::steady_clock::now() + 5s;
+        while (!done() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(5ms);
+        }
+        return done();
+    };
+    Rig rig;
+    auto& worker = rig.engine.offlineWorker();
+    REQUIRE(rig.probe(1.0).success);
+    REQUIRE(waitFor([&] { return worker.holding(); }));
+    // A show starts: released.
+    rig.engine.noteShowState(false);
+    CHECK(worker.holding());
+    rig.engine.noteShowState(true);
+    CHECK(waitFor([&] { return !worker.holding(); }));
+    // The project is closed or replaced: released.
+    REQUIRE(rig.probe(1.0).success);
+    REQUIRE(waitFor([&] { return worker.holding(); }));
+    rig.engine.newProject();
+    CHECK(waitFor([&] { return !worker.holding(); }));
+    // A validation builds an engine of its own: the kept one goes first, so two are never alive together.
+    REQUIRE(rig.engine.loadFile(helixScene()).has_value());
+    REQUIRE(rig.probe(1.0).success);
+    REQUIRE(waitFor([&] { return worker.holding(); }));
+    REQUIRE(rig.s->call("project.validate", json::object()).success);
+    CHECK(waitFor([&] { return !worker.holding(); }));
+    // Idle for a short while: released (the time is 10 s in a run; shortened here).
+    app::offline::setKeepFor(150ms);
+    struct Restore {
+        ~Restore() { app::offline::setKeepFor(10'000ms); }
+    } restore;
+    REQUIRE(rig.probe(1.0).success);
+    CHECK(waitFor([&] { return !worker.holding(); }));
+}

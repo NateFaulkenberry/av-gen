@@ -32,6 +32,12 @@ namespace offline {
 // A pause at the start of the worker's work, for tests of a slow project (zero, off, in a build a person runs).
 void setTestDelay(std::chrono::milliseconds delay);
 [[nodiscard]] std::chrono::milliseconds testDelay();
+// For tests that prove a fault is caught: run a look on the calling thread, as before the worker (off in a run).
+void setRunInline(bool on);
+[[nodiscard]] bool runInline();
+// How long the kept engine is held with nothing asking for it (10 s; a test shortens it).
+void setKeepFor(std::chrono::milliseconds keep);
+[[nodiscard]] std::chrono::milliseconds keepFor();
 
 } // namespace offline
 
@@ -63,12 +69,12 @@ public:
     // The frame time the engine returned by the last acquire() was updated at.
     [[nodiscard]] const FrameTime& frameTime() const { return frame_; }
     // How many engines were built since the start (a test counts them).
-    [[nodiscard]] std::uint64_t built() const { return built_; }
+    [[nodiscard]] std::uint64_t built() const { return built_.load(std::memory_order_relaxed); }
 
 private:
     struct Entry;
     std::unique_ptr<Entry> entry_;
-    std::uint64_t built_ = 0;
+    std::atomic<std::uint64_t> built_{0};
     FrameTime frame_{};
 };
 
@@ -117,6 +123,10 @@ public:
                                                      bool person);
     // The project is closed or another is open: every job stops and the kept engine is freed.
     void retire();
+    // The kept engine is freed as soon as no look is using it (a show has started). A look that runs is not stopped.
+    void release();
+    // Whether an engine is kept now: an atomic read, cheap enough for every frame.
+    [[nodiscard]] bool kept() const;
     // How many jobs are waiting or running.
     [[nodiscard]] std::size_t pending() const;
     // The kept engine and the count of engines built (for tests), read when the worker is idle.

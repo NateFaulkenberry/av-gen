@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <utility>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -425,7 +426,6 @@ private:
     std::chrono::steady_clock::time_point stepBegan_;
     int stepFrames_ = 0;
     double stepWorstFrameMs_ = 0.0;
-    std::chrono::steady_clock::time_point lastStepAt_;
     std::deque<std::vector<Input>> queue_;
     float pointerX_ = -1.0f;
     float pointerY_ = -1.0f;

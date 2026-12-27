@@ -2043,7 +2043,8 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 if (!file) {
                     return ToolResult::failure(file.error());
                 }
-                return ctx.look([file = *file, answer](app::OfflineEnv&) {
+                return ctx.look([file = *file, answer](app::OfflineEnv& env) {
+                    env.views.clear(); // one engine at a time: the kept look's goes before this one is built
                     return answer(validateProjectFile(file, file.string()));
                 });
             }
@@ -2052,7 +2053,8 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
             const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
             const fs::path copy = scratch->path / (stem.string() + ".json");
             auto document = std::make_shared<app::Engine::AutosaveSnapshot>(engine.recoveryDocument(copy));
-            return ctx.look([scratch, copy, document, answer](app::OfflineEnv&) {
+            return ctx.look([scratch, copy, document, answer](app::OfflineEnv& env) {
+                env.views.clear(); // one engine at a time: the kept look's goes before this one is built
                 const std::string text = app::Engine::snapshotText(std::move(*document));
                 *document = {};
                 if (auto r = api::writeFileAtomic(copy, text); !r) {

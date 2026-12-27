@@ -1801,6 +1801,7 @@ void Application::serviceOperatorSession() {
         operatorPoller_->correctShowActive((host_ != nullptr ? host_->local().showState() : currentShowState()).active)) {
         (void)store_->applyInfo(*operatorPoller_->latest());
     }
+    engine_->noteShowState(store_->show.active || store_->show.performanceMode); // ADR-3356: no kept copy beside a show
     (void)store_->noteEngineGeneration(engine_->projectGeneration());
     (void)store_->syncSelection(); // ADR-2364: last frame's direct writes (the pick, the editor, an undo)
     if (jobFeed_.refresh(/*relistAll=*/polled)) {
