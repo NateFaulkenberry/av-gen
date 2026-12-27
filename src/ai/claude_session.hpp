@@ -140,7 +140,7 @@ struct ClaudeSessionConfig {
                                                        const std::optional<std::filesystem::path>& agentsFile = std::nullopt,
                                                        const std::filesystem::path& settingsFile = {});
 // settings.json's text: no other Claude Code session of the person's may write to this one.
-[[nodiscard]] std::string claudeSettings();
+[[nodiscard]] std::string claudeSettings(const std::string& takeGuard = {});
 // mcp.json's text: the one `avgen` server entry running the relay against `socket`, the ticket in its env block.
 [[nodiscard]] std::string claudeMcpConfig(const ClaudeSessionConfig& config, const std::filesystem::path& socket,
                                           const std::string& ticket);
