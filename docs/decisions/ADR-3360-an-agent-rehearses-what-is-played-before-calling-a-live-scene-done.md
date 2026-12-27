@@ -57,7 +57,15 @@ value moving steadily that is still one or two frames later: an eased stop slows
 one. **`holdsStillAfter`** says nothing driven still moves in the last 2 s, 3 s after the playing ended. Animation a
 scene does on its own, which no route or key drives, is not seen.
 
+## Pictures
+
+Each is drawn as ordinary render jobs, one engine at a time in slices, and read on a worker: the loudest moment and
+every mapped key held, each with and without the keys (share near white); one key per distinct set of targets, at most
+16 and the most different first, to find changes the picture does not show, the other keys named; and 4 s at 30 fps,
+small, for brightness jumps between frames and a contact sheet. Frame time is not measured: `loudest.values` is for the
+performance tools.
+
 ## Not yet
 
-Replaying a recorded take's notes, short clips, curves over time,
-scene switches, too-bright checks with every key down, and whether neighbouring keys look different in the picture.
+Replaying a recorded take's notes, curves over time, scene switches, and whether neighbouring keys look different in the
+picture.

@@ -351,14 +351,14 @@ namespace {
 // ADR-3360: the rehearsal's GPU half -- the strongest moment with the notes, then the same moment without them, each a
 // capture of a fresh copy that the few seconds before it were played into. The first copy is gone before the second is
 // loaded (off this thread).
+// The takes of a rehearsal, one engine at a time, then their frames put together on a worker.
 class RehearsalJob final : public api::GpuRenderJob {
 public:
     using Load = std::function<Result<std::unique_ptr<api::GpuRenderJob>>()>;
-    RehearsalJob(json report, std::unique_ptr<api::GpuRenderJob> with, Load without, fs::path withFrame,
-                 fs::path withoutFrame, fs::path withFile, fs::path withoutFile)
-        : report_(std::move(report)), job_(std::move(with)), without_(std::move(without)),
-          withFrame_(std::move(withFrame)), withoutFrame_(std::move(withoutFrame)), withFile_(std::move(withFile)),
-          withoutFile_(std::move(withoutFile)) {}
+    RehearsalJob(json report, RehearsalPictures pictures, std::unique_ptr<api::GpuRenderJob> first,
+                 std::vector<Load> rest, fs::path staging, fs::path picture)
+        : report_(std::move(report)), pictures_(std::move(pictures)), job_(std::move(first)), rest_(std::move(rest)),
+          staging_(std::move(staging)), picture_(std::move(picture)) {}
 
     Result<void> start(const api::CompileWaitFn& onCompileWait) override {
         compile_ = onCompileWait;
@@ -369,14 +369,17 @@ public:
         return job_ ? job_->startSlice(onCompileWait, budgetSeconds) : Result<bool>{true};
     }
     bool step(double budgetSeconds) override {
-        if (comparing_.valid()) { // the pictures are compared on a worker, and looked in on here
+        if (comparing_.valid()) { // the pictures are read on a worker, and looked in on here
             if (cancelled_) {
                 return true; // not waited for: the host keeps the job until replaying() is false
             }
             if (comparing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 return false;
             }
-            finishPictures(comparing_.get());
+            ConcludedPictures done = comparing_.get();
+            report_ = std::move(done.report);
+            extra_ = std::move(done.files);
+            first_.error = done.error;
             return true;
         }
         if (cancelled_) {
@@ -414,21 +417,19 @@ public:
         }
         const api::GpuJobOutcome out = job_->outcome();
         job_.reset();
-        if (without_) {
-            first_ = out;
-            if (!first_.error.empty() || first_.cancelled) {
-                return true;
-            }
-            loading_ = std::async(std::launch::async, std::move(without_));
-            without_ = nullptr;
-            return false;
+        if (next_ == 0) {
+            first_ = out; // the outcome the job's record carries: the picture asked for
         }
         if (!out.error.empty() || out.cancelled) {
             first_.error = out.error;
             first_.cancelled = out.cancelled;
             return true;
         }
-        comparing_ = comparePictures(withFrame_, withoutFrame_, withoutFile_);
+        if (next_ < rest_.size()) {
+            loading_ = std::async(std::launch::async, std::move(rest_[next_++]));
+            return false;
+        }
+        comparing_ = concludePictures(report_, pictures_, staging_, picture_);
         return false;
     }
     void cancel() override {
@@ -436,7 +437,8 @@ public:
         if (job_) {
             job_->cancel();
         }
-        without_ = nullptr;
+        rest_.clear();
+        next_ = 0;
     }
     void interrupt() override {
         if (job_) {
@@ -459,34 +461,25 @@ public:
         api::GpuJobOutcome out = first_;
         out.cancelled = out.cancelled || cancelled_;
         out.rehearsal = report_;
-        out.extraOutputs = {withoutFile_};
+        out.extraOutputs = extra_;
         return out;
     }
     std::optional<api::GpuJobRefusal> refusal() const override { return job_ ? job_->refusal() : std::nullopt; }
 
 private:
-    void finishPictures(const ComparedPictures& compared) {
-        if (!compared.error.empty()) {
-            first_.error = compared.error;
-            return;
-        }
-        report_["pictures"] =
-            json{{"with", withFile_.string()},
-                 {"without", withoutFile_.string()},
-                 {"differingPixels",
-                  compared.differing ? json(std::round(*compared.differing * 1000.0) / 1000.0) : json(nullptr)}};
-    }
-
     json report_;
+    RehearsalPictures pictures_;
     std::unique_ptr<api::GpuRenderJob> job_;
-    Load without_;
+    std::vector<Load> rest_;
+    std::size_t next_ = 0;
     std::future<Result<std::unique_ptr<api::GpuRenderJob>>> loading_;
-    std::future<ComparedPictures> comparing_;
+    std::future<ConcludedPictures> comparing_;
     api::CompileWaitFn compile_;
     api::GpuJobOutcome first_;
+    std::vector<fs::path> extra_;
     bool started_ = true; // the host starts the first one
     bool cancelled_ = false;
-    fs::path withFrame_, withoutFrame_, withFile_, withoutFile_;
+    fs::path staging_, picture_;
 };
 
 } // namespace
@@ -496,44 +489,45 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(con
     if (!analysed) {
         return std::unexpected(analysed.error());
     }
-    fs::path without = q.file;
-    without.replace_filename(q.file.stem().string() + "-without" + q.file.extension().string());
-    if (!q.rehearsal->value("capture", true) || analysed->captureEvents.empty()) {
+    if (analysed->pictures.takes.empty()) {
         return std::unique_ptr<api::GpuRenderJob>(std::make_unique<RehearsalJob>(
-            std::move(analysed->report), nullptr, nullptr, fs::path{}, fs::path{}, q.file, without));
+            std::move(analysed->report), RehearsalPictures{}, nullptr, std::vector<RehearsalJob::Load>{}, fs::path{},
+            q.file));
     }
-    api::RenderRequest frame = q;
-    frame.rehearsal = nullptr;
-    frame.stop = nullptr;
-    frame.fps = kRehearsalFps;
-    frame.startSeconds = std::floor(analysed->captureSeconds * kRehearsalFps + 0.5) / kRehearsalFps;
-    frame.endSeconds = frame.startSeconds + 1.0 / kRehearsalFps;
-    frame.history = api::RenderHistory::Play;
-    api::RenderRequest rest = frame;
-    rest.outputDir = q.outputDir / "without";
-    const auto load = [this, sound = analysed->sound, soundStart = analysed->captureSoundStart](
-                          const api::RenderRequest& request, std::vector<RehearsalEvent> events)
+    const auto load = [this, q, sound = analysed->sound](const RehearsalTake& take)
         -> Result<std::unique_ptr<api::GpuRenderJob>> {
-        auto made = create(request);
+        if (q.stop && q.stop->load()) {
+            return fail("the rehearsal was stopped");
+        }
+        api::RenderRequest frames = q;
+        frames.rehearsal = nullptr;
+        frames.stop = nullptr;
+        frames.outputDir = rehearsalTakeDir(q.outputDir, take.name);
+        frames.fps = take.fps;
+        frames.startSeconds = std::floor(take.start * take.fps + 0.5) / take.fps;
+        frames.endSeconds = frames.startSeconds + static_cast<double>(take.frames) / take.fps;
+        frames.history = api::RenderHistory::Play;
+        if (take.width > 0 && static_cast<std::uint32_t>(take.width) < q.width) {
+            frames.width = static_cast<std::uint32_t>(take.width);
+            frames.height = std::max(2u, static_cast<std::uint32_t>(take.width) * q.height / q.width & ~1u);
+        }
+        auto made = create(frames);
         if (made) {
-            static_cast<GpuJob&>(**made).rehearse(std::move(events), sound, soundStart);
+            static_cast<GpuJob&>(**made).rehearse(take.events, sound, take.soundStart);
         }
         return made;
     };
-    auto with = load(frame, analysed->captureEvents);
-    if (!with) {
-        return std::unexpected(with.error());
+    auto first = load(analysed->pictures.takes.front());
+    if (!first) {
+        return std::unexpected(first.error());
     }
-    const fs::path withFrame = frame.outputDir / "frame_000000.png";
-    const fs::path withoutFrame = rest.outputDir / "frame_000000.png";
-    RehearsalJob::Load later = [load, rest, stop = q.stop]() -> Result<std::unique_ptr<api::GpuRenderJob>> {
-        if (stop && stop->load()) {
-            return fail("the rehearsal was stopped");
-        }
-        return load(rest, {});
-    };
+    std::vector<RehearsalJob::Load> rest;
+    for (std::size_t i = 1; i < analysed->pictures.takes.size(); ++i) {
+        rest.push_back([load, one = analysed->pictures.takes[i]] { return load(one); });
+    }
     return std::unique_ptr<api::GpuRenderJob>(std::make_unique<RehearsalJob>(
-        std::move(analysed->report), std::move(*with), std::move(later), withFrame, withoutFrame, q.file, without));
+        std::move(analysed->report), std::move(analysed->pictures), std::move(*first), std::move(rest), q.outputDir,
+        q.file));
 }
 
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::RenderRequest& q) {

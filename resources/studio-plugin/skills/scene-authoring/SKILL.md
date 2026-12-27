@@ -330,7 +330,9 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
    their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
    limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
-   after a phrase. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
+   did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set
+   `loudest.values`, run `performance.profile_scene`, and set them back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
    timing.
 
 ### Playing a scene from a keyboard

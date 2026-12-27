@@ -3,6 +3,8 @@
 
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "app/offline_engine.hpp"
+#include "core/time.hpp"
 #include "app/rehearsal.hpp"
 #include "assets/image.hpp"
 #include "audio/audio_file.hpp"
@@ -19,6 +21,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -231,22 +234,6 @@ TEST_CASE("the share of a picture that differs", "[rehearsal]") {
     CHECK(*share == 1.0 / 16.0);
 }
 
-TEST_CASE("the pictures are compared off the thread that steps the job", "[rehearsal]") {
-    const fs::path dir = fs::weakly_canonical(testsupport::processTempDir()) / "compared";
-    fs::create_directories(dir);
-    std::vector<std::uint8_t> a(16 * 4, 40), b = a;
-    b[0] = 200;
-    REQUIRE(assets::writePng(dir / "a.png", 4, 4, a).has_value());
-    REQUIRE(assets::writePng(dir / "b.png", 4, 4, b).has_value());
-    auto running = app::comparePictures(dir / "a.png", dir / "b.png", dir / "out" / "without.png");
-    const app::ComparedPictures done = running.get();
-    CHECK(done.ranOn != std::this_thread::get_id());
-    CHECK(done.error.empty());
-    CHECK(done.differing == std::optional<double>(1.0 / 16.0));
-    CHECK(bytes(dir / "out" / "without.png") == bytes(dir / "b.png"));
-}
-
-// ---- step 2: sound, and whole phrases ----------------------------------------------------------------------------
 
 TEST_CASE("a phrase plays against sound, and what the sound does is not counted as the keys", "[rehearsal]") {
     Rig rig;
@@ -414,4 +401,129 @@ TEST_CASE("a phrase says when growth hits its limit dead, and when the scene the
     report = rig.rehearse(request);
     INFO(report.dump(2));
     CHECK(report.at("motion").at("holdsStillAfter") == false);
+}
+
+// ---- the pictures: too bright, flashing, hidden changes, the clip ------------------------------------------------
+
+namespace {
+
+void frame(const fs::path& dir, int index, std::uint8_t level, int bright = 0) {
+    std::vector<std::uint8_t> pixels(8 * 8 * 4, level);
+    for (int i = 0; i < bright * 4; ++i) {
+        pixels[static_cast<std::size_t>(i)] = 255;
+    }
+    fs::create_directories(dir);
+    REQUIRE(assets::writePng(dir / fmt::format("frame_{:06}.png", index), 8, 8, pixels).has_value());
+}
+
+} // namespace
+
+TEST_CASE("the pictures say what is near white, what flashes and what cannot be seen", "[rehearsal]") {
+    const fs::path root = fs::weakly_canonical(testsupport::processTempDir()) / "concluded";
+    fs::remove_all(root);
+    const fs::path staging = root / "staging", picture = root / "out" / "strongest.png";
+    app::RehearsalPictures pictures;
+    for (const char* name : {"strongest", "strongest-without", "all-keys", "all-keys-without"}) {
+        pictures.takes.push_back({.name = name});
+        frame(app::rehearsalTakeDir(staging, name), 0, 40, std::string(name) == "all-keys" ? 16 : 0);
+    }
+    // Two keys probed: the second changes nothing anybody can see.
+    for (const char* name : {"hidden", "hidden-without"}) {
+        pictures.takes.push_back({.name = name, .frames = 2, .fps = 10.0});
+    }
+    frame(app::rehearsalTakeDir(staging, "hidden"), 0, 40, 8);
+    frame(app::rehearsalTakeDir(staging, "hidden"), 1, 40);
+    frame(app::rehearsalTakeDir(staging, "hidden-without"), 0, 40);
+    frame(app::rehearsalTakeDir(staging, "hidden-without"), 1, 40);
+    pictures.probes = {{{60}, 0}, {{62, 63}, 1}};
+    pictures.notJudged = {70};
+    pictures.takes.push_back({.name = "clip", .frames = 12, .fps = 30.0});
+    for (int i = 0; i < 12; ++i) {
+        frame(app::rehearsalTakeDir(staging, "clip"), i, i == 6 ? 200 : 40);
+    }
+    auto running = app::concludePictures({{"judged", 1}}, pictures, staging, picture);
+    const app::ConcludedPictures done = running.get();
+    INFO(done.report.dump(2));
+    CHECK(done.ranOn != std::this_thread::get_id());
+    CHECK(done.error.empty());
+    const json& r = done.report;
+    CHECK(r.at("judged") == 1);
+    CHECK(r.at("bright").at("everyKeyHeld").get<double>() == 0.25);
+    CHECK(r.at("bright").at("everyKeyHeldWithoutKeys").get<double>() == 0.0);
+    CHECK(r.at("flashing").at("largestStep").get<double>() == 160.0);
+    CHECK(r.at("flashing").at("steps") == 2); // up and down again
+    CHECK(r.at("hidden").at("keys") == json::array({62, 63}));
+    CHECK(r.at("hidden").at("judged") == 3);
+    CHECK(r.at("hidden").at("notJudged") == json::array({70}));
+    CHECK(fs::exists(fs::path(r.at("clip").at("contactSheet").get<std::string>())));
+    CHECK(fs::exists(fs::path(r.at("bright").at("everyKeyHeldPicture").get<std::string>())));
+    CHECK(fs::exists(root / "out" / "strongest-without.png"));
+    CHECK(r.at("pictures").at("differingPixels") == 0.0);
+    // A take that drew nothing is said, not passed over.
+    fs::remove_all(app::rehearsalTakeDir(staging, "clip"));
+    CHECK_FALSE(app::concludePictures(json::object(), pictures, staging, picture).get().error.empty());
+}
+
+TEST_CASE("a rehearsal plans its pictures: every key held, one probe per set of targets, and names the rest", "[rehearsal]") {
+    Rig rig;
+    json names = json::array();
+    for (int i = 0; i < 20; ++i) {
+        names.push_back(fmt::format("k{}", i));
+    }
+    rig.ok("signal.create_source", {{"kind", "macro"},
+                                    {"name", "k"},
+                                    {"settings", {{"knobs", [&] {
+                                                       json knobs = json::array();
+                                                       for (const auto& n : names) {
+                                                           knobs.push_back({{"name", n}, {"default", 0.0}});
+                                                       }
+                                                       return knobs;
+                                                   }()}}}});
+    // 18 keys move their own target; two more move what the first does.
+    const std::vector<std::string> targets{
+        "camera/fov", "camera/lens/focalLength", "scene/volumeEmission", "scene/volumeDensity", "scene/volumeJitter",
+        "camera/lens/aperture", "scene/volumeSteps", "scene/volumeMaxDistance"};
+    for (int i = 0; i < 20; ++i) {
+        rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 40 + i}, {"parameter", "macros/" + names[i].get<std::string>()}});
+        const int set = i >= 18 ? 0 : i;
+        rig.route("macro." + names[i].get<std::string>(), targets[static_cast<std::size_t>(set) % 8].c_str());
+        if (set >= 8) { // a second target makes the set its own
+            rig.route("macro." + names[i].get<std::string>(), targets[static_cast<std::size_t>(set / 8 + set % 7) % 8].c_str());
+        }
+    }
+    const fs::path at = rig.snapshot();
+    const auto made = app::analyseRehearsal(at, sweep(), nullptr);
+    REQUIRE(made.has_value());
+    const app::RehearsalPictures& p = made->pictures;
+    std::vector<std::string> takes;
+    for (const auto& t : p.takes) {
+        takes.push_back(t.name);
+    }
+    CHECK(takes == std::vector<std::string>{"strongest", "strongest-without", "all-keys", "all-keys-without", "hidden",
+                                            "hidden-without", "clip"});
+    CHECK(p.probes.size() <= 16);
+    CHECK(p.probes.size() >= 8);
+    std::set<int> seen(p.notJudged.begin(), p.notJudged.end());
+    for (const auto& probe : p.probes) {
+        for (const int k : probe.keys) {
+            CHECK(seen.insert(k).second);
+        }
+    }
+    CHECK(seen.size() == 20); // every key is judged or named
+    CHECK(made->report.at("loudest").at("values").contains("camera/fov"));
+}
+
+TEST_CASE("made-up playing arrives in a take drawn at ten frames a second", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    auto made = app::makeOfflineRenderEngine(rig.snapshot());
+    REQUIRE(made.has_value());
+    app::Engine& copy = **made;
+    app::RehearsalInput::install(copy, std::make_shared<app::RehearsalInput>(
+                                           std::vector<app::RehearsalEvent>{{0.5, 0x90, 60, 127}}));
+    FixedStepClock clock(10.0);
+    for (int f = 0; f < 12; ++f) {
+        copy.update(copy.tick(clock));
+    }
+    CHECK(copy.params().find("macros/a")->finalComponent(0) > 0.5f);
 }

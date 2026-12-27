@@ -83,7 +83,7 @@ void RehearsalInput::advance(Engine& engine, double seconds) {
         if (engine.liveSonic_.running()) {
             engine.liveSonic_.beginAt(take::kReplayOriginNs);
         }
-    } else if (seconds - last_ > 0.1) {
+    } else if (seconds - last_ > 0.15) {
         return; // a look ahead, not playing: the renderer asks what a later instant needs
     }
     last_ = seconds;
@@ -180,21 +180,202 @@ Result<double> pictureDifference(const std::filesystem::path& a, const std::file
     return static_cast<double>(differing) / static_cast<double>(first->data.size() / 4);
 }
 
-std::future<ComparedPictures> comparePictures(std::filesystem::path with, std::filesystem::path without,
-                                              std::filesystem::path beside) {
-    return std::async(std::launch::async, [with = std::move(with), without = std::move(without),
-                                           beside = std::move(beside)] {
-        ComparedPictures out;
-        out.ranOn = std::this_thread::get_id();
-        std::error_code ec;
-        std::filesystem::create_directories(beside.parent_path(), ec);
-        std::filesystem::copy_file(without, beside, std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec) {
-            out.error = "the picture without the notes could not be written";
-            return out;
+namespace {
+
+constexpr int kNearWhite = 240;   // of 255, in every channel
+constexpr double kUnseen = 0.0005; // a change in fewer pixels than this is one nobody sees
+constexpr double kFlash = 20.0;    // of 255: how much the whole picture's mean brightness jumps between two frames
+constexpr int kSheetColumns = 6, kSheetTiles = 48;
+
+Result<scene::TextureData> takeFrame(const std::filesystem::path& staging, const std::string& take, int index) {
+    auto image = assets::loadImage(rehearsalTakeDir(staging, take) / fmt::format("frame_{:06}.png", index), false);
+    if (!image || image->bytesPerPixel() != 4 || image->data.empty()) {
+        return fail("the pictures of the {} take were not drawn", take);
+    }
+    return image;
+}
+
+double nearWhite(const scene::TextureData& image) {
+    std::size_t white = 0;
+    for (std::size_t i = 0; i + 3 < image.data.size(); i += 4) {
+        white += image.data[i] >= kNearWhite && image.data[i + 1] >= kNearWhite && image.data[i + 2] >= kNearWhite ? 1 : 0;
+    }
+    return static_cast<double>(white) / static_cast<double>(image.data.size() / 4);
+}
+
+double differs(const scene::TextureData& a, const scene::TextureData& b) {
+    std::size_t differing = 0;
+    for (std::size_t i = 0; i + 3 < a.data.size() && i + 3 < b.data.size(); i += 4) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            if (std::abs(static_cast<int>(a.data[i + c]) - static_cast<int>(b.data[i + c])) > 8) {
+                ++differing;
+                break;
+            }
         }
-        if (const auto share = pictureDifference(with, without)) {
-            out.differing = *share;
+    }
+    return static_cast<double>(differing) / static_cast<double>(a.data.size() / 4);
+}
+
+double brightness(const scene::TextureData& image) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i + 3 < image.data.size(); i += 4) {
+        sum += 0.2126 * image.data[i] + 0.7152 * image.data[i + 1] + 0.0722 * image.data[i + 2];
+    }
+    return sum / static_cast<double>(image.data.size() / 4);
+}
+
+double round3(double x) { return std::round(x * 1000.0) / 1000.0; }
+
+Result<void> conclude(ConcludedPictures& out, const RehearsalPictures& pictures, const std::filesystem::path& staging,
+                      const std::filesystem::path& picture) {
+    const auto beside = [&](const char* suffix) {
+        std::filesystem::path p = picture;
+        p.replace_filename(picture.stem().string() + suffix + picture.extension().string());
+        return p;
+    };
+    std::error_code ec;
+    std::filesystem::create_directories(picture.parent_path(), ec);
+    const auto keep = [&](const std::string& take, const std::filesystem::path& as) -> Result<void> {
+        std::filesystem::copy_file(rehearsalTakeDir(staging, take) / "frame_000000.png", as,
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            return fail("the picture of the {} take could not be written", take);
+        }
+        out.files.push_back(as);
+        return {};
+    };
+    const auto take = [&](const std::string& name) -> const RehearsalTake* {
+        for (const RehearsalTake& t : pictures.takes) {
+            if (t.name == name) {
+                return &t;
+            }
+        }
+        return nullptr;
+    };
+    nlohmann::json bright;
+    const auto pair = [&](const std::string& name, const char* with, const char* without) -> Result<double> {
+        auto a = takeFrame(staging, name, 0);
+        auto b = takeFrame(staging, name + "-without", 0);
+        if (!a || !b) {
+            return std::unexpected(!a ? a.error() : b.error());
+        }
+        bright[with] = round3(nearWhite(*a));
+        bright[without] = round3(nearWhite(*b));
+        return differs(*a, *b);
+    };
+    if (take("strongest") != nullptr) {
+        auto share = pair("strongest", "loudest", "loudestWithoutKeys");
+        if (!share) {
+            return std::unexpected(share.error());
+        }
+        const std::filesystem::path without = beside("-without");
+        if (auto kept = keep("strongest-without", without); !kept) {
+            return kept;
+        }
+        out.report["pictures"] = nlohmann::json{{"with", picture.string()},
+                                                {"without", without.string()},
+                                                {"differingPixels", round3(*share)}};
+    }
+    if (take("all-keys") != nullptr) {
+        if (auto share = pair("all-keys", "everyKeyHeld", "everyKeyHeldWithoutKeys"); !share) {
+            return std::unexpected(share.error());
+        }
+        const std::filesystem::path held = beside("-all-keys");
+        if (auto kept = keep("all-keys", held); !kept) {
+            return kept;
+        }
+        bright["everyKeyHeldPicture"] = held.string();
+    }
+    if (!bright.is_null()) {
+        out.report["bright"] = std::move(bright);
+    }
+    if (take("hidden") != nullptr) {
+        std::vector<int> unseen;
+        std::size_t judged = 0;
+        for (const RehearsalProbe& probe : pictures.probes) {
+            auto a = takeFrame(staging, "hidden", probe.frame);
+            auto b = takeFrame(staging, "hidden-without", probe.frame);
+            if (!a || !b) {
+                return std::unexpected(!a ? a.error() : b.error());
+            }
+            judged += probe.keys.size();
+            if (differs(*a, *b) < kUnseen) {
+                unseen.insert(unseen.end(), probe.keys.begin(), probe.keys.end());
+            }
+        }
+        std::sort(unseen.begin(), unseen.end());
+        // "keys": they move something and the picture hardly differs: covered, off screen, or lost in a glow.
+        out.report["hidden"] = nlohmann::json{{"keys", unseen}, {"judged", judged}, {"notJudged", pictures.notJudged}};
+    }
+    if (const RehearsalTake* clip = take("clip"); clip != nullptr) {
+        std::vector<double> level;
+        std::vector<std::uint8_t> sheet;
+        std::uint32_t tileW = 0, tileH = 0;
+        const int tiles = std::min(clip->frames, kSheetTiles);
+        const int rows = (tiles + kSheetColumns - 1) / kSheetColumns;
+        int next = 0;
+        for (int f = 0; f < clip->frames; ++f) {
+            auto image = takeFrame(staging, "clip", f);
+            if (!image) {
+                return std::unexpected(image.error());
+            }
+            level.push_back(brightness(*image));
+            if (sheet.empty()) {
+                tileW = image->width;
+                tileH = image->height;
+                sheet.assign(static_cast<std::size_t>(tileW) * kSheetColumns * tileH * static_cast<std::size_t>(rows) * 4, 0);
+            }
+            for (; next < tiles && next * clip->frames / tiles == f; ++next) {
+                const std::size_t x = static_cast<std::size_t>(next % kSheetColumns) * tileW;
+                const std::size_t y = static_cast<std::size_t>(next / kSheetColumns) * tileH;
+                for (std::uint32_t row = 0; row < tileH; ++row) {
+                    std::copy_n(image->data.begin() + static_cast<std::ptrdiff_t>(row) * tileW * 4, tileW * 4,
+                                sheet.begin() + static_cast<std::ptrdiff_t>(((y + row) * tileW * kSheetColumns + x) * 4));
+                }
+            }
+        }
+        const std::filesystem::path sheetPath = beside("-sheet");
+        if (auto written = assets::writePng(sheetPath, tileW * kSheetColumns, tileH * static_cast<std::uint32_t>(rows), sheet);
+            !written) {
+            return std::unexpected(written.error());
+        }
+        out.files.push_back(sheetPath);
+        double largest = 0.0, at = 0.0;
+        int steps = 0;
+        for (std::size_t f = 1; f < level.size(); ++f) {
+            const double step = std::abs(level[f] - level[f - 1]);
+            steps += step > kFlash ? 1 : 0;
+            if (step > largest) {
+                largest = step;
+                at = static_cast<double>(f) / clip->fps;
+            }
+        }
+        out.report["clip"] = nlohmann::json{{"contactSheet", sheetPath.string()},
+                                            {"seconds", round3(static_cast<double>(clip->frames) / clip->fps)},
+                                            {"tiles", tiles}};
+        out.report["flashing"] = nlohmann::json{{"largestStep", std::round(largest)},
+                                                {"at", round3(at)},
+                                                {"steps", steps},
+                                                {"measuredAtFps", clip->fps}};
+    }
+    return {};
+}
+
+} // namespace
+
+std::filesystem::path rehearsalTakeDir(const std::filesystem::path& staging, const std::string& take) {
+    return take == "strongest" ? staging : staging / take;
+}
+
+std::future<ConcludedPictures> concludePictures(nlohmann::json report, RehearsalPictures pictures,
+                                                std::filesystem::path staging, std::filesystem::path picture) {
+    return std::async(std::launch::async, [report = std::move(report), pictures = std::move(pictures),
+                                           staging = std::move(staging), picture = std::move(picture)] {
+        ConcludedPictures out;
+        out.ranOn = std::this_thread::get_id();
+        out.report = report;
+        if (auto r = conclude(out, pictures, staging, picture); !r) {
+            out.error = r.error().message;
         }
         return out;
     });
@@ -826,6 +1007,146 @@ json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results
 
 } // namespace
 
+// The playing between two instants of a phrase, moved so that `from` falls after the lead (or left alone near the
+// start), with the sound at the same place: what is drawn hears and does what was judged.
+void window(const Phrase& phrase, const RehearsalSound& sound, double from, double to, RehearsalTake& take,
+            double& shift) {
+    shift = from > 0.0 ? kLeadSeconds - from : 0.0;
+    for (const Played& note : phrase.notes) {
+        if (note.at <= to && note.at + note.length >= from) {
+            take.events.push_back({std::max(note.at, from) + shift, static_cast<std::uint8_t>(0x90 | note.channel),
+                                   static_cast<std::uint8_t>(note.note), static_cast<std::uint8_t>(note.velocity)});
+            take.events.push_back({note.at + note.length + shift, static_cast<std::uint8_t>(0x80 | note.channel),
+                                   static_cast<std::uint8_t>(note.note), 0});
+        }
+    }
+    for (const RehearsalEvent& e : phrase.events) {
+        if ((e.status & 0xF0) >= 0xB0 && e.at <= to) { // knobs, pressure, the wheel, the pedal
+            take.events.push_back({std::max(0.0, e.at + shift), e.status, e.data1, e.data2});
+        }
+    }
+    const double loop = static_cast<double>(sound.frames()) / sound.sampleRate;
+    take.soundStart = std::fmod(std::fmod(-shift, loop) + loop, loop);
+}
+
+constexpr std::size_t kProbes = 16;
+
+// A take and the same instants with nothing played.
+void both(RehearsalPictures& pictures, RehearsalTake take) {
+    RehearsalTake without = take;
+    without.name += "-without";
+    without.events.clear();
+    pictures.takes.push_back(std::move(take));
+    pictures.takes.push_back(std::move(without));
+}
+
+// One key for each set of targets the keys move, the most different sets first.
+void probe(RehearsalPictures& pictures, const Phrase& phrase, const std::vector<NoteResult>& results) {
+    std::map<std::set<int>, std::vector<int>> sets; // what moved -> the keys that move it
+    std::map<int, int> channelOf;
+    std::set<int> every(phrase.keys.begin(), phrase.keys.end());
+    every.insert(phrase.keysNotTried.begin(), phrase.keysNotTried.end());
+    std::set<int> seen;
+    for (const NoteResult& r : results) {
+        const Played& note = phrase.notes[r.index];
+        every.insert(note.note);
+        channelOf[note.note] = note.channel;
+        const bool alone = note.sweepKey >= 0 || note.way == Way::Hard || (note.way == Way::Asked && note.retrigger < 0);
+        if (alone && !r.moved.empty() && seen.insert(note.note).second) {
+            sets[r.moved].push_back(note.note);
+        }
+    }
+    std::vector<const std::pair<const std::set<int>, std::vector<int>>*> left, chosen;
+    for (const auto& entry : sets) {
+        left.push_back(&entry);
+    }
+    const auto likeness = [](const std::set<int>& a, const std::set<int>& b) {
+        std::size_t shared = 0;
+        for (const int t : a) {
+            shared += b.count(t);
+        }
+        return static_cast<double>(shared) / static_cast<double>(a.size() + b.size() - shared);
+    };
+    while (!left.empty() && chosen.size() < kProbes) {
+        std::size_t best = 0;
+        double bestScore = -1e9;
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            double closest = 0.0;
+            for (const auto* c : chosen) {
+                closest = std::max(closest, likeness(left[i]->first, c->first));
+            }
+            const double score = chosen.empty() ? static_cast<double>(left[i]->first.size()) : 1.0 - closest;
+            if (score > bestScore) {
+                best = i;
+                bestScore = score;
+            }
+        }
+        chosen.push_back(left[best]);
+        left.erase(left.begin() + static_cast<std::ptrdiff_t>(best));
+    }
+    RehearsalTake take;
+    take.name = "hidden";
+    take.fps = 10.0; // a second a key; the playing still arrives frame by frame
+    take.width = 320;
+    take.start = kLeadSeconds;
+    std::set<int> judged;
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
+        const int key = chosen[i]->second.front();
+        const double down = kLeadSeconds + static_cast<double>(i);
+        const int channel = channelOf.count(key) != 0 ? channelOf.at(key) : 0;
+        take.events.push_back({down, static_cast<std::uint8_t>(0x90 | channel), static_cast<std::uint8_t>(key), 100});
+        take.events.push_back({down + 0.6, static_cast<std::uint8_t>(0x80 | channel), static_cast<std::uint8_t>(key), 0});
+        pictures.probes.push_back({chosen[i]->second, static_cast<int>(i) * 10 + 3});
+        judged.insert(chosen[i]->second.begin(), chosen[i]->second.end());
+    }
+    for (const int key : every) {
+        if (judged.count(key) == 0) {
+            pictures.notJudged.push_back(key);
+        }
+    }
+    if (!chosen.empty()) {
+        take.frames = static_cast<int>(chosen.size() - 1) * 10 + 4;
+        both(pictures, std::move(take));
+    }
+}
+
+void plan(RehearsalPictures& pictures, const Phrase& phrase, const RehearsalSound& sound, double moment,
+          const std::vector<std::pair<int, int>>& everyKey, const std::vector<RehearsalEvent>& everyKnob,
+          const std::vector<NoteResult>& results) {
+    // The busiest moment, with and without the playing: a few seconds' drawing wherever it is.
+    RehearsalTake strongest;
+    strongest.name = "strongest";
+    double shift = 0.0;
+    window(phrase, sound, std::max(0.0, moment - 2.0), moment, strongest, shift);
+    strongest.start = moment + shift;
+    both(pictures, std::move(strongest));
+
+    // Every mapped key down at once, hard, and every knob up: the brightest the hands can make it.
+    if (!everyKey.empty() || !everyKnob.empty()) {
+        RehearsalTake all;
+        all.name = "all-keys";
+        all.events = everyKnob;
+        for (const auto& [key, channel] : everyKey) {
+            all.events.push_back({kLeadSeconds, static_cast<std::uint8_t>(0x90 | channel),
+                                  static_cast<std::uint8_t>(key), 127});
+        }
+        all.start = kLeadSeconds + 0.75;
+        both(pictures, std::move(all));
+    }
+    probe(pictures, phrase, results);
+
+    // Four seconds round the busiest moment at a show's own rate, small.
+    RehearsalTake clip;
+    clip.name = "clip";
+    const double from = std::max(0.0, moment - 2.0);
+    window(phrase, sound, from, from + 4.0, clip, shift);
+    clip.start = from + shift;
+    clip.fps = 30.0;
+    clip.frames = 120;
+    clip.width = 240;
+    pictures.takes.push_back(std::move(clip));
+}
+
 Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, const json& request,
                                          const std::atomic<bool>* stop) {
     const bool sweep = request.contains("sweep") && request.at("sweep") != json(false);
@@ -888,6 +1209,25 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     auto rest = run(project, *phrase, {}, *sound, watch, false, engine, stop);
     if (!rest) {
         return std::unexpected(rest.error());
+    }
+    std::vector<std::pair<int, int>> everyKey; // note, channel
+    std::vector<RehearsalEvent> everyKnob;
+    {
+        std::set<int> added;
+        for (const control::MidiBinding* b : activeBindings(*engine)) {
+            const auto channel = static_cast<std::uint8_t>(std::max(b->channel, 0));
+            if (isNote(*b) && b->number >= 0) {
+                const int top = std::min(std::max(b->number, b->numberHigh), 127);
+                for (int n = b->number; n <= top; ++n) {
+                    if (added.insert(n).second) {
+                        everyKey.emplace_back(n, channel);
+                    }
+                }
+            } else if (b->kind == control::MidiBindKind::ControlChange && b->number >= 0 && b->number < 128) {
+                everyKnob.push_back({kLeadSeconds - 0.05, static_cast<std::uint8_t>(0xB0 | channel),
+                                     static_cast<std::uint8_t>(b->number), 127});
+            }
+        }
     }
     // What moved with no key down, and what was not judged.
     std::size_t notJudged = 0, onBeat = 0, moving = 0;
@@ -1124,34 +1464,32 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     report["notJudged"] = std::move(cannot);
 
     const auto strongest = std::max_element(score.begin(), score.end());
-    if (strongest != score.end() && *strongest > 0.0) {
-        const double moment = static_cast<double>(strongest - score.begin()) / kFps;
-        report["strongestAt"] = round2(moment - kLeadSeconds);
-        // Only the playing round it, so the picture is a few seconds' drawing wherever the moment is.
-        const double from = std::max(0.0, moment - 2.0);
-        const double shift = from > 0.0 ? kLeadSeconds - from : 0.0;
-        for (const Played& note : phrase->notes) {
-            if (note.at <= moment && note.at + note.length >= from) {
-                const double on = std::max(note.at, from) + shift;
-                out.captureEvents.push_back({on, static_cast<std::uint8_t>(0x90 | note.channel),
-                                             static_cast<std::uint8_t>(note.note),
-                                             static_cast<std::uint8_t>(note.velocity)});
-                out.captureEvents.push_back({note.at + note.length + shift,
-                                             static_cast<std::uint8_t>(0x80 | note.channel),
-                                             static_cast<std::uint8_t>(note.note), 0});
-            }
-        }
-        for (const RehearsalEvent& e : phrase->events) {
-            if ((e.status & 0xF0) >= 0xB0 && e.at <= moment) { // knobs, pressure, the wheel, the pedal
-                out.captureEvents.push_back({std::max(0.0, e.at + shift), e.status, e.data1, e.data2});
-            }
-        }
-        out.captureSeconds = moment + shift;
-        // The same sound at the same instant: the drawn playing's 0 is the phrase's -shift.
-        const double loop = static_cast<double>((*sound)->frames()) / (*sound)->sampleRate;
-        out.captureSoundStart = std::fmod(std::fmod(-shift, loop) + loop, loop);
-        out.sound = *sound;
+    if (strongest == score.end() || !(*strongest > 0.0)) {
+        report["pictures"] = "nothing changed, so there is nothing to draw";
+        return out;
     }
+    const auto at = static_cast<std::size_t>(strongest - score.begin());
+    const double moment = static_cast<double>(at) / kFps;
+    report["strongestAt"] = round2(moment - kLeadSeconds);
+    // What the keys had set at that moment, for the performance tools: set these values and profile.
+    json values = json::object();
+    for (const Target& t : watch.targets) {
+        std::vector<double> now;
+        for (const auto& [path, series] : with->driven) {
+            if (path == t.path && at < series.size()) {
+                now.push_back(std::round(static_cast<double>(series[at]) * 1000.0) / 1000.0);
+            }
+        }
+        if (!now.empty()) {
+            values[t.path] = now.size() == 1 ? json(now.front()) : json(now);
+        }
+    }
+    report["loudest"] = json{{"at", round2(moment - kLeadSeconds)}, {"values", std::move(values)}};
+    if (!request.value("capture", true)) {
+        return out;
+    }
+    out.sound = *sound;
+    plan(out.pictures, *phrase, **sound, moment, everyKey, everyKnob, results);
     return out;
 }
 

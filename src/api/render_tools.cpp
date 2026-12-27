@@ -1053,7 +1053,11 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
         "and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether "
-        "anything still moves afterwards. The open project, its history and every device are left "
+        "anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with "
+        "every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), "
+        "`hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, "
+        "one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use "
+        "performance.profile_scene to see what that moment costs. The open project, its history and every device are left "
         "alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
         "job.wait for the result's `rehearsal`.",
         schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},

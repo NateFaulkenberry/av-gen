@@ -60,12 +60,33 @@ private:
     std::uint64_t fed_ = 0;                // sound frames delivered
 };
 
+// One short playing to draw: its events from 0, and the frames wanted of it.
+struct RehearsalTake {
+    std::string name; // strongest, all-keys, hidden or clip, and "-without" for the same instant with nothing played
+    std::vector<RehearsalEvent> events;
+    double soundStart = 0.0;
+    double start = 0.0; // the first frame drawn
+    int frames = 1;
+    double fps = kRehearsalFps;
+    int width = 0; // 0: the width asked for
+};
+
+// A key judged in the `hidden` take: the frame that shows it, and the keys that move the same targets.
+struct RehearsalProbe {
+    std::vector<int> keys; // the first is the one pressed
+    int frame = 0;
+};
+
+struct RehearsalPictures {
+    std::vector<RehearsalTake> takes;
+    std::vector<RehearsalProbe> probes;
+    std::vector<int> notJudged; // keys whose targets no probe stands for
+};
+
 struct RehearsalReport {
     nlohmann::json report;                    // the answer's `rehearsal`
-    std::vector<RehearsalEvent> captureEvents; // the playing around the strongest moment, from 0
-    double captureSeconds = 0.0;               // the strongest moment in that playing
+    RehearsalPictures pictures;                // what to draw; no takes: nothing changed, so there is nothing to see
     std::shared_ptr<const RehearsalSound> sound;
-    double captureSoundStart = 0.0;            // where in the sound that playing begins
 };
 
 // The CPU half: loads `project` twice (with the notes and without them) and compares. `request` is the tool's arguments.
@@ -85,14 +106,20 @@ void setRehearsalAvailableMemoryForTest(std::uint64_t bytes); // 0: measure
 // first, and a cut jumps; neither is one. `values` is one per frame at kRehearsalFps.
 [[nodiscard]] std::vector<std::size_t> hardStops(const std::vector<float>& values);
 
-// The end of a rehearsal's pictures: the one without the notes copied to `beside`, and both decoded and compared. On a
-// worker of its own, never the frame thread: decoding two full pictures there drops frames.
-struct ComparedPictures {
-    std::string error;               // empty: done
-    std::optional<double> differing; // none: the pictures could not be compared
+// Where a take's frames are written, under the job's folder.
+[[nodiscard]] std::filesystem::path rehearsalTakeDir(const std::filesystem::path& staging, const std::string& take);
+
+// The end of a rehearsal's pictures, on a worker of its own, never the frame thread: the takes' frames under `staging`
+// are compared, measured and put together, stills are written beside `picture`, and `report` says what they show. A
+// frame that is missing is said, never passed over.
+struct ConcludedPictures {
+    std::string error;
+    nlohmann::json report;
+    std::vector<std::filesystem::path> files; // beside `picture`, which the host writes itself
     std::thread::id ranOn;
 };
-[[nodiscard]] std::future<ComparedPictures> comparePictures(std::filesystem::path with, std::filesystem::path without,
-                                                            std::filesystem::path beside);
+[[nodiscard]] std::future<ConcludedPictures> concludePictures(nlohmann::json report, RehearsalPictures pictures,
+                                                              std::filesystem::path staging,
+                                                              std::filesystem::path picture);
 
 } // namespace avgen::app
