@@ -1552,7 +1552,9 @@ std::size_t Engine::dropPinnedOverrides() {
 }
 
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
-    const nlohmann::json doc = projectDocumentImpl(path, true);
+    // While a save is being written the engine already counts its edits as saved and the scene file is still the old
+    // one: the copy carries the live scene whole.
+    const nlohmann::json doc = projectDocumentImpl(path, true, nullptr, savePending());
     // 113 (B): an exclusive temp and a rename -- a link at `path` is replaced, never written through
     if (auto r = api::writeFileAtomic(path, doc.dump(2) + "\n"); !r) {
         return std::unexpected(r.error());
@@ -1785,7 +1787,7 @@ std::string Engine::snapshotText(AutosaveSnapshot snapshot) {
 
 Engine::AutosaveSnapshot Engine::recoveryDocument(const std::filesystem::path& at) {
     AutosaveSnapshot out;
-    out.documents.push_back({at, projectDocumentImpl(at, true, &out.live)});
+    out.documents.push_back({at, projectDocumentImpl(at, true, &out.live, savePending())});
     if (out.live.present) {
         out.sceneFile = compositionPath_;
     }
