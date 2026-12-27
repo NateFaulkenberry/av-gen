@@ -301,6 +301,8 @@ session::Gate CommandRegistry::invoke(std::string_view id, const GateContext& ct
     session::Gate g = gateOf(*c, ctx);
     if (g.enabled()) {
         c->run();
+    } else {
+        refused(*c, g);
     }
     return g;
 }

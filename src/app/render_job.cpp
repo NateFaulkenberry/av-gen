@@ -1,4 +1,5 @@
 #include "api/light_steps.hpp"
+#include "api/picture_change.hpp"
 #include "api/open_for_write.hpp"
 #include "app/render_job.hpp"
 #include "gpu/pipeline_compile.hpp"
@@ -528,6 +529,14 @@ Result<void> RenderJob::startSetup() {
     // chains, the entities and the signal pipeline all integrate per step, and a 60 Hz replay ahead of a 30 fps play
     // landed an attack/decay route up to an LSB off (Integration Lab e01, bit-exact at --fps 60).
     engine_->setSeekFrameRate(settings_.fps);
+    engine_->setReplayStop(&cancelled_);
+    if (windowed()) { // ADR-3352: before the first seek, the warm-up's
+        engine_->setReplayWindow(replayWindow_);
+        log::warn("this frame is {:.0f} seconds in, so it was drawn from the last {:.0f} seconds only: its particles look "
+                  "right but are not the exact ones, and characters or anything else that builds up over time may differ. "
+                  "Render a range for exact frames.",
+                  settings_.startSeconds, replayWindow_);
+    }
 
     if (!isSequence(settings_.output) && settings_.muxAudio) { // ADR-3241
         if (auto r = contactSounds_.begin(*engine_, settings_.fps, end_); !r) {
@@ -874,6 +883,7 @@ Result<void> RenderJob::startPosition() {
     // before it (ADR-1932): the pre-roll leaves the clock and the engine exactly where a plain start would, one frame
     // short of the range, with the ring full.
     clock_ = std::make_unique<FixedStepClock>(settings_.fps);
+    pictureChange_ = api::PictureChangeMeter(settings_.fps);
     if (history_ == RenderHistory::Play && playHistoryFrames() > 0) {
         // ADR-2159: play from (near) 0 and discard up to the range in `step()`. This subsumes the temporal pre-roll:
         // the whole history is rendered, not only the ring's length of it.
@@ -1279,7 +1289,7 @@ double ParticlePreRoll::settleStart(double candidate, double fps) const {
     return std::max(0.0, s);
 }
 
-ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
+ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps, double window) {
     // ADR-2235 part 2 (R4 E): the particles a render from 0 would have alive at `start`, and from how far back the
     // pre-roll must play for them to be the SAME particles.
     //
@@ -1361,7 +1371,7 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             continue;
         }
         double from = start - life; // where the pre-roll must begin for this system
-        bool exact = walkable;
+        bool exact = walkable && !(window > 0.0);
         while (exact) {
             const double e = earliestEmission(from - life, from);
             if (e < 0.0) {
@@ -1380,6 +1390,9 @@ ParticlePreRoll particlePreRoll(Engine& engine, double start, double fps) {
             if (statistical) {
                 out.continuous.push_back(s.name);
             }
+        }
+        if (window > 0.0) {
+            from = std::max(from, start - window);
         }
         out.frames = std::max(out.frames, static_cast<std::uint64_t>(std::ceil((start - from) * fps - 1.0e-6)));
     }
@@ -1417,12 +1430,12 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
     // The same frames also give motion blur its previous camera (a range's first frame was drawn as a cut).
     const std::uint64_t clouds = engine_->scene().clouds.historyPreRollFrames();
     // ADR-2235 part 2 (R4 E): and the particles alive at the start (particlePreRoll above).
-    const ParticlePreRoll live = particlePreRoll(*engine_, settings_.startSeconds, settings_.fps);
+    const ParticlePreRoll live = particlePreRoll(*engine_, settings_.startSeconds, settings_.fps, windowed() ? replayWindow_ : 0.0);
     const std::uint64_t particles = live.frames;
     // ADR-2235 / ADR-2393: a system the render cannot reproduce on the CPU (a scatter-anchored swarm, a route the seek's
     // replay cannot rebuild) still takes its slots by the pool's history, so at the seam between two chunks its particles
     // jump. Said in the job's result (the job warning sink collects warnings), with the systems named.
-    if (!live.continuous.empty()) {
+    if (!live.continuous.empty() && !windowed()) { // a preview joins nothing
         std::string names;
         for (const std::string& n : live.continuous) {
             names += (names.empty() ? "" : ", ") + n;
@@ -1537,8 +1550,8 @@ Result<std::uint32_t> RenderJob::temporalPreRoll() {
 // difference (a rate owes nothing on a first tick), and the spawns after it take the slots a render from 0 gives them.
 Result<void> RenderJob::applySpawnBase(double atSeconds) {
     const scene::Scene& scene = engine_->scene();
-    if (scene.particles.empty() || atSeconds <= 0.0) {
-        return {};
+    if (scene.particles.empty() || atSeconds <= 0.0 || windowed()) {
+        return {}; // ADR-3352: a preview's ring starts where its pre-roll does
     }
     const rendering::QualitySettings& quality = renderer_->effectiveQualitySettings();
     const double spawnScale = std::max(quality.particleSpawnScale, 0.0f);
@@ -1563,6 +1576,9 @@ Result<void> RenderJob::applySpawnBase(double atSeconds) {
     const scene::Composition* comp = light ? engine_->composition() : nullptr;
     scene::ParticleSystem driven;
     for (std::uint64_t k = 0; k <= last; ++k) {
+        if (cancelled_) {
+            return avgen::fail("render: cancelled");
+        }
         const FrameTime time = engine_->tick(clock);
         if (light) {
             engine_->updateDrivers(time);
@@ -1922,6 +1938,7 @@ void RenderJob::handleFrame(gpu::ReadbackRing::Frame frame) {
     frameHashes_.push_back(lastHash_);
     if (frame.format != gpu::ReadbackRing::Format::Rgba16Float) {
         frameBrightness_.push_back(api::meanBrightness(frame.image.rgba)); // ADR-3206
+        pictureChange_.add(frame.image.rgba, frame.image.width, frame.image.height); // ADR-3209
     }
     ++readBack_;
     log::debug("render frame {} hash={:016x}", frame.index, lastHash_);
@@ -2444,6 +2461,7 @@ RenderProgress RenderJob::progress() const {
     p.preRollFrames = preRollFrames_;
     p.preRollSeconds = preRollSeconds_;
     p.preRollSkipped = preRollSkipped_;
+    p.replayedSeconds = windowed() ? replayWindow_ : 0.0;
     p.seamWarning = seamWarning_;
     p.particleSpawnsWithheld = ringWraps_;
     p.historyFrames = historyTotal_;

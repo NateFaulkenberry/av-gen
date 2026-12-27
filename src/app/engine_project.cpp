@@ -1431,10 +1431,20 @@ bool Engine::isProjectKey(std::string_view key) {
     return std::find(std::begin(kProjectKeys), std::end(kProjectKeys), key) != std::end(kProjectKeys);
 }
 
+namespace {
+
+// A shader layer and the meter belong to the project, not the scene: they stay, with their values, when the scene is
+// replaced. So their value at that moment is not "the scene's own", which a save leaves out; their default is.
+bool staysAcrossScenes(std::string_view path) {
+    return path.starts_with("shader/") || path.starts_with("music/meter/");
+}
+
+} // namespace
+
 void Engine::captureParameterOrigins() {
     nlohmann::json origins = nlohmann::json::object();
     for (const params::IParameter* param : params_.ordered()) {
-        if (param != nullptr && param->flags().serialized) {
+        if (param != nullptr && param->flags().serialized && !staysAcrossScenes(param->path())) {
             origins[param->path()] = params::parameterToJson(*param);
         }
     }

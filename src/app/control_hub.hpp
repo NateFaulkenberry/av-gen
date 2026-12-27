@@ -132,6 +132,8 @@ public:
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
+    // ADR-3353: a running count of the messages a person sent from a MIDI device (control::isPersonPlaying).
+    [[nodiscard]] std::uint64_t personMessages() const { return personMessages_; }
     [[nodiscard]] control::MidiMapper& mapper() { return mapper_; }
     [[nodiscard]] const control::MidiMapper& mapper() const { return mapper_; }
     [[nodiscard]] control::MidiLearn& learn() { return learn_; }
@@ -237,6 +239,7 @@ private:
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten
     std::uint64_t ignored_ = 0;
+    std::uint64_t personMessages_ = 0;
     std::uint64_t startNs_ = 0;
     std::optional<int> programChange_;
     // ADR-1705

@@ -57,6 +57,7 @@ public:
     // Before start.
     void setOnStarted(std::function<void(std::shared_ptr<RenderJob>)> hook) { onStarted_ = std::move(hook); }
     // ADR-3187: probe this shader layer alone before the capture. Before start.
+    void setReplayWindow(double seconds) { replayWindow_ = seconds; } // ADR-3352. Before start.
     void setShaderProbe(std::string layer) { probeLayer_ = std::move(layer); }
 
     bool step(double budgetSeconds) override {
@@ -128,6 +129,7 @@ private:
     bool yielding_ = false;
     // ADR-3187: the shader.check probe, run once before the RenderJob is made.
     std::string probeLayer_;
+    double replayWindow_ = 0.0;
     nlohmann::json probe_ = nullptr;
     bool probeFailed_ = false;
     // Runs the probe the first time; true when the job should go on to render.
@@ -144,6 +146,7 @@ void GpuJob::makeJob() {
     job_->setDebugOptions(debug_);
     job_->setHistory(history_);
     job_->setYielding(yielding_);
+    job_->setReplayWindow(replayWindow_);
     if (tracer_) {
         HybridFrameTracer* tracer = tracer_.get();
         RenderJob* job = job_.get();
@@ -267,6 +270,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.error = p.error;
     o.frameHashes = job_->frameHashes();
     o.frameBrightness = job_->frameBrightness();
+    o.pictureChange = job_->pictureChange();
     o.sequenceHash = p.sequenceHash;
     o.framesWritten = p.framesWritten;
     o.gpuErrors = errors_.raised();
@@ -275,6 +279,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.preRollFrames = p.preRollFrames;
     o.preRollSeconds = p.preRollSeconds;
     o.preRollSkipped = p.preRollSkipped;
+    o.replayedSeconds = p.replayedSeconds;
     if (o.error.empty() && o.gpuErrors != 0) {
         o.error = fmt::format("{} GPU error(s) during the render: {}", o.gpuErrors, backend_.context().lastError());
     }
@@ -418,6 +423,7 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::R
     if (tracer) {
         job->setHybrid(std::move(tracer));
     }
+    job->setReplayWindow(q.replayWindowSeconds);
     if (!q.shaderProbe.empty()) {
         job->setShaderProbe(q.shaderProbe);
     }

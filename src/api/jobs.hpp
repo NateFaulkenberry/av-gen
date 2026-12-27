@@ -19,6 +19,7 @@
 //                                compile)
 
 #include "ai/tool_api.hpp"
+#include "api/picture_change.hpp"
 #include "app/render_settings.hpp"
 #include "core/error.hpp"
 
@@ -174,7 +175,22 @@ struct RenderRequest {
     // ADR-3187 (shader.check): the shader layer of this name in the snapshot is compiled and probed alone, off-screen,
     // before the capture; a layer that fails is reported in the outcome's `shaderCheck` and nothing is rendered.
     std::string shaderProbe;
+    // ADR-3352: a preview replays at most this much before its frame (seconds; 0: all of it, from 0).
+    double replayWindowSeconds = 0.0;
 };
+
+// ADR-3352. What is replayed before a preview's frame when it is not all of it, and how far in a still keeps the frame a
+// sequence has: a song's length and more.
+inline constexpr double kPreviewReplaySeconds = 60.0;
+inline constexpr double kExactStillSeconds = 600.0;
+// The bound for a frame at `seconds` that is exact up to `exactSeconds`; 0 when it is exact.
+[[nodiscard]] constexpr double previewReplayWindow(double seconds, double exactSeconds) {
+    return seconds > exactSeconds ? kPreviewReplaySeconds : 0.0;
+}
+// The sentence a tool that evaluates such a frame without drawing it answers with.
+inline constexpr const char* kPreviewReplayNote =
+    "this is far into the project, so it was worked out from the last 60 seconds only: characters and anything else that "
+    "builds up over time may not stand exactly where a render has them";
 
 // ADR-2206: {source, name?, pose?, move?} -- how a render request named its camera (api/render_tools.cpp).
 [[nodiscard]] nlohmann::json renderCameraJson(const RenderRequest& request);
@@ -200,6 +216,7 @@ struct GpuJobOutcome {
     std::string error; // empty on success
     std::vector<std::uint64_t> frameHashes;
     std::vector<double> frameBrightness; // ADR-3206: per frame, 0..255 as written; empty for EXR
+    PictureChange pictureChange;         // ADR-3209: of the same frames
     std::uint64_t sequenceHash = 0;
     std::uint64_t framesWritten = 0;
     std::uint64_t gpuErrors = 0;
@@ -212,6 +229,7 @@ struct GpuJobOutcome {
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;        // the request said preRoll: false
+    double replayedSeconds = 0.0;       // ADR-3352: a preview drawn from this much before its frame; 0: exact
     // ADR-3274: what it was drawn at: the project's render supersample, and the size inside. 0: it never started.
     float supersample = 0.0f;
     std::uint32_t drawnWidth = 0;

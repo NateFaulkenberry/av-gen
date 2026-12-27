@@ -39,6 +39,9 @@ research conclusion; details and alternatives are in `docs/research/`.
 | ffmpeg (optional, external process) | whatever the user has installed (`VideoSettings::ffmpegPath`, `AVGEN_FFMPEG`, `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`); not pinned | LGPL-2.1-or-later by default; **GPL-2.0-or-later** when built with `--enable-gpl` (libx264, libx265); `--enable-nonfree` builds are undistributable | any encoder the user's build has (VP9, AV1, `prores_ks`, HAP, ...) and any container | never linked, never shipped, never downloaded: avgen spawns the user's binary as a separate process and pipes raw RGBA frames to its stdin, so no libav* code enters the application and the licence of the user's build stays theirs; research `offline-rendering.md` §8.1 |
 | Beat This! (optional model, never committed; `tools/models/fetch_beat_this.py`) | code `CPJKU/beat_this` v1.1.0 (commit b95c8ab0), checkpoints `final0` (sha256 8c328b45...b8331) and `small0` (6074be2c...7d47b), converted to Core ML (default: the large `final0` model at float16, which runs on the CPU and Neural Engine; its weights' checksum is pinned in `beat_this_model.hpp`, and the app and the package refuse any other, so the script's other sizes and precisions are for measurements only); runs in-process through the system CoreML framework | MIT, code and published weights (repository `LICENSE`; its README adds that some training files carry their own licences) | beats and bar lines for `src/music/providers/beat_this*` | best open beat and downbeat model measured (ADR-3200); bundled by the install step only when the fetched folder is present, with its licence in `THIRD-PARTY.md`; see "Beat This! training data" below |
 
+| MusicUnderstanding (Apple system framework, macOS 27 and later; optional) | the Mac's own; reached through our helper `avgen_apple_music`, built when the SDK has it | Apple SDK agreement; nothing of Apple's is copied or shipped | where sections start, and the key (`src/music/providers/apple_music`) | best measured on both (ADR-3204); on-device; its output may not be used to train another model |
+| Core ML (Apple system framework) | the Mac's own | Apple SDK agreement; nothing shipped | runs the converted Beat This! model | no runtime to add, and never uses the GPU here |
+
 Maintenance status and release dates were verified against the projects' GitHub APIs on
 2026-09-08 (`docs/research/tooling.md`, `docs/research/rendering.md`).
 
@@ -51,7 +54,7 @@ dynamic linking, matching sources shipped or offered, attribution in the about b
 patent pools are a separate, licence-independent question for a commercial product.
 
 Planned, not yet added: libktx, ozz-animation (0.3+);
-efsw (0.4 hot reload); libebur128, pffft (analysis extras); Tracy (profiling).
+efsw (0.4 hot reload); pffft (analysis extras); Tracy (profiling).
 
 Python tooling is not a build dependency. The test suites' generated inputs need `python3` with
 numpy, pinned in `tools/ci/requirements.txt`; some tools under `tools/` also use Pillow or run
@@ -91,6 +94,32 @@ carried by whoever publishes the work, which is a process control and not a tech
 The corpus itself is not in version control (`assets` is gitignored), so a measurement taken on it
 is only reproducible if its provenance is recorded alongside the result: where the subset came
 from and how it was subsetted.
+
+## Music analysis: licence audit
+
+Checked 2026-12-25 from the licence files and package metadata on disk. **Ships** means it is in the app package.
+
+| Part | Licence | Ships | What the licence asks, and where it is met |
+|---|---|---|---|
+| libebur128 1.2.6 | MIT | yes, linked | its notice travels: `THIRD-PARTY.md`, from its own `COPYING` |
+| Beat This! model, converted | MIT | only when fetched before packaging | its notice travels: beside the model and in `THIRD-PARTY.md`; a package without the licence file leaves the model out |
+| Our C++ front end and peak picking for it | ours, following the project's Python step by step | yes | the project's MIT notice, in every package: `cmake/third-party-notices.md` |
+| Apple MusicUnderstanding, Core ML | Apple SDK agreement | no, part of macOS | our helper holds our code only. Selling through the App Store needs Apple's developer agreement, not read here |
+| KissFFT, fmt, nlohmann/json, spdlog | as in the table above | yes | already in `THIRD-PARTY.md` |
+| Conversion tools (`tools/models/requirements-beat-this.txt`): torch, torchaudio, coremltools, einops, rotary-embedding-torch, numpy, soxr and what they install | BSD, MIT, Apache-2.0, and the ones below | no | nothing: used once, on the machine that converts |
+| Lab tools: numpy, scipy, soundfile, mido, openpyxl, mir_eval, pytest, matplotlib; for the trials also librosa, onnxruntime, transformers, basic-pitch | BSD, MIT, ISC, Apache-2.0, and the ones below | no | nothing: a venv outside the repository |
+| Lab music and annotations (`tools/music_lab/real/sources.json`) | CC0, CC BY, CC BY-SA, CC BY-NC-SA, by item | no | never committed or published. The repository holds links, checksums and scores |
+
+Not permissive, and only on a developer's machine: soxr 1.2.0 (LGPL-2.1-or-later), certifi (MPL-2.0), tqdm (MPL-2.0 and
+MIT), and libsndfile inside the soundfile wheel (LGPL-2.1-or-later). Nothing links them into AV Gen. The app does its own
+resampling and does not contain soxr.
+
+Tried and not used: Basic Pitch (Apache-2.0) and CLAP music (Apache-2.0). Rejected on licence before any use: Essentia
+(AGPL-3.0) and aubio (GPL-3.0).
+
+**Open for the owner before anything is made public:**
+- Hosting the converted Beat This! model for download. MIT allows it; the training data below is the reason to ask.
+- Any film made with the non-commercial test songs (JazzSAMBA, mshoxxDB). These may only be watched locally.
 
 ## Beat This! training data (owner-accepted, this model only)
 

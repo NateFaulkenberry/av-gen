@@ -229,6 +229,8 @@ struct ControlMap {
         std::string name;
         bool event = false;
         float rest = 0.0f; // ADR-1612
+        // A binding feeds it, so `event` is what the bindings make it; false for a channel only declared.
+        bool bound = false;
     };
     [[nodiscard]] std::vector<Channel> channels() const;
 };

@@ -10,6 +10,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <set>
+#include <string>
+#include <vector>
 
 using namespace avgen::ui::shell;
 namespace us = avgen::ui::session;
@@ -428,4 +430,20 @@ TEST_CASE("An open dialog owns the keyboard: only text editing and Settings run 
     settings.id = cmd::kSettings;
     settings.scope = Scope::global();
     CHECK(runsUnderModal(settings));
+}
+
+TEST_CASE("A Save that is refused is reported, during a show as at any other time", "[ui][shell][commands][save]") {
+    CommandRegistry r;
+    REQUIRE(registerStudioCommands(r).has_value());
+    bool ran = false;
+    r.rebind(cmd::kSaveProject, [&ran] { ran = true; });
+    r.rebind(cmd::kUndo, [] {});
+    std::vector<std::string> refused;
+    r.onRefused = [&refused](const Command& c, const us::Gate&) { refused.push_back(c.id); };
+    GateContext show;
+    show.showActive = true;
+    CHECK_FALSE(r.invoke(cmd::kSaveProject, show).enabled());
+    CHECK_FALSE(ran);
+    (void)r.invoke(cmd::kUndo, show); // only the commands that would lose work speak up
+    CHECK(refused == std::vector<std::string>{cmd::kSaveProject});
 }

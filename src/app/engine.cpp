@@ -261,7 +261,7 @@ public:
         if (!onGrid) {
             last = static_cast<std::uint64_t>(std::floor(exactSteps));
         }
-        for (std::uint64_t k = 0; k <= last; ++k) {
+        for (std::uint64_t k = engine_.firstReplayed(last, 1.0 / dt); k <= last && !engine_.replayStopped(); ++k) {
             build(instant(k), k == 0 ? 0.0 : instant(k) - instant(k - 1));
         }
         if (!onGrid) {
@@ -667,6 +667,9 @@ void Engine::ensureControlSource() {
     auto* control = dynamic_cast<signals::ControlSource*>(existing);
     for (const auto& channel : controlHub_.map().channels()) {
         control->addChannel(channel.name, channel.event);
+        if (channel.bound) {
+            control->setEventChannel(channel.name, channel.event); // ADR-3321: a saved kind may be wrong
+        }
         if (!channel.event) {
             control->setRest(channel.name, channel.rest); // ADR-1612 (0 when undeclared: as before)
         }
@@ -2002,6 +2005,14 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     // "the director moved my camera" report by another road. A project *load* goes through
     // `loadComposition` and does not carry it, because a viewpoint in one world means nothing in
     // another.
+    if (!rereadUnderPlayhead_) { // read twice before a frame: the first had the state
+        beforeReread_ = {.seconds = transport_.positionSeconds(), .routes = modulator_.routes(), .drawn = {}};
+        if (const scene::Composition* was = composition(); was != nullptr) {
+            for (const scene::SkinnedRig& rig : was->scene().rigs) {
+                beforeReread_.drawn[rig.name] = {rig.palette, rig.pose.weights};
+            }
+        }
+    }
     std::optional<scene::CameraPose> keepViewpoint;
     if (const scene::Composition* was = composition(); was != nullptr && was->editorCameraSeeded()) {
         keepViewpoint = was->editorCamera();
@@ -3130,11 +3141,15 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
             ~ReplayedCues() { composition.setClipCueSource({}); }
         } const replayedCues{*composition};
         composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
+        const bool windowed = replayWindow_ > 0.0 && seconds > replayWindow_; // ADR-3352
+        composition->navigatedCrowd().setReplayWindow(replayWindow_);
+        composition->navigatedCrowd().setReplayStop(replayStop_);
         composition->seekWithDirector(seconds, params_,
-                                      entity::SeekBudget{.maxSeconds = 90.0,
+                                      entity::SeekBudget{.maxSeconds = windowed ? replayWindow_ : 90.0,
                                                          .maxBodySteps = seekBodyStepBudget_,
-                                                         .mode = seekMode,
-                                                         .rate = seekRate_},
+                                                         .mode = windowed ? entity::SeekMode::Window : seekMode,
+                                                         .rate = seekRate_,
+                                                         .stop = replayStop_},
                                       seekStep_, signalReplay); // ADR-2239: the play's grid
     }
     // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
@@ -3151,8 +3166,10 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
 // they are replayed: the piece's own signals never stopped.
 void Engine::replayRereadScene() {
     rereadUnderPlayhead_ = false;
+    BeforeReread before = std::exchange(beforeReread_, {});
+    carryRouteStates(std::move(before.routes));
     scene::Composition* comp = composition();
-    const double seconds = transport_.positionSeconds();
+    const double seconds = before.seconds; // the last frame's: a live transport is already at this one's
     if (comp == nullptr || seconds <= 0.0) {
         return;
     }
@@ -3168,6 +3185,37 @@ void Engine::replayRereadScene() {
     }
     replayComposition(seconds, signalReplay);
     modulator_.routes() = std::move(routes);
+    // The next frame's motion is from where the last one drew them. The replay poses only those whose pose has a history;
+    // the rest take the pose that was drawn.
+    for (scene::SkinnedRig& rig : comp->scene().rigs) {
+        if (rig.posedByReplay) {
+            rig.reseedPrevious = false;
+        } else if (const auto drawn = before.drawn.find(rig.name);
+                   drawn != before.drawn.end() && !rig.palette.empty() && drawn->second.palette.size() == rig.palette.size() &&
+                   drawn->second.weights.size() == rig.pose.weights.size()) {
+            rig.palette = std::move(drawn->second.palette);
+            rig.pose.weights = std::move(drawn->second.weights);
+            rig.reseedPrevious = false;
+        }
+    }
+}
+
+// ADR-3249: a route that is the same after the scene was read again goes on from where it was: its smoothing, its envelope,
+// its level. One that is new or was changed starts empty.
+void Engine::carryRouteStates(std::vector<params::ModRoute> before) {
+    std::vector<bool> taken(before.size(), false);
+    for (params::ModRoute& now : modulator_.routes()) {
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const params::ModRoute& was = before[i];
+            if (!taken[i] && was.source == now.source && was.target == now.target && was.component == now.component &&
+                params::routeToJson(was).at("chain") == params::routeToJson(now).at("chain")) {
+                now.state = was.state;
+                now.lastOutput = was.lastOutput;
+                taken[i] = true;
+                break;
+            }
+        }
+    }
 }
 
 void Engine::seekSeconds(double seconds) {
@@ -3311,7 +3359,7 @@ void Engine::seekSeconds(double seconds) {
             probe.withoutRoutes();
             probe.reset();
             const auto frames = static_cast<std::uint64_t>(std::floor(std::max(seconds, 0.0) * fps + 1e-6));
-            for (std::uint64_t k = 0; k <= frames; ++k) {
+            for (std::uint64_t k = firstReplayed(frames, fps); k <= frames && !replayStopped(); ++k) {
                 const double now = static_cast<double>(k) / fps;
                 probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
                 palette_.step(now, probe.bus(), true);
@@ -3735,7 +3783,9 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_, 0.0, &runWrites_);
+    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
+    const std::uint64_t from = firstReplayed(frames, fps);
+    states_.reset(params_, presets_, static_cast<double>(from) / fps, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3760,10 +3810,9 @@ void Engine::replayControl(double target) {
         }
     }
     std::vector<std::vector<float>> sourceKnobs;
-    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
     // Through the frame at the target itself: the landing update that follows a seek runs at dt 0 (a render's first
     // tick after its seek), so it re-derives the outputs without stepping any integral, timer or transition again.
-    for (std::uint64_t k = 0; k <= frames; ++k) {
+    for (std::uint64_t k = from; k <= frames && !replayStopped(); ++k) {
         const double now = static_cast<double>(k) / fps;
         const double dt = k == 0 ? 0.0 : 1.0 / fps;
         replay.build(now, dt);

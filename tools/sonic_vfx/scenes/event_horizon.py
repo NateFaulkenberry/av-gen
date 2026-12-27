@@ -90,6 +90,7 @@ BH = (0.0, 0.0, 0.0)
 R_IN, R_OUT, N_BANDS = 3.0, 15.0, 14
 SPIN_IN = 46.0  # degrees per second at the inner edge; r^-1.5 outward
 ORBIT_SIGN = -1.0
+INFALL_SWIRL = 0.3  # the sideways push on gas the star loses; at 4.2 it was flung out to 40 m, past the camera
 
 
 def bands():
@@ -301,17 +302,18 @@ def build():
                 extent=[0.5, 0.3, 0.5], direction=[0, 1, 0], spawnRate=2200.0, lifetimeMin=3.0, lifetimeMax=6.5,
                 spread=0.05, speedMin=4.0, speedMax=4.8, gravity=[0, 0, 0], drag=0.08, turbulence=0.08,
                 turbulenceScale=0.5, turbulenceSpeed=0.3, attractorPosition=list(BH), attractorStrength=3.2,
-                attractorRadius=60.0, orbit=ORBIT_SIGN * 4.2, sizeStart=0.16, sizeEnd=0.04, sizeVariance=0.5,
+                attractorRadius=60.0, orbit=ORBIT_SIGN * INFALL_SWIRL, sizeStart=0.16, sizeEnd=0.04, sizeVariance=0.5,
                 sizeSkew=2.0, colorStart=hexrgb(STAR_BLUE) + [0.3], colorEnd=hexrgb(GOLD) + [0.0], emissive=2.4,
                 blend="additive", velocityStretch=0.35, stretchMax=0.35)
     s.particles("streamers", capacity=600, seed=37, shape="sphere", position=list(star0),
                 extent=[0.4, 0.3, 0.4], direction=[0, 1, 0], spawnRate=40.0, lifetimeMin=4.0, lifetimeMax=7.0,
                 spread=0.06, speedMin=4.0, speedMax=4.8, gravity=[0, 0, 0], drag=0.08, turbulence=0.05,
-                attractorPosition=list(BH), attractorStrength=3.2, attractorRadius=60.0, orbit=ORBIT_SIGN * 4.2,
+                attractorPosition=list(BH), attractorStrength=3.2, attractorRadius=60.0, orbit=ORBIT_SIGN * INFALL_SWIRL,
                 sizeStart=0.09, sizeEnd=0.03, colorStart=hexrgb("#e8f0ff") + [1.0], colorEnd=hexrgb(EMBER) + [0.0],
                 emissive=6.0, blend="additive", trailEnabled=True, trailLength=32, trailStride=3, trailWidth=0.7,
                 trailTaper=0.1, trailFade=0.0, trailTint=hexrgb(GOLD))
-    # (born moving along the orbit, a little ahead of the star: the stream leads it in, spiralling)
+    # (born moving along the orbit, a little ahead of the star: the stream leads it in, spiralling. The sideways push
+    # is small on purpose: a large one adds speed all the way, and the stream swings out past the camera)
     star_dir = loop_keys(lambda u: (-math.sin(math.radians(STAR_PHASE + 360.0 * u)),
                                     -math.cos(math.radians(STAR_PHASE + 360.0 * u)) * math.sin(math.radians(STAR_INC)),
                                     -math.cos(math.radians(STAR_PHASE + 360.0 * u)) * math.cos(math.radians(STAR_INC))),
@@ -351,7 +353,7 @@ def build():
     s.particles("fragments", capacity=1500, seed=29, shape="sphere", position=list(star0),
                 extent=[0.4, 0.3, 0.4], direction=[0, 1, 0], spawnRate=0.0, lifetimeMin=3.0, lifetimeMax=4.5,
                 spread=0.12, speedMin=5.0, speedMax=5.8, gravity=[0, 0, 0], drag=0.05, turbulence=0.05,
-                attractorPosition=list(BH), attractorStrength=3.2, attractorRadius=60.0, orbit=ORBIT_SIGN * 4.2,
+                attractorPosition=list(BH), attractorStrength=3.2, attractorRadius=60.0, orbit=ORBIT_SIGN * INFALL_SWIRL,
                 sizeStart=0.12, sizeEnd=0.03, colorStart=hexrgb("#f2f6ff") + [1.0],
                 colorEnd=hexrgb(GOLD) + [0.0], emissive=9.0, blend="additive",
                 trailEnabled=True, trailLength=24, trailStride=2, trailWidth=0.35, trailTaper=0.1, trailFade=0.0)
@@ -425,8 +427,7 @@ def build():
             R("visual.churn", "particles/gasInner/orbit", ORBIT_SIGN * 2.0, **MEDIUM))
     # melodic: the fragment's speed follows the latest note with no lag (it must be set when the burst fires): a high
     # note is born slow and plunges, a low one swings wide; a chord tears a wider clump
-    s.route(R("visual.plunge", "particles/fragments/speedMin", -3.4, attackMs=0, decayMs=0),
-            R("visual.plunge", "particles/fragments/speedMax", -3.4, attackMs=0, decayMs=0),
+    s.route(R("visual.plunge", "particles/fragments/speed", -0.63, attackMs=0, decayMs=0),
             R("polyphony", "particles/fragments/extent", 1.6, comp=0, **FAST),
             R("polyphony", "particles/fragments/extent", 1.6, comp=2, **FAST),
             R("noteOn", "particles/fragments/burst", 10.0, depth="lastVelocity", attackMs=0, decayMs=140),
