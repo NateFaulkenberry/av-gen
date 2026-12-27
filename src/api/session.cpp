@@ -218,18 +218,19 @@ Host::SceneHashAnswer Host::sceneHash() {
         return out;
     }
     out.edits = edits_;
-    out.revisions = e.revisions();
+    out.project = e.revisions().project;
+    out.scene = e.revisions().scene;
     if (!showRunning()) {
         out.document = e.composition()->toJson();
-    } else if (knownSceneHash_ && knownSceneHash_->edits == edits_ && knownSceneHash_->revisions.project == out.revisions.project &&
-               knownSceneHash_->revisions.scene == out.revisions.scene) {
+    } else if (knownSceneHash_ && knownSceneHash_->edits == edits_ && knownSceneHash_->project == out.project &&
+               knownSceneHash_->scene == out.scene) {
         out.hash = knownSceneHash_->hash;
     }
     return out;
 }
 
 void Host::rememberSceneHash(const SceneHashAnswer& of, const std::string& hash) {
-    knownSceneHash_ = KnownSceneHash{hash, of.edits, of.revisions};
+    knownSceneHash_ = KnownSceneHash{hash, of.edits, of.project, of.scene};
 }
 
 ShowState Host::showState() {

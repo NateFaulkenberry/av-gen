@@ -245,7 +245,7 @@ public:
         std::string hash;           // known already
         nlohmann::json document;    // or: hash this (null: there is no scene, or it is not known now)
         std::uint64_t edits = 0;
-        app::ProjectRevisions revisions;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
     };
     [[nodiscard]] SceneHashAnswer sceneHash();
     void rememberSceneHash(const SceneHashAnswer& of, const std::string& hash);
@@ -259,7 +259,7 @@ private:
     struct KnownSceneHash {
         std::string hash;
         std::uint64_t edits = 0;
-        app::ProjectRevisions revisions;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
     };
     std::optional<KnownSceneHash> knownSceneHash_;
 };
