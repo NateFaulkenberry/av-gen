@@ -36,6 +36,14 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
   the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
   round it.
+- **Size things from the camera before you model them.** At distance `d`, a camera with vertical field of view `v`
+  sees a height of `2 * d * tan(v / 2)` (width: that times the aspect). Check the subject's size, the lens and the
+  distance agree. Then work out how many pixels a part covers in the real frame before choosing how thick a hair or a
+  tendril is and how many triangles it gets.
+- **Block out a family first.** Before modelling one, place the full planned count of stand-ins, capture from the real
+  camera and look at it full size. Detail that reads in a close-up can turn to speckle at distance, and fewer, larger
+  shapes fix both the look and the speed. Check the composition at this stage too: even spokes, regular spacing and an
+  empty side are cheap to change now.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
 - **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component); to set
   several, make one `environment.set {values: {path: value}}` call, which takes any parameter path. If a route or
@@ -185,6 +193,11 @@ The keys a model often gets wrong:
 - Volumetric light is `/environment/volumetricLight` (`{"enabled": true}`), lighting the environment's air: raise
   `environment.volumeDensity` from 0 (about 0.004) or there is nothing to light. Each light's `volumetric` (a number)
   scales how much it scatters. There is no top-level `volumetric` key.
+- Speckle or grain over the sky or dark air with haze on is too few samples along the view: `scene/volumeSteps` spread
+  over `scene/volumeMaxDistance`, hidden by random shifting (`scene/volumeJitter`, 0 to 1, default 1). Use more steps with
+  less jitter (in a scene at 6 steps and full jitter, 12 steps and 0.5 removed it for about 0.8 ms a frame; 6 and 0.3
+  nearly did for free, but look for bands). Judge it on the sky in a full-size capture at the moment the light is
+  brightest, not only at rest.
 
 Trees in the wind (the scene's `wind` must be on: `environment.set` or `parameter.set scene/wind/enabled`):
 
@@ -307,21 +320,42 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Check without a live input.** Read `modulation.list`: every route should be `live` (a headless session reports
-   `hazard`, "only while played live", which is expected). For each response route, set the target by hand to what the
-   signal at 0 and at its peak would make it (the base, and base plus `amount`) and `render.capture` both, to see that
-   the difference is visible and not too much. Put the values back. Say plainly that you have not heard it: only the
-   person, with sound and hardware, can judge the timing.
+6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list`: every route should be `live` (a
+   headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
+   presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
+   weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the
+   two pictures it draws: the difference must be plain at a glance. Then `rehearsal.run {phrase: "ordinary"}`: each key
+   soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
+   a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
+   of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
+   their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
+   limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
+   after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
+   did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set
+   `loudest.values`, run `performance.profile_scene`, and set them back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   timing.
 
 ### Playing a scene from a keyboard
 
 - **One knob per key.** Make a macro knob for each key (`signal.create_source` kind `macro`, all the knobs in one
-  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to, parameter: "macros/key_{note}"}` puts each note on its
-  own knob (a piano's 88 keys are notes 21 to 108). Each effect can then be tried with `parameter.set` on its knob and
-  captured, without a keyboard.
-- **Wire them in one call.** `modulation.create_many` takes the whole list of routes. Read `notLive` in the answer.
-- **Tap and hold on one key.** Give the knob two routes: a quick one (no smoothing, or a short `decayMs` for a tail) that
-  answers a tap, and one with a slow `chain.attackMs` (a second or more) to another target that only a held key reaches.
+  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to,
+  parameter: "macros/key_{note}", curve: "logarithmic"}` puts each note on its own knob (a piano's 88 keys are notes 21
+  to 108). Each effect can then be tried with `parameter.set` on its knob and captured, without a keyboard.
+  `modulation.create_many` takes the whole list of routes in one call; read `notLive` in the answer.
+- **Lay the effects out for a hand.** A person plays a few neighbouring keys in one part of the keyboard. Any four or
+  five adjacent keys, anywhere, should do clearly different things (another object, place, colour or motion), while
+  each key always does its own. Spread each family of effects across the whole range; a family kept to the top octaves
+  is never seen by someone playing in the middle.
+- **An ordinary touch is already strong.** Velocity is passed straight through unless the mapping has a `curve`. With
+  `logarithmic`, velocity 50 gives 0.63, 80 gives 0.86 and 127 gives 1, so playing harder still adds something.
+- **Something at once, growth behind it.** Every key needs one route that shows within about 30 ms: `chain.attackMs` 0
+  (no smoothing on the mapping either), with `decayMs` of a few hundred so it can be seen. Add slower growth as a
+  second route on another target, with `attackMs` for what only a held key should reach.
+- **Every note, also while a key is held.** A route follows a level, so where keys share a knob or a target, a second
+  key at the same strength changes nothing and a softer one can turn it down. For a response to each hit, add
+  `midi.add_key_mappings {from, to, control: "hit_{note}", kind: "noteEvent", curve: "logarithmic"}` and route from
+  `control.hit_<note>` with a `decayMs`. A pulse rises to nearly its full level through an `attackMs`, however short
+  the note.
 - **Chords and length.** `notes.polyphony` (how many are down), `notes.held` (how long the longest has been down) and
   `notes.release` (a key let go, stronger the longer it was held) move only in a live project.
 - **All keys at once must still read.** Add what every key can push a shared setting by, and keep the worst case in

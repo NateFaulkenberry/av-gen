@@ -158,6 +158,7 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"render.capture", LiveShow::Never},
     {"render.start", LiveShow::Never},
     {"render.coverage", LiveShow::Never},
+    {"rehearsal.run", LiveShow::Never},
 };
 
 // The tools that change something and are still Safe, named so that adding one is a decision a reviewer sees:

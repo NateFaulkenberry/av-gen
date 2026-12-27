@@ -1551,6 +1551,34 @@ std::size_t Engine::dropPinnedOverrides() {
     return pinned.paths.size();
 }
 
+Result<void> Engine::reloadCurrentProject(const std::filesystem::path& scratch) {
+    if (auto r = writeProjectCopy(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    const auto projectPath = projectPath_;
+    const auto compositionPath = compositionPath_;
+    const SceneDocumentEdit sceneEdit = sceneEdit_;
+    const bool editedThisDocument = sceneEdit.projectGeneration == projectGeneration_;
+    const nlohmann::json baseline = projectBaseline_;
+    const bool baselineValid = projectBaselineValid_;
+    const params::ParameterBasis basis = parameterBasis_;
+    const ProjectRevisions revisions = revisions_;
+    if (auto r = loadProject(scratch); !r) {
+        return std::unexpected(r.error());
+    }
+    projectPath_ = projectPath;
+    compositionPath_ = compositionPath;
+    sceneEdit_ = sceneEdit;
+    if (editedThisDocument) {
+        sceneEdit_.projectGeneration = projectGeneration_;
+    }
+    projectBaseline_ = baseline;
+    projectBaselineValid_ = baselineValid;
+    parameterBasis_ = basis;
+    revisions_ = revisions;
+    return {};
+}
+
 Result<void> Engine::writeProjectCopy(const std::filesystem::path& path) {
     // While a save is being written the engine already counts its edits as saved and the scene file is still the old
     // one: the copy carries the live scene whole.

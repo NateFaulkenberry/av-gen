@@ -540,6 +540,9 @@ void registerAllTools(ai::ToolRegistry& registry);
 void registerSessionTools(ai::ToolRegistry& registry);
 // `render.capture`, `render.start` and `job.*` (api/render_tools.cpp, ADR-2159).
 void registerRenderTools(ai::ToolRegistry& registry);
+// ADR-3360: what a rehearsal's answer depends on (the routes and the MIDI mappings), so that one made before an edit is
+// known to be of another scene, and one made before an edit that was undone is good again.
+[[nodiscard]] std::string liveFingerprint(app::Engine& engine);
 // ADR-2440..2444: asset.inspect and asset.preview, the CPU-job asset tools (api/asset_tools.cpp).
 void registerAssetTools(ai::ToolRegistry& registry);
 // ADR-3102: reference.fetch_image (api/reference_tools.cpp).

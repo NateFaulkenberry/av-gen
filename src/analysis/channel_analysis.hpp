@@ -71,6 +71,9 @@ public:
 
     void start();
     void stop();
+    // ADR-3338: analyses everything in the sources' streams now, on the calling thread (a take's replay). Returns the
+    // hops produced; does nothing while the thread is running.
+    std::size_t pump();
     [[nodiscard]] std::size_t size() const { return slots_.size(); }
 
     // Render thread: whether a newer frame of `index` is in `latest(index)`.

@@ -96,6 +96,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace avgen::audio {
+class InputTap;
+}
+
 namespace avgen::app {
 
 struct PreparedProject; // app/project_prepare.hpp (ADR-3072)
@@ -228,7 +232,14 @@ class ContactScans;
 
 struct SeenCopy;
 
+struct TakeRun;
+class TakePlayer;
+class TakeRecorder;
+
 class Engine {
+    friend class TakeRecorder;
+    friend class TakePlayer; // ADR-3337: the only way into playing a take
+    friend class RehearsalInput; // ADR-3360: made-up playing, in a private copy
 public:
     explicit Engine(EngineMode mode);
     ~Engine();
@@ -937,6 +948,8 @@ public:
     [[nodiscard]] bool hasLiveInput() const { return input_ != nullptr; }
     [[nodiscard]] audio::AudioInput* audioInput() { return input_.get(); }
     [[nodiscard]] const audio::AudioInput* audioInput() const { return input_.get(); }
+    // ADR-3335: the take being recorded from this engine, or nullptr. The recorder sets and clears it.
+    [[nodiscard]] TakeRecorder* takeRecorder() const { return takeRecorder_; }
     // ADR-1521: live input through a capture backend -- the Core Audio one for multichannel sources, the synthetic
     // one in tests and benchmarks. Otherwise exactly useAudioInput().
     [[nodiscard]] Result<void> useAudioInputBackend(std::unique_ptr<audio::CaptureBackend> backend);
@@ -994,6 +1007,8 @@ public:
     // Seconds on the live clock at the start of the current frame.
     [[nodiscard]] double liveSonicSeconds() const { return liveFrameSeconds_; }
     [[nodiscard]] std::uint64_t liveSonicFrameNs() const { return liveFrameNs_; }
+    // ADR-3337: the take frame being drawn, or null.
+    [[nodiscard]] const TakeRun* takeRun() const { return takeRun_; }
     // ADR-1605: the events the last update fired, kept past its end-of-frame clearEvents() for a per-frame log (the
     // --sonic-live-log). Indexed by SignalId: the event's strength, or 0 when it did not fire. Off unless asked for.
     void setKeepFrameEvents(bool keep) { keepFrameEvents_ = keep; }
@@ -1909,7 +1924,10 @@ private:
     [[nodiscard]] bool wantsMultichannelPath() const { return !inputSources_.empty() || !inputMain_.empty(); }
     std::vector<signals::StemSignals> inputSignals_;
     std::vector<analysis::LiveStemLatch> inputLatches_;
-    std::vector<std::chrono::steady_clock::time_point> inputLastFrame_;
+    std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
+    [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
+    TakeRun* takeRun_ = nullptr;
+    std::function<void(double)> beforeFrame_; // ADR-3360: the rehearsal's notes for the frame at these seconds
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
     std::size_t inputLatencyNext_ = 0;
@@ -1923,6 +1941,10 @@ private:
     bool inputStopped_ = false; // the open input's device went away and its IO was stopped
     void publishInputSources();
     Result<void> adoptAudioInput(std::unique_ptr<audio::AudioInput> input);
+    // What every block of the live input also goes to, the input opened after this call included.
+    void setInputTap(audio::InputTap* tap);
+    TakeRecorder* takeRecorder_ = nullptr;
+    audio::InputTap* inputTap_ = nullptr;
     params::Parameter<float>* inputGain_ = nullptr;
     params::TimelineClock timelineClock_;
     params::Timeline::CueState cueState_;
@@ -2149,6 +2171,9 @@ private:
     // A new document (a scene opened on its own, a new composition, a new project): no loaded block, no extras, and
     // every parameter's origin is its value now.
     void resetProjectBasis();
+    // ADR-3339: loads the project as it is now again, from a copy written to `scratch`, so that everything that ran is
+    // forgotten and nothing that was set is. It stays the same document: its path, its scene file and what was unsaved.
+    [[nodiscard]] Result<void> reloadCurrentProject(const std::filesystem::path& scratch);
     void captureParameterOrigins();
     // Post, temporal and camera settings stay on screen when the scene is replaced, so their value then is not the
     // scene's. What the scene owns of them is their default, or what its own post block names.

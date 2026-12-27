@@ -161,6 +161,8 @@ public:
 
     // (Re)starts the session: the live clock's origin is now; notes, character and status are cleared.
     void begin();
+    // ADR-3337: the same with a given origin for the live clock, so a take's replay runs on its own time.
+    void beginAt(std::uint64_t originNs);
     [[nodiscard]] bool running() const { return running_; }
     void end();
 

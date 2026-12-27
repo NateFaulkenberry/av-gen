@@ -538,6 +538,29 @@ bool EngineHost::stepJobs() {
                !(p->job && p->job->replaying());
     });
 
+    // ADR-3360: a rehearsal does not wait for a show to end as a render does: it is stopped, and its copy is freed.
+    {
+        const bool show = showState().active;
+        const auto end = [&](Pending& p) {
+            if (!p.request.stop) {
+                return;
+            }
+            if (show && !p.table->cancelRequested(p.id())) {
+                p.table->requestCancel(p.id());
+                p.warnings.emplace_back("stopped because a show started");
+            }
+            if (p.table->cancelRequested(p.id())) {
+                p.request.stop->store(true);
+            }
+        };
+        for (const auto& p : pending_) {
+            end(*p);
+        }
+        if (active_) {
+            end(*active_);
+        }
+    }
+
     // Jobs cancelled while queued (or held) never start.
     for (auto it = pending_.begin(); it != pending_.end();) {
         Pending& p = **it;
@@ -978,6 +1001,14 @@ void EngineHost::finishActive() {
     if (!out.shaderCheck.is_null()) {
         result["shaderCheck"] = out.shaderCheck; // ADR-3187: a shader.check job's probe, passed or not
     }
+    if (!out.rehearsal.is_null()) {
+        result["rehearsal"] = out.rehearsal;
+        for (const fs::path& f : out.extraOutputs) {
+            if (fs::exists(f, ec)) {
+                result["outputs"].push_back(fileEntry(f, std::nullopt));
+            }
+        }
+    }
     if (!a.local) { // ADR-2206: what it drew and through what; a Draft render is never a final
         json rows = json::array();
         for (const auto& f : out.draftFeatures) {
@@ -1027,6 +1058,9 @@ void EngineHost::finishActive() {
         if (const auto record = a.table->get(a.id())) {
             writeRenderManifest(*record, q);
         }
+    }
+    if (owned->job && owned->job->replaying()) {
+        retiring_.push_back(std::move(owned)); // ADR-3360: dropped when its worker is done, not waited for
     }
 }
 

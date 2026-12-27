@@ -1,5 +1,6 @@
-#include "graph/detail.hpp"
 #include "app/offline_render.hpp"
+
+#include "app/rehearsal.hpp"
 
 #include "api/trace_coverage.hpp"
 #include "app/engine.hpp"
@@ -15,30 +16,16 @@
 
 #include <fmt/format.h>
 
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <future>
 #include <string>
 
 namespace avgen::app {
 
 namespace fs = std::filesystem;
-
-Result<std::unique_ptr<Engine>> makeOfflineRenderEngine(const fs::path& projectFile) {
-    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
-    auto offline = std::make_unique<Engine>(EngineMode::Offline);
-    offline->setLiveControl(false); // a render is a pure function of its file, not of the OSC port
-    if (auto r = offline->loadProject(projectFile); !r) {
-        return std::unexpected(r.error());
-    }
-    // ADR-1288: a render of the default scene in place of the project's is not a render of the project. It
-    // used to write every frame and exit 0, which made a broken scene file look like a finished deliverable.
-    if (auto r = offline->requireProjectScene(); !r) {
-        return std::unexpected(r.error());
-    }
-    for (const auto& w : offline->projectWarnings()) {
-        log::warn("render project: {}", w);
-    }
-    return offline;
-}
+using nlohmann::json;
 
 namespace {
 
@@ -61,6 +48,11 @@ public:
     // ADR-3187: probe this shader layer alone before the capture. Before start.
     void setReplayWindow(double seconds) { replayWindow_ = seconds; } // ADR-3352. Before start.
     void setShaderProbe(std::string layer) { probeLayer_ = std::move(layer); }
+    // ADR-3360: made-up notes play into this job's engine. Before start.
+    void rehearse(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound, double soundStart) {
+        RehearsalInput::install(*engine_,
+                                std::make_shared<RehearsalInput>(std::move(events), std::move(sound), soundStart));
+    }
 
     bool step(double budgetSeconds) override {
         if (probeFailed_) {
@@ -354,7 +346,194 @@ Result<void> GpuRenderBackend::ensureDevice() {
     return {};
 }
 
+namespace {
+
+// ADR-3360: the rehearsal's GPU half -- the strongest moment with the notes, then the same moment without them, each a
+// capture of a fresh copy that the few seconds before it were played into. The first copy is gone before the second is
+// loaded (off this thread).
+// The takes of a rehearsal, one engine at a time, then their frames put together on a worker.
+class RehearsalJob final : public api::GpuRenderJob {
+public:
+    using Load = std::function<Result<std::unique_ptr<api::GpuRenderJob>>()>;
+    RehearsalJob(json report, RehearsalPictures pictures, std::unique_ptr<api::GpuRenderJob> first,
+                 std::vector<Load> rest, fs::path staging, fs::path picture)
+        : report_(std::move(report)), pictures_(std::move(pictures)), job_(std::move(first)), rest_(std::move(rest)),
+          staging_(std::move(staging)), picture_(std::move(picture)) {}
+
+    Result<void> start(const api::CompileWaitFn& onCompileWait) override {
+        compile_ = onCompileWait;
+        return job_ ? job_->start(onCompileWait) : Result<void>{};
+    }
+    Result<bool> startSlice(const api::CompileWaitFn& onCompileWait, double budgetSeconds) override {
+        compile_ = onCompileWait;
+        return job_ ? job_->startSlice(onCompileWait, budgetSeconds) : Result<bool>{true};
+    }
+    bool step(double budgetSeconds) override {
+        if (comparing_.valid()) { // the pictures are read on a worker, and looked in on here
+            if (cancelled_) {
+                return true; // not waited for: the host keeps the job until replaying() is false
+            }
+            if (comparing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return false;
+            }
+            ConcludedPictures done = comparing_.get();
+            report_ = std::move(done.report);
+            extra_ = std::move(done.files);
+            first_.error = done.error;
+            return true;
+        }
+        if (cancelled_) {
+            // A load still under way is not waited for: the host keeps the job until replaying() is false.
+            return job_ ? job_->step(budgetSeconds) : true;
+        }
+        if (loading_.valid()) {
+            if (loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return false;
+            }
+            auto made = loading_.get();
+            if (!made) {
+                first_.error = made.error().message;
+                return true;
+            }
+            job_ = std::move(*made);
+            started_ = false;
+            return false;
+        }
+        if (!job_) {
+            return true;
+        }
+        if (!started_) {
+            auto r = job_->startSlice(compile_, budgetSeconds);
+            if (!r) {
+                first_.error = r.error().message;
+                job_.reset();
+                return true;
+            }
+            started_ = *r;
+            return false;
+        }
+        if (!job_->step(budgetSeconds)) {
+            return false;
+        }
+        const api::GpuJobOutcome out = job_->outcome();
+        job_.reset();
+        if (next_ == 0) {
+            first_ = out; // the outcome the job's record carries: the picture asked for
+        }
+        if (!out.error.empty() || out.cancelled) {
+            first_.error = out.error;
+            first_.cancelled = out.cancelled;
+            return true;
+        }
+        if (next_ < rest_.size()) {
+            loading_ = std::async(std::launch::async, std::move(rest_[next_++]));
+            return false;
+        }
+        comparing_ = concludePictures(report_, pictures_, staging_, picture_);
+        return false;
+    }
+    void cancel() override {
+        cancelled_ = true;
+        if (job_) {
+            job_->cancel();
+        }
+        rest_.clear();
+        next_ = 0;
+    }
+    void interrupt() override {
+        if (job_) {
+            job_->interrupt();
+        }
+    }
+    bool replaying() const override {
+        return (loading_.valid() && loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ||
+               (comparing_.valid() && comparing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ||
+               (job_ && job_->replaying());
+    }
+    void setReplayScope(std::function<void(const std::function<void()>&)> scope) override {
+        if (job_) {
+            job_->setReplayScope(std::move(scope));
+        }
+    }
+    std::string startPhase() const override { return job_ ? job_->startPhase() : std::string{}; }
+    api::GpuJobProgress progress() const override { return job_ ? job_->progress() : api::GpuJobProgress{}; }
+    api::GpuJobOutcome outcome() const override {
+        api::GpuJobOutcome out = first_;
+        out.cancelled = out.cancelled || cancelled_;
+        out.rehearsal = report_;
+        out.extraOutputs = extra_;
+        return out;
+    }
+    std::optional<api::GpuJobRefusal> refusal() const override { return job_ ? job_->refusal() : std::nullopt; }
+
+private:
+    json report_;
+    RehearsalPictures pictures_;
+    std::unique_ptr<api::GpuRenderJob> job_;
+    std::vector<Load> rest_;
+    std::size_t next_ = 0;
+    std::future<Result<std::unique_ptr<api::GpuRenderJob>>> loading_;
+    std::future<ConcludedPictures> comparing_;
+    api::CompileWaitFn compile_;
+    api::GpuJobOutcome first_;
+    std::vector<fs::path> extra_;
+    bool started_ = true; // the host starts the first one
+    bool cancelled_ = false;
+    fs::path staging_, picture_;
+};
+
+} // namespace
+
+Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(const api::RenderRequest& q) {
+    auto analysed = analyseRehearsal(q.project, *q.rehearsal, q.stop.get());
+    if (!analysed) {
+        return std::unexpected(analysed.error());
+    }
+    if (analysed->pictures.takes.empty()) {
+        return std::unique_ptr<api::GpuRenderJob>(std::make_unique<RehearsalJob>(
+            std::move(analysed->report), RehearsalPictures{}, nullptr, std::vector<RehearsalJob::Load>{}, fs::path{},
+            q.file));
+    }
+    const auto load = [this, q, sound = analysed->sound](const RehearsalTake& take)
+        -> Result<std::unique_ptr<api::GpuRenderJob>> {
+        if (q.stop && q.stop->load()) {
+            return fail("the rehearsal was stopped");
+        }
+        api::RenderRequest frames = q;
+        frames.rehearsal = nullptr;
+        frames.stop = nullptr;
+        frames.outputDir = rehearsalTakeDir(q.outputDir, take.name);
+        frames.fps = take.fps;
+        frames.startSeconds = std::floor(take.start * take.fps + 0.5) / take.fps;
+        frames.endSeconds = frames.startSeconds + static_cast<double>(take.frames) / take.fps;
+        frames.history = api::RenderHistory::Play;
+        if (take.width > 0 && static_cast<std::uint32_t>(take.width) < q.width) {
+            frames.width = static_cast<std::uint32_t>(take.width);
+            frames.height = std::max(2u, static_cast<std::uint32_t>(take.width) * q.height / q.width & ~1u);
+        }
+        auto made = create(frames);
+        if (made) {
+            static_cast<GpuJob&>(**made).rehearse(take.events, sound, take.soundStart);
+        }
+        return made;
+    };
+    auto first = load(analysed->pictures.takes.front());
+    if (!first) {
+        return std::unexpected(first.error());
+    }
+    std::vector<RehearsalJob::Load> rest;
+    for (std::size_t i = 1; i < analysed->pictures.takes.size(); ++i) {
+        rest.push_back([load, one = analysed->pictures.takes[i]] { return load(one); });
+    }
+    return std::unique_ptr<api::GpuRenderJob>(std::make_unique<RehearsalJob>(
+        std::move(analysed->report), std::move(analysed->pictures), std::move(*first), std::move(rest), q.outputDir,
+        q.file));
+}
+
 Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::create(const api::RenderRequest& q) {
+    if (q.rehearsal) {
+        return createRehearsal(q);
+    }
     auto engine = makeOfflineRenderEngine(q.project);
     if (!engine) {
         return std::unexpected(engine.error());

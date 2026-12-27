@@ -28,6 +28,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,6 +37,8 @@
 namespace avgen::app {
 
 class Engine;
+class TakePlayer;
+class TakeRecorder;
 
 class ControlHub {
 public:
@@ -50,6 +53,11 @@ public:
     // (a port in use leaves OSC closed; see status()). ADR-1705: the hub's rig is kept -- whatever `map.midiRig`
     // holds is replaced by it -- so a project load, a live scene switch or a new document never drops the rig.
     void setMap(control::ControlMap map);
+    // ADR-3337: a take's own mappings play in place of map()'s while set. map() stays the document's: it is what is
+    // edited and saved. The rig stays the hub's.
+    void setPlayingMap(std::optional<control::ControlMap> map);
+    // The mappings messages go through: the take's while one is set, otherwise map().
+    [[nodiscard]] const control::ControlMap& activeMap() const { return playing_ ? *playing_ : map_; }
     // Opens/closes receivers (and the feedback sender) to match the current map (called by
     // setMap; call after editing the map's port/filter/feedback fields from the UI).
     void applyIo();
@@ -103,6 +111,10 @@ public:
     [[nodiscard]] const std::string& sceneKey() const { return sceneKey_; }
     // The UI changed map()'s MIDI mappings: rebuilt before the next message, keeping held gates and pickup latches.
     void mappingsChanged() { rebuildPending_ = true; }
+    // Lets every held key go, writing what a release writes.
+    void releaseGates(Engine& engine);
+    // Builds the mappings if they are due, and marks the toggles of `ids` as on.
+    void latchToggles(Engine& engine, const std::vector<std::string>& ids);
 
     // ---- ADR-1705: the rig ----
     // Replaces the rig (the app's file, at start-up): applied on the next update, fresh (gates released).
@@ -181,6 +193,8 @@ private:
     void rebuildMappings(control::MidiTargets& targets);
     void noteRigChange();
     friend class HubTargets;
+    friend class TakePlayer; // ADR-3337: a take's device table stands in for this machine's
+    friend class TakeRecorder;
     void queueAction(control::MidiAction action);
     void performActions(Engine& engine);
     // Query replies and feedback.
@@ -193,6 +207,7 @@ private:
     void pushFeedback(Engine& engine);
 
     control::ControlMap map_;
+    std::optional<control::ControlMap> playing_; // ADR-3337
     control::OscReceiver osc_;
     control::MidiInput midi_;
     control::MidiClockTracker clock_;
@@ -220,6 +235,7 @@ private:
     std::vector<DeviceActivity> activity_;
     std::vector<std::string> disabledDevices_;
     std::vector<bool> deviceDisabled_; // by slot
+    std::set<std::pair<std::uint16_t, std::uint8_t>> pedals_; // sustain pedals down: device, channel
     std::string sceneKey_;
     bool rebuildPending_ = true;
     bool freshRebuild_ = true;  // a new map or scene: gates released, runtime state forgotten

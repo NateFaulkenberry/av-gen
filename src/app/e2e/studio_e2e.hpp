@@ -286,8 +286,15 @@ public:
     [[nodiscard]] bool projecting() const;
     // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
     void chooseWindowedProjection();
-    // The longest time between two frames since the last reset.
-    void resetWorstFrame() { worstFrameMs_ = 0.0; }
+    // The longest time between two frames since the last reset, how many frames there were, and how many of them
+    // took over 33 ms (two refreshes of a 60 Hz screen).
+    void resetWorstFrame() {
+        worstFrameMs_ = 0.0;
+        timedFrames_ = 0;
+        longFrames_ = 0;
+    }
+    [[nodiscard]] int timedFrames() const { return timedFrames_; }
+    [[nodiscard]] int longFrames() const { return longFrames_; }
     [[nodiscard]] double worstFrameMs() const { return worstFrameMs_; }
     // The project's output frame (render width and height).
     [[nodiscard]] std::array<std::uint32_t, 2> outputFrame() const;
@@ -424,6 +431,8 @@ private:
     bool done_ = false;
     std::chrono::steady_clock::time_point lastFrameAt_{};
     double worstFrameMs_ = 0.0;
+    int timedFrames_ = 0;
+    int longFrames_ = 0;
     bool injecting_ = false;
     int failures_ = 0;
     int warmup_ = 0;

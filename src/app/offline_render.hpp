@@ -17,6 +17,7 @@
 // It is the only GPU code an API host has.
 
 #include "api/jobs.hpp"
+#include "app/offline_engine.hpp"
 #include "app/render_job.hpp"
 #include "app/render_settings.hpp"
 #include "core/error.hpp"
@@ -34,10 +35,6 @@ class ShaderLibrary;
 namespace avgen::app {
 
 class Engine;
-
-// The four steps: an Offline engine, `setLiveControl(false)`, `loadProject(projectFile)`, `requireProjectScene()`;
-// the project's warnings are logged.
-[[nodiscard]] Result<std::unique_ptr<Engine>> makeOfflineRenderEngine(const std::filesystem::path& projectFile);
 
 // The device's options for a host's lazily created context, with Dawn's persistent pipeline cache where the
 // application keeps it (AVGEN_PIPELINE_CACHE=off|<dir> as for the application).
@@ -85,6 +82,7 @@ public:
     [[nodiscard]] gpu::ShaderLibrary& shaders() { return *shaders_; }
 
 private:
+    [[nodiscard]] Result<std::unique_ptr<api::GpuRenderJob>> createRehearsal(const api::RenderRequest& request);
     GpuBackendOptions options_;
     std::unique_ptr<gpu::Context> context_;
     std::unique_ptr<gpu::ShaderLibrary> shaders_;
