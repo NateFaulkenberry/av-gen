@@ -677,6 +677,11 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
     }
     const double dt = m.seen && jumped_[i] == 0 ? now - last_ : 0.0;
     const bool touching = best.found && gap <= (m.resting ? 3.0f * touch : touch);
+    if (in.flight != nullptr) {
+        stepFlight(i, now, in, shape, ground, touching);
+        m.gap = gap;
+        return;
+    }
     if (touching && !m.resting) {
         const bool fell = dt > 0.0 && m.gap > gap;
         // Where in the step it came within reach of the ground.
@@ -704,6 +709,54 @@ void Recorder::stepThing(std::size_t i, double now, const BodyStep& in, const Sh
         m.resting = false;
     }
     m.gap = gap;
+}
+
+// What was let go comes down when its way says so: it can be down and up again between two steps.
+void Recorder::stepFlight(std::size_t i, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground, bool onGround) {
+    BodyMemory& m = memory_[i];
+    const bool goesOn = m.seen && jumped_[i] == 0;
+    const auto end = [&](double at) {
+        if (m.resting) {
+            log_.end(m.restingRecord, at);
+            m.resting = false;
+        }
+    };
+    bool down = false;
+    for (const Flight::Landing& l : in.flight->landings()) {
+        const double began = in.letGo + l.at;
+        const double left = in.letGo + l.left;
+        if (began > now) {
+            break;
+        }
+        down = left > now;
+        // Seen for the first time while it lies there, it has not landed: it is there.
+        if ((goesOn ? began > last_ : down) && !m.resting) {
+            const Ground on = ground(l.point + glm::vec3(0.0f, 0.03f, 0.0f), 0.06f);
+            Record r;
+            r.begin = goesOn ? began : now;
+            r.entity = log_.intern(bodies_[i].name);
+            r.part = log_.intern("base");
+            r.other = log_.intern(on.found ? on.node : std::string_view("ground"));
+            r.surface = on.found ? log_.intern(on.surface) : kNoName;
+            r.instance = on.instance;
+            r.point = l.point;
+            r.normal = l.normal;
+            r.direction = shape.facing;
+            r.size = 2.0f * shape.radius;
+            r.kind = goesOn ? Kind::Landing : Kind::Object;
+            r.with = on.water ? With::Water : With::Ground;
+            r.speed = goesOn ? l.speed : 0.0f;
+            r.intensity = impactIntensity(r.speed, shape.height);
+            m.restingRecord = log_.begin(r);
+            m.resting = true;
+        }
+        if (!down && left > last_) {
+            end(left);
+        }
+    }
+    if (!down && !onGround) {
+        end(now); // thrown up from where it lay
+    }
 }
 
 void Recorder::present(std::vector<Present>& out) const {

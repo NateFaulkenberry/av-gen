@@ -18,6 +18,7 @@ constexpr float kBounces = 0.25f;   // metres a second; slower than this it does
 constexpr double kStill = 0.15;     // seconds it has to be still
 constexpr double kRolls = 1.0;      // seconds it goes down a slope as it likes
 constexpr float kSlope = 0.5f;      // upwards part of a surface that a thing can lie on
+constexpr double kApart = 0.1;       // seconds in the air between two landings; less is one
 constexpr float kFarDown = 200.0f;  // metres
 
 // The compiler works out some sines by itself and leaves others to the library, whose last digit is another. A flight has to
@@ -263,6 +264,26 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
     State start = s;
     bool lost = false;
     bool lying = false;
+    const auto under = [&](const State& at) { // how far its lowest point is under water, and where that is
+        std::pair<float, glm::vec3> found{0.0f, at.x};
+        if (!around.depth || around.depth(at.x - glm::vec3(0.0f, outline.reach, 0.0f)) <= 0.0f) {
+            return found;
+        }
+        for (const glm::vec3& a : arms) {
+            const glm::vec3 p = at.x + at.q * a;
+            found.second = p.y < found.second.y ? p : found.second;
+        }
+        found.first = std::max(around.depth(found.second), 0.0f);
+        return found;
+    };
+    double down = -1.0; // when it was last on something
+    std::size_t came = 0;  // the landing that it is on
+    bool wet = under(s).first > 0.0f;
+    const auto stays = [&] {
+        if (down >= 0.0 && now - down <= kApart) {
+            out.landings_[came].left = std::numeric_limits<double>::infinity();
+        }
+    };
     while (now < kLongest) {
         State then = after(start, pull, static_cast<float>(now + kStep - began));
         // Far from everything there is nothing to look for.
@@ -288,6 +309,12 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
             break;
         }
         lying = !touches.empty();
+        if (!wet) {
+            if (const auto [deep, low] = under(s); deep > 0.0f) {
+                wet = true;
+                out.landings_.push_back({.at = now, .left = now + kApart, .point = low + glm::vec3(0.0f, deep, 0.0f), .speed = std::max(-s.v.y, 0.0f)});
+            }
+        }
         if (touches.empty()) {
             still = 0.0;
             if (around.depth && (out.sank_ || around.depth(s.x) > 0.0f)) {
@@ -326,6 +353,23 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
                 const glm::vec3 way = glm::length(lean) > 0.01f * up ? glm::normalize(lean) : s.q * glm::vec3(outline.inertia.x > outline.inertia.z ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f));
                 s.w += 0.3f * way;
             }
+        }
+        const Touch* on = nullptr; // what it comes down on: the hardest
+        float hardest = 0.0f;
+        for (const Touch& c : touches) {
+            const float towards = std::max(-glm::dot(s.v + glm::cross(s.w, c.arm), c.normal), 0.0f);
+            if (c.normal.y > kSlope && c.in > -kNear && (on == nullptr || towards > hardest)) {
+                on = &c;
+                hardest = towards;
+            }
+        }
+        if (on != nullptr) {
+            if (down < 0.0 || now - down > kApart) {
+                out.landings_.push_back({.at = now, .point = s.x + on->arm + on->in * on->normal, .normal = on->normal, .speed = hardest});
+                came = out.landings_.size() - 1;
+            }
+            down = now;
+            out.landings_[came].left = now;
         }
         for (Touch& c : touches) {
             const float towards = -glm::dot(s.v + glm::cross(s.w, c.arm), c.normal);
@@ -377,6 +421,7 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
             s.v = glm::vec3(0.0f);
             s.w = glm::vec3(0.0f);
             keep(now, s, glm::vec3(0.0f));
+            stays();
             return out;
         }
         pull = pullAt(s);
@@ -394,6 +439,9 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
         keep(now, s, pull);
         began = now;
         start = s;
+    }
+    if (!lost) {
+        stays();
     }
     out.ends_ = lost ? Flight::Ends::Lost : Flight::Ends::StillMoving;
     s.v = glm::vec3(0.0f);

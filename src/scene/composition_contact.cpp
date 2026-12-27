@@ -1251,6 +1251,9 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
                       (slot.sink == nullptr || (slot.sink->entity().active() && !slot.sink->entity().retired()));
         body.playing = {};
         body.feetPlanted = false;
+        const Carry* const gone = carryOf(slot.node->name, now); // ADR-3255
+        body.flight = gone != nullptr && now > gone->to ? gone->flight.get() : nullptr;
+        body.letGo = gone != nullptr ? gone->to : 0.0;
         if (slot.rig == kInvalidRig) {
             continue;
         }

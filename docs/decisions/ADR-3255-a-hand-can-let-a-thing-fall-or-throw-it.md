@@ -28,9 +28,14 @@ worked out as it was.
 - It is worked out again when anything it hangs on changes: the ground, a wall, the clip, the walk, the thing's size, the release. A way whose shape, release and surroundings are the same
   is kept. During a show nothing is worked out (ADR-3251), and an edit is looked at when the show is over.
 
+## Its landings
+
+A bounce is often over between two frames: a box that fell 90 cm was seen by the landing detector only at its third touch. The way knows each of them, so what lands is taken from it: the
+second, the place, the speed towards the surface, and when it is off again. Less than a tenth of a second in the air is no new landing. Going into water is one. Walls are not landed on.
+
 ## What it comes down on
 
-Terrain, tile ground, and models that stay. Water slows it and it sinks to the bottom; the answer says so. What moves or floats is refused as a place to come down on, and
+Terrain, and models that stay. Over ground of tiles that rise and sink nothing is let go, and the answer says why. Water slows it and it sinks to the bottom; the answer says so. What moves or floats is refused as a place to come down on, and
 otherwise it goes through it, which is said. Plants are not in its way.
 
 ## Left out

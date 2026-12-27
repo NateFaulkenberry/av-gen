@@ -316,6 +316,53 @@ TEST_CASE("what moves or floats is no ground for a thing that was let go, and th
     }
 }
 
+TEST_CASE("a thing that was let go sinks in water and is brought to rest on a slope, and both are said", "[contact][seq][adr3238][adr3255]") {
+    SECTION("water") {
+        Scene s = falling(0.8);
+        s.floor.reset();
+        s.rules = json::parse(R"([{"name": "splash", "when": {"kind": ["landing"], "entity": "box", "surface": "water"}, "do": [{"burst": {"look": "splash"}}]}])");
+        s.nodes = json::array({{{"name", "sea"}, {"kind", "terrain"},
+                                {"terrain", {{"chunkSize", 32.0}, {"resolution", 16}, {"lodLevels", 1}, {"viewDistance", 200.0}, {"water", {{"enabled", true}}}}},
+                                {"world", {{"name", "a pool"}, {"seed", 7u}, {"size", {120.0, 120.0}}, {"baseHeight", -1.5}, {"erosion", 0.0}, {"seaLevel", -0.4}, {"layers", {{{"frequency", 0.05}, {"amplitude", 0.0}}}}, {"features", json::array()}}}}});
+        Show show(s);
+        show.playTo(6.5);
+        INFO(all(show.report()));
+        REQUIRE(show.report().flight.flies);
+        CHECK(says(show.report().notes, "sinks to the bottom: nothing that is let go floats"));
+        CHECK(show.place().position.y < -1.2f);
+        const contact::ContactLog& log = show.comp().contacts()->log();
+        std::vector<contact::With> met;
+        for (std::size_t i = 0; i < log.records().size(); ++i) {
+            const contact::Record& r = log.records()[i];
+            if (log.name(r.entity) == "box" && r.kind == contact::Kind::Landing) {
+                met.push_back(r.with);
+                if (r.with == contact::With::Water) {
+                    CHECK(std::abs(r.point.y + 0.4f) < 0.02f);
+                    CHECK(r.speed > 2.5f);
+                }
+            }
+        }
+        REQUIRE(met.size() >= 2);
+        CHECK(met.front() == contact::With::Water);
+        CHECK(std::count(met.begin(), met.end(), contact::With::Water) == 1);
+    }
+    SECTION("a slope") {
+        Scene s = falling(0.8);
+        s.floor.reset();
+        json slope = block("slope", {kGoes.x, -0.6f, kGoes.z}, {20.0f, 0.1f, 20.0f});
+        slope["rotation"] = {0.0, 0.0, -38.0}; // steeper than it can lie on
+        s.nodes = json::array({slope});
+        Show show(s);
+        show.playTo(7.5);
+        INFO(all(show.report()));
+        REQUIRE(show.report().flight.flies);
+        CHECK(says(show.report().notes, "it is brought to rest little by little"));
+        const scene::Transform rests = show.place();
+        show.playTo(7.9);
+        CHECK(same(show.place(), rests));
+    }
+}
+
 TEST_CASE("a flight is worked out again when what it depends on is edited, and not for anything else", "[contact][seq][adr3251][adr3255]") {
     Scene s = falling(0.8);
     Show show(s);

@@ -178,6 +178,20 @@ TEST_CASE("each bounce is lower than the one before, and how high is asked for",
     CHECK(std::abs(some[0] - 0.36f) < 0.02f); // of a fall of a metre
     CHECK(std::is_sorted(some.rbegin(), some.rend()));
     CHECK(rises(0.3f).front() < some.front());
+    // Each time it came down is known, and each is weaker.
+    contact::Release r;
+    r.position = {0.0f, 1.1f, 0.0f};
+    r.bounce = 0.6f;
+    const Flight f = contact::fly(contact::outlineOf(points), r, on({Plane{}}));
+    REQUIRE(f.landings().size() >= 4);
+    CHECK(f.landings().front().at == f.struck());
+    CHECK(std::abs(f.landings().front().speed - std::sqrt(2.0f * 9.81f)) < 0.05f);
+    for (std::size_t k = 1; k < f.landings().size(); ++k) {
+        CHECK(f.landings()[k].speed < f.landings()[k - 1].speed);
+        CHECK(f.landings()[k - 1].left < f.landings()[k].at);
+        CHECK(std::abs(f.landings()[k].point.y) < 0.002f);
+    }
+    CHECK(std::isinf(f.landings().back().left));
 }
 
 TEST_CASE("a wall stops a throw, and water slows it", "[contact][flight][adr3255]") {
@@ -195,6 +209,8 @@ TEST_CASE("a wall stops a throw, and water slows it", "[contact][flight][adr3255
     const Flight wet = contact::fly(contact::outlineOf(points), r, pool);
     CHECK_FALSE(dry.sank());
     CHECK(wet.sank());
+    REQUIRE(wet.landings().size() >= 2); // into the water, and on the bottom
+    CHECK(std::abs(wet.landings().front().point.y) < 0.01f);
     CHECK(wet.ends() == Flight::Ends::Rests);
     CHECK(wet.struck() > dry.struck() + 0.5);
     CHECK(std::abs(wet.at(wet.seconds()).position.y + 2.9f) < 0.01f); // on the bottom

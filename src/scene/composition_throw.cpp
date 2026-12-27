@@ -113,6 +113,11 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
     const Transform root = rootFold();
     const auto placeOf = [&](const CompositionNode& n, double seconds) { return composed(root, automatedWorldTransform(n, automation, seconds)); };
 
+    if (tileGround_.valid()) {
+        refuse("the ground here is tiles that rise and sink, and a thing can only come down on what stays where it is");
+        return;
+    }
+
     // ---- what it is ----
     const CompositionNode* const thing = findNode(carry.thing);
     const auto touched = touchedThings_.find(carry.thing);
@@ -178,7 +183,7 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
 
     // ---- what it can come down on: what stays ----
     const world::TerrainQuery terrain = terrainQuery();
-    const bool other = groundQuery_ != nullptr || tileGround_.valid();
+    const bool other = groundQuery_ != nullptr;
     Heights heights([&](float x, float z) {
         Heights::At at;
         if (other) {
@@ -375,7 +380,7 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
             continue;
         }
         const bool person = contactSlots_[i].rig != kInvalidRig;
-        if (aimed && !person && within(i, *node, *aimed, target, 0.05f)) {
+        if (aimed && !person && target.y > placeOf(*node, *aimed).position.y && within(i, *node, *aimed, target, 0.05f)) {
             leave(fmt::format("it is to come down on {}, which moves, and it can only lie on what stays where it is", node->name));
             return;
         }

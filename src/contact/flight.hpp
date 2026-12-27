@@ -72,10 +72,20 @@ public:
         glm::vec3 pull{0.0f}; // metres a second, a second
         [[nodiscard]] bool operator==(const Piece&) const = default;
     };
+    // Each time it comes down on something, and its going into water. Bounces are often shorter than the time between two frames.
+    struct Landing {
+        double at = 0.0;   // seconds since the release
+        double left = 0.0; // when it is off it again; infinite: it stays
+        glm::vec3 point{0.0f};
+        glm::vec3 normal{0.0f, 1.0f, 0.0f};
+        float speed = 0.0f; // towards the surface, metres a second
+        [[nodiscard]] bool operator==(const Landing&) const = default;
+    };
     [[nodiscard]] Pose at(double seconds) const;
     [[nodiscard]] double seconds() const { return pieces_.empty() ? 0.0 : pieces_.back().at; } // until it is still
     [[nodiscard]] Ends ends() const { return ends_; }
     [[nodiscard]] const std::vector<Piece>& pieces() const { return pieces_; }
+    [[nodiscard]] const std::vector<Landing>& landings() const { return landings_; }
     [[nodiscard]] double struck() const { return struck_; } // when it first met anything; under 0: never
     [[nodiscard]] glm::vec3 struckAt() const { return struckAt_; }
     [[nodiscard]] bool held() const { return held_; } // a slope would have taken it further: it was brought to rest
@@ -85,6 +95,7 @@ public:
 private:
     friend Flight fly(const Outline&, const Release&, const Surroundings&, bool);
     std::vector<Piece> pieces_;
+    std::vector<Landing> landings_;
     glm::vec3 middle_{0.0f}; // of the outline
     Ends ends_ = Ends::Rests;
     double struck_ = -1.0;
