@@ -1873,6 +1873,13 @@ TEST_CASE("output.list reads the manifests on the caller's thread, and a show's 
     REQUIRE(moved.result.success);
     CHECK(moved.result.result.at("outputs")[0].at("current").is_null());
     rig.host->local().setPerformanceMode(false);
+    // The show is over: worked out again. That value is not in the scene's document; the background is.
+    CHECK(list().result.result.at("outputs")[0].at("current") == true);
+    REQUIRE(rig.call("document.patch", json{{"document", "scene"},
+                                            {"patch", json::array({{{"op", "replace"},
+                                                                    {"path", "/environment/background"},
+                                                                    {"value", {1.0, 0.0, 0.0}}}})}})
+                .success);
     CHECK(list().result.result.at("outputs")[0].at("current") == false);
     // One caller on the host thread itself (a one-shot client) gets the same answer.
     CHECK(rig.call("output.list", json{{"limit", 1000}}).result.at("outputs").size() == 301);
