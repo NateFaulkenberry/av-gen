@@ -42,6 +42,7 @@ void PerformMonitor::beginShow(std::uint64_t controllerMissedDeadlines, double n
     ring_.clear();
     missBaseline_ = controllerMissedDeadlines;
     overBudget_ = 0;
+    pictureBaseline_.reset();
     midi_ = {};
     osc_ = {};
     now_ = nowSeconds;
@@ -54,6 +55,11 @@ void PerformMonitor::update(const MonitorInputs& in, double nowSeconds) {
     if (!seeded_) {
         beginShow(in.controllerMissedDeadlines, nowSeconds);
         in_ = in;
+    }
+    if (!pictureBaseline_) {
+        pictureBaseline_ = in.pictures.total;
+    } else if (in.pictures.total.pictures < pictureBaseline_->pictures) { // another window is measured: from 0 again
+        pictureBaseline_ = app::PictureCounts{};
     }
     // A counter that went backwards (the controller was reset by a new scene) restarts the baseline, never underflows.
     if (in.controllerMissedDeadlines < missBaseline_) {
@@ -155,6 +161,20 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     v.dropped = dropped();
     v.droppedText = fmt::format("dropped this show: {}", v.dropped);
     v.droppedTone = v.dropped == 0 ? Tone::Good : Tone::Warn;
+
+    // even pictures
+    if (!in.pictures.measured || in.pictures.recent.pictures == 0) {
+        v.even = {Tone::Off, "even pictures: not measured"};
+    } else {
+        const app::PictureCounts& r = in.pictures.recent;
+        v.even = {r.evenPercent() >= kEvenPercent ? Tone::Good : Tone::Warn,
+                  fmt::format("even pictures: {:.0f}% (last 10 s), longest {:.0f} ms", std::floor(r.evenPercent()),
+                              r.longestMs)};
+        const app::PictureCounts& t = in.pictures.total;
+        const app::PictureCounts from = pictureBaseline_.value_or(app::PictureCounts{});
+        v.unevenText = fmt::format("this show: {} held too long, {} too short, {} missed", t.tooLong - from.tooLong,
+                                   t.tooShort - from.tooShort, t.missed - from.missed);
+    }
 
     // MIDI
     const MonitorLive& L = in.live;

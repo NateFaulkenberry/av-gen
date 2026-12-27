@@ -709,6 +709,39 @@ TEST_CASE("The rung choice is Auto, then the five levels, and round-trips", "[ui
     }
 }
 
+TEST_CASE("The monitor says how even the pictures are, which dropped frames do not", "[ui][perform][adr3364]") {
+    st::PerformMonitor m;
+    m.beginShow(0, 0.0);
+    auto in = frameIn(33.3);
+    in.rung.paced = true;
+    m.update(in, 0.1);
+    CHECK(m.view().even.text == "even pictures: not measured");
+    CHECK(m.view().even.tone == st::Tone::Off);
+    CHECK(m.view().unevenText.empty());
+
+    in.pictures.measured = true;
+    in.pictures.recent = {300, 40, 38, 2, 83.4, 10.0};
+    in.pictures.total = {3000, 400, 380, 9, 254.0, 100.0};
+    m.beginShow(0, 1.0); // the count so far was before the show
+    m.update(in, 1.1);
+    CHECK(m.view().unevenText == "this show: 0 held too long, 0 too short, 0 missed");
+    in.pictures.total = {3300, 440, 418, 11, 254.0, 110.0};
+    m.update(in, 11.1);
+    auto v = m.view();
+    CHECK(v.droppedText == "dropped this show: 0");
+    CHECK(v.even.text == "even pictures: 74% (last 10 s), longest 83 ms");
+    CHECK(v.even.tone == st::Tone::Warn);
+    CHECK(v.unevenText == "this show: 40 held too long, 38 too short, 2 missed");
+
+    // The projection opened: its own counts, from the start.
+    in.pictures.recent = {30, 0, 0, 0, 33.4, 1.0};
+    in.pictures.total = {30, 0, 0, 0, 33.4, 1.0};
+    m.update(in, 12.1);
+    v = m.view();
+    CHECK(v.even.tone == st::Tone::Good);
+    CHECK(v.unevenText == "this show: 0 held too long, 0 too short, 0 missed");
+}
+
 TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green only when real",
           "[ui][perform][f5][adr2407]") {
     st::PerformMonitor m;

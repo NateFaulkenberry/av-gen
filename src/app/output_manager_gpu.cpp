@@ -18,6 +18,11 @@ struct OutputRuntime {
 
 std::uint32_t Output::pixelWidth() const { return runtime ? runtime->surface->width() : 0; }
 
+std::optional<std::vector<double>> Output::takeShownTimes() const {
+    platform::PresentTimes* times = runtime ? runtime->window->presentTimes() : nullptr;
+    return times != nullptr ? std::optional(times->take()) : std::nullopt;
+}
+
 std::uint32_t Output::pixelHeight() const { return runtime ? runtime->surface->height() : 0; }
 
 Result<void> OutputManager::open(gpu::Context& context, gpu::ShaderLibrary& shaders) {

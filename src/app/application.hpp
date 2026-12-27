@@ -849,6 +849,12 @@ private:
     std::unique_ptr<ui::workspace::PerformWorkspace> perform_;
     double performFrameMs_ = 0.0, performGpuMs_ = -1.0, performCpuMs_ = 0.0;
     void initPerformWorkspace();
+    // ADR-3364: when the pictures of the window the audience sees (the projection, else the editor) went up.
+    PictureEvenness pictureEvenness_;
+    PictureReport pictures_;
+    std::vector<double> shownTimes_; // the times that arrived this frame, for a live profile's own count
+    double pictureTurnMs_ = 0.0, pictureRefreshMs_ = 0.0;
+    void notePictures(double turnMs, double refreshHz);
     std::unique_ptr<ui::workspace::ShowSetupWorkspace> setup_; // ADR-2426 (F-8): the page before Perform
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;

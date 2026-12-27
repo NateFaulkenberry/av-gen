@@ -843,6 +843,7 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
         LiveProfileFrame f = frame;
         f.atSeconds = msSince(s.measureStart) / 1000.0;
         s.frames.push_back(std::move(f));
+        s.pictures.shown(shownTimes_, pictureTurnMs_, pictureRefreshMs_);
         s.stats.push_back(renderer_->stats());
         if (msSince(s.measureStart) / 1000.0 < o.measureSeconds) {
             return true;
@@ -871,6 +872,10 @@ bool Application::noteLiveProfileFrame(const LiveProfileFrame& frame) {
         r.conditions.liveLevel = liveQualityLevelName(autoResolution_.ladder()[rung].level);
         r.conditions.profile = liveQualityProfile() ? qualityProfileLabel(*liveQualityProfile()) : std::string();
         buildLiveProfile(r, s.frames, true);
+        r.pictures = pictures_;
+        r.pictures.total = s.pictures.total();
+        r.pictures.recent = s.pictures.recent();
+        r.pictures.measured = r.pictures.total.pictures > 0;
         fillLiveProfileResources(r, s.stats);
         fillLiveProfileEntities(r);
         r.candidates = optimizationCandidates(candidateInputs(r, renderer_->qualitySettings(), renderer_->glossySsrDrawn()));

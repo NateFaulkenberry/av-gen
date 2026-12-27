@@ -11,12 +11,14 @@
 //   rung               the ladder's level, Auto or pinned, and the six-way choice the legacy Quality combo offers
 //   dropped frames     paced: the controller's own deadline misses (ADR-1362), counted from the show's start; unpaced:
 //                      frames over the frame budget since the start (the graph's "over budget")
+//   even pictures      how many pictures were on the display for their turn, by the display's own times (ADR-3364)
 //   MIDI, OSC, audio   the hub's and the live session's status; "last 0.2 s" from when a counter last moved
 //   latency            the live session's measured MIDI-to-frame and snapshot-to-frame averages
 //
 // Nothing here may cost the show a frame: `update` is a few comparisons and one ring push.
 
 #include "app/interactive_resolution.hpp"
+#include "app/picture_evenness.hpp"
 #include "ui/frame_graph.hpp"
 
 #include <cstdint>
@@ -84,6 +86,7 @@ struct MonitorInputs {
     double frameBudgetMs = 1000.0 / 60.0;
     double medianFrameMs = -1.0; // the last ~2 s (PerformanceInsight), negative = unknown
     std::uint64_t controllerMissedDeadlines = 0; // InteractiveResolution::Stats::missedDeadlines, cumulative
+    app::PictureReport pictures; // cumulative, like the misses
     MonitorRung rung;
     MonitorLive live;
 };
@@ -117,6 +120,8 @@ struct MonitorView {
     std::uint64_t dropped = 0;        // this show
     std::string droppedText;          // "dropped this show: 0"
     Tone droppedTone = Tone::Good;
+    MonitorLine even;                 // "even pictures: 72% (last 10 s), longest 83 ms"
+    std::string unevenText;           // "this show: 312 held too long, 298 too short, 7 missed" / ""
     MonitorLine midi, osc, audio;
     std::string analysis;             // "analysis 120 us a frame, 5400 frames" / "" when audio is closed
     std::string latency;              // "latency 23 ms" / "latency --"
@@ -128,6 +133,9 @@ inline constexpr double kActiveSeconds = 1.0;
 
 // Headroom below this is "no margin", not good news: it is drawn in the normal colour, never green.
 inline constexpr double kGoodHeadroomMs = 0.5;
+
+// Fewer even pictures than this is visible judder: the line is drawn in the warning colour.
+inline constexpr double kEvenPercent = 95.0;
 
 class PerformMonitor {
 public:
@@ -153,6 +161,7 @@ private:
     double now_ = 0.0;
     bool seeded_ = false;
     std::uint64_t missBaseline_ = 0;
+    std::optional<app::PictureCounts> pictureBaseline_; // the counts at the show's first frame
     std::uint64_t overBudget_ = 0; // unpaced: frames over the frame budget since the start
     Activity midi_, osc_;
 };

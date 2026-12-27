@@ -6917,7 +6917,10 @@ std::shared_ptr<DeferredResult> shortAnswer(ToolContext& ctx, std::shared_ptr<De
 void registerPerformanceTools(ToolRegistry& registry) {
     add(registry, "performance.get_stats", "Performance",
         "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, "
-        "draw calls, triangles, visible and culled instances, light count and per-pass GPU time. "
+        "draw calls, triangles, visible and culled instances, light count and per-pass GPU time. In a show, "
+        "`pictures` says how evenly the pictures were on the display: `evenPercent`, and how many were held too long, too "
+        "short or missed, over the last 10 seconds and in total. A low evenPercent is visible judder even when fps is "
+        "on target. "
         "Read this before and after any change made under a frame-rate constraint. If no renderer "
         "is attached to this session the result says so rather than reporting zeros.",
         noArgs(), requiring(readOnly(), {"performance"}),
@@ -6938,6 +6941,15 @@ void registerPerformanceTools(ToolRegistry& registry) {
             } else {
                 j["gpuFrameMs"] = nullptr;
                 j["gpuTimingNote"] = "this device reports no timestamp queries";
+            }
+            if (snapshot.pictures.measured) {
+                j["pictures"] = json{{"window", snapshot.pictures.window},
+                                     {"turnMs", snapshot.pictures.turnMs},
+                                     {"last10Seconds", app::pictureCountsJson(snapshot.pictures.recent)},
+                                     {"total", app::pictureCountsJson(snapshot.pictures.total)}};
+            } else {
+                j["pictures"] = nullptr;
+                j["picturesNote"] = "the display has not reported when pictures were shown";
             }
             j["drawCalls"] = snapshot.drawCalls;
             j["triangles"] = snapshot.triangles;

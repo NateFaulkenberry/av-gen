@@ -18,6 +18,7 @@
 //     clamp, an automated override or a Replace-mode route becomes invisible.
 
 #include "api/path_policy.hpp"
+#include "app/picture_evenness.hpp"
 #include "core/error.hpp"
 
 #include <atomic>
@@ -97,6 +98,8 @@ struct PerformanceSnapshot {
     std::uint32_t shadowDraws = 0;
     std::uint32_t particleSystems = 0;
     std::uint32_t proceduralObjects = 0;
+
+    app::PictureReport pictures; // ADR-3364: the pictures' times on the display
 
     std::vector<PassTime> gpuPasses; // largest first; empty without timestamp queries
 };

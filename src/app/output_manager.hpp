@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -160,6 +161,9 @@ struct Output {
     // Pixel size of the open window's swapchain (0 while closed). Defined in output_manager_gpu.cpp.
     [[nodiscard]] std::uint32_t pixelWidth() const;
     [[nodiscard]] std::uint32_t pixelHeight() const;
+    // When this output's pictures went up on the display since the last call (platform::PresentTimes::take); nullopt
+    // while closed or where the system does not say.
+    [[nodiscard]] std::optional<std::vector<double>> takeShownTimes() const;
 };
 
 class OutputManager {

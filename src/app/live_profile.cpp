@@ -916,6 +916,8 @@ json definitions() {
         {"frameMs", "live: the interval between presented frames; headless: the wall clock of one serial frame"},
         {"budgetMs", "1000 / targetFps"},
         {"deadlineMisses", "live only: frames that took more display refreshes than the target allows"},
+        {"pictures", "live only, from the display's own times: how many pictures were up for their turn (evenPercent), "
+                     "longer or shorter, and the turns that passed with no new picture; null = not measured"},
         {"gpuMs", "the GPU timeline's span per frame (first to last pass end)"},
         {"cpuWorkMs", "main-thread work per frame, waits excluded"},
         {"criticalPath", "GPU, CPU or sync/present: which one the frame waits on, from the measured medians"},
@@ -985,6 +987,14 @@ json liveProfileJson(const LiveProfileRecord& r) {
                   {"waitMs", distJson(r.waitMs)},
                   {"budget", budgetJson(r.budget)},
                   {"gpuBudget", budgetJson(r.gpuBudget)}};
+    if (r.pictures.measured) {
+        json p = pictureCountsJson(r.pictures.total);
+        p["window"] = r.pictures.window;
+        p["turnMs"] = r.pictures.turnMs;
+        j["pictures"] = std::move(p);
+    } else {
+        j["pictures"] = nullptr;
+    }
     json worst = json::array();
     for (const auto& w : r.worst) {
         worst.push_back({{"index", w.index}, {"atSeconds", w.atSeconds}, {"frameMs", w.frameMs},
@@ -1189,6 +1199,13 @@ std::string liveProfileText(const LiveProfileRecord& r) {
     if (r.budget.refreshMs > 0.0) {
         line("  deadline misses: {} ({:.1f}%), {} vsync(s) lost at {:.2f} ms per refresh", r.budget.deadlineMisses,
              r.budget.percentMissed, r.budget.vsyncsMissed, r.budget.refreshMs);
+    }
+    if (r.pictures.measured) {
+        const PictureCounts& p = r.pictures.total;
+        line("  even pictures: {:.1f}% of {} on the display; {} held too long, {} too short, {} missed, longest {:.1f} ms",
+             p.evenPercent(), p.pictures, p.tooLong, p.tooShort, p.missed, p.longestMs);
+    } else if (r.budget.refreshMs > 0.0) {
+        line("  even pictures: not measured (the display reported no times)");
     }
     line("  critical path: {} -- {}", r.critical.verdict, r.critical.explanation);
     if (!r.worst.empty()) {

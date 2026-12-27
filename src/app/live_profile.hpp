@@ -17,6 +17,7 @@
 //     rather than given a share of a neighbour's number.
 
 #include "app/live_optimize.hpp"
+#include "app/picture_evenness.hpp"
 #include "rendering/render_stats.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -391,6 +392,7 @@ struct LiveProfileRecord {
     std::string frameBasis;            // what frameMs is, in words
     BudgetStats budget;                // over frameMs
     BudgetStats gpuBudget;             // the GPU span against the same budget
+    PictureReport pictures;            // ADR-3364: live only, `total` over the measured time
     std::vector<WorstFrame> worst;
     CriticalPath critical;
     std::vector<CpuCategory> cpu;

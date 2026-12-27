@@ -2343,6 +2343,34 @@ void Application::servicePower() {
     power_->update(facts);
 }
 
+void Application::notePictures(double turnMs, double refreshHz) {
+    // Both are asked every frame, so the one not measured does not hand over a stale list when it becomes the one.
+    const Output* projection = outputs_.find(kProjectionOutputName);
+    auto times = projection != nullptr ? projection->takeShownTimes() : std::nullopt;
+    platform::PresentTimes* editor = window_ != nullptr ? window_->presentTimes() : nullptr;
+    auto editorTimes = editor != nullptr ? std::optional(editor->take()) : std::nullopt;
+    const bool projecting = projection != nullptr && projection->open();
+    if (!projecting) {
+        times = std::move(editorTimes);
+    }
+    const char* window = projecting ? "projection" : "editor";
+    if (pictures_.window != window) {
+        pictureEvenness_.begin();
+        pictures_.window = window;
+    }
+    shownTimes_ = times ? std::move(*times) : std::vector<double>{};
+    pictureTurnMs_ = turnMs;
+    pictureRefreshMs_ = refreshHz > 0.0 ? 1000.0 / refreshHz : 0.0;
+    if (shownTimes_.empty()) {
+        return;
+    }
+    pictureEvenness_.shown(shownTimes_, pictureTurnMs_, pictureRefreshMs_);
+    pictures_.total = pictureEvenness_.total();
+    pictures_.recent = pictureEvenness_.recent();
+    pictures_.turnMs = pictureEvenness_.turnMs();
+    pictures_.measured = pictures_.total.pictures > 0;
+}
+
 ui::studio::MonitorInputs Application::performMonitorInputs() {
     ui::studio::MonitorInputs in;
     const auto& q = panel_->liveQuality;
@@ -2353,6 +2381,7 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     in.frameBudgetMs = q.targetFrameMs;
     in.medianFrameMs = panel_->perfInsight.medianFrameMs;
     in.controllerMissedDeadlines = autoResolution_.stats().missedDeadlines;
+    in.pictures = pictures_;
     in.rung.available = q.available;
     in.rung.automatic = q.automatic;
     in.rung.level = q.level;
@@ -4690,6 +4719,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             snapshot.frameIntervalMs = lastFrameIntervalMs_;
             snapshot.fps = lastFps_;
             snapshot.gpuFrameMs = lastGpuFrameMs_;
+            snapshot.pictures = pictures_;
             snapshot.drawCalls = stats.drawCalls;
             snapshot.triangles = stats.triangles;
             snapshot.width = stats.width;
@@ -9642,6 +9672,7 @@ int Application::runLive() {
             }
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
+        notePictures(pacePeriodMs, paceRefreshHz);
         prof.add(kPhOutputs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        outputsStart).count());
         {
