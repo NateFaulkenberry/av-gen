@@ -63,16 +63,25 @@ struct OutputRuntime; // window + surface; defined in output_manager_gpu.cpp
 // whole loop until a drawable comes back. Measured on 2026-10-02: 14.8 ms per frame for a covered
 // 960x540 projection window, capping the editor and the performance at 60 fps.
 //
-// The policy is the smallest that bounds it: an acquire slower than `slowAcquireMs` doubles the
-// interval at which this output is presented to (every 2nd, 4th, then 8th frame -- the window shows
-// its last frame in between), and `recoverAfter` fast acquires in a row halve it again. A healthy
-// output never leaves interval 1 and costs nothing; a stuck one costs the loop one blocked acquire in
-// eight frames instead of every frame. Pure and clockless, so the CPU suite checks it.
+// The policy bounds it: `kSlowInARow` slow acquires in a row double the interval at which this output is
+// presented to (every 2nd, 4th, then 8th frame -- the window shows its last frame in between), and a run of
+// fast ones halves it again. A stuck output costs the loop one blocked acquire in eight frames instead of
+// every frame. Pure and clockless, so the CPU suite checks it.
+//
+// ADR-3363: a picture skipped here is a picture the audience misses, so one slow acquire is not a reason. The
+// first seconds of a projection have them (its targets are being made), and a real show was shown every 4th
+// and then every 2nd picture for eight presents each after one of those. Only a wait long enough to be seen
+// by itself (`kStuckAcquireMs`) steps at once. Back to every picture after `kRecoverAfter` fast presents; an
+// output found slow again soon after must stay fast for longer before it is believed, up to `kMaxRecoverAfter`.
 class PresentPacer {
 public:
     static constexpr double kSlowAcquireMs = 4.0;
+    static constexpr double kStuckAcquireMs = 100.0;
+    static constexpr std::uint32_t kSlowInARow = 3;
     static constexpr std::uint32_t kMaxInterval = 8;
-    static constexpr std::uint32_t kRecoverAfter = 8;
+    static constexpr std::uint32_t kRecoverAfter = 2;
+    static constexpr std::uint32_t kMaxRecoverAfter = 16;
+    static constexpr std::uint32_t kRelapsePresents = 60; // slow again within this many presents of a recovery
 
     // Called once per frame before presenting: whether this frame presents to the output.
     [[nodiscard]] bool due() {
@@ -87,13 +96,27 @@ public:
     // After a present: how long its acquire blocked.
     void acquired(double ms) {
         lastAcquireMs_ = ms;
+        sinceRecovery_ = std::min(sinceRecovery_ + 1, kRelapsePresents + 1);
         if (ms > kSlowAcquireMs) {
             fastStreak_ = 0;
-            interval_ = std::min(kMaxInterval, interval_ * 2);
             ++slowAcquires_;
-        } else if (interval_ > 1 && ++fastStreak_ >= kRecoverAfter) {
+            if (++slowStreak_ < kSlowInARow && ms < kStuckAcquireMs) {
+                return;
+            }
+            slowStreak_ = 0;
+            if (recovered_) {
+                recoverAfter_ = sinceRecovery_ <= kRelapsePresents ? std::min(kMaxRecoverAfter, recoverAfter_ * 2) : kRecoverAfter;
+                recovered_ = false;
+            }
+            interval_ = std::min(kMaxInterval, interval_ * 2);
+            return;
+        }
+        slowStreak_ = 0;
+        if (interval_ > 1 && ++fastStreak_ >= recoverAfter_) {
             fastStreak_ = 0;
             interval_ /= 2;
+            recovered_ = true;
+            sinceRecovery_ = 0;
         }
     }
     [[nodiscard]] std::uint32_t interval() const { return interval_; }
@@ -105,6 +128,10 @@ private:
     std::uint32_t interval_ = 1;
     std::uint32_t frame_ = 0;
     std::uint32_t fastStreak_ = 0;
+    std::uint32_t slowStreak_ = 0;
+    std::uint32_t recoverAfter_ = kRecoverAfter;
+    std::uint32_t sinceRecovery_ = kRelapsePresents + 1;
+    bool recovered_ = false; // the last step was back towards every frame
     std::uint64_t skipped_ = 0;
     std::uint64_t slowAcquires_ = 0;
     double lastAcquireMs_ = 0.0;
