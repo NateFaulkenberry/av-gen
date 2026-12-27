@@ -658,6 +658,37 @@ void WorldEditor::commitStroke(app::Engine& engine) {
     static_cast<void>(engine);
 }
 
+int pickLightMarker(const scene::Composition& composition, const scene::Camera& camera, float aspect, glm::vec2 ndc) {
+    std::vector<glm::vec3> positions;
+    for (const scene::Composition::AuthoredLight& a : composition.authoredLights()) {
+        positions.push_back(a.light.position);
+    }
+    return pickProjectedPoint(positions, camera, aspect, ndc, kHelperPickRadius);
+}
+
+void includeSelectedPoints(scene::WorldBounds& bounds, const scene::Composition& composition,
+                           std::span<const SelectionRef> refs) {
+    const auto point = [&bounds](glm::vec3 p) {
+        bounds.include(p - glm::vec3(1.0f));
+        bounds.include(p + glm::vec3(1.0f));
+    };
+    for (const SelectionRef& ref : refs) {
+        if (ref.kind == SelectionRef::Kind::Light) {
+            for (const scene::Composition::AuthoredLight& a : composition.authoredLights()) {
+                if (a.light.name == ref.name) {
+                    point(a.light.position);
+                }
+            }
+        } else if (ref.kind == SelectionRef::Kind::Camera) {
+            for (const scene::CameraRig& rig : composition.cameraDirection().cameras) {
+                if (rig.name == ref.name) {
+                    point(rig.position);
+                }
+            }
+        }
+    }
+}
+
 void WorldEditor::collectSelectedLights(app::Engine& engine, std::vector<StartLight>& out) const {
     out.clear();
     const scene::Composition* composition = engine.composition();

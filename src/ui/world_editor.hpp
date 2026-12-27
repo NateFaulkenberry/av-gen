@@ -219,6 +219,13 @@ struct EditorVisuals {
     std::vector<glm::vec3> navVistas;
 };
 
+// The light whose marker is under `ndc`, as an index into `authoredLights()`, or -1.
+[[nodiscard]] int pickLightMarker(const scene::Composition& composition, const scene::Camera& camera, float aspect,
+                                  glm::vec2 ndc);
+// Adds a couple of metres around each selected light and camera to `bounds`: neither has a mesh.
+void includeSelectedPoints(scene::WorldBounds& bounds, const scene::Composition& composition,
+                           std::span<const SelectionRef> refs);
+
 class WorldEditor : public app::EditContext {
 public:
     // ADR-2364: the editor edits THE selection, which it does not own: the Studio store's
