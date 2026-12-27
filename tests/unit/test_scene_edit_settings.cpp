@@ -184,7 +184,7 @@ void checkReopened(const fs::path& file, const std::map<std::string, float>& val
     }
 }
 
-std::set<std::string> paths(const app::Engine& engine) {
+std::set<std::string> paths(app::Engine& engine) {
     std::set<std::string> out;
     for (const params::IParameter* p : engine.params().ordered()) {
         out.insert(p->path());
