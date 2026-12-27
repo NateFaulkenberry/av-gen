@@ -200,6 +200,7 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_E2E_ACCEPT` | `--e2e` only: `1` takes this run's captures as the baselines (never automatic) |
 | `AVGEN_E2E_BASELINES` | `--e2e` only: the baselines folder (default `~/Library/Caches/avgen-studio-e2e/baselines`; never committed) |
 | `AVGEN_E2E_TRACE` | `--e2e` only: set to anything to log one line a frame of focus, popup and input state (finding why a scripted gesture did nothing) |
+| `AVGEN_E2E_PICK_INLINE` | `--e2e` only: set to anything to make the note picker's look at the scene on the frame thread, as before it had a worker, so that the test of it can be seen to fail |
 | `AVGEN_HELP_DIR` | where this Help system looks for its content first |
 | `AVGEN_PERFORM_PREVIEW_TIMING` | measurement only: time the Perform output preview's pass on the GPU and, after 600 frames in Perform, log its CPU, GPU and total cost and the frame interval. The budget never latches in this mode (ADR-2424) |
 | `AVGEN_PERFORM_PREVIEW_OFF` | measurement only: Perform does not refresh its output preview, so the same run gives the frame interval without it (ADR-2424) |
