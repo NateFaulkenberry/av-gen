@@ -319,7 +319,8 @@ TEST_CASE("nothing is carried by, from or on what floats by itself", "[contact][
     // So little that the hand is still at the box: what is wrong is not the reach, but that where the thing is taken and
     // left would depend on the second at which it was worked out.
     Scene s;
-    s.clouds = {{"bobs", json::array({{{"name", "isle"}, {"amplitude", {0.0, 0.004, 0.0}}, {"period", 3.0}}})}};
+    s.clouds = {{"lobes", json::array({{{"c", {0.0, 900.0, 0.0}}, {"r", 1.0}}})},
+                {"bobs", json::array({{{"name", "isle"}, {"amplitude", {0.0, 0.004, 0.0}}, {"period", 3.0}}})}};
     const json raft{{"name", "raft"}, {"kind", "group"}, {"bob", "isle"}};
     std::string who;
     SECTION("the thing") {
