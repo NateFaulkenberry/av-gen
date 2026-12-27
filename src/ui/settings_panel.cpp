@@ -126,6 +126,7 @@ void SettingsPanel::drawGeneral() {
     if (settings != nullptr) {
         int appearance = static_cast<int>(settings->appearance);
         propertyLabel("Theme", "System follows macOS");
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##appearance-theme", &appearance, "System\0Dark\0Light\0")) {
             settings->appearance = static_cast<app::AppearanceTheme>(std::clamp(appearance, 0, 2));
             if (onAppearanceChanged) {
@@ -158,6 +159,7 @@ void SettingsPanel::drawGeneral() {
             onChanged();
         }
         propertyLabel("Every (minutes)");
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputInt("##autosave-minutes", &settings->studio.autosaveMinutes)) {
             settings->studio.autosaveMinutes = std::clamp(settings->studio.autosaveMinutes, 1, 60);
             if (onChanged) {
@@ -176,6 +178,7 @@ void SettingsPanel::drawGeneral() {
             }
         }
         propertyLabel("Timeline track height", "A project can choose its own");
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##timeline-density", &density, "Compact\0Normal\0Expanded\0")) {
             settings->timelineDensity = kNames[std::clamp(density, 0, 2)];
             if (onChanged) {
@@ -197,6 +200,7 @@ void SettingsPanel::drawRendering() {
     hint("Offline render settings remain per-project in the Render workspace.");
     propertyLabel("Render scale", "Performance / sharpness");
     float scale = *canvasRenderScale;
+    ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##canvas-render-scale", &scale, 0.25f, 1.0f, "%.2f")) {
         *canvasRenderScale = scale;
         if (settings != nullptr) {
@@ -221,6 +225,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Live quality", "Auto holds the target frame rate");
         static const char* levels[] = {"Auto", "Ultra", "High", "Medium", "Low", "Emergency"};
         int level = settings->liveQualityPinned ? 1 + static_cast<int>(*settings->liveQualityPinned) : 0;
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##live-quality", &level, levels, 6)) {
             if (level == 0) {
                 settings->liveQualityPinned.reset();
@@ -241,6 +246,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Target frame rate", "What Auto aims at");
         char target[16];
         std::snprintf(target, sizeof(target), "%d fps", settings->liveTargetFps);
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##live-target", target)) {
             for (const int fps : app::kLiveTargetChoices) {
                 char label[16];
@@ -265,6 +271,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Lowest scale", "How far Auto may go");
         char current[16];
         std::snprintf(current, sizeof(current), "%.2fx", static_cast<double>(settings->adaptiveCanvasFloor));
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##adaptive-canvas-floor", current)) {
             for (const float choice : app::kLiveScaleFloorChoices) {
                 char label[16];
@@ -291,6 +298,7 @@ void SettingsPanel::drawRendering() {
         propertyLabel("Anti-aliasing", "Live viewport edges");
         const char* modes[] = {"Off", "FXAA"};
         int mode = settings->liveAntialias ? 1 : 0;
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::Combo("##live-antialias", &mode, modes, 2)) {
             settings->liveAntialias = mode == 1;
             if (onChanged) {
