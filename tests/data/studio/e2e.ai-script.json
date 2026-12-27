@@ -874,6 +874,32 @@
       ]
     },
     {
+      "contains": "Measure how fast the scene runs",
+      "turns": [
+        {
+          "text": "The engine agent measures it.",
+          "delegations": [
+            {
+              "id": "toolu_e2e_speed",
+              "agent": "engine",
+              "description": "Measure how fast the scene runs",
+              "toolCalls": [
+                {
+                  "id": "sp1",
+                  "name": "performance.profile_scene",
+                  "arguments": {
+                    "width": 640,
+                    "height": 360
+                  }
+                }
+              ],
+              "text": "Measured."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "contains": "Add a boulder and widen the view",
       "turns": [
         {

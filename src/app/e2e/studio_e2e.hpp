@@ -222,6 +222,10 @@ public:
     // world for it (ADR-364).
     [[nodiscard]] bool renderJobInLoop() const;
     [[nodiscard]] bool worldSuspended() const;
+    // A speed measurement: whether one is on, whether the world is held for it, and whether the last one had to share.
+    [[nodiscard]] bool speedRunning() const;
+    [[nodiscard]] bool worldPausedForSpeed() const;
+    [[nodiscard]] bool lastSpeedRunShared() const;
     // Whether the scene has a node of this name now (Inspect's scene list reads the same composition).
     [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).

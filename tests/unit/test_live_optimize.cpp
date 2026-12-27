@@ -1,6 +1,7 @@
 // ADR-1108..1113: the live optimizer's Phase 5 logic, with no device -- contribution, heroes, the A/B metrics (the
 // Quality Lab's `ab`), reading the Lab's answer, the search's planning and choosing, and the agent hook's command line.
 
+#include "app/profile_pause.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/live_optimize.hpp"
 #include "app/live_profile.hpp"
@@ -8,6 +9,7 @@
 #include "entity/entity.hpp"
 #include "metrics/ab.hpp"
 
+#include <fstream>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -401,4 +403,35 @@ TEST_CASE("the agent hook asks the child for the search, the comparison and the 
     const auto critic = app::criticSequenceCommand("/c/critic", "", "/tmp/frames", 60.0, "original", "");
     CHECK(std::find(critic.begin(), critic.end(), "--sequence") != critic.end());
     CHECK(std::find(critic.begin(), critic.end(), "--no-autostart") != critic.end());
+}
+
+TEST_CASE("Studio holds the picture for a speed run only when nothing else needs it", "[unit][live-optimize][speed-pause]") {
+    CHECK(app::pausesForProfile(true, {}));
+    CHECK_FALSE(app::pausesForProfile(false, {}));
+    CHECK_FALSE(app::pausesForProfile(true, {.show = true}));
+    CHECK_FALSE(app::pausesForProfile(true, {.outputOpen = true}));
+    CHECK_FALSE(app::pausesForProfile(true, {.sharing = true}));
+    CHECK_FALSE(app::pausesForProfile(true, {.projecting = true}));
+    CHECK_FALSE(app::pausesForProfile(true, {.movedCamera = true}));
+}
+
+TEST_CASE("a speed run tells Studio each measured run it finishes", "[unit][live-optimize][speed-pause]") {
+    const auto file = std::filesystem::temp_directory_path() / "avgen-test-speed.progress";
+    std::filesystem::remove(file);
+    app::ProfilePause pause;
+    pause.began(file);
+    CHECK(pause.running());
+    CHECK(pause.measuredRuns() == 0);
+    std::ofstream(file) << 2;
+    CHECK(pause.measuredRuns() == 2);
+    pause.ended(file, true);
+    CHECK_FALSE(pause.running());
+    CHECK(pause.lastShared());
+    CHECK(pause.measuredRuns() == 0);
+    std::filesystem::remove(file);
+
+    const auto parsed = app::parseLiveProfileArgs(
+        {"avgen", "--live-profile", "--optimize", "--progress-file", "/tmp/p.progress"});
+    CHECK(parsed.error.empty());
+    CHECK(parsed.options.progressFile == "/tmp/p.progress");
 }
