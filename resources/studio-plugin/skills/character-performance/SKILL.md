@@ -171,6 +171,7 @@ hand cannot get there, bring the two closer, move the point nearer the shorter o
 a box where the scene has the surface; the meeting's `hands` are `["ann.L", "wall"]`, `point` is on the surface and `normal` points INTO it. The hand lies still from `from` to `to` while the body
 leans and ducks under it. Each hand has its own meeting; one a little later than the other, on and off, looks alive. Stand near: a hand rests with the elbow bent.
 Measured: how far the hand is from the thing, in it, and how far it slid (`meet`), and whether the body goes into the thing anywhere (`through`). `performance.actor` says where the boxes are in the scene.
+Give it `"things": {"wall": "<the scene's node>"}` and the scene knows of each touch: a light, a sound or spores can answer it, and `contact.explain` says how near the hand came.
 
 Acting for two: one leads and the other answers, 0.2 to 0.5 s later; never both on the same second except where they touch. **Whoever is acted on looks first**: at the
 hand that comes, then at the face. Eyes meet before a touch and after it. The touch moves both, the lighter one more. While one acts, the other listens: small

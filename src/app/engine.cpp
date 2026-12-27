@@ -6212,6 +6212,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         }
         comp->setSimulationInputKey(key);
     }
+    if (scene::Composition* const comp = composition()) {
+        comp->holdContacts(performing_);
+    }
     controller_->update(time);
     // ADR-703: this step's drawn transforms into HIST, after the flattening and before the effects
     // read them -- so a Trail's head and its newest sample are the same instant.

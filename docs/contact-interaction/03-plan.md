@@ -193,6 +193,8 @@ Near map; `mark` with footprints for snow, sand and mud; wetness, flattened gras
 Touch points, approach, look, reach, hold, release; arm limits; attempts and failure reasons; pushing a branch aside; paired character touch.
 **Seen:** the alien stops, looks, touches a mushroom, and it lights at the moment of contact. A second lantern set too far away gives a clear "why not".
 
+**Built** (ADR-3284, ADR-3250): a performance's hand on another character or on a thing is in the log, answered by rules, and a miss says by how much. Left out: a character that works out the reach by itself.
+
 ### M5. Objects in hand (large)
 Pick up, carry, put down; sit and lean where a clip suits; dropped and thrown objects on computed arcs with a few bounces, each a contact.
 **Seen:** the alien picks up a lantern, throws it, and the grass and ground answer where it lands.

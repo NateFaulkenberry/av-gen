@@ -290,7 +290,7 @@ public:
     void setShowState(std::function<ShowState()> show) { show_ = std::move(show); }
     // ADR-2176: explicit performance mode, the operator's statement that this is a show whatever is open. Host
     // thread. The live workspace will set it; no tool sets it yet (ADR-2176 proposes the contract of one).
-    void setPerformanceMode(bool on) { performanceMode_ = on; }
+    void setPerformanceMode(bool on); // and tells the engine, which then puts off what would hold up a frame
     [[nodiscard]] bool performanceMode() const { return performanceMode_; }
 
 private:

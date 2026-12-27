@@ -211,7 +211,9 @@ private:
     bool any_ = false;
 };
 
-// A response's strength `age` seconds in, for one that lasts `seconds`: up at once, then gone smoothly.
+// How long a response that lasts `seconds` takes to come up: a fifth of a second, or half of a shorter one.
+[[nodiscard]] double riseOf(double seconds);
+// A response's strength `age` seconds in, for one that lasts `seconds`: up within its rise, then gone smoothly.
 [[nodiscard]] float envelope(double age, double seconds);
 
 } // namespace avgen::contact
