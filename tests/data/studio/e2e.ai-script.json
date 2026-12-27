@@ -516,6 +516,15 @@
       ]
     },
     {
+      "contains": "PLAYING-APART",
+      "turns": [
+        {
+          "text": "Working on it for a while.",
+          "delayMs": 600000
+        }
+      ]
+    },
+    {
       "contains": "STOP-ART",
       "turns": [
         {

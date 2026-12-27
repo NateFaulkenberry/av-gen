@@ -125,6 +125,8 @@ public:
     [[nodiscard]] const std::string& current() const { return current_; }
     [[nodiscard]] const std::string& pending() const { return pending_; }
     [[nodiscard]] float progress() const { return progress_; }
+    // Whether the running (or last) transition is one the piece made by itself, not one somebody picked.
+    [[nodiscard]] bool writesByRun() const { return pendingByRun_; }
     [[nodiscard]] bool transitioning() const { return !pending_.empty(); }
     [[nodiscard]] int currentIndex() const;
     [[nodiscard]] bool empty() const { return states.empty(); }

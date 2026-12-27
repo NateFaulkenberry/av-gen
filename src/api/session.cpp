@@ -290,6 +290,7 @@ std::string sessionUid(std::uint64_t id) {
 Session::Session(SessionOptions options, Host& host)
     : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), uid_(sessionUid(id_)), client_(std::move(options.client)),
       policy_(options.policy), webFetchPolicy_(std::move(options.webFetchPolicy)),
+      keepsPlayingApart_(options.keepsPlayingApart),
       permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
       host_(&host) {
     jobs_->setIdPrefix(uid_ + "/");
@@ -535,6 +536,7 @@ namespace {
 // ADR-2409: the base components of the named parameters now (a missing path is skipped).
 std::map<std::string, std::vector<float>> baseValues(app::Engine& engine, const std::vector<std::string>& paths) {
     std::map<std::string, std::vector<float>> out;
+    const params::RunWrites::Authored keys(engine.keyWrites(), engine.params(), params::RunWrites::Authored::KeysOnly{});
     for (const std::string& path : paths) {
         if (const params::IParameter* p = engine.params().find(path); p != nullptr) {
             std::vector<float> components(p->componentCount());
@@ -738,8 +740,34 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
     }
     CallResult out;
     ai::ToolContext::OffloadFn offload;
-    const bool ran = host_->queue().run([&] { out = runOnHost(*tool, args, options, artifacts, &offload); },
-                                        options.cancel, options.timeout);
+    std::optional<std::shared_future<void>> pending;
+    std::uint64_t asked = 0;
+    bool ran = host_->queue().run(
+        [&] {
+            asked = host_->engine().seenCopiesStarted();
+            out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+        },
+        options.cancel, options.timeout);
+    // ADR-3342: the call reads a copy that is still being built. It is waited for here, on the caller's thread, and the
+    // call run again. A caller on the host thread is not made to wait: it is told to ask again.
+    for (int attempt = 0; ran && pending && !host_->queue().onPumpingThread() && attempt < 3; ++attempt) {
+        const auto deadline = std::chrono::steady_clock::now() + options.timeout;
+        while (pending->wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+            if (options.cancel.cancelled() || std::chrono::steady_clock::now() > deadline) {
+                return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
+                                               fmt::format("'{}' stopped waiting for the scene to be read", toolName),
+                                               "retry; nothing was applied"));
+            }
+        }
+        pending.reset();
+        ran = host_->queue().run(
+            [&] {
+                host_->engine().setSeenOwed(asked);
+                out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+                host_->engine().setSeenOwed(std::nullopt);
+            },
+            options.cancel, options.timeout);
+    }
     if (!ran) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
                                        fmt::format("'{}' did not run: the call was cancelled or the host did not "
@@ -754,7 +782,8 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
 }
 
 CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const CallOptions& options,
-                              CallArtifacts* artifacts, ai::ToolContext::OffloadFn* offload) {
+                              CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending,
+                              ai::ToolContext::OffloadFn* offload) {
     if (state() == SessionState::Closed) {
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
@@ -768,6 +797,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
                                        fmt::format("'{}' needs the GPU: {}", tool.definition.name, kNoGpuHost),
                                        "run it in avgen serve or avgen call (their host renders), on a machine with a GPU",
                                        json{{"field", "gpu"}}));
+    }
+    // ADR-3342: from an agent's call on, what is played stays apart from what the call reads and writes.
+    if (keepsPlayingApart_ && effectiveActor(options).role != "person") {
+        host_->engine().noteAgentCall();
     }
     const std::string& name = tool.definition.name;
     const bool sessionTool = isSessionTool(tool);
@@ -873,6 +906,21 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     CompensationLog callFiles(key);
     for (const ai::ToolContext::FileEvent& event : ctx.files()) {
         callFiles.record(event);
+    }
+    if ((pending = engine.takeSeenPending())) {
+        // It stopped before reading: whatever it began goes back, and the answer is made when the copy is there.
+        if (offload != nullptr) {
+            *offload = {}; // ADR-3356: nothing is looked at from a call that is to be asked again
+        }
+        if (implicit) {
+            implicit->rollback();
+            engine.restoreProjectRevisions(revisionsBefore);
+        }
+        static_cast<void>(callFiles.rollback([this](const fs::path& p) { return referencedOutside(p); }));
+        return CallResult::refused(err(ai::ToolErrorCode::Busy,
+                                       "the scene is being read without the live playing; nothing was applied",
+                                       "ask again in a moment",
+                                       json{{"field", "playing"}, {"retryAfterMs", 500}}));
     }
 
     CallResult out;
@@ -1283,6 +1331,9 @@ ai::ToolResult Session::beginTransaction(const std::string& label, const std::st
     t.revisionsScene = revisions.scene;
     t.revisionsSavedAt = revisions.savedAt;
     explicit_ = std::move(t);
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(true);
+    }
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("opened {}", explicit_->id));
 }
 
@@ -1332,6 +1383,9 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     t.files.commit();
     FileClaims::instance().committed(transactionKey(t.id));
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     const json& domains = out["affected"]["domains"];
     std::string touched;
     for (const json& d : domains) {
@@ -1382,6 +1436,9 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     out["files"] = files.toJson();
     out["notRestored"] = json{{"tools", t.irreversible}, {"files", files.kept}};
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     // The summary is built before `out` is moved (the unsequenced read capability.list once shipped).
     const std::string summary = fmt::format("rolled back {}{}", id, out.value("partial", false) ? " (partial)" : "");
     return ai::ToolResult::ok(std::move(out), summary);

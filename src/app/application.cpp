@@ -1,5 +1,6 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/perform_preview.hpp"
@@ -2215,6 +2216,7 @@ void Application::initPerformWorkspace() {
         }
     };
     h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
+    h.playingLine = [this] { return playingStatusLine(); }; // ADR-3342
     commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
 }
 
@@ -3366,6 +3368,26 @@ void Application::runInspectDemo(int lastStage) {
     }
 }
 
+std::string Application::playingStatusLine() {
+    ui::studio::PlayingFacts f;
+    f.apart = engine_->playingApart();
+    f.heldBack = engine_->heldBack();
+    const Engine::PlayedApart& last = engine_->playedApart();
+    const auto now = std::chrono::steady_clock::now();
+    if (last.count != seenPlayedApart_) {
+        seenPlayedApart_ = last.count;
+        playedApartAt_ = now;
+    }
+    if (!f.apart && last.count > 0 && now - playedApartAt_ < std::chrono::seconds(20)) {
+        f.kept = last.result.kept;
+        for (const std::string& path : last.result.theirs) {
+            const params::IParameter* p = engine_->params().find(path);
+            f.theirs.push_back(p != nullptr ? p->label() : path);
+        }
+    }
+    return ui::studio::playingLine(f);
+}
+
 ui::shell::ShellHost Application::shellHost() {
     ui::shell::ShellHost host;
     host.store = store_.get();
@@ -3538,6 +3560,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
     // refused edit raises the notice below.
     const bool writerHeld = store_->agents.writer() != nullptr;
+    engine_->setAgentWriter(writerHeld); // ADR-3342: what is played meanwhile is kept apart from the project
     panel_->writeLocked = writerHeld;
     panel_->editor.readOnly = panel_->editor.readOnly || writerHeld;
     // Every refused edit raises one notice (the keyboard and the menus reach the edit system, which counts them).
@@ -3589,6 +3612,8 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
     facts.pausedForSpeed = profilePaused_;
+    facts.playingLine = playingStatusLine();
+    playingLineShown_ = facts.playingLine;
     shell_.draw(host, facts);
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself

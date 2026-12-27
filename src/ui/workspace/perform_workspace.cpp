@@ -340,6 +340,14 @@ void PerformWorkspace::drawProjectionButton(float width) {
 void PerformWorkspace::drawMonitor() {
     const studio::MonitorView& v = view_;
     heading("Monitor");
+    // On the heading's own line, so nothing moves when it comes and goes.
+    playingShown_ = host.playingLine ? host.playingLine() : std::string();
+    if (!playingShown_.empty()) {
+        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().held);
+        ImGui::TextUnformatted(playingShown_.c_str());
+        ImGui::PopStyleColor();
+    }
     if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, 190), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
                                                                   ImPlotFlags_NoMouseText)) {
         ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);

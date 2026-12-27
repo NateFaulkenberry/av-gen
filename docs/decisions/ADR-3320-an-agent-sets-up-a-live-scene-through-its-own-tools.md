@@ -38,6 +38,10 @@ A held note on a keyboard has two rules. A press and release that arrive within 
 key is held, a save, an autosave and the edit history take the value the parameter had before the key went down, the same way they leave out what a cue has written. The value from before is kept rather
 than the mapping's bottom value, which could differ from what the person chose. What is on screen does not change. A value set by hand while the key is down is the person's and is kept.
 
+Somebody else may set that parameter while the key is down: an agent, the panel, a cue, a scene state. That value is theirs. The release writes only the components that still hold what a mapping
+last wrote, and a save records the new value. What any mapping writes over a held parameter (a knob, a knob still gliding, aftertouch) is playing, so it never counts as such an edit and is never saved.
+Rollback points, snapshots and the before-values of a slider gesture leave held keys out too. A value set before the press is not covered: the release still writes the mapping's rest over it.
+
 ## Consequences
 
 A headless session can set a project up to be played and opens no input. A project that uses none of this saves as before. A project that already routed one of these signals with nothing behind it is

@@ -1,5 +1,6 @@
 #include "app/engine.hpp"
 #include "api/open_for_write.hpp"
+#include "app/seen_copy.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/contact_scan.hpp"
@@ -17,6 +18,9 @@
 #include "core/phase_profiler.hpp"
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
+#include <unistd.h>
+#include <stdexcept>
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -3904,6 +3908,181 @@ void Engine::replayControl(double target) {
     ++stats_.controlReplays;
 }
 
+// ---- playing while an agent works (ADR-3342) --------------------------------------------------
+
+void Engine::setAgentWriter(bool held) {
+    agentWriter_ = held;
+    if (held) {
+        performance_.begin(params_, runWrites_); // at once: nothing played from here reaches the project
+    }
+}
+
+void Engine::setAgentTransaction(bool open) {
+    agentTransaction_ = open;
+    if (open) {
+        performance_.begin(params_, runWrites_);
+    } else {
+        agentCall_ = std::chrono::steady_clock::now(); // the quiet time runs from the end
+    }
+}
+
+void Engine::noteAgentCall() {
+    agentCall_ = std::chrono::steady_clock::now();
+    performance_.begin(params_, runWrites_);
+}
+
+bool Engine::playingHeard() const {
+    return performance_.active() &&
+           (!performance_.empty() || controlHub_.messagesApplied() > 0 || (input_ != nullptr && liveSonic()));
+}
+
+namespace {
+
+// The copy at `position`, as a render sees it.
+void evaluateAt(Engine& engine, double position, int width, int height) {
+    FixedStepClock clock(std::max(engine.renderSettings().fps, 1.0));
+    clock.restartAt(position);
+    engine.setViewport(width, height);
+    engine.update(engine.tick(clock));
+}
+
+} // namespace
+
+SeenCopy::SeenCopy() = default;
+
+SeenCopy::~SeenCopy() {
+    if (worker.joinable()) {
+        worker.join();
+    }
+}
+
+std::string SeenCopy::collect() {
+    if (!job || building.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return {};
+    }
+    worker.join();
+    std::string error = std::move(job->error);
+    retire(std::move(engine));
+    engine = std::move(job->engine);
+    project = jobProject;
+    scene = jobScene;
+    serial = jobSerial;
+    at = std::chrono::steady_clock::now();
+    job.reset();
+    return error;
+}
+
+void SeenCopy::retire(std::unique_ptr<Engine> old) {
+    std::erase_if(retiring, [](const std::future<void>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    if (old) {
+        retiring.push_back(std::async(std::launch::async, [dead = std::move(old)]() mutable { dead.reset(); }));
+    }
+}
+
+std::uint64_t Engine::seenCopiesStarted() const { return seen_ ? seen_->started : 0; }
+
+std::optional<std::shared_future<void>> Engine::takeSeenPending() {
+    return std::exchange(seenPending_, std::nullopt);
+}
+
+Engine& Engine::seenByAgent() {
+    if (!playingHeard()) {
+        return *this;
+    }
+    if (!seen_) {
+        seen_ = std::make_unique<SeenCopy>();
+    }
+    SeenCopy& s = *seen_;
+    if (const std::string error = s.collect(); !error.empty()) {
+        throw std::runtime_error(fmt::format("the scene could not be read without the live playing: {}", error));
+    }
+    const bool current = s.engine && s.project == revisions_.project && s.scene == revisions_.scene;
+    // Owed: one made since the call asked will do, though the person has edited again since. One made before it will
+    // not: it may lack the caller's own last edit.
+    const bool owed = seenOwedSince_ && s.serial > *seenOwedSince_;
+    if (s.engine && (owed || (current && std::chrono::steady_clock::now() - s.at < std::chrono::seconds(2)))) {
+        return *s.engine;
+    }
+    if (!s.job) {
+        startSeenCopy(current);
+    }
+    seenPending_ = s.building;
+    throw std::runtime_error("the scene is being read without the live playing; ask again in a moment");
+}
+
+void Engine::startSeenCopy(bool current) {
+    SeenCopy& s = *seen_;
+    auto job = std::make_shared<SeenCopy::Job>();
+    s.job = job;
+    s.building = job->done.get_future().share();
+    s.jobProject = revisions_.project;
+    s.jobScene = revisions_.scene;
+    s.jobSerial = ++s.started;
+    const double position = transport().snapshot().positionSeconds;
+    const int width = renderSettings().width;
+    const int height = renderSettings().height;
+    if (current) {
+        // Nothing was edited: the copy it has is brought to now.
+        s.worker = std::thread([job, engine = std::move(s.engine), position, width, height]() mutable {
+            try {
+                evaluateAt(*engine, position, width, height);
+                job->engine = std::move(engine);
+            } catch (const std::exception& e) {
+                job->error = e.what();
+            }
+            job->done.set_value();
+        });
+        return;
+    }
+    static std::atomic<std::uint64_t> serial{0};
+    std::error_code ec;
+    std::filesystem::path copy = std::filesystem::temp_directory_path(ec) /
+                                 fmt::format("avgen-seen-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+    // The document is taken here, as the project stands; writing it out and loading it are the worker's.
+    nlohmann::json doc = projectDocumentImpl(copy, true, nullptr, true);
+    s.worker = std::thread([job, doc = std::move(doc), copy = std::move(copy), position, width, height] {
+        std::error_code removed;
+        try {
+            if (auto wrote = api::writeFileAtomic(copy, doc.dump(2) + "\n"); !wrote) {
+                job->error = wrote.error().message;
+            } else {
+                auto fresh = std::make_unique<Engine>(EngineMode::Offline);
+                fresh->setLiveControl(false);
+                if (auto loaded = fresh->loadProject(copy); !loaded) {
+                    job->error = loaded.error().message;
+                } else {
+                    evaluateAt(*fresh, position, width, height);
+                    job->engine = std::move(fresh);
+                }
+            }
+        } catch (const std::exception& e) {
+            job->error = e.what();
+        }
+        std::filesystem::remove(copy, removed);
+        job->done.set_value();
+    });
+}
+
+void Engine::servicePlayingApart() {
+    const bool recent = agentCall_ && std::chrono::duration<double>(std::chrono::steady_clock::now() - *agentCall_).count() <
+                                          agentQuietSeconds_;
+    if (agentWriter_ || agentTransaction_ || recent) {
+        performance_.begin(params_, runWrites_);
+    } else if (performance_.active()) {
+        agentCall_.reset();
+        if (seen_) {
+            seen_->retire(std::move(seen_->engine));
+            seen_->jobProject = ~std::uint64_t{0}; // a copy still being built is of the playing that has ended
+        }
+        playedApart_.result = performance_.end(params_, runWrites_);
+        ++playedApart_.count;
+        heldBack_ = 0;
+        controlHub_.mapper().resetPickup(); // a base may not be where its knob left it
+    }
+}
+
 // ---- the interactive seek -------------------------------------------------------------------
 
 void Engine::requestSeek(double seconds, bool gestureHeld) {
@@ -6084,12 +6263,17 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
 
     // Live control first: MIDI clock messages feed this frame's beat clock, transport commands
     // move the position the time signals read, parameter writes precede modulation.
+    if (projectGeneration_ != midiKeyProjectGeneration_ && performance_.active()) {
+        // ADR-3342: what was played belonged to the other project. (A rollback rebuilds the scene, not the project.)
+        performance_.restart(params_);
+    }
     if (sceneGeneration_ != midiKeySceneGeneration_ || projectGeneration_ != midiKeyProjectGeneration_) {
         // ADR-1700: another scene or project, so another set of scene-scope MIDI mappings (asked only when one changed).
         midiKeySceneGeneration_ = sceneGeneration_;
         midiKeyProjectGeneration_ = projectGeneration_;
         controlHub_.setSceneKey(midiSceneKey());
     }
+    servicePlayingApart();
     controlHub_.update(*this, time);
     if (controlSource().needsAttach()) {
         sources_.attach(bus_, params_); // new control channels: declare and rebind routes
@@ -6124,7 +6308,25 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const double bpm = sourceContext_.tempoBpm > 1.0f ? static_cast<double>(sourceContext_.tempoBpm) : 120.0;
         beat.beatSeconds = 60.0 / bpm;
         beat.barSeconds = beat.beatSeconds * static_cast<double>(meter().beatsPerBar);
-        states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        const auto step = [&] {
+            states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
+        };
+        if (!states_.empty() && playingHeard()) {
+            // ADR-3342: a state a live signal brings on changes the picture, not the project.
+            std::vector<std::string> paths;
+            for (const SceneState& state : states_.states) {
+                if (const params::Preset* preset = presets_.find(state.preset); preset != nullptr) {
+                    for (const auto& [path, values] : preset->values) {
+                        paths.push_back(path);
+                    }
+                }
+            }
+            std::sort(paths.begin(), paths.end());
+            paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+            performance_.playPiece(params_, paths, step, [this] { return states_.writesByRun(); });
+        } else {
+            step();
+        }
         bus_.set(stateProgressSignal_, states_.progress());
         bus_.set(stateIndexSignal_, static_cast<float>(std::max(0, states_.currentIndex())));
     }
@@ -6133,6 +6335,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         refreshCrowdMotion(); // ADR-2225: the navigated crowd's parameters over the song, before it walks
     }
     params_.resetFinals();
+    performance_.apply(params_); // ADR-3342: what is played while an agent works, over the bases
     timeline_.apply(timelineClock_); // automation: the first modulation layer (ADR-018)
     // Spatial reactivity, between automation and the routes (ADR-097). After timeline_.apply so a
     // field that follows a baked actor reads the position that actor has *at this instant* --

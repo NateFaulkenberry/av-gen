@@ -649,6 +649,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         left.push_back(std::move(it));
     }
+    if (!frame.playingLine.empty()) {
+        left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
+    }
     if (const std::string agent = agentText(store.agents); !agent.empty()) {
         Item it{std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4};
         // Held and paused are states the person can act on: they read as waiting, not as the agent's own colour.

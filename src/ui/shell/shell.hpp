@@ -50,6 +50,7 @@ struct FrameFacts {
     bool playing = false;
     std::string message;    // the legacy status line's latest message, if any
     bool pausedForSpeed = false; // the world is not drawn while a speed measurement runs
+    std::string playingLine; // ADR-3342: what is being played is kept apart, or what that just left behind
 };
 
 // A banner across the top of the workspace area (A1's: example, read-only, scratch, degraded). The shell lays the

@@ -326,6 +326,9 @@ struct SessionOptions {
     // https, public addresses only. Only a test sets one, to reach its own local server; a hygiene test checks that
     // nothing under src/ does.
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy;
+    // ADR-3342: an agent's session on an engine somebody may be playing. While it works, MIDI and OSC are kept apart
+    // from the project. Set for Studio's assistant.
+    bool keepsPlayingApart = false;
 };
 
 enum class SessionState : std::uint8_t { Ready, Closing, Closed };
@@ -481,8 +484,10 @@ private:
                                                                  bool showApproved = false);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
+    // `pending`: set when the call has to wait, away from the host thread, for the copy it reads (ADR-3342).
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
-                                       CallArtifacts* artifacts, ai::ToolContext::OffloadFn* offload = nullptr);
+                                       CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending,
+                                       ai::ToolContext::OffloadFn* offload = nullptr);
     // ADR-3356: the second half of a call whose tool handed its looking to the offline worker: waits here, on the
     // caller's thread, and puts the answer in the envelope `out` the host thread made.
     [[nodiscard]] CallResult finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options);
@@ -502,6 +507,7 @@ private:
     ClientInfo client_;
     HostPolicy policy_;
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy_;
+    bool keepsPlayingApart_ = false; // ADR-3342
     mutable std::mutex permissionsMutex_;
     mutable std::mutex readableMutex_;
     ReadAccessSource readAccessSource_;

@@ -1300,6 +1300,12 @@ void Driver::clearNotes() {
 
 int Driver::noteMarksDrawn() { return app_.create_ != nullptr ? app_.create_->notes().marksDrawn() : -1; }
 
+std::string Driver::statusPlayingLine() const { return app_.playingLineShown_; }
+
+std::string Driver::performPlayingLine() const {
+    return app_.perform_ != nullptr ? app_.perform_->shownPlayingLine() : std::string();
+}
+
 void Driver::setPreviewMode(const std::string& name) {
     ui::PreviewViewMode mode = ui::PreviewViewMode::Workspace;
     if (app_.panel_ != nullptr && ui::previewViewModeFromName(name, mode)) {

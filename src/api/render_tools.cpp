@@ -443,6 +443,18 @@ std::optional<ToolResult> cameraAndView(const json& args, ai::ToolContext& ctx, 
         }
         request.camera = app::RenderCamera::pose(pose->eye, pose->aim, pose->fovDegrees);
         request.cameraSource = "viewport";
+        // ADR-3342: a viewport on the film's camera follows what is being played; take the camera without it. A
+        // viewpoint the person moved by hand is theirs to look through and is left as it is.
+        if (ctx.engine().playingHeard()) {
+            const scene::Camera& live = ctx.engine().scene().camera;
+            const glm::vec3 eye(pose->eye[0], pose->eye[1], pose->eye[2]);
+            const glm::vec3 aim(pose->aim[0], pose->aim[1], pose->aim[2]);
+            if (glm::distance(live.position, eye) < 1e-3f && glm::distance(live.target, aim) < 1e-3f) {
+                const scene::Camera& clean = ctx.engine().seenByAgent().scene().camera;
+                request.camera = app::RenderCamera::pose(&clean.position.x, &clean.target.x,
+                                                         glm::degrees(clean.effectiveFovY()));
+            }
+        }
         return std::nullopt;
     }
     if (c.contains("move")) {
