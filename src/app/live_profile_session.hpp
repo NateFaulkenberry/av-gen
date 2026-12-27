@@ -28,6 +28,7 @@ struct Application::LiveProfileSession {
     std::uint64_t dropSerialTraced = 0, dropSerialNoted = 0;
     LiveProfileRecord record;
     std::vector<LiveProfileFrame> frames;
+    PictureEvenness pictures; // ADR-3364: over the measured time only
     std::string trace; // --trace's rows (ADR-1362), written when measurement ends
     std::vector<rendering::RenderStats> stats;
     gpu::PipelineCounters compilesBefore;

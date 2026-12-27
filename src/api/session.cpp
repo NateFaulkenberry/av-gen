@@ -214,6 +214,28 @@ ShowState LocalHost::showState() {
     return s;
 }
 
+Host::SceneHashAnswer Host::sceneHash() {
+    SceneHashAnswer out;
+    app::Engine& e = engine();
+    if (e.composition() == nullptr) {
+        return out;
+    }
+    out.edits = edits_;
+    out.project = e.revisions().project;
+    out.scene = e.revisions().scene;
+    if (!showRunning()) {
+        out.document = e.composition()->toJson();
+    } else if (knownSceneHash_ && knownSceneHash_->edits == edits_ && knownSceneHash_->project == out.project &&
+               knownSceneHash_->scene == out.scene) {
+        out.hash = knownSceneHash_->hash;
+    }
+    return out;
+}
+
+void Host::rememberSceneHash(const SceneHashAnswer& of, const std::string& hash) {
+    knownSceneHash_ = KnownSceneHash{hash, of.edits, of.project, of.scene};
+}
+
 ShowState Host::showState() {
     ShowState s;
     s.active = showRunning();
@@ -742,13 +764,15 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         return waitOnCaller(args, options);
     }
     CallResult out;
+    CallArtifacts own;
+    CallArtifacts& left = artifacts != nullptr ? *artifacts : own;
     ai::ToolContext::OffloadFn offload;
     std::optional<std::shared_future<void>> pending;
     std::uint64_t asked = 0;
     bool ran = host_->queue().run(
         [&] {
             asked = host_->engine().seenCopiesStarted();
-            out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+            out = runOnHost(*tool, args, options, &left, pending, &offload);
         },
         options.cancel, options.timeout);
     // ADR-3342: the call reads a copy that is still being built. It is waited for here, on the caller's thread, and the
@@ -766,7 +790,7 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         ran = host_->queue().run(
             [&] {
                 host_->engine().setSeenOwed(asked);
-                out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+                out = runOnHost(*tool, args, options, &left, pending, &offload);
                 host_->engine().setSeenOwed(std::nullopt);
             },
             options.cancel, options.timeout);
@@ -777,6 +801,14 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
                                                    "service it in time",
                                                    toolName),
                                        "retry; nothing was applied"));
+    }
+    if (auto rest = std::exchange(left.rest, {})) {
+        // ADR-3362: a read's file work, here on the caller's thread: the host thread (Studio's frames) is not held by it.
+        const ai::ToolResult r = rest();
+        out.success = r.success;
+        out.result = r.success ? r.value : json::object();
+        out.summary = r.summary;
+        out.error = r.error;
     }
     if (offload) {
         return finishOffloaded(std::move(out), std::move(offload), options);
@@ -892,6 +924,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     const Actor actor = effectiveActor(options);
     ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
+    ctx.setCanFinishElsewhere(artifacts != nullptr && a.readOnly);
     if (artifacts != nullptr) {
         ctx.setObservation(artifacts->observation);
     }
@@ -956,6 +989,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         artifacts->proposal = ctx.proposal();
         artifacts->deferredProposal = ctx.deferredProposal();
         artifacts->deferredResult = ctx.deferredResult();
+        artifacts->rest = r.success ? ctx.takeRest() : std::function<ai::ToolResult()>{};
+    }
+    if (r.success && a.mutatesProject) {
+        host_->noteEdit();
     }
     const auto referenced = [this](const fs::path& p) { return referencedOutside(p); };
     if (!r.success) {

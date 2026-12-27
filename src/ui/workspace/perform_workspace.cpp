@@ -388,6 +388,10 @@ void PerformWorkspace::drawMonitor(float columnHeight) {
         muted(v.rungNote);
     }
     toned(v.droppedTone, v.droppedText);
+    toned(v.even.tone, v.even.text);
+    if (!v.unevenText.empty()) {
+        muted(v.unevenText, false);
+    }
     ImGui::Separator();
     toned(v.midi.tone, v.midi.text);
     toned(v.osc.tone, v.osc.text);

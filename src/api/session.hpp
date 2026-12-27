@@ -192,6 +192,7 @@ struct CallArtifacts {
     std::optional<ai::ToolContext::Proposal> proposal;          // out
     std::shared_ptr<ai::RecordingHandle> deferredProposal;      // out
     std::shared_ptr<ai::DeferredResult> deferredResult;         // out
+    std::function<ai::ToolResult()> rest; // ADR-3362: the call's file work, which `Session::call` runs and clears
 };
 
 class JobTable;
@@ -240,8 +241,30 @@ public:
     // ADR-2154: the time policies this host's loop honours, which `transport.set_policy` may choose
     // between. Never empty: a host offers at least the one it runs (the default: the engine's setting).
     [[nodiscard]] virtual std::vector<app::TimePolicy> offeredTimePolicies();
+    // ADR-3362: the open scene's document hash for a caller that only compares it. Host thread. During a show the scene is
+    // not serialised: the answer is the one worked out before, while nothing was edited since, else nothing. Otherwise
+    // `document` is filled for the caller to hash on its own thread and hand back through `rememberSceneHash`.
+    struct SceneHashAnswer {
+        std::string hash;           // known already
+        nlohmann::json document;    // or: hash this (null: there is no scene, or it is not known now)
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    [[nodiscard]] SceneHashAnswer sceneHash();
+    void rememberSceneHash(const SceneHashAnswer& of, const std::string& hash);
+    // Host thread: a call changed the project (inside a transaction the revisions move only at its commit).
+    void noteEdit() { ++edits_; }
     // ADR-2204: the host's viewport, for `view.*` and `render.* camera: "viewport"`. Null: this host has none.
     [[nodiscard]] virtual ViewHost* view() { return nullptr; }
+
+private:
+    std::uint64_t edits_ = 0;
+    struct KnownSceneHash {
+        std::string hash;
+        std::uint64_t edits = 0;
+        std::uint64_t project = 0, scene = 0; // the engine's revisions it was read at
+    };
+    std::optional<KnownSceneHash> knownSceneHash_;
 };
 
 // A host over an engine someone else owns, with its own queue and the hooks an application installs.

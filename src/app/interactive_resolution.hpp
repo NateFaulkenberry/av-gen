@@ -530,6 +530,21 @@ public:
     // the new level), and the GPU reading that move was taken on: the drop reason's first half.
     [[nodiscard]] int missesAtLastMove() const { return missesAtLastMove_; }
     [[nodiscard]] double gpuAtLastMove() const { return gpuAtLastMove_; }
+    // The late frames that were counted for the last move, oldest first, and why each was held against the GPU: the
+    // two numbers alone cannot tell a level that is too heavy from a loop that woke late beside a slow span.
+    struct CountedMiss {
+        enum class Why : std::uint8_t { SameFrame, FrameBefore, FrameAfter, Stretched };
+        double wallMs = 0.0; // the late frame's interval
+        double gpuMs = 0.0;  // the GPU span it was counted for
+        Why why = Why::SameFrame;
+        int framesAgo = 0;   // before the move
+    };
+    [[nodiscard]] const std::vector<CountedMiss>& countedAtLastMove() const { return countedAtLastMove_; }
+    // The frames the level being left had run, and its late frames that were not counted (no full GPU span near them).
+    [[nodiscard]] int framesAtLastMove() const { return framesAtLastMove_; }
+    [[nodiscard]] std::uint64_t notCountedAtLastMove() const { return notCountedAtLastMove_; }
+    // One line for the log: "3 counted of a 33.3 ms period: 50.1 ms, 212 frames ago (GPU 31.0 ms, same frame); ...".
+    [[nodiscard]] std::string countedText() const;
     [[nodiscard]] const Stats& stats() const { return stats_; }
 
 private:
@@ -557,6 +572,7 @@ private:
     // ADR-1362: per frame, whether it missed its deadline because of the GPU (paced only), its own ring: longer than
     // the GPU window, and filled even on frames the GPU timeline could not report.
     std::array<std::uint8_t, 512> miss_{};
+    std::array<CountedMiss, 512> missNote_{}; // beside miss_, valid where it is set
     std::size_t missCursor_ = 0;
     int atLevel_ = 0;          // frames since the last move
     bool raisedInto_ = false;  // the last move was a raise
@@ -591,6 +607,12 @@ private:
     bool unsustainable_ = false;
     bool unsustainableNoticed_ = false; // ADR-2135
     Pacing pacing_{};
+    double lateWallMs_ = 0.0;  // the interval of the late frame that waits for a span (lateWaiting_)
+    double gpuFullMs_ = 0.0;   // the last span that reached the period
+    std::uint64_t lateNotGpuSeen_ = 0; // stats_.lateNotGpu at the last move
+    std::vector<CountedMiss> countedAtLastMove_;
+    int framesAtLastMove_ = 0;
+    std::uint64_t notCountedAtLastMove_ = 0;
     int missesAtLastMove_ = 0;
     double gpuAtLastMove_ = -1.0;
 };

@@ -1816,6 +1816,77 @@ TEST_CASE("job ids are unique beyond the session and the process; another sessio
     (*second)->close();
 }
 
+TEST_CASE("output.list reads the manifests on the caller's thread, and a show's frames never pay for the scene's hash",
+          "[api][jobs][adr3362]") {
+    Rig rig("list_offhost");
+    const std::string first = rig.start(json{{"range", "0:0.2"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
+    REQUIRE(rig.wait(first).at("state") == "succeeded");
+    // Many large manifests, as a project worked on for weeks has.
+    json m = json::parse(std::ifstream(rig.root / "proj" / "renders" / "a" / "avgen-render.json"));
+    for (int i = 0; i < 3000; ++i) {
+        m["padding"].push_back(fmt::format("frame {} of a long film, with the hash of its picture", i));
+    }
+    for (int i = 0; i < 300; ++i) {
+        const fs::path dir = rig.root / "proj" / "renders" / fmt::format("many{}", i);
+        fs::create_directories(dir);
+        std::ofstream(dir / "avgen-render.json") << m.dump();
+    }
+    struct Timed {
+        api::CallResult result;
+        double wholeMs = 0.0;
+        double hostMs = 0.0; // what the host thread spent running this call's bodies
+    };
+    const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    // The call as Studio's panels and an agent make it: from another thread, while the host thread pumps.
+    const auto list = [&] {
+        Timed t;
+        std::atomic<bool> done{false};
+        const auto start = std::chrono::steady_clock::now();
+        std::thread caller([&] {
+            t.result = rig.session->call("output.list", json{{"limit", 1000}});
+            t.wholeMs = ms(start, std::chrono::steady_clock::now());
+            done = true;
+        });
+        while (!done) {
+            const auto before = std::chrono::steady_clock::now();
+            if (rig.host->queue().pump() > 0) {
+                t.hostMs += ms(before, std::chrono::steady_clock::now());
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        caller.join();
+        return t;
+    };
+    const Timed quiet = list();
+    INFO("whole " << quiet.wholeMs << " ms, host thread " << quiet.hostMs << " ms");
+    REQUIRE(quiet.result.success);
+    REQUIRE(quiet.result.result.at("outputs").size() == 301);
+    CHECK(quiet.result.result.at("outputs")[0].at("current") == true);
+    CHECK(quiet.hostMs < 0.25 * quiet.wholeMs);
+
+    // A show with nothing edited: the answer worked out before it still holds.
+    rig.host->local().setPerformanceMode(true);
+    const Timed show = list();
+    REQUIRE(show.result.success);
+    CHECK(show.result.result.at("outputs")[0].at("current") == true);
+    // A value moved during the show: whether a render is current is not worked out until the show ends.
+    REQUIRE(rig.call("parameter.set", json{{"path", "camera/exposure/compensation"}, {"value", 0.5}}).success);
+    const Timed moved = list();
+    REQUIRE(moved.result.success);
+    CHECK(moved.result.result.at("outputs")[0].at("current").is_null());
+    rig.host->local().setPerformanceMode(false);
+    // The show is over: worked out again. That value is not in the scene's document; the background is.
+    CHECK(list().result.result.at("outputs")[0].at("current") == true);
+    REQUIRE(rig.call("document.patch", json{{"document", "scene"},
+                                            {"patch", json::array({{{"op", "replace"},
+                                                                    {"path", "/environment/background"},
+                                                                    {"value", {1.0, 0.0, 0.0}}}})}})
+                .success);
+    CHECK(list().result.result.at("outputs")[0].at("current") == false);
+    // One caller on the host thread itself (a one-shot client) gets the same answer.
+    CHECK(rig.call("output.list", json{{"limit", 1000}}).result.at("outputs").size() == 301);
+}
+
 TEST_CASE("a render says what it rendered: revisions, document hashes, the transaction and its fate",
           "[api][jobs][api3][adr2163]") {
     Rig rig("provenance");

@@ -7,6 +7,7 @@
 // Window it belongs to; pollEvents keeps the single-window contract for the primary window.
 
 #include "core/error.hpp"
+#include "platform/present_times.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -103,6 +104,8 @@ public:
 
     [[nodiscard]] void* metalLayer() const { return metalLayer_; } // CAMetalLayer*
     [[nodiscard]] SDL_Window* handle() const { return window_; }
+    // When this window's pictures went up on the display (ADR-3364); null where the system does not say.
+    [[nodiscard]] PresentTimes* presentTimes() const { return presentTimes_.get(); }
 
     void setTitle(const std::string& title);
     // Borderless desktop fullscreen (SDL's fullscreen with no exclusive mode). A display index
@@ -162,6 +165,7 @@ private:
     SDL_Window* window_ = nullptr;
     void* metalView_ = nullptr;  // SDL_MetalView
     void* metalLayer_ = nullptr;
+    std::unique_ptr<PresentTimes> presentTimes_;
     std::uint32_t id_ = 0;
     std::uint32_t pixelWidth_ = 0;
     std::uint32_t pixelHeight_ = 0;

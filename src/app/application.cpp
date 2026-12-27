@@ -371,7 +371,7 @@ std::string usageText() {
            "                      12% headroom (default: the setting, 60)\n"
            "  --live-frame-cap <on|off>  pace the live editor's frames at the target (a whole number of\n"
            "                      vsyncs) (default: the setting, on)\n"
-           "  --live-vsync-align <on|off>  with the cap, slew its phase so a frame's GPU ends just before a\n"
+           "  --live-vsync-align <on|off|ms>  with the cap, slew its phase so a frame's GPU ends just before a\n"
            "                      vsync (default on)\n"
            "  --live-late-latch <on|off>  with live input, build the editor UI before the engine update so the\n"
            "                      audio is read as late as possible in the frame (default on)\n"
@@ -1283,9 +1283,13 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--live-vsync-align");
             if (!v) return std::unexpected(v.error());
             if (*v != "on" && *v != "off") {
-                return fail("--live-vsync-align expects on or off, got '{}'", *v);
+                char* end = nullptr;
+                options.liveVsyncRoomMs = std::strtod(v->c_str(), &end);
+                if (end == v->c_str() || *end != '\0' || !(options.liveVsyncRoomMs >= 0.0 && options.liveVsyncRoomMs <= 16.0)) {
+                    return fail("--live-vsync-align expects on, off, or 0 to 16 more milliseconds of room, got '{}'", *v);
+                }
             }
-            options.liveVsyncAlign = *v == "on";
+            options.liveVsyncAlign = *v != "off";
             ++i;
         } else if (arg == "--adaptive-floor") {
             auto v = need(i, "--adaptive-floor");
@@ -2325,6 +2329,34 @@ void Application::servicePower() {
     power_->update(facts);
 }
 
+void Application::notePictures(double turnMs, double refreshHz) {
+    // Both are asked every frame, so the one not measured does not hand over a stale list when it becomes the one.
+    const Output* projection = outputs_.find(kProjectionOutputName);
+    auto times = projection != nullptr ? projection->takeShownTimes() : std::nullopt;
+    platform::PresentTimes* editor = window_ != nullptr ? window_->presentTimes() : nullptr;
+    auto editorTimes = editor != nullptr ? std::optional(editor->take()) : std::nullopt;
+    const bool projecting = projection != nullptr && projection->open();
+    if (!projecting) {
+        times = std::move(editorTimes);
+    }
+    const char* window = projecting ? "projection" : "editor";
+    if (pictures_.window != window) {
+        pictureEvenness_.begin();
+        pictures_.window = window;
+    }
+    shownTimes_ = times ? std::move(*times) : std::vector<double>{};
+    pictureTurnMs_ = turnMs;
+    pictureRefreshMs_ = refreshHz > 0.0 ? 1000.0 / refreshHz : 0.0;
+    if (shownTimes_.empty()) {
+        return;
+    }
+    pictureEvenness_.shown(shownTimes_, pictureTurnMs_, pictureRefreshMs_);
+    pictures_.total = pictureEvenness_.total();
+    pictures_.recent = pictureEvenness_.recent();
+    pictures_.turnMs = pictureEvenness_.turnMs();
+    pictures_.measured = pictures_.total.pictures > 0;
+}
+
 ui::studio::MonitorInputs Application::performMonitorInputs() {
     ui::studio::MonitorInputs in;
     const auto& q = panel_->liveQuality;
@@ -2335,6 +2367,7 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     in.frameBudgetMs = q.targetFrameMs;
     in.medianFrameMs = panel_->perfInsight.medianFrameMs;
     in.controllerMissedDeadlines = autoResolution_.stats().missedDeadlines;
+    in.pictures = pictures_;
     in.rung.available = q.available;
     in.rung.automatic = q.automatic;
     in.rung.level = q.level;
@@ -4705,6 +4738,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             snapshot.frameIntervalMs = lastFrameIntervalMs_;
             snapshot.fps = lastFps_;
             snapshot.gpuFrameMs = lastGpuFrameMs_;
+            snapshot.pictures = pictures_;
             snapshot.drawCalls = stats.drawCalls;
             snapshot.triangles = stats.triangles;
             snapshot.width = stats.width;
@@ -8587,7 +8621,7 @@ int Application::runLive() {
                                                                       : (paceRefreshHz > 0.0 ? 1000.0 / paceRefreshHz : 0.0);
                 const double vsyncMs =
                     nowMs - static_cast<double>(static_cast<std::int64_t>(sonic::hostNowNs() - vsyncClock_->lastVsyncNs())) / 1e6;
-                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs(), vsyncMs, refreshMs, 0.5);
+                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs, vsyncMs, refreshMs, 0.5);
                 paceDeadlineMs += lastVsyncShiftMs_;
             }
             if (step.waitMs > 0.0) {
@@ -9679,6 +9713,7 @@ int Application::runLive() {
             }
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
+        notePictures(pacePeriodMs, paceRefreshHz);
         prof.add(kPhOutputs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        outputsStart).count());
         {
@@ -9776,9 +9811,14 @@ int Application::runLive() {
                     reason.gpuCostMs = autoResolution_.gpuAtLastMove();
                     reason.growth = livePassGrowth_.largestGrowth();
                     reason.revert = autoResolution_.stats().reverts != revertsBefore;
-                    log::info("live quality: dropped {}", reason.text());
+                    log::info("live quality: dropped {}; {}", reason.text(),
+                              paced ? autoResolution_.countedText() : std::string("the loop is not capped"));
                     lastLiveDrop_ = std::move(reason);
                     ++liveDropSerial_;
+                } else {
+                    const auto& ladder = autoResolution_.ladder();
+                    log::info("live quality: raised {}->{} after {} frames", liveQualityLevelName(ladder[rungBefore].level),
+                              liveQualityLevelName(ladder[decision.rung].level), autoResolution_.framesAtLastMove());
                 }
                 livePassGrowth_.reset();
             }

@@ -172,6 +172,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     if (window->metalLayer_ == nullptr) {
         return fail("SDL_Metal_GetLayer returned null");
     }
+#if defined(__APPLE__)
+    window->presentTimes_ = PresentTimes::watch(window->metalLayer_);
+#endif
     if (dialogState().eventType == 0) {
         dialogState().eventType = SDL_RegisterEvents(1);
     }
@@ -189,6 +192,9 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
 }
 
 Window::~Window() {
+#if defined(__APPLE__)
+    presentTimes_.reset(); // while its layer is alive
+#endif
     if (metalView_ != nullptr) {
         SDL_Metal_DestroyView(metalView_);
     }

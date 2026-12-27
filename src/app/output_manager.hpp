@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,16 +64,29 @@ struct OutputRuntime; // window + surface; defined in output_manager_gpu.cpp
 // whole loop until a drawable comes back. Measured on 2026-10-02: 14.8 ms per frame for a covered
 // 960x540 projection window, capping the editor and the performance at 60 fps.
 //
-// The policy is the smallest that bounds it: an acquire slower than `slowAcquireMs` doubles the
-// interval at which this output is presented to (every 2nd, 4th, then 8th frame -- the window shows
-// its last frame in between), and `recoverAfter` fast acquires in a row halve it again. A healthy
-// output never leaves interval 1 and costs nothing; a stuck one costs the loop one blocked acquire in
-// eight frames instead of every frame. Pure and clockless, so the CPU suite checks it.
+// The policy bounds it: a run of slow acquires doubles the interval at which this output is
+// presented to (every 2nd, 4th, then 8th frame -- the window shows its last frame in between), and a run of
+// fast ones halves it again. A stuck output costs the loop one blocked acquire in eight frames instead of
+// every frame. Pure and clockless, so the CPU suite checks it.
+//
+// ADR-3363: a picture skipped here is a picture the audience misses, so a slow moment is not a reason: neither
+// one long stall nor a heavy passage in which the GPU is late with several pictures. Both happened in a real
+// show, and the projection then showed every 2nd to 4th picture for over a second. An output that kept up until
+// now is stepped down only after `kSlowInARow` slow presents without a fast one, or `kStuckInARow` that each
+// blocked for `kStuckAcquireMs`. Back to every picture after `kRecoverAfter` fast presents; an output found slow
+// again soon after (`kSlowAgain` in a row are enough then) must stay fast for longer before it is believed, up
+// to `kMaxRecoverAfter`.
 class PresentPacer {
 public:
     static constexpr double kSlowAcquireMs = 4.0;
+    static constexpr double kStuckAcquireMs = 100.0;
+    static constexpr std::uint32_t kStuckInARow = 2;
+    static constexpr std::uint32_t kSlowInARow = 30; // a second of a 30 fps show
+    static constexpr std::uint32_t kSlowAgain = 3;
     static constexpr std::uint32_t kMaxInterval = 8;
-    static constexpr std::uint32_t kRecoverAfter = 8;
+    static constexpr std::uint32_t kRecoverAfter = 2;
+    static constexpr std::uint32_t kMaxRecoverAfter = 16;
+    static constexpr std::uint32_t kRelapsePresents = 60; // slow again within this many presents of a recovery
 
     // Called once per frame before presenting: whether this frame presents to the output.
     [[nodiscard]] bool due() {
@@ -87,13 +101,31 @@ public:
     // After a present: how long its acquire blocked.
     void acquired(double ms) {
         lastAcquireMs_ = ms;
+        sinceRecovery_ = std::min(sinceRecovery_ + 1, kRelapsePresents + 1);
         if (ms > kSlowAcquireMs) {
             fastStreak_ = 0;
-            interval_ = std::min(kMaxInterval, interval_ * 2);
             ++slowAcquires_;
-        } else if (interval_ > 1 && ++fastStreak_ >= kRecoverAfter) {
+            stuckStreak_ = ms >= kStuckAcquireMs ? stuckStreak_ + 1 : 0;
+            const bool knownSlow = interval_ > 1 || sinceRecovery_ <= kRelapsePresents;
+            if (++slowStreak_ < (knownSlow ? kSlowAgain : kSlowInARow) && stuckStreak_ < kStuckInARow) {
+                return;
+            }
+            slowStreak_ = 0;
+            stuckStreak_ = 0;
+            if (recovered_) {
+                recoverAfter_ = sinceRecovery_ <= kRelapsePresents ? std::min(kMaxRecoverAfter, recoverAfter_ * 2) : kRecoverAfter;
+                recovered_ = false;
+            }
+            interval_ = std::min(kMaxInterval, interval_ * 2);
+            return;
+        }
+        slowStreak_ = 0;
+        stuckStreak_ = 0;
+        if (interval_ > 1 && ++fastStreak_ >= recoverAfter_) {
             fastStreak_ = 0;
             interval_ /= 2;
+            recovered_ = true;
+            sinceRecovery_ = 0;
         }
     }
     [[nodiscard]] std::uint32_t interval() const { return interval_; }
@@ -105,6 +137,11 @@ private:
     std::uint32_t interval_ = 1;
     std::uint32_t frame_ = 0;
     std::uint32_t fastStreak_ = 0;
+    std::uint32_t slowStreak_ = 0;
+    std::uint32_t stuckStreak_ = 0;
+    std::uint32_t recoverAfter_ = kRecoverAfter;
+    std::uint32_t sinceRecovery_ = kRelapsePresents + 1;
+    bool recovered_ = false; // the last step was back towards every frame
     std::uint64_t skipped_ = 0;
     std::uint64_t slowAcquires_ = 0;
     double lastAcquireMs_ = 0.0;
@@ -124,6 +161,9 @@ struct Output {
     // Pixel size of the open window's swapchain (0 while closed). Defined in output_manager_gpu.cpp.
     [[nodiscard]] std::uint32_t pixelWidth() const;
     [[nodiscard]] std::uint32_t pixelHeight() const;
+    // When this output's pictures went up on the display since the last call (platform::PresentTimes::take); nullopt
+    // while closed or where the system does not say.
+    [[nodiscard]] std::optional<std::vector<double>> takeShownTimes() const;
 };
 
 class OutputManager {

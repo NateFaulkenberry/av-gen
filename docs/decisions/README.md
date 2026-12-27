@@ -1580,3 +1580,6 @@ confirm the citation you are about to change is your own.
 | [3361](ADR-3361-no-program-defines-the-std-exception-typeinfo.md) | No program defines its own typeinfo for a standard exception: the one `-fno-rtti` file holds only its Dawn subclass, and the build checks. |
 | [3357](ADR-3357-a-scene-rebuild-keeps-what-is-not-the-scenes.md) | A scene edit keeps the live input's Response settings, says which set values went with it, predicts honestly in a dry run, and a removed route leaves its group. | Accepted |
 | [3360](ADR-3360-an-agent-rehearses-what-is-played-before-calling-a-live-scene-done.md) | `rehearsal.run` plays made-up notes into a private copy and names dead and weak keys before a live scene is called done. |
+| [3362](ADR-3362-nothing-of-creates-runs-by-the-clock-during-a-show.md) | Create looks for new outputs by the clock only while it is on screen and never during a show, and `output.list` reads its files off the frame thread. |
+| [3363](ADR-3363-one-slow-frame-does-not-make-the-projection-skip.md) | An output is shown fewer pictures only after a second of slow acquires with no fast one, and is back to every picture after two fast ones. |
+| [3364](ADR-3364-the-display-says-when-a-picture-was-shown.md) | The display's own times say whether the pictures of a show were up for equal times; Perform, the profile and the assistant are told. |
