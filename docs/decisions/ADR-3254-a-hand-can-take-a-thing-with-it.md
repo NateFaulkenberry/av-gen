@@ -36,7 +36,10 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - Fingers do not close by themselves, and the hand is not moved. The clip does both.
 - The thing is rigid in the hand and does not fall: one let go in the air stays there. Dropping and throwing come later.
 - A light that rides the thing goes with it. A light inside an imported model stays where the scene was built, carried or moved in any other way (ADR-278).
-- `performance.actor` writes contacts with things, but none that carry.
+- `performance.actor` writes contacts with things, but none that carry: the pick-up and the put-down are joined by hand into one.
+- The next clip, or a loop, ends a carry. A thing carried while walking is therefore one performance, with the walk in it.
+- A person's drag moves the thing's own authored place by what was dragged. Out of the hand's reach it is no longer carried.
+- A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle can be pulled into a sheet.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
 ## Tests

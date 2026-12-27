@@ -275,7 +275,10 @@ crowd and shot; do not key lights or particles to single steps by hand.
   character and the `target` says how many centimetres were missing, and where. Move one of the two by that much.
 - To have the character pick a thing up, carry it and put it down, add `"carry": true` to that contact. From `from` to `to` the thing goes
   with the joint, turned as it was when touched, and then it stays where the hand left it. It needs the touch: a hand that stopped
-  short takes nothing. The clip does the acting: it bends down, closes the fingers and lowers the hand to the ground. To pass a
+  short takes nothing, and without the hand's `point` the wrist would have to touch. `performance.actor` writes the pick-up and the
+  put-down as two contacts: keep the first with its point, give it the second's `to`, and drop the second. The next clip or a
+  loop ends the carrying, so walking with a thing is one performance from pick-up to put-down.
+  The clip does the acting: it bends down, closes the fingers and lowers the hand to the ground. To pass a
   thing to another hand, give that hand a contact with `"carry": true` that begins where or before the first one ends. The thing is a
   node of its own: not one copy of many, not driven by a signal or an entity. Its place in the file stays the one before it was
   picked up, so move it there, and never key a carried thing by hand. Ask `contact.explain` with the character and the `target`: `carry` says why
