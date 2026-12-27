@@ -117,7 +117,7 @@ public:
         }
     }
     // `component` -1: every component.
-    void keyWrote(const IParameter& param, int component) {
+    void keyWrote(const IParameter& param, int component = -1) {
         const auto it = keys_.find(param.path());
         if (it == keys_.end() || it->second->last.size() != param.componentCount()) {
             return;
