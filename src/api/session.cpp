@@ -293,6 +293,7 @@ std::string sessionUid(std::uint64_t id) {
 Session::Session(SessionOptions options, Host& host)
     : id_(gNextSession.fetch_add(1, std::memory_order_relaxed)), uid_(sessionUid(id_)), client_(std::move(options.client)),
       policy_(options.policy), webFetchPolicy_(std::move(options.webFetchPolicy)),
+      keepsPlayingApart_(options.keepsPlayingApart),
       permissions_(std::move(options.permissions)), snapshots_(options.snapshotCapacity),
       host_(&host) {
     jobs_->setIdPrefix(uid_ + "/");
@@ -538,6 +539,7 @@ namespace {
 // ADR-2409: the base components of the named parameters now (a missing path is skipped).
 std::map<std::string, std::vector<float>> baseValues(app::Engine& engine, const std::vector<std::string>& paths) {
     std::map<std::string, std::vector<float>> out;
+    const params::RunWrites::Authored keys(engine.keyWrites(), engine.params(), params::RunWrites::Authored::KeysOnly{});
     for (const std::string& path : paths) {
         if (const params::IParameter* p = engine.params().find(path); p != nullptr) {
             std::vector<float> components(p->componentCount());
@@ -630,6 +632,21 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
                    "'document.patch' on the project is refused while the host is running a show: it rewrites what the "
                    "audience is hearing and watching",
                    "reads stay available; retry when the show stops", std::move(details));
+    }
+    // ADR-3356: a look at the project at another moment builds a private copy of it and replays it, which competes with
+    // the show's frames for the machine. The untimed look (the camera the last frame used) is a read and stays Safe;
+    // this depends on the arguments, so it is not a tier. Refused before anything is copied.
+    if (args != nullptr && tool.definition.name == "render.probe" && args->is_object() &&
+        (args->contains("time") || args->contains("frame")) && host_->showRunning() && !exemptFromLivePolicy(client_.kind)) {
+        json details{{"field", "policy"}};
+        if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
+            details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
+        }
+        return err(ai::ToolErrorCode::Busy,
+                   "'render.probe' at a time is refused while the host is running a show: it builds a private copy of "
+                   "the project, which competes with the show for the machine",
+                   "ask without time or frame (the camera the last frame used), or retry when the show stops",
+                   std::move(details));
     }
     // The kind never changes. ADR-2412 (E5): the assistant (`StudioAgent`) is under the policy like an external client;
     // only the person's operator session is exempt, and only it may approve a call (`showApproved`).
@@ -725,8 +742,35 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         return waitOnCaller(args, options);
     }
     CallResult out;
-    const bool ran = host_->queue().run([&] { out = runOnHost(*tool, args, options, artifacts); }, options.cancel,
-                                        options.timeout);
+    ai::ToolContext::OffloadFn offload;
+    std::optional<std::shared_future<void>> pending;
+    std::uint64_t asked = 0;
+    bool ran = host_->queue().run(
+        [&] {
+            asked = host_->engine().seenCopiesStarted();
+            out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+        },
+        options.cancel, options.timeout);
+    // ADR-3342: the call reads a copy that is still being built. It is waited for here, on the caller's thread, and the
+    // call run again. A caller on the host thread is not made to wait: it is told to ask again.
+    for (int attempt = 0; ran && pending && !host_->queue().onPumpingThread() && attempt < 3; ++attempt) {
+        const auto deadline = std::chrono::steady_clock::now() + options.timeout;
+        while (pending->wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+            if (options.cancel.cancelled() || std::chrono::steady_clock::now() > deadline) {
+                return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
+                                               fmt::format("'{}' stopped waiting for the scene to be read", toolName),
+                                               "retry; nothing was applied"));
+            }
+        }
+        pending.reset();
+        ran = host_->queue().run(
+            [&] {
+                host_->engine().setSeenOwed(asked);
+                out = runOnHost(*tool, args, options, artifacts, pending, &offload);
+                host_->engine().setSeenOwed(std::nullopt);
+            },
+            options.cancel, options.timeout);
+    }
     if (!ran) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
                                        fmt::format("'{}' did not run: the call was cancelled or the host did not "
@@ -734,11 +778,15 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
                                                    toolName),
                                        "retry; nothing was applied"));
     }
+    if (offload) {
+        return finishOffloaded(std::move(out), std::move(offload), options);
+    }
     return out;
 }
 
 CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const CallOptions& options,
-                              CallArtifacts* artifacts) {
+                              CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending,
+                              ai::ToolContext::OffloadFn* offload) {
     if (state() == SessionState::Closed) {
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
@@ -752,6 +800,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
                                        fmt::format("'{}' needs the GPU: {}", tool.definition.name, kNoGpuHost),
                                        "run it in avgen serve or avgen call (their host renders), on a machine with a GPU",
                                        json{{"field", "gpu"}}));
+    }
+    // ADR-3342: from an agent's call on, what is played stays apart from what the call reads and writes.
+    if (keepsPlayingApart_ && effectiveActor(options).role != "person") {
+        host_->engine().noteAgentCall();
     }
     const std::string& name = tool.definition.name;
     const bool sessionTool = isSessionTool(tool);
@@ -833,6 +885,10 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     ai::ToolContext ctx(engine);
     prepareContext(ctx, pathsNow());
     ctx.setCancelToken(options.cancel);
+    ctx.setCanOffload(offload != nullptr); // ADR-3356: `Session::call` finishes a look on the caller's thread
+    if (name == "project.save") {
+        ctx.setSaveOffFrame(std::exchange(deferSave_, false) && client_.kind == ClientKind::Studio);
+    }
     const Actor actor = effectiveActor(options);
     ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
@@ -847,12 +903,34 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             // The rollback point just taken has the scene as it is; a transaction that was open already does not.
             sceneEdit.emplace(engine, implicit ? implicitSink.sceneAtBegin() : nullptr);
         }
-        return ai::ToolRegistry::run(tool, args, ctx);
+        const bool before = engine.personReading();
+        engine.setPersonReading(actor.role == "person"); // ADR-3342
+        ai::ToolResult result = ai::ToolRegistry::run(tool, args, ctx);
+        engine.setPersonReading(before);
+        return result;
     }();
+    if (offload != nullptr && r.success && !a.mutatesProject) {
+        *offload = ctx.takeOffload();
+    }
 
     CompensationLog callFiles(key);
     for (const ai::ToolContext::FileEvent& event : ctx.files()) {
         callFiles.record(event);
+    }
+    if ((pending = engine.takeSeenPending())) {
+        // It stopped before reading: whatever it began goes back, and the answer is made when the copy is there.
+        if (offload != nullptr) {
+            *offload = {}; // ADR-3356: nothing is looked at from a call that is to be asked again
+        }
+        if (implicit) {
+            implicit->rollback();
+            engine.restoreProjectRevisions(revisionsBefore);
+        }
+        static_cast<void>(callFiles.rollback([this](const fs::path& p) { return referencedOutside(p); }));
+        return CallResult::refused(err(ai::ToolErrorCode::Busy,
+                                       "the scene is being read without the live playing; nothing was applied",
+                                       "ask again in a moment",
+                                       json{{"field", "playing"}, {"retryAfterMs", 500}}));
     }
 
     CallResult out;
@@ -935,7 +1013,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
                 // minutes (a Create request, a decision it waits on) has edited the project the whole time, and the
                 // unsaved flag, the title's marker and the close question must say so. Marked once: a project already
                 // unsaved needs nothing, and the commit still bumps once for the whole request.
-                if (!engine.revisions().dirty()) {
+                if (!engine.revisions().dirty() || engine.savePending()) {
                     static_cast<void>(engine.bumpProjectRevisionFromHistory(revisionScope(tool)));
                 }
             } else {
@@ -969,6 +1047,35 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     } else if (implicit) {
         out.transaction = implicitId;
     }
+    return out;
+}
+
+CallResult Session::finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options) {
+    // The look runs on the worker with what the host thread copied; its answer is handed back through this.
+    auto answer = std::make_shared<ai::ToolResult>();
+    auto fn = std::make_shared<ai::ToolContext::OffloadFn>(std::move(work));
+    const auto job = host_->engine().offlineWorker().submit(
+        [answer, fn](app::OfflineEnv& env) { *answer = (*fn)(env); }, options.supersedeKey,
+        client_.kind == ClientKind::Studio);
+    while (!job->wait(std::chrono::milliseconds(25))) {
+        if (options.cancel.cancelled() || state() != SessionState::Ready) {
+            // The caller went away (or the session is closing): the look stops at its next step and the answer is
+            // not waited for; it frees what it holds when it ends.
+            job->cancel();
+            return CallResult::refused(err(ai::ToolErrorCode::Cancelled, "the look at the project was cancelled",
+                                           "ask again when it is wanted"));
+        }
+    }
+    if (!job->ran()) {
+        return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
+                                       "the look at the project did not finish: the call was cancelled, or the "
+                                       "project was closed or replaced meanwhile",
+                                       "ask again about the project that is open"));
+    }
+    out.success = answer->success;
+    out.result = answer->success ? answer->value : nlohmann::json::object();
+    out.summary = answer->summary;
+    out.error = answer->error;
     return out;
 }
 
@@ -1234,6 +1341,9 @@ ai::ToolResult Session::beginTransaction(const std::string& label, const std::st
     t.revisionsScene = revisions.scene;
     t.revisionsSavedAt = revisions.savedAt;
     explicit_ = std::move(t);
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(true);
+    }
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("opened {}", explicit_->id));
 }
 
@@ -1283,6 +1393,9 @@ ai::ToolResult Session::commitTransaction(const std::string& id) {
     t.files.commit();
     FileClaims::instance().committed(transactionKey(t.id));
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     const json& domains = out["affected"]["domains"];
     std::string touched;
     for (const json& d : domains) {
@@ -1333,6 +1446,9 @@ ai::ToolResult Session::rollbackTransaction(const std::string& id) {
     out["files"] = files.toJson();
     out["notRestored"] = json{{"tools", t.irreversible}, {"files", files.kept}};
     explicit_.reset();
+    if (keepsPlayingApart_) {
+        host_->engine().setAgentTransaction(false);
+    }
     // The summary is built before `out` is moved (the unsequenced read capability.list once shipped).
     const std::string summary = fmt::format("rolled back {}{}", id, out.value("partial", false) ? " (partial)" : "");
     return ai::ToolResult::ok(std::move(out), summary);

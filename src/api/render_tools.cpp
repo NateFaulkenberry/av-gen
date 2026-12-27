@@ -445,6 +445,18 @@ std::optional<ToolResult> cameraAndView(const json& args, ai::ToolContext& ctx, 
         }
         request.camera = app::RenderCamera::pose(pose->eye, pose->aim, pose->fovDegrees);
         request.cameraSource = "viewport";
+        // ADR-3342: a viewport on the film's camera follows what is being played; take the camera without it. A
+        // viewpoint the person moved by hand is theirs to look through and is left as it is.
+        if (ctx.engine().playingHeard()) {
+            const scene::Camera& live = ctx.engine().scene().camera;
+            const glm::vec3 eye(pose->eye[0], pose->eye[1], pose->eye[2]);
+            const glm::vec3 aim(pose->aim[0], pose->aim[1], pose->aim[2]);
+            if (glm::distance(live.position, eye) < 1e-3f && glm::distance(live.target, aim) < 1e-3f) {
+                const scene::Camera& clean = ctx.engine().seenByAgent().scene().camera;
+                request.camera = app::RenderCamera::pose(&clean.position.x, &clean.target.x,
+                                                         glm::degrees(clean.effectiveFovY()));
+            }
+        }
         return std::nullopt;
     }
     if (c.contains("move")) {
@@ -756,30 +768,27 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
                fmt::format("avgen-coverage-{}-{}.json", static_cast<long long>(::getpid()),
                            gSnapshotSerial.fetch_add(1, std::memory_order_relaxed));
     }
-    if (auto r = engine.writeProjectCopy(copy); !r) {
-        return ToolResult::failure(ToolErrorCode::Internal, r.error().message);
-    }
-    auto fresh = std::make_unique<app::Engine>(app::EngineMode::Offline);
-    fresh->setLiveControl(false);
-    auto loaded = fresh->loadProject(copy);
-    std::error_code ignored;
-    fs::remove(copy, ignored);
-    if (!loaded) {
-        return ToolResult::failure(ToolErrorCode::FailedPrecondition,
-                                   fmt::format("the project could not be evaluated: {}", loaded.error().message));
-    }
-    FixedStepClock clock(fps);
-    clock.restartAt(seconds);
-    fresh->setSeekFrameRate(fps); // ADR-2239
+    // ADR-3356: the copy is taken here, on the host thread; the engine is built, replayed and read on the offline worker
+    // while the caller waits, so the window and the other tools are not held. The engine is only read.
+    auto document = std::make_shared<app::Engine::AutosaveSnapshot>(engine.recoveryDocument(copy));
+    app::OfflineSpec spec;
+    spec.copy = copy;
+    spec.seconds = seconds;
+    spec.fps = fps;
     const double window = previewReplayWindow(seconds, kExactStillSeconds); // ADR-3352
-    fresh->setReplayWindow(window);
-    fresh->seekSeconds(seconds);
-    const FrameTime t = fresh->tick(clock);
-    fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
-    fresh->update(t);
+    spec.replayWindow = window;
+    return ctx.look([document, spec, renderer, window, key](app::OfflineEnv& env) mutable -> ToolResult {
+        spec.text = app::Engine::snapshotText(std::move(*document));
+        *document = {};
+        auto fresh = env.views.acquire(spec, env.control);
+        if (!fresh) {
+            return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                       fmt::format("the project could not be evaluated: {}", fresh.error().message));
+        }
+        const FrameTime t = env.views.frameTime();
     pathtrace::SnapshotOptions options;
     options.rasterOwnedPassThrough = renderer == "hybrid";
-    const pathtrace::Snapshot snapshot = pathtrace::buildSnapshot(fresh->scene(), nullptr, t.renderTime, options);
+    const pathtrace::Snapshot snapshot = pathtrace::buildSnapshot((*fresh)->scene(), nullptr, t.renderTime, options);
     json coverage = traceCoverageJson(snapshot.capabilities);
     std::size_t notFull = 0;
     for (const json& row : coverage["rows"]) {
@@ -808,6 +817,7 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
                                                       "them{}",
                                                       renderer, t.renderTime, rows, notFull,
                                                       snapshot.empty() ? "; nothing the tracer can see" : ""));
+    });
 }
 
 // ---- ADR-2163: output.list ---------------------------------------------------------------------------------------

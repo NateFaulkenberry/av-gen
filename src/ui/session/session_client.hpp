@@ -52,11 +52,17 @@ enum class RouteTaken : std::uint8_t { Inline, Carried, Deferred, Shared, Refuse
 
 // Where a tool goes when a panel asks for `Route::Auto`.
 [[nodiscard]] bool immediateTool(const ToolId& tool);
+// ADR-3356: a call that builds a private copy of the project and replays it (seconds on a large project): a read, but
+// never inline, and never behind the other deferred calls. It goes to its own runner.
+[[nodiscard]] bool isLookCall(const ToolId& tool, const nlohmann::json& args);
 
 struct CallSpec {
     Route route = Route::Auto;
     std::optional<std::string> transaction; // join this explicit transaction (a gesture's)
     api::Irreversible irreversible = api::Irreversible::Refuse;
+    // A look at a private copy of the project at a time (render.probe, render.coverage) made again for the same key
+    // replaces the one still queued or running for it: the same note field asking again.
+    std::string supersedeKey;
     // Runs on the UI thread when the call completes (inline: before `call` returns; otherwise in beginFrame).
     std::function<void(const api::CallResult&)> onDone;
 };
@@ -151,7 +157,7 @@ private:
     [[nodiscard]] bool budgetLeft() const;
     void runInline(const std::shared_ptr<CallState>& s);
     void deliver(const std::shared_ptr<CallState>& s, api::CallResult result);
-    void runnerLoop();
+    void runnerLoop(bool looks);
     void count(const ToolId& tool);
 
     api::Session* session_;
@@ -173,6 +179,11 @@ private:
     ai::CancelToken stopToken_;
     bool stopping_ = false;
     std::thread runner_;
+    // ADR-3356: the second runner, for looks at a private copy of the project, so one does not hold the calls behind it.
+    std::deque<std::shared_ptr<CallState>> toLook_;
+    std::map<std::string, std::pair<std::uint64_t, ai::CancelToken>, std::less<>> lookTokens_; // by supersede key, or a number for one without
+    std::uint64_t lookSerial_ = 0;
+    std::thread looker_;
 };
 
 } // namespace avgen::ui::session

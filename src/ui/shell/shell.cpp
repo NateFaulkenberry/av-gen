@@ -632,7 +632,8 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     };
     std::vector<Item> left;
     const bool dirty = store.session.projectOpen() && store.session.dirty();
-    left.push_back({saveStateText(store.session, store.workspace.scratch), dirty ? p.dirty : p.textMuted, 0, 1});
+    left.push_back({frame.saving ? std::string("Saving...") : saveStateText(store.session, store.workspace.scratch),
+                    dirty ? p.dirty : p.textMuted, 0, 1});
     if (const std::string show = showChipText(store.show); !show.empty()) {
         left.push_back({show, IM_COL32_WHITE, p.live, 2});
     }
@@ -649,6 +650,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         left.push_back(std::move(it));
     }
+    if (!frame.playingLine.empty()) {
+        left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
+    }
     if (const std::string agent = agentText(store.agents); !agent.empty()) {
         Item it{std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4};
         // Held and paused are states the person can act on: they read as waiting, not as the agent's own colour.
@@ -663,6 +667,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
     if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
         left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
+    }
+    if (frame.pausedForSpeed) {
+        left.push_back({"Paused while measuring speed", p.processing, 0, 2});
     }
     left.push_back({frame.playhead, frame.playing ? p.text : p.textMuted, 0, 5, true});
     if (!frame.message.empty()) {

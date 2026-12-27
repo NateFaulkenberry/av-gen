@@ -132,6 +132,7 @@ public:
     }
     // Actions fired through mappings since construction (tests and the panel).
     [[nodiscard]] std::uint64_t actionsFired() const { return actionsFired_; }
+    [[nodiscard]] std::uint64_t messagesApplied() const { return applied_; }
     // ADR-3353: a running count of the messages a person sent from a MIDI device (control::isPersonPlaying).
     [[nodiscard]] std::uint64_t personMessages() const { return personMessages_; }
     [[nodiscard]] control::MidiMapper& mapper() { return mapper_; }

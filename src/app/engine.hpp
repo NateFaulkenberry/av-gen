@@ -5,6 +5,7 @@
 // read the Scene / parameters. Two modes (ADR-012): Live (audio device is the clock, analysis
 // runs on a thread) and Offline (fixed-step clock, analysis precomputed and indexed by time).
 
+#include "app/save_ticket.hpp"
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
@@ -13,6 +14,7 @@
 #include "app/control_hub.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
+#include "app/offline_worker.hpp"
 #include "sonic/live.hpp"
 #include "sonic/signal_events.hpp"
 #include "sonic/sonic_runtime.hpp"
@@ -45,6 +47,7 @@
 #include "params/modulation.hpp"
 #include "params/palette.hpp"
 #include "params/parameter_set.hpp"
+#include "params/performance_layer.hpp"
 #include "params/preset.hpp"
 #include "params/run_writes.hpp"
 #include "params/serialization.hpp"
@@ -90,6 +93,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace avgen::audio {
@@ -229,6 +233,7 @@ class ContactScans;
 struct TakeRun;
 class TakePlayer;
 class TakeRecorder;
+struct SeenCopy;
 
 class Engine {
     friend class TakeRecorder;
@@ -265,6 +270,13 @@ public:
     // ADR-3242: the same for an undo or a redo: the modulation routes, which are not the scene's, stay with the state they
     // run in. The caller puts the parameters' values back and rebinds.
     [[nodiscard]] Result<void> rereadScene(const nlohmann::json& document);
+    // ADR-3357: what the last building of the scene registered beside the scene's own parameters (the project's sources,
+    // layers, live input), and how many registrations there had been by its end. One registered after that is either's.
+    struct RebuildMark {
+        std::unordered_set<std::string> project;
+        std::uint64_t registrations = 0;
+    };
+    [[nodiscard]] const RebuildMark& rebuildMark() const { return rebuildMark_; }
     // After it: the next frame puts the characters where a scrub to the playhead puts them, once however often it was read.
     void settleRereadScene() { rereadUnderPlayhead_ = true; }
     // ADR-3278: a scene document kept since before a save moved the scene to another folder, with its files named from the
@@ -291,6 +303,17 @@ public:
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
 
+    // A person's Save, written off the frame. `beginSave` takes what `saveProject` would write now and hands it to a
+    // thread of its own; nothing says saved until `finishSave` finds the files renamed into place. Every other writer
+    // and reader of the project's files finishes a pending save first.
+    // Null: saved before returning (a save that does more than write: the scene moving into another folder).
+    [[nodiscard]] Result<std::shared_ptr<const SaveTicket>> beginSave(const std::filesystem::path& path);
+    [[nodiscard]] bool savePending() const { return pendingSave_ != nullptr; }
+    [[nodiscard]] bool saveWritten() const; // the thread is done: finishSave will not wait
+    void finishSave();                      // waits, then adopts or puts back; nothing to do when none is pending
+    [[nodiscard]] std::shared_ptr<const SaveTicket> pendingSaveTicket() const;
+    // For tests: on the writing thread, before anything is renamed; an error returned fails the save there.
+    std::function<std::string()> beforeSaveRenameForTest;
     // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
     // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
     struct SceneLive {
@@ -484,6 +507,17 @@ public:
     // "unsaved changes" prompt that would have let them decline (Director program 0.4). Relative
     // asset paths are made relative to `path`, so the copy loads from wherever it is written.
     [[nodiscard]] Result<void> writeProjectCopy(const std::filesystem::path& path);
+    // ADR-3356: the project as a document, taken here for a worker to finish (the scene's overlays against its file, then
+    // the text); the same text `writeProjectCopy` writes. `recoveryDocument(at)` is what the host thread takes.
+    [[nodiscard]] static std::string snapshotText(AutosaveSnapshot snapshot);
+    // ADR-3356: the one worker that looks at private copies of this project off the thread that draws.
+    [[nodiscard]] OfflineWorker& offlineWorker() { return *offlineWorker_; }
+    // ADR-3356: told every frame whether a show runs: the kept engine (about 1.6 GB on a big project) is let go of then.
+    void noteShowState(bool active) {
+        if (active) {
+            offlineWorker_->release();
+        }
+    }
     // ADR-3233: the latest scan of what touches what in this project (app/contact_scan.hpp).
     [[nodiscard]] const std::shared_ptr<ContactScans>& contactScans() const { return contactScans_; }
     // Restores the assets first (a missing one is a warning, see projectWarnings()), then the
@@ -502,6 +536,44 @@ public:
     // and the same put back over the values of then, so a rollback in the middle of a cue still knows which is which.
     // What held MIDI keys have written over, so a save and the history leave it out (ADR-3320).
     [[nodiscard]] params::RunWrites& keyWrites() { return runWrites_; }
+    // ---- playing while an agent works (ADR-3342) ----
+    // While one does, MIDI and OSC write the performance layer and not the project. "Works": Studio's task holds the
+    // writer, an agent's session has a transaction open, or it called a tool within the quiet time.
+    void setAgentWriter(bool held);
+    void setAgentTransaction(bool open);
+    void noteAgentCall();
+    void setAgentQuietSeconds(double seconds) { agentQuietSeconds_ = seconds; }
+    void servicePlayingApart(); // once a frame, before live control
+    [[nodiscard]] bool playingApart() const { return performance_.active(); }
+    // Apart, and something is held or moved now: what is evaluated here is not what the project holds. Past messages
+    // and a live input in silence are not that.
+    [[nodiscard]] bool playingHeard() const;
+    // A person's own read: what they play is theirs to see, so nothing is held back from it and it never waits for
+    // the copy. Set by the session around the call.
+    void setPersonReading(bool on) { personReading_ = on; }
+    [[nodiscard]] bool personReading() const { return personReading_; }
+    // What an agent may look at: this engine, or while live playing is heard, a second evaluation of the project as it
+    // stands, with no live input (kept for a couple of seconds, or until the project changes).
+    [[nodiscard]] Engine& seenByAgent();
+    // The copy is built on a worker, never on this thread (app/seen_copy.hpp). When it is not ready, seenByAgent starts
+    // it, throws, and leaves here what to wait for, away from this thread (api::Session does).
+    [[nodiscard]] std::optional<std::shared_future<void>> takeSeenPending();
+    // A call that waited runs again with what `seenCopiesStarted` was when it first asked: a copy made since will do.
+    [[nodiscard]] std::uint64_t seenCopiesStarted() const;
+    void setSeenOwed(std::optional<std::uint64_t> since) { seenOwedSince_ = since; }
+    // Project loads started on the calling thread, ever: what a frame thread paid for.
+    [[nodiscard]] static std::uint64_t projectLoadsOnThisThread();
+    [[nodiscard]] params::PerformanceLayer& performance() { return performance_; }
+    [[nodiscard]] const params::PerformanceLayer& performance() const { return performance_; }
+    // Scene switches, app actions and the like that were played meanwhile and not performed.
+    void noteHeldBack() { ++heldBack_; }
+    [[nodiscard]] std::size_t heldBack() const { return heldBack_; }
+    // What the last time apart left behind; `count` moves each time one ends.
+    struct PlayedApart {
+        std::uint64_t count = 0;
+        params::PerformanceLayer::Result result;
+    };
+    [[nodiscard]] const PlayedApart& playedApart() const { return playedApart_; }
     [[nodiscard]] nlohmann::json heldByThePiece() const { return runWrites_.held(params_); }
     void setHeldByThePiece(const nlohmann::json& held) { runWrites_.setHeld(held, params_); }
     // ---- ADR-2132: what a save compares against ----
@@ -2093,6 +2165,7 @@ private:
     // ADR-2132. `parameterBasis_`: see parameterBasis(). `projectExtras_`: the loaded document's top-level keys this
     // build does not read (`sonicScene`, `_note`, a later build's block), written back verbatim by every save.
     params::ParameterBasis parameterBasis_;
+    RebuildMark rebuildMark_;
     nlohmann::json projectExtras_ = nlohmann::json::object();
     // A new document (a scene opened on its own, a new composition, a new project): no loaded block, no extras, and
     // every parameter's origin is its value now.
@@ -2177,11 +2250,33 @@ private:
     // ADR-3276: what the timeline's cues and the scene states have written over as the piece plays. A document is written
     // under a `RunWrites::Authored`.
     params::RunWrites runWrites_;
+    params::PerformanceLayer performance_; // ADR-3342
+    PlayedApart playedApart_;
+    std::unique_ptr<SeenCopy> seen_;
+    bool personReading_ = false;
+    // Apart, and anything live has ever reached the engine. Wider than playingHeard: it decides what a scene state
+    // may write to the project, where a one-frame trigger counts.
+    [[nodiscard]] bool liveReachesPiece() const;
+    std::optional<std::shared_future<void>> seenPending_;
+    std::optional<std::uint64_t> seenOwedSince_;
+    void startSeenCopy(bool current);
+    bool agentWriter_ = false;
+    bool agentTransaction_ = false;
+    std::optional<std::chrono::steady_clock::time_point> agentCall_;
+    double agentQuietSeconds_ = 30.0;
+    std::size_t heldBack_ = 0;
+    struct PendingSave;
+    std::shared_ptr<PendingSave> pendingSave_;
+    // saveComposition with the writing given to `write`: the same rebasing and the same adoption either way.
+    [[nodiscard]] Result<void> saveCompositionThrough(const std::filesystem::path& path,
+                                                      const std::function<Result<void>(const scene::Composition&)>& write);
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     // With `live`, the scene comparison is left to the caller: its live side is put there and no scene file is read.
+    // `sceneInline`: carry the live scene whole instead of by its file and the differences from it, which costs reading
+    // and parsing that file (ADR-3342: the copy taken on the frame thread).
     [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy,
-                                                     SceneLive* live = nullptr);
+                                                     SceneLive* live = nullptr, bool sceneInline = false);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced
     // ADR-902. At the end of a project load: every dead or hazardous route, track and effect,
     // logged once (the modulator's log-once set, shared with its bind), and every dead one added to
@@ -2199,6 +2294,7 @@ private:
     [[nodiscard]] Result<void> installAudio(std::shared_ptr<const audio::AudioFile> file);
 
     std::shared_ptr<ContactScans> contactScans_;
+    std::unique_ptr<OfflineWorker> offlineWorker_; // ADR-3356
     std::vector<audio::AudioClip> audioClips_;
     std::uint64_t audioRevision_ = 1;
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no

@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <utility>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -194,6 +195,9 @@ public:
 
     // ---- what a step can read ----
     [[nodiscard]] Application& app() { return app_; }
+    // ADR-3342: the line about playing while the assistant works, as the status bar was given it and as Perform drew it.
+    [[nodiscard]] std::string statusPlayingLine() const;
+    [[nodiscard]] std::string performPlayingLine() const;
     // Studio's parts a test reads (the driver is the Application's friend; the tests are not).
     [[nodiscard]] ui::studio::StudioStore& store();
     [[nodiscard]] ui::shell::StudioShell& shell();
@@ -222,6 +226,15 @@ public:
     // world for it (ADR-364).
     [[nodiscard]] bool renderJobInLoop() const;
     [[nodiscard]] bool worldSuspended() const;
+    // A speed measurement: whether one is on, whether the world is held for it, and whether the last one had to share.
+    [[nodiscard]] bool speedRunning() const;
+    [[nodiscard]] bool worldPausedForSpeed() const;
+    [[nodiscard]] bool lastSpeedRunShared() const;
+    // The person's Save, written off the frame: whether one is being written, and holding the writing thread just before
+    // it renames the files (with `fails` the write then fails with those words) until released.
+    [[nodiscard]] bool saving() const;
+    void holdSaves(std::string fails = {});
+    void releaseSaves();
     // Whether the scene has a node of this name now (Inspect's scene list reads the same composition).
     [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).
@@ -434,7 +447,6 @@ private:
     std::chrono::steady_clock::time_point stepBegan_;
     int stepFrames_ = 0;
     double stepWorstFrameMs_ = 0.0;
-    std::chrono::steady_clock::time_point lastStepAt_;
     std::deque<std::vector<Input>> queue_;
     float pointerX_ = -1.0f;
     float pointerY_ = -1.0f;

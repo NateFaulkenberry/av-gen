@@ -192,6 +192,60 @@ TEST_CASE("The store follows the host: a change made behind the controller's bac
     CHECK_FALSE(store.show.performanceMode);
 }
 
+// Leaving a show stops playback and returns the playhead to the start, as the transport's Stop does, by every way out;
+// going in does not start or stop it.
+TEST_CASE("Leaving Perform stops the transport at the start, whichever way the mode went off",
+          "[ui][perform][f1][leave-stops]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    st::StudioStore store;
+    app::PerformController perform(host, store);
+    const auto playing = [&] { return engine.transport().snapshot().playing(); };
+    const auto at = [&] { return engine.transport().snapshot().positionSeconds; };
+    const auto playFrom = [&](double seconds) {
+        engine.seekSeconds(seconds);
+        engine.play();
+        REQUIRE(playing());
+    };
+
+    engine.seekSeconds(2.0);
+    REQUIRE(perform.enter());
+    CHECK_FALSE(playing()); // going in starts nothing
+    CHECK(at() == Approx(2.0));
+    perform.leave(); // paused already: still back to the start
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    CHECK(playing()); // and stops nothing
+    CHECK(at() == Approx(2.0));
+    const bool dirty = engine.revisions().dirty();
+    perform.leave(); // Leave Perform and the held chord
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+    CHECK(engine.revisions().dirty() == dirty);
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    host.setPerformanceMode(false); // the host turned the mode off
+    CHECK(perform.sync());
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0);
+    REQUIRE(perform.enter());
+    CHECK(perform.request(api::ClientKind::Studio, false));
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(0.0));
+
+    playFrom(2.0); // no show has been on since: a later frame leaves the transport alone
+    CHECK_FALSE(perform.sync());
+    CHECK(playing());
+    CHECK(at() == Approx(2.0));
+}
+
 TEST_CASE("The assistant's session cannot set performance mode, and neither can a request from any other client",
           "[ui][perform][f1][adr2407][adr2320]") {
     app::Engine engine(app::EngineMode::Offline);

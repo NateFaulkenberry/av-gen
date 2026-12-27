@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/directing_evaluate.hpp"
 
 #include "app/directing_context.hpp"
@@ -135,6 +136,7 @@ std::string commandLine(const std::vector<std::string>& argv) {
 
 // A scratch engine on the copy, as a render sees it: offline, no live control, every body simulated.
 Result<std::unique_ptr<Engine>> loadForEvaluation(const fs::path& copy) {
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     auto engine = std::make_unique<Engine>(EngineMode::Offline);
     engine->setLiveControl(false);
     if (auto loaded = engine->loadProject(copy); !loaded) {

@@ -154,6 +154,9 @@ struct CallOptions {
     // ADR-2412 (E5): the operator has approved this call during a show. Honoured only for `ClientKind::Studio`
     // (`maySetShowApproved`); the assistant's and every external session ignore it.
     bool showApproved = false;
+    // ADR-3356: a look at a private copy of the project (render.probe or render.coverage at a time) made for this key
+    // replaces an earlier one made for the same key, queued or running: the same note field asking again.
+    std::string supersedeKey;
     std::function<void(float, const std::string&)> onProgress;
 };
 
@@ -323,6 +326,9 @@ struct SessionOptions {
     // https, public addresses only. Only a test sets one, to reach its own local server; a hygiene test checks that
     // nothing under src/ does.
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy;
+    // ADR-3342: an agent's session on an engine somebody may be playing. While it works, MIDI and OSC are kept apart
+    // from the project. Set for Studio's assistant.
+    bool keepsPlayingApart = false;
 };
 
 enum class SessionState : std::uint8_t { Ready, Closing, Closed };
@@ -339,6 +345,9 @@ struct ToolAvailability {
 
 class Session {
 public:
+    // The next `project.save` of a Studio session is written off the frame (the person's Cmd+S). Any other session
+    // ignores it: an agent's or the CLI's save answers when the files are there.
+    void deferNextSave() { deferSave_ = true; }
     // Builds the per-session state. Does not open a project or touch the GPU. Fails when the permissions
     // name a relative root (a root must not depend on the working directory either).
     [[nodiscard]] static Result<std::unique_ptr<Session>> create(SessionOptions options, Host& host);
@@ -441,6 +450,7 @@ public:
     [[nodiscard]] Actor effectiveActor(const CallOptions& options) const;
 
 private:
+    bool deferSave_ = false; // deferNextSave
     Session(SessionOptions options, Host& host);
 
     struct OpenTransaction {
@@ -478,8 +488,13 @@ private:
                                                                  bool showApproved = false);
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
+    // `pending`: set when the call has to wait, away from the host thread, for the copy it reads (ADR-3342).
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
-                                       CallArtifacts* artifacts);
+                                       CallArtifacts* artifacts, std::optional<std::shared_future<void>>& pending,
+                                       ai::ToolContext::OffloadFn* offload = nullptr);
+    // ADR-3356: the second half of a call whose tool handed its looking to the offline worker: waits here, on the
+    // caller's thread, and puts the answer in the envelope `out` the host thread made.
+    [[nodiscard]] CallResult finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
     // ADR-2405: affected.attribution -- who named each target in `affected` (a join on the call log).
     [[nodiscard]] static nlohmann::json attribution(const nlohmann::json& affected, const nlohmann::json& callLog);
@@ -496,6 +511,7 @@ private:
     ClientInfo client_;
     HostPolicy policy_;
     std::shared_ptr<const assets::WebFetchPolicy> webFetchPolicy_;
+    bool keepsPlayingApart_ = false; // ADR-3342
     mutable std::mutex permissionsMutex_;
     mutable std::mutex readableMutex_;
     ReadAccessSource readAccessSource_;

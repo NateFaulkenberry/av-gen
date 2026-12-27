@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/profile_pause.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 // Application lifecycle: window + GPU + engine + UI in live mode, or a headless deterministic
@@ -558,6 +559,14 @@ private:
     bool quitting_ = false;
     // Asks to discard the current project. Runs `action` immediately when there is nothing to lose,
     // and otherwise raises the modal and remembers it. Returns true when `action` has already run.
+    // A close, quit or open asked for while the person's save was being written.
+    struct CloseAfterSave {
+        ui::CloseIntent intent{};
+        std::function<void()> action;
+        std::filesystem::path path;
+        std::shared_ptr<const SaveTicket> ticket;
+    };
+    CloseAfterSave closeAfterSave_;
     bool requestClose(ui::CloseIntent intent, std::function<void()> action,
                       const std::filesystem::path& path = {});
     // Draws the modal and applies the answer. Called from inside the ImGui frame.
@@ -935,6 +944,10 @@ private:
     std::vector<double> editDemoPressMs_; // mouse-down cost of each demo drag, milliseconds
     bool editDemoUndone_ = false;
     std::uint64_t seenRefusedWrites_ = 0; // C1: refused edits already announced
+    [[nodiscard]] std::string playingStatusLine(); // ADR-3342
+    std::string playingLineShown_; // what the status bar was last given
+    std::uint64_t seenPlayedApart_ = 0;
+    std::chrono::steady_clock::time_point playedApartAt_{};
     bool frameAllRequested_ = false; // Shift-F, or Inspect's "Frame all"
     // ADR-2368: what a capture asks Inspect to show (--capture-ui-open inspect:..., palette:...).
     void serviceInspectCapture();
@@ -1136,6 +1149,13 @@ private:
     // The user's choice. Editor by default -- navigating the view is not an edit to the film -- and
     // session state: it is never written to a project, which is what makes a render immune to it.
     scene::ViewportView viewportView_{scene::ViewportCamera::Editor, scene::kNoCamera};
+    // The world is not drawn while a speed measurement runs (app/profile_pause.hpp).
+    std::shared_ptr<ProfilePause> profilePause_ = std::make_shared<ProfilePause>();
+    bool profilePaused_ = false;
+    bool profileCameraMoved_ = false;
+    bool profilePausedBefore_ = false;
+    scene::ViewportView profileView_; // the viewpoint chosen when the run began
+    std::uint64_t profilePictures_ = 0; // measured runs already answered with a picture
     // Puts the camera in free mode, because position and target are ignored in orbit mode and a
     // gesture that silently moves nothing is indistinguishable from a dead input.
     // `deliberate` is whether the user asked for the camera in words rather than by moving the

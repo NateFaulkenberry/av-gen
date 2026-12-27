@@ -4,6 +4,7 @@
 #include "app/directing_record.hpp"
 #include "app/engine.hpp"
 #include "app/interactive_resolution.hpp"
+#include "app/profile_pause.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -49,6 +50,7 @@ namespace {
 
 class ProfileHandle final : public ai::DeferredResult {
 public:
+    explicit ProfileHandle(std::shared_ptr<ProfilePause> pause) : pause_(std::move(pause)) {}
     ~ProfileHandle() override {
         cancel_ = true;
         if (thread_.joinable()) {
@@ -57,6 +59,7 @@ public:
         std::error_code ec;
         fs::remove(copy_, ec);
         fs::remove(json_, ec);
+        fs::remove(progress_, ec);
     }
     Result<void> start(Engine& live, const ai::ProfileRequest& request, const fs::path& executable,
                        const fs::path& scratchDir) {
@@ -70,8 +73,18 @@ public:
         copy_ = *copy;
         json_ = copy_;
         json_.replace_extension(".liveprofile.json");
-        const std::vector<std::string> argv = liveProfileCommand(executable, copy_, json_, request);
-        thread_ = std::thread([this, argv, dir = scratchDir] {
+        std::vector<std::string> argv = liveProfileCommand(executable, copy_, json_, request);
+        progress_ = json_;
+        progress_ += ".progress";
+        std::uint64_t drawnBefore = 0;
+        if (pause_) {
+            if (request.optimize) { // minutes long: Studio draws one picture between the measured runs
+                argv.insert(argv.end(), {"--progress-file", progress_.string()});
+            }
+            drawnBefore = pause_->drawn();
+            pause_->began(progress_);
+        }
+        thread_ = std::thread([this, argv, dir = scratchDir, drawnBefore] {
             {
                 std::lock_guard lock(mutex_);
                 phase_ = "profiling";
@@ -95,6 +108,10 @@ public:
                     error_ = "the profiler wrote no readable record";
                 }
             }
+            if (pause_) {
+                shared_ = pause_->drawn() != drawnBefore;
+                pause_->ended(progress_, shared_);
+            }
             done_ = true;
         });
         return {};
@@ -115,7 +132,9 @@ public:
         nlohmann::json out = result_;
         out["summary"] = fmt::format("{} ({} candidate(s))", result_.value("status", std::string("?")),
                                      result_.contains("candidates") ? result_["candidates"].size() : 0);
-        out["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
+        if (shared_) {
+            out["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
+        }
         const std::vector<std::string> levers = leversToApply(out);
         if (apply_ != ai::ProfileRequest::Apply::None) {
             out["applying"] = levers;
@@ -160,15 +179,17 @@ private:
     std::string phase_ = "starting";
     std::string error_;
     nlohmann::json result_;
-    fs::path copy_, json_;
+    fs::path copy_, json_, progress_;
+    std::shared_ptr<ProfilePause> pause_;
+    bool shared_ = true; // until a pause says otherwise
 };
 
 } // namespace
 
-ai::ProfileHook makeProfileHook(fs::path executable, fs::path scratchDir) {
-    return [executable = std::move(executable), scratchDir = std::move(scratchDir)](
+ai::ProfileHook makeProfileHook(fs::path executable, fs::path scratchDir, std::shared_ptr<ProfilePause> pause) {
+    return [executable = std::move(executable), scratchDir = std::move(scratchDir), pause = std::move(pause)](
                Engine& engine, const ai::ProfileRequest& request) -> Result<std::shared_ptr<ai::DeferredResult>> {
-        auto handle = std::make_shared<ProfileHandle>();
+        auto handle = std::make_shared<ProfileHandle>(pause);
         if (auto r = handle->start(engine, request, executable, scratchDir); !r) {
             return std::unexpected(r.error());
         }

@@ -378,6 +378,58 @@ void addPerformTests(std::vector<TestDef>& out) {
         return std::nullopt;
     };
 
+    // Leaving a show stops playback and returns the playhead to the start, by the button and by the held chord.
+    const auto rides = [](Driver& d) {
+        return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+    };
+    const auto atTheStart = [](Driver& d) -> std::optional<std::string> {
+        const Driver::TransportNow now = d.transportNow();
+        if (now.playing) {
+            return std::string("the playhead is still playing after the show was left");
+        }
+        return std::abs(now.position) < 1e-3
+                   ? std::nullopt
+                   : std::optional<std::string>(fmt::format("the playhead was left at {:.2f} s", now.position));
+    };
+    const auto stillPlaying = [](Driver& d) -> std::optional<std::string> {
+        return d.transportNow().playing ? std::nullopt : std::optional<std::string>("going live stopped the playback");
+    };
+    out.push_back(
+        T("perform.leaving-stops-and-rewinds", "perform", "Leaving Perform stops the playback and returns to the start")
+            .screen("Perform")
+            .component("Leave Perform, the held chord, the transport")
+            .expect("with the film playing, going live leaves it playing; Leave Perform stops it and returns to the start, "
+                    "and so does holding the leave chord")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
+            .key("play", "Space")
+            .waitFor("playing", [](Driver& d) { return d.transportNow().playing; }, "playback", 5.0)
+            .step("go live", goLive)
+            .frames("the show runs", 60)
+            .check("still playing in the show", stillPlaying)
+            .step("time the leaving", watchFrames)
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", rides)
+            .waitFor("out of Perform", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
+            .frames("settle", 30)
+            .step("the leaving", worstFrame("leaving the show"))
+            .check("stopped at the start", atTheStart)
+            .key("play again", "Space")
+            .waitFor("playing again", [](Driver& d) { return d.transportNow().playing; }, "playback", 5.0)
+            .step("go live again", goLive)
+            .frames("the show runs", 60)
+            .check("still playing in the second show", stillPlaying)
+            .step("hold the leave chord", [](Driver& d) { return d.holdKey("Cmd+Shift+L", 150); })
+            .step("answer the question", rides)
+            .waitFor("out of Perform again", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
+            .frames("settle", 30)
+            .check("stopped at the start", atTheStart)
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
     out.push_back(
         T("perform.projection", "perform", "The projection starts and stops from inside a show, and the show goes on")
             .screen("Perform")

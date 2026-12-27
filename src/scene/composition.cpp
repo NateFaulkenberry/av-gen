@@ -16458,7 +16458,8 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
             }
             g = graph::Graph::loadFile(file);
         } else if (g) { // ADR-3278: the graph files a graph in the scene names are beside the scene
-            graph::setSourceDirectory(!scenePath.empty() ? scenePath.parent_path() : registry.resolve("."));
+            g->sourceDir = !scenePath.empty() ? scenePath.parent_path() : registry.resolve("."); // ADR-3356: its own
+            graph::setSourceDirectory(g->sourceDir);
         }
         if (!g) {
             return fail("scene file '{}': graph: {}", scenePath.string(), g.error().message);

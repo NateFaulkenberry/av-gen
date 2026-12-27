@@ -37,11 +37,15 @@ public:
     // A parameter's base component (component -1: the first), or nothing when the path is not in this scene.
     [[nodiscard]] virtual std::optional<float> parameter(const std::string& path, int component) = 0;
     virtual void setParameter(const std::string& path, int component, float value) = 0; // -1: every component
-    // A held note on a parameter (ADR-3320): before a press writes it, after each write while it is held, and when the
+    // A held note on a parameter (ADR-3320): before a press writes it, after every write of any mapping, and when the
     // last key lets go. For whoever must know the value from before the key.
     virtual void keyDown(const std::string& /*path*/) {}
-    virtual void keyWrote(const std::string& /*path*/) {}
+    virtual void keyWrote(const std::string& /*path*/, int /*component*/) {}
     virtual void keyUp(const std::string& /*path*/) {}
+    // The write a release makes: it leaves alone whatever somebody else has set since the press (ADR-3342).
+    virtual void releaseParameter(const std::string& path, int component, float value) {
+        setParameter(path, component, value);
+    }
     [[nodiscard]] virtual float signal(const std::string& name) = 0;
     // ADR-1612: whether the channel has a declared rest, i.e. a value a pickup knob takes over from.
     [[nodiscard]] virtual bool signalHasRest(const std::string& name) = 0;
@@ -141,12 +145,12 @@ private:
     [[nodiscard]] bool deviceOk(const Entry& e, std::uint16_t device) const;
     [[nodiscard]] float shape(const Entry& e, float x) const;
     [[nodiscard]] float current01(const Entry& e, MidiTargets& targets) const; // -1 unknown
-    void write(Entry& e, float y, MidiTargets& targets, double nowSeconds);
+    void write(Entry& e, float y, MidiTargets& targets, double nowSeconds, bool release = false);
     void pulse(Entry& e, float y, MidiTargets& targets, double nowSeconds);
     void fireAction(Entry& e, bool high, MidiTargets& targets, double nowSeconds);
     void releaseGate(Entry& e, MidiTargets& targets);
     static bool gateOpen(const Runtime& rt) { return rt.heldCount > 0 || rt.heldOverflow || rt.releasePending; }
-    // After a gate's write or release: tells the targets whether a key still holds the parameter.
+    // After a gate's write or release: tells the targets when no key holds the parameter any more.
     void noteKeyWrite(const Entry& e, MidiTargets& targets) const;
     void collect(const MidiMessage& m);
 

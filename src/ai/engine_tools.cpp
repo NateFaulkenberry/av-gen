@@ -22,6 +22,8 @@
 #include "api/version.hpp"
 #include "app/camera_director.hpp"
 #include "app/engine.hpp"
+#include "app/offline_worker.hpp"
+#include "app/timeline_items.hpp"
 #include "app/world_builder.hpp"
 #include "analysis/analysis_track.hpp"
 #include "analysis/stem_analysis.hpp"
@@ -45,6 +47,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -254,16 +257,35 @@ json valueJson(const std::vector<float>& values) {
 
 // Compact by default (§39): path, kind and value. `full` adds the metadata an agent needs before
 // it decides what to write -- ranges, default, group, label.
-json paramJson(const params::IParameter& p, bool full) {
+// The parameter as evaluated without any live playing (ADR-3342).
+const params::IParameter* seenParam(ToolContext& ctx, const std::string& path) {
+    return ctx.engine().seenByAgent().params().find(path);
+}
+
+// What is played, for a reader it is kept from: an agent. Null for a person's own read.
+const params::PerformanceLayer* playedFor(ToolContext& ctx) {
+    return ctx.engine().personReading() ? nullptr : &ctx.engine().performance();
+}
+
+// ADR-3342: what an agent is told instead of a value the person is playing.
+constexpr const char* kHeldBack = "held back: live input";
+
+// `seen`: the same parameter as an agent may see it evaluated (app::Engine::seenByAgent); null for `p` itself.
+json paramJson(const params::IParameter& p, bool full, const params::PerformanceLayer* played = nullptr,
+               const params::IParameter* seen = nullptr) {
     json j;
     j["path"] = p.path();
     j["kind"] = paramKindName(p.kind());
     j["value"] = valueJson(baseValues(p));
-    const std::vector<float> fin = finalValues(p);
-    if (fin != baseValues(p)) {
+    const std::vector<float> fin = finalValues(seen != nullptr ? *seen : p);
+    if (fin != baseValues(p) || (played != nullptr && played->holds(p.path()))) {
         // The modulated value this frame. Different from the base means something is driving it,
         // which is exactly the thing an agent must notice before it "sets" a value.
-        j["modulatedValue"] = valueJson(fin);
+        if (played != nullptr && played->holds(p.path())) {
+            j["modulatedValue"] = kHeldBack;
+        } else {
+            j["modulatedValue"] = valueJson(fin);
+        }
     }
     if (full) {
         j["label"] = p.label();
@@ -688,7 +710,7 @@ json outputSchemaFor(std::string_view name) {
     const json param = obj({{"path", schema::string("Canonical parameter path")},
                             {"kind", schema::string("float, int, bool, vec2, vec3, vec4, color, enum")},
                             {"value", value},
-                            {"modulatedValue", any("The value in effect this frame, when a route or track moves it")},
+                            {"modulatedValue", any("The value in effect this frame, when a route or track moves it; \"held back: live input\" while the person is playing it")},
                             {"label", schema::string("What it is")},
                             {"group", schema::string("Its group")},
                             {"default", value},
@@ -1422,7 +1444,7 @@ json signalJson(const signals::SignalBus& bus, signals::SignalId id, const std::
 
 json signalEntrySchema() {
     return schema::object({{"name", schema::string("The signal's name, as modulation.create takes it")},
-                           {"value", schema::number("Its value now")},
+                           {"value", anything("Its value now, or \"held back: live input\" while the person's playing is kept apart")},
                            {"min", schema::number("Declared minimum")},
                            {"max", schema::number("Declared maximum")},
                            {"isEvent", schema::boolean("A momentary event rather than a level")},
@@ -1430,6 +1452,20 @@ json signalEntrySchema() {
                                                      "is the strength it carried in that frame)")},
                            {"label", schema::string("What it is")}},
                           {"name", "value", "min", "max", "isEvent"});
+}
+
+// Whether a signal answers what is being played: the MIDI and OSC channels, and in a live project everything the live
+// input drives.
+bool fromLiveInput(std::string_view name, bool live) {
+    if (name.starts_with("control.")) {
+        return true;
+    }
+    for (const std::string_view prefix : {"notes.", "response.", "sonic.", "timbre.", "audio.", "music."}) {
+        if (live && name.starts_with(prefix)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Every signal on the bus whose name starts with `prefix`, in declaration order: what signal.list reads.
@@ -1999,8 +2035,23 @@ void registerParameterTools(ToolRegistry& registry) {
                                       "the scene was edited and must be written beside the project; "
                                       "move that file, or project.save_as {path, ifExists: \"overwrite\"}");
             }
-            if (auto r = engine.saveProject(file); !r) {
+            bool pending = false;
+            if (ctx.saveOffFrame()) {
+                auto ticket = engine.beginSave(file);
+                if (!ticket) {
+                    return ToolResult::failure(ToolErrorCode::Unavailable, ticket.error().message);
+                }
+                pending = *ticket != nullptr;
+            } else if (auto r = engine.saveProject(file); !r) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
+            }
+            if (pending) {
+                return ToolResult::ok(json{{"file", file.string()},
+                                           {"exists", true},
+                                           {"bytes", 0},
+                                           {"scene", savedSceneJson(sceneFile)},
+                                           {"pending", true}},
+                                      fmt::format("saving {}", file.filename().string()));
             }
             return ToolResult::ok(
                 json{{"file", file.string()},
@@ -3537,10 +3588,6 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"height", schema::integer("The frame's height in pixels: adds a pixel rectangle", 1, 16384)}}),
         requiring(readOnly(), {"composition"}),
         [](const json& args, ToolContext& ctx) -> ToolResult {
-            app::Engine* evaluated = &ctx.engine();
-            // ADR-2159: the frame a render at `time` would draw. A fresh Offline engine from a copy of the session's
-            // in-memory project, sought and updated once as RenderJob positions its first frame; nothing renders.
-            std::unique_ptr<app::Engine> fresh;
             std::optional<double> at;
             if (args.contains("frame")) {
                 const double fps = args.value("fps", ctx.engine().renderSettings().fps);
@@ -3550,39 +3597,9 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             const auto pixelWidth = args.value("width", 0);
             const auto pixelHeight = args.value("height", 0);
-            if (!at) {
-                ctx.engine().settle(); // ADR-2179: the camera now, on a host that runs no frames
-            }
-            if (at) {
-                static std::atomic<std::uint64_t> serial{0};
-                std::error_code ec;
-                const std::filesystem::path copy =
-                    std::filesystem::temp_directory_path(ec) /
-                    fmt::format("avgen-probe-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
-                if (auto r = ctx.engine().writeProjectCopy(copy); !r) {
-                    return ToolResult::failure(ToolErrorCode::Internal, r.error().message);
-                }
-                fresh = std::make_unique<app::Engine>(app::EngineMode::Offline);
-                fresh->setLiveControl(false);
-                auto loaded = fresh->loadProject(copy);
-                std::filesystem::remove(copy, ec);
-                if (!loaded) {
-                    return ToolResult::failure(ToolErrorCode::FailedPrecondition,
-                                               fmt::format("the project could not be evaluated: {}", loaded.error().message));
-                }
-                const double fps = args.value("fps", fresh->renderSettings().fps);
-                FixedStepClock clock(std::max(fps, 0.001));
-                clock.restartAt(*at);
-                fresh->setSeekFrameRate(fps); // ADR-2239: the replay steps as the render at this rate does
-                fresh->setReplayWindow(api::previewReplayWindow(*at, api::kExactStillSeconds)); // ADR-3352
-                fresh->seekSeconds(*at);
-                const FrameTime t = fresh->tick(clock);
-                fresh->setViewport(pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : fresh->renderSettings().width,
-                                   pixelHeight > 0 ? static_cast<std::uint32_t>(pixelHeight) : fresh->renderSettings().height);
-                fresh->update(t);
-                evaluated = fresh.get();
-            }
-            app::Engine& engine = *evaluated;
+            // ADR-3356: what is read off the evaluated engine. It runs on the host thread for the camera the last frame
+            // used, and on the offline worker (the engine only read) for a look at a time.
+            const auto probeFrame = [args, at, pixelWidth, pixelHeight](app::Engine& engine) -> ToolResult {
             scene::Composition* comp = engine.composition();
             if (comp == nullptr) {
                 return ToolResult::failure(ToolErrorCode::FailedPrecondition,
@@ -3723,6 +3740,39 @@ void registerParameterTools(ToolRegistry& registry) {
                                  "the frustum";
             }
             return ToolResult::ok(std::move(out), fmt::format("{} node(s) in frame", shown));
+            };
+            if (!at) {
+                ctx.engine().settle(); // ADR-2179: the camera now, on a host that runs no frames
+                // ADR-3342: without a time, still never the frame somebody is playing.
+                return probeFrame(ctx.engine().seenByAgent());
+            }
+            // ADR-2159: the frame a render at `time` would draw. A fresh Offline engine from a copy of the session's
+            // in-memory project, sought and updated once as RenderJob positions its first frame; nothing renders.
+            // ADR-3356: the copy is taken here, on the host thread, so an edit made before this call is in it and an
+            // edit made after is not; the engine is built, replayed and read on the offline worker.
+            static std::atomic<std::uint64_t> serial{0};
+            std::error_code ec;
+            const std::filesystem::path copy =
+                std::filesystem::temp_directory_path(ec) /
+                fmt::format("avgen-probe-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+            auto snapshot = std::make_shared<app::Engine::AutosaveSnapshot>(ctx.engine().recoveryDocument(copy));
+            app::OfflineSpec spec;
+            spec.copy = copy;
+            spec.seconds = *at;
+            spec.fps = args.value("fps", ctx.engine().renderSettings().fps);
+            spec.replayWindow = api::previewReplayWindow(*at, api::kExactStillSeconds); // ADR-3352
+            spec.viewWidth = pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : 0;
+            spec.viewHeight = pixelHeight > 0 ? static_cast<std::uint32_t>(pixelHeight) : 0;
+            return ctx.look([snapshot, spec, probeFrame](app::OfflineEnv& env) mutable -> ToolResult {
+                spec.text = app::Engine::snapshotText(std::move(*snapshot));
+                *snapshot = {};
+                auto engine = env.views.acquire(spec, env.control);
+                if (!engine) {
+                    return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                               fmt::format("the project could not be evaluated: {}", engine.error().message));
+                }
+                return probeFrame(**engine);
+            });
         });
 
     // ---- making and unmaking objects ---------------------------------------------------------------
@@ -4114,7 +4164,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             json list = json::array();
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
-                list.push_back(paramJson(*matches[i], false));
+                list.push_back(paramJson(*matches[i], false, playedFor(ctx), seenParam(ctx, matches[i]->path())));
             }
             const std::size_t returned = list.size();
             json out;
@@ -4146,7 +4196,7 @@ void registerParameterTools(ToolRegistry& registry) {
                     missing.push_back(path);
                     continue;
                 }
-                json j = paramJson(*p, true);
+                json j = paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path()));
                 const auto notes = overridesFor(ctx.engine(), path, -1);
                 if (!notes.empty()) {
                     j["overridden"] = notes;
@@ -4251,10 +4301,11 @@ void registerSceneTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             engine.settle(); // ADR-2179: the camera and counts of the scene as it is now, on a host that runs no frames
-            const scene::Scene& scene = engine.scene();
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342: without the live playing
+            const scene::Scene& scene = seen.scene();
             json j;
             json nodes = json::array();
-            if (auto* comp = engine.composition()) {
+            if (auto* comp = seen.composition()) {
                 for (const auto& node : comp->nodes()) {
                     if (node) {
                         nodes.push_back(nodeSummary(*node, false));
@@ -4602,6 +4653,7 @@ void registerCameraTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             engine.settle(); // ADR-2179: `effective` is the camera now, also on a host that runs no frames
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342
             json j;
             const auto read = [&](const char* path) -> json {
                 const params::IParameter* p = engine.params().find(path);
@@ -4615,25 +4667,25 @@ void registerCameraTools(ToolRegistry& registry) {
             j["orbitDistance"] = read("camera/distance");
             j["orbitHeight"] = read("camera/height");
             j["effective"] =
-                json{{"position", {engine.scene().camera.position.x, engine.scene().camera.position.y,
-                                   engine.scene().camera.position.z}},
-                     {"target", {engine.scene().camera.target.x, engine.scene().camera.target.y,
-                                 engine.scene().camera.target.z}},
-                     {"fovDegrees", glm::degrees(engine.scene().camera.effectiveFovY())}};
-            j["lens"] = json{{"focalLengthMm", engine.lens().focalLength},
-                             {"sensorHeightMm", engine.lens().sensorHeight},
-                             {"aperture", engine.lens().aperture},
-                             {"focusDistance", engine.lens().focusDistance},
-                             {"shutterAngle", engine.lens().shutterAngle},
-                             {"useExplicitFov", engine.lens().useExplicitFov}};
+                json{{"position", {seen.scene().camera.position.x, seen.scene().camera.position.y,
+                                   seen.scene().camera.position.z}},
+                     {"target", {seen.scene().camera.target.x, seen.scene().camera.target.y,
+                                 seen.scene().camera.target.z}},
+                     {"fovDegrees", glm::degrees(seen.scene().camera.effectiveFovY())}};
+            j["lens"] = json{{"focalLengthMm", seen.lens().focalLength},
+                             {"sensorHeightMm", seen.lens().sensorHeight},
+                             {"aperture", seen.lens().aperture},
+                             {"focusDistance", seen.lens().focusDistance},
+                             {"shutterAngle", seen.lens().shutterAngle},
+                             {"useExplicitFov", seen.lens().useExplicitFov}};
             j["exposure"] = json{
-                {"mode", engine.exposure().mode == scene::ExposureSettings::Mode::Automatic
+                {"mode", seen.exposure().mode == scene::ExposureSettings::Mode::Automatic
                              ? "automatic"
                              : "manual"},
-                {"aperture", engine.exposure().aperture},
-                {"shutterSeconds", engine.exposure().shutterSeconds},
-                {"iso", engine.exposure().iso},
-                {"compensationEv", engine.exposure().compensation}};
+                {"aperture", seen.exposure().aperture},
+                {"shutterSeconds", seen.exposure().shutterSeconds},
+                {"iso", seen.exposure().iso},
+                {"compensationEv", seen.exposure().compensation}};
             j["focusDistance"] = engine.trackedFocusDistance();
             j["cameras"] = camerasJson(engine);
             j["director"] = directorJson(engine);
@@ -5070,7 +5122,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
             json absent = json::array();
             for (const char* path : kEnvironmentPaths) {
                 if (const params::IParameter* p = ctx.engine().params().find(path)) {
-                    present[path] = paramJson(*p, true);
+                    present[path] = paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path()));
                 } else {
                     absent.push_back(path);
                 }
@@ -5146,7 +5198,8 @@ void registerEnvironmentTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             app::Engine& engine = ctx.engine();
             json lights = json::array();
-            for (const scene::PunctualLight& light : engine.scene().lights) {
+            app::Engine& seen = engine.seenByAgent(); // ADR-3342: the lights without the live playing
+            for (const scene::PunctualLight& light : seen.scene().lights) {
                 json j;
                 j["name"] = light.name;
                 j["type"] = static_cast<int>(light.type);
@@ -5219,7 +5272,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 "on the asset's own values), a rig light through lightrig/*, and the whole scene "
                 "through scene/keyLight or env/sky/sunIntensity. Ecology lights are aggregates "
                 "derived from glowing vegetation and have no individual controls.";
-            const auto summary = fmt::format("{} light(s)", engine.scene().lights.size());
+            const auto summary = fmt::format("{} light(s)", seen.scene().lights.size());
             return ToolResult::ok(std::move(out), summary);
         });
 
@@ -5253,7 +5306,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(paramJson(*p, true));
+                    list.push_back(paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path())));
                 }
             }
             json out;
@@ -5970,6 +6023,16 @@ void registerAudioTools(ToolRegistry& registry) {
                 ++matched;
                 if (list.size() < limit) {
                     json entry = signalJson(bus, id, &frameEvents);
+                    if (app::Engine& seen = engine.seenByAgent(); &seen != &engine) {
+                        // ADR-3342: a macro, an envelope, the state: what they are with nobody playing.
+                        if (const auto other = seen.signals().find(info.name)) {
+                            entry = signalJson(seen.signals(), *other);
+                        }
+                    }
+                    if (engine.playingApart() && !engine.personReading() && fromLiveInput(info.name, engine.liveSonic())) {
+                        entry["value"] = kHeldBack; // ADR-3342
+                        entry.erase("fired");
+                    }
                     // ADR-3320: a signal that cannot run in the project as it stands says so.
                     const params::liveness::SignalFacts source = facts.signal(info.name);
                     if (const std::string& why = source.silentBecause.empty() ? source.liveOnlyBecause
@@ -6884,8 +6947,24 @@ void registerModulationTools(ToolRegistry& registry) {
                                 routes[index].fromGraph ? "procedural graph" : "entity reaction"),
                     "change the graph or the entity's reactions instead");
             }
+            // ADR-3357: the timeline's groups name a route by its key, which goes with it.
+            app::Engine& engine = ctx.engine();
+            const seq::TimelineGroups& groups = engine.timelineGroups();
+            const app::TimelineItems items = groups.empty() ? app::TimelineItems{} : app::timelineItems(engine);
             routes.erase(routes.begin() + static_cast<std::ptrdiff_t>(index));
-            ctx.engine().rebind();
+            if (const auto at = std::ranges::find(items.routeAt, index); at != items.routeAt.end()) {
+                const seq::TimelineGroups kept =
+                    seq::withoutRoute(groups, items.routeKeys, app::timelineItems(engine).routeKeys,
+                                      static_cast<std::size_t>(at - items.routeAt.begin()));
+                if (kept != groups) {
+                    if (auto r = engine.applyProjectBlocks({{"timelineGroups", kept.toJson()}}); !r) {
+                        return ToolResult::failure(ToolErrorCode::Internal, r.error().message,
+                                                   "roll back the transaction this call ran in, and report this");
+                    }
+                    ctx.changes().note("project/timelineGroups", fmt::format("route from {} to {} left its group", source, target));
+                }
+            }
+            engine.rebind();
             ctx.changes().note(target, fmt::format("route from {} removed", source));
             json out;
             out["removed"] = json{{"source", source}, {"target", target}};
@@ -6947,6 +7026,11 @@ void registerPerformanceTools(ToolRegistry& registry) {
             j["entities"] = snapshot.entities;
             j["shadowDraws"] = snapshot.shadowDraws;
             j["particleSystems"] = snapshot.particleSystems;
+            if (ctx.engine().playingHeard()) {
+                // ADR-3342: these are the running viewport's numbers; there is no frame without the playing to count.
+                j["includesLivePlaying"] = true;
+                j["livePlayingNote"] = "these frame numbers are from the screen, which the person is playing live";
+            }
             j["proceduralObjects"] = snapshot.proceduralObjects;
             j["resolution"] = json{{"width", snapshot.width}, {"height", snapshot.height}};
             if (!snapshot.gpuPasses.empty()) {

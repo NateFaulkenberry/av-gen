@@ -1,5 +1,6 @@
 #include "app/song_providers.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/studio/perform_preview.hpp"
@@ -1653,7 +1654,7 @@ void Application::initControlPlane(api::SessionOptions session) {
     ai_->setTransactionSink(aiEditSink_.get());
     // ADR-1106/1113: the performance tools run this executable's --live-profile on a scratch copy. Installed in every
     // session (a headless --ai-script run too), so the tools are reachable wherever the control plane is.
-    ai_->setProfileHook(makeProfileHook(executablePath_, std::filesystem::temp_directory_path() / "avgen-liveprofile"));
+    ai_->setProfileHook(makeProfileHook(executablePath_, std::filesystem::temp_directory_path() / "avgen-liveprofile", profilePause_));
     // U-20: the assistant is Claude Code, which reaches this engine through the attach endpoint and the relay this
     // executable runs (`avgen mcp --attach`).
     {
@@ -1801,6 +1802,7 @@ void Application::serviceOperatorSession() {
         operatorPoller_->correctShowActive((host_ != nullptr ? host_->local().showState() : currentShowState()).active)) {
         (void)store_->applyInfo(*operatorPoller_->latest());
     }
+    engine_->noteShowState(store_->show.active || store_->show.performanceMode); // ADR-3356: no kept copy beside a show
     (void)store_->noteEngineGeneration(engine_->projectGeneration());
     (void)store_->syncSelection(); // ADR-2364: last frame's direct writes (the pick, the editor, an undo)
     if (jobFeed_.refresh(/*relistAll=*/polled)) {
@@ -2214,6 +2216,7 @@ void Application::initPerformWorkspace() {
         }
     };
     h.land = [this](const ui::shell::LandingContext& ctx) { return shell_.landing.land(ctx); };
+    h.playingLine = [this] { return playingStatusLine(); }; // ADR-3342
     commands_.rebind(ui::shell::cmd::kPerform, [this] { perform_->requestGoLive(); });
 }
 
@@ -3365,6 +3368,26 @@ void Application::runInspectDemo(int lastStage) {
     }
 }
 
+std::string Application::playingStatusLine() {
+    ui::studio::PlayingFacts f;
+    f.apart = engine_->playingApart();
+    f.heldBack = engine_->heldBack();
+    const Engine::PlayedApart& last = engine_->playedApart();
+    const auto now = std::chrono::steady_clock::now();
+    if (last.count != seenPlayedApart_) {
+        seenPlayedApart_ = last.count;
+        playedApartAt_ = now;
+    }
+    if (!f.apart && last.count > 0 && now - playedApartAt_ < std::chrono::seconds(20)) {
+        f.kept = last.result.kept;
+        for (const std::string& path : last.result.theirs) {
+            const params::IParameter* p = engine_->params().find(path);
+            f.theirs.push_back(p != nullptr ? p->label() : path);
+        }
+    }
+    return ui::studio::playingLine(f);
+}
+
 ui::shell::ShellHost Application::shellHost() {
     ui::shell::ShellHost host;
     host.store = store_.get();
@@ -3537,6 +3560,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     // 2026-12-07). The status bar's agent item says Claude is working and opens Create, whose Send button is Stop while it runs, and a
     // refused edit raises the notice below.
     const bool writerHeld = store_->agents.writer() != nullptr;
+    engine_->setAgentWriter(writerHeld); // ADR-3342: what is played meanwhile is kept apart from the project
     panel_->writeLocked = writerHeld;
     panel_->editor.readOnly = panel_->editor.readOnly || writerHeld;
     // Every refused edit raises one notice (the keyboard and the menus reach the edit system, which counts them).
@@ -3587,6 +3611,10 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playhead = panel_->transport.format(snapshot, snapshot.positionSeconds);
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
+    facts.pausedForSpeed = profilePaused_;
+    facts.playingLine = playingStatusLine();
+    playingLineShown_ = facts.playingLine;
+    facts.saving = engine_->savePending();
     shell_.draw(host, facts);
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -3619,6 +3647,14 @@ void Application::initProjectExperience() {
         }
         storeOutputsToProject();
     };
+    // The person's Save is written off the frame.
+    hooks.saveOffFrame = [this] {
+        if (operator_ != nullptr) {
+            operator_->session().deferNextSave();
+        }
+    };
+    hooks.saveInFlight = [this] { return engine_->pendingSaveTicket(); };
+    hooks.dirtyNow = [this] { return engine_->revisions().dirty(); };
     // ADR-3351: the recovery copy of a run that ended early.
     hooks.recoveryFor = [this](const std::filesystem::path& file) -> std::filesystem::path {
         const std::filesystem::path elsewhere = settingsPath_.parent_path() / "recovery";
@@ -5785,6 +5821,12 @@ bool Application::opensADifferentProject(const std::filesystem::path& path) {
 
 bool Application::requestClose(ui::CloseIntent intent, std::function<void()> action,
                                const std::filesystem::path& path) {
+    if (engine_->savePending()) {
+        // The person's save is still being written: carried out when it has finished, and not at all if it fails.
+        // Studio keeps drawing meanwhile.
+        closeAfterSave_ = {intent, std::move(action), path, engine_->pendingSaveTicket()};
+        return false;
+    }
     if (closeGate_.busy()) {
         // A modal is already up, or a save is in flight. Dropping the second request is what keeps
         // three taps on Cmd-Q from stacking three pending quits behind one dialog.
@@ -5810,6 +5852,12 @@ bool Application::requestClose(ui::CloseIntent intent, std::function<void()> act
 }
 
 void Application::serviceCloseGate() {
+    if (closeAfterSave_.ticket != nullptr && closeAfterSave_.ticket->finished) {
+        CloseAfterSave waiting = std::exchange(closeAfterSave_, {});
+        if (waiting.ticket->error.empty()) {
+            (void)requestClose(waiting.intent, std::move(waiting.action), waiting.path);
+        }
+    }
     bool answered = false;
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
@@ -6726,6 +6774,9 @@ void Application::setViewportPose(const CameraPose& pose) {
     if (engine_ == nullptr || showInProgress()) { // ADR-3343: nothing moves a camera while the show is on
         return;
     }
+    // Every gesture that moves the camera ends here, so a person looking around during a speed measurement gets the
+    // picture back.
+    profileCameraMoved_ = profileCameraMoved_ || profilePause_->running();
     const scene::ViewportView view = effectiveViewportView();
     if (scene::Composition* comp = editorViewpointOwner(engine_.get(), view)) {
         // **Not `camera/*`.** This is the whole of ADR-391 in three lines: a navigation gesture
@@ -9192,6 +9243,9 @@ int Application::runLive() {
         }
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        if (engine_->saveWritten()) {
+            engine_->finishSave(); // the files are there, or the write failed: the flow that asked hears it below
+        }
         if (projectUi_ != nullptr) {
             projectUi_->service(); // ADR-2272
             serviceIterationAutosave();
@@ -9291,6 +9345,34 @@ int Application::runLive() {
             if (!viewportPolicy.drawWorld && !viewportSuspended_) {
                 ++viewportFramesUnwatched_;
             }
+        }
+        // A speed measurement has the GPU: the world is not drawn, except one picture between the runs of a long one.
+        bool profilePicture = false;
+        profilePaused_ = false;
+        if (!profilePause_->running()) {
+            profileCameraMoved_ = false;
+            profilePictures_ = 0;
+            profileView_ = viewportView_;
+        } else {
+            profileCameraMoved_ = profileCameraMoved_ || !(viewportView_ == profileView_);
+            const ViewportUse use{.show = currentShowState().active ||
+                                          (store_ != nullptr && (store_->show.active || store_->show.performanceMode)),
+                                  .outputOpen = outputs_.openCount() > 0,
+                                  .sharing = share_.isOpen(),
+                                  .projecting = projection_.active(),
+                                  .movedCamera = profileCameraMoved_};
+            if (viewportPolicy.drawWorld && pausesForProfile(true, use)) {
+                const std::uint64_t measured = profilePause_->measuredRuns();
+                profilePicture = measured != profilePictures_;
+                profilePictures_ = measured;
+                profilePaused_ = true;
+                viewportPolicy.drawWorld = profilePicture;
+            }
+        }
+        if (profilePaused_ != profilePausedBefore_ || profilePicture) {
+            profilePausedBefore_ = profilePaused_;
+            renderer_->resetTemporalHistory(); // its history is of the frame drawn before the gap
+            ++heldFrameViewVersion_;           // and the Draft view's held frame is not this frame's picture
         }
         // ADR-364 (amended): while a render nobody at the editor started runs, the world is drawn at the reduced
         // cadence. A frame that is not due leaves the last picture on the canvas, as a suspended one does, and is not
@@ -9429,6 +9511,9 @@ int Application::runLive() {
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
             drawnFilm_ = appliedFilm_;
             ++worldFramesDrawn_;
+            if (profilePause_->running() && !profilePicture) {
+                profilePause_->drewWhileMeasuring();
+            }
             const double recordMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordStart).count();
             prof.add(kPhRecord, recordMs);

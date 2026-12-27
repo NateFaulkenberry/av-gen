@@ -8,6 +8,7 @@
 #include "api/describe.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "app/offline_worker.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/info_poller.hpp"
 #include "ui/session/job_feed.hpp"
@@ -556,4 +557,44 @@ TEST_CASE("The engine's own show answer corrects the polled view at once, and th
         poller.tick(t);
     }
     CHECK(poller.latest()->show.active == was);
+}
+
+// ---- ADR-3356: a look at a private copy of the project is the looks runner's, not the frame's -------------------------
+
+TEST_CASE("A look at a time never holds the frame or the calls behind it, and a newer one for the same key replaces it",
+          "[ui][session][client][adr3356]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    api::LocalHost host(engine);
+    auto s = makeSession(host);
+    us::SessionClient client(*s);
+    app::offline::setTestDelay(std::chrono::milliseconds{700});
+    struct Reset {
+        ~Reset() { app::offline::setTestDelay(std::chrono::milliseconds{0}); }
+    } reset;
+    us::CallSpec look;
+    look.supersedeKey = "notes.pick.test";
+    const us::CallHandle older = client.call(tool::render_probe, json{{"time", 1.0}, {"limit", 5}}, look);
+    const us::CallHandle newer = client.call(tool::render_probe, json{{"time", 2.0}, {"limit", 5}}, look);
+    CHECK(older.route() == us::RouteTaken::Deferred); // never inline, whatever the budget
+    us::CallSpec other;
+    other.route = us::Route::Deferred;
+    const us::CallHandle quick = client.call(tool::parameter_get, json{{"paths", {"orb/scale"}}}, other);
+    double worstFrame = 0.0;
+    bool quickBeforeLook = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+    while ((!older.done() || !newer.done()) && std::chrono::steady_clock::now() < deadline) {
+        const auto t0 = std::chrono::steady_clock::now();
+        s->pump();
+        client.beginFrame();
+        worstFrame = std::max(worstFrame, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        quickBeforeLook = quickBeforeLook || (quick.done() && !newer.done());
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    REQUIRE(older.done());
+    REQUIRE(newer.done());
+    CHECK(quickBeforeLook);          // another deferred call was served while the look was still running
+    CHECK(worstFrame < 100.0);       // the frame was not held
+    CHECK_FALSE(older.result().success); // replaced by the newer pick of the same field
+    CHECK(newer.result().success);
 }
