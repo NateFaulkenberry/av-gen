@@ -24,8 +24,8 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 
 `contact.explain` answers with `carry`, and the log warns once.
 
-- Not carried, with the reason: no such node, joint or clip; not shown; no surface; the hand's distance in centimetres; the character hangs from the thing or is carried itself; the thing floats or
-  an entity drives it; a signal drives its place, its parents' or the character's; the clip is not drawn as made (`adjust` is not final, or it is still blending in).
+- Not carried, with the reason: no such node, joint or clip; not shown; no surface; the hand's distance in centimetres; the character hangs from the thing or is carried itself; the thing, the
+  character or what either hangs from floats or travels by itself; an entity drives the thing; a signal drives its place, its parents' or the character's; the clip is not drawn as made (`adjust` is not final, or it is still blending in).
 - Carried, with a note: the thing's own keys move it until the touch and not after; what it hangs from moves; another hand takes it early; the next clip begins, or the clip starts over or
   hands back to another, and it is let go then; the clip ends first and the hand holds its last pose.
 - How it was left: `rests`, `in the air` or `in the ground`, with the gap.
@@ -36,10 +36,13 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - Fingers do not close by themselves, and the hand is not moved. The clip does both.
 - The thing is rigid in the hand and does not fall: one let go in the air stays there. Dropping and throwing come later.
 - A light that rides the thing goes with it. A light inside an imported model stays where the scene was built, carried or moved in any other way (ADR-278).
-- `performance.actor` writes contacts with things, but none that carry: the pick-up and the put-down are joined by hand into one.
+- `performance.actor` joins a thing's touches into one that carries only for what `carry` names, and refuses one a hand touches once: two touches of a wall stay two.
+  Its measuring of a take does not know that a thing is taken away: a body that later goes through where it lay is refused as going into it.
 - The next clip, or a loop, ends a carry. A thing carried while walking is therefore one performance, with the walk in it.
 - A person's drag moves the thing's own authored place by what was dragged. Out of the hand's reach it is no longer carried.
-- A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle can be pulled into a sheet.
+- A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle can be pulled into a sheet. Any
+  body with keys does it: `kenney/grass_large.glb` at scale 1.25 in a 44 by 56 grid 0.24 m apart (middle at z 3, seed 5, position 0.12, turn 3.14, scale 0.35), and a solid box
+  0.19 by 0.44 by 0.19 m at (-0.3, 0.22, 0.34) with keys that lift it from second 1. The blade shows at once, and not without the keys.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
 ## Tests

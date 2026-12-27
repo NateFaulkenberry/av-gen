@@ -340,11 +340,11 @@ TEST_CASE("two characters made together, and the scene records that their hands 
 
 TEST_CASE("a thing that is carried is one contact, from the first touch to the last", "[ai][character][contact][adr3254]") {
     Desk d("carried");
-    // Swings round with it between the touches, and comes back.
+    // Swings round with it between the touches, away from where it lay, and comes back.
     d.pose = [](double t) {
         Stander s;
         const double x = std::clamp((t - 0.5) / 1.0, 0.0, 1.0);
-        s.yaw = 0.8f * static_cast<float>(std::sin(3.14159265358979 * x) * std::sin(3.14159265358979 * x));
+        s.yaw = -0.8f * static_cast<float>(std::sin(3.14159265358979 * x) * std::sin(3.14159265358979 * x));
         return stand(s);
     };
     OK(d.inspect());

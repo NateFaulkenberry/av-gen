@@ -201,8 +201,17 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
             refuse("the character is carried itself");
             continue;
         }
-        if (!thing->bob.empty() || thing->journeyAnchor) {
-            refuse("it floats or travels by itself");
+        // Its place then depends on more than the second, or on a second that is not the one asked about.
+        const auto adrift = [&](const CompositionNode& n, const char* who) {
+            const CompositionNode* const at = upwards(n, [](const CompositionNode& o) { return !o.bob.empty() || o.journeyAnchor.has_value(); });
+            if (at == nullptr) {
+                return false;
+            }
+            const char* const does = at->journeyAnchor ? "travels by itself" : "floats by itself";
+            refuse(at == &n ? fmt::format("{} {}", who, does) : fmt::format("{} hangs from {}, which {}", who, at->name, does));
+            return true;
+        };
+        if (adrift(*thing, "it") || adrift(*body, "the character")) {
             continue;
         }
         if (entityOf(*thing) != nullptr) {

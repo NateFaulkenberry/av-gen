@@ -163,6 +163,31 @@ TEST_CASE("a carried thing is in one place at one second, however it was reached
     }
 }
 
+TEST_CASE("a thing keyed smaller than a thing can be touches the same after a jump as in a play", "[contact][seek][determinism][seq][adr3231][adr3254]") {
+    Scene s;
+    s.floor = 0.0;
+    s.nodes = json::array({{{"name", "speck"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"position", {-3.0, 5.0, 3.0}},
+                            {"procedural", {{"source", {{"kind", "box"}, {"size", {0.2, 0.2, 0.2}}}}, {"distribution", {{"kind", "single"}}}}}}});
+    const double top = document(s)["nodes"].back()["position"][1].get<double>() - 0.2;
+    json keys = json::array(); // no size at all, which is drawn a thousandth of it: down to the floor, and there it lies
+    for (const auto& [t, up] : {std::pair{0.0, 0.5}, std::pair{2.0, 0.5}, std::pair{3.0, 0.0001}, std::pair{8.0, 0.0001}}) {
+        keys.push_back({{"time", t}, {"position", {-3.0, top + up, 3.0}}, {"scale", {0.0, 0.0, 0.0}}, {"interp", "linear"}});
+    }
+    s.actors = json::array({{{"id", "S"}, {"node", "speck"}, {"keys", keys}}});
+    Show play(s);
+    Show seek(s);
+    play.playTo(4.0);
+    seek.seekTo(4.0);
+    const contact::ContactLog& log = play.comp().contacts()->log();
+    std::size_t touches = 0;
+    for (std::size_t i = 0; i < log.records().size(); ++i) {
+        touches += log.name(log.records()[i].entity) == "speck" ? 1 : 0;
+    }
+    CHECK(touches > 0);
+    INFO(unlike(log, seek.comp().contacts()->log()));
+    CHECK(log == seek.comp().contacts()->log());
+}
+
 TEST_CASE("where a hand has a thing is written nowhere", "[contact][seq][project][undo][adr3254]") {
     const Scene s;
     Show show(s);

@@ -1265,8 +1265,47 @@ api::CallResult publish(const json& args, const Project& project, const Characte
     return answer(std::move(out), fmt::format("published '{}' in art/out/{}.glb", name, asset));
 }
 
+// ADR-3254: the touches of a carried thing are one contact for each hand, from the first to the end of the last.
+void joinCarried(std::vector<seq::PlannedContact>& contacts, const json& args) {
+    const auto it = args.find("carry");
+    if (it == args.end()) {
+        return;
+    }
+    if (!it->is_array() || std::ranges::any_of(*it, [](const json& v) { return !v.is_string() || v.get_ref<const std::string&>().empty(); })) {
+        bad("`carry` is not a list of the scene's nodes, [\"<node>\"]");
+    }
+    std::ranges::stable_sort(contacts, {}, &seq::PlannedContact::from);
+    for (const std::string& node : it->get<std::set<std::string>>()) {
+        std::vector<seq::PlannedContact> kept;
+        std::vector<std::pair<seq::PlannedContact, int>> hands;
+        for (const seq::PlannedContact& c : contacts) {
+            const auto same = std::ranges::find(hands, c.joint, [](const auto& h) { return h.first.joint; });
+            if (c.withNode != node) {
+                kept.push_back(c);
+            } else if (same == hands.end()) {
+                hands.emplace_back(c, 1);
+                hands.back().first.carry = true;
+            } else {
+                same->first.to = std::max(same->first.to, c.to);
+                ++same->second;
+            }
+        }
+        if (hands.empty()) {
+            bad(fmt::format("no hand touches '{}'", node), "`things` says which node each thing of the performance is, the put-down's too");
+        }
+        for (const auto& [contact, touches] : hands) {
+            if (touches < 2) {
+                bad(fmt::format("the hand touches '{}' only once, at {:.2f} s: a put-down or a hand-over is missing", node, contact.from),
+                    "give the performance a second meeting where the thing is let go, on a thing of its own, and name the same node for both in `things`");
+            }
+            kept.push_back(contact);
+        }
+        contacts = std::move(kept);
+    }
+}
+
 api::CallResult actor(const json& args, const Project& project) {
-    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things"});
+    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things", "carry"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     int number = takeArgument(args);
@@ -1368,6 +1407,7 @@ api::CallResult actor(const json& args, const Project& project) {
                                 .point = vec(c.at("point")), .part = {}, .withActor = id, .withJoint = c.at("otherJoint").get<std::string>(),
                                 .withPoint = vec(c.at("otherPoint"))});
     }
+    joinCarried(cue.contacts, args);
     a.clips.push_back(cue);
     a.entrySeconds = cue.blendSeconds;
     const double until = place.startSeconds + (take.made.seconds / place.speed);
@@ -1498,6 +1538,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3; 0 for one that begins at second 0)", 0.0, 5.0)},
                                               {"id", schema::string("The actor's name in the sequence (default <character>_<name>)")},
                                               {"things", json{{"type", "object"}, {"description", "For a performance whose hands rest on things: the scene's node that is there, {\"wall\": \"<node>\"}. The scene then records each touch, and light, sound or particles can answer it"}}},
+                                              {"carry", schema::array(schema::string("The scene's node"), "Which of the nodes in `things` go with the hand from its first touch to its last: picked up, carried and put down, or handed over")},
                                               {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},
     };
