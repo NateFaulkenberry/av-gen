@@ -492,7 +492,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                            ? std::nullopt
                            : std::optional<std::string>("Perform does not show the projection Show setup started");
             })
-            .step("hold Stop there", holdStop)
+            .click("stop it there", in(kPerform, "Stop projection"))
             .frames("closed", 10)
             .check("stopped", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() ? std::optional<std::string>("still projecting") : std::nullopt;
