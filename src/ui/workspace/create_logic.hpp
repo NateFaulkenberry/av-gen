@@ -329,6 +329,7 @@ struct UnpackedReference {
     std::filesystem::path folder;       // references/<name>/
     std::vector<std::string> files;     // project-relative, "/" separators, in archive order
     std::size_t skipped = 0;            // links, devices and macOS metadata left out
+    std::string told;                   // when set, what the orchestrator is told instead (a video: its length, size and rate)
 };
 [[nodiscard]] Result<UnpackedReference> unpackReference(const std::filesystem::path& source,
                                                         const std::filesystem::path& folder,
@@ -337,6 +338,10 @@ struct UnpackedReference {
 // What the orchestrator is told about one: "references/x.zip, unpacked into references/x/: <file>, <file>, ... and N more
 // in references/x/" (the first 40 files).
 [[nodiscard]] std::string archiveAttachmentText(const UnpackedReference& unpacked, const std::filesystem::path& folder);
+// ADR-3296: an attached video, copied into references/ and looked at: `told` says how long it is, its size and its rate, or
+// that this Mac cannot read it. A phone's take is gigabytes, so this runs off the main thread, as an archive's unpacking does.
+[[nodiscard]] bool isVideoAttachment(const std::filesystem::path& file);
+[[nodiscard]] Result<UnpackedReference> videoReference(const std::filesystem::path& source, const std::filesystem::path& folder);
 // The text the orchestrator gets: the person's words, then one line naming the attached files by project-relative path.
 [[nodiscard]] std::string withAttachments(std::string_view text, const std::vector<std::string>& relativePaths);
 

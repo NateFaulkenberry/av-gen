@@ -587,7 +587,8 @@ ToolResult addKeys(const json& args, ai::ToolContext& ctx) {
             failed->error->message = fmt::format("note {}: {}. No mapping was added", note, failed->error->message);
             return std::move(*failed);
         }
-        if (!toParameter && map.restFor(name) == nullptr) {
+        // ADR-3321: an event has nothing to rest at.
+        if (!toParameter && staged.binding.kind != control::MidiBindKind::NoteEvent && map.restFor(name) == nullptr) {
             map.channelRests.push_back(control::ChannelRest{.name = name});
         }
         ids.push_back(staged.binding.id);

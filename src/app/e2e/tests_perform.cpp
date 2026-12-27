@@ -4,12 +4,16 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/engine.hpp"
+#include "scene/composition.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 namespace avgen::app::e2e {
@@ -93,9 +97,142 @@ bool same(const Driver::Pose& a, const Driver::Pose& b) { return apart(a.eye, b.
 
 std::string where(const Driver::Pose& p) { return fmt::format("({:.2f}, {:.2f}, {:.2f})", p.eye[0], p.eye[1], p.eye[2]); }
 
+
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 } // namespace
 
+// The sheet's two Stop buttons on a task that is still working.
+TestDef stopFromSheet(const char* id, const char* title, const char* request, const char* node, const char* button,
+                      bool kept) {
+    const auto there = [node](Driver& d) {
+        return d.engine() != nullptr && d.engine()->composition() != nullptr &&
+               d.engine()->composition()->findNode(node) != nullptr;
+    };
+    return T(id, "perform", title)
+        .screen("Create, Go live sheet")
+        .component("Stop and keep, Stop and undo")
+        .expect("with the assistant still working, the button stops it, and what it made is kept or undone as asked")
+        .tag("real-input")
+        .step("project", needProject, 20.0)
+        .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+        .frames("settle", 6)
+        .type("the request", byId("###create.thread", "##message"), request)
+        .click("Send", exactly("###create.thread", "Send"))
+        .waitFor("the assistant has made something and is still working",
+                 [there](Driver& d) { return there(d) && d.store().agents.writer() != nullptr; },
+                 "the marker, with the task running", 60.0)
+        .key("go live", "Cmd+Shift+L")
+        .frames("the sheet", 6)
+        .click("stop", exactly(kGoLive, button))
+        .waitFor("the assistant has stopped", [](Driver& d) { return d.store().agents.writer() == nullptr; },
+                 "no task holding the writer", 60.0)
+        .frames("the sheet again", 6)
+        .check("what it made is kept or undone, as asked",
+               [there, kept](Driver& d) -> std::optional<std::string> {
+                   if (there(d) != kept) {
+                       return std::string(kept ? "the marker is gone" : "the marker is still there");
+                   }
+                   return d.workspace() == "perform" ? std::optional<std::string>("the show started by itself")
+                                                     : std::nullopt;
+               })
+        .click("close the sheet", exactly(kGoLive, "Cancel"))
+        .take();
+}
+
 void addPerformTests(std::vector<TestDef>& out) {
+    out.push_back(stopFromSheet("perform.go-live-stops-and-keeps", "Stop and keep on the Go live sheet stops a working task",
+                                "GOLIVE-KEEP take your time", "e2e_golive_kept", "Stop and keep", true));
+    out.push_back(stopFromSheet("perform.go-live-stops-and-undoes", "Stop and undo on the Go live sheet stops a working task",
+                                "GOLIVE-UNDO take your time", "e2e_golive_undone", "Stop and undo", false));
+    out.push_back(
+        T("perform.save-is-refused-aloud", "perform", "Cmd+S during a show says that nothing was saved")
+            .screen("Perform")
+            .component("Save, toasts")
+            .expect("going live and pressing Cmd+S raises a toast, over the show, saying to stop the show first")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", confirmGoLive)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) { return toasted(d, "Not saved: stop the show first, then save."); },
+                     "the toast", 5.0)
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                d.store().clearNotifications();
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
+    // A person who ends a show and presses Cmd+S straight away gets a save: the refusal is for a show that is on, not
+    // for one that has just stopped.
+    out.push_back(
+        T("perform.save-right-after-the-show", "perform", "Cmd+S the moment a show ends saves the project")
+            .screen("Perform")
+            .component("Save")
+            .expect("after leaving Perform, the first Cmd+S writes the project file and does not say to stop the show")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("change something",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 37.25 + 0.01 * static_cast<double>(std::time(nullptr) % 100)}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail(err);
+                  })
+            .waitFor("the project is unsaved", [](Driver& d) { return d.store().session.dirty(); }, "unsaved", 10.0)
+            .step("note the file",
+                  [](Driver& d) {
+                      std::ifstream in(d.projectFile());
+                      std::stringstream text;
+                      text << in.rdbuf();
+                      d.vars["fileBefore"] = text.str();
+                      d.store().clearNotifications();
+                      return StepResult::done();
+                  })
+            .key("go live", "Cmd+Shift+L")
+            .frames("the sheet", 6)
+            .step("confirm", confirmGoLive)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .frames("the show runs", 30)
+            .click("leave", in(kPerform, "Leave Perform"))
+            .step("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+            })
+            .waitFor("out of Perform", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
+            .key("Cmd+S", "Cmd+S")
+            .frames("it answers", 10)
+            .check("it did not say to stop the show",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return toasted(d, "Not saved: stop the show first, then save.")
+                                  ? std::optional<std::string>("Cmd+S straight after the show said to stop the show first")
+                                  : std::nullopt;
+                   })
+            .waitFor("the file on disk changed",
+                     [](Driver& d) {
+                         std::ifstream in(d.projectFile());
+                         std::stringstream text;
+                         text << in.rdbuf();
+                         return text.str() != d.vars["fileBefore"];
+                     },
+                     "the saved file", 3.0)
+            .cleanup("notifications", [](Driver& d) {
+                d.store().clearNotifications();
+                return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("stop the film", stopTransport)
+            .take());
     out.push_back(
         T("perform.shows-the-film", "perform", "A show draws the film's camera at the output's shape, and gives the viewpoint back")
             .screen("Perform")

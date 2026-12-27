@@ -139,8 +139,10 @@ std::vector<Command> studioCommands() {
     for (Command& c : out) {
         if (c.id == cmd::kSaveProject) {
             c.tools = {session::tool::project_save};
+            c.sayWhenRefused = true;
         } else if (c.id == cmd::kSaveProjectAs) {
             c.tools = {session::tool::project_save_as};
+            c.sayWhenRefused = true;
         } else if (c.id == cmd::kOpenProject) {
             c.tools = {session::tool::project_open};
         } else if (c.id == cmd::kNewProject) {

@@ -303,6 +303,8 @@ public:
 
     // Declares a channel (idempotent). Returns true when it is new (attach() needed).
     bool addChannel(const std::string& channel, bool isEvent = false);
+    // ADR-3321: makes a channel an event or a held one, declaring it when unknown. A change needs attach().
+    void setEventChannel(const std::string& channel, bool isEvent);
     // Forgets a channel, so it is no longer saved or written. Its name stays on the bus until the project is opened
     // again. Returns true when it was there.
     bool removeChannel(const std::string& channel);
@@ -311,7 +313,8 @@ public:
     [[nodiscard]] bool isEventChannel(const std::string& channel) const;
     // Value for a continuous channel (clamped 0..1); creates the channel when unknown.
     void set(const std::string& channel, float value);
-    // Fires an event channel on the next update (strength 0..1); creates it when unknown.
+    // Fires the channel on the next update (strength 0..1); creates it, as an event channel, when unknown. A held
+    // channel shows the strength for that one update and then its own value again (ADR-3321).
     void pulse(const std::string& channel, float strength = 1.0f);
     [[nodiscard]] float value(const std::string& channel) const; // last set value (0 when unknown)
     // ADR-1612: a continuous channel's rest, the value it holds until set() first moves it (and after resetToRest).

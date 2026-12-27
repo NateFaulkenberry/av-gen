@@ -1843,6 +1843,9 @@ public:
     Result<void> addMaterialProgram(MaterialProgram program); // registers parameters when attached
     // The one the scene makes for a terrain's ground.
     [[nodiscard]] static std::string groundProgramName(const std::string& terrain);
+    // Why a tint on this node would not show, or nothing: a terrain whose ground takes its colour from a material
+    // program ignores the base colour a node tint multiplies.
+    [[nodiscard]] std::optional<std::string> tintWithoutEffect(const std::string& node) const;
     void removeGroundProgram(const std::string& terrain);
     void ensureBuilt(); // rebuild() when dirty
     // Takes the scene file `to` where it stands when it differs from `from`, the scene as it is, in nothing but what a
@@ -2568,6 +2571,9 @@ private:
         // Separate because it does a different thing -- it does not push an animation *state*, it
         // writes this frame's intent onto the node's layer stack, in the entity's own frame.
         void driveLayers(const entity::LocomotionState& state);
+        // ADR-3253: finds the first step of this node's rigs, on a character that asks for one, and says where they stand.
+        // False when it asks for none.
+        bool placeFirstStep(CompositionNode& node);
         // Phase B §4. The context the procedural layers read, rebuilt from the seam each frame and
         // kept so a layer, a test or a debug view can ask for it without re-deriving the node's
         // world transform. Valid only after `driveLayers` has run for this frame.

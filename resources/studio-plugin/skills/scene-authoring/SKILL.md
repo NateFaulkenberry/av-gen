@@ -37,7 +37,8 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
   round it.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
-- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component). If a route or
+- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component); to set
+  several, make one `environment.set {values: {path: value}}` call, which takes any parameter path. If a route or
   a timeline track overwrites it every frame, the result says so.
 - **Make it react.** `modulation.create` connects a signal to a parameter: `source` (from `signal.list`), `target` (a
   path from `parameter.search`), `amount` (-8 to 8; negative inverts), `op` (add, multiply, replace, min, max) and an
@@ -168,7 +169,8 @@ with `auto: true` puts them under folded "Parameters" and "Routes" groups, by th
 A value that already has a parameter is a `parameter.set` or `environment.set`, not a patch. A patch is for structure:
 adding a light, clouds, a node, volumetric light. Before you patch a block you have not written in this conversation:
 
-1. `document.get {document: scene}` for what is there.
+1. `document.read {pointers: ["/lights", "/environment"]}` for what is there now (several pointers in one call;
+   go deeper with a longer pointer). `document.get {document: scene}` is the whole document.
 2. `document.schema {pointer: ...}` for the keys that block takes: their types, ranges, defaults, which are required, and a
    minimal example the engine accepts. `""` is the top level, and its example is a basic test scene. Start from the
    example rather than from memory.
@@ -198,6 +200,17 @@ A refused patch changes nothing and says how to fix it. Read the finding in `err
 key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `shape` and `example` (a value the engine
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
 finished document with `document.validate`, or `project.validate` for the project.
+
+## A character that sets off
+
+`gait.firstStep: true` on an entity keeps its feet from sliding when it begins to walk from standing: the planted foot stays
+where it is, and the other is lifted and put down. Characters you add have it; older ones do not until you set it. Leave it
+off for something that should glide or that has not two legs. A crowd cannot have it, and a character that stops still ends
+its walk as its clip does.
+
+A character with it needs a moment to gain its speed (`gait.accel`, metres per second each second). A `motionScript` makes up
+for that and still arrives when you wrote. When a walk is too short or too fast for that, the patch's answer lists the new
+time in `arrivals`: move the cut or the cue that waits for it, start the walk earlier, or make it longer.
 
 ## Ask what touched what
 

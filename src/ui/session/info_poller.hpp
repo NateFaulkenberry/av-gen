@@ -41,6 +41,16 @@ public:
     bool tick(Clock::time_point now, bool fast = false);
     // Polls on the next tick whatever the period (a project was just opened by this Studio).
     void pollSoon() { due_ = true; }
+    // Corrects the last view's show flag to the engine's own answer, which is ahead of a view that was asked for up
+    // to a period ago. Returns true when the view changed (apply it again). The next poll arrives as usual.
+    bool correctShowActive(bool active) {
+        if (!latest_ || latest_->show.active == active) {
+            return false;
+        }
+        latest_->show.active = active;
+        due_ = true;
+        return true;
+    }
 
     [[nodiscard]] const std::optional<SessionInfoView>& latest() const { return latest_; }
     // Moves when the project or scene revision moves, or another project is open.

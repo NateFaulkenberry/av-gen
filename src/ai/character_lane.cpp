@@ -45,7 +45,7 @@ constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
 const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
-                                         "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -710,6 +710,23 @@ std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& 
     return out;
 }
 
+std::vector<HandAndLeg> handsAndLegs(const Character& who) {
+    const json& joints = who.roles.at("joints");
+    std::vector<HandAndLeg> out;
+    for (const std::string side : {"L", "R"}) {
+        const auto of = [&](const std::string& part, const std::string& s) { return joints.value(part + "." + s, std::string{}); };
+        const std::string name = side == "L" ? "the left" : "the right";
+        HandAndLeg one{{name + " hand", {of("hand", side)}}, {name + " leg", {of("thigh", side)}}, of("shin", side), of("thigh", side == "L" ? "R" : "L"), side == "L"};
+        for (const auto& [part, bone] : joints.items()) {
+            if (part.ends_with("." + side) && part.size() > 2 && std::isdigit(static_cast<unsigned char>(part[part.size() - 3])) != 0) { // index2.L
+                one.hand.joints.push_back(bone.get<std::string>());
+            }
+        }
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 std::vector<ArmJoints> armsOf(const Character& who) {
     const json& joints = who.roles.at("joints");
     const json& spine = who.roles.at("spine");
@@ -740,10 +757,22 @@ Measured measureTake(const Project& project, const Take& take, const std::string
     out.report = measure(take.glb, take.made, take.spec);
     const Character body = character(project, who);
     const auto [arms, rest] = bodyOf(body);
-    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest)) {
+    std::vector<std::string> known;
+    for (const json& bone : body.roles.at("joints")) {
+        known.push_back(bone.get<std::string>());
+    }
+    for (const json& bone : body.roles.at("spine")) {
+        known.push_back(bone.get<std::string>());
+    }
+    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest, known)) {
         findInside(out.report, take.made, *inside);
     } else {
         out.report.notes.push_back(fmt::format("whether the arms go into the body cannot be measured: {}", inside.error().message));
+    }
+    if (const auto behind = measureBehind(take.glb, take.made, body.skin, handsAndLegs(body), known)) {
+        findBehind(out.report, *behind);
+    } else {
+        out.report.notes.push_back(fmt::format("whether a hand hangs behind a leg cannot be measured: {}", behind.error().message));
     }
     if (const auto moves = measureArms(take.glb, take.made, armsOf(body))) {
         findArms(out.report, take.made, *moves);

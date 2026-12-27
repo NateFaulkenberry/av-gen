@@ -76,11 +76,47 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("clips[0].parts", [](json& p) { p["clips"][0]["parts"] = {"tail"}; });
     bad("clips[0].influence", [](json& p) { p["clips"][0]["influence"] = {{1, 1}, {0.5, 0}}; });
     bad("clips[0].pace", [](json& p) { p.erase("path"); });
+    bad("clips[1].wrists", [](json& p) { p["clips"][1]["wrists"] = 5; });
+    bad("clips[1].filmed", [](json& p) { p["clips"][1]["filmed"] = "yes"; });
     bad("path[1].at", [](json& p) { p["path"][1]["at"] = 0; });
     bad("path", [](json& p) { p["path"].erase(1); });
     bad("layers[0]", [](json& p) { p["layers"][0]["laugh"] = {0, 1}; });
     bad("layers[0].breath", [](json& p) { p["layers"][0]["breath"] = {2, 1}; });
     bad("loose[0].bones", [](json& p) { p["loose"][0]["bones"] = {"tail1", "head"}; });
+}
+
+TEST_CASE("a clip from a film takes its clean-up, and one that repeats says what it ends on", "[ai][performance][adr3297]") {
+    ai::PerformanceRules rules;
+    rules.motions = {"take"};
+    const json fine = json::parse(R"({"seconds": 4, "why": "It looks for its keys.", "poses": [{"at": 0}], "loop": true,
+        "clips": [{"clip": "take", "at": 0, "until": 4, "from": 0.6, "filmed": true, "wrists": 50, "clear": false, "loop": 0.5, "air": [[1, 1.4, 0.2], [2, 2.5, 0.3]]}]})");
+    const auto r = ai::checkPerformance(fine, rules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    CHECK(r.value.at("clips") == fine.at("clips"));
+    const auto bad = [&](const std::function<void(json&)>& change) {
+        json p = fine;
+        change(p["clips"][0]);
+        const auto now = ai::checkPerformance(p, rules);
+        INFO(fmt::format("{}", fmt::join(now.problems, "\n")));
+        REQUIRE_FALSE(now.problems.empty());
+        CHECK(now.problems.front().find("clips[0].loop") != std::string::npos);
+    };
+    bad([](json& c) { c["from"] = 0.4; });
+    bad([](json& c) { c.erase("from"); });
+    bad([](json& c) { c["speed"] = 1.5; }); // half a second of the performance is then 0.75 s of the clip
+    bad([](json& c) { c["until"] = 0.9; });
+    bad([](json& c) { c["hold"] = true; });
+    bad([](json& c) { c["time"] = {{0, 0}, {4, 4}}; });
+    bad([](json& c) { c["loop"] = 5; });
+    for (const json& air : {json::array(), json{{1.0, 1.4}}, json{{2.0, 2.5, 0.2}, {1.0, 1.4, 0.2}}, json{{1.0, 1.05, 0.2}}, json{{3.0, 4.5, 0.2}}, json{{1.0, 1.4, 3.0}}, json{{1.0, 1.4, "high"}}}) {
+        json p = fine;
+        p["clips"][0]["air"] = air;
+        const auto now = ai::checkPerformance(p, rules);
+        INFO(air.dump());
+        REQUIRE_FALSE(now.problems.empty());
+        CHECK(now.problems.front().find("clips[0].air") != std::string::npos);
+    }
 }
 
 TEST_CASE("a look, a face and a meeting are checked against who and what is there", "[ai][performance][adr3282][adr3285][adr3286]") {

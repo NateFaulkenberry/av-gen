@@ -4,6 +4,7 @@
 //
 // These run in the Home process, in order; each leaves Studio at Home with no project open.
 
+#include <imgui_internal.h>
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
@@ -32,6 +33,19 @@ constexpr const char* kAsk = "Question##studio-ask";
 constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
+
+constexpr const char* kSettingsWindow = "Settings###studio-settings";
+
+// What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
+std::string savedAutosave() {
+    const char* dir = std::getenv("AVGEN_PREFS_DIR");
+    std::ifstream in(fs::path(dir != nullptr ? dir : "/nonexistent") / "settings.json");
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (doc.is_discarded() || !doc.contains("studio") || !doc["studio"].contains("autosave")) {
+        return "<absent>";
+    }
+    return doc["studio"]["autosave"].get<bool>() ? "true" : "false";
+}
 
 bool iterationRunning(Driver& d) {
     return d.create() != nullptr && d.create()->model().composerFacts(false).taskRunning;
@@ -83,7 +97,26 @@ std::optional<std::string> fileHas(const fs::path& file, const std::string& what
     return std::nullopt;
 }
 
+// A toast with these words was raised.
+bool toasted(Driver& d, std::string_view words) {
+    const auto& notes = d.store().notifications.history;
+    return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+        return n.toast && n.title.find(words) != std::string::npos;
+    });
+}
+
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
+
+// The window's own close button: Escape does not close Settings.
+StepResult closeSettingsWindow(Driver& d) {
+    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
+    if (w == nullptr) {
+        return StepResult::fail("Settings has no window");
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float size = ImGui::GetFontSize();
+    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -705,6 +738,168 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
             .click("Don't Save", exactly(kAsk, "Don't Save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
+        t.home()
+            .screen("Settings > General")
+            .component("Save automatically, Every (minutes)")
+            .expect("Settings shows the switch, on, and the interval; clicking the switch saves it as off and the "
+                    "interval stays on screen; clicking again saves it as on")
+            .tag("real-input")
+            .step("Home", atHome, 20.0)
+            .key("Cmd+,", "Cmd+,")
+            .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettingsWindow); }, "Settings", 3.0)
+            .check("the interval is there",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(byId(kSettingsWindow, "##autosave-minutes"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("no interval field");
+                   })
+            .click("Save automatically", exactly(kSettingsWindow, "Save automatically"))
+            .waitFor("saved as off", [](Driver&) { return savedAutosave() == "false"; }, "settings.json", 10.0)
+            .check("the interval is still there",
+                   [](Driver& d) -> std::optional<std::string> {
+                       return d.present(byId(kSettingsWindow, "##autosave-minutes"))
+                                  ? std::nullopt
+                                  : std::optional<std::string>("the interval field was hidden");
+                   })
+            .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
+            .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
+            .step("close Settings", closeSettingsWindow)
+            .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
+                     5.0);
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        // A killed app cannot be staged inside one run: the copy a request wrote is put back after the run that wrote it
+        // has removed it, which is what a kill leaves. The kill itself is covered by the unit tests.
+        T t("project.autosave-recovery", "project",
+            "Work copied during a request is offered at the next open and comes back unsaved");
+        t.home()
+            .screen("Create; the question on open")
+            .component("the recovery copy, Open the Recovered Version")
+            .expect("while a request runs only the recovery copy is written; with that copy left beside the project, "
+                    "opening asks which to open, and the recovered one has the agent's node and is unsaved")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Recovery Show");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      d.autosaveEvery(0.01);
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Add a boulder and widen the view")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .step("the copy is written while the request runs",
+                  [](Driver& d) {
+                      const fs::path file = d.vars["file"];
+                      const fs::path copy = file.parent_path() / (file.stem().string() + ".recovery.json");
+                      if (fileHas(copy, "e2e_boulder")) {
+                          return StepResult::running("waiting for the recovery copy");
+                      }
+                      std::error_code ec;
+                      fs::copy_file(copy, copy.string() + ".kept", fs::copy_options::overwrite_existing, ec);
+                      return ec ? StepResult::fail(ec.message()) : StepResult::done();
+                  },
+                  30.0)
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .step("autosave off", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                return StepResult::done();
+            })
+            .step("File > Close Project", closeProject)
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .step("leave the copy as a killed run would",
+                  [](Driver& d) {
+                      const fs::path file = d.vars["file"];
+                      const fs::path copy = file.parent_path() / (file.stem().string() + ".recovery.json");
+                      std::error_code ec;
+                      fs::rename(copy.string() + ".kept", copy, ec);
+                      fs::last_write_time(copy, fs::file_time_type::clock::now() + std::chrono::seconds(2), ec);
+                      return ec ? StepResult::fail(ec.message()) : StepResult::done();
+                  })
+            .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
+            .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "which version to open", 10.0)
+            .click("Open the Recovered Version", exactly(kAsk, "Open the Recovered Version"))
+            .waitFor("the node is back and the project is unsaved",
+                     [](Driver& d) {
+                         return d.projectOpen() && d.sceneHasNode("e2e_boulder") && d.store().session.dirty();
+                     },
+                     "the recovered scene", 30.0)
+            .step("File > Close Project", closeProject)
+            .waitFor("the question again", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved question", 5.0)
+            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
+            .cleanup("autosave off and the notifications cleared", [](Driver& d) {
+                d.autosaveEvery(0.0);
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.save-during-import", "project",
+            "Cmd+S while a new project is still importing its music says that nothing was saved");
+        t.home()
+            .screen("Home > New Project...")
+            .component("Save, toasts")
+            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .tag("real-input")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Import Show");
+        t.step("a long song (the OS dialog's answer)",
+               [](Driver& d) {
+                   std::error_code ec;
+                   const fs::path file = projectsFolder() / "long take.wav";
+                   fs::create_directories(file.parent_path(), ec);
+                   std::vector<float> samples(static_cast<std::size_t>(48000) * 600 * 2);
+                   for (std::size_t i = 0; i < samples.size(); ++i) {
+                       samples[i] = 0.2f * static_cast<float>((i * 2654435761u) % 1000) / 1000.0f - 0.1f;
+                   }
+                   if (!audio::AudioFile::fromInterleaved(samples, 2, 48000).writeWav(file).has_value()) {
+                       return StepResult::fail("could not write the file");
+                   }
+                   d.answerNextDialog(file.string());
+                   return StepResult::done();
+               },
+               60.0)
+            .click("Add...", byId(kNewProject, "Add...##music"))
+            .frames("the answer arrives", 4)
+            .click("Create", exactly(kNewProject, "Create"))
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("it says why",
+                     [](Driver& d) {
+                         return toasted(d, "Not saved: Studio is still creating a project. Try again when it finishes.");
+                     },
+                     "the toast", 10.0)
+            .step("the project is made and saved",
+                  [](Driver& d) {
+                      return d.projectOpen() && !d.store().session.dirty()
+                                 ? StepResult::done()
+                                 : StepResult::running("waiting for the new project");
+                  },
+                  120.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
                 return StepResult::done();

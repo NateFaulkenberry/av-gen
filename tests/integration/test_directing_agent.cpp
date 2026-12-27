@@ -119,6 +119,18 @@ struct Session {
 
 } // namespace
 
+TEST_CASE("Stop declines a proposal that waits for approval, and nothing is written", "[directing][agent][golive]") {
+    for (const bool keep : {true, false}) {
+        Session s;
+        s.smallScene();
+        auto task = s.propose(smallPlan());
+        REQUIRE(s.plane.stopCurrentTask(keep));
+        CHECK(task->state() == ai::TaskState::Rejected);
+        CHECK(s.engine.directingPlans().empty());
+        CHECK_FALSE(s.plane.stopCurrentTask(keep));
+    }
+}
+
 TEST_CASE("the Rook/Umbra request: inspected, proposed, waited on, approved, one undo",
           "[directing][agent][integration][benchmark]") {
     Session s;

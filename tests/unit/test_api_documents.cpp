@@ -6,6 +6,7 @@
 // Composition::fromJson, Engine::setCompositionJson, parameter overrides, transaction snapshots and rollback. Each
 // TEST_CASE below names the arm it covers.
 
+#include "ai/agent_roles.hpp"
 #include "ai/tool_api.hpp"
 #include "api/describe.hpp"
 #include "api/session.hpp"
@@ -920,4 +921,57 @@ TEST_CASE("project.changes answers one page that names every sort of change, wit
     const auto stones = rig.ok("project.changes", json{{"target", "nodes/stone_299"}, {"limit", 500}}, tx);
     CHECK(stones.result.at("matches").get<std::size_t>() == stones.result.at("changes").size());
     CHECK_FALSE(stones.result.at("changes").empty());
+}
+
+// ---- document.read: one value of the document --------------------------------------------------------------------
+
+TEST_CASE("document.read answers the values at pointers of the scene as it is in memory", "[api][documents][read]") {
+    Rig rig("read");
+    rig.column();
+    rig.patch(json::array({{{"op", "add"}, {"path", "/lights"}, {"value", json::array({kRim})}}})); // not saved
+    const auto index = std::to_string(rig.nodeIndex("column"));
+    const auto r = rig.ok("document.read", json{{"pointers", {"/lights/0/intensity", "/nodes/" + index + "/name"}}});
+    checkOutput(*rig.s, "document.read", r);
+    const json& values = r.result.at("values");
+    REQUIRE(values.size() == 2);
+    CHECK(values[0].at("found") == true);
+    CHECK(values[0].at("value").get<double>() == Catch::Approx(40.0));
+    CHECK(values[1].at("value") == "column");
+
+    // A wrong pointer: the nearest key that exists, and the keys at that level. The call still answers the others.
+    const auto wrong = rig.ok("document.read", json{{"pointers", {"/lights/0/intensty", "/lights/7", "/lights/0/name"}}});
+    const json& miss = wrong.result.at("values")[0];
+    CHECK(miss.at("found") == false);
+    CHECK(miss.at("nearest") == "/lights/0/intensity");
+    CHECK(contains(miss.at("keys"), "color"));
+    CHECK(wrong.result.at("values")[1].at("found") == false);
+    CHECK(wrong.result.at("values")[1].at("length") == 1);
+    CHECK(wrong.result.at("values")[2].at("value") == "rim");
+
+    CHECK(code(rig.call("document.read", json{{"pointers", {"lights"}}})) == "INVALID_ARGUMENTS");
+    CHECK(rig.ok("document.read", json{{"pointers", {"/transport"}}, {"document", "project"}})
+              .result.at("values")[0]
+              .contains("found"));
+    CHECK(ai::roleMayCall("art", "document.read", rig.s->tools()));
+}
+
+TEST_CASE("document.read shortens a long value and says how to go deeper", "[api][documents][read]") {
+    Rig rig("readlong");
+    rig.column();
+    json ops = json::array({{{"op", "add"}, {"path", "/lights"}, {"value", json::array()}}});
+    for (int i = 0; i < 80; ++i) {
+        json light = kRim;
+        light["name"] = "rim" + std::to_string(i);
+        ops.push_back({{"op", "add"}, {"path", "/lights/-"}, {"value", light}});
+    }
+    REQUIRE(rig.patch(ops).success);
+    const auto r = rig.ok("document.read", json{{"pointers", {"/lights", ""}}});
+    const json& lights = r.result.at("values")[0];
+    CHECK(lights.at("shortened") == true);
+    CHECK(lights.at("length") == 80);
+    CHECK(contains(lights.at("names"), "rim79"));
+    CHECK(r.result.at("values")[1].at("shortened") == true);
+    CHECK(r.result.at("values")[1].at("value").contains("lights"));
+    CHECK(r.result.dump().size() < 12000);
+    CHECK(rig.ok("document.read", json{{"pointers", {"/lights/79/name"}}}).result.at("values")[0].at("value") == "rim79");
 }

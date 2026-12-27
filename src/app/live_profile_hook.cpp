@@ -115,7 +115,7 @@ public:
         nlohmann::json out = result_;
         out["summary"] = fmt::format("{} ({} candidate(s))", result_.value("status", std::string("?")),
                                      result_.contains("candidates") ? result_["candidates"].size() : 0);
-        out["contended"] = "the editor was rendering while this ran: the GPU was shared";
+        out["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
         const std::vector<std::string> levers = leversToApply(out);
         if (apply_ != ai::ProfileRequest::Apply::None) {
             out["applying"] = levers;

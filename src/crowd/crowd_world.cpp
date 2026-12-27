@@ -1159,8 +1159,21 @@ std::int64_t CrowdWorld::advanceToStep(std::int64_t target) {
             reset();
         }
     }
+    if (replayWindow_ > 0.0) {
+        const auto most = static_cast<std::int64_t>(std::llround(replayWindow_ * kStepsPerSecond));
+        if (target - state_.step > most) {
+            reset();
+            state_.step = target - most;
+        }
+    }
     std::int64_t ran = 0;
-    while (state_.step < target) {
+    // A frame of play is a step or a few and is not a replay: it runs whole, and is not counted.
+    constexpr int kPlayed = 8;
+    core::ReplayControl* const control = target > state_.step + kPlayed ? replayControl_ : nullptr;
+    if (control != nullptr) {
+        core::replayBegins(control, static_cast<std::uint64_t>(target - state_.step));
+    }
+    while (state_.step < target && core::replayProceeds(control)) {
         stepOnce();
         ++ran;
     }

@@ -20,6 +20,7 @@
 //
 // Colour is (1, 0.97, 0.92) on both, so colour is deliberately *not* what any arm turns on.
 
+#include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "core/json_keys.hpp"
 #include "core/time.hpp"
@@ -367,6 +368,154 @@ TEST_CASE("An authored light rides the node it names", "[scene][lights]") {
     attached->comp->updateBehaviour(time, attached->bus);
     attached->comp->update(time);
     CHECK(attached->light("lamp")->intensity == Approx(0.0f));
+}
+
+TEST_CASE("A route on a light that rides a node changes the light", "[scene][lights][parameters][adr3355]") {
+    // The riding pass placed the light and then wrote the authored intensity over what the parameters had just said.
+    const json body{{"nodes", json::array({json{{"name", "carrier"}, {"kind", "orb"}, {"position", {7.0, 0.0, 0.0}}}})},
+                    {"lights", json::array({json{{"name", "riding"}, {"type", "point"}, {"intensity", 5.0},
+                                                 {"range", 10.0}, {"node", "carrier"}},
+                                            json{{"name", "loose"}, {"type", "point"}, {"intensity", 5.0},
+                                                 {"range", 10.0}}})}};
+    auto built = buildScene(writeScene("riding-routed", body));
+    const signals::SignalId lift = built->bus.declare("test.lift", 0.0f, 1.0f);
+    for (const char* target : {"lights/riding/intensity", "lights/loose/intensity"}) {
+        params::ModRoute route;
+        route.source = "test.lift";
+        route.target = target;
+        route.op = params::ModOp::Add;
+        route.amount = 10.0f;
+        built->modulator.addRoute(route);
+    }
+    params::ModRoute move;
+    move.source = "test.lift";
+    move.target = "lights/riding/position";
+    move.op = params::ModOp::Add;
+    move.amount = 2.0f;
+    built->modulator.addRoute(move);
+    built->modulator.bind(built->bus, built->parameters);
+    const auto step = [&](std::uint64_t frame) {
+        FrameTime time;
+        time.renderTime = static_cast<double>(frame) / 60.0;
+        time.deltaTime = 1.0 / 60.0;
+        time.frameIndex = frame;
+        built->bus.set(lift, 1.0f);
+        built->parameters.resetFinals();
+        built->modulator.applyRoutes(built->bus, built->parameters, time.deltaTime);
+        built->comp->update(time);
+    };
+    step(1);
+    CHECK(built->light("loose")->intensity == Approx(15.0f)); // the control: this one always worked
+    CHECK(built->light("riding")->intensity == Approx(15.0f));
+    CHECK(built->light("riding")->position.x == Approx(9.0f));
+    // A hidden node's light still goes out, whatever is routed to it, and comes back.
+    auto* visible = built->parameters.findAs<bool>("nodes/carrier/visible");
+    REQUIRE(visible != nullptr);
+    visible->setBase(false);
+    step(2);
+    CHECK(built->light("riding")->intensity == Approx(0.0f));
+    visible->setBase(true);
+    step(3);
+    CHECK(built->light("riding")->intensity == Approx(15.0f));
+}
+
+TEST_CASE("A route switches a light and its shadows on and off", "[scene][lights][parameters][adr3355]") {
+    const json body{{"nodes", json::array()},
+                    {"lights", json::array({json{{"name", "dark"}, {"type", "point"}, {"intensity", 5.0},
+                                                 {"range", 10.0}, {"enabled", false}, {"castsShadow", false}}})}};
+    auto built = buildScene(writeScene("routed-switches", body));
+    const signals::SignalId on = built->bus.declare("test.on", 0.0f, 1.0f);
+    const auto add = [&](const char* target, params::ModOp op, float amount) {
+        params::ModRoute route;
+        route.source = "test.on";
+        route.target = target;
+        route.op = op;
+        route.amount = amount;
+        built->modulator.addRoute(route);
+    };
+    add("lights/dark/enabled", params::ModOp::Add, 1.0f);
+    add("lights/dark/castsShadow", params::ModOp::Add, 1.0f);
+    built->modulator.bind(built->bus, built->parameters);
+    const auto step = [&](std::uint64_t frame, float value) {
+        FrameTime time;
+        time.renderTime = static_cast<double>(frame) / 60.0;
+        time.deltaTime = 1.0 / 60.0;
+        time.frameIndex = frame;
+        built->bus.set(on, value);
+        built->parameters.resetFinals();
+        built->modulator.applyRoutes(built->bus, built->parameters, time.deltaTime);
+        built->comp->update(time);
+    };
+    step(1, 1.0f);
+    CHECK(built->light("dark")->enabled);
+    CHECK(built->light("dark")->castsShadow);
+    step(2, 0.0f);
+    CHECK_FALSE(built->light("dark")->enabled);
+    CHECK_FALSE(built->light("dark")->castsShadow);
+}
+
+TEST_CASE("Play, scrub and the live view draw the same keyed lights", "[scene][lights][adr3355]") {
+    // Through the engine: what a render or a capture steps (offline, from 0), what a scrub lands on, and the live view.
+    const fs::path scene = writeScene(
+        "keyed-riding",
+        json{{"nodes", json::array({json{{"name", "carrier"}, {"kind", "orb"}}})},
+             {"lights", json::array({json{{"name", "riding"}, {"type", "point"}, {"intensity", 0.0}, {"range", 10.0},
+                                          {"node", "carrier"}},
+                                     json{{"name", "dark"}, {"type", "point"}, {"intensity", 5.0}, {"range", 10.0},
+                                          {"enabled", false}}})}});
+    const fs::path project = scratchDir() / "keyed-riding.json";
+    {
+        app::Engine engine(app::EngineMode::Offline);
+        REQUIRE(engine.loadComposition(scene).has_value());
+        REQUIRE(engine.saveProject(project).has_value());
+    }
+    json doc = json::parse(std::ifstream(project));
+    const auto track = [](const char* target, double value) {
+        return json{{"target", target},
+                    {"component", -1},
+                    {"enabled", true},
+                    {"timeBase", "seconds"},
+                    {"mode", "replace"},
+                    {"keys", json::array({json{{"time", 0.0}, {"value", {value}}, {"interp", "linear"}},
+                                          json{{"time", 9.0}, {"value", {value}}, {"interp", "linear"}}})}};
+    };
+    doc["timeline"]["tracks"] =
+        json::array({track("lights/riding/intensity", 20.0), track("lights/dark/enabled", 1.0)});
+    std::ofstream(project) << doc.dump(1);
+
+    const auto drawn = [](app::Engine& engine, const char* name) -> const scene::PunctualLight& {
+        for (const scene::PunctualLight& l : engine.composition()->scene().lights) {
+            if (l.name == name) {
+                return l;
+            }
+        }
+        FAIL("no light " << name);
+        std::abort();
+    };
+    for (const auto mode : {app::EngineMode::Offline, app::EngineMode::Live}) {
+        INFO((mode == app::EngineMode::Live ? "live" : "offline"));
+        app::Engine engine(mode);
+        REQUIRE(engine.loadProject(project).has_value());
+        FixedStepClock clock(60.0);
+        const auto run = [&](int frames) {
+            for (int f = 0; f < frames; ++f) {
+                engine.update(engine.tick(clock));
+            }
+        };
+        const auto check = [&](const char* when) {
+            INFO(when);
+            CHECK(drawn(engine, "riding").intensity == Approx(20.0f));
+            CHECK(drawn(engine, "dark").enabled);
+        };
+        run(60);
+        check("played");
+        engine.seekSeconds(4.0);
+        run(1);
+        check("scrubbed forward");
+        engine.seekSeconds(0.5);
+        run(1);
+        check("scrubbed back");
+    }
 }
 
 TEST_CASE("A malformed authored light fails the file rather than vanishing", "[scene][lights]") {

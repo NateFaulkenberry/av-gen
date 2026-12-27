@@ -26,6 +26,7 @@
 //
 //     "reactions": [ { "signal": "audio.bass", "target": "parts/Lamp/emissiveGain", "depth": 3 } ]
 
+#include "core/replay_control.hpp"
 #include "core/rng.hpp"
 #include "entity/airborne.hpp"
 #include "entity/locomotion_plan.hpp"
@@ -934,6 +935,9 @@ struct SeekBudget {
     // The grid's rate when the caller has one (the render's fps): instants are spelled k / rate, as the film's clock
     // spells them, which is not k * (1 / rate) at a rate like 30000/1001. 0 keeps the step's own spelling.
     double rate = 0.0;
+    // Asked at every replayed step (ADR-3352, ADR-3354): it can stop the replay where it is, for a caller that is throwing
+    // the world away, or hold it, and says how far it is. Null: it runs to its end.
+    core::ReplayControl* control = nullptr;
     // The live editor's ceiling since ADR-700, raised from ADR-273's 180,000. That number bought
     // "the whole ninety-second window for up to 33 bodies"; with the window retired, the question
     // is instead whether a first scrub with no checkpoint yet can replay the whole film exactly.

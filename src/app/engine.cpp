@@ -259,7 +259,9 @@ public:
         if (!onGrid) {
             last = static_cast<std::uint64_t>(std::floor(exactSteps));
         }
-        for (std::uint64_t k = 0; k <= last; ++k) {
+        const std::uint64_t first = engine_.firstReplayed(last, 1.0 / dt);
+        core::replayBegins(engine_.replayControl_, last + 1 - first);
+        for (std::uint64_t k = first; k <= last && core::replayProceeds(engine_.replayControl_); ++k) {
             build(instant(k), k == 0 ? 0.0 : instant(k) - instant(k - 1));
         }
         if (!onGrid) {
@@ -665,6 +667,9 @@ void Engine::ensureControlSource() {
     auto* control = dynamic_cast<signals::ControlSource*>(existing);
     for (const auto& channel : controlHub_.map().channels()) {
         control->addChannel(channel.name, channel.event);
+        if (channel.bound) {
+            control->setEventChannel(channel.name, channel.event); // ADR-3321: a saved kind may be wrong
+        }
         if (!channel.event) {
             control->setRest(channel.name, channel.rest); // ADR-1612 (0 when undeclared: as before)
         }
@@ -1951,6 +1956,7 @@ void Engine::newComposition() {
     comp->attach(params_, modulator_);
     compositionPath_.clear();
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document
+    sceneFileAhead_ = false;
     installController(std::move(comp));
     if (auto r = reapplyEnvironment(); !r) {
         log::warn("environment: {}", r.error().message);
@@ -1975,6 +1981,7 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const
     ++projectGeneration_; // ADR-1390: a scene opened on its own replaces the world as a project does
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the composition is what the file says
+    sceneFileAhead_ = false;
     auto installed = installComposition(std::move(*comp));
     const std::size_t released = registry_.releaseUnused();
     if (released > 0) {
@@ -2016,6 +2023,7 @@ Result<void> Engine::setCompositionJson(const nlohmann::json& document) {
     const scene::ViewportView keepView =
         composition() != nullptr ? composition()->viewportView() : scene::ViewportView{};
     auto installed = installComposition(std::move(*comp));
+    captureSceneOwnedOrigins(); // the document may name other settings than the one it replaces
     if (scene::Composition* now = composition(); now != nullptr) {
         now->setViewportView(keepView);
         if (keepViewpoint) {
@@ -2121,6 +2129,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     }
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file now holds the document
+    sceneFileAhead_ = false;
     sceneHoldsItsValues();
     return {};
 }
@@ -3137,11 +3146,15 @@ void Engine::replayComposition(double seconds, ReplaySignals* signalReplay) {
             ~ReplayedCues() { composition.setClipCueSource({}); }
         } const replayedCues{*composition};
         composition->setClipCueSource(seq::replayedCues(sequence_, sequenceReport_.events.clips, *composition));
+        const bool windowed = replayWindow_ > 0.0 && seconds > replayWindow_; // ADR-3352
+        composition->navigatedCrowd().setReplayWindow(replayWindow_);
+        composition->navigatedCrowd().setReplayControl(replayControl_);
         composition->seekWithDirector(seconds, params_,
-                                      entity::SeekBudget{.maxSeconds = 90.0,
+                                      entity::SeekBudget{.maxSeconds = windowed ? replayWindow_ : 90.0,
                                                          .maxBodySteps = seekBodyStepBudget_,
-                                                         .mode = seekMode,
-                                                         .rate = seekRate_},
+                                                         .mode = windowed ? entity::SeekMode::Window : seekMode,
+                                                         .rate = seekRate_,
+                                                         .control = replayControl_},
                                       seekStep_, signalReplay); // ADR-2239: the play's grid
     }
     // Skinning has its own "a frame ago", and a seek makes that sentence false: the joints were
@@ -3218,7 +3231,9 @@ void Engine::seekSeconds(double seconds) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the
     // latency harness either sees it or is not a latency harness. Zero unless --latency-inject asked.
-    core::applyInjectedDelayForOpenInteraction();
+    if (!offMainThread_) {
+        core::applyInjectedDelayForOpenInteraction();
+    }
     // TEMPORARY (ui-responsiveness phase 2): every seek, wherever it came from.
     ++probe2::frame().seeks;
     const probe2::Add probeSeek(probe2::frame().seekMs);
@@ -3355,7 +3370,9 @@ void Engine::seekSeconds(double seconds) {
             probe.withoutRoutes();
             probe.reset();
             const auto frames = static_cast<std::uint64_t>(std::floor(std::max(seconds, 0.0) * fps + 1e-6));
-            for (std::uint64_t k = 0; k <= frames; ++k) {
+            const std::uint64_t first = firstReplayed(frames, fps);
+            core::replayBegins(replayControl_, frames + 1 - first);
+            for (std::uint64_t k = first; k <= frames && core::replayProceeds(replayControl_); ++k) {
                 const double now = static_cast<double>(k) / fps;
                 probe.build(now, k == 0 ? 0.0 : 1.0 / fps);
                 palette_.step(now, probe.bus(), true);
@@ -3383,7 +3400,9 @@ void Engine::seekSeconds(double seconds) {
     seekPending_ = false;
     // T3 for the interaction log: the authoritative state has changed. Everything above this line
     // is what a scrub costs, and the log's `input->ack` minus this is where it went.
-    core::interactions().markModel();
+    if (!offMainThread_) {
+        core::interactions().markModel();
+    }
 }
 
 // ADR-1168: the control layer, replayed. What a play from zero does to the sources, the scene states and the routes
@@ -3779,7 +3798,9 @@ void Engine::replayControl(double target) {
     replay.reset();
     modulator_.resetState();
     sources_.reset();
-    states_.reset(params_, presets_, 0.0, &runWrites_);
+    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
+    const std::uint64_t from = firstReplayed(frames, fps);
+    states_.reset(params_, presets_, static_cast<double>(from) / fps, &runWrites_);
     signals::SignalBus scratch = bus_;
     // The finals a step must reset are the ones the routes write (everything else is never moved off its base by
     // this replay); resetting all ~4,000 of them every step was a third of the replay's cost.
@@ -3804,10 +3825,10 @@ void Engine::replayControl(double target) {
         }
     }
     std::vector<std::vector<float>> sourceKnobs;
-    const auto frames = static_cast<std::uint64_t>(std::floor(std::max(target, 0.0) * fps + 1e-6));
     // Through the frame at the target itself: the landing update that follows a seek runs at dt 0 (a render's first
     // tick after its seek), so it re-derives the outputs without stepping any integral, timer or transition again.
-    for (std::uint64_t k = 0; k <= frames; ++k) {
+    core::replayBegins(replayControl_, frames + 1 - from);
+    for (std::uint64_t k = from; k <= frames && core::replayProceeds(replayControl_); ++k) {
         const double now = static_cast<double>(k) / fps;
         const double dt = k == 0 ? 0.0 : 1.0 / fps;
         replay.build(now, dt);
@@ -6313,7 +6334,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     // Note what this implies and do not paper over it: a UI edit happens inside `ui.build`, which
     // runs after this, so the evaluated consequence of an edit is always one frame later than the
     // edit. That one frame is real and belongs in `input->final visual`.
-    if (!seekPending_) {
+    if (!seekPending_ && !offMainThread_) {
         core::interactions().markPresentation();
     }
     const auto end = std::chrono::steady_clock::now();

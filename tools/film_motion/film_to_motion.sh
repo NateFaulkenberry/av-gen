@@ -9,5 +9,5 @@ umask 077; T=$(mktemp -d "$D/.take.XXXXXX"); trap 'rm -rf "$T"' EXIT; export WAR
 off() { sandbox-exec -p '(version 1)(allow default)(deny network*)' "$@"; }
 mkdir "$T/frames"; ffmpeg -loglevel error -i "$V" -an -r 30 -pix_fmt yuv420p -c:v libx264 -crf 10 "$T/take.mp4"; ffmpeg -loglevel error -i "$T/take.mp4" "$T/frames/%06d.png"
 off "$D/people" "$T/frames" "$T/people.json"
-off "$D/env/bin/python" "$H/read_take.py" "$D" "$T/take.mp4" "$T/people.json" "$T/joints.npz"
+off "$D/env/bin/python" "$H/read_take.py" "$D/weights" "$D/body" "$T/take.mp4" "$T/people.json" "$T/joints.npz"
 "$D/env/bin/python" "$H/to_bvh.py" "$T/joints.npz" "$T/motion.bvh"; mv "$T/motion.bvh" "$O"; echo "DONE $O"

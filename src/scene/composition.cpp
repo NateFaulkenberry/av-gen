@@ -20,7 +20,9 @@
 #include "assets/mesh_lod.hpp"
 #include "entity/gait.hpp"
 #include "entity/obstacles.hpp"
+#include "contact/feet.hpp"
 #include "scene/camera.hpp"
+#include "scene/first_step.hpp"
 #include "scene/mesh_generators.hpp"
 #include "scene/asset_parts.hpp"
 #include "scene/material_optics.hpp"
@@ -3495,11 +3497,40 @@ void readFootContact(const SkinnedRig& rig, PoseLayer& layer, double time) {
 }
 } // namespace
 
+bool Composition::AnimationSink::placeFirstStep(CompositionNode& node) {
+    const bool wanted = entity_.desc().gait.firstStep;
+    bool any = false;
+    for (const RigId id : node.rigs) {
+        if (id >= owner_.scene_.rigs.size()) {
+            continue;
+        }
+        SkinnedRig& rig = owner_.scene_.rigs[id];
+        if (!wanted) {
+            rig.firstStep.reset();
+            continue;
+        }
+        if (!rig.valid()) {
+            continue;
+        }
+        if (rig.firstStep == nullptr) {
+            const std::array<std::string, 2> walks{entity_.clipFor(entity::Activity::Walk), entity_.clipFor(entity::Activity::Run)};
+            rig.firstStep = std::make_shared<const FirstStep>(
+                findFirstStep(rig.skeleton, rig.clips, rig.player.states(), contact::footJoints(rig.skeleton), walks));
+        }
+        if (rig.firstStep->usable()) {
+            rig.firstStepWorld = owner_.nodeWorldTransform(node).matrix();
+            any = true;
+        }
+    }
+    return any;
+}
+
 void Composition::AnimationSink::driveLayers(const entity::LocomotionState& state) {
     CompositionNode* node = owner_.findNode(node_);
     if (node == nullptr || node->rigs.empty()) {
         return;
     }
+    placeFirstStep(*node);
 
     // ---- Phase B: the base pose, when this body opted in ----------------------------------------
     //
@@ -4404,6 +4435,7 @@ public:
         struct Rig {
             AnimationPlayer::Clock clock;
             std::vector<PoseLayer::StanceMemory> stances; // the locking layers', in order
+            std::optional<FirstStepMemory> firstStep;     // ADR-3253: where the feet stood when the walk began
             double posedAt = -1.0;
         };
         struct Node {
@@ -4473,6 +4505,7 @@ public:
             for (const RigSlot& r : slot.rigs) {
                 SkinnedRig& rig = comp_.scene_.rigs[r.id];
                 rig.player.resetClock();
+                rig.firstStepMemory = {};
                 if (!moving_) {
                     continue;
                 }
@@ -4530,7 +4563,24 @@ public:
                 rig.posedByReplay = true;
             }
         }
-        if (writeOffsets) {
+        // ADR-3253: where the feet stand on the step a walk begins, and on the one that lifts the planted foot, which nothing after
+        // them can say.
+        bool placed = writeOffsets;
+        for (Slot& slot : slots_) {
+            for (RigSlot& r : slot.rigs) {
+                SkinnedRig& rig = comp_.scene_.rigs[r.id];
+                if (slot.sink == nullptr || !rig.enabled || !rig.firstStepRemembers(now, rig.rateFor(0.0f)) || !slot.sink->entity().active()) {
+                    continue;
+                }
+                if (!offsetsApplied && !placed) {
+                    comp_.entityWorld_.applyAllOffsets();
+                    placed = true;
+                }
+                slot.sink->placeFirstStep(*slot.node);
+                rig.rememberFirstStep(now, rig.rateFor(0.0f));
+            }
+        }
+        if (placed) {
             params.resetFinals();
         }
     }
@@ -4549,6 +4599,9 @@ public:
                 Memory::Rig& kept = node.rigs.emplace_back();
                 kept.clock = rig.player.clock();
                 kept.posedAt = r.posedAt;
+                if (rig.firstStepMemory.on) {
+                    kept.firstStep = rig.firstStepMemory;
+                }
                 for (const PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance()) {
                         kept.stances.push_back(layer.stance);
@@ -4578,6 +4631,7 @@ public:
                 const Memory::Rig& kept = memory.nodes[i].rigs[k];
                 rig.player.setClock(kept.clock);
                 r.posedAt = kept.posedAt;
+                rig.firstStepMemory = kept.firstStep.value_or(FirstStepMemory{});
                 std::size_t n = 0;
                 for (PoseLayer& layer : rig.layers.layers()) {
                     if (layer.locksStance() && n < kept.stances.size()) {
@@ -4600,7 +4654,7 @@ public:
             mix(slot.sink != nullptr ? slot.sink->chainKey() : 0);
             for (const RigSlot& r : slot.rigs) {
                 mix(r.id);
-                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u));
+                mix((r.stance ? 1u : 0u) | (r.lagging ? 2u : 0u) | (comp_.scene_.rigs[r.id].firstStep != nullptr ? 4u : 0u));
             }
         }
         return base ^ (h + 0x9e3779b97f4a7c15ull + (base << 6) + (base >> 2));
@@ -4628,6 +4682,9 @@ private:
         Slot slot;
         slot.node = node;
         slot.sink = sink;
+        if (sink != nullptr) {
+            sink->placeFirstStep(*node);
+        }
         for (const RigId id : node->rigs) {
             if (id >= comp_.scene_.rigs.size()) {
                 continue;
@@ -5288,6 +5345,26 @@ bool Composition::takeInPlace(const nlohmann::json& from, const nlohmann::json& 
 }
 
 std::string Composition::groundProgramName(const std::string& terrain) { return terrainGroundProgramName(terrain); }
+
+std::optional<std::string> Composition::tintWithoutEffect(const std::string& name) const {
+    const CompositionNode* node = findNode(name);
+    if (node == nullptr || node->kind != NodeKind::Terrain) {
+        return std::nullopt;
+    }
+    // The generated ground (from maps or biome colours) always writes the base colour; an authored program may not.
+    bool programColours = node->terrainMaterial.program.empty() &&
+                          (!node->materialTextures.empty() || !node->worldMap.biomes.empty());
+    for (const MaterialProgram& p : materialPrograms_) {
+        programColours = programColours || (p.name == node->terrainMaterial.program && p.baseColorRegister >= 0);
+    }
+    if (!programColours) {
+        return std::nullopt;
+    }
+    return fmt::format("the tint of '{}' has no effect: this terrain's ground takes its colour from a material program "
+                       "(its ground and rock maps, its biome colours or an authored program). Change those to change "
+                       "its colour.",
+                       name);
+}
 
 void Composition::removeGroundProgram(const std::string& terrain) { eraseMaterialProgram(terrainGroundProgramName(terrain)); }
 
@@ -12690,7 +12767,8 @@ void Composition::applyParameters() {
             continue;
         }
         PunctualLight& live = scene_.lights[lightIndex];
-        live.enabled = rest.enabled;
+        // ADR-3355: final values, the switches too -- `rest` holds the base, for the save.
+        live.enabled = p.enabled != nullptr ? p.enabled->value() : rest.enabled;
         // ADR-1042: a light another journey chapter owns is off while the camera is elsewhere.
         if (journey_ && journey_->size() > 1 &&
             !journey_->lightActive(authoredLightId(authoredLights_[i]), journeyCameraDistance())) {
@@ -12723,8 +12801,8 @@ void Composition::applyParameters() {
         live.position = p.position != nullptr ? p.position->value() : rest.position;
         live.temperature = p.temperature != nullptr ? p.temperature->value() : rest.temperature;
         live.tint = p.tint != nullptr ? p.tint->value() : rest.tint;
-        live.castsShadow = rest.castsShadow;
-        live.contactShadow = rest.contactShadow;
+        live.castsShadow = p.castsShadow != nullptr ? p.castsShadow->value() : rest.castsShadow;
+        live.contactShadow = p.contactShadow != nullptr ? p.contactShadow->value() : rest.contactShadow;
         live.volumetricShadow = rest.volumetricShadow; // ADR-2214
         live.angularRadius = rest.angularRadius;       // ADR-2491
         live.shadowBias = p.shadowBias != nullptr ? p.shadowBias->value() : rest.shadowBias;
@@ -12761,12 +12839,19 @@ void Composition::applyParameters() {
         const AuthoredLight& a = authoredLights_[i];
         PunctualLight& light = scene_.lights[lightIndex];
         const Transform& world = ranges_[nodeIndex].world;
-        light.position = transformPoint(world, a.light.position);
-        light.direction = transformDirection(world, a.light.direction);
+        // ADR-3355: from the values just applied above, in the node's frame, so a route or a key on a riding light
+        // still moves it; the authored ones only where there is no parameter to have applied.
+        const bool applied = i < authoredLightParams_.size();
+        light.position = transformPoint(world, applied ? light.position : a.light.position);
+        light.direction = transformDirection(world, applied ? light.direction : a.light.direction);
         light.up = transformDirection(world, a.light.up);
         // A hidden node's light goes out with it, which is what hiding a lamp means -- the same
         // rule, in the same words, as the asset lights ten lines up.
-        light.intensity = nodeVisible(*nodes_[nodeIndex]) ? a.light.intensity : 0.0f;
+        if (!nodeVisible(*nodes_[nodeIndex])) {
+            light.intensity = 0.0f;
+        } else if (!applied) {
+            light.intensity = a.light.intensity;
+        }
     }
 
     // Own material programs: finals into the scene copies.

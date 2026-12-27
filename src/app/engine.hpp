@@ -70,6 +70,8 @@
 #include "signals/signal_bus.hpp"
 #include "signals/source.hpp"
 
+#include <mutex>
+#include <atomic>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -79,6 +81,7 @@
 #include <utility>
 #include <memory>
 #include <optional>
+#include "core/replay_control.hpp"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -276,6 +279,43 @@ public:
     // timeline, plus the asset references (audio, scene, environment) that make a project a
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
+
+    // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
+    // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
+    struct SceneLive {
+        bool present = false; // there is a composition that is not carried inline
+        nlohmann::json effects, heroes, nodes, lights, cameras, staging;
+    };
+    static void addSceneOverlays(nlohmann::json& project, const SceneLive& live, const nlohmann::json& sceneFile);
+
+    // ADR-3351: what an autosave writes. Built here, on the engine's thread, and turned to text and written elsewhere.
+    // Nothing is adopted: the project stays unsaved, and the next save writes the scene file again.
+    struct AutosaveDocument {
+        std::filesystem::path target;
+        nlohmann::json document;
+    };
+    struct AutosaveSnapshot {
+        std::vector<AutosaveDocument> documents; // the scene first when it would be rewritten, then the project
+        SceneLive live;                          // to be added to the project document against the scene
+        // The scene file to read for that, and to check is readable. Empty: none, or compare with documents.front().
+        std::filesystem::path sceneFile;
+    };
+    // The files a save of the open project would replace. Fails when a save could not simply replace them. Reads no file
+    // that grows with the scene: the caller reads `sceneFile` off the frame.
+    [[nodiscard]] Result<AutosaveSnapshot> autosaveDocuments();
+    // The project as `writeProjectCopy` would write it to `at`, taken the same way.
+    [[nodiscard]] AutosaveSnapshot recoveryDocument(const std::filesystem::path& at);
+    // After loading a recovery copy: the session is the project `project`, with unsaved changes.
+    void adoptRecovered(const std::filesystem::path& project);
+    // Told just before unsaved changes are dropped on purpose (Don't Save), so that what autosave wrote can be put back.
+    std::function<void()> onDiscardUnsaved;
+    // Held while the project's files are written, by a save and by an autosave's thread. `writes` moves whenever the
+    // session's files are read or written, so a write prepared before that is dropped.
+    struct FileGuard {
+        std::recursive_mutex mutex;
+        std::atomic<std::uint64_t> writes{0};
+    };
+    [[nodiscard]] const std::shared_ptr<FileGuard>& fileGuard() const { return fileGuard_; }
     // ADR-2170: what a save writes besides the project file. A project names its scene file by reference and
     // records only the session's node set, lights, heroes, effects, cameras and staging against it, plus the
     // parameter values; a scene edited as a DOCUMENT (`document.patch`: the background, a node's material, any key)
@@ -1423,6 +1463,19 @@ public:
     // checkpoints (they were taken on the other grid).
     void setSeekFrameRate(double fps);
     [[nodiscard]] double seekStepSeconds() const { return seekStep_; }
+    // ADR-3352: the most a seek may replay before its target, for a preview hours in. 0 (the default): everything from 0,
+    // which is what makes a seek land where a play does. With a window the characters, the crowd, the signals and the
+    // routes start that many seconds back, so what builds up over time is approximate there. A target inside the window
+    // is exact.
+    void setReplayWindow(double seconds) { replayWindow_ = seconds > 0.0 ? seconds : 0.0; }
+    [[nodiscard]] double replayWindow() const { return replayWindow_; }
+    // Asked at every step of a seek's replay: it can hold it, or stop it where it is, and says how far it is. A stopped one
+    // is for an engine about to be thrown away (a cancelled render): what it holds then is no moment of the piece. Must
+    // outlive the engine's seeks.
+    void setReplayControl(core::ReplayControl* control) { replayControl_ = control; }
+    // ADR-3354: this engine is worked by a thread that is not the window's. It then leaves the interface's latency log
+    // alone, which is the window's thread's only.
+    void setOffMainThread(bool on) { offMainThread_ = on; }
     // ADR-2393 (on ADR-2239): whether a seek's replay rebuilds route `r`'s chain (its source is a pure function of the
     // instant), so the route's value in the frames after a seek is the one a render from 0 has. A route this says no
     // to (a control, an entity, an envelope or a random source) is reset by the seek and keeps the statistical tier.
@@ -1946,6 +1999,14 @@ private:
     std::vector<std::pair<std::string, signals::SignalId>> stagingSignals_;
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
     double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
+    double replayWindow_ = 0.0;       // ADR-3352
+    core::ReplayControl* replayControl_ = nullptr;
+    bool offMainThread_ = false;
+    // The first of the frames 0..last, at `rate` a second, that a replay to `last` runs.
+    [[nodiscard]] std::uint64_t firstReplayed(std::uint64_t last, double rate) const {
+        const auto most = static_cast<std::uint64_t>(replayWindow_ * rate + 0.5);
+        return replayWindow_ > 0.0 && last > most ? last - most : 0;
+    }
     double seekStep_ = 1.0 / 60.0;    // ADR-2239: the seek replay's grid (setSeekFrameRate)
     // ADR-3238: the events the scene's contact rules send, published as the staging beats are.
     struct ContactSignalId {
@@ -2015,6 +2076,9 @@ private:
     // every parameter's origin is its value now.
     void resetProjectBasis();
     void captureParameterOrigins();
+    // Post, temporal and camera settings stay on screen when the scene is replaced, so their value then is not the
+    // scene's. What the scene owns of them is their default, or what its own post block names.
+    void captureSceneOwnedOrigins();
     std::uint64_t originsPinnedAt_ = 0; // ADR-3244: ParameterSet::registrations() when every parameter last had an origin
     // ADR-2154.
     ProjectRevisions revisions_;
@@ -2064,6 +2128,8 @@ private:
         std::map<std::string, nlohmann::json> removed;
     };
     SceneDocumentEdit sceneEdit_;
+    bool sceneFileAhead_ = false; // ADR-3351: an autosave wrote the scene file, so a save must write it again
+    std::shared_ptr<FileGuard> fileGuard_ = std::make_shared<FileGuard>();
     // ADR-3278: why a project saved now would not find its scene (the file is gone, or is not one); empty when it would.
     [[nodiscard]] std::string sceneFileProblem() const;
     // ADR-3278: the folders this session's scene was written from before a save moved it, with where each file it named
@@ -2088,7 +2154,9 @@ private:
     params::RunWrites runWrites_;
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
-    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy);
+    // With `live`, the scene comparison is left to the caller: its live side is put there and no scene file is read.
+    [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy,
+                                                     SceneLive* live = nullptr);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced
     // ADR-902. At the end of a project load: every dead or hazardous route, track and effect,
     // logged once (the modulator's log-once set, shared with its bind), and every dead one added to

@@ -2255,6 +2255,10 @@
           "node": {
             "description": "With `node`: {node, onScreen, frame {left, right, top, bottom} (0..1 from the top-left), pixels?, rectangleFrom, heightFraction, distance, radius, ...}"
           },
+          "note": {
+            "description": "Said when `time` is more than 10 minutes in and the frame was worked out from the last 60 seconds",
+            "type": "string"
+          },
           "visible": {
             "description": "Without `node`: what is visible",
             "items": {
@@ -2912,7 +2916,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or colour. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked.",
+      "description": "Set a parameter's base value. Accepts a number for a scalar, or an array with one entry per component for a vector or colour. Values outside the parameter's hard range are clamped and the result says so. If a timeline track or a modulation route is overwriting this value every frame, the result says that too -- a set that is silently overridden looks exactly like a set that worked. To set several parameters, make one environment.set call with {values: {path: value}} (it takes any parameter path) instead of many of these.",
       "domain": "parameter",
       "inputSchema": {
         "additionalProperties": false,
@@ -2958,6 +2962,10 @@
           },
           "value": {
             "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "warning": {
+            "description": "Why the value set will not show",
+            "type": "string"
           }
         },
         "required": [
@@ -3028,6 +3036,10 @@
           },
           "value": {
             "description": "A number, a boolean, or an array of numbers (one per component)"
+          },
+          "warning": {
+            "description": "Why the value set will not show",
+            "type": "string"
           }
         },
         "required": [
@@ -3419,6 +3431,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3447,6 +3463,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3475,6 +3495,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3757,6 +3781,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3793,6 +3821,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -3821,6 +3853,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4081,6 +4117,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4113,6 +4153,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4141,6 +4185,10 @@
               },
               "value": {
                 "description": "A number, a boolean, or an array of numbers (one per component)"
+              },
+              "warning": {
+                "description": "Why the value set will not show",
+                "type": "string"
               }
             },
             "required": [
@@ -4485,7 +4533,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Set several environment parameters at once, which is how an atmosphere is actually changed -- fog, sun and sky colour move together or the result looks wrong. Each entry is a parameter path from environment.get and its new value. Unknown paths are reported rather than ignored.",
+      "description": "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky colour move together or the result looks wrong), and it takes any parameter path, not only the environment's. Each entry is a path and its new value. Unknown paths are reported rather than ignored.",
       "domain": "environment",
       "inputSchema": {
         "additionalProperties": false,
@@ -7676,7 +7724,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and return its record (schema avgen.liveprofile/1): frame statistics against the target's budget, the critical path (GPU, CPU or sync), GPU time by category, CPU time by stage, resources, and optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). Headless by default (deterministic, no present); \"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
+      "description": "Run the live scene profiler (avgen --live-profile) on a scratch copy of the project, in a child process, and answer with a short summary: the status and verdict (GPU, CPU or sync), the average, median, p95 and worst frame time, the share of frames under budget and the slow frames, GPU time by category and by pass, CPU time by stage, and the first optimization candidates with ESTIMATED savings (and MEASURED ones when verifyCandidates > 0). The whole record (GPU and CPU time by stage, resources, every entity) is written to the file named in `record`, under the project's reports/performance folder. Headless by default (deterministic, no present); \"live\" opens windows and measures the real loop. Seconds to minutes. The editor keeps rendering meanwhile, so the GPU is shared and the numbers are contended: for numbers to quote, run the command with the editor closed.",
       "domain": "performance",
       "inputSchema": {
         "additionalProperties": false,
@@ -11075,7 +11123,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Render one frame of the project as it is in this session -- unsaved edits included; nothing is saved -- to a PNG (or EXR, by the path's extension), through the same offline render path a sequence uses, so the frame hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. `renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
+      "description": "Render one frame of the project as it is in this session -- unsaved edits included; nothing is saved -- to a PNG (or EXR, by the path's extension), through the same offline render path a sequence uses, so the frame hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may differ slightly on stateful content (envelopes, simulations). More than 10 minutes in, a still that is not asked for with `history: play` is drawn from the last 60 seconds only, and the result's warnings say so: its particles are not the exact ones; render.start is exact at any time. Returns a job id at once: job.wait for the result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. `renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
       "domain": "render",
       "inputSchema": {
         "additionalProperties": false,
@@ -11304,7 +11352,7 @@
             "type": "integer"
           },
           "history": {
-            "description": "play (default): render from 0 and keep the last frame; seek: jump to the frame",
+            "description": "play (default up to 10 minutes in): render from 0 and keep the last frame; seek: jump to the frame",
             "enum": [
               "play",
               "seek"
@@ -12978,6 +13026,10 @@
             },
             "type": "array"
           },
+          "note": {
+            "description": "Said when the frame is more than 10 minutes in and was worked out from the last 60 seconds",
+            "type": "string"
+          },
           "renderer": {
             "description": "hybrid or pathtrace",
             "enum": [
@@ -13544,6 +13596,374 @@
       },
       "since": 4,
       "title": "Make a reference board from saved reference images"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Pictures from a video the person attached, with the time under each, on one sheet to Read: the whole video, or any part of it as closely as you like. Also its length, size and rate. A job: job.wait gives {video, picture, relativePath, times, reader}; `reader` says whether filmed takes can be read here and how long that takes.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "How many pictures (default 24)",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "from": {
+            "description": "Start, in seconds (default: the beginning)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "End, in seconds (default: the end)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_look",
+      "name": "footage.look",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Look at filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Find where one person moves and where they are at rest in a video, on this Mac. Each part has its times, how much it moves, quiet moments to cut at, which other parts move alike (another try at the same thing), how long it would take to read, and why it cannot be used: the feet or head out of the picture, the person lost, two people, the camera moving. It also says where both feet leave the floor (`jumps`, with take-off, landing and height) and where a hand seems to rest on the floor or the body (`hands`). `tell` holds what the person should hear, in words: pass it on. A part never goes across a cut in an edited film (`cuts`). Sheets show each part in six pictures, with its number. It does not know what an action is: match the parts to the person's own description. At most 10 minutes at a time. A job: job.wait gives {video, parts, problems, tell, cuts, sheets, reader}.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "from": {
+            "description": "Start, in seconds (default: the beginning)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "to": {
+            "description": "End, in seconds (default: the end)",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_split",
+      "name": "footage.split",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Find the actions in filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Read the body's motion from chosen parts of a video of one person into art/footage/<name>/motion.bvh, for motion.add (and then `filmed` true on the clip in performance.build). It reads the body only: no fingers and no face. It works on this Mac with the network off, one clip at a time, and is SLOW (about a minute for each second of footage; footage.split gives the time measured here): tell the person which parts you chose and how long it will take before you start. A job with progress over the whole set: job.wait gives {clips, failed}. A clip that cannot be read does not stop the others.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clips": {
+            "description": "The parts to read (1 to 12, 5 minutes in all)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "Start, in seconds",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "name": {
+                  "description": "What to call it: letters, digits, - and _",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "End, in seconds: 0.5 to 60 after the start",
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "clips"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_read",
+      "name": "footage.read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read a character's motion from filmed footage"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "working through video competes with the live frame for the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "The person's take on the left and the character on the right in one silent film, in step, for the person to judge in the review viewer: art/preview/<name>.mp4. `film` is what performance.look made with kind film; `match` says which second of the video belongs to which second of it. For a clip used with `at`, `from` and `speed`, read from second V of the video: [[at, V + from]], and a second entry [at + 1, V + from + speed] when the speed is not 1. A job: job.wait gives {film, seconds}.",
+      "domain": "footage",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The video, relative to the project (\"references/takes.mov\")",
+            "type": "string"
+          },
+          "film": {
+            "description": "The film of the character, relative to the project",
+            "type": "string"
+          },
+          "match": {
+            "description": "Which moments belong together, in order: one entry is enough when both run at the same speed",
+            "items": {
+              "description": "[second of the film, second of the video]",
+              "items": {
+                "description": "seconds",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "What to call the film (default: from the character's film)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "film",
+          "match"
+        ],
+        "type": "object"
+      },
+      "mcpName": "footage_compare",
+      "name": "footage.compare",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job": {
+            "description": "The job's id: job.wait for the result, job.status for progress, job.cancel to stop",
+            "type": "string"
+          },
+          "kind": {
+            "description": "footage",
+            "type": "string"
+          },
+          "state": {
+            "description": "queued",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool that started it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Show a take beside the character"
     },
     {
       "annotations": {
@@ -17631,7 +18051,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. Read it before patching.",
+      "description": "The scene or project document as the engine would write it now, with a content hash to compare later reads with. `scene` is Composition::toJson: every key the scene reads, plus the keys it keeps without reading (`_` notes, unknown top-level keys); the shape is schemas/avgen-scene.schema.json, and it is what document.patch paths point into. `project` is the document a project save would write, built without writing anything. It is long: to read particular values use document.read.",
       "domain": "document",
       "inputSchema": {
         "additionalProperties": false,
@@ -17676,6 +18096,83 @@
       },
       "since": 2,
       "title": "Get a document"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": false,
+        "executionClass": "read",
+        "expensive": false,
+        "idempotent": true,
+        "liveShow": "never",
+        "liveShowWhy": "it serialises the whole document",
+        "mutatesProject": false,
+        "mutatesSession": false,
+        "permissions": [],
+        "readOnly": true,
+        "requirements": [],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": false,
+        "supportsProgress": false,
+        "undoable": false
+      },
+      "description": "The values at one or more JSON pointers of the scene (or project) document, as document.patch addresses them: \"/nodes/3/position\", \"/environment/fogDensity\", \"/lights\". Use it to read a value before or after a change. Ask for several pointers in one call. A long value comes shortened (`shortened` true): an object shows its short members and says what the others are, an array gives its `length`, the `names` of its items where they have them, and its first items; read a longer pointer (\"/nodes/3\", \"/nodes/3/material\") to go deeper. A pointer the document does not have answers `found` false with `nearest` (the closest key that exists) and the `keys` at that level; a key that is absent has its default (document.schema gives it). It reads the scene as it is now, saved or not. Read-only.",
+      "domain": "document",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "scene (the default) or project",
+            "enum": [
+              "scene",
+              "project"
+            ],
+            "type": "string"
+          },
+          "pointers": {
+            "description": "What to read",
+            "items": {
+              "description": "A JSON pointer; \"\" is the whole document, shortened",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pointers"
+        ],
+        "type": "object"
+      },
+      "mcpName": "document_read",
+      "name": "document.read",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "document": {
+            "description": "scene or project",
+            "type": "string"
+          },
+          "values": {
+            "description": "One answer per pointer, in the order asked",
+            "items": {
+              "description": "{pointer, found, type, value, shortened, length, names, keysNotShown, reached, nearest, keys}"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document",
+          "values"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Read values from a document"
     },
     {
       "annotations": {
@@ -17993,7 +18490,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then rebuilding the composition from the result. One contract for every structural edit: add a light (`{op: add, path: /lights/-, value: {...}}`), a node (`/nodes/-`), change a node's tint (`/nodes/<i>/tint`), remove anything. Refused with INVALID_ARGUMENTS and details.pointer when an operation does not apply, when the result has a schema error it did not have before, or when it adds a key the engine does not read; nothing is changed then. Keys the patch does not touch are kept, including `_` notes and unknown top-level keys. The session's parameter overrides survive the rebuild: each is re-applied unless the patch set the value the document carries (overrides.yielded lists those). Routes are kept. dryRun checks the patch, builds the result on a private engine and changes nothing. It runs in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders read it as patched, and the next project.save writes the scene document beside the project (<project name>.scene.json) so the edit persists. `document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, `assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), `render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` (an actor's clip cue takes `adjust`: fit, height or final, how far the scene may change the clip's pose) and `timelineGroups` (how the timeline's tracks are grouped: presentation only, replace the whole block; ADR-2900). Pointers are those of document.get {document: project}, where a block the project does not have yet is present and empty (add into it). Each changed block is read by the reader the project load uses, and a value the load would merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, the scene, the environment) is refused with the tool that owns it. All or nothing: the blocks installed before a failing one are put back. A transaction's rollback restores every block, the source rack included (files stay where they are). The result's `blocks` lists what changed. A project patch is refused while a show runs, for every client, a dry run included.",
+      "description": "Edit the scene by applying an RFC 6902 JSON Patch to its document (document.get {document: scene}), then rebuilding the composition from the result. One contract for every structural edit: add a light (`{op: add, path: /lights/-, value: {...}}`), a node (`/nodes/-`), change a node's tint (`/nodes/<i>/tint`), remove anything. Refused with INVALID_ARGUMENTS and details.pointer when an operation does not apply, when the result has a schema error it did not have before, or when it adds a key the engine does not read; nothing is changed then. Keys the patch does not touch are kept, including `_` notes and unknown top-level keys. The session's parameter overrides survive the rebuild: each is re-applied unless the patch set the value the document carries (overrides.yielded lists those). Routes are kept. dryRun checks the patch, builds the result on a private engine and changes nothing. It runs in the call's transaction, so transaction.rollback restores the pre-patch document. A rebuild restarts entity simulations; a live host refuses it while a show runs. A patched scene is unsaved work: renders read it as patched, and the next project.save writes the scene document beside the project (<project name>.scene.json) so the edit persists. `gait.firstStep` keeps a character's feet from sliding when it sets off from standing; leave it off for one that glides or has not two legs. A patch that adds a character with `clips.walk` turns it on unless the patch sets it. A `motionScript` walk then gains its speed at `gait.accel` and still arrives on time where the clip can keep up; `arrivals` gives the new time where it cannot. Crowds do not have it. `document: project` patches the project document the same way, block by block (ADR-2397): `live`, `feeds`, `assets.stems`, `assets.audioClips` / `assets.audio`, `transport` (loop, tempo override, beat anchor), `render`, `pathtrace`, `cameraShotSpans`, `parkedDirector` (the director's cut set aside, ADR-582), `autoDirector`, `effects`, `sources` (the source rack), `sequence` (an actor's clip cue takes `adjust`: fit, height or final, how far the scene may change the clip's pose) and `timelineGroups` (how the timeline's tracks are grouped: presentation only, replace the whole block; ADR-2900). Pointers are those of document.get {document: project}, where a block the project does not have yet is present and empty (add into it). Each changed block is read by the reader the project load uses, and a value the load would merely warn about is refused here; a patch that touches any other key (`parameters`, `routes`, `timeline`, the scene, the environment) is refused with the tool that owns it. All or nothing: the blocks installed before a failing one are put back. A transaction's rollback restores every block, the source rack included (files stay where they are). The result's `blocks` lists what changed. A project patch is refused while a show runs, for every client, a dry run included.",
       "domain": "document",
       "inputSchema": {
         "additionalProperties": false,
@@ -18076,6 +18573,13 @@
           "applied": {
             "description": "The composition was rebuilt from the patched document",
             "type": "boolean"
+          },
+          "arrivals": {
+            "description": "Scripted walks this patch made late: move what is timed to them",
+            "items": {
+              "description": "{entity, segment, written, arrives}: a `motionScript` walk that ends later than written, and when, in script seconds"
+            },
+            "type": "array"
           },
           "blocks": {
             "description": "The project blocks changed (project patches)",
@@ -18231,6 +18735,14 @@
           "predictedHash": {
             "description": "dryRun: the hash of the patched document as sent",
             "type": "string"
+          },
+          "warnings": {
+            "description": "What the patch wrote that will not show",
+            "items": {
+              "description": "warning",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -19093,7 +19605,7 @@
             "type": "string"
           },
           "time": {
-            "description": "The preview frame's time in seconds (default: the playhead)",
+            "description": "The preview frame's time in seconds (default: the playhead). More than 60 seconds in, only the last 60 are played before it, so its particles are not the exact ones",
             "minimum": 0.0,
             "type": "number"
           },

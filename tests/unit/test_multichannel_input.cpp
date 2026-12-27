@@ -290,16 +290,25 @@ TEST_CASE("multichannel: through the engine, live sources publish stem.<key>.*; 
         }
         return true;
     };
-    std::uint64_t lastHops = ~std::uint64_t{0};
-    int stable = 0;
-    for (int spin = 0; spin < 20000 && stable < 5; ++spin) { // up to ~20 s; settled = streams empty, hops unchanged
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        const std::uint64_t hops = engine.channelAnalysis()->hopsProduced();
-        stable = (drained() && hops == lastHops) ? stable + 1 : 0;
-        lastHops = hops;
-    }
-    REQUIRE(stable >= 5);
-    frame(); // acquires the last published hop, so the stale window below starts from it
+    // True once the streams are empty, the analysis has published at least `atLeast` hops and no more are coming.
+    const auto settled = [&](std::uint64_t atLeast) {
+        std::uint64_t lastHops = ~std::uint64_t{0};
+        int stable = 0;
+        for (int spin = 0; spin < 20000 && stable < 5; ++spin) { // up to ~20 s
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            const std::uint64_t hops = engine.channelAnalysis()->hopsProduced();
+            stable = (drained() && hops >= atLeast && hops == lastHops) ? stable + 1 : 0;
+            lastHops = hops;
+        }
+        return stable >= 5;
+    };
+    REQUIRE(settled(0));
+    // The loop's last frame may already have taken the last hop, and the wait above can outlast the stale window on a
+    // loaded machine. One more block, which no frame sees until the analysis is done with it: a hop for each live source.
+    const std::uint64_t before = engine.channelAnalysis()->hopsProduced();
+    device->pump(6);
+    REQUIRE(settled(before + 2));
+    frame(); // acquires that last published hop, so the stale window below starts from it
     CHECK(sawActive);
     CHECK(engine.signals().value(level) > 0.0f);
     CHECK(engine.inputSourceActive(0));

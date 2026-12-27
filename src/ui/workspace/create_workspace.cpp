@@ -520,6 +520,15 @@ bool CreateWorkspace::attachFiles(const std::vector<std::string>& paths) {
             attached_.push_back(std::move(a));
             continue;
         }
+        if (isVideoAttachment(file)) { // ADR-3296: the same way, a phone's take being gigabytes
+            auto job = std::make_shared<Unpacking>();
+            job->project = folder;
+            job->doing = " (copying)";
+            job->result = std::async(std::launch::async, [file, folder] { return videoReference(file, folder); });
+            a.unpacking = std::move(job);
+            attached_.push_back(std::move(a));
+            continue;
+        }
         if ((kind == studio::ImportKind::Model || kind == studio::ImportKind::Audio) && client != nullptr) {
             const bool audio = kind == studio::ImportKind::Audio;
             attached_.push_back(a);
@@ -581,7 +590,7 @@ void CreateWorkspace::pollUnpacking() {
         it->copy = r->archiveCopy;
         it->unpacked = r->folder;
         it->relative = (ec || rel.empty() ? r->archiveCopy : rel).generic_string();
-        it->told = archiveAttachmentText(*r, project);
+        it->told = r->told.empty() ? archiveAttachmentText(*r, project) : r->told;
         ++it;
     }
     // A chip removed (or a project reset) while it unpacked: what it made goes once it is done.
@@ -627,7 +636,7 @@ void CreateWorkspace::drawAttachments() {
         if (i > 0) {
             ImGui::SameLine();
         }
-        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? " (unpacking)" : " (importing)") : a.name;
+        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? a.unpacking->doing : " (importing)") : a.name;
         (void)kit::chip("attached", label, withAlpha(p.accentMuted, 0.6f), ImGui::GetColorU32(ImGuiCol_Text),
                         a.relative.empty() ? nullptr : a.relative.c_str());
         ImGui::SameLine(0.0f, 2.0f);
@@ -915,6 +924,7 @@ void CreateWorkspace::update() {
         heights_.clear();
         rowsSeen_ = 0;
         outputs_ = nlohmann::json();
+        ++outputsRevision_;
         outputsKnown_ = false;
         outputsError_.clear();
         viewer_.reset();
@@ -1059,6 +1069,7 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
         outputsKnown_ = true;
         if (r.success) {
             outputs_ = r.result;
+            ++outputsRevision_;
             outputsError_.clear();
         } else {
             outputsError_ = r.error ? r.error->message : std::string("output.list failed");
@@ -2190,10 +2201,11 @@ void CreateWorkspace::drawResults() {
     // ADR-2671: ONE row above the picture: the title, the viewer's controls (mode, A and B while comparing, zoom) and
     // a menu for the rest. No instruction text: the picture teaches how to note, the controls carry tooltips.
     const bool project = store != nullptr && store->session.projectOpen();
-    std::vector<ResultGroup> everything;
-    if (project && client != nullptr && outputsKnown_ && !(!outputsError_.empty() && outputs_.is_null())) {
-        everything = resultGroups(ResultFilter::Everything);
-    }
+    static const std::vector<ResultGroup> noGroups;
+    const std::vector<ResultGroup>& everything =
+        project && client != nullptr && outputsKnown_ && !(!outputsError_.empty() && outputs_.is_null())
+            ? resultGroups(ResultFilter::Everything)
+            : noGroups;
     const bool viewing = !pickable(everything).empty();
     if (project && outputsKnown_ && !everything.empty()) {
         // ADR-3271: undo steps for drawings on a result that is gone are no undo steps.
@@ -2256,7 +2268,7 @@ void CreateWorkspace::drawResults() {
         ImGui::End();
         return;
     }
-    const std::vector<ResultGroup> groups = filter_ == ResultFilter::Everything ? everything : resultGroups(filter_);
+    const std::vector<ResultGroup>& groups = filter_ == ResultFilter::Everything ? everything : resultGroups(filter_);
     // C1: the result viewer over the rail (single, A|B wipe, side by side, flip), once there is a still to show. The
     // picture takes most of the region; the notes sit under it, then the rail.
     viewer_.images = viewerImages;
@@ -2318,7 +2330,7 @@ void CreateWorkspace::drawResults() {
     ImGui::End();
 }
 
-std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) const {
+const std::vector<ResultGroup>& CreateWorkspace::resultGroups(ResultFilter filter) const {
     std::map<std::string, std::string> sources;
     for (const session::JobEntry& j : store->jobs.jobs) {
         sources[j.job.id] = j.source;
@@ -2342,7 +2354,16 @@ std::vector<ResultGroup> CreateWorkspace::resultGroups(ResultFilter filter) cons
         referenceCache_ = referenceCards(folder, windows);
     }
     agentCards.insert(agentCards.end(), referenceCache_.begin(), referenceCache_.end());
-    return groupResults(parseOutputs(outputs_), windows, filter, sources, model_.review().attachments(), agentCards);
+    const std::map<std::string, ResultAttachment> attached = model_.review().attachments();
+    ResultGroupCache::Inputs in;
+    in.outputsRevision = outputsRevision_;
+    in.filter = filter;
+    in.windows = &windows;
+    in.sources = &sources;
+    in.attached = &attached;
+    in.agentCards = &agentCards;
+    in.now = std::chrono::system_clock::now();
+    return groupCaches_[static_cast<std::size_t>(filter)].get(in, [this] { return parseOutputs(outputs_); });
 }
 
 void CreateWorkspace::drawCard(const ResultCard& card, float width) {

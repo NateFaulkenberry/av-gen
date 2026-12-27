@@ -26,6 +26,7 @@
 #include "integration/fake_claude_rig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -337,6 +338,41 @@ TEST_CASE("A Claude Code failure part-way through pauses, and undoing takes the 
     CHECK_THAT(static_cast<double>(s.engine.params().find("orb/emissive")->baseComponent(0)),
                WithinAbs(0.15, 1e-5));
     CHECK(countActivities(task->activities(), ai::ActivityKind::TransactionRolledBack) == 1);
+}
+
+TEST_CASE("Stop works on a task that is still working, keeping what it changed or undoing it",
+          "[integration][ai][golive]") {
+    const bool keep = GENERATE(true, false);
+    // The state the task reports when Stop is pressed. The model is in a long turn throughout; the states a test
+    // cannot hold open by itself are put on the task, since the choice of road is made from the state alone.
+    const auto state = GENERATE(ai::TaskState::WaitingForModel, ai::TaskState::ExecutingTools,
+                                ai::TaskState::Preparing, ai::TaskState::Validating);
+    INFO("keep " << keep << ", " << ai::taskStateName(state));
+    Session s;
+    REQUIRE(s.engine.loadComposition(helixScene()).has_value());
+    fake::Turn slow;
+    slow.extra = json{{"delayMs", 600000}};
+    s.script({turn("Working.", {call("c1", "scene.create_node", json{{"name", "stop_node"}, {"kind", "group"}})}), slow});
+    CHECK_FALSE(s.plane.stopCurrentTask(keep)); // no task
+    auto task = s.plane.submit("work for a long while");
+    REQUIRE(task != nullptr);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    while (!(s.engine.composition()->findNode("stop_node") != nullptr &&
+             task->state() == ai::TaskState::WaitingForModel) &&
+           !task->finished() && std::chrono::steady_clock::now() < deadline) {
+        s.plane.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE_FALSE(task->finished());
+    REQUIRE(s.engine.composition()->findNode("stop_node") != nullptr);
+    task->setState(state);
+
+    REQUIRE(s.plane.stopCurrentTask(keep));
+    REQUIRE(s.runToCompletion(task));
+    CHECK(task->state() == (keep ? ai::TaskState::Completed : ai::TaskState::Cancelled));
+    CHECK((s.engine.composition()->findNode("stop_node") != nullptr) == keep);
+    CHECK(task->outcome().rolledBack == !keep);
+    CHECK_FALSE(s.plane.stopCurrentTask(keep)); // finished
 }
 
 TEST_CASE("Cancellation stops execution and rolls back deterministically", "[integration][ai]") {

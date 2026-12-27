@@ -6,10 +6,12 @@
 // frame loop in offline mode (ADR-012). Both modes drive the same Engine and SceneRenderer.
 
 #include "app/ai_edit_sink.hpp"
+#include "app/autosaver.hpp"
 #include "app/edit_system.hpp"
 #include "app/camera_director.hpp"
 #include "app/contact_sound.hpp"
 #include "app/engine.hpp"
+#include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/live_drop_reason.hpp"
@@ -859,6 +861,12 @@ private:
     [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
     // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
     [[nodiscard]] bool showInProgress() const;
+    // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while
+    // there is work, and "someone is here" while a MIDI device is played.
+    void servicePower();
+    std::unique_ptr<platform::PowerHost> powerHost_;
+    std::unique_ptr<platform::PowerPolicy> power_; // releases into powerHost_, so it is declared after it
+    bool stillsBusy_ = false;
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
     // Reset before the client it calls through.
@@ -1203,6 +1211,17 @@ private:
     // The save after a Create request: when the request that was running ends, and the project has a file and unsaved
     // changes, Studio saves it (ProjectController::autosave). Never while a request is running.
     void serviceIterationAutosave();
+    // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
+    // unless a test sets `autosaveInScripted_`.
+    void serviceAutosave();
+    void restoreVersion(const std::string& name);
+    std::unique_ptr<Autosaver> autosaver_;
+    std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
+    bool autosaveInScripted_ = false;
+    double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes
+    bool requestSavePending_ = false; // the save ADR-3158 makes is about to be written
+    bool neverSavedOffered_ = false;
+    double lastInputSeconds_ = 0.0; // autosave waits for a quiet moment
     std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
     bool autosaveSeen_ = false;
     bool autosavePending_ = false; // a request ended: save once the project can
