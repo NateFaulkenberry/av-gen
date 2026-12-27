@@ -63,21 +63,25 @@ struct OutputRuntime; // window + surface; defined in output_manager_gpu.cpp
 // whole loop until a drawable comes back. Measured on 2026-10-02: 14.8 ms per frame for a covered
 // 960x540 projection window, capping the editor and the performance at 60 fps.
 //
-// The policy bounds it: `kSlowInARow` slow acquires in a row double the interval at which this output is
+// The policy bounds it: a run of slow acquires doubles the interval at which this output is
 // presented to (every 2nd, 4th, then 8th frame -- the window shows its last frame in between), and a run of
 // fast ones halves it again. A stuck output costs the loop one blocked acquire in eight frames instead of
 // every frame. Pure and clockless, so the CPU suite checks it.
 //
-// ADR-3363: a picture skipped here is a picture the audience misses, so one slow acquire is not a reason. The
-// first seconds of a projection have them (its targets are being made), and a real show was shown every 4th
-// and then every 2nd picture for eight presents each after one of those. Only a wait long enough to be seen
-// by itself (`kStuckAcquireMs`) steps at once. Back to every picture after `kRecoverAfter` fast presents; an
-// output found slow again soon after must stay fast for longer before it is believed, up to `kMaxRecoverAfter`.
+// ADR-3363: a picture skipped here is a picture the audience misses, so a slow moment is not a reason: neither
+// one long stall nor a heavy passage in which the GPU is late with several pictures. Both happened in a real
+// show, and the projection then showed every 2nd to 4th picture for over a second. An output that kept up until
+// now is stepped down only after `kSlowInARow` slow presents without a fast one, or `kStuckInARow` that each
+// blocked for `kStuckAcquireMs`. Back to every picture after `kRecoverAfter` fast presents; an output found slow
+// again soon after (`kSlowAgain` in a row are enough then) must stay fast for longer before it is believed, up
+// to `kMaxRecoverAfter`.
 class PresentPacer {
 public:
     static constexpr double kSlowAcquireMs = 4.0;
     static constexpr double kStuckAcquireMs = 100.0;
-    static constexpr std::uint32_t kSlowInARow = 3;
+    static constexpr std::uint32_t kStuckInARow = 2;
+    static constexpr std::uint32_t kSlowInARow = 30; // a second of a 30 fps show
+    static constexpr std::uint32_t kSlowAgain = 3;
     static constexpr std::uint32_t kMaxInterval = 8;
     static constexpr std::uint32_t kRecoverAfter = 2;
     static constexpr std::uint32_t kMaxRecoverAfter = 16;
@@ -100,10 +104,13 @@ public:
         if (ms > kSlowAcquireMs) {
             fastStreak_ = 0;
             ++slowAcquires_;
-            if (++slowStreak_ < kSlowInARow && ms < kStuckAcquireMs) {
+            stuckStreak_ = ms >= kStuckAcquireMs ? stuckStreak_ + 1 : 0;
+            const bool knownSlow = interval_ > 1 || sinceRecovery_ <= kRelapsePresents;
+            if (++slowStreak_ < (knownSlow ? kSlowAgain : kSlowInARow) && stuckStreak_ < kStuckInARow) {
                 return;
             }
             slowStreak_ = 0;
+            stuckStreak_ = 0;
             if (recovered_) {
                 recoverAfter_ = sinceRecovery_ <= kRelapsePresents ? std::min(kMaxRecoverAfter, recoverAfter_ * 2) : kRecoverAfter;
                 recovered_ = false;
@@ -112,6 +119,7 @@ public:
             return;
         }
         slowStreak_ = 0;
+        stuckStreak_ = 0;
         if (interval_ > 1 && ++fastStreak_ >= recoverAfter_) {
             fastStreak_ = 0;
             interval_ /= 2;
@@ -129,6 +137,7 @@ private:
     std::uint32_t frame_ = 0;
     std::uint32_t fastStreak_ = 0;
     std::uint32_t slowStreak_ = 0;
+    std::uint32_t stuckStreak_ = 0;
     std::uint32_t recoverAfter_ = kRecoverAfter;
     std::uint32_t sinceRecovery_ = kRelapsePresents + 1;
     bool recovered_ = false; // the last step was back towards every frame
