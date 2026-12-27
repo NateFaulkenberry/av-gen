@@ -629,6 +629,21 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
         (showApproved && maySetShowApproved(client_.kind))) {
         return std::nullopt;
     }
+    // ADR-3356: a look at the project at another moment builds a private copy of it and replays it, which competes with
+    // the show's frames for the machine. The untimed look (the camera the last frame used) is a read and stays Safe;
+    // this depends on the arguments, so it is not a tier. Refused before anything is copied.
+    if (args != nullptr && tool.definition.name == "render.probe" && args->is_object() &&
+        (args->contains("time") || args->contains("frame")) && host_->showRunning()) {
+        json details{{"field", "policy"}};
+        if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
+            details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
+        }
+        return err(ai::ToolErrorCode::Busy,
+                   "'render.probe' at a time is refused while the host is running a show: it builds a private copy of "
+                   "the project, which competes with the show for the machine",
+                   "ask without time or frame (the camera the last frame used), or retry when the show stops",
+                   std::move(details));
+    }
     // ADR-2411 (E6): the tier is the tool's own, published in the catalogue. A tool nobody classified is held back as
     // `Never` (the sweep test keeps that from shipping).
     // ADR-2418: a tier may depend on one argument (a values gesture is Safe); the catalogue says which, not this code.
@@ -717,8 +732,9 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
         return waitOnCaller(args, options);
     }
     CallResult out;
-    const bool ran = host_->queue().run([&] { out = runOnHost(*tool, args, options, artifacts); }, options.cancel,
-                                        options.timeout);
+    ai::ToolContext::OffloadFn offload;
+    const bool ran = host_->queue().run([&] { out = runOnHost(*tool, args, options, artifacts, &offload); },
+                                        options.cancel, options.timeout);
     if (!ran) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
                                        fmt::format("'{}' did not run: the call was cancelled or the host did not "
@@ -726,11 +742,14 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
                                                    toolName),
                                        "retry; nothing was applied"));
     }
+    if (offload) {
+        return finishOffloaded(std::move(out), std::move(offload), options);
+    }
     return out;
 }
 
 CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const CallOptions& options,
-                              CallArtifacts* artifacts) {
+                              CallArtifacts* artifacts, ai::ToolContext::OffloadFn* offload) {
     if (state() == SessionState::Closed) {
         return CallResult::refused(err(ai::ToolErrorCode::FailedPrecondition, "the session is closed",
                                        "start a new session"));
@@ -841,6 +860,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
         }
         return ai::ToolRegistry::run(tool, args, ctx);
     }();
+    if (offload != nullptr && r.success && !a.mutatesProject) {
+        *offload = ctx.takeOffload();
+    }
 
     CompensationLog callFiles(key);
     for (const ai::ToolContext::FileEvent& event : ctx.files()) {
@@ -961,6 +983,35 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     } else if (implicit) {
         out.transaction = implicitId;
     }
+    return out;
+}
+
+CallResult Session::finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options) {
+    // The look runs on the worker with what the host thread copied; its answer is handed back through this.
+    auto answer = std::make_shared<ai::ToolResult>();
+    auto fn = std::make_shared<ai::ToolContext::OffloadFn>(std::move(work));
+    const auto job = host_->engine().offlineWorker().submit(
+        [answer, fn](app::OfflineEnv& env) { *answer = (*fn)(env); }, options.supersedeKey,
+        client_.kind == ClientKind::Studio);
+    while (!job->wait(std::chrono::milliseconds(25))) {
+        if (options.cancel.cancelled() || state() != SessionState::Ready) {
+            // The caller went away (or the session is closing): the look stops at its next step and the answer is
+            // not waited for; it frees what it holds when it ends.
+            job->cancel();
+            return CallResult::refused(err(ai::ToolErrorCode::Cancelled, "the look at the project was cancelled",
+                                           "ask again when it is wanted"));
+        }
+    }
+    if (!job->ran()) {
+        return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
+                                       "the look at the project did not finish: the call was cancelled, or the "
+                                       "project was closed or replaced meanwhile",
+                                       "ask again about the project that is open"));
+    }
+    out.success = answer->success;
+    out.result = answer->success ? answer->value : nlohmann::json::object();
+    out.summary = answer->summary;
+    out.error = answer->error;
     return out;
 }
 

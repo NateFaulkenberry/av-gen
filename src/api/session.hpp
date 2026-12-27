@@ -154,6 +154,9 @@ struct CallOptions {
     // ADR-2412 (E5): the operator has approved this call during a show. Honoured only for `ClientKind::Studio`
     // (`maySetShowApproved`); the assistant's and every external session ignore it.
     bool showApproved = false;
+    // ADR-3356: a look at a private copy of the project (render.probe or render.coverage at a time) made for this key
+    // replaces an earlier one made for the same key, queued or running: the same note field asking again.
+    std::string supersedeKey;
     std::function<void(float, const std::string&)> onProgress;
 };
 
@@ -479,7 +482,10 @@ private:
     [[nodiscard]] std::string unavailability(const ai::Tool& tool, ai::ToolContext& ctx);
     void prepareContext(ai::ToolContext& ctx, const PathPolicy& paths);
     [[nodiscard]] CallResult runOnHost(const ai::Tool& tool, const nlohmann::json& args, const CallOptions& options,
-                                       CallArtifacts* artifacts);
+                                       CallArtifacts* artifacts, ai::ToolContext::OffloadFn* offload = nullptr);
+    // ADR-3356: the second half of a call whose tool handed its looking to the offline worker: waits here, on the
+    // caller's thread, and puts the answer in the envelope `out` the host thread made.
+    [[nodiscard]] CallResult finishOffloaded(CallResult out, ai::ToolContext::OffloadFn work, const CallOptions& options);
     [[nodiscard]] nlohmann::json transactionJson(const OpenTransaction& t) const;
     // ADR-2405: affected.attribution -- who named each target in `affected` (a join on the call log).
     [[nodiscard]] static nlohmann::json attribution(const nlohmann::json& affected, const nlohmann::json& callLog);

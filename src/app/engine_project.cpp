@@ -1771,6 +1771,16 @@ Result<Engine::AutosaveSnapshot> Engine::autosaveDocuments() {
     return out;
 }
 
+std::string Engine::snapshotText(AutosaveSnapshot snapshot) {
+    nlohmann::json& document = snapshot.documents.front().document;
+    if (snapshot.live.present) {
+        // An unreadable or missing scene records every list the session holds: the safe direction for a copy.
+        std::ifstream in(snapshot.sceneFile);
+        addSceneOverlays(document, snapshot.live, in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json());
+    }
+    return document.dump(2) + "\n";
+}
+
 Engine::AutosaveSnapshot Engine::recoveryDocument(const std::filesystem::path& at) {
     AutosaveSnapshot out;
     out.documents.push_back({at, projectDocumentImpl(at, true, &out.live)});
@@ -2383,6 +2393,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     // using the current values as the new *defaults*, so a stale struct here would come back as a
     // stale default that no later reset could tell from an authored one.
     ++projectGeneration_; // ADR-1390: the editor's view state goes with the project this replaces
+    offlineWorker_->retire(); // ADR-3356
     for (params::IParameter* param : params_.ordered()) {
         if (param != nullptr && param->flags().serialized) {
             param->resetToDefault();
@@ -3349,6 +3360,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
 
 void Engine::newProject() {
     ++projectGeneration_; // ADR-1390
+    offlineWorker_->retire(); // ADR-3356
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170
     directingPlans_.clear();
     unreadableDirectingPlans_.clear();

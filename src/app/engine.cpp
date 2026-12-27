@@ -623,6 +623,7 @@ Engine::Engine(EngineMode mode)
     : mode_(mode), shaderLayers_(params_),
       timePolicy_(mode == EngineMode::Offline ? TimePolicy::Offline : TimePolicy::StoppedAmbient) {
     contactScans_ = std::make_shared<ContactScans>();
+    offlineWorker_ = std::make_unique<OfflineWorker>();
     // Generators that scenes can name (ADR-175). Registering here rather than from a static
     // initialiser keeps the order explicit and keeps `scene` free of any knowledge of what a
     // mushroom is; re-registering a name is defined to replace it, so calling this per Engine is
@@ -1979,6 +1980,7 @@ Result<void> Engine::loadComposition(const std::filesystem::path& rawPath, const
         return std::unexpected(comp.error());
     }
     ++projectGeneration_; // ADR-1390: a scene opened on its own replaces the world as a project does
+    offlineWorker_->retire(); // ADR-3356: looks at the old one stop
     compositionPath_ = path;
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the composition is what the file says
     sceneFileAhead_ = false;

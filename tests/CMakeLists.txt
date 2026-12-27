@@ -36,6 +36,7 @@ target_sources(avgen_tests PRIVATE
     # reason `output_preview.cpp` is -- a sequence that is a frame short, or hashes out of order,
     # is the kind of wrong that a device is not needed to find and a device makes harder to find.
     "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"
     # A path-traced sequence (ADR-383). It needs no GPU -- which is the whole point of it -- so it
     # belongs in the CPU suite where it can actually be run.
     "${CMAKE_SOURCE_DIR}/src/app/trace_sequence.cpp"
@@ -431,6 +432,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/frame_range.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_job.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/replay_worker.cpp"
+        "${CMAKE_SOURCE_DIR}/src/app/offline_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/render_audio.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/contact_sound.cpp"
         # ADR-2159: the one way a render job is built, and the API host's GPU half.

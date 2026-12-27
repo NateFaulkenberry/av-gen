@@ -22,6 +22,7 @@
 #include "api/version.hpp"
 #include "app/camera_director.hpp"
 #include "app/engine.hpp"
+#include "app/offline_worker.hpp"
 #include "app/world_builder.hpp"
 #include "analysis/analysis_track.hpp"
 #include "analysis/stem_analysis.hpp"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -3537,10 +3539,6 @@ void registerParameterTools(ToolRegistry& registry) {
                         {"height", schema::integer("The frame's height in pixels: adds a pixel rectangle", 1, 16384)}}),
         requiring(readOnly(), {"composition"}),
         [](const json& args, ToolContext& ctx) -> ToolResult {
-            app::Engine* evaluated = &ctx.engine();
-            // ADR-2159: the frame a render at `time` would draw. A fresh Offline engine from a copy of the session's
-            // in-memory project, sought and updated once as RenderJob positions its first frame; nothing renders.
-            std::unique_ptr<app::Engine> fresh;
             std::optional<double> at;
             if (args.contains("frame")) {
                 const double fps = args.value("fps", ctx.engine().renderSettings().fps);
@@ -3550,39 +3548,9 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             const auto pixelWidth = args.value("width", 0);
             const auto pixelHeight = args.value("height", 0);
-            if (!at) {
-                ctx.engine().settle(); // ADR-2179: the camera now, on a host that runs no frames
-            }
-            if (at) {
-                static std::atomic<std::uint64_t> serial{0};
-                std::error_code ec;
-                const std::filesystem::path copy =
-                    std::filesystem::temp_directory_path(ec) /
-                    fmt::format("avgen-probe-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
-                if (auto r = ctx.engine().writeProjectCopy(copy); !r) {
-                    return ToolResult::failure(ToolErrorCode::Internal, r.error().message);
-                }
-                fresh = std::make_unique<app::Engine>(app::EngineMode::Offline);
-                fresh->setLiveControl(false);
-                auto loaded = fresh->loadProject(copy);
-                std::filesystem::remove(copy, ec);
-                if (!loaded) {
-                    return ToolResult::failure(ToolErrorCode::FailedPrecondition,
-                                               fmt::format("the project could not be evaluated: {}", loaded.error().message));
-                }
-                const double fps = args.value("fps", fresh->renderSettings().fps);
-                FixedStepClock clock(std::max(fps, 0.001));
-                clock.restartAt(*at);
-                fresh->setSeekFrameRate(fps); // ADR-2239: the replay steps as the render at this rate does
-                fresh->setReplayWindow(api::previewReplayWindow(*at, api::kExactStillSeconds)); // ADR-3352
-                fresh->seekSeconds(*at);
-                const FrameTime t = fresh->tick(clock);
-                fresh->setViewport(pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : fresh->renderSettings().width,
-                                   pixelHeight > 0 ? static_cast<std::uint32_t>(pixelHeight) : fresh->renderSettings().height);
-                fresh->update(t);
-                evaluated = fresh.get();
-            }
-            app::Engine& engine = *evaluated;
+            // ADR-3356: what is read off the evaluated engine. It runs on the host thread for the camera the last frame
+            // used, and on the offline worker (the engine only read) for a look at a time.
+            const auto probeFrame = [args, at, pixelWidth, pixelHeight](app::Engine& engine) -> ToolResult {
             scene::Composition* comp = engine.composition();
             if (comp == nullptr) {
                 return ToolResult::failure(ToolErrorCode::FailedPrecondition,
@@ -3723,6 +3691,39 @@ void registerParameterTools(ToolRegistry& registry) {
                                  "the frustum";
             }
             return ToolResult::ok(std::move(out), fmt::format("{} node(s) in frame", shown));
+            };
+            if (!at) {
+                ctx.engine().settle(); // ADR-2179: the camera now, on a host that runs no frames
+                return probeFrame(ctx.engine());
+            }
+            // ADR-2159: the frame a render at `time` would draw. A fresh Offline engine from a copy of the session's
+            // in-memory project, sought and updated once as RenderJob positions its first frame; nothing renders.
+            // ADR-3356: the copy is taken here, on the host thread, so an edit made before this call is in it and an
+            // edit made after is not; the engine is built, replayed and read on the offline worker.
+            static std::atomic<std::uint64_t> serial{0};
+            std::error_code ec;
+            const std::filesystem::path copy =
+                std::filesystem::temp_directory_path(ec) /
+                fmt::format("avgen-probe-{}-{}.json", static_cast<long long>(::getpid()), ++serial);
+            auto snapshot = std::make_shared<app::Engine::AutosaveSnapshot>(ctx.engine().recoveryDocument(copy));
+            app::OfflineSpec spec;
+            spec.copy = copy;
+            spec.seconds = *at;
+            spec.fps = args.value("fps", ctx.engine().renderSettings().fps);
+            spec.replayWindow = api::previewReplayWindow(*at, api::kExactStillSeconds); // ADR-3352
+            spec.viewWidth = pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : 0;
+            spec.viewHeight = pixelHeight > 0 ? static_cast<std::uint32_t>(pixelHeight) : 0;
+            ctx.offload([snapshot, spec, probeFrame](app::OfflineEnv& env) mutable -> ToolResult {
+                spec.text = app::Engine::snapshotText(std::move(*snapshot));
+                *snapshot = {};
+                auto engine = env.views.acquire(spec, env.control);
+                if (!engine) {
+                    return ToolResult::failure(ToolErrorCode::FailedPrecondition,
+                                               fmt::format("the project could not be evaluated: {}", engine.error().message));
+                }
+                return probeFrame(**engine);
+            });
+            return ToolResult::ok(json::object(), "looking at the project");
         });
 
     // ---- making and unmaking objects ---------------------------------------------------------------

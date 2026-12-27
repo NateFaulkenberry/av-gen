@@ -13,6 +13,7 @@
 #include "app/control_hub.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/music_runtime.hpp"
+#include "app/offline_worker.hpp"
 #include "sonic/live.hpp"
 #include "sonic/signal_events.hpp"
 #include "sonic/sonic_runtime.hpp"
@@ -473,6 +474,11 @@ public:
     // "unsaved changes" prompt that would have let them decline (Director program 0.4). Relative
     // asset paths are made relative to `path`, so the copy loads from wherever it is written.
     [[nodiscard]] Result<void> writeProjectCopy(const std::filesystem::path& path);
+    // ADR-3356: the project as a document, taken here for a worker to finish (the scene's overlays against its file, then
+    // the text); the same text `writeProjectCopy` writes. `recoveryDocument(at)` is what the host thread takes.
+    [[nodiscard]] static std::string snapshotText(AutosaveSnapshot snapshot);
+    // ADR-3356: the one worker that looks at private copies of this project off the thread that draws.
+    [[nodiscard]] OfflineWorker& offlineWorker() { return *offlineWorker_; }
     // ADR-3233: the latest scan of what touches what in this project (app/contact_scan.hpp).
     [[nodiscard]] const std::shared_ptr<ContactScans>& contactScans() const { return contactScans_; }
     // Restores the assets first (a missing one is a warning, see projectWarnings()), then the
@@ -2171,6 +2177,7 @@ private:
     [[nodiscard]] Result<void> installAudio(std::shared_ptr<const audio::AudioFile> file);
 
     std::shared_ptr<ContactScans> contactScans_;
+    std::unique_ptr<OfflineWorker> offlineWorker_; // ADR-3356
     std::vector<audio::AudioClip> audioClips_;
     std::uint64_t audioRevision_ = 1;
     // ADR-1520: the analysis stems, their bus ids (parallel to stems_), and every stem vocabulary ever declared and no

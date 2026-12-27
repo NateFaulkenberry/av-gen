@@ -17,7 +17,9 @@
 //     A tool that reports the value it was asked for rather than the value that landed is how a
 //     clamp, an automated override or a Replace-mode route becomes invisible.
 
+#include "ai/tool_api.hpp"
 #include "api/path_policy.hpp"
+#include "app/offline_worker.hpp"
 #include "core/error.hpp"
 
 #include <atomic>
@@ -301,6 +303,13 @@ public:
     [[nodiscard]] const EvaluationHook& evaluationHook() const { return evaluationHook_; }
     void setProfileHook(ProfileHook hook) { profileHook_ = std::move(hook); } // ADR-1106
     [[nodiscard]] const ProfileHook& profileHook() const { return profileHook_; }
+    // ADR-3356: a read that has to look at a private copy of the project (an offline engine built, replayed and read:
+    // seconds on a large project) takes its copy on the host thread, here, and hands the looking over. The session runs
+    // `fn` on the offline worker while the caller waits, so the call still answers once, and the host thread is free
+    // meanwhile. Only for a tool that changes nothing: its answer arrives with an empty `changes`.
+    using OffloadFn = std::function<ToolResult(app::OfflineEnv&)>;
+    void offload(OffloadFn fn) { offload_ = std::move(fn); }
+    [[nodiscard]] OffloadFn takeOffload() { return std::exchange(offload_, nullptr); }
     void deferResult(std::shared_ptr<DeferredResult> handle) { deferredResult_ = std::move(handle); }
     [[nodiscard]] const std::shared_ptr<DeferredResult>& deferredResult() const { return deferredResult_; }
     // The last observation this task's watch returned (its `observation` object), attached to a plan
@@ -372,6 +381,7 @@ private:
     EvaluationHook evaluationHook_;
     ProfileHook profileHook_;
     std::shared_ptr<DeferredResult> deferredResult_;
+    OffloadFn offload_;
     nlohmann::json observation_;
     ChangeLog changes_;
     std::optional<Proposal> proposal_;
