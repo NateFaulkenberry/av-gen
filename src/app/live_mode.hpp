@@ -27,11 +27,13 @@ public:
     // Turns performance mode on. Returns the mode after the call (true). Idempotent.
     bool enter();
     // Turns it off. A show that an open output or a share keeps alive stays active: the host's `showState` still says
-    // so ("SHOW · output"), which is the point of RF5.
+    // so ("SHOW · output"), which is the point of RF5. Playback stops and the playhead returns to the start (an open
+    // output then shows that frame); nothing is marked unsaved.
     void leave();
     [[nodiscard]] bool active() const { return host_->performanceMode(); }
 
-    // Per frame: the store follows the host. Returns true when the store changed.
+    // Per frame: the store follows the host. Returns true when the store changed. A mode that went off stops the
+    // transport here.
     bool sync();
 
     // A request from a session of `kind`. Only the person's Studio session may set it; everything else is refused and
