@@ -9770,9 +9770,14 @@ int Application::runLive() {
                     reason.gpuCostMs = autoResolution_.gpuAtLastMove();
                     reason.growth = livePassGrowth_.largestGrowth();
                     reason.revert = autoResolution_.stats().reverts != revertsBefore;
-                    log::info("live quality: dropped {}", reason.text());
+                    log::info("live quality: dropped {}; {}", reason.text(),
+                              paced ? autoResolution_.countedText() : std::string("the loop is not capped"));
                     lastLiveDrop_ = std::move(reason);
                     ++liveDropSerial_;
+                } else {
+                    const auto& ladder = autoResolution_.ladder();
+                    log::info("live quality: raised {}->{} after {} frames", liveQualityLevelName(ladder[rungBefore].level),
+                              liveQualityLevelName(ladder[decision.rung].level), autoResolution_.framesAtLastMove());
                 }
                 livePassGrowth_.reset();
             }

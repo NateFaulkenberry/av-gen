@@ -1010,6 +1010,55 @@ TEST_CASE("paced: a drop remembers the misses that decided it", "[unit][resoluti
     CHECK(g.gpuAtLastMove() > 0.0);
 }
 
+// The log's line for a drop: which late frames were counted, and which GPU span each was held against.
+TEST_CASE("paced: a drop names the late frames it counted and why", "[unit][resolution][live-quality][show-pacing]") {
+    using Why = app::InteractiveResolution::CountedMiss::Why;
+    app::InteractiveResolution g;
+    g.configure(live(30));
+    g.setPacing(1000.0 / 30.0, 60.0);
+    const auto frame = [&](double gpu, double wall) { g.note(gpu, wall); };
+    for (int i = 0; i < 400; ++i) {
+        frame(20.0, 33.3);
+    }
+    frame(20.0, 60.0); // late, and no full span comes: the main thread's, not counted
+    for (int i = 0; i < 20; ++i) {
+        frame(20.0, 33.3);
+    }
+    frame(35.0, 50.0); // the same frame
+    for (int i = 0; i < 20; ++i) {
+        frame(20.0, 33.3);
+    }
+    frame(36.0, 33.3);
+    frame(20.0, 51.0); // the frame before
+    for (int i = 0; i < 20; ++i) {
+        frame(20.0, 33.3);
+    }
+    frame(20.0, 52.0);
+    frame(37.0, 33.3); // a frame after
+    for (int i = 0; i < 200 && g.rung() == 0; ++i) {
+        frame(20.0, 33.3);
+    }
+    REQUIRE(g.rung() == 1);
+    const auto& counted = g.countedAtLastMove();
+    REQUIRE(counted.size() == 3);
+    CHECK(counted[0].wallMs == 50.0);
+    CHECK(counted[0].gpuMs == 35.0);
+    CHECK(counted[0].why == Why::SameFrame);
+    CHECK(counted[1].wallMs == 51.0);
+    CHECK(counted[1].gpuMs == 36.0);
+    CHECK(counted[1].why == Why::FrameBefore);
+    CHECK(counted[2].wallMs == 52.0);
+    CHECK(counted[2].gpuMs == 37.0);
+    CHECK(counted[2].why == Why::FrameAfter);
+    CHECK(counted[0].framesAgo - counted[1].framesAgo == 22);
+    CHECK(g.notCountedAtLastMove() == 1);
+    const std::string line = g.countedText();
+    CHECK(line.find("3 late frame(s) counted of a 33.3 ms period: 50.0 ms") != std::string::npos);
+    CHECK(line.find("(GPU 36.0 ms: the frame before)") != std::string::npos);
+    CHECK(line.find("1 more late with no full GPU span near") != std::string::npos);
+    CHECK(line.find('\n') == std::string::npos);
+}
+
 // ADR-1603: the refraction and water-SSR levers. Every table keeps both at Ultra, High and Medium, halves the water's SSR
 // and turns refraction off at Low, and turns both off at Emergency; ceilings and the priority ladder carry them.
 TEST_CASE("the ladders give up refraction at Low and the water's SSR by Emergency", "[unit][resolution][adr1603]") {
