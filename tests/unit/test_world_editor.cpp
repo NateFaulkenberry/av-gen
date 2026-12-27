@@ -2482,7 +2482,7 @@ void dragX(Fixture& f, GizmoRig& rig, ui::WorldEditor& editor, XDrag& d) {
             path.push_back(d.at(editor, d.grab + 0.04f * static_cast<float>(i)));
         }
     } else {
-        const auto ring = ui::ringPoints(editor.visuals().gizmo, ui::GizmoHandle::AxisX, 72);
+        const auto ring = ui::rotationRing(editor.visuals().gizmo, ui::GizmoHandle::AxisX, 72);
         for (std::size_t s = 0; s < ring.size() && path.empty(); ++s) {
             const glm::vec2 at = ui::projectPoint(d.camera, d.aspect, ring[s]).ndc;
             if (ui::pickHandle(d.camera, d.aspect, editor.visuals().gizmo, editor.gizmoMode, at,
