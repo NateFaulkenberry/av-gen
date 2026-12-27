@@ -12730,7 +12730,8 @@ void Composition::applyParameters() {
             continue;
         }
         PunctualLight& live = scene_.lights[lightIndex];
-        live.enabled = rest.enabled;
+        // ADR-3355: final values, the switches too -- `rest` holds the base, for the save.
+        live.enabled = p.enabled != nullptr ? p.enabled->value() : rest.enabled;
         // ADR-1042: a light another journey chapter owns is off while the camera is elsewhere.
         if (journey_ && journey_->size() > 1 &&
             !journey_->lightActive(authoredLightId(authoredLights_[i]), journeyCameraDistance())) {
@@ -12763,8 +12764,8 @@ void Composition::applyParameters() {
         live.position = p.position != nullptr ? p.position->value() : rest.position;
         live.temperature = p.temperature != nullptr ? p.temperature->value() : rest.temperature;
         live.tint = p.tint != nullptr ? p.tint->value() : rest.tint;
-        live.castsShadow = rest.castsShadow;
-        live.contactShadow = rest.contactShadow;
+        live.castsShadow = p.castsShadow != nullptr ? p.castsShadow->value() : rest.castsShadow;
+        live.contactShadow = p.contactShadow != nullptr ? p.contactShadow->value() : rest.contactShadow;
         live.volumetricShadow = rest.volumetricShadow; // ADR-2214
         live.angularRadius = rest.angularRadius;       // ADR-2491
         live.shadowBias = p.shadowBias != nullptr ? p.shadowBias->value() : rest.shadowBias;

@@ -369,6 +369,41 @@ TEST_CASE("An authored light rides the node it names", "[scene][lights]") {
     CHECK(attached->light("lamp")->intensity == Approx(0.0f));
 }
 
+TEST_CASE("A route switches a light and its shadows on and off", "[scene][lights][parameters][adr3355]") {
+    const json body{{"nodes", json::array()},
+                    {"lights", json::array({json{{"name", "dark"}, {"type", "point"}, {"intensity", 5.0},
+                                                 {"range", 10.0}, {"enabled", false}, {"castsShadow", false}}})}};
+    auto built = buildScene(writeScene("routed-switches", body));
+    const signals::SignalId on = built->bus.declare("test.on", 0.0f, 1.0f);
+    const auto add = [&](const char* target, params::ModOp op, float amount) {
+        params::ModRoute route;
+        route.source = "test.on";
+        route.target = target;
+        route.op = op;
+        route.amount = amount;
+        built->modulator.addRoute(route);
+    };
+    add("lights/dark/enabled", params::ModOp::Add, 1.0f);
+    add("lights/dark/castsShadow", params::ModOp::Add, 1.0f);
+    built->modulator.bind(built->bus, built->parameters);
+    const auto step = [&](std::uint64_t frame, float value) {
+        FrameTime time;
+        time.renderTime = static_cast<double>(frame) / 60.0;
+        time.deltaTime = 1.0 / 60.0;
+        time.frameIndex = frame;
+        built->bus.set(on, value);
+        built->parameters.resetFinals();
+        built->modulator.applyRoutes(built->bus, built->parameters, time.deltaTime);
+        built->comp->update(time);
+    };
+    step(1, 1.0f);
+    CHECK(built->light("dark")->enabled);
+    CHECK(built->light("dark")->castsShadow);
+    step(2, 0.0f);
+    CHECK_FALSE(built->light("dark")->enabled);
+    CHECK_FALSE(built->light("dark")->castsShadow);
+}
+
 TEST_CASE("A malformed authored light fails the file rather than vanishing", "[scene][lights]") {
     assets::AssetRegistry registry(scratchDir());
     const auto refuses = [&](std::string_view name, const json& light) {
