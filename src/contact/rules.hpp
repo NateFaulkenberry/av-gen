@@ -24,8 +24,9 @@
 
 namespace avgen::contact {
 
-enum class Do : std::uint8_t { Glow, Burst, Ripple, Signal, Pulse, Sound };
-inline constexpr std::size_t kDoCount = 6;
+enum class Do : std::uint8_t { Glow, Burst, Ripple, Signal, Pulse, Sound, Mark };
+inline constexpr std::size_t kDoCount = 7;
+enum class MarkShape : std::uint8_t { Foot, Hoof, Round, Trail, Worn }; // as the choices of a mark's `shape`; Worn is what a crowd makes of any
 
 enum class FieldKind : std::uint8_t { Number, Color, Choice, Text };
 struct FieldDesc {
@@ -140,12 +141,19 @@ struct Cause {
     Kind kind = Kind::Foot;
     With with = With::Ground;
     bool crowd = false;      // for the budget
+    bool path = false;       // where a body went, not something it touched: a trail follows it, and nothing else answers
+    float size = 0.0f;       // metres: how tall a character is, how wide a thing is
+    glm::vec2 sole{0.0f};    // metres: a foot's length and width; zero when unknown
     std::uint32_t index = 0; // into what noted it
     glm::vec3 point{0.0f}, normal{0.0f, 1.0f, 0.0f}, direction{0.0f, 0.0f, 1.0f};
     std::string_view entity, other, surface;
 };
 [[nodiscard]] Cause causeOf(const ContactLog& log, std::uint32_t record, const RuleSet& rules);
+// Of the print a foot left: where and when all of it was down, rather than where it first touched.
+[[nodiscard]] Cause causeOf(const ContactLog& log, const Print& print, const RuleSet& rules);
 [[nodiscard]] Cause causeOf(const crowd::Footfall& foot, std::string_view group, std::string_view surface);
+// Of a place on a body's way, `sample` into the log's path. False when it left nothing there: it was over water or in the air.
+[[nodiscard]] bool causeOf(const ContactLog& log, std::uint32_t sample, const RuleSet& rules, Cause& out);
 // A pulse's parameter, with {entity} and {other} as they are for this contact.
 [[nodiscard]] std::string pulsePath(const std::string& path, const Cause& cause);
 
@@ -175,10 +183,12 @@ public:
     void set(RuleSet rules, std::span<const ShotSpan> shots);
     [[nodiscard]] const RuleSet& rules() const { return rules_; }
     [[nodiscard]] bool idle() const { return !any_; } // nothing can answer
-    [[nodiscard]] double longest() const { return longest_; } // seconds the longest response lasts
+    [[nodiscard]] double longest() const { return longest_; } // seconds the longest response lasts, marks aside
     [[nodiscard]] bool wants(Do kind) const { return wants_[static_cast<std::size_t>(kind)]; }
 
-    // What is to be seen at `now`: newest cause first, held ones left out. `causes` are in any order. Sounds are not among
+    // What one cause asks for, with the shot's overrides and with no thought of how many others there are.
+    void asked(const Cause& cause, std::vector<Answer>& out) const { ask(cause, false, out); }
+    // What is to be seen at `now`, but for marks (contact/marks.hpp): newest cause first, held ones left out. `causes` are in any order. Sounds are not among
     // them: they are laid out over the whole piece at once, from `all`.
     void at(std::span<const Cause> causes, double now, std::vector<Answer>& out) const;
     // Everything asked for by `causes`, in order, with what was held back and why.

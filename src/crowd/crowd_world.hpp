@@ -66,9 +66,14 @@ struct Footfall {
     glm::vec3 point{0.0f};
     float yaw = 0.0f; // the way its owner faced
     float intensity = 0.0f; // 0..1, as a contact's
+    float size = 0.0f; // metres its owner is tall
     std::uint32_t agent = 0;
     std::uint16_t surface = 0; // into whatever names surfaces for the one who notes these
     bool water = false;
+    bool prints = false; // all of the foot was down, and left:
+    glm::vec3 print{0.0f}; // where its middle was
+    float toes = 0.0f;     // the way it points, as `yaw`
+    glm::vec2 sole{0.0f};  // metres: its length and width; zero when unknown
     [[nodiscard]] bool operator==(const Footfall&) const = default;
 };
 using Footfalls = core::ChunkedList<Footfall>;

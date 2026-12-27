@@ -15316,7 +15316,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.",
+      "description": "What the scene did because of its contacts in a shot or a range: what fired, what was held back and why. Plants bend aside by themselves, imported ones too, and spring back; each says how far. What the scene's own rules did follows, by rule: glows, bursts, ripples, marks, signals, pulses and sounds. An answer of none says how many contacts there were and what they were with.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -15440,7 +15440,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
+      "description": "Add a rule, or change the parts given of one that exists: when something touches something, do these. Glows and bursts show where it was touched, ripples spread on water, a mark is a print that stays, a signal drives effects and routes as a beat does, and a pulse moves a parameter for a moment. Leave parts of 'when' out to match anything. Then contact.responses says what it does in the piece.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,
@@ -15566,6 +15566,95 @@
                   },
                   "type": "object"
                 },
+                "mark": {
+                  "additionalProperties": false,
+                  "description": "The ground keeps a print: of a foot, of something that landed, or a trail along the way a body went. It lies on ground, floors and rocks, never on water, plants or characters, and is shaded in: the ground keeps its shape. A crowd's prints wear the ground where many have walked.",
+                  "properties": {
+                    "color": {
+                      "description": "Of its stain and its glow, red green blue, 0 to 1",
+                      "items": {
+                        "description": "",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "depth": {
+                      "description": "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
+                      "maximum": 0.5,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "dims": {
+                      "description": "Seconds until its glow has gone",
+                      "maximum": 3600.0,
+                      "minimum": 0.5,
+                      "type": "number"
+                    },
+                    "dries": {
+                      "description": "Seconds until it is dry",
+                      "maximum": 3600.0,
+                      "minimum": 0.5,
+                      "type": "number"
+                    },
+                    "flatten": {
+                      "description": "How far grass is pressed down where it lies",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "glow": {
+                      "description": "How bright it shines: 1 is about as bright as a lit surface",
+                      "maximum": 20.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "rim": {
+                      "description": "Metres pushed up round it",
+                      "maximum": 0.20000000298023224,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "seconds": {
+                      "description": "How long it lasts; 0 is the whole piece",
+                      "maximum": 3600.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "shape": {
+                      "description": "foot a sole, hoof a cloven print, round a dent, trail a strip along the way a body went, whatever kind the rule names. What lands leaves a round dent",
+                      "enum": [
+                        "foot",
+                        "hoof",
+                        "round",
+                        "trail"
+                      ],
+                      "type": "string"
+                    },
+                    "size": {
+                      "description": "Metres long, or wide for a trail; 0 as big as what made it",
+                      "maximum": 20.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "stain": {
+                      "description": "How much of the ground's own colour it takes the place of",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    },
+                    "wet": {
+                      "description": "How wet: darker and shinier",
+                      "maximum": 1.0,
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
                 "pulse": {
                   "additionalProperties": false,
                   "description": "Adds to a parameter for a moment, as a route does. {entity} and {other} in the path are the names of what touched and what was touched.",
@@ -15627,7 +15716,7 @@
                 },
                 "sound": {
                   "additionalProperties": false,
-                  "description": "Plays a short sound under the music, in videos and in Studio. Every one is made here, differs a little each time, and follows how hard the contact was.",
+                  "description": "Plays a short sound under the music, in videos and in Studio, but not in a live show. Every one is made here, differs a little each time, and follows how hard the contact was.",
                   "properties": {
                     "hardness": {
                       "description": "Of what was touched: 0 moss, 0.5 wood, 1 stone",
@@ -16072,6 +16161,24 @@
                 },
                 "type": "object"
               },
+              "mark": {
+                "additionalProperties": false,
+                "properties": {
+                  "crowd": {
+                    "description": "At once, for crowds",
+                    "maximum": 16384.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "featured": {
+                    "description": "At once, for characters",
+                    "maximum": 16384.0,
+                    "minimum": 0.0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "ripple": {
                 "additionalProperties": false,
                 "properties": {
@@ -16173,7 +16280,7 @@
         "supportsProgress": false,
         "undoable": true
       },
-      "description": "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound.",
+      "description": "Turn every contact sound of the scene on or off, or all of them down together. Each already lies 12 dB under the music as it starts, so they never cover it. contact.set_rule says which contacts sound. A live show does not play them.",
       "domain": "contact",
       "inputSchema": {
         "additionalProperties": false,

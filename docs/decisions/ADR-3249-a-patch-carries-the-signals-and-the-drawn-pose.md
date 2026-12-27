@@ -14,8 +14,9 @@ if the patch had written over it, and a route on one of its angles would then ha
 
 - **A route that is the same goes on**: same source, target, component and chain. It keeps its smoothing, its envelope and its level.
   A new or changed one starts empty.
-- **Every character takes the pose it was drawn in as the pose before.** The replay itself poses only the ones whose pose depends on
-  what came before it.
+- **Every character goes on from the pose it was drawn in**, and from the second it was drawn for. One that is posed at a rate, for
+  being far off, holds that pose until its next beat while the piece plays, as it would have. A standing piece poses it at once, since the
+  edit may be of its pose.
 - **The replay goes to the last frame's second**, not the coming one's, which a live transport has already moved to.
 - **An override that turns the same way as the rebuilt rotation is not a conflict.** The session's angles stay.
 
@@ -29,4 +30,5 @@ if the patch had written over it, and a route on one of its angles would then ha
 
 - **A scrub is not quite a play** for animals and wanderers that steer round each other: in Glowmere Valley 3, 92 items differ
   one frame after a scrub at 2.5 seconds, by a few centimetres up to about 15. A patch moves the same ones, by about as much. That is older than this.
-- The live window's second is by reading the code; the tests run on the offline clock.
+- The live transport is tested on a fixed step, not on the window's own clock. Its seconds are sums of steps, so contacts made after
+  a patch differ from an untouched play's in the fifteenth decimal; no pose and no place does.
