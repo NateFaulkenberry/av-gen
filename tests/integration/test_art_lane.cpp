@@ -1138,6 +1138,45 @@ TEST_CASE("A show that starts mid-run cuts the Blender run off: its process grou
     REQUIRE(r.waitFor([&] { return task->finished(); }));
 }
 
+TEST_CASE("Stop on a task that is waiting on a running job ends the job, and keeps or undoes what was changed",
+          "[integration][ai][claude][art][golive]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    for (const bool keep : {true, false}) {
+        INFO("keep " << keep);
+        Rig r(keep ? "stop-job-keep" : "stop-job-undo");
+        const fs::path pids = r.dir / "proj" / "art" / "pids.txt";
+        r.rig.script({
+            delegate("A marker, then a long carve.",
+                     json::array({delegation("toolu_E", "engine",
+                                             json::array({agentCall("toolu_e1", "scene.create_node",
+                                                                    json{{"name", "job_marker"}, {"kind", "group"}})})),
+                                  delegation("toolu_A", "art",
+                                             json::array({agentCall("toolu_a1", "blender.run",
+                                                                    json{{"code", "blender 60000 " + pids.string() + "\n"}})}),
+                                             json{{"delayMs", 200}})})),
+            fake::Turn{"Done."},
+        });
+        auto task = r.plane.submit("carve something, slowly");
+        const auto [server, blender] = r.pidsFrom(pids);
+        REQUIRE(blender > 0);
+        REQUIRE(r.waitFor([&] { return !r.rig.resultOf("toolu_e1").is_null(); }));
+        REQUIRE(::kill(blender, 0) == 0); // the job is really running
+        REQUIRE(r.engine.composition()->findNode("job_marker") != nullptr);
+        CHECK(task->state() == ai::TaskState::ExecutingTools);
+
+        const auto began = std::chrono::steady_clock::now();
+        REQUIRE(r.plane.stopCurrentTask(keep));
+        REQUIRE(r.waitFor([&] { return task->finished(); }));
+        CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds{20});
+        CHECK(gone(blender));
+        CHECK(gone(server));
+        CHECK(task->state() == (keep ? ai::TaskState::Completed : ai::TaskState::Cancelled));
+        CHECK((r.engine.composition()->findNode("job_marker") != nullptr) == keep);
+    }
+}
+
 TEST_CASE("End to end: a procedural request runs Houdini for the OBJ, Blender for the GLB from it, then the import",
           "[integration][ai][claude][art][houdini][adr3092]") {
     if (!ai::artSandboxSupported()) {
