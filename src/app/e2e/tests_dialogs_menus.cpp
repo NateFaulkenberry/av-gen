@@ -282,13 +282,24 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .step("in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
                       .timed("Cmd+,", [](Driver& d) { return d.key("Cmd+,"); }, 200.0)
                       .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-                      .check("in front and inside",
+                      .check("in front",
                              [](Driver& d) -> std::optional<std::string> {
                                  const std::string top = d.topWindow();
                                  if (top.find("studio-settings") == std::string::npos) {
                                      return "Settings opened behind \"" + top + "\"";
                                  }
-                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings"), "Settings");
+                                 return std::nullopt;
+                             })
+                      .click("go to Rendering", exactly(kSettings, "Rendering"))
+                      .check("Rendering fits",
+                             [](Driver& d) {
+                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings"), "Rendering");
+                             })
+                      .capture("dialogs-settings-rendering")
+                      .click("go to General", exactly(kSettings, "General"))
+                      .check("General fits",
+                             [](Driver& d) {
+                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings"), "General");
                              })
                       .capture("dialogs-settings")
                       .step("close it",
