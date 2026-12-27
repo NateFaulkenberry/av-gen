@@ -370,7 +370,7 @@ std::string usageText() {
            "                      12% headroom (default: the setting, 60)\n"
            "  --live-frame-cap <on|off>  pace the live editor's frames at the target (a whole number of\n"
            "                      vsyncs) (default: the setting, on)\n"
-           "  --live-vsync-align <on|off>  with the cap, slew its phase so a frame's GPU ends just before a\n"
+           "  --live-vsync-align <on|off|ms>  with the cap, slew its phase so a frame's GPU ends just before a\n"
            "                      vsync (default on)\n"
            "  --live-late-latch <on|off>  with live input, build the editor UI before the engine update so the\n"
            "                      audio is read as late as possible in the frame (default on)\n"
@@ -1282,9 +1282,13 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             auto v = need(i, "--live-vsync-align");
             if (!v) return std::unexpected(v.error());
             if (*v != "on" && *v != "off") {
-                return fail("--live-vsync-align expects on or off, got '{}'", *v);
+                char* end = nullptr;
+                options.liveVsyncRoomMs = std::strtod(v->c_str(), &end);
+                if (end == v->c_str() || *end != '\0' || !(options.liveVsyncRoomMs >= 0.0 && options.liveVsyncRoomMs <= 16.0)) {
+                    return fail("--live-vsync-align expects on, off, or 0 to 16 more milliseconds of room, got '{}'", *v);
+                }
             }
-            options.liveVsyncAlign = *v == "on";
+            options.liveVsyncAlign = *v != "off";
             ++i;
         } else if (arg == "--adaptive-floor") {
             auto v = need(i, "--adaptive-floor");
@@ -8612,7 +8616,7 @@ int Application::runLive() {
                                                                       : (paceRefreshHz > 0.0 ? 1000.0 / paceRefreshHz : 0.0);
                 const double vsyncMs =
                     nowMs - static_cast<double>(static_cast<std::int64_t>(sonic::hostNowNs() - vsyncClock_->lastVsyncNs())) / 1e6;
-                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs(), vsyncMs, refreshMs, 0.5);
+                lastVsyncShiftMs_ = liveVsyncShiftMs(paceDeadlineMs, liveLead_.leadMs() + options_.liveVsyncRoomMs, vsyncMs, refreshMs, 0.5);
                 paceDeadlineMs += lastVsyncShiftMs_;
             }
             if (step.waitMs > 0.0) {

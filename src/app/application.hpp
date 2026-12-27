@@ -221,8 +221,10 @@ struct AppOptions {
     int liveTargetFps = 0;
     // --live-frame-cap <on|off> (ADR-1107): pace the live loop at the target. Unset = the setting.
     std::optional<bool> liveFrameCap;
-    // --live-vsync-align <on|off> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on.
+    // --live-vsync-align <on|off|ms> (ADR-1609): place the paced frame's GPU end just before a vsync. Default on. A
+    // number is on with that much more room, for measuring how early a composited window's picture has to be done.
     std::optional<bool> liveVsyncAlign;
+    double liveVsyncRoomMs = 0.0;
     // --live-late-latch <on|off> (ADR-1610): with live input, the UI is built before the engine update. Default on.
     std::optional<bool> liveLateLatch;
     // --adaptive-floor <scale>: the lowest scale the ladder may reach (ADR-1024). 0 = use the
