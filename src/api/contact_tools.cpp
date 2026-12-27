@@ -878,7 +878,8 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         out["total"] = total;
         out["contacts"] = std::move(contacts);
         std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
-        for (const Record& r : scan.log.records()) { // the first it was to carry
+        for (std::size_t i = 0; i < scan.log.records().size(); ++i) { // the first it was to carry
+            const Record& r = scan.log.records()[i];
             if (r.origin == contact::Origin::Authored && r.state == State::Touched && within(r, range) && r.entity == who && scan.log.name(r.other) == target &&
                 (part.empty() || scan.log.name(r.part) == part) && !out.contains("carry")) {
                 addCarry(scan, r, out, detail);

@@ -364,7 +364,8 @@ TEST_CASE("a hand that did not reach a thing takes nothing, and says by how much
     CHECK_FALSE(show.report().carried);
     CHECK(show.report().why.find("5.0 cm") != std::string::npos);
     std::size_t missed = 0;
-    for (const contact::Record& r : show.comp().contacts()->log().records()) {
+    for (std::size_t i = 0; i < show.comp().contacts()->log().records().size(); ++i) {
+        const contact::Record& r = show.comp().contacts()->log().records()[i];
         missed += r.kind == contact::Kind::Hand && r.reason == contact::Reason::OutOfReach && std::abs(r.gap - 0.05f) < 1e-3f ? 1 : 0;
     }
     CHECK(missed == 1);
@@ -496,7 +497,8 @@ TEST_CASE("a thing set down on the ground is a contact, and one left above or in
         CHECK(r.ground == "floor");
         const contact::ContactLog& log = show.comp().contacts()->log();
         std::size_t landed = 0;
-        for (const contact::Record& c : log.records()) {
+        for (std::size_t i = 0; i < log.records().size(); ++i) {
+            const contact::Record& c = log.records()[i];
             landed += log.name(c.entity) == "box" && log.name(c.other) == "floor" && c.begin > kStart + kTake && c.begin <= kStart + kLet + 0.02 ? 1 : 0;
         }
         CHECK((landed == 1) == (floor <= 0.0));
@@ -615,7 +617,8 @@ TEST_CASE("hips on a seat and a back on a wall are contacts of their own kind", 
             show.playTo(4.0);
             const contact::ContactLog& log = show.comp().contacts()->log();
             std::size_t seen = 0;
-            for (const contact::Record& r : log.records()) {
+            for (std::size_t i = 0; i < log.records().size(); ++i) {
+                const contact::Record& r = log.records()[i];
                 if (r.origin != contact::Origin::Authored) {
                     continue;
                 }

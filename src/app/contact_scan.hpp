@@ -12,6 +12,7 @@
 #include "contact/rules.hpp"
 #include "contact/statics.hpp"
 #include "core/error.hpp"
+#include "scene/composition.hpp"
 
 #include <cstdint>
 #include <filesystem>
