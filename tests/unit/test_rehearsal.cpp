@@ -16,8 +16,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace avgen;
@@ -106,6 +108,17 @@ std::string bytes(const fs::path& p) {
 
 json sweep() { return {{"sweep", {{"velocity", 64}, {"length", 0.15}}}}; }
 
+// Every file under `root` with what it holds: a rehearsal adds, removes and rewrites none.
+std::map<std::string, std::string> contents(const fs::path& root) {
+    std::map<std::string, std::string> out;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (e.is_regular_file()) {
+            out[fs::relative(e.path(), root).generic_string()] = bytes(e.path());
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE("a sweep names exactly the dead key, the weak key and leaves the good one", "[rehearsal]") {
@@ -175,17 +188,19 @@ TEST_CASE("a rehearsal takes unsaved edits and leaves the session and its files 
     Rig rig;
     rig.keys({"a"}, 60);
     rig.ok("project.save");
-    const fs::path file = rig.root / "piece" / "piece.json";
-    const std::string saved = bytes(file);
     rig.route("macro.a", kFocal); // not saved
+    const fs::path at = rig.snapshot();
+    const auto before = contents(rig.root);
     const auto revision = rig.engine.revisions().project;
     const float base = rig.engine.params().find("macros/a")->baseComponent(0);
-    const json report = rig.rehearse(sweep());
+    const auto made = app::analyseRehearsal(at, sweep(), nullptr);
+    REQUIRE(made.has_value());
+    const json& report = made->report;
     CHECK(report.at("keys").at("dead").at("count") == 0);
     CHECK(rig.engine.revisions().project == revision);
     CHECK(rig.engine.params().find("macros/a")->baseComponent(0) == base);
     CHECK(rig.engine.takeRun() == nullptr);
-    CHECK(bytes(file) == saved);
+    CHECK(contents(rig.root) == before);
 }
 
 TEST_CASE("a rehearsal refuses when memory is short and stops when told", "[rehearsal]") {
@@ -213,4 +228,19 @@ TEST_CASE("the share of a picture that differs", "[rehearsal]") {
     const auto share = app::pictureDifference(dir / "a.png", dir / "b.png");
     REQUIRE(share.has_value());
     CHECK(*share == 1.0 / 16.0);
+}
+
+TEST_CASE("the pictures are compared off the thread that steps the job", "[rehearsal]") {
+    const fs::path dir = fs::weakly_canonical(testsupport::processTempDir()) / "compared";
+    fs::create_directories(dir);
+    std::vector<std::uint8_t> a(16 * 4, 40), b = a;
+    b[0] = 200;
+    REQUIRE(assets::writePng(dir / "a.png", 4, 4, a).has_value());
+    REQUIRE(assets::writePng(dir / "b.png", 4, 4, b).has_value());
+    auto running = app::comparePictures(dir / "a.png", dir / "b.png", dir / "out" / "without.png");
+    const app::ComparedPictures done = running.get();
+    CHECK(done.ranOn != std::this_thread::get_id());
+    CHECK(done.error.empty());
+    CHECK(done.differing == std::optional<double>(1.0 / 16.0));
+    CHECK(bytes(dir / "out" / "without.png") == bytes(dir / "b.png"));
 }

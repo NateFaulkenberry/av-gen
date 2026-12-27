@@ -128,6 +128,26 @@ Result<double> pictureDifference(const std::filesystem::path& a, const std::file
     return static_cast<double>(differing) / static_cast<double>(first->data.size() / 4);
 }
 
+std::future<ComparedPictures> comparePictures(std::filesystem::path with, std::filesystem::path without,
+                                              std::filesystem::path beside) {
+    return std::async(std::launch::async, [with = std::move(with), without = std::move(without),
+                                           beside = std::move(beside)] {
+        ComparedPictures out;
+        out.ranOn = std::this_thread::get_id();
+        std::error_code ec;
+        std::filesystem::create_directories(beside.parent_path(), ec);
+        std::filesystem::copy_file(without, beside, std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            out.error = "the picture without the notes could not be written";
+            return out;
+        }
+        if (const auto share = pictureDifference(with, without)) {
+            out.differing = *share;
+        }
+        return out;
+    });
+}
+
 // ---- the analysis ------------------------------------------------------------------------------------------------
 
 namespace {

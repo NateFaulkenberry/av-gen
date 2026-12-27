@@ -12,7 +12,11 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <memory>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace avgen::app {
@@ -62,5 +66,15 @@ void setRehearsalAvailableMemoryForTest(std::uint64_t bytes); // 0: measure
 
 // How different two pictures of one size are: the share of pixels in which any channel differs by more than 8/255.
 [[nodiscard]] Result<double> pictureDifference(const std::filesystem::path& a, const std::filesystem::path& b);
+
+// The end of a rehearsal's pictures: the one without the notes copied to `beside`, and both decoded and compared. On a
+// worker of its own, never the frame thread: decoding two full pictures there drops frames.
+struct ComparedPictures {
+    std::string error;               // empty: done
+    std::optional<double> differing; // none: the pictures could not be compared
+    std::thread::id ranOn;
+};
+[[nodiscard]] std::future<ComparedPictures> comparePictures(std::filesystem::path with, std::filesystem::path without,
+                                                            std::filesystem::path beside);
 
 } // namespace avgen::app

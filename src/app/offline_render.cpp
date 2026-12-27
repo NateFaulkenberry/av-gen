@@ -368,6 +368,16 @@ public:
         return job_ ? job_->startSlice(onCompileWait, budgetSeconds) : Result<bool>{true};
     }
     bool step(double budgetSeconds) override {
+        if (comparing_.valid()) { // the pictures are compared on a worker, and looked in on here
+            if (cancelled_) {
+                return true; // not waited for: the host keeps the job until replaying() is false
+            }
+            if (comparing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return false;
+            }
+            finishPictures(comparing_.get());
+            return true;
+        }
         if (cancelled_) {
             // A load still under way is not waited for: the host keeps the job until replaying() is false.
             return job_ ? job_->step(budgetSeconds) : true;
@@ -412,8 +422,13 @@ public:
             without_ = nullptr;
             return false;
         }
-        finishPictures(out);
-        return true;
+        if (!out.error.empty() || out.cancelled) {
+            first_.error = out.error;
+            first_.cancelled = out.cancelled;
+            return true;
+        }
+        comparing_ = comparePictures(withFrame_, withoutFrame_, withoutFile_);
+        return false;
     }
     void cancel() override {
         cancelled_ = true;
@@ -429,6 +444,7 @@ public:
     }
     bool replaying() const override {
         return (loading_.valid() && loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ||
+               (comparing_.valid() && comparing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ||
                (job_ && job_->replaying());
     }
     void setReplayScope(std::function<void(const std::function<void()>&)> scope) override {
@@ -448,30 +464,23 @@ public:
     std::optional<api::GpuJobRefusal> refusal() const override { return job_ ? job_->refusal() : std::nullopt; }
 
 private:
-    void finishPictures(const api::GpuJobOutcome& rest) {
-        if (!rest.error.empty() || rest.cancelled) {
-            first_.error = rest.error;
-            first_.cancelled = rest.cancelled;
+    void finishPictures(const ComparedPictures& compared) {
+        if (!compared.error.empty()) {
+            first_.error = compared.error;
             return;
         }
-        std::error_code ec;
-        fs::create_directories(withoutFile_.parent_path(), ec);
-        fs::copy_file(withoutFrame_, withoutFile_, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            first_.error = "the picture without the notes could not be written";
-            return;
-        }
-        auto difference = pictureDifference(withFrame_, withoutFrame_);
-        report_["pictures"] = json{{"with", withFile_.string()},
-                                   {"without", withoutFile_.string()},
-                                   {"differingPixels", difference ? json(std::round(*difference * 1000.0) / 1000.0)
-                                                                  : json(nullptr)}};
+        report_["pictures"] =
+            json{{"with", withFile_.string()},
+                 {"without", withoutFile_.string()},
+                 {"differingPixels",
+                  compared.differing ? json(std::round(*compared.differing * 1000.0) / 1000.0) : json(nullptr)}};
     }
 
     json report_;
     std::unique_ptr<api::GpuRenderJob> job_;
     Load without_;
     std::future<Result<std::unique_ptr<api::GpuRenderJob>>> loading_;
+    std::future<ComparedPictures> comparing_;
     api::CompileWaitFn compile_;
     api::GpuJobOutcome first_;
     bool started_ = true; // the host starts the first one
