@@ -1172,6 +1172,8 @@ TEST_CASE("Perform stops the projection on a plain click", "[ui][perform][projec
     int starts = 0;
     int stops = 0;
     ui::workspace::PerformWorkspace perform(client, store, controller, port);
+    std::vector<ImVec2> rooms;
+    perform.host.liveRoom = [&](float w, float h) { rooms.emplace_back(w, h); };
     perform.host.projecting = [&] { return projecting; };
     perform.host.startProjection = [&] { ++starts; projecting = true; };
     perform.host.stopProjection = [&] { ++stops; projecting = false; };
@@ -1198,6 +1200,16 @@ TEST_CASE("Perform stops the projection on a plain click", "[ui][perform][projec
     };
     frame();
     frame();
+
+    // no picture here, but the show is still asked to be drawn every frame, at one size
+    rooms.clear();
+    frame();
+    frame();
+    REQUIRE(rooms.size() == 2);
+    CHECK(rooms[0].x > 500.0f);
+    CHECK(rooms[0].y > 200.0f);
+    CHECK(rooms[1].x == rooms[0].x);
+    CHECK(rooms[1].y == rooms[0].y);
 
     // where the button is, found by pointing along the top of the page
     std::optional<ImVec2> button;

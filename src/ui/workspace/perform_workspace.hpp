@@ -31,7 +31,6 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/go_live_gate.hpp"
 #include "ui/studio/perform_monitor.hpp"
-#include "ui/studio/perform_preview.hpp"
 #include "ui/studio/perform_rides.hpp"
 #include "ui/studio/performer_controls.hpp"
 #include "ui/studio/set_list_view.hpp"
@@ -61,8 +60,9 @@ struct PerformHost {
     std::function<studio::SetListView()> setList;
     std::function<void(int index)> cue;
     std::function<void(int delta)> step; // -1 previous, +1 next
-    // ADR-3343: the Output picture, asked once a frame while Perform shows, with the room it has (points).
-    std::function<studio::PreviewView(float maxWidth, float maxHeight)> preview;
+    // ADR-3343: told once a frame while Perform shows: the room (points) the live target is sized for. The show is
+    // drawn there whether or not anything is shown it yet.
+    std::function<void(float maxWidth, float maxHeight)> liveRoom;
     // ADR-3343: the projection Show setup starts and stops.
     std::function<bool()> projecting;
     std::function<bool()> canProject;
@@ -73,16 +73,6 @@ struct PerformHost {
 
 class PerformWorkspace {
 public:
-    // What the Output picture was this frame: the texels drawn and the size they were drawn at (points).
-    struct ShownPicture {
-        bool shown = false;
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-        float shownWidth = 0.0f;
-        float shownHeight = 0.0f;
-    };
-    [[nodiscard]] const ShownPicture& shownPicture() const { return picture_; }
-
     PerformWorkspace(session::SessionClient& client, studio::StudioStore& store, app::PerformController& controller,
                      studio::EnginePerformerPort& port)
         : client_(&client), store_(&store), controller_(&controller), port_(&port), controls_(port) {}
@@ -113,15 +103,15 @@ private:
     void begin();      // performance mode came on
     void ended();      // it went off
     void drawHeader();
-    void drawMonitor();
-    void drawPreview();
+    void drawMonitor(float columnHeight);
+    void askLiveRoom(float columnHeight);
     void drawProjectionButton(float width);
     void drawControls();
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 
-    ShownPicture picture_;
+    float belowGraph_ = 0.0f; // the monitor's height less its graph, as last drawn
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;

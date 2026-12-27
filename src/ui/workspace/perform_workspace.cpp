@@ -18,6 +18,7 @@
 namespace avgen::ui::workspace {
 
 namespace {
+constexpr float kGraphHeight = 190.0f; // the frame graph at its smallest
 
 constexpr const char* kBodyWindow = "Perform###perform.body";
 constexpr const char* kGoLiveSheet = "Go live###perform.golive";
@@ -253,8 +254,9 @@ void PerformWorkspace::draw(ImGuiID dockspace) {
         const float total = ImGui::GetContentRegionAvail().x;
         const float controlsWidth = std::clamp(total * 0.34f, 300.0f, 460.0f);
         if (ImGui::BeginChild("##perform.monitor", ImVec2(total - controlsWidth - 12.0f, 0.0f), ImGuiChildFlags_None)) {
-            drawMonitor();
-            drawPreview();
+            const float columnHeight = ImGui::GetContentRegionAvail().y;
+            drawMonitor(columnHeight);
+            askLiveRoom(columnHeight);
         }
         ImGui::EndChild();
         ImGui::SameLine();
@@ -326,10 +328,13 @@ void PerformWorkspace::drawProjectionButton(float width) {
     }
 }
 
-void PerformWorkspace::drawMonitor() {
+// The graph takes what the column has over the monitor's own lines.
+void PerformWorkspace::drawMonitor(float columnHeight) {
     const studio::MonitorView& v = view_;
+    const float top = ImGui::GetCursorPosY();
     heading("Monitor");
-    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, 190), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
+    const float graphHeight = std::max(kGraphHeight, columnHeight - belowGraph_);
+    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, graphHeight), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
                                                                   ImPlotFlags_NoMouseText)) {
         ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);
         ImPlot::SetupAxesLimits(-v.graphSeconds, 0.0, 0.0, std::max(v.graph.peak, v.frameBudgetMs) * 1.15, ImPlotCond_Always);
@@ -383,6 +388,7 @@ void PerformWorkspace::drawMonitor() {
     if (!v.analysis.empty()) {
         muted(v.analysis, false);
     }
+    belowGraph_ = ImGui::GetCursorPosY() - top - graphHeight;
 }
 
 void PerformWorkspace::drawSetList() {
@@ -435,46 +441,17 @@ void PerformWorkspace::drawSetList() {
     ImGui::Spacing();
 }
 
-// ADR-3343: what the audience sees, under the monitor: the live target itself, or a line saying why there is none.
-void PerformWorkspace::drawPreview() {
-    picture_ = {};
-    if (!host.preview) {
+// ADR-3343: the room the live target is sized for: the column's width, and its height under a monitor whose graph is
+// at its smallest, so the show is drawn at one size however tall the graph is on screen.
+void PerformWorkspace::askLiveRoom(float columnHeight) {
+    if (!host.liveRoom) {
         return;
     }
-    ImGui::Spacing();
-    ImGui::Separator();
-    heading("Output");
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float maxW = avail.x;
-    const float maxH = avail.y - ImGui::GetTextLineHeightWithSpacing();
-    if (maxW < 80.0f || maxH < 45.0f) {
-        return; // no room: the monitor is what matters
-    }
-    const studio::PreviewView v = host.preview(maxW, maxH);
-    float w = maxW;
-    float h = v.frame.width > 0 ? maxW * static_cast<float>(v.frame.height) / static_cast<float>(v.frame.width)
-                                : maxW * 9.0f / 16.0f;
-    if (h > maxH) {
-        w *= maxH / h;
-        h = maxH;
-    }
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    const Palette& p = palette();
-    if (v.decision.mode == studio::PreviewMode::Live && v.texture != 0) {
-        ImGui::Image(static_cast<ImTextureID>(v.texture), ImVec2(w, h));
-        picture_ = {true, v.width, v.height, w, h};
-        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
-        char size[48];
-        std::snprintf(size, sizeof(size), "%u x %u", v.width, v.height);
-        muted(size, false);
-    } else {
-        const std::string placeholder = studio::previewPlaceholder(v.decision);
-        ImGui::Dummy(ImVec2(w, h));
-        list->AddRectFilled(at, ImVec2(at.x + w, at.y + h), p.lane);
-        list->AddRect(at, ImVec2(at.x + w, at.y + h), p.border);
-        const ImVec2 size = ImGui::CalcTextSize(placeholder.c_str());
-        list->AddText(ImVec2(at.x + (w - size.x) * 0.5f, at.y + (h - size.y) * 0.5f), p.textMuted, placeholder.c_str());
+    const float overhead = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = columnHeight - belowGraph_ - kGraphHeight - overhead;
+    if (width >= 80.0f && height >= 45.0f) {
+        host.liveRoom(width, height);
     }
 }
 

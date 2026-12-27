@@ -30,7 +30,7 @@
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
-#include "ui/studio/perform_preview.hpp"
+#include "ui/studio/perform_target.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -853,12 +853,9 @@ private:
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
-    // ADR-3343: the Output picture and the live target's size while Perform is on screen.
-    bool previewArmed_ = false;                 // Perform drew its Output picture this frame
-    ui::studio::PreviewSize performPanelPixels_; // the room that picture has
-    bool appliedFilm_ = true;                   // the view pushed to the composition this frame is the film's
-    bool drawnFilm_ = false;                    // ...and the world in the live target was drawn with it
-    [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
+    // ADR-3343: the live target's size while Perform is on screen.
+    bool performDrawing_ = false;                // Perform drew its page this frame: the show is being drawn
+    ui::studio::TargetSize performRoomPixels_;   // the room its live target is sized for
     // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
     [[nodiscard]] bool showInProgress() const;
     // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while

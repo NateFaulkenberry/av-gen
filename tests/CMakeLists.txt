@@ -195,7 +195,7 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/go_live_gate.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/live_sweep.cpp" # ADR-2446 (F-11): the live sweep's judgement
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_monitor.cpp"
-    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp" # ADR-2424 (F-4)
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_target.cpp" # ADR-3343
     "${CMAKE_SOURCE_DIR}/src/ui/studio/performer_controls.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_rides.cpp" # ADR-2416 (F-3): show rides and the held chord
     "${CMAKE_SOURCE_DIR}/src/ui/studio/set_list_view.cpp" # ADR-2425 (F-6): the set list's rows
@@ -456,8 +456,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/placement.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/output_manager_gpu.cpp"
-        # ADR-2424 (F-4): the Perform output preview's GPU half and its budget logic.
-        "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_preview.cpp"
+        # ADR-3343: the Perform output preview's GPU half and its budget logic.
+        "${CMAKE_SOURCE_DIR}/src/ui/studio/perform_target.cpp"
         # ADR-764: a proposed plan's preview stills, rendered from a scratch copy.
         "${CMAKE_SOURCE_DIR}/src/app/director_stills.cpp"
         # ADR-1100: the engine reads and writes the project's live block through these.

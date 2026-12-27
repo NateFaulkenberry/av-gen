@@ -1341,15 +1341,7 @@ Driver::Pose Driver::drawnPose() const {
     return {{c.position.x, c.position.y, c.position.z}, {c.target.x, c.target.y, c.target.z}};
 }
 
-Driver::OutputPicture Driver::outputPicture() const {
-    OutputPicture out;
-    if (app_.perform_ != nullptr) {
-        const auto& p = app_.perform_->shownPicture();
-        const float scale = std::max(app_.window_->pixelScale(), 1e-3f);
-        out = {p.shown, p.width, p.height, p.shownWidth * scale, p.shownHeight * scale};
-    }
-    return out;
-}
+std::array<std::uint32_t, 2> Driver::liveTarget() const { return {app_.finalWidth_, app_.finalHeight_}; }
 
 bool Driver::projecting() const { return app_.projection_.active(); }
 
