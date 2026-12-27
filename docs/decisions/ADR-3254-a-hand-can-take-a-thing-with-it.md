@@ -12,6 +12,8 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - **`"carry": true` on a planned contact with a node.** From `from` to `to` the thing goes with the joint, turned as it was at the touch. Then it stays where the hand left it.
 - **The place is worked out, never stored.** The hand's place at a second follows from the body's place and its clip at that second. What the hand holds follows from both places at `from`,
   and where it is left from the hand at `to`. So play, seek, scrub, a loop and a render from part-way have the thing in one place, and a jump past the end needs nothing played.
+- **A seek has a keyed thing at the key's own value**, as a play does. It used to add the key's distance from the authored value to that value, a rounding away, and the two records of
+  contacts then differed in their last bits.
 - **Nothing is written to a parameter.** The one function that says where a node is answers with the carried place; saves, undo steps and presets hold the authored one. What edits a
   place (the gizmo, a move, grouping) starts from the authored place as well.
 - **It needs the touch.** The gap is measured as ADR-3250 does, at the planned second. A hand that stopped short takes nothing.

@@ -15238,6 +15238,9 @@
             "description": "yes, no, touched, not touched or not attempted",
             "type": "string"
           },
+          "carry": {
+            "description": "For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}}"
+          },
           "detail": {
             "description": "The answer in a sentence",
             "type": "string"
