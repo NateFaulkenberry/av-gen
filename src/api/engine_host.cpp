@@ -91,6 +91,9 @@ struct EngineHost::Pending {
         std::vector<std::string> warnings;
     };
     std::future<Prepared> preparing;
+    // ADR-3354: what the job logged on the thread its start runs on; taken into `warnings` when the start is over.
+    std::shared_ptr<std::vector<std::string>> startWarnings = std::make_shared<std::vector<std::string>>();
+    std::string startPhase; // the last one told
     bool starting = false; // the job's start has begun (a yielding job's runs a stage per step)
     [[nodiscard]] const std::string& id() const { return request.jobId; }
 };
@@ -510,6 +513,7 @@ void EngineHost::resumeAfterShow() {
     }
     for (const auto& p : pending_) {
         if (!p->held) {
+            p->startPhase.clear(); // told again
             p->table->update(p->id(), [](JobRecord& r) { r.phase = "queued"; });
         }
     }
@@ -530,7 +534,8 @@ bool EngineHost::stepJobs() {
     waitingForLock_ = false;
     tracing_ = false;
     std::erase_if(retiring_, [](const std::unique_ptr<Pending>& p) {
-        return p->preparing.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        return (!p->preparing.valid() || p->preparing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) &&
+               !(p->job && p->job->replaying());
     });
 
     // Jobs cancelled while queued (or held) never start.
@@ -549,8 +554,11 @@ bool EngineHost::stepJobs() {
             r.state = JobState::Cancelled;
             r.phase = "cancelled before it started";
         });
-        if (p.preparing.valid()) {
-            retiring_.push_back(std::move(*it)); // its engine is dropped when the worker is done, not waited for
+        if (p.job) {
+            p.job->cancel();
+        }
+        if (p.preparing.valid() || (p.job && p.job->replaying())) {
+            retiring_.push_back(std::move(*it)); // dropped on this thread when the worker is done, not waited for
         }
         it = pending_.erase(it);
     }
@@ -559,6 +567,11 @@ bool EngineHost::stepJobs() {
     // after the frame it had rendered; a cancel still reaches it (it stops at once: it is between frames).
     if (const ShowState show = showState(); show.active) {
         holdForShow(show);
+        for (const auto& p : pending_) {
+            if (p->job && p->starting) {
+                p->job->interrupt(); // ADR-3354: a replay waits for the show to end
+            }
+        }
         if (active_) {
             // ADR-2341: a hybrid frame's trace stops at its next sample batch (job.cancel's check); the frame is traced
             // again from its start when the show stops. A show never runs beside a CPU trace.
@@ -591,6 +604,15 @@ bool EngineHost::stepJobs() {
             return !pending_.empty();
         }
         Pending& p = **next;
+        // ADR-3354: one worker at a time. A job cancelled while its worker ran is let go of first, so a client that cancels
+        // and asks again does not gather threads.
+        if (!p.job && !p.preparing.valid() && !retiring_.empty()) {
+            if (p.startPhase.empty()) {
+                p.startPhase = "waiting for a cancelled render to stop";
+                p.table->update(p.id(), [&](JobRecord& r) { r.phase = p.startPhase; });
+            }
+            return true;
+        }
         const auto drop = [&] {
             pending_.erase(std::find_if(pending_.begin(), pending_.end(),
                                         [&](const std::unique_ptr<Pending>& q) { return q.get() == &p; }));
@@ -734,6 +756,13 @@ bool EngineHost::stepJobs() {
             }
             p.deviceCreatedHere = !hadDevice;
             p.table->update(p.id(), [](JobRecord& r) { r.phase = "compiling pipelines and warming up"; });
+            if (warnings_) {
+                p.job->setReplayScope([sink = warnings_, into = p.startWarnings](const std::function<void()>& work) {
+                    sink->collect(into.get());
+                    work();
+                    sink->collect(nullptr);
+                });
+            }
             p.starting = true;
         }
         // While the start waits for a compile: say how far it has got, and (unless the host's own hook keeps it
@@ -752,8 +781,13 @@ bool EngineHost::stepJobs() {
             },
             options_.sliceMs / 1000.0);
         if (started && !*started) {
+            if (std::string phase = p.job->startPhase(); !phase.empty() && phase != p.startPhase) {
+                p.startPhase = std::move(phase);
+                p.table->update(p.id(), [&](JobRecord& r) { r.phase = "preparing: " + p.startPhase; });
+            }
             return true; // the next stage on the next step
         }
+        p.warnings.insert(p.warnings.end(), p.startWarnings->begin(), p.startWarnings->end());
         p.startSeconds = secondsSince(p.startBegan);
         if (const auto why = !started ? p.job->refusal() : std::nullopt) {
             failJob(p, jobError(why->code, why->message, why->recovery, why->details)); // ADR-3274

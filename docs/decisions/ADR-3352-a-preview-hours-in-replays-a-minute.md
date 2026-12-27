@@ -1,7 +1,7 @@
 # ADR-3352: A preview hours into a project replays the last minute, not everything
 
 - Status: Accepted. Amends ADR-2393 and ADR-2235 for previews only.
-- Code: `app/render_job.*` (`setReplayWindow`), `app/engine.*` (`setReplayWindow`, `setReplayStop`), `entity/entity.*`,
+- Code: `app/render_job.*` (`setReplayWindow`), `app/engine.*` (`setReplayWindow`, `setReplayControl`), `entity/entity.*`,
   `crowd/crowd_world.*`, `api/jobs.hpp` (`previewReplayWindow`), `api/shader_tools.cpp`, `api/render_tools.cpp`,
   `ai/engine_tools.cpp`.
 - Tests: `tests/rendering/test_late_playhead_gpu.cpp`, `tests/unit/test_replay_window.cpp`.
@@ -31,4 +31,4 @@ window. Ten hours in, that is over a million frames, and the window stood still 
 
 - Past the bound the particles are the right number, in the right places, but not the same ones; a sum over the whole piece
   (an integrated route, a character's walk since the start) is only the last minute's.
-- An exact still or range is still positioned in one go on the window's thread. That is a separate change.
+- An exact still or range is still replayed whole; ADR-3354 takes that off the window's thread.

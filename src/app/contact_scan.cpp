@@ -89,6 +89,7 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
     }
     Engine engine(EngineMode::Offline);
     engine.setLiveControl(false);
+    engine.setOffMainThread(true);
     if (auto r = engine.loadProject(project); !r) {
         return std::unexpected(r.error());
     }

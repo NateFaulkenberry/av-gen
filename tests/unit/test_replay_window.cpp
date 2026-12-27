@@ -1,7 +1,9 @@
 // ADR-3352: a preview replays a bounded stretch before its frame, and a replay can be stopped.
 
 #include "api/jobs.hpp"
+#include "app/contact_scan.hpp"
 #include "app/engine.hpp"
+#include "core/interaction_latency.hpp"
 #include "crowd/crowd_world.hpp"
 #include "entity/entity.hpp"
 #include "scene/composition.hpp"
@@ -10,10 +12,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 using namespace avgen;
 using nlohmann::json;
@@ -78,12 +80,56 @@ TEST_CASE("a seek with a window replays only the window, and a target inside it 
 
 TEST_CASE("a seek's replay stops when it is told to", "[late-playhead][adr3352]") {
     const auto engine = engineWithBodies();
-    const std::atomic<bool> stop{true};
-    engine->setReplayStop(&stop);
+    core::ReplayControl control;
+    control.stop = true;
+    engine->setReplayControl(&control);
     const auto t0 = std::chrono::steady_clock::now();
     engine->seekSeconds(35000.0); // two million steps, if it ran them
     CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 1.0);
-    engine->setReplayStop(nullptr);
+    engine->setReplayControl(nullptr);
+}
+
+TEST_CASE("a contact scan leaves the window's latency log alone", "[late-playhead][contact][adr3354]") {
+    (void)engineWithBodies(); // writes the project
+    core::InteractionLog& log = core::interactions();
+    log.clear();
+    log.beginWithoutInput(core::Interaction::TimelineDrag);
+    log.markCommand();
+    const auto scan = app::scanContacts(testsupport::processTempDir() / "replay_window" / "w.json", app::ContactScanKey{.fps = 60.0}, 1.0);
+    REQUIRE(scan.has_value());
+    log.markFrameVisible(); // files the record only when its presentation has been marked
+    CHECK(log.open());
+    log.clear();
+}
+
+TEST_CASE("a held replay waits between two steps, goes on, and lands where an unheld one does", "[late-playhead][adr3354]") {
+    const auto plain = engineWithBodies();
+    plain->seekSeconds(9000.0);
+    const auto engine = engineWithBodies();
+    core::ReplayControl control;
+    engine->setReplayControl(&control);
+    engine->setOffMainThread(true);
+    std::thread worker([&] { engine->seekSeconds(9000.0); });
+    while (control.done == 0) {
+        std::this_thread::yield();
+    }
+    control.hold = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the step it was in
+    const auto pass = control.pass.load();
+    const auto done = control.done.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(control.pass.load() == pass);
+    CHECK(control.done.load() == done);
+    CHECK(done < control.total.load());
+    control.hold = false;
+    worker.join();
+    const auto& a = plain->composition()->entityWorld().entities();
+    const auto& b = engine->composition()->entityWorld().entities();
+    REQUIRE(a.size() == b.size());
+    REQUIRE_FALSE(a.empty());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i]->visualPosition() == b[i]->visualPosition());
+    }
 }
 
 TEST_CASE("a crowd with a window starts that far back; without one it runs from its first step", "[late-playhead][crowd][adr3352]") {
@@ -110,7 +156,8 @@ TEST_CASE("a crowd with a window starts that far back; without one it runs from 
     CHECK(crowd.advanceTo(35000.0) == 300);
     CHECK(crowd.step() == 35000 * 60);
     CHECK(crowd.advanceTo(35001.0) == 60); // playing on is not a jump
-    const std::atomic<bool> stop{true};
-    crowd.setReplayStop(&stop);
+    core::ReplayControl control;
+    control.stop = true;
+    crowd.setReplayControl(&control);
     CHECK(crowd.advanceTo(35002.0) == 0);
 }

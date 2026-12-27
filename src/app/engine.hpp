@@ -81,7 +81,7 @@
 #include <utility>
 #include <memory>
 #include <optional>
-#include <atomic>
+#include "core/replay_control.hpp"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -1469,9 +1469,13 @@ public:
     // is exact.
     void setReplayWindow(double seconds) { replayWindow_ = seconds > 0.0 ? seconds : 0.0; }
     [[nodiscard]] double replayWindow() const { return replayWindow_; }
-    // Asked at every step of a seek's replay; once true, the replay stops where it is. For an engine about to be thrown
-    // away (a cancelled render): what it holds afterwards is no moment of the piece. Must outlive the engine's seeks.
-    void setReplayStop(const std::atomic<bool>* stop) { replayStop_ = stop; }
+    // Asked at every step of a seek's replay: it can hold it, or stop it where it is, and says how far it is. A stopped one
+    // is for an engine about to be thrown away (a cancelled render): what it holds then is no moment of the piece. Must
+    // outlive the engine's seeks.
+    void setReplayControl(core::ReplayControl* control) { replayControl_ = control; }
+    // ADR-3354: this engine is worked by a thread that is not the window's. It then leaves the interface's latency log
+    // alone, which is the window's thread's only.
+    void setOffMainThread(bool on) { offMainThread_ = on; }
     // ADR-2393 (on ADR-2239): whether a seek's replay rebuilds route `r`'s chain (its source is a pure function of the
     // instant), so the route's value in the frames after a seek is the one a render from 0 has. A route this says no
     // to (a control, an entity, an envelope or a random source) is reset by the seek and keeps the statistical tier.
@@ -1993,10 +1997,8 @@ private:
     double stagingStep_ = 1.0 / 60.0; // the last step taken; a seek resets it to the replay's grid
     double seekRate_ = 60.0;          // the same grid as a rate: instants are k / rate, the film's spelling (ADR-2383)
     double replayWindow_ = 0.0;       // ADR-3352
-    const std::atomic<bool>* replayStop_ = nullptr;
-    [[nodiscard]] bool replayStopped() const {
-        return replayStop_ != nullptr && replayStop_->load(std::memory_order_relaxed);
-    }
+    core::ReplayControl* replayControl_ = nullptr;
+    bool offMainThread_ = false;
     // The first of the frames 0..last, at `rate` a second, that a replay to `last` runs.
     [[nodiscard]] std::uint64_t firstReplayed(std::uint64_t last, double rate) const {
         const auto most = static_cast<std::uint64_t>(replayWindow_ * rate + 0.5);
