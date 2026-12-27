@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/contact_scan.hpp"
 
 #include "app/engine.hpp"
@@ -88,6 +89,7 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         return std::shared_ptr<const ContactScan>{};
     }
     Engine engine(EngineMode::Offline);
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     engine.setLiveControl(false);
     engine.setOffMainThread(true);
     if (auto r = engine.loadProject(project); !r) {

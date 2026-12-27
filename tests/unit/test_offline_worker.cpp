@@ -9,9 +9,12 @@
 #include "app/engine.hpp"
 #include "app/offline_worker.hpp"
 #include "core/time.hpp"
+#include "graph/detail.hpp"
+#include "graph/graph.hpp"
 #include "scene/composition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <atomic>
@@ -21,6 +24,7 @@
 #include <chrono>
 #include <filesystem>
 #include <thread>
+#include <unistd.h>
 #ifdef __APPLE__
 #include <pthread.h>
 #include <sys/qos.h>
@@ -438,4 +442,121 @@ TEST_CASE("The kept engine is let go of: after a short idle time, when a show st
     } restore;
     REQUIRE(rig.probe(1.0).success);
     CHECK(waitFor([&] { return !worker.holding(); }));
+}
+
+TEST_CASE("Quitting while a look is inside its engine build ends quickly and leaves nothing behind", "[offline][adr3356]") {
+    // The real work (write the copy, build an engine, replay it) is the part that cannot be stopped between two steps of
+    // a replay. Whatever moment the worker is destroyed at, it returns within 200 ms and the thread ends alone.
+    Rig rig;
+    const fs::path copy = fs::temp_directory_path() / "offline-quit-copy.json";
+    auto taken = rig.engine.recoveryDocument(copy);
+    const std::string text = app::Engine::snapshotText(std::move(taken));
+    for (int round = 0; round < 12; ++round) {
+        auto worker = std::make_unique<app::OfflineWorker>();
+        app::OfflineSpec spec;
+        spec.text = text;
+        spec.copy = fs::temp_directory_path() / fmt::format("offline-quit-{}.json", round);
+        spec.seconds = 1.0;
+        auto job = worker->submit(
+            [spec](app::OfflineEnv& env) { (void)env.views.acquire(spec, env.control); }, "", false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(round * 3));
+        const auto t0 = std::chrono::steady_clock::now();
+        worker.reset();
+        CHECK(msSince(t0) < 250.0);
+        CHECK(job->wait(10s)); // the caller is released: a job the worker dropped is ended, not left waiting
+    }
+}
+
+// ---- where graph files are looked up belongs to the graph, not to the process (ADR-3356) ----------------------------
+
+namespace {
+
+graph::Graph ringGraph() {
+    graph::Graph g;
+    g.name = "ring";
+    {
+        graph::Node* source = g.addNode("generators/primitive", "column").value();
+        source->params["kind"] = "cylinder";
+    }
+    {
+        graph::Node* ring = g.addNode("distributions/radial", "radial").value();
+        ring->params["count"] = 4;
+    }
+    g.addNode("output/procedural", "columns");
+    REQUIRE(g.connect("column", "mesh", "columns", "source"));
+    REQUIRE(g.connect("radial", "spec", "columns", "spec"));
+    return g;
+}
+
+graph::Graph parentOf(const std::string& child) {
+    graph::Graph g;
+    g.name = "parent";
+    graph::Node* instance = g.addNode("subgraph/instance", "tower").value();
+    instance->subgraph = child;
+    return g;
+}
+
+fs::path freshGraphDir(const std::string& name) {
+    const fs::path dir = fs::temp_directory_path() / fmt::format("offline-graph-{}-{}", name, ::getpid());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    return dir;
+}
+
+} // namespace
+
+TEST_CASE("Loading a graph from another folder does not move where an open graph finds its subgraphs",
+          "[offline][adr3356][graph]") {
+    const fs::path a = freshGraphDir("a");
+    const fs::path b = freshGraphDir("b");
+    REQUIRE(ringGraph().saveFile(a / "ring.graph.json"));
+    REQUIRE(parentOf("ring.graph.json").saveFile(a / "parent.graph.json"));
+    REQUIRE(ringGraph().saveFile(b / "other.graph.json"));
+    auto open = graph::Graph::loadFile(a / "parent.graph.json"); // the open project's graph
+    REQUIRE(open);
+    // Another engine loads a graph from somewhere else, on another thread, without the worker's private folder.
+    std::thread elsewhere([&] { REQUIRE(graph::Graph::loadFile(b / "other.graph.json")); });
+    elsewhere.join();
+    open->markAllDirty();
+    graph::GraphOutput out;
+    REQUIRE(open->evaluate(out));
+    CHECK(out.warnings.empty());
+    CHECK(out.procedurals.size() == 1);
+}
+
+TEST_CASE("What the offline worker loads does not move the process's graph folder", "[offline][adr3356][graph]") {
+    const fs::path a = freshGraphDir("c");
+    const fs::path b = freshGraphDir("d");
+    REQUIRE(ringGraph().saveFile(a / "ring.graph.json"));
+    REQUIRE(ringGraph().saveFile(b / "other.graph.json"));
+    REQUIRE(graph::Graph::loadFile(a / "ring.graph.json"));
+    const fs::path before = graph::sourceDirectory();
+    CHECK(before == a);
+    {
+        app::OfflineWorker worker;
+        auto job = worker.submit([&](app::OfflineEnv&) { REQUIRE(graph::Graph::loadFile(b / "other.graph.json")); }, "",
+                                 false);
+        REQUIRE(job->wait(5s));
+        CHECK(job->ran());
+    }
+    CHECK(graph::sourceDirectory() == before);
+}
+
+TEST_CASE("A thread with its own graph folder neither moves nor sees the process's", "[offline][adr3356][graph]") {
+    graph::setSourceDirectory("/process/folder");
+    std::filesystem::path seenInside, seenAfterOnThread;
+    std::thread other([&] {
+        {
+            graph::detail::PrivateSourceDirectory own;
+            graph::setSourceDirectory("/private/folder");
+            seenInside = graph::sourceDirectory();
+        }
+        seenAfterOnThread = graph::sourceDirectory(); // the scope is over: the process's again
+    });
+    other.join();
+    CHECK(seenInside == "/private/folder");
+    CHECK(seenAfterOnThread == "/process/folder");
+    CHECK(graph::sourceDirectory() == "/process/folder");
+    graph::setSourceDirectory({});
 }

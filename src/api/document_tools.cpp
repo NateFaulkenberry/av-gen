@@ -39,6 +39,7 @@
 #include "api/session.hpp"
 #include "api/warning_codes.hpp"
 #include "api/open_for_write.hpp"
+#include "graph/detail.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
@@ -517,6 +518,7 @@ json validateProjectFile(const fs::path& file, const std::string& displayFile, c
     }
 
     if (!proceed(0.15, "loading the project on a private engine")) return nullptr;
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what the load sets is this thread's own
     app::Engine engine(app::EngineMode::Offline);
     engine.setLiveControl(false);
     json summary = nullptr;

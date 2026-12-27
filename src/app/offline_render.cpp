@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/offline_render.hpp"
 
 #include "api/trace_coverage.hpp"
@@ -22,6 +23,7 @@ namespace avgen::app {
 namespace fs = std::filesystem;
 
 Result<std::unique_ptr<Engine>> makeOfflineRenderEngine(const fs::path& projectFile) {
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     auto offline = std::make_unique<Engine>(EngineMode::Offline);
     offline->setLiveControl(false); // a render is a pure function of its file, not of the OSC port
     if (auto r = offline->loadProject(projectFile); !r) {

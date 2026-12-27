@@ -2694,7 +2694,8 @@ void registerSubgraphs(NodeRegistry& registry) {
             if (node.subgraph.empty()) {
                 return fail("no graph file set");
             }
-            const std::filesystem::path path = detail::resolveGraphFile(node.subgraph);
+            const std::filesystem::path path =
+                detail::resolveGraphFile(node.subgraph, ctx.graph != nullptr ? ctx.graph->sourceDir : std::filesystem::path());
             if (path.empty()) {
                 return fail("graph file '{}' not found", node.subgraph);
             }

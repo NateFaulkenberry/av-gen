@@ -5,6 +5,7 @@
 #include "core/hash.hpp"
 #include "core/log.hpp"
 #include "core/time.hpp"
+#include "graph/detail.hpp"
 
 #include <algorithm>
 #include <deque>
@@ -168,7 +169,9 @@ OfflineWorker::~OfflineWorker() {
         state_->stopping = true;
         for (const auto& job : state_->queue) {
             job->cancel();
+            finish(*job); // a caller waiting on a look that will never start is released now
         }
+        state_->queue.clear();
         if (state_->running) {
             state_->running->cancel();
         }
@@ -269,6 +272,9 @@ void OfflineWorker::run(std::shared_ptr<State> st) {
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0); // one below the window's thread
 #endif
+    // The engine built here loads scenes from a private copy: where it looks for graph files is this thread's own and
+    // never the open project's (ADR-3356).
+    graph::detail::PrivateSourceDirectory ownGraphFolder;
     // The kept engine is freed here, outside the lock: it is a large allocation and releasing it must not hold up a
     // caller that is only asking whether the worker is busy.
     const auto drop = [&] {

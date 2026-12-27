@@ -577,6 +577,7 @@ struct Engine::SessionFiles {
     bool baselineValid = false;
     ProjectRevisions revisions;
     fs::path graphs;
+    fs::path graphOwn; // ADR-3356: the open graph's own folder (it belongs to the graph)
     scene::SceneFileNames fileNames;
     json scene; // the composition's document and its parameters' values: for a session that was rebuilt
     json overrides;
@@ -603,6 +604,9 @@ Engine::SessionFiles Engine::sessionFiles() {
     s.revisions = revisions_;
     s.graphs = graph::sourceDirectory();
     if (scene::Composition* comp = composition()) {
+        if (const graph::Graph* g = comp->graph()) {
+            s.graphOwn = g->sourceDir;
+        }
         for (const auto& node : comp->nodes()) {
             SessionFiles::NodeNames names{node->asset, node->procedural.source.asset, {}};
             for (const world::ScatterLayer& layer : node->ecology.layers) names.layers.push_back(layer.asset);
@@ -677,6 +681,9 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
     projectBaselineValid_ = s.baselineValid;
     revisions_ = s.revisions;
     graph::setSourceDirectory(std::move(s.graphs));
+    if (scene::Composition* comp = composition(); comp != nullptr && comp->graph() != nullptr) {
+        comp->graph()->sourceDir = std::move(s.graphOwn);
+    }
 }
 
 std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
@@ -1054,6 +1061,10 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
         }
         if (document.contains("graph")) {
             graph::setSourceDirectory(asGiven(plan.to));
+            // `comp` may be gone (the scene was read again just above): the open one is asked for.
+            if (scene::Composition* now = composition(); now != nullptr && now->graph() != nullptr) {
+                now->graph()->sourceDir = asGiven(plan.to); // ADR-3356: its own folder moves with it
+            }
         }
         compositionPath_ = asGiven(sceneFile);
         sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: the file holds the document
