@@ -1408,8 +1408,21 @@ bool ControlPlane::resumeCurrentTask() {
 
 bool ControlPlane::stopCurrentTask(bool keepChanges) {
     std::shared_ptr<AgentTask> task = currentTask();
-    if (task == nullptr || (task->state() != TaskState::Paused && task->state() != TaskState::Held)) {
+    if (task == nullptr || task->finished()) {
         return false;
+    }
+    if (task->state() == TaskState::AwaitingApproval) {
+        // A proposal has changed nothing: declining it is the whole of stopping it, whichever was asked.
+        return runner_->reject(*task, "stopped while awaiting approval");
+    }
+    if (task->state() != TaskState::Paused && task->state() != TaskState::Held) {
+        // Working: the iteration's own cancel path ends it, keeping or undoing. The task is not finished yet when this
+        // returns; it holds the writer until it is. Once it is ending, the first choice stands.
+        if (!task->cancel().cancelled()) {
+            task->setKeepOnStop(keepChanges);
+        }
+        task->requestCancel();
+        return true;
     }
     const bool held = task->state() == TaskState::Held;
     std::shared_ptr<Drive> d;

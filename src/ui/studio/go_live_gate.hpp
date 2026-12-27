@@ -147,6 +147,7 @@ private:
     bool unsavedOk_ = false;  // Go live unsaved, or a save that succeeded
     bool savedHere_ = false;  // the gate's own save succeeded (the facts may still read dirty for a poll)
     bool waiting_ = false;
+    bool stopping_ = false; // a stop was accepted and the task has not ended yet (it ends, and undoes, in its own time)
     bool alreadyLive_ = false;
     std::string saveError_;
     std::string stopError_;
