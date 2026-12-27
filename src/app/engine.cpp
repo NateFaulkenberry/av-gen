@@ -5987,6 +5987,9 @@ void Engine::update(const FrameTime& time) { updateImpl(time, false); }
 void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
+    if (beforeFrame_ && !driversOnly) {
+        beforeFrame_(time.renderTime);
+    }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
     if (rereadUnderPlayhead_) {

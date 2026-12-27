@@ -1,0 +1,216 @@
+// ADR-3360: a rehearsal plays made-up notes into a private copy of a project and says what each one did. No device is
+// opened and nothing is drawn: this is the comparison the job makes before its two pictures.
+
+#include "api/session.hpp"
+#include "app/engine.hpp"
+#include "app/rehearsal.hpp"
+#include "assets/image.hpp"
+#include "control/control_map.hpp"
+#include "support/temp_dir.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct Rig {
+    fs::path root;
+    app::Engine engine{app::EngineMode::Live};
+    api::LocalHost host{engine};
+    std::unique_ptr<api::Session> s;
+
+    Rig() {
+        static int serial = 0;
+        root = fs::weakly_canonical(testsupport::processTempDir()) / fmt::format("rehearsal_{}", ++serial);
+        fs::remove_all(root);
+        fs::create_directories(root);
+        engine.setLiveControl(false);
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::StudioAgent, "test", "1"};
+        o.permissions.readRoots = {root};
+        o.permissions.writeRoots = {root};
+        o.policy = api::HostPolicy::Authoring;
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        s->pump();
+        ok("project.create", {{"path", "piece"}, {"scene", "empty"}});
+        ok("project.set_live_mode", {{"live", true}});
+    }
+    ~Rig() {
+        s.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    json ok(const std::string& tool, const json& args = json::object()) {
+        const auto r = s->call(tool, args);
+        INFO(tool << " " << args.dump() << ": " << (r.error ? r.error->message : std::string("ok")));
+        REQUIRE(r.success);
+        return r.result;
+    }
+    // Macro knobs, each on its own key from `from`.
+    void keys(const json& names, int from) {
+        json knobs = json::array();
+        for (const auto& n : names) {
+            knobs.push_back({{"name", n}, {"default", 0.0}});
+        }
+        ok("signal.create_source", {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", knobs}}}});
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            ok("midi.add_mapping", {{"kind", "note"},
+                                    {"number", from + static_cast<int>(i)},
+                                    {"parameter", "macros/" + names[i].get<std::string>()},
+                                    {"curve", "logarithmic"}});
+        }
+    }
+    void route(const std::string& source, const std::string& target, const json& chain = json::object()) {
+        json r{{"source", source}, {"target", target}, {"amount", 4.0}};
+        if (!chain.empty()) {
+            r["chain"] = chain;
+        }
+        ok("modulation.create", r);
+    }
+    fs::path snapshot() {
+        const fs::path at = root / "snapshot.json";
+        REQUIRE(engine.writeProjectCopy(at).has_value());
+        return at;
+    }
+    json rehearse(const json& request) {
+        const auto r = app::analyseRehearsal(snapshot(), request, nullptr);
+        INFO((r ? std::string("ok") : r.error().message));
+        REQUIRE(r.has_value());
+        return r->report;
+    }
+};
+
+const char* const kFocal = "camera/lens/focalLength";
+const char* const kFov = "camera/fov";
+const char* const kHaze = "scene/volumeEmission";
+
+std::string bytes(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+json sweep() { return {{"sweep", {{"velocity", 64}, {"length", 0.15}}}}; }
+
+} // namespace
+
+TEST_CASE("a sweep names exactly the dead key, the weak key and leaves the good one", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"good", "weak", "dead"}, 60);
+    rig.route("macro.good", kFocal);
+    rig.route("macro.weak", kHaze, {{"attackMs", 500.0}});
+    const json report = rig.rehearse(sweep());
+    INFO(report.dump(2));
+    const json& keys = report.at("keys");
+    CHECK(keys.at("tested") == 3);
+    CHECK(keys.at("dead").at("notes") == json::array({62}));
+    REQUIRE(keys.at("weak").at("count") == 1);
+    CHECK(keys.at("weak").at("worst").at(0).at("note") == 61);
+    // 150 ms into a 500 ms attack: far from full, which is what a knob set to its peak never shows.
+    CHECK(keys.at("weak").at("worst").at(0).at("percent").get<int>() < 30);
+}
+
+TEST_CASE("a phrase reports each note's strength and first response, and the same twice", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.route("macro.a", kFocal);
+    const json request{{"notes", json::array({{{"note", 60}}, {{"note", 60}, {"velocity", 127}}, {{"note", 70}}})}};
+    const json report = rig.rehearse(request);
+    INFO(report.dump(2));
+    const json& rows = report.at("notes").at("rows");
+    CHECK(rows.at(0).at("firstResponseMs").get<int>() <= 17); // one frame: a knob is read on the next, as live
+    CHECK(rows.at(0).at("percent") == 75); // velocity 64 through the logarithmic curve
+    CHECK(rows.at(1).at("percent") == 100);
+    CHECK(rows.at(2).at("changed") == "nothing changed");
+    CHECK(report.contains("strongestAt"));
+    CHECK(report == rig.rehearse(request));
+}
+
+TEST_CASE("a second key on a shared knob that changes nothing is named, and a hit per note cures it", "[rehearsal]") {
+    Rig rig;
+    rig.ok("signal.create_source",
+           {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"numberHigh", 61}, {"parameter", "macros/a"}});
+    rig.route("macro.a", kFocal);
+    json report = rig.rehearse(sweep());
+    INFO(report.dump(2));
+    CHECK(report.at("keys").at("silentSecondKey").at("pairs") == json::array({json::array({60, 61})}));
+    CHECK(report.at("keys").at("sameAsNeighbour").at("count") == 1);
+
+    rig.ok("midi.set_channel", {{"name", "hit"}});
+    rig.ok("midi.add_mapping", {{"kind", "noteEvent"}, {"number", 60}, {"numberHigh", 61}, {"control", "hit"}});
+    rig.route("control.hit", kHaze, {{"decayMs", 300.0}});
+    report = rig.rehearse(sweep());
+    INFO(report.dump(2));
+    CHECK(report.at("keys").at("silentSecondKey").at("count") == 0);
+}
+
+TEST_CASE("what moves by itself is not counted as a reaction", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a", "quiet"}, 60);
+    rig.route("macro.a", kFocal);
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "wobble"}});
+    rig.route("lfo.wobble", kFov);
+    rig.route("macro.quiet", kFov);
+    const json report = rig.rehearse({{"notes", json::array({{{"note", 60}}})}});
+    INFO(report.dump(2));
+    CHECK(report.at("neverMoved").at("targets") == json::array({kFov}));
+}
+
+TEST_CASE("a rehearsal takes unsaved edits and leaves the session and its files alone", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.ok("project.save");
+    const fs::path file = rig.root / "piece" / "piece.json";
+    const std::string saved = bytes(file);
+    rig.route("macro.a", kFocal); // not saved
+    const auto revision = rig.engine.revisions().project;
+    const float base = rig.engine.params().find("macros/a")->baseComponent(0);
+    const json report = rig.rehearse(sweep());
+    CHECK(report.at("keys").at("dead").at("count") == 0);
+    CHECK(rig.engine.revisions().project == revision);
+    CHECK(rig.engine.params().find("macros/a")->baseComponent(0) == base);
+    CHECK(rig.engine.takeRun() == nullptr);
+    CHECK(bytes(file) == saved);
+}
+
+TEST_CASE("a rehearsal refuses when memory is short and stops when told", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    const fs::path at = rig.snapshot();
+    app::setRehearsalAvailableMemoryForTest(1ull << 30);
+    const auto shortOfMemory = app::analyseRehearsal(at, sweep(), nullptr);
+    app::setRehearsalAvailableMemoryForTest(0);
+    REQUIRE_FALSE(shortOfMemory.has_value());
+    CHECK(shortOfMemory.error().message.find("not enough free memory") != std::string::npos);
+    std::atomic<bool> stop{true};
+    const auto stopped = app::analyseRehearsal(at, sweep(), &stop);
+    REQUIRE_FALSE(stopped.has_value());
+    CHECK(stopped.error().message.find("stopped") != std::string::npos);
+}
+
+TEST_CASE("the share of a picture that differs", "[rehearsal]") {
+    const fs::path dir = fs::weakly_canonical(testsupport::processTempDir());
+    std::vector<std::uint8_t> a(16 * 4, 40), b = a;
+    b[0] = 200;     // one pixel of 16 plainly
+    b[5 * 4] = 44;  // another by too little to see
+    REQUIRE(assets::writePng(dir / "a.png", 4, 4, a).has_value());
+    REQUIRE(assets::writePng(dir / "b.png", 4, 4, b).has_value());
+    const auto share = app::pictureDifference(dir / "a.png", dir / "b.png");
+    REQUIRE(share.has_value());
+    CHECK(*share == 1.0 / 16.0);
+}

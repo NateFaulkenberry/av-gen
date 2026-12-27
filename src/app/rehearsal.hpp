@@ -1,0 +1,66 @@
+#pragma once
+
+// ADR-3360: a rehearsal plays made-up notes into a private copy of a project and says what each one did. The copy is an
+// offline render engine; the notes reach it where a take's do (TakeRun), so velocity, mapping and chains are the live
+// code. No device, no file of the person's, nothing of the open session.
+
+#include "app/take_run.hpp"
+#include "core/error.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <vector>
+
+namespace avgen::app {
+
+class Engine;
+
+inline constexpr double kRehearsalFps = 60.0;
+inline constexpr double kRehearsalMaxSeconds = 150.0;
+
+struct RehearsalEvent {
+    double at = 0.0; // seconds from the start
+    std::uint8_t status = 0x90, data1 = 0, data2 = 0;
+};
+
+// The made-up playing of one engine. Events are delivered as the picture plays: a frame that jumps ahead (a render
+// looking at a later instant) delivers nothing, and going back starts the playing over.
+class RehearsalInput {
+public:
+    explicit RehearsalInput(std::vector<RehearsalEvent> events);
+    // `engine` must outlive nothing of this: the engine keeps the input alive.
+    static void install(Engine& engine, std::shared_ptr<RehearsalInput> input);
+
+private:
+    void advance(Engine& engine, double seconds);
+
+    std::vector<RehearsalEvent> events_; // by time
+    TakeRun run_;
+    std::size_t next_ = 0;
+    double last_ = 0.0;
+};
+
+struct RehearsalReport {
+    nlohmann::json report;                    // the answer's `rehearsal`
+    std::vector<RehearsalEvent> captureEvents; // the playing around the strongest moment, from 0
+    double captureSeconds = 0.0;               // the strongest moment in that playing
+};
+
+// The CPU half: loads `project` twice (with the notes and without them) and compares. `request` is the tool's arguments.
+// Stops with an error as soon as `stop` is set.
+[[nodiscard]] Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, const nlohmann::json& request,
+                                                       const std::atomic<bool>* stop);
+
+// Memory this machine can give without swapping, and what a rehearsal asks for before it loads anything.
+[[nodiscard]] std::uint64_t availableMemoryBytes();
+inline constexpr std::uint64_t kRehearsalMemoryBytes = 3ull << 30;
+void setRehearsalAvailableMemoryForTest(std::uint64_t bytes); // 0: measure
+
+// How different two pictures of one size are: the share of pixels in which any channel differs by more than 8/255.
+[[nodiscard]] Result<double> pictureDifference(const std::filesystem::path& a, const std::filesystem::path& b);
+
+} // namespace avgen::app

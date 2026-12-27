@@ -37,6 +37,7 @@
 #include "scene/camera_move.hpp"
 #include "scene/composition.hpp"
 
+#include <memory>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
@@ -621,6 +622,9 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                         {"camera", renderCameraJson(request)},
                         {"final", final},
                         {"renderer", rendererName(request.renderer)}}}};
+    if (request.rehearsal) {
+        provenance["liveFingerprint"] = liveFingerprint(engine); // ADR-3360
+    }
     JobTable& table = session->jobs();
     const std::string id = table.create(tool, request.capture ? "capture" : "sequence", normalised, snapshot.string());
     request.jobId = id;
@@ -1035,6 +1039,83 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                 request.replayWindowSeconds = previewReplayWindow(t, kExactStillSeconds);
             }
             return submit(args, ctx, "render.capture", std::move(request), *path);
+        });
+
+    add(registry, "rehearsal.run", "Rehearse a live scene",
+        "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same "
+        "code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a "
+        "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
+        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
+        "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
+        "play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "without them, saying what share of the picture differs. It plays no sound, so routes from sound are not "
+        "judged, and it cannot say how real playing feels. The open project, its history and every device are left "
+        "alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
+        "job.wait for the result's `rehearsal`.",
+        schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},
+                        {"velocity", schema::integer("The sweep's velocity (default 64)", 1.0, 127.0)},
+                        {"length", schema::number("The sweep's note length in seconds (default 0.15)", 0.01, 0.8)},
+                        {"notes", schema::array(schema::object({{"note", schema::integer("The MIDI note", 0.0, 127.0)},
+                                                                {"velocity", schema::integer("Default 64", 1.0, 127.0)},
+                                                                {"at", schema::number("Seconds from the start (default: a second after the last)", 0.0)},
+                                                                {"length", schema::number("Seconds held (default 0.15)", 0.01)}},
+                                                               {"note"}),
+                                                "The phrase to play")},
+                        {"knobs", schema::array(schema::object({{"number", schema::integer("The controller", 0.0, 127.0)},
+                                                                {"value", schema::integer("Its value", 0.0, 127.0)},
+                                                                {"at", schema::number("Seconds from the start", 0.0)}},
+                                                               {"number", "value"}),
+                                                "Knobs to turn")},
+                        {"details", schema::boolean("Every route's peak and every note, not only the summary")},
+                        {"capture", schema::boolean("Draw the pair of pictures (default true)")},
+                        {"width", schema::integer("The pictures' width (default 960)", 64.0, 3840.0)},
+                        {"path", schema::string("The picture with the notes, .png (default rehearsals/strongest.png); "
+                                                "the one without goes beside it")}},
+                       {}),
+        renderAnnotations(), submittedSchema(),
+        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+            if (ctx.session() == nullptr) {
+                return noSession("rehearsal.run");
+            }
+            // One at a time: a rehearsal is a second copy of the project. The token lives as long as its job does.
+            static std::mutex mutex;
+            static std::weak_ptr<std::atomic<bool>> running;
+            const std::lock_guard lock(mutex);
+            if (running.lock() != nullptr) { // a stopped one still holds its copy until its load is over
+                return ToolResult::failure(ToolErrorCode::Busy, "a rehearsal is already running",
+                                           "job.wait for it, or job.cancel it", json{{"field", "job"}});
+            }
+            const std::string given = args.value("path", std::string("rehearsals/strongest.png"));
+            auto path = ctx.paths().forWrite(given);
+            if (!path) {
+                return ToolResult::failure(path.error());
+            }
+            if (lowerExtension(*path) != ".png") {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, fmt::format("'{}' is not a .png path", given),
+                                           "name the image file, e.g. rehearsals/a.png", json{{"field", "path"}});
+            }
+            json play = args;
+            if (args.value("sweep", false)) {
+                play["sweep"] = json{{"velocity", args.value("velocity", 64)}, {"length", args.value("length", 0.15)}};
+            } else if (args.value("notes", json::array()).empty() && args.value("knobs", json::array()).empty()) {
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "there is nothing to play",
+                                           "give `notes` or `knobs`, or `sweep: true`", json{{"field", "notes"}});
+            }
+            RenderRequest request;
+            request.capture = true;
+            request.file = *path;
+            request.format = RenderFormat::Png;
+            request.endSeconds = 1.0 / 60.0; // the job picks its own moment
+            request.rehearsal = std::make_shared<const json>(std::move(play));
+            request.stop = std::make_shared<std::atomic<bool>>(false);
+            running = request.stop;
+            json size = args;
+            size["fps"] = 60.0;
+            if (!size.contains("width")) {
+                size["width"] = 960;
+            }
+            size.erase("height");
+            return submit(size, ctx, "rehearsal.run", std::move(request), *path);
         });
 
     add(registry, "render.start", "Render a sequence",

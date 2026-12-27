@@ -132,6 +132,7 @@ inline constexpr ToolId transport_get_policy{.name = "transport.get_policy", .do
 inline constexpr ToolId transport_set_policy{.name = "transport.set_policy", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1};
 inline constexpr ToolId transport_step{.name = "transport.step", .domain = "transport", .execClass = ExecClass::Session, .mutatesSession = true, .hasOutputSchema = true, .since = 1, .liveShow = LiveTier::Never, .liveShowWhy = "a step moves the show's own clock"};
 inline constexpr ToolId render_capture{.name = "render.capture", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
+inline constexpr ToolId rehearsal_run{.name = "rehearsal.run", .domain = "rehearsal", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId render_start{.name = "render.start", .domain = "render", .execClass = ExecClass::Job, .mutatesSession = true, .expensive = true, .supportsProgress = true, .supportsCancellation = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "a job competes with the live frame for the GPU and the machine"};
 inline constexpr ToolId job_status{.name = "job.status", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
 inline constexpr ToolId job_wait{.name = "job.wait", .domain = "job", .execClass = ExecClass::Read, .readOnly = true, .hasOutputSchema = true, .since = 4};
@@ -213,7 +214,7 @@ inline constexpr ToolId midi_set_channel{.name = "midi.set_channel", .domain = "
 inline constexpr ToolId midi_remove_channel{.name = "midi.remove_channel", .domain = "midi", .execClass = ExecClass::Rebind, .mutatesProject = true, .destructive = true, .undoable = true, .hasOutputSchema = true, .since = 4, .liveShow = LiveTier::Never, .liveShowWhy = "it changes what the audience's hardware and music drive"};
 
 // Every tool, in catalogue order.
-inline constexpr std::array<ToolId, 199> kAll{
+inline constexpr std::array<ToolId, 200> kAll{
     capability_list,
     capability_list_tools,
     project_get_state,
@@ -334,6 +335,7 @@ inline constexpr std::array<ToolId, 199> kAll{
     transport_set_policy,
     transport_step,
     render_capture,
+    rehearsal_run,
     render_start,
     job_status,
     job_wait,

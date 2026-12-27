@@ -43,6 +43,8 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/app/contact_sound.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_engine.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
     "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"
@@ -443,6 +445,8 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/hybrid_cli.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/control_hub.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/take_player.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/offline_engine.cpp"
+    "${CMAKE_SOURCE_DIR}/src/app/rehearsal.cpp" # ADR-3360
     "${CMAKE_SOURCE_DIR}/src/app/take_recorder.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/scene_states.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/profile_capture.cpp"

@@ -233,6 +233,7 @@ class TakeRecorder;
 class Engine {
     friend class TakeRecorder;
     friend class TakePlayer; // ADR-3337: the only way into playing a take
+    friend class RehearsalInput; // ADR-3360: made-up playing, in a private copy
 public:
     explicit Engine(EngineMode mode);
     ~Engine();
@@ -1853,6 +1854,7 @@ private:
     std::vector<std::int64_t> inputLastFrame_; // sourceClockNs when each source last had a hop
     [[nodiscard]] std::int64_t sourceClockNs() const; // ADR-3338: the take's time while one plays
     TakeRun* takeRun_ = nullptr;
+    std::function<void(double)> beforeFrame_; // ADR-3360: the rehearsal's notes for the frame at these seconds
     std::vector<std::uint8_t> inputActive_;
     std::vector<double> inputLatencyMs_;                 // a ring of the most recent onset latencies
     std::size_t inputLatencyNext_ = 0;

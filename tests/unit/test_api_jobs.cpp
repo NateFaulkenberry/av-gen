@@ -165,6 +165,7 @@ struct FakeStats {
     float supersample = 0.0f; // what outcome() reports; 0: nothing
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
     std::vector<float> oneFrame;    // ADR-3209: the same
+    json rehearsal = nullptr;       // ADR-3360: what a rehearsal job answers with
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -248,6 +249,7 @@ public:
     }
     api::GpuJobOutcome outcome() const override {
         api::GpuJobOutcome o;
+        o.rehearsal = stats_.rehearsal;
         o.cancelled = cancelled_;
         o.frameHashes = hashes_;
         std::uint64_t seq = 14695981039346656037ull;
@@ -2424,4 +2426,83 @@ TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock
     CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
     (void)rig.call("job.cancel", json{{"id", render}});
     holder.kill();
+}
+
+TEST_CASE("rehearsal.run: one at a time, and a show stops it and frees its copy (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_show", true, [](api::EngineHostOptions& o) { o.prepareOnWorker = true; });
+    ShowSwitch show;
+    show.install(*rig.host);
+    rig.stats.createSleepMs = 400; // the load, still running when the show starts
+    const api::CallResult first = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(first.toWire().dump());
+    REQUIRE(first.success);
+    REQUIRE(first.job.has_value());
+    const api::CallResult second = rig.call("rehearsal.run", json{{"sweep", true}});
+    CHECK_FALSE(second.success);
+    CHECK(second.toWire().dump().find("already running") != std::string::npos);
+    (void)rig.host->stepJobs();
+    show.on = true;
+    const auto began = std::chrono::steady_clock::now();
+    (void)rig.host->stepJobs();
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(200)); // not waited for
+    const json record = recordOf(rig, *first.job);
+    CHECK(record.value("state", "") == "cancelled");
+    // Still loading, so its copy still exists.
+    show.on = false;
+    CHECK_FALSE(rig.call("rehearsal.run", json{{"sweep", true}}).success);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    REQUIRE(rig.stats.last.stop != nullptr);
+    CHECK(rig.stats.last.stop->load()); // the load under way was told
+    (void)rig.host->stepJobs(); // the retired load is dropped
+    rig.stats.last = {};
+    const api::CallResult third = rig.call("rehearsal.run", json{{"sweep", true}});
+    INFO(third.toWire().dump());
+    CHECK(third.success);
+}
+
+TEST_CASE("project.changes says a live project's keys are not rehearsed until they are (ADR-3360)",
+          "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_owed");
+    const auto ok = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    const auto owed = [&] {
+        const json r = ok("project.changes", json::object());
+        return r.value("liveRehearsal", std::string{});
+    };
+    ok("project.set_live_mode", {{"live", true}});
+    CHECK(owed().empty()); // no key is mapped: there is nothing to play
+    ok("signal.create_source",
+       {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+    ok("midi.add_mapping", {{"kind", "note"}, {"number", 60}, {"parameter", "macros/a"}});
+    CHECK(owed().find("not been rehearsed") != std::string::npos);
+    const auto rehearse = [&](int dead) {
+        rig.stats.last = {}; // the fake keeps a request, and with it the job's token
+        rig.stats.rehearsal = {{"keys", {{"dead", {{"count", dead}}}, {"weak", {{"count", 0}}}}}};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}});
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+    };
+    rehearse(1);
+    CHECK(owed().find("1 dead") != std::string::npos);
+    rehearse(0);
+    CHECK(owed().empty());
+    const std::string txn = ok("transaction.begin", {{"label", "one more key"}}).value("id", "");
+    api::CallOptions within;
+    within.transaction = txn;
+    const auto inTxn = [&](const std::string& tool, const json& args) {
+        const api::CallResult r = rig.session->call(tool, args, within);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        return r.result;
+    };
+    inTxn("midi.add_mapping", {{"kind", "note"}, {"number", 61}, {"parameter", "macros/a"}});
+    CHECK(inTxn("project.changes", json::object()).value("liveRehearsal", "").find("not been rehearsed") !=
+          std::string::npos);
+    inTxn("transaction.rollback", json{{"id", txn}});
+    CHECK(owed().empty()); // undone: the rehearsal is of this scene again
 }

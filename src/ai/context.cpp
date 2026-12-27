@@ -152,6 +152,10 @@ changed that they did not ask for (for example a parameter set just to make a re
 and new value and that undoing the request puts it back. project.changes lists what stays, measured
 from the project, when you need to check.
 
+**A live scene is done when it has been played.** After keys or routes of a live project change, run rehearsal.run with
+`sweep: true` (or have the agent that changed them do it) and fix what it finds. project.changes says when this is
+still owed; do not call the scene done while it does. A rehearsal is refused during a show: say that it is owed.
+
 # Safety
 
 Your work for each request runs inside one transaction. It is committed when you finish and rolled

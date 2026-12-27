@@ -312,15 +312,13 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Check ordinary playing, not the peak.** Read `modulation.list`: every route should be `live` (a headless session
-   reports `hazard`, "only while played live", which is expected). A target that looks right at full strength can show
-   nothing when played. For each response route, set the target by hand to what an ordinary touch gives and
-   `render.capture` it beside the same frame at rest; the difference must be plain at a glance. An ordinary key is a
-   note of about 150 ms at velocity 64. The value is `base + amount x signal`, where the signal is what the mapping's
-   `curve` makes of the velocity (0.5 when linear, 0.75 when `logarithmic`). A route that reads a knob through
-   `chain.attackMs` only reaches part of that before the key is up: 78% at 100 ms, 39% at 300 ms, 26% at 500 ms. Put
-   the values back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
-   timing.
+6. **Rehearse it: play it, do not only look at its peak.** Read `modulation.list`: every route should be `live` (a
+   headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
+   presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
+   weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the
+   two pictures it draws: the difference must be plain at a glance. Play chords and held notes with `notes`. It plays no
+   sound: check a route from sound by setting its target to `base + amount x signal` by hand, capturing, and putting it
+   back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the timing.
 
 ### Playing a scene from a keyboard
 

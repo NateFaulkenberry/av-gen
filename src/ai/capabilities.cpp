@@ -153,6 +153,8 @@ const std::vector<DomainCapability> kDomains = {
      "lights the ecology derives are rebuilt every frame and are not editable."},
     {"render", "Rendering",
      "Measuring what the camera sees, capturing one frame, and rendering a range to files as a job.", true, {}},
+    {"rehearsal", "Rehearsing a live scene",
+     "Playing made-up notes into a private copy of a live project and saying what each one did.", true, {}},
     {"vision", "Looking at the picture",
      "render.capture writes one frame to a PNG in the project folder and gives its path: read that file to see it. "
      "Several frames close together, or a render.start sequence, show how something moves.",

@@ -33,6 +33,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [performance](#performance) (7)
 - [project](#project) (21)
 - [reference](#reference) (4)
+- [rehearsal](#rehearsal) (1)
 - [render](#render) (5)
 - [scene](#scene) (10)
 - [sequence](#sequence) (4)
@@ -1973,7 +1974,7 @@ What the current request has changed so far that STAYS in the project after it e
 | `offset` | integer |  | >= 0.0 | Skip this many (nextOffset of the page before) |
 | `target` | string |  |  | Only changes whose target starts with this, e.g. nodes/tree |
 
-Output schema: `{"additionalProperties":false,"properties":{"changes":{"description":"This page of changes","items":{"additionalProperties":false,"properties":{"after":{"description":"The value now, for a parameter"},"before":{"description":"The value before the request, for a parameter"},"kind":{"description":"parameter, route, node, timeline, presets or sequence","type":"string"},"target":{"description":"The path or name","type":"string"},"text":{"description":"One line to say it by: \"camera/orbitSpeed 0 -> 0.3142\"","type":"string"}},"required":["kind","target","text"],"type":"object"},"type":"array"},"count":{"description":"How many changes","type":"integer"},"counts":{"description":"Changes by kind, for all of them: {parameter: n, node: n, ...}"},"matches":{"description":"How many pass the kind/target filter","type":"integer"},"nextOffset":{"description":"Where the next page starts, or null on the last page"},"offset":{"description":"Where this page starts","type":"integer"}},"required":["count","changes","counts","matches","offset"],"type":"object"}`
+Output schema: `{"additionalProperties":false,"properties":{"changes":{"description":"This page of changes","items":{"additionalProperties":false,"properties":{"after":{"description":"The value now, for a parameter"},"before":{"description":"The value before the request, for a parameter"},"kind":{"description":"parameter, route, node, timeline, presets or sequence","type":"string"},"target":{"description":"The path or name","type":"string"},"text":{"description":"One line to say it by: \"camera/orbitSpeed 0 -> 0.3142\"","type":"string"}},"required":["kind","target","text"],"type":"object"},"type":"array"},"count":{"description":"How many changes","type":"integer"},"counts":{"description":"Changes by kind, for all of them: {parameter: n, node: n, ...}"},"liveRehearsal":{"description":"A live project whose keys are not rehearsed as they are now, or whose rehearsal found dead or weak keys","type":"string"},"matches":{"description":"How many pass the kind/target filter","type":"integer"},"nextOffset":{"description":"Where the next page starts, or null on the last page"},"offset":{"description":"Where this page starts","type":"integer"}},"required":["count","changes","counts","matches","offset"],"type":"object"}`
 
 ### `project.diff_saved`: Compare with the saved project
 
@@ -2085,6 +2086,28 @@ Put 2 to 16 reference images you already saved (reference.fetch_image) on one pi
 | `title` | string |  |  | What the board shows, kept in the note: "mossy bark, three trees" |
 
 Output schema: `{"additionalProperties":true,"properties":{"job":{"description":"The job's id: job.wait for the result, job.status for progress, job.cancel to stop","type":"string"},"kind":{"description":"board","type":"string"},"state":{"description":"queued","type":"string"},"tool":{"description":"The tool that started it","type":"string"}},"required":["job","state","kind","tool"],"type":"object"}`
+
+## rehearsal
+
+### `rehearsal.run`: Rehearse a live scene
+
+MCP name `rehearsal_run`. Class `job`. Permissions: `gpu`, `write`. Requires: `composition`. Since API 4. Flags: mutatesSession, expensive, supportsCancellation, supportsProgress, deterministic.
+
+Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. It plays no sound, so routes from sound are not judged, and it cannot say how real playing feels. The open project, its history and every device are left alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.
+
+| Input | Type | Required | Range | Description |
+|---|---|---|---|---|
+| `capture` | boolean |  |  | Draw the pair of pictures (default true) |
+| `details` | boolean |  |  | Every route's peak and every note, not only the summary |
+| `knobs` | array of object |  |  | Knobs to turn |
+| `length` | number |  | >= 0.01, <= 0.8 | The sweep's note length in seconds (default 0.15) |
+| `notes` | array of object |  |  | The phrase to play |
+| `path` | string |  |  | The picture with the notes, .png (default rehearsals/strongest.png); the one without goes beside it |
+| `sweep` | boolean |  |  | Press every mapped key, one at a time (ignores `notes`) |
+| `velocity` | integer |  | >= 1.0, <= 127.0 | The sweep's velocity (default 64) |
+| `width` | integer |  | >= 64.0, <= 3840.0 | The pictures' width (default 960) |
+
+Output schema: `{"additionalProperties":true,"properties":{"camera":{"description":"ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"},"end":{"description":"Range end, seconds (exclusive)","type":"number"},"final":{"description":"ADR-2206: false for a Draft render -- never a deliverable","type":"boolean"},"format":{"description":"png, exr or video","enum":["png","exr","video"],"type":"string"},"fps":{"description":"Frames per second","type":"number"},"frames":{"description":"Frames it will render (the range is [start, end))","type":"integer"},"height":{"description":"Pixels","type":"integer"},"history":{"description":"play or seek","enum":["play","seek"],"type":"string"},"historyFrames":{"description":"history: play -- frames rendered and discarded before the range","type":"integer"},"job":{"description":"The job's id: pass it to job.wait, job.status or job.cancel","type":"string"},"kind":{"description":"capture or sequence","enum":["capture","sequence"],"type":"string"},"path":{"description":"Where the output goes (absolute)","type":"string"},"pathtrace":{"description":"renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"},"preRoll":{"description":"history: seek -- whether the range is pre-rolled (false: skipped on request)","type":"boolean"},"provenance":{"additionalProperties":true,"properties":{"actor":{"description":"ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"},"documents":{"description":"{scene, project}: the content hashes document.get reports, at submit"},"engine":{"description":"api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"},"project":{"description":"A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"},"render":{"description":"{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"},"session":{"description":"{uid, client {kind, name, version}}"},"snapshot":{"description":"{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"},"transaction":{"description":"{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"}},"required":["engine","session"],"type":"object"},"renderer":{"description":"raster or hybrid","enum":["raster","hybrid"],"type":"string"},"start":{"description":"Range start, seconds","type":"number"},"state":{"description":"queued","enum":["queued"],"type":"string"},"view":{"description":"ADR-2206: the view it draws","enum":["full","draft"],"type":"string"},"width":{"description":"Pixels","type":"integer"}},"required":["job","state","kind","frames","path","provenance"],"type":"object"}`
 
 ## render
 
