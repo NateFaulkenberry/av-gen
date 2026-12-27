@@ -418,6 +418,27 @@ TEST_CASE("Go live: an agent task that holds the writer offers Wait, Stop and ke
     }
 }
 
+TEST_CASE("Go live: a stop that was accepted shows as stopping until the task has ended, and never goes live by itself",
+          "[ui][perform][f2][golive]") {
+    for (const auto action : {st::GoLiveAction::StopKeep, st::GoLiveAction::StopUndo}) {
+        auto f = clean();
+        f.agentHoldsWriter = true;
+        f.agentLabel = "paint the hill";
+        auto g = prompting(f);
+        REQUIRE(g.choose(action).kind == st::GoLiveStep::Kind::StopTask);
+        CHECK(g.taskStopped(true).none());
+        CHECK(g.update(f).none()); // still undoing
+        const auto agent = row(g.rows(), st::GoLiveRowId::Agent);
+        CHECK(agent->state == st::GoLiveRowState::Blocker);
+        CHECK(agent->text == "Stopping Claude");
+        CHECK(agent->actions.empty());
+        CHECK_FALSE(g.canConfirm());
+        CHECK(g.update(clean()).none()); // it ended: the person still presses Go live
+        CHECK(g.state() == st::GoLiveState::Prompting);
+        CHECK(g.canConfirm());
+    }
+}
+
 TEST_CASE("Go live: Wait proceeds by itself when the task ends, and Cancel abandons the wait",
           "[ui][perform][f2][adr2407]") {
     auto f = clean();
