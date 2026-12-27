@@ -16,8 +16,19 @@ Tools are `take.list`, `take.get` (a summary), `take.play`, `take.stop`, `render
 
 **Agents cannot read a take's audio file.** `takes/*/audio.wav` is denied to every role, to file tools and to shell-style reads, including those run inside Blender and the other art applications.
 The tools' path policy refuses the file, Claude's launch carries a deny rule, the art agent's read guard refuses it, and
-the art applications' sandbox denies reading, writing or linking it. The Claude Code rule's pattern has not been proved
-against a real Claude Code.
+the art applications' sandbox denies reading, writing or linking it, and refuses to clone a takes folder or the whole
+project (a clone asks nothing about the files inside, and a cloned take folder is no longer named like one).
+
+What each guard does and does not cover:
+
+- AV Gen's own tools and the art applications' sandbox: enforced by AV Gen and macOS, by resolved path, and tested.
+- Claude's file tools (`Read`, `Glob`, `Grep`) run inside Claude Code and never pass through AV Gen. For every role but
+  the art agent **the only protection is the Claude Code deny rule**, and its pattern has not been proved against a real
+  Claude Code.
+- The art agent also has AV Gen's read guard, which refuses a `Read` of the file under any path that leads to it. It does
+  not refuse a `Grep` or `Glob` of a folder that holds one; that is left to the deny rule.
+- All of these know a take by its place, `takes/<name>/audio.wav`. A copy the person makes elsewhere is an ordinary
+  audio file.
 This ships in the same change as the first way to record; no take exists before that.
 
 **If no audio input is routed, the app says so before recording starts**, not after: the take will have no sound, and a keyboard's own sound is in a render only when it is routed into the input.

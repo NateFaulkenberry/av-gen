@@ -212,6 +212,65 @@ TEST_CASE("The art sandbox profile denies the home folder, then allows only what
     fs::remove_all(root);
 }
 
+TEST_CASE("The art sandbox gives no way to a take's audio: not by name, by a link, a copy or a clone of its folder",
+          "[ai][art][take][adr3336][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("take_audio");
+    const fs::path project = root / "proj";
+    const fs::path work = root / "scratch";
+    fs::create_directories(root / "home");
+    fs::create_directories(project / "art");
+    fs::create_directories(project / "takes" / "night");
+    fs::create_directories(work);
+    std::ofstream(project / "takes" / "night" / "audio.wav") << "a voice";
+    std::ofstream(project / "takes" / "night" / "take.json") << "{}";
+    ai::ArtSandbox box;
+    box.home = root / "home";
+    box.project = project;
+    box.art = project / "art";
+    box.scratch = work;
+    box.executables = {"/bin", "/usr/bin", "/System", "/Library"};
+    const auto profile = ai::artSandboxProfile(box);
+    REQUIRE(profile.has_value());
+    const fs::path sb = root / "take.sb";
+    std::ofstream(sb) << *profile;
+    // The script sees $T (the take), $W (the scratch folder) and $P (the project).
+    const std::string take = (project / "takes" / "night").string();
+    const auto run = [&](const std::string& script) {
+        const std::string all = "T='" + take + "'; W='" + work.string() + "'; P='" + project.string() + "'; " + script;
+        const fs::path file = root / "step.sh";
+        std::ofstream(file) << all << "\n";
+        std::string shell;
+        for (const std::string& a : ai::sandboxedArgv(sb, {"/bin/sh"})) {
+            shell += "'" + a + "' ";
+        }
+        shell += "< '" + file.string() + "' >/dev/null 2>&1";
+        return std::system(shell.c_str());
+    };
+    // clonefileat(2), which `cp -c` and the file frameworks use.
+    const auto clone = [&](const std::string& from, const std::string& to) {
+        return run("/usr/bin/perl -e 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)' \"" + from + "\" \"" +
+                   to + "\"");
+    };
+    CHECK(run("/bin/cat \"$T/take.json\"") == 0); // the rest of a take may be read
+    CHECK(run("/bin/cat \"$T/audio.wav\"") != 0);
+    CHECK(run("/bin/cat \"$T\"/*.wav") != 0);
+    CHECK(run("/bin/ln -s \"$T/audio.wav\" \"$W/l\" && /bin/cat \"$W/l\"") != 0);
+    CHECK(run("/bin/ln \"$T/audio.wav\" \"$W/h\"") != 0);
+    CHECK(run("/bin/cp \"$T/audio.wav\" \"$W/c\"") != 0);
+    CHECK(clone("$T", "$W/one") != 0);
+    CHECK(clone("$P/takes", "$W/all") != 0);
+    CHECK(clone("$P", "$W/project") != 0);
+    for (const char* got : {"c", "h", "one/audio.wav", "all/night/audio.wav", "project/takes/night/audio.wav"}) {
+        INFO(got);
+        CHECK_FALSE(fs::exists(work / got));
+    }
+    CHECK(clone("$P/art", "$W/art") == 0); // other folders still clone
+    fs::remove_all(root);
+}
+
 // ---- the negative tests ------------------------------------------------------------------------------------------------
 
 TEST_CASE("Negative: an art script cannot read ~/.claude, the Keychains or the home folder, write outside art/, reach the "

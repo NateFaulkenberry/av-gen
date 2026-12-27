@@ -13,6 +13,9 @@ namespace avgen::take {
 // The Claude Code Read rule and the sandbox profile's pattern for the same files: `.../takes/<name>/audio.wav`.
 inline constexpr const char* kTakeAudioReadRule = "Read(//**/takes/*/audio.wav)";
 inline constexpr const char* kTakeAudioSandboxRegex = "/[Tt][Aa][Kk][Ee][Ss]/[^/]+/[Aa][Uu][Dd][Ii][Oo][.][Ww][Aa][Vv]$";
+// The folders that hold them. Cloning one as a whole asks nothing about the files inside, and the copy need not be named
+// like a take any more, so the sandbox refuses the clone of these folders and of the project that holds them.
+inline constexpr const char* kTakeFolderSandboxRegex = "/[Tt][Aa][Kk][Ee][Ss](/[^/]+)?$";
 
 // `path` is a take's audio file, by name, however its letters are cased (the disk may not care).
 [[nodiscard]] inline bool isTakeAudio(const std::filesystem::path& path) {
