@@ -149,7 +149,8 @@ if(AVGEN_GPU_SOURCES)
     add_library(avgen_gpu STATIC ${AVGEN_GPU_SOURCES})
     target_link_libraries(avgen_gpu PUBLIC avgen_core dawn::webgpu_dawn)
     # ADR-1091: subclasses dawn::native::MemoryDump, and the prebuilt Dawn has no RTTI, so its typeinfo does not exist.
-    set_source_files_properties(gpu/resource_stats.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+    # ADR-3361: that file holds the subclass alone, so it emits no std typeinfo; avgen_check_std_typeinfo proves it.
+    set_source_files_properties(gpu/dawn_memory_dump.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
     if(APPLE)
         set_source_files_properties(${AVGEN_GPU_OBJCXX_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(avgen_gpu PRIVATE syphon::syphon
@@ -195,6 +196,8 @@ list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cp
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 
 add_executable(avgen ${AVGEN_APP_SOURCES})
+include(StdTypeinfoCheck)
+avgen_check_std_typeinfo(avgen)
 add_dependencies(avgen avgen_build_info)
 if(APPLE)
     # ADR-1560: an identifier of its own, so Metal keeps avgen's compiled shaders in their own cache

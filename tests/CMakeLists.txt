@@ -2,6 +2,8 @@ include(Catch)
 
 file(GLOB_RECURSE AVGEN_UNIT_TEST_SOURCES CONFIGURE_DEPENDS unit/*.cpp integration/*.cpp support/*.cpp)
 add_executable(avgen_tests ${AVGEN_UNIT_TEST_SOURCES})
+include(StdTypeinfoCheck)
+avgen_check_std_typeinfo(avgen_tests)
 target_include_directories(avgen_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # The Quality Lab's metric engine, so its distortion ladder (docs/quality-lab/metrics.md 4.1) runs
 # in the ordinary unit suite rather than in a harness of its own.
@@ -473,6 +475,7 @@ if(TARGET avgen_gpu AND AVGEN_RENDER_TEST_SOURCES)
         "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
         "${CMAKE_SOURCE_DIR}/src/app/directing_record.cpp" # ControlPanel (the examples menu test) draws the Director panel
         "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
+    avgen_check_std_typeinfo(avgen_render_tests)
     target_include_directories(avgen_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(avgen_render_tests PRIVATE AVGEN_GLASS_FIXTURE_DIR="${AVGEN_GLASS_FIXTURE_DIR}") # ADR-1819
     # ADR-2520: test_demo_arms_gpu.cpp runs tools/demo/run-demo.sh against this build's app and fakes.
