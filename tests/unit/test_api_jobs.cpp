@@ -2397,3 +2397,31 @@ TEST_CASE("engine host jobs: with prepareOnWorker the snapshot loads off the hos
     CHECK(inline_.stats.createdOnHost == 1);
     CHECK(inline_.stats.createdElsewhere == 0);
 }
+
+TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock", "[api][jobs][gpulock][contact]") {
+    Rig rig("contact_scan_no_lock");
+    Child holder; // another process holds the lock for the whole test
+    scriptStyleLock(rig.lockDir, holder.pid, "another-agent");
+    // A render is asked for first and waits for that lock: the scan must not queue behind it.
+    const std::string render =
+        rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", "renders/waits"}});
+    for (int i = 0; i < 20; ++i) {
+        rig.session->pump();
+    }
+    const auto began = std::chrono::steady_clock::now();
+    api::CallResult asked = rig.call("contact.summary", json{{"end", 2.0}});
+    INFO(asked.toWire().dump());
+    REQUIRE(asked.success);
+    if (asked.result.value("state", std::string{}) == "scanning") {
+        const api::CallResult done = rig.call("job.wait", json{{"id", asked.result.at("job")}, {"timeoutMs", 20000}});
+        INFO(done.toWire().dump());
+        REQUIRE(done.success);
+        CHECK(done.result.value("state", std::string{}) == "succeeded");
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO("the scan answered after " << seconds << " s with the lock held elsewhere");
+    CHECK(seconds < 15.0);
+    CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
+    (void)rig.call("job.cancel", json{{"id", render}});
+    holder.kill();
+}
