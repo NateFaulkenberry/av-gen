@@ -417,3 +417,29 @@ TEST_CASE("Every setting the engine has is there, with its value, after the scen
     rig.ok("project.save", json::object());
     checkReopened(file, set);
 }
+
+// ---- what the answer says --------------------------------------------------------------------------------------------
+
+TEST_CASE("A scene edit names the values that went with what it removed", "[scene-edit-settings]") {
+    Rig rig("named");
+    rig.ok("parameter.set", json{{"path", "nodes/floor/scale"}, {"value", {2.0, 1.0, 2.0}}});
+    const auto r = rig.patch(json::array({{{"op", "remove"}, {"path", rig.nodePath("floor")}}}));
+    REQUIRE(r.success);
+    INFO(r.summary << "\n" << r.result.dump(1));
+    CHECK(contains(r.result.at("overrides").at("dropped"), "nodes/floor/scale"));
+    CHECK(r.summary.find("nodes/floor/scale") != std::string::npos);
+    CHECK_FALSE(r.result.contains("warnings")); // the edit took the floor away: nothing to warn of
+}
+
+TEST_CASE("A scene edit warns of a set value it lost for no reason of its own", "[scene-edit-settings]") {
+    Rig rig("warned");
+    // A setting that nothing registers again: what a forgotten one is.
+    rig.engine.params().add(params::ParamDesc<float>{.path = "test/forgotten", .defaultValue = 0.0f, .hardMin = 0.0f, .hardMax = 1.0f});
+    rig.ok("parameter.set", json{{"path", "test/forgotten"}, {"value", 0.5}});
+    const auto r = rig.patch(rig.otherModel());
+    REQUIRE(r.success);
+    INFO(r.summary << "\n" << r.result.dump(1));
+    CHECK(r.summary.find("test/forgotten") != std::string::npos);
+    REQUIRE(r.result.contains("warnings"));
+    CHECK(r.result.at("warnings").dump().find("test/forgotten") != std::string::npos);
+}
