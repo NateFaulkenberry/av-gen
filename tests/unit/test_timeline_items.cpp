@@ -328,3 +328,19 @@ TEST_CASE("The organising pass puts parameter tracks under Parameters and routes
     // A track already in a group is left alone.
     CHECK(defaultItemPlan(out, tracks, params, routes).groups.empty());
 }
+
+TEST_CASE("A removed route leaves its group; a key that names no route stays", "[timeline-items]") {
+    using seq::GroupMember;
+    seq::TimelineGroups groups;
+    groups.root = {GroupMember::group("g"), GroupMember::route("a>x~2")};
+    groups.groups["g"] = seq::TrackGroup{.name = "G", .children = {GroupMember::route("a>x"), GroupMember::route("gone>x"),
+                                                                 GroupMember::route("a>x~4"), GroupMember::param("a>x~2")}};
+    const std::vector<std::string> before{"a>x", "b>x", "a>x~2"};
+    const std::vector<std::string> after{"b>x", "a>x"};
+    const seq::TimelineGroups out = seq::withoutRoute(groups, before, after, 0);
+    CHECK(out.root == std::vector<GroupMember>{GroupMember::group("g"), GroupMember::route("a>x")});
+    CHECK(out.groups.at("g").children == std::vector<GroupMember>{GroupMember::route("gone>x"), GroupMember::route("a>x~4"),
+                                                                 GroupMember::param("a>x~2")});
+    CHECK(out.validate().has_value());
+    CHECK(seq::withoutRoute(groups, before, after, 3) == groups);
+}

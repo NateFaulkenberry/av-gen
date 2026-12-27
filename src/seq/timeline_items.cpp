@@ -64,6 +64,33 @@ std::vector<std::string> parameterKeys(std::span<const params::Track> tracks, st
     return numbered(std::move(keys));
 }
 
+TimelineGroups withoutRoute(TimelineGroups groups, std::span<const std::string> before,
+                            std::span<const std::string> after, std::size_t removed) {
+    if (removed >= before.size() || after.size() + 1 != before.size()) {
+        return groups;
+    }
+    std::unordered_map<std::string_view, std::string_view> renamed;
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        const std::string& was = before[i < removed ? i : i + 1];
+        if (was != after[i]) {
+            renamed.emplace(was, after[i]);
+        }
+    }
+    const auto update = [&](std::vector<GroupMember>& members) {
+        std::erase_if(members, [&](const GroupMember& m) { return m.isRoute() && m.id == before[removed]; });
+        for (GroupMember& m : members) {
+            if (const auto it = m.isRoute() ? renamed.find(m.id) : renamed.end(); it != renamed.end()) {
+                m.id = std::string(it->second);
+            }
+        }
+    };
+    update(groups.root);
+    for (auto& [id, group] : groups.groups) {
+        update(group.children);
+    }
+    return groups;
+}
+
 std::vector<std::string> routeKeys(std::span<const RouteInfo> routes) {
     std::vector<std::string> keys;
     keys.reserve(routes.size());

@@ -13,6 +13,7 @@
 
 #include "params/timeline.hpp"
 #include "seq/timeline_activity.hpp"
+#include "seq/timeline_groups.hpp"
 
 #include <span>
 #include <string>
@@ -29,6 +30,12 @@ namespace avgen::seq {
                                                      std::span<const std::size_t> at);
 // The keys of every route, in order.
 [[nodiscard]] std::vector<std::string> routeKeys(std::span<const RouteInfo> routes);
+
+// `groups` once the route at `removed` is gone, where `before` is every route's key in order and `after` the same without
+// it: its key leaves its group, and a group that names a later route of the same key follows it (`~2` becomes the key
+// itself). A key that names no route stays as it is.
+[[nodiscard]] TimelineGroups withoutRoute(TimelineGroups groups, std::span<const std::string> before,
+                                          std::span<const std::string> after, std::size_t removed);
 
 // What a row's header says. A parameter track: its target without a leading `nodes/` and with its component as
 // `.x`/`.y`/`.z`/`.w` ("walker_3/position", "clouds/glow/29/intensity.x"). A route: its source, "->", and its target
