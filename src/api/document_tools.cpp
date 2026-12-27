@@ -38,6 +38,7 @@
 #include "api/patch_guidance.hpp"
 #include "api/session.hpp"
 #include "api/warning_codes.hpp"
+#include "api/open_for_write.hpp"
 #include "app/engine.hpp"
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
@@ -2028,28 +2029,37 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"loaded", anything("{parameters, routes, hasComposition} when the load succeeded, else null")}},
                        {"valid", "file", "findings", "counts"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
-            json report;
+            // ADR-3356: the load runs on the offline worker while the caller waits; the host thread only resolves the
+            // path or takes the copy of the open project, so the window and the other tools are not held.
+            const auto answer = [](json report) {
+                const auto summary = fmt::format("{}: {} ({} error, {} warning)", report.at("file").get<std::string>(),
+                                                 report.at("valid").get<bool>() ? "valid" : "invalid",
+                                                 report.at("counts").at("error").get<int>(),
+                                                 report.at("counts").at("warning").get<int>());
+                return ToolResult::ok(std::move(report), summary);
+            };
             if (args.contains("path")) {
                 const auto file = ctx.paths().forRead(args.at("path").get<std::string>());
                 if (!file) {
                     return ToolResult::failure(file.error());
                 }
-                report = validateProjectFile(*file, file->string());
-            } else {
-                app::Engine& engine = ctx.engine();
-                const ScratchDir scratch;
-                const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
-                const fs::path copy = scratch.path / (stem.string() + ".json");
-                if (auto r = engine.writeProjectCopy(copy); !r) {
+                return ctx.look([file = *file, answer](app::OfflineEnv&) {
+                    return answer(validateProjectFile(file, file.string()));
+                });
+            }
+            app::Engine& engine = ctx.engine();
+            auto scratch = std::make_shared<ScratchDir>();
+            const fs::path stem = engine.projectPath().empty() ? fs::path("session") : engine.projectPath().stem();
+            const fs::path copy = scratch->path / (stem.string() + ".json");
+            auto document = std::make_shared<app::Engine::AutosaveSnapshot>(engine.recoveryDocument(copy));
+            return ctx.look([scratch, copy, document, answer](app::OfflineEnv&) {
+                const std::string text = app::Engine::snapshotText(std::move(*document));
+                *document = {};
+                if (auto r = api::writeFileAtomic(copy, text); !r) {
                     return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
                 }
-                report = validateProjectFile(copy, "(session)");
-            }
-            const auto summary = fmt::format("{}: {} ({} error, {} warning)", report.at("file").get<std::string>(),
-                                             report.at("valid").get<bool>() ? "valid" : "invalid",
-                                             report.at("counts").at("error").get<int>(),
-                                             report.at("counts").at("warning").get<int>());
-            return ToolResult::ok(std::move(report), summary);
+                return answer(validateProjectFile(copy, "(session)"));
+            });
         });
 
     // ADR-2443: the same validation as a CPU job. The tool body does what needs the Engine (resolving the path, or

@@ -13,10 +13,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
 #include <chrono>
 #include <filesystem>
 #include <thread>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/qos.h>
+#endif
 
 using namespace avgen;
 using nlohmann::json;
@@ -102,6 +110,7 @@ TEST_CASE("A look at a time answers what an engine built the old way answers", "
     ai::ToolContext ctx(fresh);
     const auto expected = registry.invoke("render.probe", json{{"node", rig.node}}, ctx);
     REQUIRE(expected.success);
+    CHECK(got.changes.empty()); // a look changes nothing
     CHECK(got.result["camera"] == expected.value["camera"]);
     CHECK(got.result["node"] == expected.value["node"]);
 }
@@ -112,6 +121,10 @@ TEST_CASE("The kept engine answers the same again and is only read", "[offline][
     const auto built1 = rig.engine.offlineWorker().built();
     const auto again = rig.probe(1.0);
     CHECK(rig.engine.offlineWorker().built() == built1); // the same moment of the same project: not built again
+    // Another node or aspect of the same moment reads the kept engine and does not move it.
+    const auto aspect = rig.probe(1.0, json{{"aspect", 1.0}});
+    CHECK(aspect.success);
+    CHECK(rig.engine.offlineWorker().built() == built1);
     const auto b = rig.probe(2.0, json{{"aspect", 1.0}, {"width", 640}, {"height", 640}});
     CHECK(rig.engine.offlineWorker().built() == built1 + 1);
     const auto a2 = rig.probe(1.0);
@@ -240,17 +253,151 @@ TEST_CASE("The worker: one at a time, the person first, the same key replaces, q
         CHECK_FALSE(replaced->ran());
     }
     // Quitting while a look runs waits for it less than 200 ms.
+    auto worker = std::make_unique<app::OfflineWorker>();
+    auto stuck = worker->submit(
+        [&](app::OfflineEnv& env) {
+            while (!env.control.stop.load()) {
+                std::this_thread::sleep_for(2ms);
+            }
+        },
+        "", false);
+    std::this_thread::sleep_for(30ms);
     const auto t0 = std::chrono::steady_clock::now();
-    {
-        app::OfflineWorker worker;
-        auto stuck = worker.submit(
-            [&](app::OfflineEnv& env) {
-                while (!env.control.stop.load()) {
-                    std::this_thread::sleep_for(2ms);
-                }
-            },
-            "", false);
-        std::this_thread::sleep_for(30ms);
+    worker.reset();
+    CHECK(msSince(t0) < 200.0);
+}
+
+#ifdef __APPLE__
+TEST_CASE("The worker runs one level below the window's thread", "[offline][adr3356]") {
+    app::OfflineWorker worker;
+    std::atomic<int> qos{-1};
+    auto job = worker.submit(
+        [&](app::OfflineEnv&) {
+            qos_class_t cls{};
+            int rel = 0;
+            pthread_get_qos_class_np(pthread_self(), &cls, &rel);
+            qos = static_cast<int>(cls);
+        },
+        "", false);
+    REQUIRE(job->wait(5s));
+    CHECK(qos.load() == static_cast<int>(QOS_CLASS_USER_INITIATED));
+}
+#endif
+
+TEST_CASE("project.validate of the open project is answered from the worker and sees the edit made before it", "[offline][adr3356]") {
+    Rig rig;
+    const auto first = rig.s->call("project.validate", json::object());
+    REQUIRE(first.success);
+    CHECK(first.result["file"] == "(session)");
+    CHECK(first.result.contains("findings"));
+    CHECK(first.result["counts"].contains("error"));
+    // Called again, from another thread, with the host's queue pumped: the same answer.
+    api::CallResult again;
+    std::atomic<bool> finished{false};
+    std::thread caller([&] {
+        again = rig.s->call("project.validate", json::object());
+        finished = true;
+    });
+    const auto until = std::chrono::steady_clock::now() + 20s;
+    while (!finished && std::chrono::steady_clock::now() < until) {
+        rig.s->pump();
+        std::this_thread::sleep_for(1ms);
     }
-    CHECK(msSince(t0) < 400.0);
+    caller.join();
+    REQUIRE(again.success);
+    CHECK(again.result == first.result);
+}
+
+// Measurements on a big project (never the person's own: the script copies it to scratch first). Skipped unless
+// AVGEN_PROBE_MEASURE_PROJECT names the copy's project file. Prints numbers; asserts nothing about them.
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
+namespace {
+double residentMB() {
+#ifdef __APPLE__
+    mach_task_basic_info info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+        return static_cast<double>(info.resident_size) / (1024.0 * 1024.0);
+    }
+#endif
+    return 0.0;
+}
+template <class F> double timeMs(F&& f) {
+    const auto t0 = std::chrono::steady_clock::now();
+    f();
+    return msSince(t0);
+}
+} // namespace
+
+TEST_CASE("Measure: what a look costs on a big project", "[offline-measure][.]") {
+    const char* env = std::getenv("AVGEN_PROBE_MEASURE_PROJECT");
+    if (env == nullptr) {
+        SKIP("set AVGEN_PROBE_MEASURE_PROJECT to a COPY of a big project's .json");
+    }
+    app::Engine engine(app::EngineMode::Offline);
+    api::LocalHost host(engine);
+    host.queue().bindToCurrentThread();
+    double loadMs = timeMs([&] { REQUIRE(engine.loadProject(env).has_value()); });
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Test, "measure", "1"};
+    auto made = api::Session::create(std::move(o), host);
+    REQUIRE(made.has_value());
+    auto& s = **made;
+    s.pump();
+    const fs::path copy = fs::temp_directory_path() / "measure-copy.json";
+    std::printf("MEASURE load %.1f ms, project %s\n", loadMs, env);
+    // The host thread's part: the in-memory document copy (what is held on the frame), median of 5.
+    std::vector<double> snap, text, oldCopy;
+    for (int i = 0; i < 5; ++i) {
+        app::Engine::AutosaveSnapshot taken;
+        snap.push_back(timeMs([&] { taken = engine.recoveryDocument(copy); }));
+        text.push_back(timeMs([&] { (void)app::Engine::snapshotText(std::move(taken)); }));
+        oldCopy.push_back(timeMs([&] { (void)engine.writeProjectCopy(copy); }));
+    }
+    const auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    std::printf("MEASURE host-thread snapshot (recoveryDocument) median %.2f ms (limit 16)\n", median(snap));
+    std::printf("MEASURE worker text conversion median %.2f ms\n", median(text));
+    std::printf("MEASURE old host-thread writeProjectCopy median %.2f ms\n", median(oldCopy));
+    std::error_code ec;
+    fs::remove(copy, ec);
+    // The engine's size and the look's cost, cold then kept.
+    const double before = residentMB();
+    json cold, warm;
+    double coldMs = timeMs([&] { cold = s.call("render.probe", json{{"time", 1.0}, {"limit", 5}}).result; });
+    const double after = residentMB();
+    double warmMs = timeMs([&] { warm = s.call("render.probe", json{{"time", 1.0}, {"limit", 5}}).result; });
+    std::printf("MEASURE render.probe at 1.0 s: cold %.0f ms, kept %.0f ms; resident %.0f -> %.0f MB (engine ~%.0f MB)\n",
+                coldMs, warmMs, before, after, after - before);
+    std::printf("MEASURE same bytes cold/kept: %s\n", cold == warm ? "yes" : "NO");
+    double validateMs = 0.0;
+    validateMs = timeMs([&] { (void)s.call("project.validate", json::object()); });
+    std::printf("MEASURE project.validate (open project) total %.0f ms; host thread held only for the snapshot above\n",
+                validateMs);
+    double coverageMs = timeMs([&] { (void)s.call("render.coverage", json{{"time", 1.0}}); });
+    std::printf("MEASURE render.coverage at 1.0 s %.0f ms\n", coverageMs);
+    // What a frame sees while a look runs: calls served meanwhile.
+    api::CallResult looked;
+    std::atomic<bool> finished{false};
+    std::thread caller([&] {
+        looked = s.call("render.probe", json{{"time", 2.0}, {"limit", 5}});
+        finished = true;
+    });
+    double worst = 0.0;
+    int served = 0;
+    while (!finished) {
+        const auto t0 = std::chrono::steady_clock::now();
+        s.pump();
+        (void)s.call("camera.get", json::object());
+        worst = std::max(worst, msSince(t0));
+        ++served;
+        std::this_thread::sleep_for(5ms);
+    }
+    caller.join();
+    std::printf("MEASURE while a different-moment look ran: %d camera.get calls served, worst %.1f ms\n", served, worst);
 }
