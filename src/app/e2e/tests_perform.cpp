@@ -4,10 +4,13 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/engine.hpp"
+#include "core/log.hpp"
 #include "scene/composition.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
+
+#include <cstdlib>
 
 #include <algorithm>
 #include <cmath>
@@ -519,6 +522,90 @@ void addPerformTests(std::vector<TestDef>& out) {
             })
             .cleanup("stop the film", stopTransport)
             .take());
+    {
+        // ADR-3360: a rehearsal must not make Studio drop frames. Opt-in and on a heavy project: the numbers mean
+        // nothing on the fixture, and the job takes a second copy of the project.
+        T t("perf.rehearsal-frames", "perf", "Studio's frames while a rehearsal job runs");
+        const auto line = [](Driver& d, const std::string& what) {
+            const std::string said = fmt::format("{}: {} frames, worst {:.1f} ms, {} over 33 ms", what, d.timedFrames(),
+                                                 d.worstFrameMs(), d.longFrames());
+            d.note(said);
+            log::info("studio-e2e: rehearsal-frames: {}", said);
+        };
+        t.screen("Create")
+            .component("rehearsal.run, the frame loop")
+            .expect("the same report for a baseline and for a rehearsal job; the numbers are read by a person")
+            .step("asked for, with a project",
+                  [](Driver& d) {
+                      if (std::getenv("AVGEN_E2E_REHEARSAL_PERF") == nullptr) {
+                          return StepResult::skip("set AVGEN_E2E_REHEARSAL_PERF=1 and run with a heavy --project");
+                      }
+                      return needProject(d);
+                  })
+            .waitFor("the project has opened", [](Driver& d) { return !d.opening(); }, "the project", 90.0)
+            .step("live, with 24 keys",
+                  [](Driver& d) {
+                      std::string error;
+                      const auto call = [&](const char* tool, const nlohmann::json& args) {
+                          if (error.empty()) {
+                              static_cast<void>(d.callTool(tool, args, &error));
+                          }
+                      };
+                      call("project.set_live_mode", {{"live", true}});
+                      call("signal.create_source",
+                           {{"kind", "macro"},
+                            {"name", "rehearsed"},
+                            {"settings", {{"knobs", {{{"name", "rehearsedKnob"}, {"default", 0.0}}}}}}});
+                      call("midi.add_mapping", {{"kind", "note"},
+                                                {"number", 60},
+                                                {"numberHigh", 83},
+                                                {"parameter", "macros/rehearsedKnob"}});
+                      call("modulation.create", {{"source", "macro.rehearsedKnob"},
+                                                 {"target", "camera/lens/focalLength"},
+                                                 {"amount", 4.0}});
+                      return error.empty() ? StepResult::done() : StepResult::fail(error);
+                  })
+            .frames("settled", 180)
+            .step("start the baseline", [](Driver& d) {
+                d.resetWorstFrame();
+                return StepResult::done();
+            })
+            .step("baseline",
+                  [line](Driver& d) {
+                      if (d.timedFrames() < 600) {
+                          return StepResult::running("600 frames");
+                      }
+                      line(d, "baseline");
+                      return StepResult::done();
+                  },
+                  60.0)
+            .step("start a rehearsal",
+                  [](Driver& d) {
+                      std::string error;
+                      d.resetWorstFrame();
+                      const nlohmann::json r = d.callAssistantTool("rehearsal.run", {{"sweep", true}}, &error);
+                      if (!error.empty()) {
+                          return StepResult::fail(error);
+                      }
+                      d.vars["job"] = r.value("job", std::string{});
+                      return StepResult::done();
+                  })
+            .step("while it runs",
+                  [line](Driver& d) {
+                      std::string error;
+                      const nlohmann::json r = d.callAssistantTool("job.status", {{"id", d.vars["job"]}}, &error);
+                      const std::string state = r.is_object() ? r.value("state", std::string{}) : std::string{};
+                      if (error.empty() && state != "succeeded" && state != "failed" && state != "cancelled") {
+                          return StepResult::running("the job");
+                      }
+                      line(d, "during the rehearsal (" + state + ")");
+                      return state == "succeeded" ? StepResult::done()
+                                                  : StepResult::fail(error.empty() ? r.dump() : error);
+                  },
+                  90.0);
+        out.push_back(t.take());
+    }
+
 }
 
 } // namespace avgen::app::e2e

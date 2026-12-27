@@ -1527,7 +1527,10 @@ void Driver::step() {
     ++frames_;
     const auto frameAt = std::chrono::steady_clock::now();
     if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
-        worstFrameMs_ = std::max(worstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count());
+        const double frameMs = std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count();
+        worstFrameMs_ = std::max(worstFrameMs_, frameMs);
+        ++timedFrames_;
+        longFrames_ += frameMs > 100.0 / 3.0 ? 1 : 0;
     }
     lastFrameAt_ = frameAt;
     if (!started_) {

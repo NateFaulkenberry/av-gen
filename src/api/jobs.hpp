@@ -28,6 +28,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -177,6 +178,10 @@ struct RenderRequest {
     std::string shaderProbe;
     // ADR-3352: a preview replays at most this much before its frame (seconds; 0: all of it, from 0).
     double replayWindowSeconds = 0.0;
+    // ADR-3360, rehearsal.run: the tool's arguments. The job plays the made-up notes into its own copy, compares, and
+    // draws the strongest moment with them (`file`) and without (beside it). Null for any other job.
+    std::shared_ptr<const nlohmann::json> rehearsal;
+    std::shared_ptr<std::atomic<bool>> stop; // set when the rehearsal must end: a cancel, or a show starting
 };
 
 // ADR-3352. What is replayed before a preview's frame when it is not all of it, and how far in a still keeps the frame a
@@ -236,6 +241,8 @@ struct GpuJobOutcome {
     std::uint32_t drawnHeight = 0;
     // ADR-3187: a shader.check job's probe (rendering::ShaderProbeResult::toJson); null for any other job.
     nlohmann::json shaderCheck = nullptr;
+    nlohmann::json rehearsal = nullptr;               // ADR-3360: what the notes did
+    std::vector<std::filesystem::path> extraOutputs;  // files the job placed itself
 };
 
 // ADR-3274: a render refused, or stopped by macOS, for the GPU's sake: the code and the recovery a client is given.

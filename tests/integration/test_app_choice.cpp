@@ -391,6 +391,7 @@ TEST_CASE("App choice: every lane tool a skill names exists, and 'chain N' point
     for (const ai::ArtToolSpec& s : ai::artToolSpecs()) {
         known.insert(s.name);
     }
+    known.insert("performance.profile_scene"); // the engine's own tool, which shares a lane's prefix
     const std::regex tool("\\b(blender|houdini|designer|painter|sampler|character|motion|performance)\\.([a-z_]+)\\b");
     std::string all;
     for (const std::string& folder : {"art-apps", "art-handoff", "character-performance", "filmed-takes", "designer-authoring", "houdini-authoring", "painter-authoring",

@@ -41,6 +41,10 @@ public:
     void stop();
     [[nodiscard]] bool running() const { return running_.load(); }
 
+    // ADR-3338: analyses everything in the stream now, on the calling thread, and returns the frames produced. It is
+    // the thread's own work without the thread, for replaying a take; does nothing on a runner that was started.
+    std::size_t pump();
+
     // Render-thread side. Returns true if a newer frame is now in latest().
     bool acquire();
     [[nodiscard]] const AnalysisFrame& latest() const { return frames_.front(); }
@@ -54,6 +58,10 @@ public:
 
 private:
     void threadMain(std::stop_token token);
+    // One read of the stream and every frame it completes. False when there was nothing to read.
+    bool step(std::vector<float>& chunk, AnalysisFrame& frame, std::size_t& producedNow);
+    std::vector<float> pumpChunk_;
+    AnalysisFrame pumpFrame_;
 
     AnalyzerConfig config_;
     audio::AnalysisStream& stream_;

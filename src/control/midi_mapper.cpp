@@ -341,6 +341,24 @@ void MidiMapper::beginFrame(MidiTargets& targets) {
     }
 }
 
+std::vector<std::string> MidiMapper::latchedToggles() const {
+    std::vector<std::string> out;
+    for (const Entry& e : entries_) {
+        if (e.binding.toggle && e.rt.toggle) {
+            out.push_back(e.binding.id);
+        }
+    }
+    return out;
+}
+
+void MidiMapper::latchToggle(std::string_view id) {
+    for (Entry& e : entries_) {
+        if (e.binding.id == id && e.binding.toggle) {
+            e.rt.toggle = true;
+        }
+    }
+}
+
 void MidiMapper::releaseAll(MidiTargets& targets) {
     for (Entry& e : entries_) {
         if (gateOpen(e.rt)) {

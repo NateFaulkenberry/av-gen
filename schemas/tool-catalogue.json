@@ -10658,6 +10658,10 @@
           "counts": {
             "description": "Changes by kind, for all of them: {parameter: n, node: n, ...}"
           },
+          "liveRehearsal": {
+            "description": "A live project whose keys are not rehearsed as they are now, or whose rehearsal found dead or weak keys",
+            "type": "string"
+          },
           "matches": {
             "description": "How many pass the kind/target filter",
             "type": "integer"
@@ -11595,6 +11599,302 @@
       },
       "since": 4,
       "title": "Capture a frame"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "deterministic": true,
+        "executionClass": "job",
+        "expensive": true,
+        "idempotent": false,
+        "liveShow": "never",
+        "liveShowWhy": "a job competes with the live frame for the GPU and the machine",
+        "mutatesProject": false,
+        "mutatesSession": true,
+        "permissions": [
+          "gpu",
+          "write"
+        ],
+        "readOnly": false,
+        "requirements": [
+          "composition"
+        ],
+        "requiresApproval": false,
+        "requiresAudioThread": false,
+        "requiresMainThread": true,
+        "requiresRenderThread": false,
+        "supportsCancellation": true,
+        "supportsProgress": true,
+        "undoable": false
+      },
+      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. `motion` names values that stop dead at speed and says whether anything still moves afterwards. It also draws: `bright` (the share near white at the loudest moment and with every key held, each against no keys), `flashing` (brightness jumps at 30 fps over 4 s round the loudest moment), `hidden` (keys that move something the picture hardly shows; `notJudged` names the rest), and `clip.contactSheet`, one image of those 4 s to look at. `loudest.values` are what the keys had set then: set them and use performance.profile_scene to see what that moment costs. The open project, its history and every device are left alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
+      "domain": "rehearsal",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "capture": {
+            "description": "Draw the pair of pictures (default true)",
+            "type": "boolean"
+          },
+          "details": {
+            "description": "Every route's peak and every note, not only the summary",
+            "type": "boolean"
+          },
+          "knobs": {
+            "description": "Knobs to turn",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "Seconds from the start",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "number": {
+                  "description": "The controller",
+                  "maximum": 127.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "Its value",
+                  "maximum": 127.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "number",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "length": {
+            "description": "The sweep's note length in seconds (default 0.15)",
+            "maximum": 0.8,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "notes": {
+            "description": "The phrase to play",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "Seconds from the start (default: a second after the last)",
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "length": {
+                  "description": "Seconds held (default 0.15)",
+                  "minimum": 0.01,
+                  "type": "number"
+                },
+                "note": {
+                  "description": "The MIDI note",
+                  "maximum": 127.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "velocity": {
+                  "description": "Default 64",
+                  "maximum": 127.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The picture with the notes, .png (default rehearsals/strongest.png); the one without goes beside it",
+            "type": "string"
+          },
+          "phrase": {
+            "description": "Built-in playing from the project's own mappings, instead of `notes`: every key soft, hard and held, rolled chords, the sustain pedal, every knob and wheel moved up and down",
+            "enum": [
+              "ordinary"
+            ],
+            "type": "string"
+          },
+          "sound": {
+            "description": "What plays under the keys: \"synthetic\" (default: a made-up loop of kick, bass, hats, a chord and a rising tone) or {\"file\": path} for a sound file in the project's folder. Never a device or a recorded take"
+          },
+          "sweep": {
+            "description": "Press every mapped key, one at a time (ignores `notes`)",
+            "type": "boolean"
+          },
+          "velocity": {
+            "description": "The sweep's velocity (default 64)",
+            "maximum": 127.0,
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "width": {
+            "description": "The pictures' width (default 960)",
+            "maximum": 3840.0,
+            "minimum": 64.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "rehearsal_run",
+      "name": "rehearsal.run",
+      "outputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "camera": {
+            "description": "ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}"
+          },
+          "end": {
+            "description": "Range end, seconds (exclusive)",
+            "type": "number"
+          },
+          "final": {
+            "description": "ADR-2206: false for a Draft render -- never a deliverable",
+            "type": "boolean"
+          },
+          "format": {
+            "description": "png, exr or video",
+            "enum": [
+              "png",
+              "exr",
+              "video"
+            ],
+            "type": "string"
+          },
+          "fps": {
+            "description": "Frames per second",
+            "type": "number"
+          },
+          "frames": {
+            "description": "Frames it will render (the range is [start, end))",
+            "type": "integer"
+          },
+          "height": {
+            "description": "Pixels",
+            "type": "integer"
+          },
+          "history": {
+            "description": "play or seek",
+            "enum": [
+              "play",
+              "seek"
+            ],
+            "type": "string"
+          },
+          "historyFrames": {
+            "description": "history: play -- frames rendered and discarded before the range",
+            "type": "integer"
+          },
+          "job": {
+            "description": "The job's id: pass it to job.wait, job.status or job.cancel",
+            "type": "string"
+          },
+          "kind": {
+            "description": "capture or sequence",
+            "enum": [
+              "capture",
+              "sequence"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the output goes (absolute)",
+            "type": "string"
+          },
+          "pathtrace": {
+            "description": "renderer hybrid: the trace settings in effect {samples, bounces, seed, threads, denoise} (the project's \"pathtrace\" block with the request's on top); else null"
+          },
+          "preRoll": {
+            "description": "history: seek -- whether the range is pre-rolled (false: skipped on request)",
+            "type": "boolean"
+          },
+          "provenance": {
+            "additionalProperties": true,
+            "properties": {
+              "actor": {
+                "description": "ADR-2405: {role, delegation?}: who submitted the job (\"person\", \"assistant\", an attached role, or \"<client kind>:<client name>\"); null in a context no session made"
+              },
+              "documents": {
+                "description": "{scene, project}: the content hashes document.get reports, at submit"
+              },
+              "engine": {
+                "description": "api::version(): {engine, revision, branch, buildType, dirty, api, projectFormat, sceneFormat}"
+              },
+              "project": {
+                "description": "A render: {file (null when never saved), revision, sceneRevision, dirty} at submit"
+              },
+              "render": {
+                "description": "{tier (the effective one), tierSource: project | request, history, view: full | draft, camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, final (false for a Draft render), renderer}"
+              },
+              "session": {
+                "description": "{uid, client {kind, name, version}}"
+              },
+              "snapshot": {
+                "description": "{path, sha256, bytes}: the project copy the job loaded (the path lives with the session)"
+              },
+              "transaction": {
+                "description": "{id, label, state: open | committed | rolled-back} when submitted inside an explicit transaction, else null"
+              }
+            },
+            "required": [
+              "engine",
+              "session"
+            ],
+            "type": "object"
+          },
+          "renderer": {
+            "description": "raster or hybrid",
+            "enum": [
+              "raster",
+              "hybrid"
+            ],
+            "type": "string"
+          },
+          "start": {
+            "description": "Range start, seconds",
+            "type": "number"
+          },
+          "state": {
+            "description": "queued",
+            "enum": [
+              "queued"
+            ],
+            "type": "string"
+          },
+          "view": {
+            "description": "ADR-2206: the view it draws",
+            "enum": [
+              "full",
+              "draft"
+            ],
+            "type": "string"
+          },
+          "width": {
+            "description": "Pixels",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job",
+          "state",
+          "kind",
+          "frames",
+          "path",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "since": 4,
+      "title": "Rehearse a live scene"
     },
     {
       "annotations": {

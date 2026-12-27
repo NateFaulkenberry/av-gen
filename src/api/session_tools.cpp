@@ -273,6 +273,8 @@ void registerSessionTools(ai::ToolRegistry& registry) {
                         {"detail", schema::boolean("Every listed change's before and after, however long")}}),
         sessionAnnotations(true),
         schema::object({{"count", schema::integer("How many changes")},
+                        {"liveRehearsal", schema::string("A live project whose keys are not rehearsed as they are now, "
+                                                         "or whose rehearsal found dead or weak keys")},
                         {"counts", anything("Changes by kind, for all of them: {parameter: n, node: n, ...}")},
                         {"matches", schema::integer("How many pass the kind/target filter")},
                         {"offset", schema::integer("Where this page starts")},

@@ -86,6 +86,23 @@ public:
         writes_.erase(std::string(path));
         keys_.erase(std::string(path));
     }
+    // ADR-3339: the writes to `paths` are over: each parameter still holding what was written gets the author's value.
+    template <class Paths>
+    void putBack(ParameterSet& params, const Paths& paths) {
+        for (const std::string& path : paths) {
+            IParameter* p = params.find(path);
+            for (auto* writes : {&keys_, &writes_}) {
+                const auto it = writes->find(path);
+                if (it == writes->end()) {
+                    continue;
+                }
+                if (p != nullptr && p->componentCount() == it->second->last.size()) {
+                    setBaseOf(*p, authoredOf(*p, it->second->authored, it->second->last));
+                }
+                writes->erase(it);
+            }
+        }
+    }
     void clear() {
         writes_.clear();
         keys_.clear();
@@ -110,6 +127,15 @@ public:
         }
     }
     void keyUp(const std::string& path) { keys_.erase(path); }
+
+    // What `param` held before the keys now holding it were pressed; what it holds when none is.
+    [[nodiscard]] std::vector<float> beneathKeys(const IParameter& param) const {
+        const auto it = keys_.find(param.path());
+        if (it == keys_.end() || it->second->last.size() != param.componentCount()) {
+            return baseOf(param);
+        }
+        return authoredOf(param, it->second->authored, it->second->last);
+    }
 
     // {path: what the author set} for every parameter that holds something else.
     [[nodiscard]] nlohmann::json held(const ParameterSet& params) const {

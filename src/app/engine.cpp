@@ -1,5 +1,7 @@
 #include "app/engine.hpp"
 #include "api/open_for_write.hpp"
+#include "app/take_run.hpp"
+#include "take/replay_input.hpp"
 #include "core/grid_instant.hpp"
 #include "audio/capture_coreaudio.hpp"
 #include "app/contact_scan.hpp"
@@ -4312,6 +4314,13 @@ Result<void> Engine::useAudioInputBackend(std::unique_ptr<audio::CaptureBackend>
     return adoptAudioInput(std::move(input));
 }
 
+void Engine::setInputTap(audio::InputTap* tap) {
+    inputTap_ = tap;
+    if (input_) {
+        input_->setTap(tap);
+    }
+}
+
 Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // reads the old input's streams: goes first
@@ -4323,11 +4332,14 @@ Result<void> Engine::adoptAudioInput(std::unique_ptr<audio::AudioInput> input) {
     runner_ = std::make_unique<analysis::AnalysisRunner>(analyzerConfig_, input->analysisStream());
     startRunner();
     input_ = std::move(input);
+    input_->setTap(inputTap_);
     inputStopped_ = false;
     rebuildChannelAnalysis({}); // a new device: nothing carries over
-    audioFile_.reset();
-    audioPath_.clear();
-    ++audioGeneration_; // ADR-2164
+    if (takeRun_ == nullptr) { // the project's track is still its own after a take
+        audioFile_.reset();
+        audioPath_.clear();
+        ++audioGeneration_; // ADR-2164
+    }
     clock_.music.reset();
     clock_.hasFrame = false;
     clock_.beatPhase = 0.0;
@@ -4463,7 +4475,7 @@ void Engine::setInputMainChannels(std::vector<std::uint32_t> channels) {
 void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys) {
     // The render side's state per source follows its key, so an edit to one source leaves the others' latches alone.
     std::vector<analysis::LiveStemLatch> latches(inputSources_.size());
-    std::vector<std::chrono::steady_clock::time_point> last(inputSources_.size());
+    std::vector<std::int64_t> last(inputSources_.size());
     std::vector<std::uint8_t> active(inputSources_.size(), 0);
     for (std::size_t i = 0; i < inputSources_.size(); ++i) {
         for (std::size_t j = 0; j < previousKeys.size() && j < inputLatches_.size(); ++j) {
@@ -4526,7 +4538,9 @@ void Engine::rebuildChannelAnalysis(const std::vector<std::string>& previousKeys
             liveFeeds_ = std::make_unique<analysis::LiveFeedMixer>(*channels_, std::move(slots), routing);
         }
     }
-    channels_->start();
+    if (takeRun_ == nullptr) {
+        channels_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 void Engine::watchInputDevice() {
@@ -4615,11 +4629,18 @@ void Engine::reportInputSources() {
     inputReportBusy_ = busy;
 }
 
+std::int64_t Engine::sourceClockNs() const {
+    return takeRun_ != nullptr ? takeRun_->nanos
+                               : std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+}
+
 void Engine::publishInputSources() {
     // A source with no frame for this long reads inactive: the device stalled, or its analysis cannot keep up. Never
     // a held value, never an event that stays asserted.
-    constexpr auto kStale = std::chrono::milliseconds(250);
-    const auto now = std::chrono::steady_clock::now();
+    constexpr std::int64_t kStale = 250'000'000; // ns
+    const std::int64_t now = sourceClockNs();
     const bool live = input_ && input_->connected();
     const int historySpectrum = liveSourceIndex(feeds_.spectrumSource()); // ADR-1631
     const int historyOnsets = liveSourceIndex(feeds_.onsetsSource());
@@ -4642,15 +4663,14 @@ void Engine::publishInputSources() {
                     liveHistoryPending_[k] = std::max(liveHistoryPending_[k], rows[k]); // until the next history row
                 }
             }
-            if (f.frame.onset && input_->sampleRate() > 0) {
+            if (takeRun_ == nullptr && f.frame.onset && input_->sampleRate() > 0) { // latency measures the machine
                 // When the newest sample of the window that found it arrived, from the input's last block stamp.
                 const audio::AudioInput::BlockStamp stamp = input_->lastBlock();
                 const double rate = static_cast<double>(input_->sampleRate());
                 const double windowEnd = f.frame.timeSeconds * rate + static_cast<double>(analyzerConfig_.windowSize) / 2.0;
                 const double arrivedNs = static_cast<double>(stamp.steadyNs) -
                                          (static_cast<double>(stamp.frameEnd) - windowEnd) / rate * 1e9;
-                const double nowNs = static_cast<double>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+                const auto nowNs = static_cast<double>(now);
                 constexpr std::size_t kLatencyRing = 1024;
                 if (inputLatencyMs_.size() < kLatencyRing) {
                     inputLatencyMs_.push_back((nowNs - arrivedNs) / 1e6);
@@ -5967,6 +5987,9 @@ void Engine::update(const FrameTime& time) { updateImpl(time, false); }
 void Engine::updateDrivers(const FrameTime& time) { updateImpl(time, true); }
 
 void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
+    if (beforeFrame_ && !driversOnly) {
+        beforeFrame_(time.renderTime);
+    }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
     if (rereadUnderPlayhead_) {
@@ -5982,7 +6005,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     if (liveSonic_.running()) {
         // ADR-1025: the live clock's reading for this frame, taken before the MIDI is drained, so every message
         // drained this frame is at or before the instant the frame publishes.
-        liveFrameNs_ = sonic::hostNowNs();
+        liveFrameNs_ = takeRun_ != nullptr ? take::replayHostNs(takeRun_->nanos) : sonic::hostNowNs();
         liveFrameSeconds_ = liveSonic_.seconds(liveFrameNs_);
     }
 
@@ -6005,7 +6028,11 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         }
     }
 
-    if (mode_ == EngineMode::Offline) {
+    if (takeRun_ != nullptr) {
+        // ADR-3337: the take's transport lines, on the take's clock, in either mode.
+        transport_.setMode(TransportMode::Offline);
+        transport_.setOfflinePosition(takeRun_->position);
+    } else if (mode_ == EngineMode::Offline) {
         // The offline position, taken from whatever clock produced this frame. No clamp, no loop and
         // no end rule: a render of 0..120 s against 30 s of audio renders 120 seconds, and a loop
         // set for previewing must not silently become part of an export (ADR-102).
@@ -6013,7 +6040,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         transport_.setOfflinePosition(time.renderTime);
     }
 
-    if (mode_ == EngineMode::Live) {
+    if (mode_ == EngineMode::Live || (takeRun_ != nullptr && input_ != nullptr)) {
         if (runner_ && runner_->acquire()) {
             newFrame = true;
             publishFrame(clock_, bus_, runner_->latest());
@@ -6613,7 +6640,9 @@ void Engine::startRunner() {
                                                       sonic_ ? sonic_->timbreConfig : sonic::TimbreConfig{});
     liveTimbre_->setEnabled(liveSonic_.running());
     runner_->setTap(liveTimbre_.get());
-    runner_->start();
+    if (takeRun_ == nullptr) {
+        runner_->start(); // a take steps it (ADR-3338)
+    }
 }
 
 Result<void> Engine::setLiveSonic(bool enabled) {

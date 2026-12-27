@@ -11,6 +11,9 @@
 #include "assets/asset_registry.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
+#include "control/control_map.hpp"
+#include "params/modulation.hpp"
+#include "params/serialization.hpp"
 #include "scene/composition.hpp"
 
 #include <fmt/format.h>
@@ -1351,6 +1354,10 @@ ai::ToolResult Session::transactionStatus(const std::string& id) const {
     return ai::ToolResult::ok(transactionJson(*explicit_), fmt::format("{} open", explicit_->id));
 }
 
+namespace {
+std::string rehearsalState(app::Engine& engine, const JobTable& jobs); // below, with the fingerprint
+}
+
 ai::ToolResult Session::persistentChanges(const json& args) {
     json changes = json::array();
     if (explicit_ && !explicit_->valuesScope) {
@@ -1358,6 +1365,12 @@ ai::ToolResult Session::persistentChanges(const json& args) {
             ai::SnapshotStore::affected(explicit_->before, ai::SnapshotStore::captureDocument(host_->engine())));
     }
     json out = ai::compactChanges(changes, args);
+    // ADR-3360: a live project's keys are not done until they have been played. A warning, not a refusal: a rehearsal
+    // cannot run during a show.
+    const std::string rehearsal = rehearsalState(host_->engine(), jobs());
+    if (!rehearsal.empty()) {
+        out["liveRehearsal"] = rehearsal;
+    }
     const std::size_t count = changes.size();
     const std::size_t shown = out.at("changes").size();
     std::string summary = count == 0 ? std::string("this request has changed nothing that stays in the project")
@@ -1366,8 +1379,54 @@ ai::ToolResult Session::persistentChanges(const json& args) {
         summary += fmt::format(" ({} listed, {} more: page with offset, or filter by kind or target)", shown,
                                out.at("matches").get<std::size_t>() - shown);
     }
+    if (!rehearsal.empty()) {
+        summary += "; " + rehearsal;
+    }
     return ai::ToolResult::ok(std::move(out), summary);
 }
+
+std::string liveFingerprint(app::Engine& engine) {
+    json all{{"midi", engine.control().map().toJson()}, {"routes", json::array()}};
+    for (const params::ModRoute& route : engine.modulator().routes()) {
+        all["routes"].push_back(params::routeToJson(route));
+    }
+    return documentHash(all);
+}
+
+namespace {
+
+std::string rehearsalState(app::Engine& engine, const JobTable& jobs) {
+    // Every mapping that plays, as the live path resolves them: the scene's, the person's and this machine's.
+    const auto mappings = control::resolveMidiMappings(engine.control().activeMap(), engine.midiSceneKey());
+    const bool keys = std::any_of(mappings.begin(), mappings.end(), [](const control::ResolvedMapping& r) {
+        return r.state == control::MidiMappingState::Active && (r.binding->kind == control::MidiBindKind::Note ||
+                                                              r.binding->kind == control::MidiBindKind::NoteEvent);
+    });
+    if (!keys || !engine.projectIsLive()) {
+        return {};
+    }
+    const std::string now = liveFingerprint(engine);
+    const std::vector<JobRecord> all = jobs.list();
+    for (auto it = all.rbegin(); it != all.rend(); ++it) {
+        if (it->tool != "rehearsal.run" || it->state != JobState::Succeeded ||
+            it->provenance.value("liveFingerprint", std::string{}) != now || !it->result.is_object()) {
+            continue;
+        }
+        const json report = it->result.value("rehearsal", json::object());
+        if (!report.contains("keys")) {
+            continue; // a phrase presses only some of the keys
+        }
+        const auto dead = report.at("keys").at("dead").value("count", 0);
+        const auto weak = report.at("keys").at("weak").value("count", 0);
+        if (dead == 0 && weak == 0) {
+            return {};
+        }
+        return fmt::format("the last rehearsal found {} dead and {} weak key(s): fix them, or say so", dead, weak);
+    }
+    return "the live keys and routes have not been rehearsed as they are now: run rehearsal.run with sweep: true";
+}
+
+} // namespace
 
 // ---- discovery -----------------------------------------------------------------------------------------------
 
