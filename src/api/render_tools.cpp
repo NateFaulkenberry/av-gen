@@ -30,6 +30,7 @@
 #include "api/view_host.hpp"
 #include "app/engine.hpp"
 #include "app/render_settings.hpp"
+#include "take/take_audio.hpp"
 #include "core/hash.hpp"
 #include "core/time.hpp"
 #include "pathtrace/denoise.hpp"
@@ -1048,8 +1049,10 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
         "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
         "play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
-        "without them, saying what share of the picture differs. It plays no sound, so routes from sound are not "
-        "judged, and it cannot say how real playing feels. The open project, its history and every device are left "
+        "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
+        "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
+        "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
+        "and names keys that answer only when hit hard or held. The open project, its history and every device are left "
         "alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: "
         "job.wait for the result's `rehearsal`.",
         schema::object({{"sweep", schema::boolean("Press every mapped key, one at a time (ignores `notes`)")},
@@ -1066,6 +1069,13 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                                 {"at", schema::number("Seconds from the start", 0.0)}},
                                                                {"number", "value"}),
                                                 "Knobs to turn")},
+                        {"phrase", schema::string("Built-in playing from the project's own mappings, instead of "
+                                                  "`notes`: every key soft, hard and held, rolled chords, the sustain "
+                                                  "pedal, every knob and wheel moved up and down",
+                                                  {"ordinary"})},
+                        {"sound", anything("What plays under the keys: \"synthetic\" (default: a made-up loop of "
+                                               "kick, bass, hats, a chord and a rising tone) or {\"file\": path} for a "
+                                               "sound file in the project's folder. Never a device or a recorded take")},
                         {"details", schema::boolean("Every route's peak and every note, not only the summary")},
                         {"capture", schema::boolean("Draw the pair of pictures (default true)")},
                         {"width", schema::integer("The pictures' width (default 960)", 64.0, 3840.0)},
@@ -1095,6 +1105,31 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                            "name the image file, e.g. rehearsals/a.png", json{{"field", "path"}});
             }
             json play = args;
+            if (args.contains("sound") && args.at("sound").is_object()) {
+                const json& sound = args.at("sound");
+                const std::string name = sound.value("file", std::string{});
+                const auto refuse = [&](const char* why) {
+                    return ToolResult::failure(ToolErrorCode::PermissionDenied, fmt::format("'{}' {}", name, why),
+                                               "name a sound file in the project's folder, or use \"synthetic\"",
+                                               json{{"field", "sound"}});
+                };
+                const std::string folder = ctx.paths().projectFolder().string();
+                auto file = ctx.paths().forRead(name);
+                if (!file) {
+                    return ToolResult::failure(file.error());
+                }
+                std::error_code ec;
+                const fs::path real = fs::weakly_canonical(*file, ec);
+                const fs::path within = folder.empty() ? fs::path{}
+                                                       : real.lexically_relative(fs::weakly_canonical(folder, ec));
+                if (name.empty() || within.empty() || *within.begin() == "..") {
+                    return refuse("is not in the project's folder");
+                }
+                if (take::isTakeAudio(real) || take::isTakeAudio(*file)) {
+                    return refuse("is a take's recording, which may hold a voice and is not read");
+                }
+                play["sound"] = json{{"file", real.string()}};
+            }
             if (args.value("sweep", false)) {
                 play["sweep"] = json{{"velocity", args.value("velocity", 64)}, {"length", args.value("length", 0.15)}};
             } else if (args.value("notes", json::array()).empty() && args.value("knobs", json::array()).empty()) {

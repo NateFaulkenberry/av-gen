@@ -4,6 +4,7 @@
 // offline render engine; the notes reach it where a take's do (TakeRun), so velocity, mapping and chains are the live
 // code. No device, no file of the person's, nothing of the open session.
 
+#include "app/rehearsal_sound.hpp"
 #include "app/take_run.hpp"
 #include "core/error.hpp"
 
@@ -18,6 +19,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace avgen::take {
+class TakeCapture;
+}
 
 namespace avgen::app {
 
@@ -35,23 +40,32 @@ struct RehearsalEvent {
 // looking at a later instant) delivers nothing, and going back starts the playing over.
 class RehearsalInput {
 public:
-    explicit RehearsalInput(std::vector<RehearsalEvent> events);
+    // `sound` (none: silence) is heard from `soundStart` seconds into its loop, by a live project only.
+    explicit RehearsalInput(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound = nullptr,
+                            double soundStart = 0.0);
     // `engine` must outlive nothing of this: the engine keeps the input alive.
     static void install(Engine& engine, std::shared_ptr<RehearsalInput> input);
 
 private:
     void advance(Engine& engine, double seconds);
+    void hear(Engine& engine);
 
     std::vector<RehearsalEvent> events_; // by time
     TakeRun run_;
     std::size_t next_ = 0;
     double last_ = 0.0;
+    std::shared_ptr<const RehearsalSound> sound_;
+    double soundStart_ = 0.0;
+    take::TakeCapture* capture_ = nullptr; // the engine's input owns it
+    std::uint64_t fed_ = 0;                // sound frames delivered
 };
 
 struct RehearsalReport {
     nlohmann::json report;                    // the answer's `rehearsal`
     std::vector<RehearsalEvent> captureEvents; // the playing around the strongest moment, from 0
     double captureSeconds = 0.0;               // the strongest moment in that playing
+    std::shared_ptr<const RehearsalSound> sound;
+    double captureSoundStart = 0.0;            // where in the sound that playing begins
 };
 
 // The CPU half: loads `project` twice (with the notes and without them) and compares. `request` is the tool's arguments.

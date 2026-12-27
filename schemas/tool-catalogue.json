@@ -11627,7 +11627,7 @@
         "supportsProgress": true,
         "undoable": false
       },
-      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. It plays no sound, so routes from sound are not judged, and it cannot say how real playing feels. The open project, its history and every device are left alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
+      "description": "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to play a phrase. The answer also lists targets nothing moved, and draws the strongest moment with the notes and without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would and names keys that answer only when hit hard or held. The open project, its history and every device are left alone. It needs a few GB of free memory, one runs at a time, and a show stops it. Returns a job id at once: job.wait for the result's `rehearsal`.",
       "domain": "rehearsal",
       "inputSchema": {
         "additionalProperties": false,
@@ -11715,6 +11715,16 @@
           "path": {
             "description": "The picture with the notes, .png (default rehearsals/strongest.png); the one without goes beside it",
             "type": "string"
+          },
+          "phrase": {
+            "description": "Built-in playing from the project's own mappings, instead of `notes`: every key soft, hard and held, rolled chords, the sustain pedal, every knob and wheel moved up and down",
+            "enum": [
+              "ordinary"
+            ],
+            "type": "string"
+          },
+          "sound": {
+            "description": "What plays under the keys: \"synthetic\" (default: a made-up loop of kick, bass, hats, a chord and a rising tone) or {\"file\": path} for a sound file in the project's folder. Never a device or a recorded take"
           },
           "sweep": {
             "description": "Press every mapped key, one at a time (ignores `notes`)",

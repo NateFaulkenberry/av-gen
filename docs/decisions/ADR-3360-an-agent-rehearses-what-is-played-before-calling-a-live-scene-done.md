@@ -1,6 +1,6 @@
 # ADR-3360: An agent rehearses what is played before calling a live scene done
 
-Status: accepted (first step; amends ADR-3341)
+Status: accepted (two steps; amends ADR-3341)
 
 ## Context
 
@@ -39,7 +39,18 @@ It opens no device and writes nothing of the person's: only the two pictures, in
 their device filter in the copy, so a mapping learned from a keyboard is played. The controller layout kept per computer
 is not read.
 
+## Sound and whole phrases
+
+- **The keys play over sound**, a made-up 4 s loop (the default) or a sound file in the project's folder, looped. It
+  arrives where a replayed take's audio does: a capture backend that opens no device, stepped by the frame. A take's
+  recording is never read, and a silent file is refused. Both copies, and both pictures, hear the same samples at the
+  same instant, so what the sound moves cancels and only what the keys add is left. Routes from sound and the beat are
+  not judged themselves: the live tempo is a MIDI clock or the transport, which a rehearsal does not play.
+- **`phrase: "ordinary"`** is built from the project's own mappings: up to 12 keys or pads, each soft (40), hard (110)
+  and held 2 s (80); rolled chords; a note with the sustain pedal against the same note without; up to 8 knobs, wheels
+  and pressures moved up and down. What was not tried is named.
+
 ## Not yet
 
-Sounds (so routes from audio are listed as not judged), replaying a recorded take's notes, short clips, curves over time,
+Replaying a recorded take's notes, short clips, curves over time,
 scene switches, too-bright checks with every key down, and whether neighbouring keys look different in the picture.

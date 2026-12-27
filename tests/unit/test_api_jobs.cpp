@@ -2460,6 +2460,34 @@ TEST_CASE("rehearsal.run: one at a time, and a show stops it and frees its copy 
     CHECK(third.success);
 }
 
+TEST_CASE("rehearsal.run takes a sound file from the project's folder only (ADR-3360)", "[api][jobs][rehearsal]") {
+    Rig rig("rehearsal_sound");
+    const auto file = [&](const std::string& at) {
+        fs::create_directories((rig.root / at).parent_path());
+        std::ofstream(rig.root / at) << "x";
+    };
+    file("proj/inside.wav");
+    file("outside.wav"); // readable by the session, and not the project's
+    file("proj/takes/one/audio.wav");
+    const auto with = [&](const std::string& name) {
+        rig.stats.last = {};
+        const api::CallResult r = rig.call("rehearsal.run", json{{"sweep", true}, {"sound", {{"file", name}}}});
+        if (r.success && r.job) {
+            REQUIRE(rig.wait(*r.job).value("state", "") == "succeeded");
+        }
+        return r;
+    };
+    const api::CallResult inside = with("inside.wav");
+    INFO(inside.toWire().dump());
+    CHECK(inside.success);
+    REQUIRE(rig.stats.last.rehearsal != nullptr);
+    CHECK(fs::path(rig.stats.last.rehearsal->at("sound").at("file").get<std::string>()) ==
+          fs::weakly_canonical(rig.root / "proj" / "inside.wav"));
+    CHECK_FALSE(with("../outside.wav").success);
+    CHECK_FALSE(with((rig.root / "outside.wav").string()).success);
+    CHECK_FALSE(with("takes/one/audio.wav").success);
+}
+
 TEST_CASE("project.changes says a live project's keys are not rehearsed until they are (ADR-3360)",
           "[api][jobs][rehearsal]") {
     Rig rig("rehearsal_owed");

@@ -316,9 +316,12 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    headless session reports `hazard`, "only while played live", which is expected). Then `rehearsal.run {sweep: true}`
    presses every mapped key as an ordinary player does (velocity 64, 150 ms) in a private copy: fix every dead key and
    weak key, neighbours that move the same targets, and second keys nothing answers. Read `neverMoved`, and look at the
-   two pictures it draws: the difference must be plain at a glance. Play chords and held notes with `notes`. It plays no
-   sound: check a route from sound by setting its target to `base + amount x signal` by hand, capturing, and putting it
-   back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the timing.
+   two pictures it draws: the difference must be plain at a glance. Then `rehearsal.run {phrase: "ordinary"}`: each key
+   soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
+   a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
+   of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
+   their own. Routes from sound and the beat are not judged themselves. Say plainly that you have not heard it: only the
+   person, with sound and hardware, can judge the timing.
 
 ### Playing a scene from a keyboard
 

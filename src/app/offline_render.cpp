@@ -49,8 +49,9 @@ public:
     void setReplayWindow(double seconds) { replayWindow_ = seconds; } // ADR-3352. Before start.
     void setShaderProbe(std::string layer) { probeLayer_ = std::move(layer); }
     // ADR-3360: made-up notes play into this job's engine. Before start.
-    void rehearse(std::vector<RehearsalEvent> events) {
-        RehearsalInput::install(*engine_, std::make_shared<RehearsalInput>(std::move(events)));
+    void rehearse(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound, double soundStart) {
+        RehearsalInput::install(*engine_,
+                                std::make_shared<RehearsalInput>(std::move(events), std::move(sound), soundStart));
     }
 
     bool step(double budgetSeconds) override {
@@ -510,11 +511,12 @@ Result<std::unique_ptr<api::GpuRenderJob>> GpuRenderBackend::createRehearsal(con
     frame.history = api::RenderHistory::Play;
     api::RenderRequest rest = frame;
     rest.outputDir = q.outputDir / "without";
-    const auto load = [this](const api::RenderRequest& request, std::vector<RehearsalEvent> events)
+    const auto load = [this, sound = analysed->sound, soundStart = analysed->captureSoundStart](
+                          const api::RenderRequest& request, std::vector<RehearsalEvent> events)
         -> Result<std::unique_ptr<api::GpuRenderJob>> {
         auto made = create(request);
         if (made) {
-            static_cast<GpuJob&>(**made).rehearse(std::move(events));
+            static_cast<GpuJob&>(**made).rehearse(std::move(events), sound, soundStart);
         }
         return made;
     };

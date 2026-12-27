@@ -1,7 +1,10 @@
 #include "app/rehearsal.hpp"
 
 #include "app/engine.hpp"
+#include "analysis/analysis_runner.hpp"
+#include "analysis/channel_analysis.hpp"
 #include "app/offline_engine.hpp"
+#include "audio/audio_input.hpp"
 #include "assets/image.hpp"
 #include "control/control_map.hpp"
 #include "control/midi.hpp"
@@ -28,7 +31,9 @@ using nlohmann::json;
 
 // ---- the made-up playing -----------------------------------------------------------------------------------------
 
-RehearsalInput::RehearsalInput(std::vector<RehearsalEvent> events) : events_(std::move(events)) {
+RehearsalInput::RehearsalInput(std::vector<RehearsalEvent> events, std::shared_ptr<const RehearsalSound> sound,
+                               double soundStart)
+    : events_(std::move(events)), sound_(std::move(sound)), soundStart_(soundStart) {
     std::stable_sort(events_.begin(), events_.end(),
                      [](const RehearsalEvent& a, const RehearsalEvent& b) { return a.at < b.at; });
 }
@@ -46,6 +51,25 @@ void RehearsalInput::install(Engine& engine, std::shared_ptr<RehearsalInput> inp
     engine.takeRun_ = &input->run_;
     if (engine.projectIsLive()) {
         engine.liveSonic_.beginAt(take::kReplayOriginNs);
+        if (input->sound_ != nullptr) {
+            // The sound arrives where a replayed take's does: a capture backend that opens no device, stepped by the
+            // frame rather than by a thread.
+            auto backend = std::make_unique<take::TakeCapture>(input->sound_->sampleRate, input->sound_->channels);
+            take::TakeCapture* capture = backend.get();
+            auto live = std::make_unique<audio::AudioInput>();
+            live->setSources(engine.inputSources_);
+            live->setMainChannels(engine.inputMain_);
+            if (!live->openBackend(std::move(backend))) {
+                log::warn("rehearsal: the sound could not be opened");
+            } else {
+                if (engine.inputGain_ != nullptr) {
+                    live->setGain(engine.inputGain_->value());
+                }
+                if (engine.adoptAudioInput(std::move(live))) {
+                    input->capture_ = capture;
+                }
+            }
+        }
     }
     engine.beforeFrame_ = [&engine, input](double seconds) { input->advance(engine, seconds); };
 }
@@ -54,6 +78,7 @@ void RehearsalInput::advance(Engine& engine, double seconds) {
     run_.midi.clear();
     if (seconds < last_ - 1e-9) {
         next_ = 0;
+        fed_ = 0;
         engine.controlHub_.releaseGates(engine);
         if (engine.liveSonic_.running()) {
             engine.liveSonic_.beginAt(take::kReplayOriginNs);
@@ -67,14 +92,41 @@ void RehearsalInput::advance(Engine& engine, double seconds) {
     for (; next_ < events_.size() && events_[next_].at <= seconds + 1e-9; ++next_) {
         const RehearsalEvent& e = events_[next_];
         control::MidiMessage m;
-        m.kind = (e.status & 0xF0) == 0x90   ? control::MidiKind::NoteOn
-                 : (e.status & 0xF0) == 0x80 ? control::MidiKind::NoteOff
-                                             : control::MidiKind::ControlChange;
+        const int status = e.status & 0xF0;
+        m.kind = status == 0x90   ? control::MidiKind::NoteOn
+                 : status == 0x80 ? control::MidiKind::NoteOff
+                 : status == 0xE0 ? control::MidiKind::PitchBend
+                 : status == 0xD0 ? control::MidiKind::ChannelPressure
+                                  : control::MidiKind::ControlChange;
         m.channel = e.status & 0x0F;
         m.data1 = e.data1;
         m.data2 = e.data2;
+        if (status == 0xE0) {
+            m.value14 = static_cast<std::uint16_t>(e.data1 | (e.data2 << 7));
+        }
         m.timestampNs = take::replayHostNs(std::llround(e.at * 1e9));
         run_.midi.push_back(m);
+    }
+    hear(engine);
+}
+
+void RehearsalInput::hear(Engine& engine) {
+    if (capture_ == nullptr) {
+        return;
+    }
+    const std::uint64_t length = sound_->frames();
+    const auto start = static_cast<std::uint64_t>(std::llround(std::max(soundStart_, 0.0) * sound_->sampleRate));
+    const std::uint64_t target = take::samplesAt(run_.nanos, sound_->sampleRate);
+    while (fed_ < target && length > 0) {
+        const std::uint64_t at = (start + fed_) % length;
+        const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+            {take::TakeCapture::kBlockFrames, target - fed_, length - at}));
+        capture_->deliver(sound_->samples.data() + at * sound_->channels, n);
+        fed_ += n;
+        if (engine.channels_) {
+            engine.channels_->pump();
+        }
+        engine.runner_->pump();
     }
 }
 
@@ -158,6 +210,15 @@ constexpr double kMoved = 0.05; // of an output's full value
 constexpr double kWeak = 0.40;
 constexpr std::size_t kListed = 16;
 
+// How ordinary playing struck a key.
+enum class Way : std::uint8_t { Asked, Soft, Hard, Held, Chord, Pedal };
+
+// A knob, wheel or pressure that ordinary playing sweeps.
+struct Swept {
+    std::string name;
+    double from = 0.0, to = 0.0; // seconds
+};
+
 struct Played {
     int note = 0;
     int velocity = 64;
@@ -165,6 +226,8 @@ struct Played {
     double length = 0.15;
     int sweepKey = -1;  // index in the sweep
     int retrigger = -1; // the second note of a held pair
+    int channel = 0;
+    Way way = Way::Asked;
 };
 
 struct Phrase {
@@ -174,9 +237,18 @@ struct Phrase {
     std::vector<double> pairAt;
     std::vector<int> keys; // the sweep's, ascending
     double seconds = 0.0;
+    // Ordinary playing only.
+    bool ordinary = false;
+    std::vector<int> keysNotTried;
+    std::vector<std::string> knobsNotTried;
+    std::vector<Swept> swept;
+    double pedalUpAt = 0.0; // 0: the pedal was not used
+    double pedalNoteOffAt = 0.0;
+    double plainNoteOffAt = 0.0; // the same note again without the pedal, to compare with
     void note(Played p) {
-        events.push_back({p.at, 0x90, static_cast<std::uint8_t>(p.note), static_cast<std::uint8_t>(p.velocity)});
-        events.push_back({p.at + p.length, 0x80, static_cast<std::uint8_t>(p.note), 0});
+        events.push_back({p.at, static_cast<std::uint8_t>(0x90 | p.channel), static_cast<std::uint8_t>(p.note),
+                          static_cast<std::uint8_t>(p.velocity)});
+        events.push_back({p.at + p.length, static_cast<std::uint8_t>(0x80 | p.channel), static_cast<std::uint8_t>(p.note), 0});
         seconds = std::max(seconds, p.at + p.length + 1.0);
         notes.push_back(p);
     }
@@ -213,7 +285,13 @@ struct Trace {
     std::vector<std::vector<float>> outputs; // by output, by frame
     std::vector<std::vector<float>> targets; // by target component, by frame
     std::vector<int> componentOf;            // the target of each row of `targets`
+    // Routes nothing is played into (sound, LFOs, the beat): how far each output ranged over the run.
+    std::vector<std::pair<float, float>> other;
 };
+
+bool beatRoute(const std::string& source) {
+    return source.starts_with("beat.") || source.starts_with("tempo.") || source.starts_with("bar.");
+}
 
 bool played(const std::string& source) {
     return source.starts_with("macro.") || source.starts_with("control.") || source.starts_with("notes.");
@@ -272,7 +350,8 @@ Watch watchOf(Engine& engine) {
 }
 
 Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, const std::vector<RehearsalEvent>& events,
-                  Watch& watch, bool fillWatch, std::unique_ptr<Engine>& engine, const std::atomic<bool>* stop) {
+                  const std::shared_ptr<const RehearsalSound>& sound, Watch& watch, bool fillWatch,
+                  std::unique_ptr<Engine>& engine, const std::atomic<bool>* stop) {
     const auto stopped = [&] { return stop != nullptr && stop->load(); };
     engine.reset(); // the other copy goes first
     if (stopped()) {
@@ -283,7 +362,7 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         return std::unexpected(made.error());
     }
     engine = std::move(*made);
-    RehearsalInput::install(*engine, std::make_shared<RehearsalInput>(events));
+    RehearsalInput::install(*engine, std::make_shared<RehearsalInput>(events, sound));
     if (fillWatch) {
         watch = watchOf(*engine);
     }
@@ -314,6 +393,13 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         }
         engine->update(engine->tick(clock));
         const auto& routes = engine->modulator().routes();
+        trace.other.resize(routes.size(), {1e30f, -1e30f});
+        for (std::size_t r = 0; r < routes.size(); ++r) {
+            if (routes[r].enabled && !played(routes[r].source)) {
+                trace.other[r] = {std::min(trace.other[r].first, routes[r].lastOutput),
+                                  std::max(trace.other[r].second, routes[r].lastOutput)};
+            }
+        }
         for (std::size_t o = 0; o < watch.outputs.size(); ++o) {
             const Output& out = watch.outputs[o];
             if (out.route >= 0) {
@@ -386,6 +472,144 @@ void sweepOf(Engine& engine, int velocity, double length, Phrase& phrase) {
     }
 }
 
+constexpr std::size_t kOrdinaryKeys = 12;
+constexpr std::size_t kOrdinaryKnobs = 8;
+
+// Ordinary playing from the project's own mappings: each key soft, hard and held, a rolled chord or two, a note under
+// the sustain pedal, and every knob, wheel and pressure moved up and down.
+void ordinaryOf(Engine& engine, Phrase& phrase) {
+    phrase.ordinary = true;
+    std::map<int, int> keys; // note -> channel
+    std::vector<int> first;  // one key of each mapping: these are tried before the rest of a range
+    struct Knob {
+        std::string name;
+        std::uint8_t status;
+        int number;
+    };
+    std::vector<Knob> knobs;
+    for (const control::MidiBinding* b : activeBindings(engine)) {
+        const int channel = std::max(b->channel, 0);
+        if (isNote(*b) && b->number >= 0) {
+            const int top = std::min(std::max(b->number, b->numberHigh), 127);
+            for (int n = b->number; n <= top; ++n) {
+                keys.emplace(n, channel);
+            }
+            first.push_back(b->number);
+            continue;
+        }
+        const auto status = [&](int high) { return static_cast<std::uint8_t>(high | channel); };
+        Knob k{};
+        if (b->kind == control::MidiBindKind::ControlChange && b->number >= 0 && b->number < 128) {
+            k = {fmt::format("cc {}", b->number), status(0xB0), b->number};
+        } else if (b->kind == control::MidiBindKind::PitchBend) {
+            k = {"pitch bend", status(0xE0), 0};
+        } else if (b->kind == control::MidiBindKind::ChannelPressure) {
+            k = {"pressure", status(0xD0), 0};
+        } else {
+            continue;
+        }
+        if (std::none_of(knobs.begin(), knobs.end(), [&](const Knob& o) { return o.name == k.name; })) {
+            knobs.push_back(std::move(k));
+        }
+    }
+    std::vector<int> chosen;
+    const auto choose = [&](int n) {
+        if (chosen.size() < kOrdinaryKeys && std::find(chosen.begin(), chosen.end(), n) == chosen.end()) {
+            chosen.push_back(n);
+        }
+    };
+    std::for_each(first.begin(), first.end(), choose);
+    for (const auto& [n, channel] : keys) {
+        choose(n);
+    }
+    std::sort(chosen.begin(), chosen.end());
+    for (const auto& [n, channel] : keys) {
+        if (!std::binary_search(chosen.begin(), chosen.end(), n)) {
+            phrase.keysNotTried.push_back(n);
+        }
+    }
+    phrase.keys = chosen;
+    const auto played = [&](int n, int velocity, double at, double length, Way way) {
+        Played p;
+        p.note = n;
+        p.velocity = velocity;
+        p.at = at;
+        p.length = length;
+        p.channel = keys.at(n);
+        p.way = way;
+        return p;
+    };
+    double at = kLeadSeconds;
+    for (const int n : chosen) {
+        phrase.note(played(n, 40, at, 0.15, Way::Soft));
+        phrase.note(played(n, 110, at + 1.0, 0.15, Way::Hard));
+        phrase.note(played(n, 80, at + 2.0, 2.0, Way::Held));
+        at += 5.0;
+    }
+    // Rolled chords: three neighbouring keys, one after another, all held.
+    for (std::size_t c = 0; c < 2 && c * 3 + 1 < chosen.size(); ++c, at += 2.5) {
+        const std::size_t end = std::min(chosen.size(), c * 3 + 3);
+        for (std::size_t i = c * 3; i < end; ++i) {
+            const double down = at + 0.25 * static_cast<double>(i - c * 3);
+            Played p = played(chosen[i], 80, down, at + 1.5 - down, Way::Chord);
+            if (i > c * 3) {
+                p.retrigger = static_cast<int>(phrase.pairs.size());
+                phrase.pairs.emplace_back(chosen[i - 1], chosen[i]);
+                phrase.pairAt.push_back(down);
+            }
+            phrase.note(p);
+        }
+    }
+    if (!chosen.empty()) {
+        const std::uint8_t pedal = static_cast<std::uint8_t>(0xB0 | keys.at(chosen.front()));
+        phrase.events.push_back({at, pedal, 64, 127});
+        phrase.note(played(chosen.front(), 80, at + 0.05, 0.15, Way::Pedal));
+        phrase.pedalNoteOffAt = at + 0.2;
+        phrase.pedalUpAt = at + 1.7;
+        phrase.events.push_back({phrase.pedalUpAt, pedal, 64, 0});
+        at += 3.0;
+        phrase.note(played(chosen.front(), 80, at + 0.05, 0.15, Way::Pedal));
+        phrase.plainNoteOffAt = at + 0.2;
+        at += 2.0;
+        phrase.seconds = std::max(phrase.seconds, at);
+    }
+    for (std::size_t k = 0; k < knobs.size(); ++k) {
+        if (k >= kOrdinaryKnobs || at + 3.0 > kRehearsalMaxSeconds) {
+            phrase.knobsNotTried.push_back(knobs[k].name);
+            continue;
+        }
+        const Knob& knob = knobs[k];
+        const auto send = [&](double when, double x) { // x 0..1; the wheel goes about its centre
+            if ((knob.status & 0xF0) == 0xE0) {
+                const int v = std::clamp(static_cast<int>(std::llround(x * 16383.0)), 0, 16383);
+                phrase.events.push_back({when, knob.status, static_cast<std::uint8_t>(v & 0x7F),
+                                         static_cast<std::uint8_t>(v >> 7)});
+                return;
+            }
+            const auto v = static_cast<std::uint8_t>(std::llround(x * 127.0));
+            if ((knob.status & 0xF0) == 0xD0) {
+                phrase.events.push_back({when, knob.status, v, v});
+            } else {
+                phrase.events.push_back({when, knob.status, static_cast<std::uint8_t>(knob.number), v});
+            }
+        };
+        const bool wheel = (knob.status & 0xF0) == 0xE0;
+        const double home = wheel ? 8192.0 / 16383.0 : 0.0;
+        send(at - 0.05, home);
+        constexpr int kSteps = 16;
+        for (int i = 1; i <= kSteps; ++i) { // up
+            send(at + 0.05 * i, home + (1.0 - home) * i / kSteps);
+        }
+        for (int i = 1; i <= kSteps; ++i) { // and back, a wheel on through to the bottom and home
+            send(at + 0.8 + 0.05 * i, 1.0 - (1.0 - (wheel ? 0.0 : home)) * i / kSteps);
+        }
+        send(at + 1.9, home);
+        phrase.swept.push_back({knob.name, at - 0.05, at + 2.5});
+        at += 2.7;
+        phrase.seconds = std::max(phrase.seconds, at);
+    }
+}
+
 Result<Phrase> phraseOf(const json& request) {
     Phrase phrase;
     double at = kLeadSeconds;
@@ -418,6 +642,40 @@ Result<Phrase> phraseOf(const json& request) {
 
 double round2(double x) { return std::round(x * 100.0) / 100.0; }
 
+struct NoteResult {
+    std::size_t index = 0;
+    double peak = 0.0;
+    int firstMs = -1;
+    std::set<int> moved;
+};
+
+// The held pairs whose second key nothing answered at once.
+std::vector<json> unanswered(const Phrase& phrase, const Trace& with, const Trace& rest) {
+    std::vector<json> silent;
+    const std::size_t frames = with.targets.empty() ? 0 : with.targets.front().size();
+    for (std::size_t p = 0; p < phrase.pairs.size(); ++p) {
+        const auto fb = static_cast<std::size_t>(std::ceil(phrase.pairAt[p] * kFps - 1e-6));
+        if (fb < 4 || fb + 2 >= frames) {
+            continue;
+        }
+        bool answered = false;
+        for (std::size_t t = 0; t < with.targets.size() && !answered; ++t) {
+            const auto delta = [&](std::size_t f) { return with.targets[t][f] - rest.targets[t][f]; };
+            double range = 0.0;
+            for (std::size_t f = 0; f < frames; ++f) {
+                range = std::max(range, static_cast<double>(std::abs(delta(f))));
+            }
+            const double after = std::abs(delta(fb + 2) - delta(fb - 1));
+            const double before = std::abs(delta(fb - 1) - delta(fb - 4));
+            answered = range > 1e-6 && after - before > kMoved * range;
+        }
+        if (!answered) {
+            silent.push_back(json::array({phrase.pairs[p].first, phrase.pairs[p].second}));
+        }
+    }
+    return silent;
+}
+
 template <class T>
 json listed(const std::vector<T>& all, std::size_t most = kListed) {
     json out = json::array();
@@ -427,12 +685,88 @@ json listed(const std::vector<T>& all, std::size_t most = kListed) {
     return out;
 }
 
+// What ordinary playing showed: which keys answer only a hard or a held touch, what a chord's later keys add, whether
+// anything listens to the pedal, and which knobs move nothing. What was not tried is named.
+json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results, const Trace& with, const Trace& rest,
+                    const std::vector<std::vector<float>>& d, const std::vector<double>& threshold) {
+    struct Key {
+        double soft = 0.0, hard = 0.0, held = 0.0;
+        bool moved = false;
+    };
+    std::map<int, Key> keys;
+    for (const NoteResult& r : results) {
+        const Played& note = phrase.notes[r.index];
+        if (note.way != Way::Soft && note.way != Way::Hard && note.way != Way::Held) {
+            continue;
+        }
+        Key& k = keys[note.note];
+        (note.way == Way::Soft ? k.soft : note.way == Way::Hard ? k.hard : k.held) = r.peak;
+        k.moved = k.moved || !r.moved.empty();
+    }
+    std::vector<int> nothing, faint, onlyHard, onlyHeld;
+    for (const auto& [n, k] : keys) {
+        if (!k.moved) {
+            nothing.push_back(n);
+        } else if (k.soft < kWeak && k.hard >= kWeak) {
+            onlyHard.push_back(n);
+        } else if (k.hard < kWeak && k.held >= kWeak) {
+            onlyHeld.push_back(n);
+        } else if (k.hard < kWeak && k.held < kWeak) {
+            faint.push_back(n);
+        }
+    }
+    json out{{"keys", json{{"tried", keys.size()},
+                           {"nothing", nothing},
+                           {"weakHoweverPlayed", faint},
+                           {"onlyHard", onlyHard},
+                           {"onlyHeld", onlyHeld},
+                           {"notTried", json{{"count", phrase.keysNotTried.size()},
+                                             {"notes", listed(phrase.keysNotTried, 88)}}}}}};
+    const std::vector<json> silent = unanswered(phrase, with, rest);
+    out["chords"] = json{{"tried", phrase.pairs.size()}, {"addsNothing", listed(silent, 8)}};
+
+    // The pedal: 0.6 s after the key is let go, is anything higher than after the same note without the pedal? A long
+    // release is in both.
+    bool listens = false;
+    if (phrase.pedalUpAt > 0.0) {
+        const auto held = static_cast<std::size_t>(std::ceil((phrase.pedalNoteOffAt + 0.6) * kFps));
+        const auto plain = static_cast<std::size_t>(std::ceil((phrase.plainNoteOffAt + 0.6) * kFps));
+        for (std::size_t o = 0; o < d.size() && !listens; ++o) {
+            listens = plain < d[o].size() && d[o][held] - d[o][plain] > threshold[o];
+        }
+    }
+    out["pedal"] = json{{"tried", phrase.pedalUpAt > 0.0}, {"listens", listens}};
+
+    std::vector<std::string> dead, weak;
+    for (const Swept& k : phrase.swept) {
+        const auto f0 = static_cast<std::size_t>(std::ceil(k.from * kFps));
+        const auto f1 = static_cast<std::size_t>(k.to * kFps);
+        bool moved = false;
+        for (std::size_t o = 0; o < d.size(); ++o) {
+            for (std::size_t f = f0; f <= f1 && f < d[o].size(); ++f) {
+                moved = moved || d[o][f] - d[o][f0 > 0 ? f0 - 1 : 0] > threshold[o];
+            }
+        }
+        if (!moved) {
+            dead.push_back(k.name);
+        }
+    }
+    out["knobs"] = json{{"tried", phrase.swept.size()},
+                        {"dead", json{{"count", dead.size()}, {"names", dead}}},
+                        {"notTried", phrase.knobsNotTried}};
+    return out;
+}
+
 } // namespace
 
 Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, const json& request,
                                          const std::atomic<bool>* stop) {
     const bool sweep = request.contains("sweep") && request.at("sweep") != json(false);
-    auto phrase = phraseOf(sweep ? json::object() : request);
+    const bool ordinary = !sweep && request.value("phrase", std::string{}) == "ordinary";
+    if (!sweep && request.contains("phrase") && !ordinary) {
+        return fail("the only built-in `phrase` is \"ordinary\"");
+    }
+    auto phrase = phraseOf(sweep || ordinary ? json::object() : request);
     if (!phrase) {
         return std::unexpected(phrase.error());
     }
@@ -441,8 +775,22 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                     "Close other large programs, or rehearse later",
                     kRehearsalMemoryBytes >> 30, availableMemoryBytes() >> 30);
     }
+    auto sound = rehearsalSound(request.value("sound", json(nullptr)));
+    if (!sound) {
+        return std::unexpected(sound.error());
+    }
     std::unique_ptr<Engine> engine;
     Watch watch;
+    if (ordinary) {
+        auto made = makeOfflineRenderEngine(project);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        ordinaryOf(**made, *phrase);
+        if (phrase->events.empty()) {
+            return fail("no key, pad, knob or wheel is mapped to anything, so there is nothing to play");
+        }
+    }
     if (sweep) {
         // The keys come from the copy itself, so it is loaded once to read them.
         auto made = makeOfflineRenderEngine(project);
@@ -461,19 +809,27 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         }
     }
     if (phrase->events.empty()) {
-        return fail("give `notes` or `knobs` to play, or `sweep: true`");
+        return fail("give `notes` or `knobs` to play, `phrase: \"ordinary\"`, or `sweep: true`");
     }
-    auto with = run(project, *phrase, phrase->events, watch, true, engine, stop);
+    auto with = run(project, *phrase, phrase->events, *sound, watch, true, engine, stop);
     if (!with) {
         return std::unexpected(with.error());
     }
-    auto rest = run(project, *phrase, {}, watch, false, engine, stop);
+    auto rest = run(project, *phrase, {}, *sound, watch, false, engine, stop);
     if (!rest) {
         return std::unexpected(rest.error());
     }
-    const std::size_t notJudged = static_cast<std::size_t>(
-        std::count_if(engine->modulator().routes().begin(), engine->modulator().routes().end(),
-                      [](const params::ModRoute& r) { return r.enabled && !played(r.source); }));
+    // What moved with no key down, and what was not judged.
+    std::size_t notJudged = 0, onBeat = 0, moving = 0;
+    const bool live = engine->projectIsLive();
+    for (std::size_t r = 0; r < engine->modulator().routes().size(); ++r) {
+        const params::ModRoute& route = engine->modulator().routes()[r];
+        if (!route.enabled || played(route.source)) {
+            continue;
+        }
+        (beatRoute(route.source) ? onBeat : notJudged) += 1;
+        moving += r < rest->other.size() && rest->other[r].second - rest->other[r].first > 1e-4f ? 1 : 0;
+    }
     engine.reset();
 
     const std::size_t outputs = watch.outputs.size();
@@ -495,15 +851,14 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     RehearsalReport out;
     json& report = out.report;
     report = json{{"played", json{{"notes", phrase->notes.size()}, {"seconds", round2(phrase->seconds - kLeadSeconds)}}},
-                  {"judged", outputs}};
+                  {"judged", outputs},
+                  {"sound", json{{"kind", live ? (*sound)->kind : "the project's own track"},
+                                 {"description", live ? (*sound)->description
+                                                      : "not a live project: a made-up sound is not heard"},
+                                 {"movingWithoutKeys", moving},
+                                 {"routesFromSoundOrOtherSignals", notJudged + onBeat}}}};
 
     // Each note.
-    struct NoteResult {
-        std::size_t index = 0;
-        double peak = 0.0;
-        int firstMs = -1;
-        std::set<int> moved;
-    };
     std::vector<NoteResult> results;
     for (std::size_t i = 0; i < phrase->notes.size(); ++i) {
         const Played& note = phrase->notes[i];
@@ -546,7 +901,9 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                     {"changed", r.moved.empty() ? "nothing changed" : fmt::format("{} target(s)", r.moved.size())}};
     };
 
-    if (sweep) {
+    if (ordinary) {
+        report["ordinary"] = ordinaryReport(*phrase, results, *with, *rest, d, threshold);
+    } else if (sweep) {
         std::vector<int> dead;
         std::vector<NoteResult> weak;
         std::map<int, std::set<int>> moved;
@@ -575,28 +932,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                 same.push_back(json::array({it->first, next->first}));
             }
         }
-        // A second key while the first is held: does anything answer it at once?
-        std::vector<json> silent;
-        for (std::size_t p = 0; p < phrase->pairs.size(); ++p) {
-            const auto fb = static_cast<std::size_t>(std::ceil(phrase->pairAt[p] * kFps - 1e-6));
-            if (fb < 4 || fb + 2 >= frames) {
-                continue;
-            }
-            bool answered = false;
-            for (std::size_t t = 0; t < with->targets.size() && !answered; ++t) {
-                const auto delta = [&](std::size_t f) { return with->targets[t][f] - rest->targets[t][f]; };
-                double range = 0.0;
-                for (std::size_t f = 0; f < frames; ++f) {
-                    range = std::max(range, static_cast<double>(std::abs(delta(f))));
-                }
-                const double after = std::abs(delta(fb + 2) - delta(fb - 1));
-                const double before = std::abs(delta(fb - 1) - delta(fb - 4));
-                answered = range > 1e-6 && after - before > kMoved * range;
-            }
-            if (!answered) {
-                silent.push_back(json::array({phrase->pairs[p].first, phrase->pairs[p].second}));
-            }
-        }
+        const std::vector<json> silent = unanswered(*phrase, *with, *rest);
         const std::size_t tested = moved.size();
         report["keys"] = json{{"mapped", phrase->keys.size()},
                               {"tested", tested},
@@ -672,7 +1008,13 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     }
     json cannot = json::array();
     if (notJudged > 0) {
-        cannot.push_back(fmt::format("{} route(s) from sound or other signals: a rehearsal plays no sound", notJudged));
+        cannot.push_back(fmt::format(
+            "{} route(s) from sound or other signals: the keys are judged on top of them, they are not judged", notJudged));
+    }
+    if (onBeat > 0) {
+        cannot.push_back(fmt::format("{} route(s) that follow the beat or tempo: a live show takes those from a MIDI "
+                                     "clock or the transport, which a rehearsal does not play",
+                                     onBeat));
     }
     cannot.push_back("a controller layout kept on this computer, and how real hardware feels");
     report["notJudged"] = std::move(cannot);
@@ -687,17 +1029,24 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         for (const Played& note : phrase->notes) {
             if (note.at <= moment && note.at + note.length >= from) {
                 const double on = std::max(note.at, from) + shift;
-                out.captureEvents.push_back(
-                    {on, 0x90, static_cast<std::uint8_t>(note.note), static_cast<std::uint8_t>(note.velocity)});
-                out.captureEvents.push_back({note.at + note.length + shift, 0x80, static_cast<std::uint8_t>(note.note), 0});
+                out.captureEvents.push_back({on, static_cast<std::uint8_t>(0x90 | note.channel),
+                                             static_cast<std::uint8_t>(note.note),
+                                             static_cast<std::uint8_t>(note.velocity)});
+                out.captureEvents.push_back({note.at + note.length + shift,
+                                             static_cast<std::uint8_t>(0x80 | note.channel),
+                                             static_cast<std::uint8_t>(note.note), 0});
             }
         }
         for (const RehearsalEvent& e : phrase->events) {
-            if ((e.status & 0xF0) == 0xB0 && e.at <= moment) {
+            if ((e.status & 0xF0) >= 0xB0 && e.at <= moment) { // knobs, pressure, the wheel, the pedal
                 out.captureEvents.push_back({std::max(0.0, e.at + shift), e.status, e.data1, e.data2});
             }
         }
         out.captureSeconds = moment + shift;
+        // The same sound at the same instant: the drawn playing's 0 is the phrase's -shift.
+        const double loop = static_cast<double>((*sound)->frames()) / (*sound)->sampleRate;
+        out.captureSoundStart = std::fmod(std::fmod(-shift, loop) + loop, loop);
+        out.sound = *sound;
     }
     return out;
 }

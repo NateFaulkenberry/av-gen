@@ -5,6 +5,7 @@
 #include "app/engine.hpp"
 #include "app/rehearsal.hpp"
 #include "assets/image.hpp"
+#include "audio/audio_file.hpp"
 #include "control/control_map.hpp"
 #include "support/temp_dir.hpp"
 
@@ -243,4 +244,120 @@ TEST_CASE("the pictures are compared off the thread that steps the job", "[rehea
     CHECK(done.error.empty());
     CHECK(done.differing == std::optional<double>(1.0 / 16.0));
     CHECK(bytes(dir / "out" / "without.png") == bytes(dir / "b.png"));
+}
+
+// ---- step 2: sound, and whole phrases ----------------------------------------------------------------------------
+
+TEST_CASE("a phrase plays against sound, and what the sound does is not counted as the keys", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.route("macro.a", kFocal);
+    // A parameter a key writes, that sound and an LFO move as well: the scene is moving while the keys are judged.
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 61}, {"parameter", kHaze}});
+    rig.route("response.level", kHaze);
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "wobble"}});
+    rig.route("lfo.wobble", kHaze);
+    const json report = rig.rehearse({{"notes", json::array({{{"note", 70}}})}, {"details", true}});
+    INFO(report.dump(2));
+    REQUIRE(report.contains("sound"));
+    CHECK(report.at("sound").at("kind") == "synthetic");
+    CHECK(report.at("sound").at("movingWithoutKeys").get<int>() >= 1);
+    for (const json& r : report.at("details").at("routes")) {
+        CHECK(r.at("peak").get<double>() == 0.0);
+    }
+    CHECK(report == rig.rehearse({{"notes", json::array({{{"note", 70}}})}, {"details", true}}));
+}
+
+TEST_CASE("an audio file can be the sound, and a silent one is refused", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.route("macro.a", kFocal);
+    rig.route("response.level", kHaze);
+    const auto wav = [&](const char* name, float level) {
+        std::vector<float> samples(48000 * 2);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            samples[i] = (i / 200) % 2 == 0 ? level : -level;
+        }
+        const fs::path at = rig.root / "piece" / name;
+        REQUIRE(audio::AudioFile::fromInterleaved(std::move(samples), 2, 48000).writeWav(at).has_value());
+        return at.string();
+    };
+    const fs::path at = rig.snapshot();
+    const json notes = json::array({{{"note", 60}}});
+    const auto loud = app::analyseRehearsal(at, {{"notes", notes}, {"sound", {{"file", wav("loud.wav", 0.5f)}}}}, nullptr);
+    REQUIRE(loud.has_value());
+    CHECK(loud->report.at("sound").at("kind") == "file");
+    CHECK(loud->report.at("sound").at("movingWithoutKeys").get<int>() >= 1);
+    const auto silent =
+        app::analyseRehearsal(at, {{"notes", notes}, {"sound", {{"file", wav("silent.wav", 0.0f)}}}}, nullptr);
+    REQUIRE_FALSE(silent.has_value());
+    CHECK(silent.error().message.find("silent") != std::string::npos);
+}
+
+TEST_CASE("ordinary playing names what only answers when hit hard or held", "[rehearsal]") {
+    Rig rig;
+    rig.ok("signal.create_source",
+           {{"kind", "macro"},
+            {"name", "k"},
+            {"settings",
+             {{"knobs", json::array({{{"name", "good"}, {"default", 0.0}},
+                                     {{"name", "hard"}, {"default", 0.0}},
+                                     {{"name", "slow"}, {"default", 0.0}}})}}}});
+    rig.ok("midi.add_mapping",
+           {{"kind", "note"}, {"number", 60}, {"parameter", "macros/good"}, {"curve", "logarithmic"}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 62}, {"parameter", "macros/hard"}});
+    rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", 64}, {"parameter", "macros/slow"}});
+    rig.route("macro.good", kFocal);
+    rig.route("macro.hard", kHaze);
+    rig.route("macro.slow", kFov, {{"attackMs", 1000.0}});
+    const json report = rig.rehearse({{"phrase", "ordinary"}});
+    INFO(report.dump(2));
+    const json& keys = report.at("ordinary").at("keys");
+    CHECK(keys.at("tried") == 3);
+    CHECK(keys.at("notTried").at("count") == 0);
+    CHECK(keys.at("onlyHard") == json::array({62}));
+    CHECK(keys.at("onlyHeld") == json::array({64}));
+    CHECK(keys.at("nothing") == json::array());
+    CHECK(report.at("ordinary").at("chords").at("tried").get<int>() >= 1);
+    // A key mapping does not hear the sustain pedal, and a long release is not the pedal either.
+    CHECK(report.at("ordinary").at("pedal").at("listens") == false);
+}
+
+TEST_CASE("ordinary playing says when something hears the sustain pedal", "[rehearsal]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.route("macro.a", kFocal, {{"decayMs", 2000.0}});
+    json report = rig.rehearse({{"phrase", "ordinary"}});
+    INFO(report.dump(2));
+    CHECK(report.at("ordinary").at("pedal").at("listens") == false);
+    rig.route("notes.held", kHaze); // the notes held, which the pedal keeps held
+    report = rig.rehearse({{"phrase", "ordinary"}});
+    INFO(report.dump(2));
+    CHECK(report.at("ordinary").at("pedal").at("listens") == true);
+}
+
+TEST_CASE("ordinary playing works with knobs only and with pads only", "[rehearsal]") {
+    {
+        Rig rig;
+        rig.ok("signal.create_source",
+               {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "a"}, {"default", 0.0}}})}}}});
+        rig.ok("midi.add_mapping", {{"kind", "cc"}, {"number", 21}, {"parameter", "macros/a"}});
+        rig.route("macro.a", kFocal);
+        const json report = rig.rehearse({{"phrase", "ordinary"}});
+        INFO(report.dump(2));
+        CHECK(report.at("ordinary").at("keys").at("tried") == 0);
+        CHECK(report.at("ordinary").at("knobs").at("tried") == 1);
+        CHECK(report.at("ordinary").at("knobs").at("dead").at("count") == 0);
+    }
+    {
+        Rig rig;
+        rig.ok("midi.set_channel", {{"name", "hit"}});
+        rig.ok("midi.add_mapping", {{"kind", "noteEvent"}, {"number", 36}, {"control", "hit"}});
+        rig.route("control.hit", kHaze, {{"decayMs", 300.0}});
+        const json report = rig.rehearse({{"phrase", "ordinary"}});
+        INFO(report.dump(2));
+        CHECK(report.at("ordinary").at("keys").at("tried") == 1);
+        CHECK(report.at("ordinary").at("keys").at("nothing") == json::array());
+        CHECK(report.at("ordinary").at("knobs").at("tried") == 0);
+    }
 }
