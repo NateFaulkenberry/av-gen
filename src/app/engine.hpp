@@ -1543,6 +1543,8 @@ public:
     // playback; an offline render lifts some or all of it. Written into the controller's scene at
     // the top of every `update`, so it survives a scene the controller rebuilds under it.
     void setDetailLimits(const scene::DetailLimits& limits) { detailLimits_ = limits; }
+    // In front of an audience (LocalHost::setPerformanceMode): what can wait and would hold up a frame waits (ADR-3251).
+    void setPerforming(bool on) { performing_ = on; }
     [[nodiscard]] const scene::DetailLimits& detailLimits() const { return detailLimits_; }
     [[nodiscard]] scene::SceneController& controller() { return *controller_; }
     // The orb preset when it is the active controller (nullptr otherwise).
@@ -1741,6 +1743,7 @@ private:
 
     EngineMode mode_;
     scene::DetailLimits detailLimits_{}; // ADR-186; all limits honoured == live playback
+    bool performing_ = false;
     params::ParameterSet params_;
     signals::SignalBus bus_;
     signals::AudioSignals audioSignals_;

@@ -29,6 +29,8 @@ that one is still there: see the limits.
   fader on a glow costs nothing here. While a thing is being dragged it is looked at when the drag begins and
   again once it has rested for twelve frames, because that look is dear: 42 ms in a scene of 1,301 things and 8 ms in one of
   95, measured on a busy machine.
+- **Not in front of an audience.** While performance mode is on, a moved thing is not looked for at all, not even by a jump or
+  a loop, because that look would drop a frame. It happens once, in the first frame after the mode is off.
 
 ## Consequences
 
@@ -43,6 +45,9 @@ that one is still there: see the limits.
 - What touched a thing before it was moved is forgotten, and not worked out again until the next scrub. What touches it after
   the move is the same played, scrubbed and rendered.
 - A thing whose own place is set in every frame, by a fader that never rests, is found where it was when that began.
+- In performance mode feet, plants and a hand on a generated shape go on with a moved thing where it was before the show, until
+  the show is over. A scene that is built
+  again during the show, by an edit of its things, is looked at then: building it costs more than the look.
 - What moves the whole scene (its root's scale and turning) is not among those values.
 - An edit of one copy forgets the contacts of every copy under the same name until the next scrub or replay.
 - Another model is told apart by how much there is of it and a thousand of its corners, not by every one.

@@ -1078,6 +1078,8 @@ public:
     // Whether the scene answers what is touched. On, except where only the record is wanted.
     void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
+    void holdContacts(bool on);
     [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
@@ -2670,6 +2672,7 @@ private:
     std::uint64_t placeEditsLast_ = 0;  // and in the last frame
     int placeEditsRest_ = 1000;         // frames since the last
     std::uint64_t contactSetUps_ = 0;
+    bool contactsHeld_ = false;
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     contact::RuleSet contactRules_;
