@@ -171,7 +171,9 @@ You cannot watch it play. These checks catch most of what goes wrong.
 - The same moment twice in the song, once in each chorus: is the second one bigger, if you meant it to be?
 - Before you finish, render the planned biggest moment and the two next strongest passages at the same settings and
   compare them. The biggest must clearly win on how much of the picture changes, not only contain something new. If it
-  doesn't, hold the others back or enlarge it.
+  doesn't, hold the others back or enlarge it. `pictureChange` in the result of `render.start` ranks the passages of a
+  render by how much moves in them. It ranks only within one render, so render one range that holds them all, or the
+  whole song small. It does not see beauty or meaning: look at the frames of the top ones too.
 - For a response to hits: two frames a few tenths of a second apart, on a hit and between two. If you cannot see the
   difference, a viewer cannot either. Make it larger or drop it.
 - Find each main part's response in a rendered clip at its final size, without zooming in. Thin shapes far away, or seen
@@ -184,6 +186,8 @@ You cannot watch it play. These checks catch most of what goes wrong.
   their times in the song). Render the same clip of the scene as it was and compare the two. A cut or a planned flash
   is a large step too: check each listed time against your own plan, and look at the frames of any you did not plan.
   A low number says the light is calm, not that the picture is good: an empty frame scores 0.
+- `pictureChange` in the same result also lists the largest changes in one frame, as a share of the picture. Look at the
+  frames of any that is not a cut you planned: over about 15% at once reads as a jump.
 - Stills hide jitter. If you can render a short clip, do it for the busiest moment and look at its frames one after
   another: things should move on evenly, and nothing should jump, shake or flicker between two frames.
 - Go through each big moment frame by frame, from just before it until it settles. A still a second later looks fine

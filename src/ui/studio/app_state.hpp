@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avgen::ui::studio {
@@ -152,6 +153,9 @@ struct AppState {
 [[nodiscard]] AppState deriveAppState(const nlohmann::json& sessionInfo, const StudioFacts& facts);
 
 // "Show: output, share" -- the indicator's text, or "" when no show is running.
+// What to say when a save was asked for and did not happen: "" while a save is already under way. `running` is the
+// project action in progress ("import", "open", ...), "" for none.
+[[nodiscard]] std::string notSavedText(const AppState& state, std::string_view running);
 [[nodiscard]] std::string showIndicatorText(const AppState& state);
 
 } // namespace avgen::ui::studio

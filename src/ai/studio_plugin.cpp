@@ -12,7 +12,8 @@ namespace {
 constexpr const char* kSkillFolders[] = {"scene-authoring",   "art-handoff",        "art-apps",
                                          "houdini-authoring", "designer-authoring", "rigged-models",
                                          "painter-authoring", "sampler-authoring", "shader-layers",
-                                         "audio-analysis",    "audio-visual-direction", "character-performance"};
+                                         "audio-analysis",    "audio-visual-direction", "character-performance",
+                                         "filmed-takes"};
 constexpr const char* kOrchestratorSkills[] = {"audio-analysis", "audio-visual-direction"};
 }
 
@@ -41,6 +42,7 @@ std::vector<std::string> studioSkillsFor(std::string_view role, const ArtApps& a
     if (role == "art" && apps.available("blender")) {
         out.push_back(name("rigged-models"));
         out.push_back(name("character-performance")); // ADR-3283
+        out.push_back(name("filmed-takes"));          // ADR-3296
     }
     if (role == "art" && apps.available("houdini")) {
         out.push_back(name("houdini-authoring"));

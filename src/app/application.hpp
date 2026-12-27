@@ -6,10 +6,12 @@
 // frame loop in offline mode (ADR-012). Both modes drive the same Engine and SceneRenderer.
 
 #include "app/ai_edit_sink.hpp"
+#include "app/autosaver.hpp"
 #include "app/edit_system.hpp"
 #include "app/camera_director.hpp"
 #include "app/contact_sound.hpp"
 #include "app/engine.hpp"
+#include "platform/power.hpp"
 #include "platform/vsync_clock.hpp"
 #include "app/interactive_resolution.hpp"
 #include "app/live_drop_reason.hpp"
@@ -28,7 +30,7 @@
 #include "api/engine_host.hpp"
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
-#include "app/perform_preview.hpp"
+#include "ui/studio/perform_preview.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -851,20 +853,20 @@ private:
     void initShowSetup();
     [[nodiscard]] ui::workspace::SetupFacts showSetupFacts() const;
     [[nodiscard]] ui::studio::MonitorInputs performMonitorInputs();
-    // ADR-2424 (F-4): the output preview. `performPreviewView` is asked while Perform draws and arms the refresh;
-    // `servicePerformPreview` runs right after the frame's submit and copies the live target into the small texture.
-    std::unique_ptr<PerformPreview> performPreview_;
-    ui::studio::PreviewBudget previewBudget_;
-    ui::studio::PreviewDecision previewDecision_;
-    bool previewArmed_ = false;          // Perform drew the preview this frame
-    std::uint64_t previewFrame_ = 0;
-    // The measurement run (AVGEN_PERFORM_PREVIEW_TIMING=1): per-refresh costs and the frame interval, logged once.
-    bool previewMeasure_ = false, previewOff_ = false;
-    std::vector<double> previewCpuMs_, previewGpuMs_, previewTotalMs_, previewFrameMsLog_;
-    std::uint64_t previewMeasureFrames_ = 0;
-    bool previewMeasureLogged_ = false;
-    [[nodiscard]] ui::studio::PreviewView performPreviewView();
-    void servicePerformPreview();
+    // ADR-3343: the Output picture and the live target's size while Perform is on screen.
+    bool previewArmed_ = false;                 // Perform drew its Output picture this frame
+    ui::studio::PreviewSize performPanelPixels_; // the room that picture has
+    bool appliedFilm_ = true;                   // the view pushed to the composition this frame is the film's
+    bool drawnFilm_ = false;                    // ...and the world in the live target was drawn with it
+    [[nodiscard]] ui::studio::PreviewView performPreviewView(float maxWidth, float maxHeight);
+    // ADR-3343: a show is what the audience sees, so it is drawn with the film's camera and no gesture moves a camera.
+    [[nodiscard]] bool showInProgress() const;
+    // ADR-3353: once a frame, what the Mac is asked to hold: the screen saver off during a show, the system awake while
+    // there is work, and "someone is here" while a MIDI device is played.
+    void servicePower();
+    std::unique_ptr<platform::PowerHost> powerHost_;
+    std::unique_ptr<platform::PowerPolicy> power_; // releases into powerHost_, so it is declared after it
+    bool stillsBusy_ = false;
     void serviceRenderCapture(); // --capture-ui-open render-start:<start>:<end>
     // The editing half of Inspect (its inspector, Problems, History, Timeline and Stems controls), on the same client.
     // Reset before the client it calls through.
@@ -1213,6 +1215,17 @@ private:
     // The save after a Create request: when the request that was running ends, and the project has a file and unsaved
     // changes, Studio saves it (ProjectController::autosave). Never while a request is running.
     void serviceIterationAutosave();
+    // ADR-3351: saving by itself. Only in a window a person is using; a scripted, measured or headless run never writes
+    // unless a test sets `autosaveInScripted_`.
+    void serviceAutosave();
+    void restoreVersion(const std::string& name);
+    std::unique_ptr<Autosaver> autosaver_;
+    std::vector<std::filesystem::path> autosaveAppContent_; // projects under these are examples: copies only
+    bool autosaveInScripted_ = false;
+    double autosaveSecondsForTest_ = 0.0; // 0: the settings' minutes
+    bool requestSavePending_ = false; // the save ADR-3158 makes is about to be written
+    bool neverSavedOffered_ = false;
+    double lastInputSeconds_ = 0.0; // autosave waits for a quiet moment
     std::shared_ptr<ai::AgentTask> autosaveHandled_; // the last request whose end was seen
     bool autosaveSeen_ = false;
     bool autosavePending_ = false; // a request ended: save once the project can

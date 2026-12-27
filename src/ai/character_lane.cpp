@@ -45,7 +45,7 @@ constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
 const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
-                                         "inside", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -710,6 +710,23 @@ std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& 
     return out;
 }
 
+std::vector<HandAndLeg> handsAndLegs(const Character& who) {
+    const json& joints = who.roles.at("joints");
+    std::vector<HandAndLeg> out;
+    for (const std::string side : {"L", "R"}) {
+        const auto of = [&](const std::string& part, const std::string& s) { return joints.value(part + "." + s, std::string{}); };
+        const std::string name = side == "L" ? "the left" : "the right";
+        HandAndLeg one{{name + " hand", {of("hand", side)}}, {name + " leg", {of("thigh", side)}}, of("shin", side), of("thigh", side == "L" ? "R" : "L"), side == "L"};
+        for (const auto& [part, bone] : joints.items()) {
+            if (part.ends_with("." + side) && part.size() > 2 && std::isdigit(static_cast<unsigned char>(part[part.size() - 3])) != 0) { // index2.L
+                one.hand.joints.push_back(bone.get<std::string>());
+            }
+        }
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 std::vector<ArmJoints> armsOf(const Character& who) {
     const json& joints = who.roles.at("joints");
     const json& spine = who.roles.at("spine");
@@ -740,10 +757,22 @@ Measured measureTake(const Project& project, const Take& take, const std::string
     out.report = measure(take.glb, take.made, take.spec);
     const Character body = character(project, who);
     const auto [arms, rest] = bodyOf(body);
-    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest)) {
+    std::vector<std::string> known;
+    for (const json& bone : body.roles.at("joints")) {
+        known.push_back(bone.get<std::string>());
+    }
+    for (const json& bone : body.roles.at("spine")) {
+        known.push_back(bone.get<std::string>());
+    }
+    if (const auto inside = measureInside(take.glb, take.made, body.skin, arms, rest, known)) {
         findInside(out.report, take.made, *inside);
     } else {
         out.report.notes.push_back(fmt::format("whether the arms go into the body cannot be measured: {}", inside.error().message));
+    }
+    if (const auto behind = measureBehind(take.glb, take.made, body.skin, handsAndLegs(body), known)) {
+        findBehind(out.report, *behind);
+    } else {
+        out.report.notes.push_back(fmt::format("whether a hand hangs behind a leg cannot be measured: {}", behind.error().message));
     }
     if (const auto moves = measureArms(take.glb, take.made, armsOf(body))) {
         findArms(out.report, take.made, *moves);
@@ -837,11 +866,12 @@ Measured measureTake(const Project& project, const Take& take, const std::string
             moments.push_back({{"at", std::round(x.at * 1000.0) / 1000.0}, {"apartMm", std::round(x.apart * 10000.0f) / 10.0f}, {"insideMm", std::round(x.inside * 10000.0f) / 10.0f}});
         }
         seen.push_back({{"meet", meeting}, {"with", other}, {"allowedMm", std::round(reach * 10000.0f) / 10.0f}, {"moments", std::move(moments)}});
+        const auto point = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
         if (thing) {
             seen.back()["movedMm"] = std::round(slid->moved * 10000.0f) / 10.0f;
-            continue; // the scene's contact log records touches between characters
+            out.contacts.push_back({{"from", from}, {"to", to}, {"thing", other}, {"joint", palms[0].joint}, {"point", point(met->first)}}); // ADR-3250
+            continue;
         }
-        const auto point = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
         out.contacts.push_back({{"from", from}, {"to", to}, {"first", whose[0]}, {"second", whose[1]}, {"joint", palms[0].joint}, {"point", point(met->first)},
                                 {"otherJoint", palms[1].joint}, {"otherPoint", point(met->second)}});
     }
@@ -1236,7 +1266,7 @@ api::CallResult publish(const json& args, const Project& project, const Characte
 }
 
 api::CallResult actor(const json& args, const Project& project) {
-    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners"});
+    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     int number = takeArgument(args);
@@ -1299,7 +1329,23 @@ api::CallResult actor(const json& args, const Project& project) {
     cue.playback = take.spec.value("loop", false) ? seq::ClipPlayback::Loop : seq::ClipPlayback::Once;
     cue.adjust = seq::PoseAdjust::Final;
     json partners = json::object(); // who else must be there, for the caller
+    std::vector<std::string> unnamed;
     for (const json& c : measureTake(project, take, who, name).contacts) { // ADR-3284: on the cue of the one named first
+        const auto vec = [](const json& v) { return glm::vec3(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()); };
+        if (c.contains("thing")) { // ADR-3250: the scene has its own wall there, and only the caller knows its name
+            const std::string thing = c.at("thing").get<std::string>();
+            const json named = args.value("things", json::object());
+            if (named.is_object() && named.contains(thing)) {
+                if (!named.at(thing).is_string() || named.at(thing).get_ref<const std::string&>().empty()) {
+                    bad(fmt::format("`things.{}` is not the name of a node", thing));
+                }
+                cue.contacts.push_back({.from = c.at("from").get<double>(), .to = c.at("to").get<double>(), .joint = c.at("joint").get<std::string>(),
+                                        .point = vec(c.at("point")), .withNode = named.at(thing).get<std::string>()});
+            } else {
+                unnamed.push_back(thing);
+            }
+            continue;
+        }
         const std::string first = c.at("first").get<std::string>();
         const std::string second = c.at("second").get<std::string>();
         const std::string& other = first == who ? second : first;
@@ -1318,7 +1364,6 @@ api::CallResult actor(const json& args, const Project& project) {
         if (first != who) {
             continue;
         }
-        const auto vec = [](const json& v) { return glm::vec3(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()); };
         cue.contacts.push_back({.from = c.at("from").get<double>(), .to = c.at("to").get<double>(), .joint = c.at("joint").get<std::string>(),
                                 .point = vec(c.at("point")), .part = {}, .withActor = id, .withJoint = c.at("otherJoint").get<std::string>(),
                                 .withPoint = vec(c.at("otherPoint"))});
@@ -1349,7 +1394,8 @@ api::CallResult actor(const json& args, const Project& project) {
             there[thing] = {{"middle", {at.x, at.y, at.z}}, {"size", {size.x, size.y, size.z}}, {"heading", b.turn + heading}};
         }
         out["things"] = there;
-        out["thingsNote"] = "the hands are right only where the scene has a surface where these boxes have theirs";
+        out["thingsNote"] = std::string("the hands are right only where the scene has a surface where these boxes have theirs") +
+                            (unnamed.empty() ? "" : "; ask again with `things` naming the scene's node for each, so that the scene knows of the touch and can answer it");
     }
     if (!partners.empty()) {
         out["partners"] = partners;
@@ -1451,6 +1497,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"speed", schema::number("How fast it plays (default 1)", 0.25, 4.0)},
                                               {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3; 0 for one that begins at second 0)", 0.0, 5.0)},
                                               {"id", schema::string("The actor's name in the sequence (default <character>_<name>)")},
+                                              {"things", json{{"type", "object"}, {"description", "For a performance whose hands rest on things: the scene's node that is there, {\"wall\": \"<node>\"}. The scene then records each touch, and light, sound or particles can answer it"}}},
                                               {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},
     };

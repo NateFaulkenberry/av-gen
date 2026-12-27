@@ -1,0 +1,85 @@
+{
+ "format": "avgen-project",
+ "version": 4,
+ "app": {
+  "name": "avgen",
+  "version": "0.1.0"
+ },
+ "assets": {
+  "scene": {
+   "kind": "composition",
+   "path": {
+    "path": "contact-snow.scene.json"
+   }
+  }
+ },
+ "parameters": {},
+ "timeline": {
+  "tracks": [
+   {
+    "target": "nodes/craft/position",
+    "component": -1,
+    "enabled": true,
+    "mode": "replace",
+    "timeBase": "seconds",
+    "loopLength": 0.0,
+    "keys": [
+     {
+      "interp": "easeInOut",
+      "time": 0.0,
+      "value": [
+       -2.0,
+       9.0,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 3.0,
+      "value": [
+       -2.0,
+       9.0,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 8.0,
+      "value": [
+       -2.0,
+       0.2,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 11.0,
+      "value": [
+       -2.0,
+       0.2,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 15.0,
+      "value": [
+       -2.0,
+       9.0,
+       -3.4
+      ]
+     },
+     {
+      "interp": "easeInOut",
+      "time": 60.0,
+      "value": [
+       -2.0,
+       9.0,
+       -3.4
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

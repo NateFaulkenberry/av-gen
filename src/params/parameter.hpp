@@ -5,10 +5,13 @@
 
 #include <glm/glm.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace avgen::params {
 
@@ -19,6 +22,9 @@ struct ParamFlags {
     bool modulatable = true; // may be a modulation target
     bool serialized = true;  // saved in project files
 };
+
+// Counts how often the bases of the parameters that share it have become other values (ADR-3251).
+using BaseEdits = std::shared_ptr<std::atomic<std::uint64_t>>;
 
 // Backend-agnostic view of a parameter as N float components. This is what the modulator, the
 // UI and the serializer use; the typed Parameter<T> is what scene code uses.
@@ -45,6 +51,20 @@ public:
 
     virtual void resetToDefault() = 0;
     virtual void resetFinal() = 0; // final = base
+
+    // From now on this parameter's edits are counted there. It holds the counter, and nobody holds the parameter: either
+    // may go first.
+    void countEdits(BaseEdits edits) { edits_ = std::move(edits); }
+
+protected:
+    void edited() const {
+        if (edits_ != nullptr) {
+            edits_->fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+private:
+    BaseEdits edits_;
 };
 
 namespace detail {
@@ -120,7 +140,13 @@ public:
     [[nodiscard]] std::size_t componentCount() const override { return Comp::count; }
 
     [[nodiscard]] float baseComponent(std::size_t i) const override { return Comp::get(base_, i); }
-    void setBaseComponent(std::size_t i, float v) override { Comp::set(base_, i, clampComponent(i, v)); }
+    void setBaseComponent(std::size_t i, float v) override {
+        const float was = Comp::get(base_, i);
+        Comp::set(base_, i, clampComponent(i, v));
+        if (Comp::get(base_, i) != was) {
+            edited();
+        }
+    }
     [[nodiscard]] float finalComponent(std::size_t i) const override { return Comp::get(final_, i); }
     void setFinalComponent(std::size_t i, float v) override { Comp::set(final_, i, clampComponent(i, v)); }
     [[nodiscard]] float defaultComponent(std::size_t i) const override { return Comp::get(desc_.defaultValue, i); }
@@ -132,6 +158,7 @@ public:
     void resetToDefault() override {
         base_ = desc_.defaultValue;
         final_ = base_;
+        edited();
     }
     void resetFinal() override { final_ = base_; }
 

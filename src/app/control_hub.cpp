@@ -459,6 +459,9 @@ void ControlHub::applyMidiWith(Engine& engine, const control::MidiMessage& messa
             a.channelSeconds[message.channel] = now;
         }
     }
+    if (known && message.device < devices_.size() && control::isPersonPlaying(devices_[message.device], message.kind)) {
+        ++personMessages_;
+    }
     control::MidiMessage raw = message;
     const std::optional<control::MidiMessage> decoded = nrpn_.feed(raw); // marks raw as an NRPN part when it is one
     if (!deviceEnabled(message.device)) {

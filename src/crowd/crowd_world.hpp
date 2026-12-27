@@ -29,6 +29,8 @@
 #include "entity/locomotion.hpp"
 #include "nav/nav_surface.hpp"
 
+#include "core/replay_control.hpp"
+
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -66,9 +68,14 @@ struct Footfall {
     glm::vec3 point{0.0f};
     float yaw = 0.0f; // the way its owner faced
     float intensity = 0.0f; // 0..1, as a contact's
+    float size = 0.0f; // metres its owner is tall
     std::uint32_t agent = 0;
     std::uint16_t surface = 0; // into whatever names surfaces for the one who notes these
     bool water = false;
+    bool prints = false; // all of the foot was down, and left:
+    glm::vec3 print{0.0f}; // where its middle was
+    float toes = 0.0f;     // the way it points, as `yaw`
+    glm::vec2 sole{0.0f};  // metres: its length and width; zero when unknown
     [[nodiscard]] bool operator==(const Footfall&) const = default;
 };
 using Footfalls = core::ChunkedList<Footfall>;
@@ -192,6 +199,11 @@ public:
     [[nodiscard]] std::size_t checkpointBytes() const;
     // Test control: whether checkpoints are taken and used (off: every backward seek replays from 0).
     void setCheckpoints(bool on) { checkpointsOn_ = on; }
+    // ADR-3352: the most a move of the clock may run, for a preview: a target further on than that starts the crowd from
+    // its first state `seconds` before the target. 0 (the default): every step from 0, which is what a render draws.
+    void setReplayWindow(double seconds) { replayWindow_ = seconds > 0.0 ? seconds : 0.0; }
+    // Asked at every step: it can stop or hold the crowd where it is. Null: it runs to its target.
+    void setReplayControl(core::ReplayControl* control) { replayControl_ = control; }
     void setThreads(int threads) { threads_ = threads < 1 ? 1 : threads; }
 
     // Static walls as the avoidance sees them (segments), for the debug view.
@@ -238,6 +250,8 @@ private:
     std::vector<float> gather_, density_; // per group, this step's (clamped); transient like speedScale_
     std::vector<float> speedScale_; // per group, this step's (quantised) scale; transient, derived from the step
     bool checkpointsOn_ = true;
+    double replayWindow_ = 0.0;
+    core::ReplayControl* replayControl_ = nullptr;
     int threads_ = 1;
     StepStats lastStep_;
 };

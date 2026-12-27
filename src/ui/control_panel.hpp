@@ -150,6 +150,9 @@ public:
     std::vector<std::filesystem::path> recentProjects; // shown in File > Open Recent
     std::vector<app::ExampleInfo> examples;             // File > Examples > Live and Offline
     std::function<void(const app::ExampleInfo&)> onOpenExample;
+    // ADR-3351: the open project's earlier versions, newest first, by name; choosing one puts it back.
+    std::function<std::vector<std::string>()> earlierVersions;
+    std::function<void(const std::string&)> onRestoreVersion;
     // File > Engineering Labs (ADR-261). The host opens the lab's fixture and applies its overlay
     // profile; the menu itself holds no lab knowledge beyond the registry it prints.
     std::function<void(const labs::LabDescriptor&)> onOpenLab;
@@ -254,6 +257,7 @@ public:
     bool liveCompact = false;
     void refreshLiveDevices();
     void drawLiveProjection(app::Engine& engine);
+    void drawProjectionButton();
     void drawLiveQuality(app::Engine& engine);
     void drawLiveAudio(app::Engine& engine);
     void drawLiveMidi(app::Engine& engine);

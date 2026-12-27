@@ -290,7 +290,7 @@ public:
     void setShowState(std::function<ShowState()> show) { show_ = std::move(show); }
     // ADR-2176: explicit performance mode, the operator's statement that this is a show whatever is open. Host
     // thread. The live workspace will set it; no tool sets it yet (ADR-2176 proposes the contract of one).
-    void setPerformanceMode(bool on) { performanceMode_ = on; }
+    void setPerformanceMode(bool on); // and tells the engine, which then puts off what would hold up a frame
     [[nodiscard]] bool performanceMode() const { return performanceMode_; }
 
 private:
@@ -533,6 +533,8 @@ void registerRenderTools(ai::ToolRegistry& registry);
 void registerAssetTools(ai::ToolRegistry& registry);
 // ADR-3102: reference.fetch_image (api/reference_tools.cpp).
 void registerReferenceTools(ai::ToolRegistry& registry);
+// ADR-3296: footage.look, footage.split, footage.read (api/footage_tools.cpp).
+void registerFootageTools(ai::ToolRegistry& registry);
 // ADR-2204: view.get_state, view.set_mode (api/view_tools.cpp).
 void registerViewTools(ai::ToolRegistry& registry);
 void registerNavTools(ai::ToolRegistry& registry);   // ADR-2225 piece E

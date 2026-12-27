@@ -108,7 +108,7 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
     }
     {
         GoLiveRow r{GoLiveRowId::Agent, GoLiveRowState::Ok, "No agent task is working", {}};
-        if (state_ == GoLiveState::StoppingTask) {
+        if (state_ == GoLiveState::StoppingTask || (stopping_ && f.agentHoldsWriter)) {
             r.state = GoLiveRowState::Blocker;
             r.text = "Stopping Claude";
         } else if (f.agentHoldsWriter) {
@@ -217,6 +217,9 @@ GoLiveStep GoLiveGate::update(const GoLiveFacts& facts) {
         return {};
     }
     facts_ = facts;
+    if (!facts_.agentHoldsWriter) {
+        stopping_ = false;
+    }
     if (state_ == GoLiveState::Prompting) {
         if (facts_.performanceMode) { // someone else got there first
             alreadyLive_ = true;
@@ -313,7 +316,9 @@ GoLiveStep GoLiveGate::taskStopped(bool ok, const std::string& error) {
         return {};
     }
     state_ = GoLiveState::Prompting;
-    if (!ok) {
+    if (ok) {
+        stopping_ = true; // accepted, not done: the sheet says so until the facts show no writer
+    } else {
         stopError_ = error.empty() ? "no reason given" : error;
     }
     // On success the next `update` carries the control plane's new projection: no writer, no blocker.

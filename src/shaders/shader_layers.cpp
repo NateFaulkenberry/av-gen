@@ -86,6 +86,10 @@ Result<std::uint32_t> ShaderLayerSet::add(const std::filesystem::path& path, Lay
     const std::uint32_t id = layer->id;
     log::info("shader layer '{}' ({}) loaded: {} inputs, {} passes", layer->name, layerStageName(stage),
               layer->parsed.description.inputs.size(), layer->parsed.description.passes.size());
+    if (layer->parsed.description.depth && stage == LayerStage::Background) { // ADR-3330
+        log::warn("shader layer '{}' reads the scene's depth, but a background layer draws before the scene: it sees sky "
+                  "everywhere. Use the stage post or late.", layer->name);
+    }
     layers_.push_back(std::move(layer));
     return id;
 }

@@ -21,6 +21,7 @@
 #include "ai/tool_context.hpp"
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
+#include "api/picture_change.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/schema_types.hpp"
@@ -142,7 +143,12 @@ json jobRecordSchema(bool withTimedOut) {
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
                             "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
                             "step}]}, times in the song; a cut is a large step too, so check the times against your own "
-                            "cuts; null for one frame or EXR), outputs, size, drawnSize and supersample "
+                            "cuts; null for one frame or EXR), pictureChange (how much of the picture changes, in percent of it: "
+                            "{oneFrame: {p99, max, largest: [{time, share}]}, passageSeconds, passages: [{start, end, "
+                            "moving}]}. `oneFrame` is what changes at once between two frames, a cut too. `passages` are "
+                            "in order of how much moves in them, most first, with changes of the light taken off; camera "
+                            "movement counts. They are ranked within this render only: to compare moments, render one "
+                            "range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample "
                             "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
                             "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
@@ -772,6 +778,8 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
     FixedStepClock clock(fps);
     clock.restartAt(seconds);
     fresh->setSeekFrameRate(fps); // ADR-2239
+    const double window = previewReplayWindow(seconds, kExactStillSeconds); // ADR-3352
+    fresh->setReplayWindow(window);
     fresh->seekSeconds(seconds);
     const FrameTime t = fresh->tick(clock);
     fresh->setViewport(fresh->renderSettings().width, fresh->renderSettings().height);
@@ -792,6 +800,9 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
              {"caveats", std::move(coverage["caveats"])},
              {"findings", std::move(coverage["findings"])},
              {"cached", false}};
+    if (window > 0.0) {
+        out["note"] = kPreviewReplayNote;
+    }
     {
         CoverageCache& cache = coverageCache();
         std::lock_guard lock(cache.mutex);
@@ -907,6 +918,9 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
         if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
             found.back()["lightSteps"] = *steps; // ADR-3206
         }
+        if (const auto change = doc.find("pictureChange"); change != doc.end() && change->is_object()) {
+            found.back()["pictureChange"] = *change; // ADR-3209
+        }
     }
     // Newest first: by when the manifest was written (the job's end; finer than the records' whole seconds), then by
     // path for a stable order.
@@ -951,6 +965,9 @@ CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
         if (const std::string line = lightStepsLine(record.result.value("lightSteps", json(nullptr))); !line.empty()) {
             out.summary += "; " + line;
         }
+        if (const std::string line = pictureChangeLine(record.result.value("pictureChange", json(nullptr))); !line.empty()) {
+            out.summary += "; " + line; // ADR-3209
+        }
     }
     out.job = record.id;
     return out;
@@ -963,7 +980,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "hash equals that frame's hash in a render.start sequence. Give `frame` (at `fps`) or `time` (seconds); "
         "neither is time 0. `history: play` (the default) first renders and discards every frame from 0, so the frame "
         "has the history a play-through had (cost grows with the time); `seek` jumps there, which is fast but may "
-        "differ slightly on stateful content (envelopes, simulations). Returns a job id at once: job.wait for the "
+        "differ slightly on stateful content (envelopes, simulations). More than 10 minutes in, a still that is not "
+        "asked for with `history: play` is drawn from the last 60 seconds only, and the result's warnings say so: its "
+        "particles are not the exact ones; render.start is exact at any time. Returns a job id at once: job.wait for the "
         "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. "
         "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` "
         "looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
@@ -976,8 +995,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                 "inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
                                                 {"preview", "realtime", "high", "offline"})},
-                        {"history", schema::string("play (default): render from 0 and keep the last frame; seek: "
-                                                   "jump to the frame",
+                        {"history", schema::string("play (default up to 10 minutes in): render from 0 and keep the last frame; "
+                                                   "seek: jump to the frame",
                                                    {"play", "seek"})},
                         {"camera", cameraInputSchema()},
                         {"view", viewInputSchema()},
@@ -1020,6 +1039,13 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                     : args.value("time", 0.0);
             request.startSeconds = t;
             request.endSeconds = t + 1.0 / fps; // one frame: [t, t + 1/fps)
+            // ADR-3352: hours into a live project neither every frame from 0 nor an exact seek is a still's price.
+            if (t > kExactStillSeconds && !args.contains("history")) {
+                request.history = RenderHistory::Seek;
+            }
+            if (request.history == RenderHistory::Seek) {
+                request.replayWindowSeconds = previewReplayWindow(t, kExactStillSeconds);
+            }
             return submit(args, ctx, "render.capture", std::move(request), *path);
         });
 
@@ -1031,7 +1057,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "`history` as render.capture: play (the default) renders and discards the frames before a range that does "
         "not start at 0. Returns a job id at once; job.wait for the result, job.cancel to stop (the frames written so "
         "far are kept and listed). The result's `lightSteps` measures flicker: a cut counts as a large step, so check its "
-        "times against your own cuts. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
+        "times against your own cuts. `pictureChange` says how much of the picture one frame changes at once, and ranks "
+        "the passages of this render, and only of this render, by how much moves in them. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
         "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
@@ -1214,7 +1241,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
                                                                                         "present, matches?}"),
                                                                                "Its files")},
-                                                       {"lightSteps", anything("As the job's result; absent when it has none")}},
+                                                       {"lightSteps", anything("As the job's result; absent when it has none")},
+                                                       {"pictureChange", anything("As the job's result; absent when it has none")}},
                                                       {"manifest", "job", "state", "current", "files"}, true),
                                        "Newest first")},
              {"truncated", schema::boolean("More were found than `limit`")}},
@@ -1370,6 +1398,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                        "The tracer's caveats")},
              {"findings", schema::array(anything("{severity, code, feature, message, count}"),
                                         "The rows that are not full, and the caveats, under their finding codes")},
+             {"note", schema::string("Said when the frame is more than 10 minutes in and was worked out from the last 60 seconds")},
              {"cached", schema::boolean("The answer was kept from an earlier call for the same revisions and time")}},
             {"renderer", "time", "empty", "rows", "caveats", "findings", "cached"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult { return coverageAt(args, ctx); });

@@ -11,12 +11,17 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace avgen::contact {
+
+// By the name a contact gives a thing: a number that is another when any of it was moved, reshaped, renumbered or made of
+// something else.
+using Fingerprints = std::map<std::string, std::uint64_t, std::less<>>;
 
 // Items by where they are on the ground. An item wide enough to be in very many cells is in every answer instead.
 class XzGrid {
@@ -62,7 +67,8 @@ public:
 
     void clear();
     // `lo` and `hi` are the mesh's own box. Copies of one model pass the same `mesh` (what this returned before).
-    [[nodiscard]] std::uint32_t addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi);
+    // `shape` is a number that another model of the same size would not have.
+    [[nodiscard]] std::uint32_t addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi, std::uint64_t shape = 0);
     void addPiece(std::uint32_t mesh, const glm::mat4& toWorld, Piece piece);
     void build();
 
@@ -73,11 +79,13 @@ public:
     [[nodiscard]] const Piece& piece(std::uint32_t i) const { return pieces_[i].piece; }
     [[nodiscard]] std::size_t size() const { return pieces_.size(); }
     [[nodiscard]] std::size_t indexed() const; // models indexed so far
+    void fingerprint(Fingerprints& out) const;
 
 private:
     struct Mesh {
         MeshFn load;
         glm::vec3 lo, hi;
+        std::uint64_t shape = 0;
         mutable std::unique_ptr<scene::route::TriBvh> bvh;
     };
     struct Placed {
@@ -117,6 +125,7 @@ public:
     [[nodiscard]] std::size_t size() const { return plants_.size(); }
     [[nodiscard]] bool empty() const { return plants_.empty(); }
     void near(glm::vec2 lo, glm::vec2 hi, const std::function<void(std::uint32_t)>& fn) const { grid_.visit(lo, hi, fn); }
+    void fingerprint(Fingerprints& out) const;
 
 private:
     std::vector<Kind> kinds_;

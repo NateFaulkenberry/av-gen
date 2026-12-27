@@ -4,10 +4,12 @@
 // Everything here runs in a temporary lock directory, never against the real ${TMPDIR}/avgen-gpu.lock: the CPU suite
 // sets TMPDIR per process (support/per_process_tmpdir.cpp) and every lock below names its own folder besides.
 
+#include "ai/profile_answer.hpp"
 #include "ai/transaction.hpp"
 #include "api/engine_host.hpp"
 #include "api/gpu_lock.hpp"
 #include "api/jobs.hpp"
+#include "api/mcp_shaper.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/trace_coverage.hpp"
@@ -162,6 +164,7 @@ struct FakeStats {
     std::optional<api::GpuJobRefusal> refuseAtEnd;
     float supersample = 0.0f; // what outcome() reports; 0: nothing
     std::vector<double> brightness; // ADR-3206: what outcome() reports, cut to the frames rendered
+    std::vector<float> oneFrame;    // ADR-3209: the same
 };
 
 class FakeJob final : public api::GpuRenderJob {
@@ -253,6 +256,8 @@ public:
         }
         o.sequenceHash = seq;
         o.framesWritten = done_;
+        o.pictureChange.oneFrame.assign(stats_.oneFrame.begin(), stats_.oneFrame.begin() + static_cast<std::ptrdiff_t>(
+            std::min<std::size_t>(stats_.oneFrame.size(), done_ > 0 ? done_ - 1 : 0)));
         o.frameBrightness.assign(stats_.brightness.begin(),
                                  stats_.brightness.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stats_.brightness.size(), done_)));
         if (stats_.refuseAtEnd) {
@@ -973,6 +978,7 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
           "[api][jobs][light-steps]") {
     Rig rig("light");
     rig.stats.brightness = {50, 51, 71, 71};
+    rig.stats.oneFrame = {0.0f, 30.0f, 0.0f};
     const std::string id = rig.start(json{{"range", "2:2.5"}, {"fps", 8}, {"width", 64}, {"height", 32},
                                           {"output", "png"}, {"path", "renders/seq"}});
     const auto answer = rig.call("job.wait", json{{"id", id}, {"timeoutMs", 20000}});
@@ -985,12 +991,17 @@ TEST_CASE("engine host jobs: a render says how much its light jumps between fram
     const json listed = rig.call("output.list").result.at("outputs");
     REQUIRE(listed.size() == 1);
     CHECK(listed[0].at("lightSteps") == steps);
+    // ADR-3209: the same for how much of the picture changes, on the song's clock too.
+    CHECK(answer.result.at("result").at("pictureChange").at("oneFrame").at("largest")[0] == json{{"time", 2.25}, {"share", 30.0}});
+    CHECK(answer.summary.find("one frame changes at most 30.0% of the picture (at 2.25 s)") != std::string::npos);
+    CHECK(listed[0].at("pictureChange") == answer.result.at("result").at("pictureChange"));
 
     const std::string one = rig.start(json{{"range", "2:2.1"}, {"fps", 8}, {"output", "png"}, {"path", "renders/one"}});
     const auto single = rig.call("job.wait", json{{"id", one}, {"timeoutMs", 20000}});
     CHECK(single.result.at("result").at("frames") == 1);
     CHECK(single.result.at("result").at("lightSteps").is_null());
     CHECK(single.summary.find("light steps") == std::string::npos);
+    CHECK(single.summary.find("one frame changes") == std::string::npos);
 }
 
 TEST_CASE("engine host jobs: output outside the write roots is refused before any GPU work", "[api][jobs]") {
@@ -1631,6 +1642,141 @@ TEST_CASE("show: the profiler starts no child process while a show runs", "[api]
     (*session)->close();
 }
 
+namespace {
+
+// A finished profile with a record as long as a real scene's.
+class FinishedProfile final : public ai::DeferredResult {
+public:
+    FinishedProfile(json record, json* settled) : record_(std::move(record)), settled_(settled) {}
+    [[nodiscard]] bool done() const override { return true; }
+    [[nodiscard]] std::string phase() const override { return "profiling"; }
+    [[nodiscard]] Result<json> take() override { return record_; }
+    void cancel() override {}
+    void settle(app::Engine&, const json& value) override { *settled_ = value; }
+
+private:
+    json record_;
+    json* settled_;
+};
+
+json longProfile() {
+    json gpu = json::array();
+    json candidates = json::array();
+    json entities = json::array();
+    for (int c = 0; c < 12; ++c) {
+        json labels = json::array();
+        for (int l = 0; l < 6; ++l) {
+            labels.push_back({{"label", fmt::format("pass{}_{}", c, l)}, {"medianMs", 0.1 * c + 0.01 * l}});
+        }
+        gpu.push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 1.0 * c}, {"labels", labels}});
+        candidates.push_back({{"id", c}, {"title", std::string(200, 't')}, {"suggestion", std::string(400, 's')},
+                              {"lever", fmt::format("lever{}", c)}, {"estimatedSavingMs", {{"low", 0.1}, {"high", 0.2}}},
+                              {"risk", "low"}, {"verified", false}});
+    }
+    for (int e = 0; e < 200; ++e) {
+        entities.push_back({{"name", fmt::format("entity{}", e)}, {"distance", 10.0}, {"importance", "normal"}});
+    }
+    return json{{"schema", "avgen.liveprofile/1"},
+                {"status", "below target"},
+                {"headroom", false},
+                {"summary", "below target (12 candidate(s))"},
+                {"conditions", {{"mode", "headless"}, {"targetFps", 60.0}, {"budgetMs", 16.67},
+                                {"output", {{"width", 1920}, {"height", 1080}}}}},
+                {"frame", {{"basis", "max(GPU span, CPU work)"},
+                           {"frameMs", {{"mean", 22.5}, {"p50", 22.0}, {"p95", 30.0}, {"max", 48.0}}},
+                           {"budget", {{"frames", 300}, {"overBudget", 290}, {"percentUnder", 3.3}}}}},
+                {"criticalPath", {{"verdict", "GPU"}, {"explanation", "the GPU is the longest stage"}}},
+                {"worstFrames", json::array({{{"atSeconds", 1.5}, {"frameMs", 48.0}}})},
+                {"gpu", gpu},
+                {"candidates", candidates},
+                {"entities", entities},
+                {"optimization", {{"reached", true}, {"chosen", {"lever1"}}, {"lowRisk", {"lever2"}}}}};
+}
+
+} // namespace
+
+// The record of a big scene, past what one reply carries, with the parts an agent decides from.
+TEST_CASE("The profiler's answer says where the time goes and whether Studio shared the GPU", "[api][jobs][profile]") {
+    json record = longProfile();
+    record["frame"]["gpuMs"] = {{"mean", 24.0}, {"p50", 21.6}, {"p95", 41.0}, {"max", 60.0}};
+    record["frame"]["budget"]["budgetMs"] = 33.3;
+    record["contended"] = "Studio was drawing at the same time, so slow frames may come from sharing the GPU.";
+    json cpu = json::array();
+    for (int c = 0; c < 40; ++c) {
+        cpu.push_back({{"name", fmt::format("stage{}", c)}, {"medianMs", c == 7 ? json(nullptr) : json(0.1 * c)},
+                       {"basis", "measured"}, {"covers", std::string(300, 'c')}});
+    }
+    record["cpu"] = cpu;
+    for (int c = 12; c < 60; ++c) {
+        record["gpu"].push_back({{"category", fmt::format("category{}", c)}, {"medianMs", 0.001}});
+    }
+    record["resources"] = {{"filler", std::string(40000, 'r')}};
+    REQUIRE(record.dump().size() > 50000);
+
+    const json out = ai::summariseProfile(record);
+    INFO(out.dump(1));
+    CHECK(out.dump().size() < api::kMcpAnswerBudgetChars / 2);
+    CHECK(out.at("status") == "below target");
+    CHECK(out.at("conditions").at("targetFps") == 60.0);
+    CHECK(out.at("conditions").at("budgetMs") == 16.67);
+    CHECK(out.at("gpuMs").at("median") == 21.6);
+    CHECK(out.at("gpuMs").at("p95") == 41.0);
+    CHECK(out.at("percentUnderBudget") == 3.3);
+    CHECK(out.at("slowFrames").at("count") == 290);
+    CHECK(out.at("slowFrames").at("of") == 300);
+    CHECK(out.at("note") == "Studio was drawing at the same time, so slow frames may come from sharing the GPU.");
+    REQUIRE(out.at("gpuByCategory").size() <= 12);
+    CHECK(out.at("gpuByCategory").at(0) == json{{"category", "category11"}, {"ms", 11.0}});
+    REQUIRE(out.at("cpuByStage").size() == 6);
+    CHECK(out.at("cpuByStage").at(0) == json{{"stage", "stage39"}, {"ms", 0.1 * 39}});
+    CHECK(out.at("candidates").size() > 0);
+}
+
+TEST_CASE("The profiler's answer is short enough to be read, and the whole record is in a file",
+          "[api][jobs][profile]") {
+    Rig rig("short_profile");
+    const json full = longProfile();
+    REQUIRE(full.dump().size() > api::kMcpAnswerBudgetChars);
+    json settled;
+    rig.host->local().setProfileHook([&](app::Engine&, const ai::ProfileRequest&)
+                                         -> Result<std::shared_ptr<ai::DeferredResult>> {
+        return std::make_shared<FinishedProfile>(full, &settled);
+    });
+    api::SessionOptions so;
+    so.client = api::ClientInfo{api::ClientKind::Test, "profile", "1"};
+    so.permissions.subprocess = true;
+    so.permissions.readRoots = {rig.root};
+    so.permissions.writeRoots = {rig.root};
+    auto session = api::Session::create(std::move(so), *rig.host);
+    REQUIRE(session.has_value());
+    REQUIRE((*session)->call("project.create", json{{"path", "prof/prof.json"}, {"scene", "empty"}}).success);
+    for (const char* tool : {"performance.profile_scene", "performance.optimize_scene"}) {
+        api::CallArtifacts artifacts;
+        const api::CallResult r = (*session)->call(tool, json::object(), {}, &artifacts);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+        REQUIRE(artifacts.deferredResult);
+        const Result<json> answer = artifacts.deferredResult->take();
+        REQUIRE(answer.has_value());
+        INFO(answer->dump(1).substr(0, 4000));
+        CHECK(answer->dump().size() < 8000);
+        CHECK(answer->at("status") == "below target");
+        CHECK(answer->at("verdict") == "GPU");
+        CHECK(answer->at("frameMs").at("average") == 22.5);
+        CHECK(answer->at("frameMs").at("worst") == 48.0);
+        CHECK(answer->at("passes").at(0).at("pass") == "pass11_5");
+        CHECK(answer->at("optimization").at("chosen") == json::array({"lever1"}));
+        const fs::path record = answer->at("record").get<std::string>();
+        REQUIRE(fs::is_regular_file(record));
+        std::ifstream in(record);
+        CHECK(json::parse(in) == full);
+        // What the answer means for the project is still decided from the whole record.
+        artifacts.deferredResult->settle(rig.host->engine(), *answer);
+        CHECK(settled == full);
+    }
+    (*session)->close();
+}
+
 TEST_CASE("engine host over a borrowed engine leaves its clock and live control alone", "[api][jobs][adr2165]") {
     app::Engine engine(app::EngineMode::Offline);
     const app::TimePolicy before = engine.timePolicy();
@@ -2250,4 +2396,32 @@ TEST_CASE("engine host jobs: with prepareOnWorker the snapshot loads off the hos
     CHECK(inline_.wait(here).at("state") == "succeeded");
     CHECK(inline_.stats.createdOnHost == 1);
     CHECK(inline_.stats.createdElsewhere == 0);
+}
+
+TEST_CASE("the whole-piece contact scan does not wait for the machine's GPU lock", "[api][jobs][gpulock][contact]") {
+    Rig rig("contact_scan_no_lock");
+    Child holder; // another process holds the lock for the whole test
+    scriptStyleLock(rig.lockDir, holder.pid, "another-agent");
+    // A render is asked for first and waits for that lock: the scan must not queue behind it.
+    const std::string render =
+        rig.start(json{{"range", "0:0.25"}, {"fps", 8}, {"width", 64}, {"height", 32}, {"output", "png"}, {"path", "renders/waits"}});
+    for (int i = 0; i < 20; ++i) {
+        rig.session->pump();
+    }
+    const auto began = std::chrono::steady_clock::now();
+    api::CallResult asked = rig.call("contact.summary", json{{"end", 2.0}});
+    INFO(asked.toWire().dump());
+    REQUIRE(asked.success);
+    if (asked.result.value("state", std::string{}) == "scanning") {
+        const api::CallResult done = rig.call("job.wait", json{{"id", asked.result.at("job")}, {"timeoutMs", 20000}});
+        INFO(done.toWire().dump());
+        REQUIRE(done.success);
+        CHECK(done.result.value("state", std::string{}) == "succeeded");
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    INFO("the scan answered after " << seconds << " s with the lock held elsewhere");
+    CHECK(seconds < 15.0);
+    CHECK(rig.call("contact.summary", json{{"end", 2.0}}).success);
+    (void)rig.call("job.cancel", json{{"id", render}});
+    holder.kill();
 }

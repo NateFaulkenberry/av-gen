@@ -175,6 +175,9 @@ struct AppSettings {
     struct Studio {
         // Manual-only: no agents. Create leaves the workspace bar, and a new project lands in Edit.
         bool manualOnly = false;
+        // ADR-3351: Studio saves a project that has unsaved changes every few minutes.
+        bool autosave = true;
+        int autosaveMinutes = 5;
     } studio;
 
     // ---- claude (ADR-2298; U-20, ADR-2322) ----

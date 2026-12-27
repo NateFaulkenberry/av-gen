@@ -514,6 +514,18 @@ void ControlPanel::drawMenuExtension(std::string_view menu, int section) {
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Earlier Versions", static_cast<bool>(earlierVersions))) {
+        const std::vector<std::string> names = earlierVersions();
+        for (const std::string& name : names) {
+            if (ImGui::MenuItem(name.c_str()) && onRestoreVersion) {
+                onRestoreVersion(name);
+            }
+        }
+        if (names.empty()) {
+            ImGui::MenuItem("None yet", nullptr, false, false);
+        }
+        ImGui::EndMenu();
+    }
     // The examples index: Live (`"live": true`, made to be played) and Offline (made to be rendered), each headed by
     // family. An entry whose files are missing stays listed, greyed, with what is missing in the tooltip.
     const auto exampleMenu = [&](const char* title, bool live) {

@@ -1,6 +1,7 @@
 #include "contact/statics.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -105,8 +106,8 @@ void SolidMeshes::clear() {
     grid_.clear();
 }
 
-std::uint32_t SolidMeshes::addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi) {
-    meshes_.push_back(Mesh{std::move(mesh), lo, hi, nullptr});
+std::uint32_t SolidMeshes::addMesh(MeshFn mesh, const glm::vec3& lo, const glm::vec3& hi, std::uint64_t shape) {
+    meshes_.push_back(Mesh{std::move(mesh), lo, hi, shape, nullptr});
     return static_cast<std::uint32_t>(meshes_.size() - 1);
 }
 
@@ -205,5 +206,51 @@ void PlantField::add(const Plant& p) {
 }
 
 void PlantField::build() { grid_.build(1.5f); }
+
+namespace {
+void mix(std::uint64_t& h, std::uint64_t v) {
+    h += v + 0x9e3779b97f4a7c15ull;
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+    h ^= h >> 27;
+}
+void mix(std::uint64_t& h, const glm::vec3& v) {
+    mix(h, (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(v.x)) << 32) | std::bit_cast<std::uint32_t>(v.y));
+    mix(h, std::bit_cast<std::uint32_t>(v.z));
+}
+} // namespace
+
+void SolidMeshes::fingerprint(Fingerprints& out) const {
+    std::uint64_t* h = nullptr;
+    const std::string* of = nullptr;
+    for (const Placed& p : pieces_) {
+        if (of == nullptr || *of != p.piece.node) { // copies of one thing follow each other
+            h = &out[p.piece.node];
+            of = &p.piece.node;
+        }
+        const Mesh& mesh = meshes_[p.mesh];
+        mix(*h, mesh.shape);
+        mix(*h, mesh.lo);
+        mix(*h, mesh.hi);
+        for (int c = 0; c < 4; ++c) {
+            mix(*h, glm::vec3(p.toWorld[c]));
+        }
+        mix(*h, std::hash<std::string>{}(p.piece.surface));
+        mix(*h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+    }
+}
+
+void PlantField::fingerprint(Fingerprints& out) const {
+    std::vector<std::uint64_t*> of;
+    for (const Kind& k : kinds_) {
+        of.push_back(&out[k.node]);
+        mix(*of.back(), std::hash<std::string>{}(k.surface));
+    }
+    for (const Plant& p : plants_) {
+        std::uint64_t& h = *of[p.kind];
+        mix(h, p.root);
+        mix(h, glm::vec3(p.radius, p.height, p.spread));
+        mix(h, static_cast<std::uint32_t>(p.instance));
+    }
+}
 
 } // namespace avgen::contact

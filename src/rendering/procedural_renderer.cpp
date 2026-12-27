@@ -3847,6 +3847,7 @@ void ProceduralRenderer::update(wgpu::CommandEncoder& encoder, const scene::Scen
         if (leans) {
             obj.press = glm::vec4(givesWay, windBaseY, windExtent, 0.0f);
         }
+        obj.press.w = object.unmarked ? 1.0f : 0.0f; // ADR-3247
         obj.optics = packOptics(m); // ADR-1143
         const PackedRefraction refraction = packRefraction(m, refractionDispersion_); // ADR-1603, ADR-1640
         obj.refraction0 = refraction.lane0;

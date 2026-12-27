@@ -81,6 +81,9 @@ struct GaitSettings {
     // behaviour, which is a legitimate thing to ask for.
     bool accelAuthored = false;
     float blend = 0.2f;      // cross-fade seconds between gaits; < 0 = leave it to the clip
+    // Whether a walk that begins from standing keeps the planted foot where it is and lifts the other from where it stood
+    // (ADR-3253), rather than sliding both into the clip. Off unless a scene says so.
+    bool firstStep = false;
     // Playback-rate matching: a walk clip authored at 1.6 m/s played at 2.0 m/s slides its feet
     // unless the clip runs 1.25x. Clamped, because a clip at 3x is a cartoon.
     bool matchRate = false;

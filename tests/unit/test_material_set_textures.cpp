@@ -631,6 +631,64 @@ json terrainArgs() {
 
 } // namespace
 
+TEST_CASE("a tint set on a terrain whose ground comes from maps says it will not show",
+          "[api][terrain][material-textures][tint]") {
+    ToolRig rig("tint");
+    addTerrain(rig);
+    const auto nodes = rig.s->call("document.get", json{{"document", "scene"}});
+    REQUIRE(nodes.success);
+    std::size_t at = 0;
+    while (nodes.result.at("content").at("nodes").at(at).at("name") != "ground") {
+        ++at;
+    }
+    const auto patchTint = [&] {
+        return rig.s->call("document.patch",
+                           json{{"document", "scene"},
+                                {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/" + std::to_string(at) + "/tint"},
+                                                            {"value", {1.0, 0.2, 0.2}}}})}});
+    };
+    const auto says = [](const json& j) { return j.dump().find("no effect") != std::string::npos; };
+
+    // A tint on a model shows: nothing to say.
+    std::size_t rock = 0;
+    while (nodes.result.at("content").at("nodes").at(rock).at("name") != "rock") {
+        ++rock;
+    }
+    const auto model = rig.s->call(
+        "document.patch", json{{"document", "scene"},
+                               {"patch", json::array({json{{"op", "add"}, {"path", "/nodes/" + std::to_string(rock) + "/tint"},
+                                                           {"value", {1.0, 0.2, 0.2}}}})}});
+    REQUIRE(model.success);
+    CHECK_FALSE(says(model.result));
+
+    // A terrain given no biomes of its own still draws with the default biome colours, so the tint does not show on it.
+    bool drawnByProgram = false;
+    for (const scene::Entity& e : rig.engine.scene().entities) {
+        drawnByProgram = drawnByProgram || (e.name.starts_with("ground.") && !e.material.program.empty());
+    }
+    CHECK(drawnByProgram);
+    const auto plain = patchTint();
+    INFO(code(plain));
+    REQUIRE(plain.success);
+    CHECK(says(plain.result));
+
+    REQUIRE(rig.set(terrainArgs()).success);
+    rig.frames();
+    const auto patched = rig.s->call(
+        "document.patch", json{{"document", "scene"},
+                               {"patch", json::array({json{{"op", "replace"}, {"path", "/nodes/" + std::to_string(at) + "/tint"},
+                                                           {"value", {0.2, 1.0, 0.2}}}})}});
+    REQUIRE(patched.success);
+    CHECK(says(patched.result));
+    const auto one = rig.s->call("parameter.set", json{{"path", "nodes/ground/tint"}, {"value", {0.5, 0.5, 0.5}}});
+    INFO(code(one));
+    REQUIRE(one.success);
+    CHECK(says(one.result));
+    const auto many = rig.s->call("environment.set", json{{"values", {{"nodes/ground/tint", {0.4, 0.4, 0.4}}}}});
+    REQUIRE(many.success);
+    CHECK(says(many.result));
+}
+
 TEST_CASE("material.set_textures sets a terrain's ground and rock, saves, undoes in one step and Save As copies",
           "[api][terrain][material-textures][self-contained]") {
     ToolRig rig("terrain");

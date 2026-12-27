@@ -30,5 +30,5 @@ processor and built up from frame to frame, so a scrub did not show what a play 
 
 - A body on a bridge presses what grows under it: the map has no height.
 - Fibre strands and point plants do not lean. The path tracer reports plants pressed as something it does not draw.
-- A plant moved in the editor is pressed at its new place after the next scrub or rebuild.
+- A plant moved in the editor is pressed at its new place in the next frame (ADR-3251).
 - The wake opens and closes with the camera and leaves no trail behind it.
