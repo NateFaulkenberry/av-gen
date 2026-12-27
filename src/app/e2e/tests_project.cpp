@@ -734,6 +734,79 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.speed-check-lets-go-for-an-output", "project",
+            "Opening an output while the speed is measured draws the picture again at once");
+        t.home()
+            .screen("Advanced > Modulation > Outputs, status bar")
+            .component("Add output, the viewport, the engine agent's speed measurement")
+            .expect("while a measurement holds the picture, adding an output window draws the world again, the status "
+                    "line goes, and the run counts as shared")
+            .tag("real-input")
+            .tag("ai")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Speed Output");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      return d.projectOpen() ? StepResult::done(d.projectFile().string())
+                                             : StepResult::running("waiting for the new project");
+                  },
+                  30.0)
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .type("the request", byId(kCreateThread, "##message"), "Measure how fast the scene runs")
+            .click("Send", exactly(kCreateThread, "Send"))
+            .waitFor("measuring", [](Driver& d) { return d.speedRunning(); }, "the measurement to start", 30.0)
+            .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
+            .step("the Modulation tab", [](Driver& d) { return clickDockTab(d, "Modulation", "Modulation"); })
+            .frames("shown", 6)
+            .click("Outputs", exactly("Modulation", "Outputs"))
+            .frames("shown", 4)
+            // A window, not the whole screen.
+            .click("not fullscreen", exactly("Modulation", "fullscreen"))
+            .frames("settle", 4)
+            .step("note the pictures drawn", [](Driver& d) {
+                d.vars["drawn"] = std::to_string(d.worldFramesDrawn());
+                return StepResult::done();
+            })
+            .frames("a while", 10)
+            .check("the picture is held", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                if (!d.worldPausedForSpeed() || std::to_string(d.worldFramesDrawn()) != d.vars["drawn"]) {
+                    return std::string("the world is not held before the output opens");
+                }
+                return std::nullopt;
+            })
+            .click("Add output", exactly("Modulation", "Add output"))
+            .frames("the window opens", 10)
+            .check("the picture is drawn again", [](Driver& d) -> std::optional<std::string> {
+                if (!d.speedRunning()) {
+                    return std::string("the measurement ended before the check could be made");
+                }
+                if (d.worldPausedForSpeed() || std::to_string(d.worldFramesDrawn()) == d.vars["drawn"]) {
+                    return std::string("an output is open and the world is still held");
+                }
+                return std::nullopt;
+            })
+            .click("remove the output", exactly("Modulation", "x"))
+            .waitFor("the measurement ended", [](Driver& d) { return !d.speedRunning(); }, "it to finish", 150.0)
+            .check("it says it shared", [](Driver& d) -> std::optional<std::string> {
+                return d.lastSpeedRunShared() ? std::nullopt
+                                              : std::optional<std::string>("a run that was drawn over says it was alone");
+            })
+            .step("Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the request ended", [](Driver& d) { return !iterationRunning(d); }, "the request to finish", 30.0)
+            .cleanup("the notifications cleared", [](Driver& d) {
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.agent-edits-unsaved", "project",
             "A Create request's edits make the project unsaved while the request runs");
         t.home()
