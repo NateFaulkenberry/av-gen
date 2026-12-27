@@ -79,6 +79,7 @@ public:
         glm::vec3 point{0.0f};
         glm::vec3 normal{0.0f, 1.0f, 0.0f};
         float speed = 0.0f; // towards the surface, metres a second
+        bool water = false; // it goes into it here
         [[nodiscard]] bool operator==(const Landing&) const = default;
     };
     [[nodiscard]] Pose at(double seconds) const;

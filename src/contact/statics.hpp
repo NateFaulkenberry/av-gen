@@ -85,6 +85,7 @@ public:
     [[nodiscard]] std::size_t size() const { return pieces_.size(); }
     [[nodiscard]] std::size_t indexed() const; // models indexed so far
     void fingerprint(Fingerprints& out) const;
+    [[nodiscard]] std::uint64_t print(glm::vec2 lo, glm::vec2 hi) const; // of all that stands over a piece of the ground
 
 private:
     struct Mesh {
@@ -100,6 +101,7 @@ private:
         float top = 0.0f, bottom = 0.0f;
         Piece piece;
     };
+    void mixPlaced(std::uint64_t& h, const Placed& p) const;
     std::vector<Mesh> meshes_;
     std::vector<Placed> pieces_;
     XzGrid grid_;

@@ -365,6 +365,7 @@ TEST_CASE("a thing that was let go sinks in water and is brought to rest on a sl
 
 TEST_CASE("a flight is worked out again when what it depends on is edited, and not for anything else", "[contact][seq][adr3251][adr3255]") {
     Scene s = falling(0.8);
+    s.nodes = json::array({block("post", {5.0f, 0.5f, 5.0f}, {0.1f, 1.0f, 0.1f})});
     Show show(s);
     show.playTo(6.5);
     const scene::Transform first = show.place();
@@ -393,6 +394,26 @@ TEST_CASE("a flight is worked out again when what it depends on is edited, and n
     REQUIRE(show.engine.setSequence(piece(s)).has_value());
     show.draw(show.next);
     CHECK(show.report().flight.rests != rests);
+
+    // A post far off is moved: the contacts are set up again, and the way that is known is kept.
+    show.playTo(8.2);
+    const std::uint64_t worked = show.comp().flightsWorkedOut();
+    CHECK(worked >= 4);
+    params::IParameter* const post = show.engine.params().find("nodes/post/position");
+    REQUIRE(post != nullptr);
+    const std::uint64_t before2 = show.comp().contactSetUps();
+    post->setBaseComponent(0, 5.5f);
+    show.playTo(8.9);
+    CHECK(show.comp().contactSetUps() > before2);
+    CHECK(show.report().flight.flies);
+    CHECK(show.comp().flightsWorkedOut() == worked);
+    post->setBaseComponent(0, show.place().position.x); // and into its way
+    post->setBaseComponent(2, show.place().position.z);
+    show.playTo(9.5);
+    CHECK(show.comp().flightsWorkedOut() > worked);
+    post->setBaseComponent(0, 5.0f);
+    post->setBaseComponent(2, 5.0f);
+    show.playTo(10.1);
 
     // During a show nothing is worked out, and afterwards it is.
     const std::uint64_t setUps = show.comp().contactSetUps();

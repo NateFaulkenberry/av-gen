@@ -136,7 +136,7 @@ TEST_CASE("a flight is the same from every build, and from every thread", "[cont
     all(found);
 #if defined(__aarch64__)
     // Worked out by builds without optimisation and with -O1, -O2 and -O3. Another processor may round a product and a sum otherwise.
-    CHECK(found == std::array<std::uint64_t, 6>{0xf79b7a7b498cd630ull, 0x54c829c9c1984a7aull, 0xbb0d1f15ceb68a7dull, 0xd40831aec7d89d75ull, 0x7a39f9f66f71d9b3ull, 0x7430d0627237a6b7ull});
+    CHECK(found == std::array<std::uint64_t, 6>{0xbd02dc6669863864ull, 0x20edefa0000234a9ull, 0xed0457c075afa3abull, 0x71fa89d331e51516ull, 0xdcd1922e573ba4dbull, 0x082308d2b76105e6ull});
 #endif
     std::array<std::array<std::uint64_t, 6>, 6> others{};
     std::vector<std::thread> threads;

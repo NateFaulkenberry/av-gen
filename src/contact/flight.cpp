@@ -312,7 +312,7 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
         if (!wet) {
             if (const auto [deep, low] = under(s); deep > 0.0f) {
                 wet = true;
-                out.landings_.push_back({.at = now, .left = now + kApart, .point = low + glm::vec3(0.0f, deep, 0.0f), .speed = std::max(-s.v.y, 0.0f)});
+                out.landings_.push_back({.at = now, .left = now + kApart, .point = low + glm::vec3(0.0f, deep, 0.0f), .speed = std::max(-s.v.y, 0.0f), .water = true});
             }
         }
         if (touches.empty()) {
@@ -402,7 +402,7 @@ Flight fly(const Outline& outline, const Release& release, const Surroundings& a
             }
         }
         // What lies on something loses its turning: nothing rolls for ever.
-        s.w /= 1.0f + 5.0f * static_cast<float>(step);
+        s.w /= 1.0f + 2.0f * static_cast<float>(step);
         // Out of what it is into, a little at a time so that nothing is seen to jump.
         if (in > kSkin) {
             glm::vec3 out1(0.0f);

@@ -199,8 +199,16 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
         return at;
     });
     const bool open = other || terrain.valid();
+    glm::vec2 lo(std::numeric_limits<float>::max()); // where anything is asked: what is changed elsewhere does not matter to it
+    glm::vec2 hi(std::numeric_limits<float>::lowest());
+    const auto asks = [&](const glm::vec3& at, float radius) {
+        lo = glm::min(lo, glm::vec2(at.x, at.z) - radius);
+        hi = glm::max(hi, glm::vec2(at.x, at.z) + radius);
+    };
     contact::Surroundings around;
     around.strike = [&](const glm::vec3& from, const glm::vec3& to) {
+        asks(from, 0.0f);
+        asks(to, 0.0f);
         std::optional<contact::Struck> out;
         glm::vec3 end = to;
         if (const contact::GroundHit hit = solids.along(from, to); hit.found) {
@@ -220,6 +228,7 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
         return out;
     };
     around.clear = [&](const glm::vec3& at, float radius) {
+        asks(at, radius);
         if (open) {
             for (const glm::vec2 side : {glm::vec2(0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(-1.0f, 0.0f), glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, -1.0f)}) {
                 const Heights::Here here = heights.at(at + glm::vec3(side.x * radius, 0.0f, side.y * radius));
@@ -233,6 +242,7 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
     const bool pools = solids.anyWater();
     if (pools || (!other && terrain.valid())) {
         around.depth = [&](const glm::vec3& at) {
+            asks(at, 0.0f);
             float surface = open ? heights.at(at).water : std::numeric_limits<float>::lowest();
             if (pools) {
                 constexpr float kDeepest = 50.0f;
@@ -244,51 +254,6 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
         };
     }
 
-    // ---- aimed ----
-    // Where there is nothing to come down on, its middle goes through the place: a hand can take it there.
-    const bool air = thrown && (!around.clear || around.clear(target, 0.1f));
-    std::optional<double> passes;
-    if (thrown) {
-        const glm::vec3 far = target - middle;
-        const float height = how.height.value_or(std::max(far.y, 0.0f) + std::max(0.3f, 0.2f * glm::length(glm::vec2(far.x, far.z))));
-        const float up = std::sqrt(2.0f * release.gravity * height);
-        glm::vec3 aim = target;
-        glm::vec3 best = release.velocity;
-        float nearest = std::numeric_limits<float>::max();
-        for (int round = 0; round < 8; ++round) { // where its middle has to go for its lowest point to come down there
-            const float left = up * up - 2.0f * release.gravity * (aim.y - middle.y);
-            if (left <= 0.0f) {
-                if (round == 0) {
-                    refuse(fmt::format("a throw that rises {:.2f} m over the hand does not get up to a place {:.2f} m over it", height, far.y));
-                    return;
-                }
-                break;
-            }
-            const float takes = (up + std::sqrt(left)) / release.gravity;
-            release.velocity = {(aim.x - middle.x) / takes, up, (aim.z - middle.z) / takes};
-            if (air) {
-                best = release.velocity;
-                nearest = 0.0f;
-                passes = static_cast<double>(takes);
-                break;
-            }
-            const contact::Flight tried = contact::fly(outline, release, around, true);
-            if (tried.struck() < 0.0) {
-                break;
-            }
-            const glm::vec3 off = target - tried.struckAt();
-            if (glm::length(off) < nearest) {
-                nearest = glm::length(off);
-                best = release.velocity;
-            }
-            if (nearest < 0.003f || glm::length(off) > 2.0f * nearest) {
-                break;
-            }
-            aim += off;
-        }
-        release.velocity = nearest < std::numeric_limits<float>::max() ? best : release.velocity;
-    }
-
     // ---- its way; the one worked out before, when nothing it hangs on is another ----
     std::uint64_t key = 0x666C69676874ull;
     for (const glm::vec3& p : outline.points) {
@@ -296,21 +261,68 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
     }
     mixInto(key, {release.position.x, release.position.y, release.position.z, release.rotation.w, release.rotation.x, release.rotation.y, release.rotation.z,
                   release.velocity.x, release.velocity.y, release.velocity.z, release.spin.x, release.spin.y, release.spin.z, release.bounce});
-    contact::Fingerprints prints;
-    solids.fingerprint(prints);
-    for (const auto& [name, print] : prints) {
-        mixInto(key, print);
+    if (thrown) {
+        mixInto(key, {target.x, target.y, target.z, how.height.value_or(-1.0f)});
     }
     for (const auto& node : nodes_) {
         if (node->kind == NodeKind::Terrain) {
             mixInto(key, node->worldMap.structuralHash());
+            const Transform at = placeOf(*node, carry.to);
+            mixInto(key, {at.position.x, at.position.y, at.position.z, at.scale.x, at.scale.y, at.scale.z});
         }
     }
-    const auto known = flightsBefore_.find(key);
-    if (known != flightsBefore_.end() && !other) {
-        carry.flight = known->second;
+    std::optional<double> passes; // seconds after the release
+    if (const auto known = flightsBefore_.find(key); known != flightsBefore_.end() && !other && known->second.stood == solids.print(known->second.lo, known->second.hi)) {
+        carry.flight = known->second.flight;
+        passes = known->second.passes;
+        flights_[key] = known->second;
     } else {
+        // ---- aimed ----
+        // Where there is nothing to come down on, its middle goes through the place: a hand can take it there.
+        const bool air = thrown && (!around.clear || around.clear(target, 0.1f));
+        if (thrown) {
+            const glm::vec3 far = target - middle;
+            const float height = how.height.value_or(std::max(far.y, 0.0f) + std::max(0.3f, 0.2f * glm::length(glm::vec2(far.x, far.z))));
+            const float up = std::sqrt(2.0f * release.gravity * height);
+            glm::vec3 aim = target;
+            glm::vec3 best = release.velocity;
+            float nearest = std::numeric_limits<float>::max();
+            for (int round = 0; round < 8; ++round) { // where its middle has to go for its lowest point to come down there
+                const float left = up * up - 2.0f * release.gravity * (aim.y - middle.y);
+                if (left <= 0.0f) {
+                    if (round == 0) {
+                        refuse(fmt::format("a throw that rises {:.2f} m over the hand does not get up to a place {:.2f} m over it", height, far.y));
+                        return;
+                    }
+                    break;
+                }
+                const float takes = (up + std::sqrt(left)) / release.gravity;
+                release.velocity = {(aim.x - middle.x) / takes, up, (aim.z - middle.z) / takes};
+                if (air) {
+                    best = release.velocity;
+                    nearest = 0.0f;
+                    passes = static_cast<double>(takes);
+                    break;
+                }
+                const contact::Flight tried = contact::fly(outline, release, around, true);
+                if (tried.struck() < 0.0) {
+                    break;
+                }
+                const glm::vec3 off = target - tried.struckAt();
+                if (glm::length(off) < nearest) {
+                    nearest = glm::length(off);
+                    best = release.velocity;
+                }
+                if (nearest < 0.003f || glm::length(off) > 2.0f * nearest) {
+                    break;
+                }
+                aim += off;
+            }
+            release.velocity = nearest < std::numeric_limits<float>::max() ? best : release.velocity;
+        }
         carry.flight = std::make_shared<const contact::Flight>(contact::fly(outline, release, around));
+        ++flightsWorkedOut_;
+        flights_[key] = {carry.flight, passes, lo, hi, solids.print(lo, hi)};
     }
     const contact::Flight& flight = *carry.flight;
 
@@ -374,6 +386,7 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
         aimed = told.landsAt;
     }
     std::string through;
+    double throughAt = 0.0;
     for (std::size_t i = 0; i < bodies.size() && i < contactSlots_.size(); ++i) {
         const CompositionNode* const node = contactSlots_[i].node;
         if (node == nullptr || beneath(*node, carry.thing) || beneath(*thing, node->name) || node->name == carry.who.node) {
@@ -392,9 +405,11 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
                 const float tall = contact::plannedHeight(*bodies[i].skeleton) * std::abs(stands.scale.y);
                 const glm::vec3 off = at - stands.position;
                 through = off.y > 0.0f && off.y < tall && glm::length(glm::vec2(off.x, off.z)) < 0.12f * tall ? node->name : "";
+                throughAt = t;
                 continue;
             }
             through = within(i, *node, t, at, 0.0f) ? node->name : "";
+            throughAt = t;
         }
     }
     told.flies = true;
@@ -413,18 +428,19 @@ void Composition::letGo(Carry& carry, CarryReport& report, const world::HistoryA
         }
     }
     if (flight.sank()) {
-        report.notes.push_back("it goes into water and sinks to the bottom: nothing that is let go floats");
+        const auto wet = std::find_if(flight.landings().begin(), flight.landings().end(), [](const contact::Flight::Landing& l) { return l.water; });
+        told.later.emplace_back(carry.to + (wet != flight.landings().end() ? wet->at : 0.0), "it goes into water and sinks to the bottom: nothing that is let go floats");
     }
     if (!through.empty()) {
-        report.notes.push_back(fmt::format("it goes through {}: what moves is not in its way", through));
+        told.later.emplace_back(throughAt, fmt::format("it goes through {}: what moves is not in its way", through));
     }
     if (flight.ends() == contact::Flight::Ends::Lost) {
         told.lands = told.lands && flight.struck() >= 0.0;
-        report.notes.push_back("there is nothing under it that stays: it falls out of the scene");
+        told.later.emplace_back(still, "there is nothing under it that stays: it falls out of the scene");
     } else if (flight.ends() == contact::Flight::Ends::StillMoving) {
-        report.notes.push_back(fmt::format("it is still moving {:.0f} s after it was let go, and stops there", flight.seconds()));
+        told.later.emplace_back(still, fmt::format("it is still moving {:.0f} s after it was let go, and stops there", flight.seconds()));
     } else if (flight.held()) {
-        report.notes.push_back("on that slope it would go on: it is brought to rest little by little");
+        told.later.emplace_back(still, "on that slope it would go on: it is brought to rest little by little");
     }
 }
 

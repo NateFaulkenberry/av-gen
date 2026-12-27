@@ -1082,6 +1082,7 @@ public:
     // While held, a thing that is moved is not looked for where it now is: that costs a frame. It is once it is let go (ADR-3251).
     void holdContacts(bool on);
     [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
+    [[nodiscard]] std::uint64_t flightsWorkedOut() const { return flightsWorkedOut_; } // ADR-3255
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
     // ---- ADR-3254: things a hand carries ----
@@ -1115,6 +1116,7 @@ public:
             glm::vec3 place{0.0f};     // where its middle is then
             std::optional<double> passesAt; // of a throw to a place in the air: the second its middle is there
             std::optional<float> missed; // of a throw: metres from the place it was aimed at
+            std::vector<std::pair<double, std::string>> later; // notes by when they come true: a hand may take it before
             [[nodiscard]] bool operator==(const Flight&) const = default;
         } flight;
         [[nodiscard]] bool operator==(const CarryReport&) const = default;
@@ -2741,8 +2743,15 @@ private:
     // ADR-3255: how `carry` goes on once it is let go. All of it is worked out here, when the contacts are set up.
     void letGo(Carry& carry, CarryReport& report, const world::HistoryAutomation& automation, const contact::SolidMeshes& solids, std::span<const contact::Body> bodies);
     [[nodiscard]] Place leftAt(const Carry& carry, double seconds) const; // from `carry.to` on
-    std::map<std::uint64_t, std::shared_ptr<const contact::Flight>> flights_; // by all they were worked out from
-    std::map<std::uint64_t, std::shared_ptr<const contact::Flight>> flightsBefore_;
+    struct WorkedOut {
+        std::shared_ptr<const contact::Flight> flight;
+        std::optional<double> passes; // where nothing stops it, when it is where it was thrown to
+        glm::vec2 lo{0.0f}, hi{0.0f}; // the piece of the ground over which anything was asked
+        std::uint64_t stood = 0;      // and what stood there
+    };
+    std::map<std::uint64_t, WorkedOut> flights_; // by all they were worked out from
+    std::map<std::uint64_t, WorkedOut> flightsBefore_;
+    std::uint64_t flightsWorkedOut_ = 0;
     void measurePutDowns(const world::HistoryAutomation* automation);
     void placeCarried(double seconds);
     [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,

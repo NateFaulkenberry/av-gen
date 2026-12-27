@@ -731,20 +731,21 @@ void Recorder::stepFlight(std::size_t i, double now, const BodyStep& in, const S
         down = left > now;
         // Seen for the first time while it lies there, it has not landed: it is there.
         if ((goesOn ? began > last_ : down) && !m.resting) {
-            const Ground on = ground(l.point + glm::vec3(0.0f, 0.03f, 0.0f), 0.06f);
+            const Ground on = ground(l.point + glm::vec3(0.0f, 0.03f, 0.0f), l.water ? 100.0f : 0.06f);
             Record r;
             r.begin = goesOn ? began : now;
             r.entity = log_.intern(bodies_[i].name);
             r.part = log_.intern("base");
             r.other = log_.intern(on.found ? on.node : std::string_view("ground"));
-            r.surface = on.found ? log_.intern(on.surface) : kNoName;
+            // The bottom of a pool answers as water too, to feet that wade: this is on it, and made its splash on the way.
+            r.surface = l.water ? log_.intern("water") : on.found && !on.water ? log_.intern(on.surface) : log_.intern("ground");
             r.instance = on.instance;
             r.point = l.point;
             r.normal = l.normal;
             r.direction = shape.facing;
             r.size = 2.0f * shape.radius;
             r.kind = goesOn ? Kind::Landing : Kind::Object;
-            r.with = on.water ? With::Water : With::Ground;
+            r.with = l.water ? With::Water : With::Ground;
             r.speed = goesOn ? l.speed : 0.0f;
             r.intensity = impactIntensity(r.speed, shape.height);
             m.restingRecord = log_.begin(r);

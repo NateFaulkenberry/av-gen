@@ -278,6 +278,7 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation, con
                     if (c.flight != nullptr && r.flight.flies && r.thing == c.thing && r.from == c.from && r.who == c.who.node && p.from < r.flight.rests) {
                         r.notes.push_back(fmt::format("{} of {} takes it on its way, at {:.2f} s", p.who.joint, p.who.node, p.from));
                         r.flight.taken = true;
+                        std::erase_if(r.flight.later, [&](const auto& note) { return note.first >= p.from; }); // it does not come to that
                     }
                 }
                 continue;
@@ -331,6 +332,12 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation, con
         carryReports_.push_back(std::move(report));
     }
     flightsBefore_.clear();
+    for (CarryReport& r : carryReports_) {
+        for (auto& [at, note] : r.flight.later) {
+            r.notes.push_back(std::move(note));
+        }
+        r.flight.later.clear();
+    }
     carriedNow_ = drawn;
     if (carries_ != before) {
         ++carriesSerial_;

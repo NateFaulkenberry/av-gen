@@ -277,6 +277,18 @@ void mix(std::uint64_t& h, const glm::vec3& v) {
 }
 } // namespace
 
+void SolidMeshes::mixPlaced(std::uint64_t& h, const Placed& p) const {
+    const Mesh& mesh = meshes_[p.mesh];
+    mix(h, mesh.shape);
+    mix(h, mesh.lo);
+    mix(h, mesh.hi);
+    for (int c = 0; c < 4; ++c) {
+        mix(h, glm::vec3(p.toWorld[c]));
+    }
+    mix(h, std::hash<std::string>{}(p.piece.surface));
+    mix(h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+}
+
 void SolidMeshes::fingerprint(Fingerprints& out) const {
     std::uint64_t* h = nullptr;
     const std::string* of = nullptr;
@@ -285,16 +297,18 @@ void SolidMeshes::fingerprint(Fingerprints& out) const {
             h = &out[p.piece.node];
             of = &p.piece.node;
         }
-        const Mesh& mesh = meshes_[p.mesh];
-        mix(*h, mesh.shape);
-        mix(*h, mesh.lo);
-        mix(*h, mesh.hi);
-        for (int c = 0; c < 4; ++c) {
-            mix(*h, glm::vec3(p.toWorld[c]));
-        }
-        mix(*h, std::hash<std::string>{}(p.piece.surface));
-        mix(*h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p.piece.instance)) << 1) | (p.piece.water ? 1u : 0u));
+        mixPlaced(*h, p);
     }
+}
+
+std::uint64_t SolidMeshes::print(glm::vec2 lo, glm::vec2 hi) const {
+    std::uint64_t out = 0;
+    grid_.visit(lo, hi, [&](std::uint32_t i) {
+        std::uint64_t h = 0;
+        mixPlaced(h, pieces_[i]);
+        out += h; // in whatever order they are found
+    });
+    return out;
 }
 
 void PlantField::fingerprint(Fingerprints& out) const {
