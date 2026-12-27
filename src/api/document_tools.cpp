@@ -872,13 +872,15 @@ std::set<std::string> namesChanged(const json& before, const json& patched) {
     };
     differ(was, is);
     differ(is, was);
-    for (const json* doc : {&before, &patched}) {
-        for (const auto& [key, value] : doc->items()) {
-            if (value.is_object() && before.value(key, json()) != patched.value(key, json())) {
+    const auto sections = [&](const json& from, const json& to) {
+        for (const auto& [key, value] : from.items()) {
+            if (const auto other = to.find(key); value.is_object() && (other == to.end() || *other != value)) {
                 out.insert(key);
             }
         }
-    }
+    };
+    sections(before, patched);
+    sections(patched, before);
     return out;
 }
 
