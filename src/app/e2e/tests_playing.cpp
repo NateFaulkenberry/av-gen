@@ -106,11 +106,10 @@ void addPlayingTests(std::vector<TestDef>& out) {
             .check("the status bar says so",
                    [](Driver& d) { return says(d.statusPlayingLine(), "the status bar"); })
             .capture("playing-apart-studio")
-            .key("go live", "Cmd+Shift+L")
-            .frames("the sheet", 6)
-            .click("stop the assistant", exactly(kGoLive, "Stop and keep"))
+            .click("stop the assistant", byId(kThread, "\xee\x86\xb2##composer-stop")) // the Stop pill: an X
             .waitFor("the assistant has stopped", [](Driver& d) { return d.store().agents.writer() == nullptr; },
                      "no task holding the writer", 60.0)
+            .key("go live", "Cmd+Shift+L")
             .frames("the sheet again", 6)
             .step("confirm", [](Driver& d) {
                 return d.workspace() == "perform" ? StepResult::done("no sheet") : d.click(in(kGoLive, "Go Live"));
