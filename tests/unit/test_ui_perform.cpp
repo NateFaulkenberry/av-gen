@@ -192,6 +192,48 @@ TEST_CASE("The store follows the host: a change made behind the controller's bac
     CHECK_FALSE(store.show.performanceMode);
 }
 
+// Leaving a show stops the playhead where it is, by every way out; going in does not start or stop it.
+TEST_CASE("Leaving Perform pauses the transport in place, whichever way the mode went off", "[ui][perform][f1][leave-pauses]") {
+    app::Engine engine(app::EngineMode::Offline);
+    REQUIRE(engine.loadFile(helixScene()).has_value());
+    api::LocalHost host(engine);
+    st::StudioStore store;
+    app::PerformController perform(host, store);
+    const auto playing = [&] { return engine.transport().snapshot().playing(); };
+    const auto at = [&] { return engine.transport().snapshot().positionSeconds; };
+    engine.seekSeconds(2.0);
+    REQUIRE(perform.enter());
+    CHECK_FALSE(playing()); // going in starts nothing
+    perform.leave();
+    CHECK_FALSE(playing()); // already stopped: nothing happens
+    CHECK(at() == Approx(2.0));
+
+    engine.play();
+    REQUIRE(playing());
+    REQUIRE(perform.enter());
+    CHECK(playing()); // and stops nothing
+    const bool dirty = engine.revisions().dirty();
+    perform.leave(); // Leave Perform and the held chord
+    CHECK_FALSE(playing());
+    CHECK(at() == Approx(2.0)); // paused in place, not rewound
+    CHECK(engine.revisions().dirty() == dirty);
+
+    engine.play();
+    REQUIRE(perform.enter());
+    host.setPerformanceMode(false); // the host turned the mode off
+    CHECK(perform.sync());
+    CHECK_FALSE(playing());
+
+    engine.play();
+    REQUIRE(perform.enter());
+    CHECK(perform.request(api::ClientKind::Studio, false));
+    CHECK_FALSE(playing());
+
+    engine.play(); // no show has been on since: a later frame leaves the transport alone
+    CHECK_FALSE(perform.sync());
+    CHECK(playing());
+}
+
 TEST_CASE("The assistant's session cannot set performance mode, and neither can a request from any other client",
           "[ui][perform][f1][adr2407][adr2320]") {
     app::Engine engine(app::EngineMode::Offline);
