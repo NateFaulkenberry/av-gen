@@ -1,0 +1,322 @@
+// A person's Save written off the frame (Engine::beginSave): the same files and refusals as Save, "saved" only once they
+// are in place, and every other writer waiting for it. Temporary folders only.
+
+#include "api/session.hpp"
+#include "app/autosaver.hpp"
+#include "app/engine.hpp"
+#include "scene/composition.hpp"
+#include "world/hero.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <iterator>
+#include <thread>
+#include <unistd.h>
+
+using namespace avgen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string read(const fs::path& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+struct Rig {
+    fs::path root;
+    app::Engine engine{app::EngineMode::Offline};
+    api::LocalHost host{engine};
+    std::unique_ptr<api::Session> s;
+    std::unique_ptr<app::Autosaver> saver;
+    app::Autosaver::Conditions now;
+
+    explicit Rig(const std::string& name)
+        : root(fs::temp_directory_path() / ("avgen_saveoff_" + name + "_" + std::to_string(::getpid()))) {
+        fs::remove_all(root);
+        fs::create_directories(root);
+        root = fs::canonical(root);
+        api::SessionOptions o;
+        o.client = api::ClientInfo{api::ClientKind::Test, "autosave", "1"};
+        o.permissions.readRoots = {root};
+        o.permissions.writeRoots = {root};
+        auto made = api::Session::create(std::move(o), host);
+        REQUIRE(made.has_value());
+        s = std::move(*made);
+        s->pump(); // this thread is the one the tools run on
+        ok("project.create", {{"path", "show/show.json"}, {"scene", "empty"}});
+        ok("project.save", json::object());
+        saver = std::make_unique<app::Autosaver>(engine, root / "prefs");
+        now.enabled = true;
+        tick(0.0);
+    }
+    ~Rig() {
+        saver.reset();
+        s.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    void ok(const std::string& tool, const json& args) {
+        const api::CallResult r = s->call(tool, args);
+        INFO(tool << " " << r.toWire().dump());
+        REQUIRE(r.success);
+    }
+    void tick(double at) {
+        now.now = at;
+        saver->service(now);
+        saver->flush();
+    }
+    fs::path project() const { return engine.projectPath(); }
+    fs::path scene() const { return project().parent_path() / "show.scene.json"; }
+    fs::path recovery() const { return project().parent_path() / "show.recovery.json"; }
+    void edit(const std::string& light, const std::string& transaction = {}) {
+        api::CallOptions options;
+        if (!transaction.empty()) {
+            options.transaction = transaction;
+        }
+        const api::CallResult r = s->call(
+            "document.patch",
+            {{"document", "scene"},
+            {"patch", json::array({{{"op", "add"},
+                                    {"path", "/lights"},
+                                    {"value", json::array({{{"name", light}, {"type", "point"}, {"intensity", 4.0}}})}}})}},
+            options);
+        INFO(r.toWire().dump());
+        REQUIRE(r.success);
+    }
+};
+
+} // namespace
+
+namespace {
+
+// The write waits on the writing thread until `release`.
+struct Held {
+    std::promise<void> go;
+    std::shared_future<void> gate = go.get_future().share();
+    bool released = false;
+    explicit Held(app::Engine& engine, std::string fails = {}) {
+        engine.beforeSaveRenameForTest = [gate = gate, fails] {
+            gate.wait();
+            return fails;
+        };
+    }
+    void release() {
+        if (!std::exchange(released, true)) {
+            go.set_value();
+        }
+    }
+    ~Held() { release(); }
+};
+
+std::shared_ptr<const app::SaveTicket> begin(Rig& rig) {
+    auto ticket = rig.engine.beginSave(rig.project());
+    REQUIRE(ticket.has_value());
+    return *ticket;
+}
+
+std::size_t filesIn(const fs::path& folder) {
+    std::size_t n = 0;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        n += entry.is_regular_file() ? 1 : 0;
+    }
+    return n;
+}
+
+void sameAsSave(const std::string& name, const std::function<void(Rig&)>& change) {
+    Rig today(name + "_today");
+    Rig off(name + "_off");
+    change(today);
+    change(off);
+    REQUIRE(today.engine.saveProject(today.project()).has_value());
+    const auto ticket = begin(off);
+    REQUIRE(ticket != nullptr); // written off the frame, not at once
+    off.engine.finishSave();
+    CHECK(ticket->error.empty());
+    CHECK(read(off.project()) == read(today.project()));
+    CHECK(read(off.scene()) == read(today.scene()));
+    CHECK_FALSE(off.engine.revisions().dirty());
+    CHECK_FALSE(off.engine.compareWithSaved(app::UnrecordedChange::Keep).differs);
+}
+
+} // namespace
+
+TEST_CASE("a Save off the frame writes what Save writes: scene edits", "[save-off-frame][engine][bytes]") {
+    sameAsSave("scene", [](Rig& rig) { rig.edit("added"); });
+}
+
+TEST_CASE("a Save off the frame writes what Save writes: only knobs", "[save-off-frame][engine][bytes]") {
+    sameAsSave("knobs", [](Rig& rig) {
+        rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    });
+}
+
+TEST_CASE("a Save off the frame writes what Save writes: a change the project carries", "[save-off-frame][engine][bytes]") {
+    sameAsSave("carried", [](Rig& rig) {
+        world::HeroPoint hero;
+        hero.name = "starred";
+        rig.engine.composition()->setHeroes({hero});
+        rig.engine.bumpProjectRevision();
+    });
+}
+
+TEST_CASE("nothing says saved until the files are in place, and an edit meanwhile stays unsaved",
+          "[save-off-frame][engine]") {
+    Rig rig("pending");
+    rig.edit("mine");
+    const std::string oldProject = read(rig.project());
+    const std::string oldScene = read(rig.scene());
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    REQUIRE(ticket != nullptr);
+    CHECK(rig.engine.savePending());
+    CHECK(rig.engine.revisions().dirty());
+    CHECK_FALSE(ticket->finished);
+    CHECK(read(rig.project()) == oldProject);
+    CHECK(read(rig.scene()) == oldScene);
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    held.release();
+    rig.engine.finishSave();
+    CHECK(ticket->finished);
+    CHECK(ticket->error.empty());
+    CHECK(read(rig.scene()).find("mine") != std::string::npos);
+    CHECK(rig.engine.revisions().dirty()); // the edit made during the write
+}
+
+TEST_CASE("a write that fails leaves the old files, the project unsaved, and the next save writes it all",
+          "[save-off-frame][engine]") {
+    Rig rig("fails");
+    rig.edit("mine");
+    const std::string oldProject = read(rig.project());
+    const std::string oldScene = read(rig.scene());
+    const std::size_t files = filesIn(rig.project().parent_path());
+    {
+        Held held(rig.engine, "the disk is full");
+        const auto ticket = begin(rig);
+        held.release();
+        rig.engine.finishSave();
+        CHECK(ticket->error == "the disk is full");
+    }
+    CHECK(read(rig.project()) == oldProject);
+    CHECK(read(rig.scene()) == oldScene);
+    CHECK(filesIn(rig.project().parent_path()) == files); // no temporary left
+    CHECK(rig.engine.revisions().dirty());
+    rig.engine.beforeSaveRenameForTest = nullptr;
+    REQUIRE(rig.engine.saveProject(rig.project()).has_value());
+    CHECK(read(rig.scene()).find("mine") != std::string::npos);
+}
+
+TEST_CASE("a file changed by something else while a save is written is not written over", "[save-off-frame][engine]") {
+    Rig rig("changed");
+    rig.edit("mine");
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    const std::string theirs = read(rig.project()) + "\n";
+    std::ofstream(rig.project()) << theirs;
+    fs::last_write_time(rig.project(), fs::file_time_type::clock::now() + std::chrono::seconds(2));
+    held.release();
+    rig.engine.finishSave();
+    CHECK(ticket->error.find("changed by something else") != std::string::npos);
+    CHECK(read(rig.project()) == theirs);
+    CHECK(rig.engine.revisions().dirty());
+}
+
+TEST_CASE("a Save off the frame refuses a missing scene with today's words", "[save-off-frame][engine]") {
+    Rig rig("missing");
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    fs::remove(rig.scene());
+    const auto today = rig.engine.saveProject(rig.project());
+    REQUIRE_FALSE(today.has_value());
+    const auto ticket = begin(rig);
+    REQUIRE(ticket != nullptr);
+    rig.engine.finishSave();
+    CHECK(ticket->error == today.error().message);
+    CHECK(rig.engine.revisions().dirty());
+}
+
+TEST_CASE("another save waits for the one being written, and the newest state is what stays", "[save-off-frame][engine]") {
+    Rig rig("order");
+    rig.edit("first");
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    rig.edit("second"); // as an agent would, then ask for its own save
+    std::thread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        held.release();
+    });
+    rig.ok("project.save", json::object());
+    later.join();
+    CHECK(ticket->finished);
+    CHECK(ticket->error.empty());
+    CHECK(read(rig.scene()).find("second") != std::string::npos);
+    CHECK_FALSE(rig.engine.revisions().dirty());
+}
+
+TEST_CASE("autosave writes nothing while a person's save is being written", "[save-off-frame][engine]") {
+    Rig rig("auto");
+    rig.edit("mine");
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    const std::string old = read(rig.project()) + read(rig.scene());
+    rig.tick(400.0);
+    CHECK(read(rig.project()) + read(rig.scene()) == old);
+    CHECK_FALSE(fs::exists(rig.recovery()));
+    CHECK_FALSE(ticket->finished);
+    held.release();
+}
+
+TEST_CASE("closing the engine does not drop a save being written", "[save-off-frame][engine]") {
+    const fs::path root = fs::temp_directory_path() / ("avgen_saveoff_close_" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root);
+    {
+        app::Engine engine(app::EngineMode::Offline);
+        engine.newComposition();
+        const fs::path file = root / "show.json";
+        REQUIRE(engine.saveComposition(root / "show.scene.json").has_value());
+        REQUIRE(engine.saveProject(file).has_value());
+        fs::resize_file(file, 1);
+        engine.beforeSaveRenameForTest = [] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            return std::string();
+        };
+        engine.bumpProjectRevision();
+        REQUIRE(engine.beginSave(file).has_value());
+    }
+    CHECK(fs::file_size(root / "show.json") > 1);
+    fs::remove_all(root);
+}
+
+TEST_CASE("only the person's Studio session saves off the frame", "[save-off-frame][engine]") {
+    Rig rig("kinds");
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.0}});
+    rig.s->deferNextSave(); // a Test session: ignored
+    rig.ok("project.save", json::object());
+    CHECK_FALSE(rig.engine.savePending());
+    CHECK_FALSE(rig.engine.revisions().dirty());
+
+    api::SessionOptions o;
+    o.client = api::ClientInfo{api::ClientKind::Studio, "studio", "1"};
+    o.permissions.readRoots = {rig.root};
+    o.permissions.writeRoots = {rig.root};
+    auto studio = api::Session::create(std::move(o), rig.host);
+    REQUIRE(studio.has_value());
+    (*studio)->pump();
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 62.0}});
+    Held held(rig.engine);
+    (*studio)->deferNextSave();
+    const api::CallResult r = (*studio)->call("project.save", json::object());
+    INFO(r.toWire().dump());
+    REQUIRE(r.success);
+    CHECK(r.result.value("pending", false));
+    CHECK(rig.engine.savePending());
+    held.release();
+    rig.engine.finishSave();
+    CHECK_FALSE(rig.engine.revisions().dirty());
+}

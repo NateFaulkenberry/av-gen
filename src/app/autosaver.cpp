@@ -203,7 +203,7 @@ void Autosaver::writeRecovery(const Conditions& c) {
 
 void Autosaver::service(const Conditions& c) {
     take();
-    if (inFlight_.valid()) {
+    if (inFlight_.valid() || engine_.savePending()) {
         return;
     }
     follow(c.now);
@@ -359,6 +359,7 @@ void Autosaver::service(const Conditions& c) {
 }
 
 void Autosaver::keepBeforeRequestSave() {
+    engine_.finishSave();
     flush();
     follow(lastWrite_);
     if (project_.empty() || replaced_ || changedOnDisk()) {

@@ -74,11 +74,26 @@ public:
     void issue(const ToolCall& c, std::function<void(CallOutcome)> done) {
         std::weak_ptr<bool> alive = owner_->alive_;
         session::CallSpec spec;
-        spec.onDone = [alive, done = std::move(done)](const api::CallResult& r) {
-            if (alive.lock()) {
-                done(outcomeOf(r));
+        spec.onDone = [this, alive, done = std::move(done), tool = c.tool](const api::CallResult& r) {
+            if (!alive.lock()) {
+                return;
             }
+            CallOutcome outcome = outcomeOf(r);
+            ProjectHooks& hooks = owner_->hooks_;
+            if (tool == tool::project_save && r.success && r.result.is_object() && r.result.value("pending", false) &&
+                hooks.saveInFlight) {
+                if (auto ticket = hooks.saveInFlight()) {
+                    owner_->writing_.ticket = std::move(ticket);
+                    owner_->writing_.done = done;
+                    owner_->writing_.outcome = std::move(outcome);
+                    return;
+                }
+            }
+            done(std::move(outcome));
         };
+        if (c.tool == tool::project_save && owner_->hooks_.saveOffFrame) {
+            owner_->hooks_.saveOffFrame();
+        }
         (void)owner_->client_->call(c.tool, c.arguments, std::move(spec));
     }
 
@@ -146,10 +161,30 @@ void ProjectController::setManualOnly(bool on) {
     store_->prefs.manualOnly = on;
 }
 
+bool ProjectController::keepForAfterSave(std::function<void()> request) {
+    if (!saving()) {
+        return false;
+    }
+    writing_.then = std::move(request); // the newest request is the one the person means
+    return true;
+}
+
+void ProjectController::serviceWriting() {
+    if (!saving() || !writing_.ticket->finished) {
+        return;
+    }
+    Writing w = std::exchange(writing_, {});
+    const bool saved = w.ticket->error.empty();
+    w.done(saved ? std::move(w.outcome) : CallOutcome::failure("UNAVAILABLE", w.ticket->error));
+    if (saved && w.then) {
+        w.then();
+    }
+}
+
 SessionFacts ProjectController::sessionFacts() const {
     SessionFacts f;
     f.projectOpen = store_->session.projectOpen();
-    f.dirty = store_->session.dirty();
+    f.dirty = hooks_.dirtyNow ? f.projectOpen && hooks_.dirtyNow() : store_->session.dirty();
     f.projectName = stemOf(store_->session.project.file);
     f.hasAudio = projectState_.is_object() && projectState_.value("hasAudio", false);
     return f;
@@ -182,6 +217,9 @@ bool ProjectController::allow(const fs::path& folder, const char* what) {
 }
 
 bool ProjectController::newProject(NewProjectRequest request) {
+    if (keepForAfterSave([this, request] { (void)newProject(request); })) {
+        return true;
+    }
     if (runner_.busy() || !allow(request.location, "create the project")) {
         return false;
     }
@@ -204,6 +242,9 @@ fs::path ProjectController::suggestedLocation() const {
 }
 
 bool ProjectController::open(const fs::path& file, bool example) {
+    if (keepForAfterSave([this, file, example] { (void)open(file, example); })) {
+        return true;
+    }
     const bool isEx = example || isExample(file);
     // ADR-2666: a project the person opens (Open..., Recent, a file handed to Studio) may live anywhere, now that there
     // is no projects folder to read from (ADR-2660). Its folder is granted to the person's session, as New Project's
@@ -258,7 +299,12 @@ bool ProjectController::openRecent(const fs::path& file) {
     return open(file);
 }
 
-bool ProjectController::close() { return start(makeCloseFlow(sessionFacts()), "close"); }
+bool ProjectController::close() {
+    if (keepForAfterSave([this] { (void)close(); })) {
+        return true;
+    }
+    return start(makeCloseFlow(sessionFacts()), "close");
+}
 
 void ProjectController::sayOnce(std::string text) {
     store_->notify({.severity = Severity::Warning,
@@ -285,6 +331,9 @@ bool ProjectController::refuseSave() {
 }
 
 bool ProjectController::save() {
+    if (keepForAfterSave([this] { (void)save(); })) {
+        return true;
+    }
     if (refuseSave()) {
         return false;
     }
@@ -320,6 +369,9 @@ ProjectController::Autosave ProjectController::autosave() {
 }
 
 bool ProjectController::saveAs(const fs::path& location, const std::string& name) {
+    if (keepForAfterSave([this, location, name] { (void)saveAs(location, name); })) {
+        return true;
+    }
     if (refuseSave() || !allow(location, "save the project")) {
         return false;
     }
@@ -644,6 +696,7 @@ void ProjectController::finished(const FlowStep& step) {
 }
 
 void ProjectController::service() {
+    serviceWriting();
     const SessionSlice& s = store_->session;
     if (!s.known) {
         return;

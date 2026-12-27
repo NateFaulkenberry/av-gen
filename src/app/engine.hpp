@@ -5,6 +5,7 @@
 // read the Scene / parameters. Two modes (ADR-012): Live (audio device is the clock, analysis
 // runs on a thread) and Offline (fixed-step clock, analysis precomputed and indexed by time).
 
+#include "app/save_ticket.hpp"
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
 #include "analysis/analysis_runner.hpp"
@@ -280,6 +281,17 @@ public:
     // complete session. Paths are written relative to the project file. ----
     [[nodiscard]] Result<void> saveProject(const std::filesystem::path& path);
 
+    // A person's Save, written off the frame. `beginSave` takes what `saveProject` would write now and hands it to a
+    // thread of its own; nothing says saved until `finishSave` finds the files renamed into place. Every other writer
+    // and reader of the project's files finishes a pending save first.
+    // Null: saved before returning (a save that does more than write: the scene moving into another folder).
+    [[nodiscard]] Result<std::shared_ptr<const SaveTicket>> beginSave(const std::filesystem::path& path);
+    [[nodiscard]] bool savePending() const { return pendingSave_ != nullptr; }
+    [[nodiscard]] bool saveWritten() const; // the thread is done: finishSave will not wait
+    void finishSave();                      // waits, then adopts or puts back; nothing to do when none is pending
+    [[nodiscard]] std::shared_ptr<const SaveTicket> pendingSaveTicket() const;
+    // For tests: on the writing thread, before anything is renamed; an error returned fails the save there.
+    std::function<std::string()> beforeSaveRenameForTest;
     // What a save records against the scene file: the live side, taken on the engine's thread. Comparing it with the file
     // (`addSceneOverlays`) needs no engine, so an autosave does that, and reads the file, on its own thread.
     struct SceneLive {
@@ -2155,6 +2167,11 @@ private:
     // `projectDocument`'s body; `forCopy` is writeProjectCopy's: a scene edited as a document is carried inline,
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     // With `live`, the scene comparison is left to the caller: its live side is put there and no scene file is read.
+    struct PendingSave;
+    std::unique_ptr<PendingSave> pendingSave_;
+    // saveComposition with the writing given to `write`: the same rebasing and the same adoption either way.
+    [[nodiscard]] Result<void> saveCompositionThrough(const std::filesystem::path& path,
+                                                      const std::function<Result<void>(const scene::Composition&)>& write);
     [[nodiscard]] nlohmann::json projectDocumentImpl(const std::filesystem::path& path, bool forCopy,
                                                      SceneLive* live = nullptr);
     std::uint64_t audioGeneration_ = 0; // ADR-2164: bumped whenever the audio arrangement is replaced

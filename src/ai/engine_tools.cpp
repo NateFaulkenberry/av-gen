@@ -1999,8 +1999,23 @@ void registerParameterTools(ToolRegistry& registry) {
                                       "the scene was edited and must be written beside the project; "
                                       "move that file, or project.save_as {path, ifExists: \"overwrite\"}");
             }
-            if (auto r = engine.saveProject(file); !r) {
+            bool pending = false;
+            if (ctx.saveOffFrame()) {
+                auto ticket = engine.beginSave(file);
+                if (!ticket) {
+                    return ToolResult::failure(ToolErrorCode::Unavailable, ticket.error().message);
+                }
+                pending = *ticket != nullptr;
+            } else if (auto r = engine.saveProject(file); !r) {
                 return ToolResult::failure(ToolErrorCode::Unavailable, r.error().message);
+            }
+            if (pending) {
+                return ToolResult::ok(json{{"file", file.string()},
+                                           {"exists", true},
+                                           {"bytes", 0},
+                                           {"scene", savedSceneJson(sceneFile)},
+                                           {"pending", true}},
+                                      fmt::format("saving {}", file.filename().string()));
             }
             return ToolResult::ok(
                 json{{"file", file.string()},

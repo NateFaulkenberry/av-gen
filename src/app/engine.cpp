@@ -2089,6 +2089,12 @@ Result<void> Engine::installComposition(std::unique_ptr<scene::Composition> comp
 }
 
 Result<void> Engine::saveComposition(const std::filesystem::path& path) {
+    finishSave();
+    return saveCompositionThrough(path, [&](const scene::Composition& comp) { return comp.saveFile(path); });
+}
+
+Result<void> Engine::saveCompositionThrough(const std::filesystem::path& path,
+                                            const std::function<Result<void>(const scene::Composition&)>& write) {
     auto* comp = composition();
     if (comp == nullptr) {
         return fail("the current scene is not a composition (use New Composition or add a node first)");
@@ -2118,7 +2124,7 @@ Result<void> Engine::saveComposition(const std::filesystem::path& path) {
     if (!rigPath.empty()) {
         comp->rebaseLightRigPath(registry_.relativise(registry_.resolve(rigPath)));
     }
-    if (auto r = comp->saveFile(path); !r) {
+    if (auto r = write(*comp); !r) {
         return r;
     }
     if (!environmentPath_.empty()) {
@@ -2260,6 +2266,7 @@ Result<void> Engine::loadFile(const std::filesystem::path& path) try {
 }
 
 Engine::~Engine() {
+    finishSave(); // a person's save is never dropped
     liveFeeds_.reset(); // ADR-1580: reads `channels_`
     channels_.reset(); // ADR-1521: reads the input's streams
     runner_.reset();

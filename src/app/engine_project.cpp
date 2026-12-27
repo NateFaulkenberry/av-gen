@@ -31,6 +31,7 @@
 #include "core/phase_profiler.hpp"
 #include "core/interaction_latency.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -1793,7 +1794,213 @@ void Engine::adoptRecovered(const std::filesystem::path& project) {
     projectBaselineValid_ = false;
 }
 
+// What the writing thread owns: it reads nothing of the engine's.
+struct Engine::PendingSave {
+    std::shared_ptr<SaveTicket> ticket = std::make_shared<SaveTicket>();
+    std::thread thread;
+    std::atomic<bool> done{false};
+    std::shared_ptr<FileGuard> guard;
+    std::function<std::string()> hold;
+    std::filesystem::path project;
+    std::filesystem::path scene; // the scene file this save writes; empty: none
+    nlohmann::json sceneDocument, projectDocument;
+    SceneLive live;
+    std::filesystem::path compareWith; // the scene file the project's lists are compared with when none is written
+    std::filesystem::file_time_type projectAt{}, sceneAt{};
+    std::uint64_t revision = 0;
+    std::uint64_t generation = 0;
+    std::string error;
+    // To put back when the write fails.
+    std::filesystem::path compositionPath;
+    SceneDocumentEdit sceneEdit;
+    bool sceneFileAhead = false;
+
+    static std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) {
+        std::error_code ec;
+        const auto at = std::filesystem::last_write_time(file, ec);
+        return ec ? std::filesystem::file_time_type::min() : at;
+    }
+    void write() {
+        nlohmann::json onDisk;
+        if (scene.empty() && !compareWith.empty()) {
+            const std::string name = compareWith.filename().string();
+            std::ifstream in(compareWith);
+            const bool there = static_cast<bool>(in);
+            if (there) {
+                onDisk = nlohmann::json::parse(in, nullptr, false);
+            }
+            if (!onDisk.is_object()) {
+                // sceneFileProblem's words, and saveProject's.
+                const std::string why =
+                    there ? fmt::format("its scene file '{}' cannot be read as a scene", name)
+                          : fmt::format("its scene file '{}' is missing from '{}'", name,
+                                        normalAbsolute(compareWith).parent_path().string());
+                error = fmt::format("The project was not saved, and nothing was changed: {}. Save As writes the scene "
+                                    "that is open to a new project.",
+                                    why);
+                return;
+            }
+        }
+        if (live.present) {
+            addSceneOverlays(projectDocument, live, scene.empty() ? onDisk : sceneDocument);
+        }
+        std::string sceneText;
+        if (!scene.empty()) {
+            sceneText = sceneDocument.dump(2) + "\n";
+            // The project records the scene file's size and hash: those of the one written with it.
+            const nlohmann::json::json_pointer at("/assets/scene/path");
+            if (projectDocument.contains(at) && projectDocument.at(at).is_object()) {
+                projectDocument.at(at)["size"] = sceneText.size();
+                projectDocument.at(at)["sha256"] = sha256Hex(std::string_view(sceneText));
+            }
+        }
+        const std::string projectText = projectDocument.dump(2) + "\n";
+        std::filesystem::path sceneTemp, projectTemp;
+        const auto discard = [&] {
+            std::error_code ec;
+            std::filesystem::remove(sceneTemp, ec);
+            std::filesystem::remove(projectTemp, ec);
+        };
+        if (!scene.empty()) {
+            auto staged = api::stageFileFlushed(scene, sceneText);
+            if (!staged) {
+                error = fmt::format("cannot write scene file '{}': {}", scene.string(), staged.error().message);
+                return;
+            }
+            sceneTemp = *staged;
+        }
+        auto staged = api::stageFileFlushed(project, projectText);
+        if (!staged) {
+            error = staged.error().message;
+            discard();
+            return;
+        }
+        projectTemp = *staged;
+        if (hold) {
+            if (error = hold(); !error.empty()) {
+                discard();
+                return;
+            }
+        }
+        const std::lock_guard files(guard->mutex);
+        if (writtenAt(project) != projectAt || (!scene.empty() && writtenAt(scene) != sceneAt)) {
+            error = "the project file was changed by something else while it was being saved";
+            discard();
+            return;
+        }
+        std::error_code ec;
+        if (!scene.empty()) {
+            std::filesystem::rename(sceneTemp, scene, ec);
+        }
+        if (!ec) {
+            std::filesystem::rename(projectTemp, project, ec);
+        }
+        if (ec) {
+            error = fmt::format("cannot write '{}': {}", project.string(), ec.message());
+            discard();
+            return;
+        }
+        ++guard->writes;
+    }
+};
+
+bool Engine::saveWritten() const { return pendingSave_ != nullptr && pendingSave_->done.load(); }
+
+std::shared_ptr<const Engine::SaveTicket> Engine::pendingSaveTicket() const {
+    return pendingSave_ != nullptr ? pendingSave_->ticket : nullptr;
+}
+
+Result<std::shared_ptr<const Engine::SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
+    finishSave();
+    const auto sceneFile = sceneFileForSave(path, false);
+    if (!sceneFile.empty()) {
+        std::error_code ec;
+        const bool ownFile = !compositionPath_.empty() && (normalAbsolute(compositionPath_) == sceneFile ||
+                                                           std::filesystem::equivalent(compositionPath_, sceneFile, ec));
+        if (!ownFile && std::filesystem::exists(sceneFile, ec)) {
+            return fail("the scene must be written to '{}' and a different file is already there", sceneFile.string());
+        }
+        if (std::filesystem::weakly_canonical(compositionPath_, ec).parent_path() !=
+            std::filesystem::weakly_canonical(sceneFile, ec).parent_path()) {
+            if (auto r = saveProject(path); !r) {
+                return std::unexpected(r.error());
+            }
+            return std::shared_ptr<const SaveTicket>{};
+        }
+    }
+    if (path != projectPath_) {
+        if (auto r = saveProject(path); !r) {
+            return std::unexpected(r.error());
+        }
+        return std::shared_ptr<const SaveTicket>{};
+    }
+    const std::lock_guard files(fileGuard_->mutex);
+    ++fileGuard_->writes; // an autosave in flight is now older than what is being saved
+    auto save = std::make_unique<PendingSave>();
+    save->guard = fileGuard_;
+    save->hold = beforeSaveRenameForTest;
+    save->project = path;
+    save->compositionPath = compositionPath_;
+    save->sceneEdit = sceneEdit_;
+    save->sceneFileAhead = sceneFileAhead_;
+    save->projectAt = PendingSave::writtenAt(path);
+    if (!sceneFile.empty()) {
+        save->scene = sceneFile;
+        save->sceneAt = PendingSave::writtenAt(sceneFile);
+        if (auto r = saveCompositionThrough(sceneFile,
+                                            [&](const scene::Composition& comp) -> Result<void> {
+                                                save->sceneDocument = comp.toJson();
+                                                return {};
+                                            });
+            !r) {
+            return std::unexpected(r.error());
+        }
+    } else if (composition() != nullptr) {
+        save->compareWith = compositionPath_;
+    }
+    save->projectDocument = projectDocumentImpl(path, false, &save->live);
+    save->revision = revisions_.project;
+    save->generation = projectGeneration_;
+    PendingSave* job = save.get();
+    pendingSave_ = std::move(save);
+    job->thread = std::thread([job] {
+        try {
+            job->write();
+        } catch (const std::exception& e) {
+            log::warn("save: the writing thread stopped: {}", e.what());
+            job->error = "the project could not be turned into a file";
+        }
+        job->done = true;
+    });
+    return std::shared_ptr<const SaveTicket>(job->ticket);
+}
+
+void Engine::finishSave() {
+    if (pendingSave_ == nullptr) {
+        return;
+    }
+    const std::unique_ptr<PendingSave> save = std::move(pendingSave_);
+    save->thread.join();
+    if (!save->error.empty()) {
+        log::error("save project: {}", save->error);
+        if (save->generation == projectGeneration_ && !save->scene.empty()) {
+            // The files are the old ones: the next save writes the scene again.
+            compositionPath_ = save->compositionPath;
+            sceneEdit_ = std::move(save->sceneEdit);
+            sceneFileAhead_ = true;
+        }
+    } else if (save->generation == projectGeneration_) {
+        projectPath_ = save->project;
+        projectBaseline_ = std::move(save->projectDocument);
+        projectBaselineValid_ = true;
+        revisions_.savedAt = save->revision; // edits made while it was written are still unsaved
+    }
+    save->ticket->error = save->error;
+    save->ticket->finished = true;
+}
+
 Result<void> Engine::saveProject(const std::filesystem::path& path) {
+    finishSave();
     const std::lock_guard files(fileGuard_->mutex);
     ++fileGuard_->writes;
     if (const auto sceneFile = sceneFileForSave(path, false); !sceneFile.empty()) {
@@ -1931,6 +2138,7 @@ void Engine::rewriteProjectFiles(const std::function<std::optional<std::filesyst
 // (`project.diff_saved`). The attribution rule above is unchanged and is applied only to a difference the
 // counters did not record -- an editor write that bypassed the edit history, or the engine's own drift.
 SavedComparison Engine::compareWithSaved(UnrecordedChange unrecorded) {
+    finishSave();
     SavedComparison out;
     if (!projectBaselineValid_) {
         return out; // nothing has been opened or saved: nothing to lose
@@ -2236,6 +2444,7 @@ void Engine::applyTransportBlock(const nlohmann::json* blockJson) {
 }
 
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
+    finishSave();
     // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.
     {
         const std::lock_guard files(fileGuard_->mutex);
@@ -3348,6 +3557,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
 }
 
 void Engine::newProject() {
+    finishSave();
     ++projectGeneration_; // ADR-1390
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170
     directingPlans_.clear();

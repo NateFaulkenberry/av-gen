@@ -18,6 +18,7 @@
 
 #include "app/examples.hpp"
 #include "app/recent_files.hpp"
+#include "app/save_ticket.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/app_state.hpp"
 #include "ui/studio/home_model.hpp"
@@ -43,6 +44,12 @@ struct ProjectHooks {
     std::function<void(const std::filesystem::path&)> becameCurrent;
     // Before project.save / project.save_as: write Studio's own project-owned state into the engine (the outputs).
     std::function<void()> beforeWrite;
+    // The person's Save is written off the frame: asked for just before `project.save`, and then the save in flight
+    // (null when it was written at once).
+    std::function<void()> saveOffFrame;
+    std::function<std::shared_ptr<const app::SaveTicket>()> saveInFlight;
+    // Whether the project has unsaved changes right now, read from the engine: the session info trails a save by a poll.
+    std::function<bool()> dirtyNow;
     // "Describe it now": the description goes to Create's composer (A2). Optional.
     std::function<void(const std::string&)> initialPrompt;
     // Who else could have closed the project ("the assistant" while it has a task), or "" when nobody else did.
@@ -157,6 +164,9 @@ public:
     // ---- each frame ----
     void service();
     [[nodiscard]] bool busy() const { return runner_.busy(); }
+    // The person's Save is being written. Close, open, new and another save asked for now are kept, and carried out
+    // when it has finished; a save that fails drops them and says why.
+    [[nodiscard]] bool saving() const { return writing_.ticket != nullptr; }
     [[nodiscard]] AppState appState(bool compiling = false) const;
     [[nodiscard]] HomeModel home(ExampleFilter filter) const;
     [[nodiscard]] const std::vector<app::ExampleInfo>& examples() const { return examples_; }
@@ -192,6 +202,16 @@ private:
     ProjectSettings settings_;
     ProjectHooks hooks_;
     std::shared_ptr<bool> alive_;
+    struct Writing {
+        std::shared_ptr<const app::SaveTicket> ticket;
+        std::function<void(CallOutcome)> done; // the flow's, told when the files are there
+        CallOutcome outcome;
+        std::function<void()> then;
+    };
+    Writing writing_;
+    // True when `request` was kept for after the save in flight.
+    bool keepForAfterSave(std::function<void()> request);
+    void serviceWriting();
     std::unique_ptr<Port> port_;
     FlowRunner runner_;
 
