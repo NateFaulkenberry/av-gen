@@ -311,7 +311,7 @@ void PerformWorkspace::drawHeader() {
     }
 }
 
-// ADR-3343: Start is a click. Stop takes the picture off the audience's screen, so it is held, as leaving by the keys is.
+// ADR-3343: Start and Stop are each a click.
 void PerformWorkspace::drawProjectionButton(float width) {
     if (!host.projecting || !host.startProjection || !host.stopProjection) {
         return;
@@ -321,19 +321,8 @@ void PerformWorkspace::drawProjectionButton(float width) {
     ImGui::BeginDisabled(!active && !usable);
     const bool clicked = projectionButton(active, ImVec2(width, 0.0f));
     ImGui::EndDisabled();
-    const bool held = active && ImGui::IsItemActive();
-    const ImVec2 from = ImGui::GetItemRectMin();
-    const ImVec2 to = ImGui::GetItemRectMax();
-    if (stopProjectionHold_.update(held, dt_)) {
-        host.stopProjection();
-        return;
-    }
-    if (stopProjectionHold_.holding()) {
-        const float x = from.x + (to.x - from.x) * static_cast<float>(stopProjectionHold_.progress());
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(from.x, to.y - 3.0f), ImVec2(x, to.y), IM_COL32_WHITE);
-    }
-    if (clicked && !active) {
-        host.startProjection();
+    if (clicked) {
+        active ? host.stopProjection() : host.startProjection();
     }
 }
 

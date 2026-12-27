@@ -353,15 +353,6 @@ void addPerformTests(std::vector<TestDef>& out) {
             return StepResult::done(fmt::format("{:.1f} ms", d.worstFrameMs()));
         };
     };
-    const auto holdStop = [](Driver& d) {
-        const Item* stop = d.find(in(kPerform, "Stop projection"));
-        if (stop == nullptr) {
-            return d.projecting() ? StepResult::fail("no Stop projection button") : StepResult::done();
-        }
-        const float x = (stop->rect.x0 + stop->rect.x1) * 0.5f;
-        const float y = (stop->rect.y0 + stop->rect.y1) * 0.5f;
-        return d.drag(x, y, x, y, 120);
-    };
     const auto leaveShow = [](Driver& d) {
         if (d.anyModal()) {
             return d.click(in("###perform.rides", "Keep These Values"));
@@ -379,7 +370,7 @@ void addPerformTests(std::vector<TestDef>& out) {
         T("perform.projection", "perform", "The projection starts and stops from inside a show, and the show goes on")
             .screen("Perform")
             .component("Start projection")
-            .expect("Start opens the projection Show setup opens; a tap on Stop does nothing and holding it closes the "
+            .expect("Start opens the projection Show setup opens; one tap on Stop closes the "
                     "window; the show stays on, the camera is the film's and the Output picture returns; Show setup "
                     "shows the same state; holding the leave chord works from the projection window")
             .tag("real-input")
@@ -413,18 +404,14 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return p.width > 0 && p.height > 0 ? std::nullopt : std::optional<std::string>("an empty picture");
             })
             .capture("perform-projecting")
-            .click("tap Stop", in(kPerform, "Stop projection"))
-            .frames("settle", 20)
-            .check("a tap does not stop it", [](Driver& d) -> std::optional<std::string> {
-                return d.projecting() ? std::nullopt : std::optional<std::string>("a single click stopped the projection");
-            })
             .step("time the closing", watchFrames)
-            .step("hold Stop", holdStop)
-            .frames("closed", 30)
-            .step("the closing", worstFrame("closing the projection"))
-            .check("it stopped", [](Driver& d) -> std::optional<std::string> {
-                return d.projecting() ? std::optional<std::string>("holding Stop left the projection open") : std::nullopt;
+            .click("tap Stop", in(kPerform, "Stop projection"))
+            .frames("closed", 10)
+            .check("one tap stopped it", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::optional<std::string>("a click on Stop left the projection open") : std::nullopt;
             })
+            .frames("after", 20)
+            .step("the closing", worstFrame("closing the projection"))
             .check("the show is still on", stillOn)
             .waitFor("the Output picture is back", [](Driver& d) { return d.outputPicture().shown; }, "the Output picture")
             .check("the same camera", [](Driver& d) -> std::optional<std::string> {

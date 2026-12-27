@@ -131,7 +131,6 @@ private:
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;
     studio::HeldChord chord_;
-    studio::HeldChord stopProjectionHold_; // Stop takes the hold leaving takes
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;
     bool live_ = false;
