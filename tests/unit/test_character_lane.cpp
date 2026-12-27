@@ -13,6 +13,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -333,6 +335,94 @@ TEST_CASE("two characters made together, and the scene records that their hands 
     CHECK(hands[0].state == contact::State::Touched);
     CHECK(hands[0].begin == 1.0137 + 0.5);
     CHECK(hands[0].gap < 0.001f);
+    d.tidy();
+}
+
+TEST_CASE("a thing that is carried is one contact, from the first touch to the last", "[ai][character][contact][adr3254]") {
+    Desk d("carried");
+    // Swings round with it between the touches, away from where it lay, and comes back.
+    d.pose = [](double t) {
+        Stander s;
+        const double x = std::clamp((t - 0.5) / 1.0, 0.0, 1.0);
+        s.yaw = -0.8f * static_cast<float>(std::sin(3.14159265358979 * x) * std::sin(3.14159265358979 * x));
+        return stand(s);
+    };
+    OK(d.inspect());
+    // The made-up hand is a box 6 cm across: the thing's near side is 3 cm before its middle.
+    const glm::vec3 hand = placesOf(stand(Stander{}))[biped::HandR];
+    const json here{{"at", {hand.x, hand.z + 0.13}}, {"size", {0.2, 0.2, 0.2}}, {"up", hand.y - 0.1}};
+    json p = Desk::performance();
+    p["poses"] = json::array();
+    for (const auto& [at, meeting] : std::vector<std::pair<double, std::string>>{{0.2, "take"}, {0.4, "take"}, {1.6, "leave"}, {1.8, "leave"}}) {
+        p["poses"].push_back({{"at", at}, {"hands", {{"R", {{"meet", meeting}}}}}});
+    }
+    p["poses"].insert(p["poses"].begin(), json{{"at", 0}});
+    const auto meet = [&](double from, double to, const char* thing) {
+        return json{{"from", from}, {"to", to}, {"hands", {"body.R", thing}}, {"point", {hand.x, hand.y, hand.z + 0.03}}, {"normal", {0, 0, 1}}};
+    };
+    const auto build = [&](const char* name, const json& performance, const json& meets) {
+        OK(d.call("performance.build", {{"name", name}, {"cast", {{"body", performance}}}, {"place", {{"body", {{"at", {0, 0}}}}}}, {"things", {{"here", here}, {"there", here}}}, {"meets", meets}}));
+    };
+    build("fetch", p, {{"take", meet(0.2, 0.4, "here")}, {"leave", meet(1.6, 1.8, "there")}});
+    const auto actor = [&](const char* name, const json& more) {
+        json a{{"character", "body"}, {"name", name}, {"take", 1}, {"node", "one"}, {"start", 1.0}, {"things", {{"here", "box"}, {"there", "box"}}}};
+        a.update(more);
+        return d.call("performance.actor", a);
+    };
+    const auto contacts = [](const api::CallResult& r) { return r.result.at("actor").at("clips")[0].at("contacts"); };
+
+    // Two touches of a wall are two touches.
+    const auto touched = actor("fetch", json::object());
+    OK(touched);
+    REQUIRE(contacts(touched).size() == 2);
+    CHECK_FALSE(contacts(touched)[0].contains("carry"));
+
+    const auto carried = actor("fetch", {{"carry", {"box"}}});
+    OK(carried);
+    REQUIRE(contacts(carried).size() == 1);
+    const json one = contacts(carried)[0];
+    CHECK(one.at("carry") == true);
+    CHECK(one.at("from") == 0.2);
+    CHECK(one.at("to") == 1.8);
+    const json first = contacts(touched)[0].at("from") == 0.2 ? contacts(touched)[0] : contacts(touched)[1];
+    CHECK(one.at("point") == first.at("point"));
+    CHECK(one.at("joint") == first.at("joint"));
+
+    // Only what is named is carried.
+    const auto other = actor("fetch", {{"things", {{"here", "box"}, {"there", "shelf"}}}});
+    OK(other);
+    CHECK(contacts(other).size() == 2);
+    NO(actor("fetch", {{"things", {{"here", "box"}, {"there", "shelf"}}}, {"carry", {"box"}}}), "touches 'box' only once");
+    NO(actor("fetch", {{"carry", {"lamp"}}}), "no hand touches 'lamp'");
+    NO(actor("fetch", {{"carry", "box"}}), "`carry` is not a list");
+    NO(actor("fetch", {{"carry", {3}}}), "`carry` is not a list");
+
+    // In the scene it goes with the hand and comes back with it.
+    OK(d.call("performance.publish", {{"character", "body"}, {"name", "fetch"}}));
+    app::Engine engine{app::EngineMode::Offline};
+    const json box{{"name", "box"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"position", {hand.x, hand.y, hand.z + 0.13}},
+                   {"procedural", {{"source", {{"kind", "box"}, {"size", {0.2, 0.2, 0.2}}}}, {"distribution", {{"kind", "single"}}}}}};
+    const json body{{"name", "one"}, {"kind", "gltf"}, {"asset", (d.project / "art/out/body_performance.glb").string()}, {"animation", {{"state", "Idle"}, {"cullDistance", 0.0}}}};
+    REQUIRE(engine.setCompositionJson(json{{"format", "avgen-scene"}, {"version", 1}, {"name", "carried"}, {"nodes", {body, box}}}).has_value());
+    json without = carried.result.at("actor");
+    without["clips"][0]["blend"] = 0.0;
+    const auto piece = seq::Sequence::fromJson(json{{"duration", 4.0}, {"actors", {without}}});
+    REQUIRE(piece.has_value());
+    REQUIRE(engine.setSequence(*piece).has_value());
+    const auto place = [&] { return glm::vec3(engine.composition()->nodeWorldTransform(*engine.composition()->findNode("box")).matrix()[3]); };
+    glm::vec3 begun{0.0f};
+    glm::vec3 mid{0.0f};
+    for (int f = 0; f <= 210; ++f) {
+        engine.update(FrameTime{f / 60.0, f == 0 ? 0.0 : 1.0 / 60.0, static_cast<std::uint64_t>(f)});
+        if (f == 60) {
+            begun = place();
+        }
+        if (f == 120) {
+            mid = place();
+        }
+    }
+    CHECK(glm::length(mid - begun) > 0.1f);
+    CHECK(glm::length(place() - begun) < 0.002f);
     d.tidy();
 }
 

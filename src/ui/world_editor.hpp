@@ -408,7 +408,8 @@ private:
         glm::vec3 position{0.0f};
         glm::vec3 rotation{0.0f}; // Euler degrees, the parameter's own units
         glm::vec3 scale{1.0f};
-        glm::vec3 worldPosition{0.0f};
+        glm::vec3 worldPosition{0.0f}; // as drawn
+        glm::vec3 placedApart{0.0f};   // from there to where it is placed: not zero while a hand has it (ADR-3254)
     };
     std::vector<StartTransform> startTransforms_;
 

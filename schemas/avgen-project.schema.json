@@ -1958,6 +1958,10 @@
                       "description": "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes them, on one of the two actors.",
                       "items": {
                         "properties": {
+                          "carry": {
+                            "description": "With a node: from the touch until `to` the thing goes with the joint, and stays where that leaves it.",
+                            "type": "boolean"
+                          },
                           "from": {
                             "type": "number"
                           },
@@ -1979,7 +1983,7 @@
                             "type": "number"
                           },
                           "with": {
-                            "description": "The other: actor (its id), joint and point.",
+                            "description": "The other: actor (its id), joint and point; or node, a thing of the scene.",
                             "type": "object"
                           }
                         },

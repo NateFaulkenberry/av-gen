@@ -40,6 +40,7 @@
 #include "core/log.hpp"
 #include "core/vortex.hpp"
 #include "core/wind.hpp"
+#include "params/limited.hpp"
 #include "params/serialization.hpp"
 #include "world/effects/distortion_frame.hpp"
 #include "world/effects/effect_params.hpp"
@@ -5617,29 +5618,23 @@ class TimelineTransformAutomation final : public world::HistoryAutomation {
 public:
     explicit TimelineTransformAutomation(const params::Timeline& timeline) : timeline_(timeline) {}
 
-    [[nodiscard]] bool transformDelta(const params::IParameter& param, double seconds,
-                                      glm::vec3& delta) const override {
+    [[nodiscard]] bool transformOfBase(const params::IParameter& param, double seconds, glm::vec3& out) const override {
         if (!timeline_.enabled) {
             return false;
         }
         bool any = false;
-        delta = glm::vec3(0.0f);
         const std::size_t count = std::min<std::size_t>(param.componentCount(), 3);
+        for (std::size_t c = 0; c < count; ++c) {
+            out[static_cast<int>(c)] = param.baseComponent(c);
+        }
         for (const params::Track& track : timeline_.tracks()) {
             if (!track.enabled || track.param != &param || track.timeBase != params::TimeBase::Seconds) {
                 continue;
             }
             const params::KeyValue value = track.evaluate(seconds);
             const auto apply = [&](std::size_t c, float v) {
-                const float base = param.baseComponent(c);
-                const float current = base + delta[static_cast<int>(c)];
-                float next = current;
-                switch (track.mode) {
-                case params::TrackMode::Replace: next = v; break;
-                case params::TrackMode::Add: next = current + v; break;
-                case params::TrackMode::Multiply: next = current * v; break;
-                }
-                delta[static_cast<int>(c)] = next - base;
+                float& now = out[static_cast<int>(c)];
+                now = params::limited(param, c, params::applyTrackMode(track.mode, now, v)); // as `Timeline::apply` sets it
             };
             if (track.component >= 0) {
                 if (static_cast<std::size_t>(track.component) < count) {

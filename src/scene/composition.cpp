@@ -5621,16 +5621,32 @@ void Composition::markCameraCut() {
 Transform Composition::automatedWorldTransform(const CompositionNode& node, const world::HistoryAutomation& automation,
                                                double seconds) const {
     const auto localOf = [&](const CompositionNode& n) {
-        Transform t = nodeTransform(n);
-        glm::vec3 delta(0.0f);
-        if (n.positionParam != nullptr && automation.transformDelta(*n.positionParam, seconds, delta)) {
-            t.position = n.positionParam->value() + delta;
+        Transform t = nodeUncarriedTransform(n);
+        const auto at = [&](const auto* param, glm::vec3& value) {
+            glm::vec3 to = param != nullptr ? param->value() : value;
+            if (param == nullptr || !automation.transformAt(*param, seconds, to)) {
+                return false; // as it is, with all that is added to it
+            }
+            value = to;
+            return true;
+        };
+        glm::vec3 degrees(0.0f);
+        (void)at(n.positionParam, t.position);
+        (void)at(n.scaleParam, t.scale);
+        if (at(n.rotationParam, degrees)) {
+            t.rotation = quatFromEulerDegrees(degrees);
         }
-        if (n.rotationParam != nullptr && automation.transformDelta(*n.rotationParam, seconds, delta)) {
-            t.rotation = quatFromEulerDegrees(n.rotationParam->value() + delta);
-        }
-        if (n.scaleParam != nullptr && automation.transformDelta(*n.scaleParam, seconds, delta)) {
-            t.scale = n.scaleParam->value() + delta;
+        if (const Carry* const carry = carryOf(n.name, seconds)) { // ADR-3254
+            Place place = carry->left;
+            if (seconds < carry->to) {
+                if (const CompositionNode* const body = findNode(carry->who.node)) {
+                    if (const std::optional<Place> hand = handAt(carry->who, carry->clip, seconds, automatedWorldTransform(*body, automation, seconds))) {
+                        place = {hand->position + hand->rotation * carry->grip.position, hand->rotation * carry->grip.rotation};
+                    }
+                }
+            }
+            const CompositionNode* const parent = n.parent.empty() ? nullptr : findNode(n.parent);
+            t = putAt(t, place, parent != nullptr ? automatedWorldTransform(*parent, automation, seconds) : Transform{});
         }
         return t;
     };
@@ -8517,6 +8533,17 @@ void Composition::updateCloudWakes() {
 }
 
 Transform Composition::nodeTransform(const CompositionNode& node) const {
+    const Transform t = nodeUncarriedTransform(node);
+    for (const auto& [name, place] : carriedNow_) { // ADR-3254
+        if (name == node.name) {
+            const CompositionNode* const parent = node.parent.empty() ? nullptr : findNode(node.parent);
+            return putAt(t, place, parent != nullptr ? nodeWorldTransform(*parent) : Transform{});
+        }
+    }
+    return t;
+}
+
+Transform Composition::nodeUncarriedTransform(const CompositionNode& node) const {
     Transform t = node.transform;
     if (node.positionParam != nullptr) {
         t.position = node.positionParam->value();
@@ -10553,6 +10580,7 @@ void Composition::update(const FrameTime& time) {
     if (cameraOrbitSpeed_ != nullptr) {
         cameraAngle_ += cameraOrbitSpeed_->value() * dt;
     }
+    placeCarried(currentTime_);  // ADR-3254: before anything asks where a thing is
     cameraCutThisFrame_ = false; // ADR-912: `applyParameters` says whether this frame is a cut
     applyParameters();
     // ADR-346: after `applyParameters`, not before it. The day/night cycle asks for the map swap
@@ -10575,9 +10603,17 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
-    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited()) {
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited() || carryTracksEdited()) {
         prepareContacts();
         contactsSettled_ = true;
+        if (carriedSerial_ != carriesSerial_ && !carryRetry_) { // ADR-3254: what is carried is known only now; the frame is made again with it
+            carryRetry_ = true;
+            FrameTime again = time;
+            again.deltaTime = 0.0;
+            update(again);
+            carryRetry_ = false;
+            return;
+        }
     }
     if (contacts_ != nullptr) {
         recordContacts(time.renderTime, nullptr);

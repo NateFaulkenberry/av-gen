@@ -80,7 +80,9 @@ void rootEntries(std::vector<TypingEntry>& e) {
                   {"contacts", arrayOf(open({{"from", number()}, {"to", number()}, {"joint", string()},
                                              {"point", arrayOf(number(), "Where on the joint, in its own space.")},
                                              {"part", string("What contact answers call it; absent, from the joint's name.")},
-                                             {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point.")}}),
+                                             {"with", described(json{{"type", "object"}}, "The other: actor (its id), joint and point; or node, a thing of the scene.")},
+                                             {"carry", described(json{{"type", "boolean"}},
+                                                                 "With a node: from the touch until `to` the thing goes with the joint, and stays where that leaves it.")}}),
                                        "Contacts the clip was made to make, in the clip's own seconds. performance.actor writes "
                                        "them, on one of the two actors.")}}),
             "One clip on a moving body's track.");

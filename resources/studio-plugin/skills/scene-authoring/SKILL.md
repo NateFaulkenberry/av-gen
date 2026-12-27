@@ -286,6 +286,16 @@ crowd and shot; do not key lights or particles to single steps by hand.
   Rules answer it: `{"name": "wakes", "when": {"kind": "hand", "with": "plant"}, "do": [{"pulse": {"parameter": "nodes/{other}/emissiveBoost",
   "amount": 2}}, {"burst": {"look": "spores"}}]}`. It does not move the hand: when it did not touch, `contact.explain` with the
   character and the `target` says how many centimetres were missing, and where. Move one of the two by that much.
+- To have the character pick a thing up, carry it and put it down, add `"carry": true` to that contact. From `from` to `to` the thing goes
+  with the joint, turned as it was when touched, and then it stays where the hand left it. It needs the touch: a hand that stopped
+  short takes nothing, and without the hand's `point` the wrist would have to touch. `performance.actor` with
+  `"carry": ["<node>"]` writes it from the pick-up and the put-down. The next clip or a loop ends the carrying, so walking with a thing is one performance from pick-up to put-down.
+  The clip does the acting: it bends down, closes the fingers and lowers the hand to the ground. To pass a
+  thing to another hand, give that hand a contact with `"carry": true` that begins where or before the first one ends. The thing is a
+  node of its own: not one copy of many, not driven by a signal or an entity. Its place in the file stays the one before it was
+  picked up, so move it there, and never key a carried thing by hand. Ask `contact.explain` with the character and the `target`: `carry` says why
+  it was not taken, when it was let go early, and how far above or inside the ground it was left. For a character that finds its
+  own way and holds something all the time, use the entity action `equip`.
 - Not supported, so say so instead of trying: a character that reaches or climbs by itself (make a performance that does), real
   physics, and prints that change the ground's shape. Contact sounds are not heard in a live show, a glow does not light the
   things near it, and a path-traced picture has no marks, glows, bursts or rings.

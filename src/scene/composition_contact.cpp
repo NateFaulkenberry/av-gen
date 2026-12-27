@@ -117,9 +117,10 @@ void Composition::setContactRecording(bool on) {
 
 void Composition::setPlannedContacts(std::vector<contact::Plan> plans) {
     if (plans == plannedContacts_) {
-        return;
+        return; // the same plans on other key tracks: `carryTracksEdited` notices
     }
     plannedContacts_ = std::move(plans);
+    plansCarry_ = std::any_of(plannedContacts_.begin(), plannedContacts_.end(), [](const contact::Plan& p) { return p.carry.is; });
     contactsStale_ = true; // another list is another log, and no checkpoint of the old one fits it
 }
 
@@ -183,12 +184,13 @@ void Composition::prepareContacts() {
         return; // a jump or a loop during a show: with the things where they were
     }
     const AsAuthored authored(params_);
+    contactsStale_ = contactsStale_ || carryTracksEdited();
     if (contactsStale_) { // the scene was made again, which counts as edits and is no drag: the next edit is looked at at once
         placeEditsLast_ = placeEdits_->load(std::memory_order_relaxed);
         placeEditsRest_ = 1000;
     }
     if (contacts_ == nullptr) {
-        if (!contactsWanted_ && !contactResponses_) {
+        if (!contactsWanted_ && !contactResponses_ && !plansCarry_) {
             contactsStale_ = false;
             contactsMatter_ = false;
             return;
@@ -323,9 +325,9 @@ bool Composition::shownForContacts(const CompositionNode& node, const world::His
     const CompositionNode* n = &node;
     for (std::size_t guard = 0; n != nullptr && n != within && guard <= nodes_.size(); ++guard) {
         float own = (n->visibleParam != nullptr ? n->visibleParam->value() : n->visible) ? 1.0f : 0.0f;
-        glm::vec3 delta(0.0f);
-        if (automation != nullptr && n->visibleParam != nullptr && automation->transformDelta(*n->visibleParam, now, delta)) {
-            own += delta.x;
+        glm::vec3 shown(own);
+        if (automation != nullptr && n->visibleParam != nullptr && automation->transformAt(*n->visibleParam, now, shown)) {
+            own = shown.x;
         }
         if (own < 0.5f) {
             return false;
@@ -352,6 +354,13 @@ void Composition::refreshContacts() {
         staged.insert(p.entity);
     }
     const Transform root = rootFold();
+
+    std::set<std::string_view> carried; // ADR-3254
+    for (const contact::Plan& p : plannedContacts_) {
+        if (p.carry.is) {
+            carried.insert(p.with.node);
+        }
+    }
 
     // ---- which nodes move ----
     std::vector<const AnimationSink*> sinkOf(nodes_.size(), nullptr);
@@ -381,9 +390,12 @@ void Composition::refreshContacts() {
         }
         glm::vec3 delta(0.0f);
         if (automation != nullptr &&
-            ((node.positionParam != nullptr && automation->transformDelta(*node.positionParam, 0.0, delta)) ||
-             (node.rotationParam != nullptr && automation->transformDelta(*node.rotationParam, 0.0, delta)) ||
-             (node.scaleParam != nullptr && automation->transformDelta(*node.scaleParam, 0.0, delta)))) {
+            ((node.positionParam != nullptr && automation->transformOfBase(*node.positionParam, 0.0, delta)) ||
+             (node.rotationParam != nullptr && automation->transformOfBase(*node.rotationParam, 0.0, delta)) ||
+             (node.scaleParam != nullptr && automation->transformOfBase(*node.scaleParam, 0.0, delta)))) {
+            moves[i] = 1;
+        }
+        if (carried.contains(node.name)) {
             moves[i] = 1;
         }
     }
@@ -520,6 +532,16 @@ void Composition::refreshContacts() {
         mix(std::bit_cast<std::uint64_t>(p.from));
         mix(std::bit_cast<std::uint64_t>(p.to));
         mix(p.exact ? 1u : 0u);
+        if (p.carry.is) { // where both were authored decides what comes of it
+            for (const std::string* name : {&p.who.node, &p.with.node}) {
+                for (int at = indexOf(*name); at >= 0; at = parentOf[static_cast<std::size_t>(at)]) {
+                    const Transform t = nodeUncarriedTransform(*nodes_[static_cast<std::size_t>(at)]);
+                    mixVec(t.position);
+                    mixVec(t.scale);
+                    mixVec({t.rotation.x, t.rotation.y, t.rotation.z});
+                }
+            }
+        }
     }
     if (!contactsStale_ && h == contactKey_) {
         return;
@@ -922,6 +944,7 @@ void Composition::refreshContacts() {
         }
     }
     contactBodies_.assign(bodies.size(), {});
+    resolveCarries(automation);
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
     contactsRespond_ = !plants.empty() || (feet && solids.size() > 0) || !responder_.idle();
@@ -979,12 +1002,21 @@ void Composition::refreshContacts() {
             also(print, static_cast<std::uint64_t>(part.with));
             place(part.node);
         }
+        for (const Carry& c : carries_) {
+            if (c.thing == name) {
+                for (const float v : {c.grip.position.x, c.grip.position.y, c.grip.position.z, c.left.position.x, c.left.position.y, c.left.position.z,
+                                      c.left.rotation.x, c.left.rotation.y, c.left.rotation.z}) {
+                    also(print, std::bit_cast<std::uint32_t>(v));
+                }
+            }
+        }
     }
     for (const crowd::AgentInit& a : crowd_.agents()) {
         also(among.others, std::hash<std::string>{}(a.node));
         also(among.others, static_cast<std::uint64_t>(a.group));
     }
     contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans), among);
+    measurePutDowns(automation);
 }
 
 float Composition::kneeOf(const entity::Entity& body) const {
@@ -1227,7 +1259,16 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
         }
     }
     const contact::GroundFn ground = [this](const glm::vec3& from, float reach) { return contactGround(from, reach); };
-    contacts_->step(now, contactBodies_, ground, [&](const contact::Plan& plan, const glm::vec3& from) { return surfaceOf(plan, from, now, automation); });
+    contacts_->step(now, contactBodies_, ground, [&](const contact::Plan& plan, const glm::vec3& from) {
+        if (plan.carry.is) { // ADR-3254: a thing that goes with the hand has gone some way by the end of this step
+            for (const Reached& r : carryReached_) {
+                if (r.who == plan.who.node && r.joint == plan.who.joint && r.from == plan.from && r.with == plan.with) {
+                    return r.surface;
+                }
+            }
+        }
+        return surfaceOf(plan, from, now, automation);
+    });
     if (!contactMeasuring_) {
         return;
     }

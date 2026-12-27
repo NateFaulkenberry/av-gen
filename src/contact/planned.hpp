@@ -38,6 +38,20 @@ struct PlannedThing {
     [[nodiscard]] bool operator==(const PlannedThing&) const = default;
 };
 
+// The hand takes the thing with it for as long as the plan lasts (ADR-3254). What says where the hand is at any second:
+// the clip on the model that plays it, and how the piece's seconds become the clip's.
+struct Carrying {
+    enum class Ends : std::uint8_t { AsPlanned, NextClip, Loops, HandsBack };
+    bool is = false;
+    std::string clip;      // the model's name for it
+    double origin = 0.0;   // the piece's second at which this turn of the clip began
+    double speed = 1.0;
+    double length = 0.0;   // of the clip, its own seconds; 0: not known
+    double asked = 0.0;    // where the plan ended before anything cut it short
+    Ends ends = Ends::AsPlanned;
+    [[nodiscard]] bool operator==(const Carrying&) const = default;
+};
+
 struct Plan {
     PlannedSide who;
     PlannedSide with;
@@ -48,6 +62,7 @@ struct Plan {
     // Both bodies draw their clips as made at `from`. Where the scene may move a hand after the clip has placed it,
     // the clip does not say where the hand was, and the record says so instead of guessing.
     bool exact = true;
+    Carrying carry;
     [[nodiscard]] bool operator==(const Plan&) const = default;
 };
 
@@ -67,6 +82,9 @@ struct Surface {
     std::string material; // what it is made of
     With with = With::Object;
     std::int32_t instance = -1;
+    // Set when it was worked out before, for the plan's own second: then this is the answer (ADR-3254).
+    std::optional<float> gap;
+    bool reached = false;
 };
 // The surface of the thing `plan` names that is nearest to `from`.
 using SurfaceFn = std::function<Surface(const Plan& plan, const glm::vec3& from)>;
@@ -81,6 +99,8 @@ using SurfaceFn = std::function<Surface(const Plan& plan, const glm::vec3& from)
 // How tall the recorder takes a body to be, in the model's own units.
 [[nodiscard]] float plannedHeight(const scene::Skeleton& skeleton);
 
+// `joint` in the model's space, `time` seconds into the clip. Nothing when the skeleton has no such joint.
+[[nodiscard]] std::optional<glm::mat4> plannedJoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const std::string& joint);
 // `point` of `joint` in the model's space, `time` seconds into the clip. Nothing when the skeleton has no such joint.
 [[nodiscard]] std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time,
                                                     const PlannedSide& side);

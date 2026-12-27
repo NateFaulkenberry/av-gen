@@ -796,6 +796,39 @@ std::string plannedSentence(const ContactScan& scan, const Record& r) {
     }
 }
 
+// What became of the thing, when the hand was to take it along (ADR-3254): added to an answer about that touch.
+void addCarry(const ContactScan& scan, const Record& r, json& out, std::string& detail) {
+    using Down = scene::Composition::CarryReport::Down;
+    const auto it = std::find_if(scan.carries.begin(), scan.carries.end(), [&](const auto& c) {
+        return c.from == r.begin && c.entity == scan.log.name(r.entity) && c.part == scan.log.name(r.part) && c.thing == scan.log.name(r.other);
+    });
+    if (it == scan.carries.end()) {
+        return;
+    }
+    json carry{{"carried", it->carried}, {"from", rounded(it->from)}, {"to", rounded(it->to)}};
+    if (!it->carried) {
+        carry["why"] = it->why;
+        detail += fmt::format(" It does not carry it: {}.", it->why);
+    } else {
+        detail += fmt::format(" It carries it until {:.2f} s", it->to);
+        if (it->below) {
+            const char* const how = it->down == Down::InTheAir ? "in the air" : it->down == Down::InTheGround ? "in the ground" : "rests";
+            carry["letGo"] = {{"lies", how}, {"gap", rounded(*it->below, 1000.0)}, {"on", it->ground}};
+            detail += it->down == Down::InTheAir      ? fmt::format(" and leaves it {} above {}", centimetres(*it->below), it->ground)
+                      : it->down == Down::InTheGround ? fmt::format(" and leaves it {} inside {}", centimetres(-*it->below), it->ground)
+                                                      : fmt::format(" and sets it down on {}", it->ground);
+        }
+        detail += ".";
+        if (!it->notes.empty()) {
+            carry["notes"] = it->notes;
+            for (const std::string& note : it->notes) {
+                detail += fmt::format(" Note: {}.", note);
+            }
+        }
+    }
+    out["carry"] = std::move(carry);
+}
+
 // What to do about one that failed.
 std::string plannedAdvice(const Record& r) {
     if (r.with != With::Character) {
@@ -844,7 +877,14 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         out["answer"] = "touched";
         out["total"] = total;
         out["contacts"] = std::move(contacts);
-        const std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        std::string detail = fmt::format("{} touched {} {} time(s).", entity, target, total);
+        for (std::size_t i = 0; i < scan.log.records().size(); ++i) { // the first it was to carry
+            const Record& r = scan.log.records()[i];
+            if (r.origin == contact::Origin::Authored && r.state == State::Touched && within(r, range) && r.entity == who && scan.log.name(r.other) == target &&
+                (part.empty() || scan.log.name(r.part) == part) && !out.contains("carry")) {
+                addCarry(scan, r, out, detail);
+            }
+        }
         out["detail"] = detail;
         return ToolResult::ok(std::move(out), detail);
     }
@@ -852,7 +892,8 @@ ToolResult explainTarget(const ContactScan& scan, const Range& range, const std:
         const Record& r = scan.log.records()[i];
         if (r.origin == contact::Origin::Authored && r.state != State::Touched && within(r, range) && r.entity == who &&
             scan.log.name(r.other) == target && (part.empty() || scan.log.name(r.part) == part)) {
-            const std::string detail = plannedSentence(scan, r);
+            std::string detail = plannedSentence(scan, r);
+            addCarry(scan, r, out, detail);
             out["answer"] = "attempted";
             out["reason"] = contact::reasonName(r.reason);
             out["contact"] = contactJson(scan, i);
@@ -940,9 +981,11 @@ ToolResult explain(const json& args, ai::ToolContext& ctx) {
             }
             planned = true;
             if (r.begin <= at && r.end >= at) {
-                const std::string detail = plannedSentence(scan, r);
+                std::string detail = plannedSentence(scan, r);
                 json out{{"answer", r.state == State::Touched ? "yes" : "no"}, {"entity", entity}, {"part", part}, {"at", rounded(at)},
-                         {"contact", contactJson(scan, i)}, {"detail", detail}};
+                         {"contact", contactJson(scan, i)}};
+                addCarry(scan, r, out, detail);
+                out["detail"] = detail;
                 if (r.state != State::Touched) {
                     out["state"] = contact::stateName(r.state);
                     out["reason"] = contact::reasonName(r.reason);
@@ -1468,6 +1511,8 @@ void registerContactTools(ai::ToolRegistry& registry) {
                       {"lastContact", anything("The part's contact before")},
                       {"nextContact", anything("And after")},
                       {"nearest", anything("{at, gap, point}: the closest it came to the target")},
+                      {"carry", anything("For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the "
+                                         "ground, gap in metres (under zero: into it), on}}")},
                       {"suggest", schema::string("What would change it")}}),
         explain);
 
