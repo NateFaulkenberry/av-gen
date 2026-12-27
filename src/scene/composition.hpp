@@ -1339,6 +1339,14 @@ public:
     [[nodiscard]] static std::string uniqueAuthoredLightId(std::string_view name,
                                                            std::span<const std::string> taken);
     [[nodiscard]] const std::vector<AuthoredLight>& authoredLights() const { return authoredLights_; }
+    // Where an authored light is, for the renderer and the editor alike: `local` is its own position (modulation
+    // included), `frame` the world transform of the node it rides (identity without one), `position` the two composed.
+    struct LightPlace {
+        Transform frame;
+        glm::vec3 local{0.0f};
+        glm::vec3 position{0.0f};
+    };
+    [[nodiscard]] LightPlace authoredLightPlace(std::size_t index) const;
     // The authored lights as *structure*: what `setAuthoredLights` was given, untouched by the
     // per-frame parameter writeback.
     //

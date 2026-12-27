@@ -424,9 +424,12 @@ private:
     // world angles rather than a local Euler triple.
     struct StartLight {
         std::string id;                   // the parameter path's stem, not the display name
-        glm::vec3 position{0.0f};
-        glm::vec3 direction{0.0f, -1.0f, 0.0f};
+        glm::vec3 position{0.0f};         // in the world
+        glm::vec3 direction{0.0f, -1.0f, 0.0f}; // in the world
+        glm::vec3 local{0.0f};            // its own offset, which is what a drag writes
+        scene::Transform frame;           // of the node it rides
         bool aimed = false;               // directional or spot: has azimuth/elevation parameters
+        bool carried = false;             // the node it rides is being dragged too, and takes it along
     };
     std::vector<StartLight> startLights_;
 

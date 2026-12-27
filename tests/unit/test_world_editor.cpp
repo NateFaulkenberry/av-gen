@@ -2594,6 +2594,7 @@ TEST_CASE("Turning a riding light turns its beam about the world axis", "[ui][ed
 
     XDrag d;
     d.camera = lookingAt(place);
+    d.camera.position.x += 10.0f; // from the side too: head on, the ring about X is a line
     dragX(f, rig, editor, d);
     const glm::vec3 after = drawnLight(f, "riding").direction;
     CHECK(glm::length(after - before) > 0.05f);
