@@ -1081,6 +1081,26 @@ public:
     [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
+    // ---- ADR-3254: things a hand carries ----
+    // What came of each plan that carries, in the order they begin. Where a carried thing is, is worked out from the second
+    // that is drawn and written nowhere: its parameters keep the place it was authored at.
+    struct CarryReport {
+        std::string who;   // the node
+        std::string joint;
+        std::string thing;
+        double from = 0.0;
+        double to = 0.0;
+        bool carried = false;
+        std::string why;                // it was not, and this is why
+        std::vector<std::string> notes; // it was, and this is worth knowing
+        std::optional<float> below;     // metres from its lowest point down to the ground where it was let go; under zero: in it
+        std::string ground;             // what that is
+        enum class Down : std::uint8_t { NotAsked, Rests, InTheAir, InTheGround } down = Down::NotAsked;
+        [[nodiscard]] bool operator==(const CarryReport&) const = default;
+    };
+    [[nodiscard]] const std::vector<CarryReport>& carryReports() const { return carryReports_; }
+    // Where a node would be if no hand had moved it: what an edit of its place starts from.
+    [[nodiscard]] Transform nodeUncarriedWorldTransform(const CompositionNode& node) const;
     // ---- ADR-3238: what answers a contact ----
     // The scene's "contacts" block, checked by `contact::rulesFromJson`.
     void setContactRules(contact::RuleSet rules);
@@ -2018,7 +2038,8 @@ private:
     std::vector<ProceduralRebuildState> proceduralRebuild_;
     std::chrono::steady_clock::time_point lastRebuildPollTime_{};
     void rebuildSdfs();
-    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local)
+    [[nodiscard]] Transform nodeTransform(const CompositionNode& node) const; // params or authored values (local), or where a hand has it
+    [[nodiscard]] Transform nodeUncarriedTransform(const CompositionNode& node) const;
     // ADR-703: `nodeWorldTransform` with the play's transform automation re-applied at `seconds`.
     [[nodiscard]] Transform automatedWorldTransform(const CompositionNode& node,
                                                     const world::HistoryAutomation& automation,
@@ -2650,6 +2671,46 @@ private:
         std::vector<TouchedPart> parts;
     };
     std::map<std::string, TouchedThing> touchedThings_;
+    // ADR-3254. A place without a size, which stays the node's own.
+    struct Place {
+        glm::vec3 position{0.0f};
+        glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        [[nodiscard]] bool operator==(const Place&) const = default;
+    };
+    struct Carry {
+        std::string thing;
+        contact::PlannedSide who;
+        contact::Carrying clip;
+        double from = 0.0;
+        double to = 0.0;
+        Place grip; // the thing in the hand's own space
+        Place left; // the thing in the scene, from `to` on
+        [[nodiscard]] bool operator==(const Carry&) const = default;
+    };
+    struct Reached { // what was measured of a plan that carries, for its record
+        std::string who;
+        contact::PlannedSide with;
+        std::string joint;
+        double from = 0.0;
+        contact::Surface surface;
+    };
+    std::vector<Carry> carries_; // those that happen, by when they begin
+    std::vector<Reached> carryReached_;
+    std::vector<CarryReport> carryReports_;
+    std::vector<std::pair<std::string, Place>> carriedNow_; // where the drawn second has them
+    std::uint64_t carriesSerial_ = 0;
+    std::uint64_t carriedSerial_ = 0; // of the carries `carriedNow_` was worked out from
+    std::uint64_t carryTracks_ = 0;   // the key tracks they were worked out from
+    bool carryRetry_ = false;
+    [[nodiscard]] std::optional<Place> handAt(const contact::PlannedSide& who, const contact::Carrying& clip, double seconds, const Transform& body) const;
+    [[nodiscard]] Transform carrierAt(const CompositionNode& node, double seconds, const world::HistoryAutomation& automation) const;
+    [[nodiscard]] const Carry* carryOf(const std::string& thing, double seconds) const;
+    [[nodiscard]] static Transform putAt(Transform own, const Place& world, const Transform& parent);
+    [[nodiscard]] bool carriesAnything() const;
+    [[nodiscard]] bool carryTracksEdited() const;
+    void resolveCarries(const world::HistoryAutomation* automation);
+    void measurePutDowns(const world::HistoryAutomation* automation);
+    void placeCarried(double seconds);
     [[nodiscard]] contact::Surface surfaceOf(const contact::Plan& plan, const glm::vec3& from, double now,
                                              const world::HistoryAutomation* automation) const;
     bool contactMeasuring_ = false;

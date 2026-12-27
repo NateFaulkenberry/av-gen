@@ -117,7 +117,7 @@ void Composition::setContactRecording(bool on) {
 
 void Composition::setPlannedContacts(std::vector<contact::Plan> plans) {
     if (plans == plannedContacts_) {
-        return;
+        return; // the same plans on other key tracks: `carryTracksEdited` notices
     }
     plannedContacts_ = std::move(plans);
     contactsStale_ = true; // another list is another log, and no checkpoint of the old one fits it
@@ -377,6 +377,9 @@ void Composition::refreshContacts() {
              (node.scaleParam != nullptr && automation->transformDelta(*node.scaleParam, 0.0, delta)))) {
             moves[i] = 1;
         }
+        if (std::any_of(plannedContacts_.begin(), plannedContacts_.end(), [&](const contact::Plan& p) { return p.carry.is && p.with.node == node.name; })) {
+            moves[i] = 1; // ADR-3254
+        }
     }
     const auto movingRoot = [&](std::size_t i) { // the nearest of itself and its ancestors that moves, or -1
         int at = static_cast<int>(i);
@@ -511,6 +514,16 @@ void Composition::refreshContacts() {
         mix(std::bit_cast<std::uint64_t>(p.from));
         mix(std::bit_cast<std::uint64_t>(p.to));
         mix(p.exact ? 1u : 0u);
+        if (p.carry.is) { // where both were authored decides what comes of it
+            for (const std::string* name : {&p.who.node, &p.with.node}) {
+                for (int at = indexOf(*name); at >= 0; at = parentOf[static_cast<std::size_t>(at)]) {
+                    const Transform t = nodeUncarriedTransform(*nodes_[static_cast<std::size_t>(at)]);
+                    mixVec(t.position);
+                    mixVec(t.scale);
+                    mixVec({t.rotation.x, t.rotation.y, t.rotation.z});
+                }
+            }
+        }
     }
     if (!contactsStale_ && h == contactKey_) {
         return;
@@ -913,6 +926,7 @@ void Composition::refreshContacts() {
         }
     }
     contactBodies_.assign(bodies.size(), {});
+    resolveCarries(automation);
     log::debug("contacts: {} bodies, {} plants, {} pieces of solid ground", bodies.size(), plants.size(), solids.size());
     drawnFeet_.clear();
     contactsRespond_ = !plants.empty() || (feet && solids.size() > 0) || !responder_.idle();
@@ -970,12 +984,21 @@ void Composition::refreshContacts() {
             also(print, static_cast<std::uint64_t>(part.with));
             place(part.node);
         }
+        for (const Carry& c : carries_) {
+            if (c.thing == name) {
+                for (const float v : {c.grip.position.x, c.grip.position.y, c.grip.position.z, c.left.position.x, c.left.position.y, c.left.position.z,
+                                      c.left.rotation.x, c.left.rotation.y, c.left.rotation.z}) {
+                    also(print, std::bit_cast<std::uint32_t>(v));
+                }
+            }
+        }
     }
     for (const crowd::AgentInit& a : crowd_.agents()) {
         also(among.others, std::hash<std::string>{}(a.node));
         also(among.others, static_cast<std::uint64_t>(a.group));
     }
     contacts_->configure(std::move(bodies), std::move(plants), std::move(solids), std::move(plans), among);
+    measurePutDowns(automation);
 }
 
 float Composition::kneeOf(const entity::Entity& body) const {
@@ -1218,7 +1241,16 @@ void Composition::recordContacts(double now, const world::HistoryAutomation* aut
         }
     }
     const contact::GroundFn ground = [this](const glm::vec3& from, float reach) { return contactGround(from, reach); };
-    contacts_->step(now, contactBodies_, ground, [&](const contact::Plan& plan, const glm::vec3& from) { return surfaceOf(plan, from, now, automation); });
+    contacts_->step(now, contactBodies_, ground, [&](const contact::Plan& plan, const glm::vec3& from) {
+        if (plan.carry.is) { // ADR-3254: a thing that goes with the hand has gone some way by the end of this step
+            for (const Reached& r : carryReached_) {
+                if (r.who == plan.who.node && r.joint == plan.who.joint && r.from == plan.from && r.with == plan.with) {
+                    return r.surface;
+                }
+            }
+        }
+        return surfaceOf(plan, from, now, automation);
+    });
     if (!contactMeasuring_) {
         return;
     }

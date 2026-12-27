@@ -42,8 +42,8 @@ float surfaceGap(const Surface& surface, const glm::vec3& from, bool placed, flo
 
 float plannedHeight(const scene::Skeleton& skeleton) { return bodySize(skeleton).height; }
 
-std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const PlannedSide& side) {
-    const int joint = skeleton.find(side.joint);
+std::optional<glm::mat4> plannedJoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const std::string& name) {
+    const int joint = skeleton.find(name);
     if (joint < 0) {
         return std::nullopt;
     }
@@ -54,7 +54,12 @@ std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const sce
     for (int j = joint; j >= 0; j = skeleton.joints[static_cast<std::size_t>(j)].parent) {
         model = pose.local[static_cast<std::size_t>(j)].matrix() * model;
     }
-    return glm::vec3(model * glm::vec4(side.point, 1.0f));
+    return model;
+}
+
+std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const scene::AnimationClip& clip, float time, const PlannedSide& side) {
+    const std::optional<glm::mat4> model = plannedJoint(skeleton, clip, time, side.joint);
+    return model ? std::optional<glm::vec3>(*model * glm::vec4(side.point, 1.0f)) : std::nullopt;
 }
 
 void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface) {
@@ -148,13 +153,13 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const Sur
                 } else if (!plan.exact || !mine || !on.found) {
                     fail(Reason::NotMeasured);
                 } else {
-                    r.gap = surfaceGap(on, *mine, plan.thing.placed && plan.thing.normal != glm::vec3(0.0f), height);
+                    r.gap = on.gap ? *on.gap : surfaceGap(on, *mine, plan.thing.placed && plan.thing.normal != glm::vec3(0.0f), height);
                     r.normal = on.normal;
                     constexpr double kBefore = 1.0 / 60.0;
                     const glm::vec3 closing = *mine - at(a, plan.who, back + kBefore).value_or(*mine);
                     r.speed = glm::length(closing) / static_cast<float>(kBefore);
                     r.intensity = impactIntensity(r.speed, height);
-                    if (r.gap > surfaceReach(height)) {
+                    if (on.gap ? !on.reached : r.gap > surfaceReach(height)) {
                         fail(Reason::OutOfReach);
                     }
                 }

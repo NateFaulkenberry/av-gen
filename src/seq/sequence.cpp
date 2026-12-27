@@ -761,6 +761,9 @@ json plannedContactsToJson(const std::vector<PlannedContact>& list) {
         if (!c.part.empty()) {
             e["part"] = c.part;
         }
+        if (c.carry) {
+            e["carry"] = true;
+        }
         out.push_back(std::move(e));
     }
     return out;
@@ -828,6 +831,15 @@ Result<std::vector<PlannedContact>> plannedContactsFromJson(const json& list) {
         }
         if (const auto part = e.find("part"); part != e.end() && !name(e, "part", c.part)) {
             return fail("a planned contact's part is a name");
+        }
+        if (const auto carry = e.find("carry"); carry != e.end()) { // ADR-3254
+            if (!carry->is_boolean()) {
+                return fail("a planned contact's carry is true or false");
+            }
+            c.carry = carry->get<bool>();
+            if (c.carry && (c.withNode.empty() || c.withInstance >= 0)) {
+                return fail("only a node of the scene can be carried: not another actor, and not one copy of many");
+            }
         }
         out.push_back(std::move(c));
     }

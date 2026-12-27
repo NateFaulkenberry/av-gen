@@ -373,6 +373,19 @@ std::vector<contact::Plan> plannedContacts(const Sequence& sequence, std::span<c
                         if (known) {
                             plan.to = std::min(plan.to, nextAfter(*with, from));
                         }
+                        if (c.carry) { // ADR-3254: only while this turn of this clip is what the hand draws
+                            contact::Carrying& carry = plan.carry;
+                            carry = {.is = true, .clip = cue.clip, .origin = origin + k * round, .speed = speed,
+                                     .length = clip != nullptr ? static_cast<double>(clip->length) : 0.0, .asked = origin + c.to / speed + k * round};
+                            const double end = carry.origin + carry.length / speed;
+                            if (plan.to < carry.asked) {
+                                carry.ends = contact::Carrying::Ends::NextClip;
+                            }
+                            if (carry.length > 0.0 && end < plan.to && (loops || !cue.then.empty())) {
+                                plan.to = end;
+                                carry.ends = loops ? contact::Carrying::Ends::Loops : contact::Carrying::Ends::HandsBack;
+                            }
+                        }
                         plan.exact = thing ? asMade(actor, from) : known && asMade(actor, from) && asMade(*with, from);
                         out.push_back(std::move(plan));
                     }

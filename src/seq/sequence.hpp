@@ -386,6 +386,7 @@ struct PlannedContact {
     bool withPlace = false;       // `withPoint` was given; without it, the nearest of the thing's surface
     glm::vec3 withNormal{0.0f};   // out of the surface there; zero when not given
     int withInstance = -1;        // which copy; -1: the nearest
+    bool carry = false;           // ADR-3254: the thing goes with the joint until `to`, and stays where that leaves it
 };
 [[nodiscard]] Result<std::vector<PlannedContact>> plannedContactsFromJson(const nlohmann::json& list);
 
