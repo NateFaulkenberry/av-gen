@@ -34,6 +34,7 @@
 #include "core/log.hpp"
 #include "core/vortex.hpp"
 #include "core/wind.hpp"
+#include "params/limited.hpp"
 #include "params/serialization.hpp"
 #include "world/effects/distortion_frame.hpp"
 #include "world/effects/effect_params.hpp"
@@ -5394,12 +5395,8 @@ public:
             }
             const params::KeyValue value = track.evaluate(seconds);
             const auto apply = [&](std::size_t c, float v) {
-                float& value = out[static_cast<int>(c)];
-                switch (track.mode) {
-                case params::TrackMode::Replace: value = v; break;
-                case params::TrackMode::Add: value = value + v; break;
-                case params::TrackMode::Multiply: value = value * v; break;
-                }
+                float& now = out[static_cast<int>(c)];
+                now = params::limited(param, c, params::applyTrackMode(track.mode, now, v)); // as `Timeline::apply` sets it
             };
             if (track.component >= 0) {
                 if (static_cast<std::size_t>(track.component) < count) {

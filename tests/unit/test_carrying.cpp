@@ -8,6 +8,7 @@
 #include "app/engine.hpp"
 #include "contact/recorder.hpp"
 #include "core/time.hpp"
+#include "params/limited.hpp"
 #include "scene/composition.hpp"
 #include "seq/sequence.hpp"
 #include "support/carrying.hpp"
@@ -159,6 +160,25 @@ TEST_CASE("a carried thing is in one place at one second, however it was reached
             past.seekTo(0.0); // round again
             past.playTo(2.0);
             CHECK(same(past.place(), was[3].second));
+        }
+    }
+}
+
+TEST_CASE("the limit a replay asks for is the one a parameter is set with", "[params][seek][adr3254]") {
+    params::ParamDesc<glm::vec3> desc;
+    desc.path = "size";
+    desc.defaultValue = glm::vec3(1.0f);
+    desc.hardMin = glm::vec3(0.001f, -2.0f, 0.5f);
+    desc.hardMax = glm::vec3(100.0f, 2.0f, 0.75f);
+    params::ParameterSet set;
+    params::IParameter& p = set.add(desc);
+    for (std::size_t c = 0; c < 3; ++c) {
+        for (const float v : {-1000.0f, -2.0f, -0.3f, 0.0f, 0.0005f, 0.6f, 3.0f, 1000.0f}) {
+            INFO("component " << c << ", " << v);
+            p.setFinalComponent(c, v);
+            CHECK(params::limited(p, c, v) == p.finalComponent(c));
+            p.setBaseComponent(c, v);
+            CHECK(params::limited(p, c, v) == p.baseComponent(c));
         }
     }
 }

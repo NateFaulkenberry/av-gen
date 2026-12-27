@@ -28,6 +28,7 @@
 // `latest - depth` and drops everything older, so a played ring and a restored-and-replayed ring
 // hold the same set, and a reader cannot see further back in one than in the other.
 
+#include "params/limited.hpp"
 #include "params/parameter.hpp"
 
 #include <glm/glm.hpp>
@@ -84,7 +85,7 @@ public:
         for (std::size_t c = 0; c < std::min<std::size_t>(param.componentCount(), 3); ++c) {
             const int i = static_cast<int>(c);
             const float base = param.baseComponent(c);
-            value[i] = value[i] == base ? keyed[i] : value[i] + (keyed[i] - base);
+            value[i] = value[i] == base ? keyed[i] : params::limited(param, c, value[i] + (keyed[i] - base));
         }
         return true;
     }
