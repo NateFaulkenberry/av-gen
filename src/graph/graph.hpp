@@ -165,6 +165,10 @@ struct ExposedParam {                    // subgraph interface
 };
 
 struct Graph {
+    // ADR-3356: where this graph's own file references (subgraphs) are looked up: the folder it was loaded from, or the
+    // scene's folder for a graph written in a scene. It belongs to the graph, so another engine loading a scene
+    // somewhere else (a private copy a worker evaluates) cannot move it. Empty: the thread's own source directory.
+    std::filesystem::path sourceDir;
     std::string name = "graph";
     std::vector<Node> nodes;
     std::vector<Link> links;

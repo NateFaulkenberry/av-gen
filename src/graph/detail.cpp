@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <optional>
 #include <nlohmann/json.hpp>
 
 namespace avgen::graph::detail {
@@ -21,6 +22,8 @@ std::filesystem::path& sourceDirectory() {
     static std::filesystem::path directory;
     return directory;
 }
+// ADR-3356: a thread's own directory while a PrivateSourceDirectory is alive on it.
+thread_local std::optional<std::filesystem::path> gThreadDirectory;
 std::vector<std::filesystem::path>& libraryDirectories() {
     static std::vector<std::filesystem::path> directories;
     return directories;
@@ -394,13 +397,33 @@ int Params::enumOf(std::string_view name) const {
 // ---- files -------------------------------------------------------------------------------------
 
 void setGraphSourceDirectory(std::filesystem::path dir) {
+    if (gThreadDirectory) {
+        *gThreadDirectory = std::move(dir);
+        return;
+    }
     const std::lock_guard<std::mutex> lock(pathMutex());
     sourceDirectory() = std::move(dir);
 }
 
 std::filesystem::path graphSourceDirectory() {
+    if (gThreadDirectory) {
+        return *gThreadDirectory;
+    }
     const std::lock_guard<std::mutex> lock(pathMutex());
     return sourceDirectory();
+}
+
+PrivateSourceDirectory::PrivateSourceDirectory() {
+    if (!gThreadDirectory) {
+        gThreadDirectory = std::filesystem::path();
+        engaged_ = true;
+    }
+}
+
+PrivateSourceDirectory::~PrivateSourceDirectory() {
+    if (engaged_) {
+        gThreadDirectory.reset();
+    }
 }
 
 void setGraphLibraryDirectories(std::vector<std::filesystem::path> dirs) {
@@ -408,7 +431,7 @@ void setGraphLibraryDirectories(std::vector<std::filesystem::path> dirs) {
     libraryDirectories() = std::move(dirs);
 }
 
-std::filesystem::path resolveGraphFile(const std::string& reference) {
+std::filesystem::path resolveGraphFile(const std::string& reference, const std::filesystem::path& graphDirectory) {
     if (reference.empty()) {
         return {};
     }
@@ -416,10 +439,14 @@ std::filesystem::path resolveGraphFile(const std::string& reference) {
     const std::filesystem::path asGiven(reference);
     const bool hasExtension = asGiven.has_extension();
     std::vector<std::filesystem::path> roots{std::filesystem::path()};
+    if (!graphDirectory.empty()) {
+        roots.push_back(graphDirectory); // the evaluating graph's own folder first (ADR-3356)
+    }
     {
         const std::lock_guard<std::mutex> lock(pathMutex());
-        if (!sourceDirectory().empty()) {
-            roots.push_back(sourceDirectory());
+        const std::filesystem::path threadOrProcess = gThreadDirectory ? *gThreadDirectory : sourceDirectory();
+        if (!threadOrProcess.empty() && threadOrProcess != graphDirectory) {
+            roots.push_back(threadOrProcess);
         }
         for (const std::filesystem::path& dir : libraryDirectories()) {
             roots.push_back(dir);

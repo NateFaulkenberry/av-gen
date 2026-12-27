@@ -5,6 +5,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "app/offline_worker.hpp"
 #include "assets/image.hpp"
 #include "assets/video_writer.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
@@ -18,6 +19,8 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include "core/log.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -2792,6 +2795,139 @@ void addRegressTests(std::vector<TestDef>& out) {
                            : std::optional<std::string>("the card's Reveal in Finder asked for '" + revealed->string() + "'");
             })
             .check("no error logged", noErrorsLogged);
+        out.push_back(t.take());
+    }
+    // ADR-3356: dragging a box on a result asks which node is under it; that look at the scene at the result's moment is
+    // seconds on a large project, and it must not hold the window. The field opens on the next frame whatever the look
+    // costs, and no frame is long while it is made.
+    {
+        const auto stageRect = [](Driver& d) -> std::optional<ui::workspace::ViewRect> {
+            const auto& panes = d.create()->viewer().panes();
+            if (panes.empty() || !panes.front().ready) {
+                return std::nullopt;
+            }
+            return panes.front().pane;
+        };
+        const auto mine = [](Driver& d) -> std::string {
+            for (const auto& g : d.create()->results()) {
+                for (const auto& c : g.cards) {
+                    if (c.image.find("e2e-pick-") != std::string::npos && c.present) {
+                        return c.job;
+                    }
+                }
+            }
+            return {};
+        };
+        struct Timing {
+            std::chrono::steady_clock::time_point last{};
+            std::chrono::steady_clock::time_point dragged{};
+            bool started = false;
+            bool dragDone = false;
+            int framesAfterDrag = 0;
+            int fieldAtFrame = -1;
+            double worstMs = 0.0;
+        };
+        auto timing = std::make_shared<Timing>();
+        T t("regress.pick-does-not-freeze", "regress",
+            "dragging a box on a result opens the note field on the next frame, however long finding the node takes");
+        t.screen("Create > Results viewer")
+            .component("result viewer, note field, render.probe")
+            .expect("with the look at the scene made to take 3 s, a Space + drag on a result opens the note field within a "
+                    "frame or two and no frame takes 150 ms or more while the node is looked for")
+            .tag("regress")
+            .tag("real-input")
+            .step("project", needProject, 20.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .step("a still (render.capture)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("render.capture", {{"path", "renders/e2e-pick-1.png"},
+                                                          {"time", 1.0},
+                                                          {"history", "seek"},
+                                                          {"width", 480},
+                                                          {"height", 270}},
+                                       &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("render.capture refused: " + err);
+                  },
+                  90.0)
+            .waitFor("Results lists it", [mine](Driver& d) { return d.create() != nullptr && !mine(d).empty(); },
+                     "the still in the rail", 120.0)
+            .step("show it",
+                  [mine](Driver& d) {
+                      auto& st = d.create()->viewer().state();
+                      st.picked = true;
+                      st.a = mine(d);
+                      st.b = st.a;
+                      st.mode = ui::workspace::ViewMode::Single;
+                      st.view = {};
+                      return StepResult::done();
+                  })
+            .frames("the picture loads", 40)
+            .step("the look at the scene takes 3 s", [](Driver&) {
+                app::offline::setTestDelay(std::chrono::milliseconds(3000));
+                // AVGEN_E2E_PICK_INLINE=1: the look is made on the frame thread, as before the worker; this test must go red.
+                app::offline::setRunInline(std::getenv("AVGEN_E2E_PICK_INLINE") != nullptr);
+                return StepResult::done();
+            })
+            .step("Space + drag, timing every frame",
+                  [stageRect, timing](Driver& d) -> StepResult {
+                      const auto now = std::chrono::steady_clock::now();
+                      Timing& w = *timing;
+                      if (!w.started) {
+                          d.resetWorstFrame(); // the window starts here: the frames from the drag on
+                      }
+                      w.started = true;
+                      w.last = now;
+                      if (!w.dragDone) {
+                          const auto r = stageRect(d);
+                          if (!r) {
+                              return StepResult::fail("no picture");
+                          }
+                          const StepResult s = d.dragHeld("Space", r->x + r->w * 0.3f, r->y + r->h * 0.3f,
+                                                          r->x + r->w * 0.5f, r->y + r->h * 0.5f, 8);
+                          if (s.state == StepState::Failed) {
+                              return s;
+                          }
+                          if (s.state == StepState::Done) {
+                              w.dragDone = true;
+                              w.dragged = now;
+                          }
+                          return StepResult::running("dragging");
+                      }
+                      ++w.framesAfterDrag;
+                      w.worstMs = d.worstFrameMs(); // the longest FRAME since the drag began, not the time between steps
+                      if (w.fieldAtFrame < 0 && d.create()->notes().composing()) {
+                          w.fieldAtFrame = w.framesAfterDrag;
+                      }
+                      return std::chrono::duration<double>(now - w.dragged).count() >= 3.5 ? StepResult::done()
+                                                                                          : StepResult::running("the look is made");
+                  },
+                  60.0)
+            .check("the field opened on the next frame or two",
+                   [timing](Driver&) -> std::optional<std::string> {
+                       if (timing->fieldAtFrame < 0) {
+                           return std::string("the note field never opened");
+                       }
+                       if (timing->fieldAtFrame > 3) {
+                           return fmt::format("the note field opened {} frame(s) after the drag", timing->fieldAtFrame);
+                       }
+                       return std::nullopt;
+                   })
+            .check("no frame was long while the node was looked for",
+                   [timing](Driver& d) -> std::optional<std::string> {
+                       d.note(fmt::format("worst frame {:.1f} ms", timing->worstMs));
+                       if (timing->worstMs >= 150.0) {
+                           return fmt::format("a frame took {:.0f} ms while the node was looked for", timing->worstMs);
+                       }
+                       return std::nullopt;
+                   })
+            .cleanup("no delay", [](Driver&) {
+                app::offline::setTestDelay(std::chrono::milliseconds(0));
+                app::offline::setRunInline(false);
+                return StepResult::done();
+            })
+            .key("close the note", "Escape")
+            .frames("settle", 4);
         out.push_back(t.take());
     }
 }

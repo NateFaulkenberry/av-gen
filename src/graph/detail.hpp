@@ -103,10 +103,23 @@ private:
 // recently loaded from a file (saved and restored around nested subgraph evaluation), (3) the
 // directories last passed to scanGraphLibrary(); ".graph.json" is appended when the reference has
 // no extension. Returns an empty path when nothing matches.
-[[nodiscard]] std::filesystem::path resolveGraphFile(const std::string& reference);
+[[nodiscard]] std::filesystem::path resolveGraphFile(const std::string& reference, const std::filesystem::path& graphDirectory = {});
 void setGraphSourceDirectory(std::filesystem::path dir);
 [[nodiscard]] std::filesystem::path graphSourceDirectory();
 void setGraphLibraryDirectories(std::vector<std::filesystem::path> dirs);
+// ADR-3356: while one of these is alive on a thread, that thread's source directory is its own: what it sets is not seen
+// by any other thread, and what other threads set is not seen by it. The offline worker holds one for its whole life,
+// because the engine it builds loads scenes from a private copy that must not move the open project's folder.
+class PrivateSourceDirectory {
+public:
+    PrivateSourceDirectory();
+    ~PrivateSourceDirectory();
+    PrivateSourceDirectory(const PrivateSourceDirectory&) = delete;
+    PrivateSourceDirectory& operator=(const PrivateSourceDirectory&) = delete;
+
+private:
+    bool engaged_ = false;
+};
 
 // Renames everything an evaluation emitted with `prefix` and rewrites the references between the
 // emitted objects (field names, spline names, material programs, route targets).

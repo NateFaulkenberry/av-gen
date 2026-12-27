@@ -1530,7 +1530,9 @@ void Driver::step() {
     ++frames_;
     const auto frameAt = std::chrono::steady_clock::now();
     if (lastFrameAt_ != std::chrono::steady_clock::time_point{}) {
-        worstFrameMs_ = std::max(worstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count());
+        const double gap = std::chrono::duration<double, std::milli>(frameAt - lastFrameAt_).count();
+        worstFrameMs_ = std::max(worstFrameMs_, gap);
+        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, gap); // every frame, not only those that call a step (ADR-3356)
     }
     lastFrameAt_ = frameAt;
     if (!started_) {
@@ -1664,10 +1666,6 @@ void Driver::runStep() {
         stepWorstFrameMs_ = 0.0;
         testSteps_.push_back(s.name);
     }
-    if (stepFrames_ > 0) {
-        stepWorstFrameMs_ = std::max(stepWorstFrameMs_, std::chrono::duration<double, std::milli>(frameAt - lastStepAt_).count());
-    }
-    lastStepAt_ = frameAt;
     ++stepFrames_;
     // A step that throws (a check reading a field that is not there yet) fails its own test; it does not end Studio and hide
     // the tests behind it.

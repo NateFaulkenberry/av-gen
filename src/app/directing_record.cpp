@@ -1,3 +1,4 @@
+#include "graph/detail.hpp"
 #include "app/directing_record.hpp"
 
 #include "app/directing_context.hpp"
@@ -35,6 +36,7 @@ void frame(Engine& engine, std::uint64_t f) {
 // A scratch engine loaded from the recording's copy, set up the way a recording and its check must
 // be: no live control, no audio, every body simulated. Worker-safe: it touches nothing but the file.
 Result<std::unique_ptr<Engine>> loadCopy(const std::filesystem::path& copy) {
+    graph::detail::PrivateSourceDirectory ownGraphFolder; // ADR-3356: what this load sets is this thread's, not the open project's
     auto engine = std::make_unique<Engine>(EngineMode::Offline);
     engine->setLiveControl(false);
     if (auto loaded = engine->loadProject(copy); !loaded) {
