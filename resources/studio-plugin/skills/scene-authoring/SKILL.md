@@ -307,21 +307,37 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    say what you would like and leave it to them.
 5. **Check the default routes.** A new project routes `audio.bass` to `root/scale`, which scales the whole scene with
    the bass. `modulation.list` shows it; remove it unless that is what the piece should do.
-6. **Check without a live input.** Read `modulation.list`: every route should be `live` (a headless session reports
-   `hazard`, "only while played live", which is expected). For each response route, set the target by hand to what the
-   signal at 0 and at its peak would make it (the base, and base plus `amount`) and `render.capture` both, to see that
-   the difference is visible and not too much. Put the values back. Say plainly that you have not heard it: only the
-   person, with sound and hardware, can judge the timing.
+6. **Check ordinary playing, not the peak.** Read `modulation.list`: every route should be `live` (a headless session
+   reports `hazard`, "only while played live", which is expected). A target that looks right at full strength can show
+   nothing when played. For each response route, set the target by hand to what an ordinary touch gives and
+   `render.capture` it beside the same frame at rest; the difference must be plain at a glance. An ordinary key is a
+   note of about 150 ms at velocity 64. The value is `base + amount x signal`, where the signal is what the mapping's
+   `curve` makes of the velocity (0.5 when linear, 0.75 when `logarithmic`). A route that reads a knob through
+   `chain.attackMs` only reaches part of that before the key is up: 78% at 100 ms, 39% at 300 ms, 26% at 500 ms. Put
+   the values back. Say plainly that you have not heard it: only the person, with sound and hardware, can judge the
+   timing.
 
 ### Playing a scene from a keyboard
 
 - **One knob per key.** Make a macro knob for each key (`signal.create_source` kind `macro`, all the knobs in one
-  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to, parameter: "macros/key_{note}"}` puts each note on its
-  own knob (a piano's 88 keys are notes 21 to 108). Each effect can then be tried with `parameter.set` on its knob and
-  captured, without a keyboard.
-- **Wire them in one call.** `modulation.create_many` takes the whole list of routes. Read `notLive` in the answer.
-- **Tap and hold on one key.** Give the knob two routes: a quick one (no smoothing, or a short `decayMs` for a tail) that
-  answers a tap, and one with a slow `chain.attackMs` (a second or more) to another target that only a held key reaches.
+  `settings.knobs` list, each with `default: 0` so a key at rest does nothing), then `midi.add_key_mappings {from, to,
+  parameter: "macros/key_{note}", curve: "logarithmic"}` puts each note on its own knob (a piano's 88 keys are notes 21
+  to 108). Each effect can then be tried with `parameter.set` on its knob and captured, without a keyboard.
+  `modulation.create_many` takes the whole list of routes in one call; read `notLive` in the answer.
+- **Lay the effects out for a hand.** A person plays a few neighbouring keys in one part of the keyboard. Any four or
+  five adjacent keys, anywhere, should do clearly different things (another object, place, colour or motion), while
+  each key always does its own. Spread each family of effects across the whole range; a family kept to the top octaves
+  is never seen by someone playing in the middle.
+- **An ordinary touch is already strong.** Velocity is passed straight through unless the mapping has a `curve`. With
+  `logarithmic`, velocity 50 gives 0.63, 80 gives 0.86 and 127 gives 1, so playing harder still adds something.
+- **Something at once, growth behind it.** Every key needs one route that shows within about 30 ms: `chain.attackMs` 0
+  (no smoothing on the mapping either), with `decayMs` of a few hundred so it can be seen. Add slower growth as a
+  second route on another target, with `attackMs` for what only a held key should reach.
+- **Every note, also while a key is held.** A route follows a level, so where keys share a knob or a target, a second
+  key at the same strength changes nothing and a softer one can turn it down. For a response to each hit, add
+  `midi.add_key_mappings {from, to, control: "hit_{note}", kind: "noteEvent", curve: "logarithmic"}` and route from
+  `control.hit_<note>` with a `decayMs`. A pulse rises to nearly its full level through an `attackMs`, however short
+  the note.
 - **Chords and length.** `notes.polyphony` (how many are down), `notes.held` (how long the longest has been down) and
   `notes.release` (a key let go, stronger the longer it was held) move only in a live project.
 - **All keys at once must still read.** Add what every key can push a shared setting by, and keep the worst case in
