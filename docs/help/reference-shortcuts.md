@@ -32,7 +32,7 @@ reason, whichever way you reach it.
 | `Cmd+,` | Settings, in any workspace |
 | `Cmd+1` ... `Cmd+5` | Overview, Create, Inspect, Render, Advanced |
 | `Cmd+K` | Go to Anything: commands, workspaces, recent projects and Help (`>` commands only, `?` Help only) |
-| `Cmd+Shift+L` | Perform (listed and disabled until performance mode is built) |
+| `Cmd+Shift+L` | enter or leave Perform; leaving stops playback and returns to the start |
 | `Cmd+Z` | undo the last edit, whoever made it, you or an agent |
 | `Cmd+Shift+Z`, `Cmd+Y` | redo |
 | `Cmd+X`, `Cmd+C`, `Cmd+V` | cut, copy, paste |
