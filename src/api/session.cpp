@@ -883,6 +883,9 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     prepareContext(ctx, pathsNow());
     ctx.setCancelToken(options.cancel);
     ctx.setCanOffload(offload != nullptr); // ADR-3356: `Session::call` finishes a look on the caller's thread
+    if (name == "project.save") {
+        ctx.setSaveOffFrame(std::exchange(deferSave_, false) && client_.kind == ClientKind::Studio);
+    }
     const Actor actor = effectiveActor(options);
     ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
@@ -1003,7 +1006,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
                 // minutes (a Create request, a decision it waits on) has edited the project the whole time, and the
                 // unsaved flag, the title's marker and the close question must say so. Marked once: a project already
                 // unsaved needs nothing, and the commit still bumps once for the whole request.
-                if (!engine.revisions().dirty()) {
+                if (!engine.revisions().dirty() || engine.savePending()) {
                     static_cast<void>(engine.bumpProjectRevisionFromHistory(revisionScope(tool)));
                 }
             } else {

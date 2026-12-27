@@ -687,6 +687,7 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
 }
 
 std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs(const fs::path& path, const SaveAsOptions& options) {
+    finishSave();
     const auto refuse = [](std::string message, fs::path at = {}, bool conflict = false) {
         return std::unexpected(SaveAsFailure{std::move(message), std::move(at), conflict});
     };

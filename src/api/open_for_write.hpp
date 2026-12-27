@@ -16,6 +16,9 @@ namespace avgen::api {
 
 // `bytes` to `target`, whole or not at all. The new file is 0666 less the umask, as an ofstream would make it.
 [[nodiscard]] Result<void> writeFileAtomic(const std::filesystem::path& target, std::string_view bytes);
+// The first half of writeFileAtomic for a write that must be on the disk before it takes the file's place: a temporary
+// beside `target`, written and flushed through the drive's own cache. The caller renames or removes it.
+[[nodiscard]] Result<std::filesystem::path> stageFileFlushed(const std::filesystem::path& target, std::string_view bytes);
 
 // The contents of `from` (read as any read is; the caller has judged it) to `target`, as writeFileAtomic writes.
 [[nodiscard]] Result<void> copyFileAtomic(const std::filesystem::path& from, const std::filesystem::path& target);

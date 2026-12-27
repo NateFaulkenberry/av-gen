@@ -811,6 +811,120 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.save-off-frame", "project",
+            "Cmd+S keeps Studio drawing and says Saving... until the files are written; closing waits for it");
+        t.home()
+            .screen("status bar, Close Project")
+            .component("Cmd+S, the status bar, Close Project, the problem sheet")
+            .expect("while a save is being written the status says Saving..., the project is still unsaved and Studio "
+                    "keeps drawing; a second Cmd+S and Close Project wait for it and no question is asked; a save "
+                    "that fails stops the close, says why and leaves the file as it was")
+            .tag("real-input")
+            .tag("last")
+            .step("Home", atHome, 20.0);
+        fillNewProject(t, "Off Frame Save");
+        t.click("Create", exactly(kNewProject, "Create"))
+            .step("the project opens",
+                  [](Driver& d) {
+                      if (!d.projectOpen()) {
+                          return StepResult::running("waiting for the new project");
+                      }
+                      d.vars["file"] = d.projectFile().string();
+                      return StepResult::done();
+                  },
+                  30.0)
+            .step("an edit (field of view 63.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 63.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .step("hold the write", [](Driver& d) {
+                d.holdSaves();
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to be written off the frame", 5.0)
+            .frames("Studio goes on", 30)
+            .check("not yet saved", [](Driver& d) -> std::optional<std::string> {
+                if (!d.saving() || !d.store().session.dirty()) {
+                    return std::string("the project says it is saved before the files are written");
+                }
+                if (!fileHas(d.vars["file"], "63.5")) {
+                    return std::string("the file was written while the write was held");
+                }
+                return std::nullopt;
+            })
+            .capture("save-off-frame-saving")
+            .step("the write ends", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("saved", [](Driver& d) { return !d.saving() && !d.store().session.dirty(); },
+                     "the project to say it is saved", 10.0)
+            .check("on disk", [](Driver& d) { return fileHas(d.vars["file"], "63.5"); })
+            .step("an edit (field of view 47.5)",
+                  [](Driver& d) {
+                      std::string err;
+                      (void)d.callTool("parameter.set", {{"path", "camera/fov"}, {"value", 47.5}}, &err);
+                      return err.empty() ? StepResult::done() : StepResult::fail("parameter.set refused: " + err);
+                  })
+            .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
+            .step("hold a write that will fail", [](Driver& d) {
+                d.holdSaves("the disk is full");
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to start", 5.0)
+            .key("Cmd+Shift+W (Close Project)", "Cmd+Shift+W")
+            .frames("Studio goes on", 20)
+            .step("the write fails", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("why", [](Driver& d) { return d.windowOpen(kProblem); }, "Studio to say why", 10.0)
+            .check("nothing closed, nothing lost", [](Driver& d) -> std::optional<std::string> {
+                if (!d.projectOpen() || !d.store().session.dirty()) {
+                    return std::string("a failed save closed the project or said it was saved");
+                }
+                if (!fileHas(d.vars["file"], "47.5")) {
+                    return std::string("the failed save changed the file");
+                }
+                return std::nullopt;
+            })
+            .click("Close", exactly(kProblem, "Close"))
+            .frames("settle", 6)
+            .step("hold the write", [](Driver& d) {
+                d.holdSaves();
+                return StepResult::done();
+            })
+            .key("Cmd+S", "Cmd+S")
+            .waitFor("saving", [](Driver& d) { return d.saving(); }, "the save to start", 5.0)
+            .key("Cmd+Shift+W (Close Project)", "Cmd+Shift+W")
+            .frames("Studio goes on", 20)
+            .check("waiting, without a question", [](Driver& d) -> std::optional<std::string> {
+                if (!d.projectOpen() || d.windowOpen(kAsk) || !d.saving()) {
+                    return std::string("the close did not wait for the save");
+                }
+                return std::nullopt;
+            })
+            .step("the write ends", [](Driver& d) {
+                d.releaseSaves();
+                return StepResult::done();
+            })
+            .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close by itself", 10.0)
+            .check("on disk", [](Driver& d) { return fileHas(d.vars["file"], "47.5"); })
+            .cleanup("nothing held, notifications cleared", [](Driver& d) {
+                d.releaseSaves();
+                d.store().clearNotifications();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.agent-edits-unsaved", "project",
             "A Create request's edits make the project unsaved while the request runs");
         t.home()

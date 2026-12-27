@@ -92,6 +92,43 @@ Result<void> writeFileAtomic(const fs::path& target, std::string_view bytes) {
     });
 }
 
+Result<fs::path> stageFileFlushed(const fs::path& target, std::string_view bytes) {
+    const fs::path dir = target.parent_path().empty() ? fs::path(".") : target.parent_path();
+    const std::string pattern = (dir / ("." + target.filename().string() + ".XXXXXX")).string();
+    std::vector<char> name(pattern.begin(), pattern.end());
+    name.push_back('\0');
+    const int fd = ::mkstemp(name.data()); // as publish(): never an existing file, never a link
+    if (fd < 0) {
+        return fail("cannot write '{}': {}", target.string(), std::strerror(errno));
+    }
+    const fs::path temp(name.data());
+    bool ok = ::fchmod(fd, static_cast<mode_t>(0666 & ~currentUmask())) == 0;
+    const char* p = bytes.data();
+    for (std::size_t n = bytes.size(); ok && n > 0;) {
+        const ssize_t w = ::write(fd, p, n);
+        if (w < 0) {
+            ok = errno == EINTR;
+            continue;
+        }
+        p += w;
+        n -= static_cast<std::size_t>(w);
+    }
+#ifdef F_FULLFSYNC
+    // Some file systems (a network share) have no full flush: the ordinary one is what they offer.
+    ok = ok && (::fcntl(fd, F_FULLFSYNC) == 0 || ((errno == ENOTSUP || errno == ENOTTY || errno == EINVAL) && ::fsync(fd) == 0));
+#else
+    ok = ok && ::fsync(fd) == 0;
+#endif
+    const std::string why = ok ? std::string() : std::strerror(errno);
+    const bool closed = ::close(fd) == 0;
+    if (!ok || !closed) {
+        std::error_code ec;
+        fs::remove(temp, ec);
+        return fail("cannot write '{}': {}", target.string(), ok ? std::strerror(errno) : why.c_str());
+    }
+    return temp;
+}
+
 Result<void> copyFileAtomic(const fs::path& from, const fs::path& target) {
     std::ifstream in(from, std::ios::binary);
     if (!in) {

@@ -559,6 +559,14 @@ private:
     bool quitting_ = false;
     // Asks to discard the current project. Runs `action` immediately when there is nothing to lose,
     // and otherwise raises the modal and remembers it. Returns true when `action` has already run.
+    // A close, quit or open asked for while the person's save was being written.
+    struct CloseAfterSave {
+        ui::CloseIntent intent{};
+        std::function<void()> action;
+        std::filesystem::path path;
+        std::shared_ptr<const SaveTicket> ticket;
+    };
+    CloseAfterSave closeAfterSave_;
     bool requestClose(ui::CloseIntent intent, std::function<void()> action,
                       const std::filesystem::path& path = {});
     // Draws the modal and applies the answer. Called from inside the ImGui frame.

@@ -230,6 +230,11 @@ public:
     [[nodiscard]] bool speedRunning() const;
     [[nodiscard]] bool worldPausedForSpeed() const;
     [[nodiscard]] bool lastSpeedRunShared() const;
+    // The person's Save, written off the frame: whether one is being written, and holding the writing thread just before
+    // it renames the files (with `fails` the write then fails with those words) until released.
+    [[nodiscard]] bool saving() const;
+    void holdSaves(std::string fails = {});
+    void releaseSaves();
     // Whether the scene has a node of this name now (Inspect's scene list reads the same composition).
     [[nodiscard]] bool sceneHasNode(const std::string& name);
     // Settings opened the way a sheet's link opens it (ADR-2661's path; New Project has no such link today).

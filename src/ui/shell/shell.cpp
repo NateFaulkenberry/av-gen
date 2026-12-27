@@ -632,7 +632,8 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     };
     std::vector<Item> left;
     const bool dirty = store.session.projectOpen() && store.session.dirty();
-    left.push_back({saveStateText(store.session, store.workspace.scratch), dirty ? p.dirty : p.textMuted, 0, 1});
+    left.push_back({frame.saving ? std::string("Saving...") : saveStateText(store.session, store.workspace.scratch),
+                    dirty ? p.dirty : p.textMuted, 0, 1});
     if (const std::string show = showChipText(store.show); !show.empty()) {
         left.push_back({show, IM_COL32_WHITE, p.live, 2});
     }

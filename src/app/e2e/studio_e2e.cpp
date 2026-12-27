@@ -16,6 +16,8 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/store.hpp"
 
+#include <thread>
+#include <atomic>
 #include <SDL3/SDL.h>
 #include <fmt/format.h>
 #include <imgui.h>
@@ -376,6 +378,30 @@ bool Driver::worldSuspended() const { return app_.viewportSuspended_; }
 bool Driver::speedRunning() const { return app_.profilePause_->running(); }
 bool Driver::worldPausedForSpeed() const { return app_.profilePaused_; }
 bool Driver::lastSpeedRunShared() const { return app_.profilePause_->lastShared(); }
+
+namespace {
+std::shared_ptr<std::atomic<bool>> heldSave; // the release flag of the hold in force
+} // namespace
+
+bool Driver::saving() const { return app_.engine_->savePending(); }
+
+void Driver::holdSaves(std::string fails) {
+    heldSave = std::make_shared<std::atomic<bool>>(false);
+    app_.engine_->beforeSaveRenameForTest = [released = heldSave, fails = std::move(fails)] {
+        // Never for good: a test that fails before releasing must not keep Studio from closing.
+        for (int i = 0; i < 3000 && !released->load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return fails;
+    };
+}
+
+void Driver::releaseSaves() {
+    if (heldSave != nullptr) {
+        heldSave->store(true);
+    }
+    app_.engine_->beforeSaveRenameForTest = nullptr;
+}
 bool Driver::sceneHasNode(const std::string& name) {
     return app_.engine_ != nullptr && app_.engine_->composition() != nullptr &&
            app_.engine_->composition()->findNode(name) != nullptr;

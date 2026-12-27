@@ -227,6 +227,9 @@ public:
 
     [[nodiscard]] const CancelToken& cancel() const { return cancel_; }
     void setCancelToken(CancelToken token) { cancel_ = std::move(token); }
+    // `project.save` may answer before the files are written: the caller follows Engine::pendingSaveTicket.
+    void setSaveOffFrame(bool on) { saveOffFrame_ = on; }
+    [[nodiscard]] bool saveOffFrame() const { return saveOffFrame_; }
     [[nodiscard]] bool cancelled() const { return cancel_.cancelled(); }
 
     // ADR-2153: where a client-supplied path may resolve, and the one way it is resolved. Set by the
@@ -393,6 +396,7 @@ private:
     WatchHook watchHook_;
     EvaluationHook evaluationHook_;
     ProfileHook profileHook_;
+    bool saveOffFrame_ = false;
     std::shared_ptr<DeferredResult> deferredResult_;
     OffloadFn offload_;
     bool canOffload_ = false;

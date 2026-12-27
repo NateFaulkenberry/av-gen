@@ -3614,6 +3614,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.pausedForSpeed = profilePaused_;
     facts.playingLine = playingStatusLine();
     playingLineShown_ = facts.playingLine;
+    facts.saving = engine_->savePending();
     shell_.draw(host, facts);
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -3646,6 +3647,14 @@ void Application::initProjectExperience() {
         }
         storeOutputsToProject();
     };
+    // The person's Save is written off the frame.
+    hooks.saveOffFrame = [this] {
+        if (operator_ != nullptr) {
+            operator_->session().deferNextSave();
+        }
+    };
+    hooks.saveInFlight = [this] { return engine_->pendingSaveTicket(); };
+    hooks.dirtyNow = [this] { return engine_->revisions().dirty(); };
     // ADR-3351: the recovery copy of a run that ended early.
     hooks.recoveryFor = [this](const std::filesystem::path& file) -> std::filesystem::path {
         const std::filesystem::path elsewhere = settingsPath_.parent_path() / "recovery";
@@ -5812,6 +5821,12 @@ bool Application::opensADifferentProject(const std::filesystem::path& path) {
 
 bool Application::requestClose(ui::CloseIntent intent, std::function<void()> action,
                                const std::filesystem::path& path) {
+    if (engine_->savePending()) {
+        // The person's save is still being written: carried out when it has finished, and not at all if it fails.
+        // Studio keeps drawing meanwhile.
+        closeAfterSave_ = {intent, std::move(action), path, engine_->pendingSaveTicket()};
+        return false;
+    }
     if (closeGate_.busy()) {
         // A modal is already up, or a save is in flight. Dropping the second request is what keeps
         // three taps on Cmd-Q from stacking three pending quits behind one dialog.
@@ -5837,6 +5852,12 @@ bool Application::requestClose(ui::CloseIntent intent, std::function<void()> act
 }
 
 void Application::serviceCloseGate() {
+    if (closeAfterSave_.ticket != nullptr && closeAfterSave_.ticket->finished) {
+        CloseAfterSave waiting = std::exchange(closeAfterSave_, {});
+        if (waiting.ticket->error.empty()) {
+            (void)requestClose(waiting.intent, std::move(waiting.action), waiting.path);
+        }
+    }
     bool answered = false;
     const std::string name = engine_->projectPath().empty()
                                  ? std::string()
@@ -9222,6 +9243,9 @@ int Application::runLive() {
         }
         // ADR-2268: the operator session's frame, after the host queue it shares with the assistant has been pumped.
         serviceOperatorSession();
+        if (engine_->saveWritten()) {
+            engine_->finishSave(); // the files are there, or the write failed: the flow that asked hears it below
+        }
         if (projectUi_ != nullptr) {
             projectUi_->service(); // ADR-2272
             serviceIterationAutosave();
