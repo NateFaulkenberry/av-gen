@@ -1814,6 +1814,7 @@ struct Engine::PendingSave {
     std::filesystem::path compositionPath;
     SceneDocumentEdit sceneEdit;
     bool sceneFileAhead = false;
+    nlohmann::json origins; // what each parameter opened with, before the scene took their values
 
     static std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) {
         std::error_code ec;
@@ -1947,6 +1948,7 @@ Result<std::shared_ptr<const SaveTicket>> Engine::beginSave(const std::filesyste
     if (!sceneFile.empty()) {
         save->scene = sceneFile;
         save->sceneAt = PendingSave::writtenAt(sceneFile);
+        save->origins = parameterBasis_.origins;
         if (auto r = saveCompositionThrough(sceneFile,
                                             [&](const scene::Composition& comp) -> Result<void> {
                                                 save->sceneDocument = comp.toJson();
@@ -1984,10 +1986,25 @@ void Engine::finishSave() {
     if (!save->error.empty()) {
         log::error("save project: {}", save->error);
         if (save->generation == projectGeneration_ && !save->scene.empty()) {
-            // The files are the old ones: the next save writes the scene again.
+            // The files are the old ones, so what the session knows of them is put back: the next save writes the scene
+            // again, and a session undone to the saved state compares as saved.
             compositionPath_ = save->compositionPath;
+            const bool editedSince = !save->sceneEdit.active && sceneEdit_.active;
             sceneEdit_ = std::move(save->sceneEdit);
-            sceneFileAhead_ = true;
+            sceneFileAhead_ = save->sceneFileAhead || editedSince;
+            std::vector<std::string> taken;
+            for (const auto& [parameter, value] : parameterBasis_.origins.items()) {
+                if (value.is_null()) {
+                    taken.push_back(parameter);
+                }
+            }
+            for (const std::string& parameter : taken) {
+                if (const auto was = save->origins.find(parameter); was != save->origins.end()) {
+                    parameterBasis_.origins[parameter] = *was;
+                } else {
+                    parameterBasis_.origins.erase(parameter);
+                }
+            }
         }
     } else if (save->generation == projectGeneration_) {
         projectPath_ = save->project;
