@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <optional>
 #include <sstream>
 
@@ -194,6 +195,38 @@ float apart(const glm::mat4& a, const glm::mat4& b) {
 
 bool same(const scene::Transform& a, const scene::Transform& b) { return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale; }
 
+// The first thing two records of contacts do not agree on, in words.
+std::string unlike(const contact::ContactLog& a, const contact::ContactLog& b) {
+    std::ostringstream out;
+    out << std::setprecision(12) << "records " << a.records().size() << " / " << b.records().size() << ", path " << a.path().size() << " / " << b.path().size() << ", prints "
+        << a.prints().size() << " / " << b.prints().size() << '\n';
+    const auto record = [&](const contact::ContactLog& l, const contact::Record& r) {
+        out << "  " << l.name(r.entity) << '/' << l.name(r.part) << " on " << l.name(r.other) << ' ' << r.begin << " to " << r.end << " gap " << r.gap << " speed " << r.speed << " at "
+            << r.point.x << ' ' << r.point.y << ' ' << r.point.z << " dir " << r.direction.x << ' ' << r.direction.z << " size " << r.size << '\n';
+    };
+    for (std::size_t i = 0; i < std::min(a.records().size(), b.records().size()); ++i) {
+        if (!(a.records()[i] == b.records()[i])) {
+            out << "record " << i << '\n';
+            record(a, a.records()[i]);
+            record(b, b.records()[i]);
+            break;
+        }
+    }
+    const auto sample = [&](const contact::ContactLog& l, const contact::PathSample& p) {
+        out << "  " << l.name(p.entity) << ' ' << p.at << " at " << p.position.x << ' ' << p.position.y << ' ' << p.position.z << " above " << p.above << " dir " << p.direction.x << ' '
+            << p.direction.z << " went " << p.went << '\n';
+    };
+    for (std::size_t i = 0; i < std::min(a.path().size(), b.path().size()); ++i) {
+        if (!(a.path()[i] == b.path()[i])) {
+            out << "path " << i << '\n';
+            sample(a, a.path()[i]);
+            sample(b, b.path()[i]);
+            break;
+        }
+    }
+    return out.str();
+}
+
 bool says(const std::vector<std::string>& notes, const std::string& words) {
     return std::any_of(notes.begin(), notes.end(), [&](const std::string& n) { return n.find(words) != std::string::npos; });
 }
@@ -265,7 +298,10 @@ TEST_CASE("a carried thing is in one place at one second, however it was reached
                     CHECK(same(play.place(), part.place()));
                 }
             }
-            CHECK(play.comp().contacts()->log() == seek.comp().contacts()->log());
+            {
+                INFO((entity ? "driven" : "plain") << " at " << fps << '\n' << unlike(play.comp().contacts()->log(), seek.comp().contacts()->log()));
+                CHECK(play.comp().contacts()->log() == seek.comp().contacts()->log());
+            }
             Show past(s, fps);
             past.seekTo(5.0); // straight past it, without having seen it carried
             CHECK(same(past.place(), was.back().second));
@@ -294,7 +330,21 @@ TEST_CASE("where a hand has a thing is written nowhere", "[contact][seq][project
         all << in.rdbuf();
         return all.str();
     };
+    // An undo step, a preset and an autosave are made of these.
+    const auto values = [&] {
+        std::vector<std::pair<std::string, float>> all;
+        for (const params::IParameter* const p : show.engine.params().ordered()) {
+            for (std::size_t c = 0; c < p->componentCount(); ++c) {
+                all.emplace_back(p->path(), p->baseComponent(c));
+                if (p->path().starts_with("nodes/box/")) {
+                    all.emplace_back(p->path() + " final", p->finalComponent(c));
+                }
+            }
+        }
+        return all;
+    };
     show.draw(0);
+    const auto authoredValues = values();
     const std::string first = saved();
     const std::string scene = show.comp().toJson().dump();
     CHECK(first.find("\"carry\": true") != std::string::npos);
@@ -304,6 +354,7 @@ TEST_CASE("where a hand has a thing is written nowhere", "[contact][seq][project
         INFO("at " << at);
         CHECK_FALSE(same(show.place(), authored));
         CHECK(saved() == first);
+        CHECK(values() == authoredValues);
         CHECK(show.comp().toJson().dump() == scene);
         CHECK(same(show.comp().nodeUncarriedWorldTransform(*show.comp().findNode("box")), authored));
     }
@@ -327,8 +378,10 @@ TEST_CASE("everything that asks where a carried thing is has it in the same fram
                            {{"name", "guest"}, {"kind", "gltf"}, {"parent", "box"}, {"asset", figure().string()}, {"position", {0.1, 0.0, 0.0}}, {"scale", {0.1, 0.1, 0.1}}}});
     s.lights = json::array({{{"name", "lamp"}, {"type", "point"}, {"node", "box"}, {"position", {0.0, 0.2, 0.0}}, {"intensity", 5.0}, {"range", 4.0}}});
     Show show(s);
+    std::vector<glm::vec3> was;
     for (long long f = 0; f <= 300; ++f) {
         show.draw(f);
+        was.push_back(show.place().position);
         if (f % 7 != 0) {
             continue;
         }
@@ -351,6 +404,21 @@ TEST_CASE("everything that asks where a carried thing is has it in the same fram
         REQUIRE(bounds.valid);
         CHECK(glm::length(bounds.centre() - glm::vec3(box[3])) < 0.4f); // the flag on it counts
     }
+    CHECK(glm::length(was.back() - was.front()) > 0.5f); // or all of it was said of a thing that stood still
+    // What bends plants and leaves trails: where the contacts had it.
+    const contact::ContactLog& log = show.comp().contacts()->log();
+    std::size_t samples = 0;
+    for (std::size_t i = 0; i < log.path().size(); ++i) {
+        const contact::PathSample& p = log.path()[i];
+        if (log.name(p.entity) != "box" || p.at < kStart + kTake) {
+            continue;
+        }
+        ++samples;
+        const glm::vec3 at = was[static_cast<std::size_t>(std::clamp(std::llround(p.at * 60.0), 0LL, 300LL))];
+        INFO("path at " << p.at);
+        CHECK(glm::length(glm::vec2(p.position.x - at.x, p.position.z - at.z)) < 0.1f);
+    }
+    CHECK(samples >= 2);
 }
 
 TEST_CASE("a hand that did not reach a thing takes nothing, and says by how much", "[contact][seq][adr3254]") {

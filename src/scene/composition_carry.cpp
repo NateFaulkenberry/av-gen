@@ -144,8 +144,8 @@ void Composition::resolveCarries(const world::HistoryAutomation* automation) {
     };
     const auto keyed = [&](const CompositionNode& n) {
         glm::vec3 delta(0.0f);
-        return (n.positionParam != nullptr && automation->transformDelta(*n.positionParam, 0.0, delta)) ||
-               (n.rotationParam != nullptr && automation->transformDelta(*n.rotationParam, 0.0, delta));
+        return (n.positionParam != nullptr && automation->transformOfBase(*n.positionParam, 0.0, delta)) ||
+               (n.rotationParam != nullptr && automation->transformOfBase(*n.rotationParam, 0.0, delta));
     };
     const auto routed = [&](const CompositionNode& n) {
         return modulator_ != nullptr && std::any_of(modulator_->routes().begin(), modulator_->routes().end(), [&](const params::ModRoute& r) {

@@ -28,9 +28,12 @@
 // `latest - depth` and drops everything older, so a played ring and a restored-and-replayed ring
 // hold the same set, and a reader cannot see further back in one than in the other.
 
+#include "params/parameter.hpp"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -65,15 +68,27 @@ struct HistorySubscription {
 };
 
 // The play's automation of a node-transform parameter, re-applied by the seek replay for the
-// recording only. `delta` is what the play's automation adds to the parameter's BASE at `seconds`
-// (for a Replace track, keyed - base), so the recorded value is `final + delta` exactly as the
-// play's final is `automated + offsets`. False when nothing automates that parameter.
+// recording only. False when nothing automates that parameter.
 class HistoryAutomation {
 public:
     virtual ~HistoryAutomation() = default;
-    [[nodiscard]] virtual bool transformDelta(const params::IParameter& param, double seconds,
-                                              glm::vec3& delta) const = 0;
-    // Hashes whatever `transformDelta` would answer, for the checkpoint key (`HistoryBank::key`).
+    // What the play's automation makes of the parameter's BASE at `seconds`: a Replace track's own value, to the bit.
+    [[nodiscard]] virtual bool transformOfBase(const params::IParameter& param, double seconds, glm::vec3& value) const = 0;
+    // What the play's final is at `seconds`, `value` being the replay's. Where nothing was added to the base that is the track's
+    // own value and not `base + (value - base)`, which is a rounding away from it. Else the offsets go on top, as in a play.
+    [[nodiscard]] bool transformAt(const params::IParameter& param, double seconds, glm::vec3& value) const {
+        glm::vec3 keyed(0.0f);
+        if (!transformOfBase(param, seconds, keyed)) {
+            return false;
+        }
+        for (std::size_t c = 0; c < std::min<std::size_t>(param.componentCount(), 3); ++c) {
+            const int i = static_cast<int>(c);
+            const float base = param.baseComponent(c);
+            value[i] = value[i] == base ? keyed[i] : value[i] + (keyed[i] - base);
+        }
+        return true;
+    }
+    // Hashes whatever `transformOfBase` would answer, for the checkpoint key (`HistoryBank::key`).
     [[nodiscard]] virtual std::uint64_t key() const = 0;
 };
 

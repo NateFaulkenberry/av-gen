@@ -325,9 +325,9 @@ bool Composition::shownForContacts(const CompositionNode& node, const world::His
     const CompositionNode* n = &node;
     for (std::size_t guard = 0; n != nullptr && n != within && guard <= nodes_.size(); ++guard) {
         float own = (n->visibleParam != nullptr ? n->visibleParam->value() : n->visible) ? 1.0f : 0.0f;
-        glm::vec3 delta(0.0f);
-        if (automation != nullptr && n->visibleParam != nullptr && automation->transformDelta(*n->visibleParam, now, delta)) {
-            own += delta.x;
+        glm::vec3 shown(own);
+        if (automation != nullptr && n->visibleParam != nullptr && automation->transformAt(*n->visibleParam, now, shown)) {
+            own = shown.x;
         }
         if (own < 0.5f) {
             return false;
@@ -390,9 +390,9 @@ void Composition::refreshContacts() {
         }
         glm::vec3 delta(0.0f);
         if (automation != nullptr &&
-            ((node.positionParam != nullptr && automation->transformDelta(*node.positionParam, 0.0, delta)) ||
-             (node.rotationParam != nullptr && automation->transformDelta(*node.rotationParam, 0.0, delta)) ||
-             (node.scaleParam != nullptr && automation->transformDelta(*node.scaleParam, 0.0, delta)))) {
+            ((node.positionParam != nullptr && automation->transformOfBase(*node.positionParam, 0.0, delta)) ||
+             (node.rotationParam != nullptr && automation->transformOfBase(*node.rotationParam, 0.0, delta)) ||
+             (node.scaleParam != nullptr && automation->transformOfBase(*node.scaleParam, 0.0, delta)))) {
             moves[i] = 1;
         }
         if (carried.contains(node.name)) {

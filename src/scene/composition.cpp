@@ -5545,15 +5545,19 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
                                                double seconds) const {
     const auto localOf = [&](const CompositionNode& n) {
         Transform t = nodeUncarriedTransform(n);
-        glm::vec3 delta(0.0f);
-        if (n.positionParam != nullptr && automation.transformDelta(*n.positionParam, seconds, delta)) {
-            t.position = n.positionParam->value() + delta;
-        }
-        if (n.rotationParam != nullptr && automation.transformDelta(*n.rotationParam, seconds, delta)) {
-            t.rotation = quatFromEulerDegrees(n.rotationParam->value() + delta);
-        }
-        if (n.scaleParam != nullptr && automation.transformDelta(*n.scaleParam, seconds, delta)) {
-            t.scale = n.scaleParam->value() + delta;
+        const auto at = [&](const auto* param, glm::vec3& value) {
+            glm::vec3 to = param != nullptr ? param->value() : value;
+            if (param == nullptr || !automation.transformAt(*param, seconds, to)) {
+                return false; // as it is, with all that is added to it
+            }
+            value = to;
+            return true;
+        };
+        glm::vec3 degrees(0.0f);
+        (void)at(n.positionParam, t.position);
+        (void)at(n.scaleParam, t.scale);
+        if (at(n.rotationParam, degrees)) {
+            t.rotation = quatFromEulerDegrees(degrees);
         }
         if (const Carry* const carry = carryOf(n.name, seconds)) { // ADR-3254
             Place place = carry->left;
