@@ -22,6 +22,7 @@
 #include "api/version.hpp"
 #include "app/camera_director.hpp"
 #include "app/engine.hpp"
+#include "app/timeline_items.hpp"
 #include "app/world_builder.hpp"
 #include "analysis/analysis_track.hpp"
 #include "analysis/stem_analysis.hpp"
@@ -6884,8 +6885,24 @@ void registerModulationTools(ToolRegistry& registry) {
                                 routes[index].fromGraph ? "procedural graph" : "entity reaction"),
                     "change the graph or the entity's reactions instead");
             }
+            // ADR-3357: the timeline's groups name a route by its key, which goes with it.
+            app::Engine& engine = ctx.engine();
+            const seq::TimelineGroups& groups = engine.timelineGroups();
+            const app::TimelineItems items = groups.empty() ? app::TimelineItems{} : app::timelineItems(engine);
             routes.erase(routes.begin() + static_cast<std::ptrdiff_t>(index));
-            ctx.engine().rebind();
+            if (const auto at = std::ranges::find(items.routeAt, index); at != items.routeAt.end()) {
+                const seq::TimelineGroups kept =
+                    seq::withoutRoute(groups, items.routeKeys, app::timelineItems(engine).routeKeys,
+                                      static_cast<std::size_t>(at - items.routeAt.begin()));
+                if (kept != groups) {
+                    if (auto r = engine.applyProjectBlocks({{"timelineGroups", kept.toJson()}}); !r) {
+                        return ToolResult::failure(ToolErrorCode::Internal, r.error().message,
+                                                   "roll back the transaction this call ran in, and report this");
+                    }
+                    ctx.changes().note("project/timelineGroups", fmt::format("route from {} to {} left its group", source, target));
+                }
+            }
+            engine.rebind();
             ctx.changes().note(target, fmt::format("route from {} removed", source));
             json out;
             out["removed"] = json{{"source", source}, {"target", target}};

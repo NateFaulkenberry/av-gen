@@ -60,6 +60,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -834,6 +835,130 @@ Result<OverrideOutcome> reapplyOverrides(app::Engine& engine, const json& overri
     return outcome;
 }
 
+// Every object of a scene document that has a name or an id, by that name: what a parameter's path calls its owner.
+void namedObjects(const json& node, std::map<std::string, std::vector<const json*>>& out) {
+    if (node.is_object()) {
+        for (const char* key : {"name", "id"}) {
+            if (const auto it = node.find(key); it != node.end() && (it->is_string() || it->is_number_integer())) {
+                out[it->is_string() ? it->get<std::string>() : it->dump()].push_back(&node);
+            }
+        }
+    }
+    if (node.is_structured() && !(node.is_array() && !node.empty() && node.front().is_primitive())) { // not a list of numbers
+        for (const json& child : node) {
+            namedObjects(child, out);
+        }
+    }
+}
+
+// The names of what a patch changed, added or removed: its named objects, and the document's single sections (`fog`).
+std::set<std::string> namesChanged(const json& before, const json& patched) {
+    std::map<std::string, std::vector<const json*>> was;
+    std::map<std::string, std::vector<const json*>> is;
+    for (const json& section : before) { // not the scene itself, whose name owns no parameter
+        namedObjects(section, was);
+    }
+    for (const json& section : patched) {
+        namedObjects(section, is);
+    }
+    std::set<std::string> out;
+    const auto differ = [&](const auto& from, const auto& to) {
+        for (const auto& [name, objects] : from) {
+            const auto other = to.find(name);
+            if (other == to.end() || !std::ranges::equal(objects, other->second, [](const json* a, const json* b) { return *a == *b; })) {
+                out.insert(name);
+            }
+        }
+    };
+    differ(was, is);
+    differ(is, was);
+    const auto sections = [&](const json& from, const json& to) {
+        for (const auto& [key, value] : from.items()) {
+            if (const auto other = to.find(key); value.is_object() && (other == to.end() || *other != value)) {
+                out.insert(key);
+            }
+        }
+    };
+    sections(before, patched);
+    sections(patched, before);
+    return out;
+}
+
+bool belongsTo(const std::string& path, const std::set<std::string>& names) {
+    std::size_t at = 0;
+    while (at <= path.size()) {
+        const std::size_t end = std::min(path.find('/', at), path.size());
+        if (names.contains(path.substr(at, end - at))) {
+            return true;
+        }
+        at = end + 1;
+    }
+    return false;
+}
+
+// ADR-3357: the values somebody had set that the rebuilt scene has no parameter for. One that went with something the
+// patch changed is named; any other is a loss the patch did not ask for, and a warning.
+struct LostValues {
+    std::string text;
+    json warnings = json::array();
+};
+
+LostValues lostValues(const json& dropped, const json& before, const json& patched) {
+    constexpr std::size_t kNamed = 8;
+    LostValues out;
+    if (dropped.empty()) {
+        return out;
+    }
+    const std::set<std::string> names = namesChanged(before, patched);
+    std::size_t unasked = 0;
+    std::string listed;
+    for (std::size_t i = 0; i < dropped.size(); ++i) {
+        const std::string path = dropped[i].get<std::string>();
+        if (i < kNamed) {
+            listed += (i == 0 ? "" : ", ") + path;
+        }
+        if (!belongsTo(path, names) && ++unasked <= kNamed) {
+            out.warnings.push_back(fmt::format("the value set for {} is lost: the rebuilt scene does not have that "
+                                               "parameter, and this edit did not remove it",
+                                               path));
+        }
+    }
+    if (unasked > kNamed) {
+        out.warnings.push_back(fmt::format("{} more set values are lost the same way (overrides.dropped)", unasked - kNamed));
+    }
+    out.text = fmt::format("; {} set value(s) gone with their parameters: {}{}", dropped.size(), listed,
+                           dropped.size() > kNamed ? fmt::format(" and {} more", dropped.size() - kNamed) : std::string{});
+    return out;
+}
+
+// ADR-3357: the open project's parameters that a private engine lacks because it holds the scene alone, not because the
+// patch removes them. Those the last rebuild registered are known to be the project's or the scene's; one registered since
+// is the scene's when something the patch changed owns it.
+std::vector<std::string> notTheScenes(app::Engine& engine, const std::set<std::string>& read, const json& before, const json& patched) {
+    const app::Engine::RebuildMark& mark = engine.rebuildMark();
+    const auto& all = engine.params().ordered();
+    const std::uint64_t since = std::min<std::uint64_t>(engine.params().registrations() - mark.registrations, all.size());
+    std::vector<std::string> out;
+    std::optional<std::set<std::string>> changed;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::string& path = all[i]->path();
+        if (read.contains(path)) {
+            continue;
+        }
+        bool beside = mark.project.contains(path);
+        if (!beside && i >= all.size() - since) {
+            if (!changed) {
+                changed = namesChanged(before, patched);
+            }
+            beside = !belongsTo(path, *changed);
+        }
+        if (beside) {
+            out.push_back(path);
+        }
+    }
+    return out;
+}
+
 double rounded(double v) { return std::round(v * 1000.0) / 1000.0; }
 
 const json* entityNamed(const json& scene, const std::string& name) {
@@ -987,7 +1112,11 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 parse.front().pointer, findingsJson(parse),
                                 "fix the patch from the finding's shape and example; nothing was changed");
         }
-        auto [appeared, disappeared] = diffPaths(*paths);
+        std::set<std::string> predicted = *paths;
+        for (std::string& kept : notTheScenes(engine, *paths, before, patched)) {
+            predicted.insert(std::move(kept));
+        }
+        auto [appeared, disappeared] = diffPaths(predicted);
         json out{{"dryRun", true},
                  {"applied", false},
                  {"hashBefore", hashBefore},
@@ -1006,7 +1135,13 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
     // 4. The session's overrides and the routes, which the rebuild clears.
     const json overrides = [&] {
         const scene::Composition::AuthoredValues authored(*engine.composition()); // ADR-3276: not what a scenario left
-        return params::overrideParameters(engine.params(), engine.parameterBasis());
+        json set = params::overrideParameters(engine.params(), engine.parameterBasis());
+        // What the project's file has for a parameter this build does not know (ADR-2132) is kept beside the session, not
+        // in it: a rebuild neither re-applies nor loses it.
+        for (auto it = set.begin(); it != set.end();) {
+            it = pathsBefore.contains(it.key()) ? std::next(it) : set.erase(it);
+        }
+        return set;
     }();
     const json routes = params::saveProject(engine.params(), engine.modulator()).value("routes", json::array());
     const json snapshot = ai::SnapshotStore::captureDocument(engine);
@@ -1079,8 +1214,9 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
              {"parametersRemoved", std::move(disappeared)},
              {"overrides", json{{"kept", outcome->kept}, {"yielded", outcome->yielded}, {"dropped", outcome->dropped}}},
              {"findings", json::array()}};
+    LostValues lost = lostValues(outcome->dropped, before, patched);
+    json warnings = std::move(lost.warnings);
     // A tint that was just written and will not show is said, not left for a render to find.
-    json warnings = json::array();
     std::set<std::size_t> nodesSeen;
     for (const json& change : out["changed"]) {
         if (!after.contains("nodes")) {
@@ -1106,7 +1242,8 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
         out["warnings"] = std::move(warnings);
     }
     json late = lateArrivals(before, patched);
-    std::string text = fmt::format("patched the scene: {} operation(s), {} path(s) changed{}", patch.size(), changedCount, arrivalsText(late));
+    std::string text = fmt::format("patched the scene: {} operation(s), {} path(s) changed{}{}", patch.size(), changedCount, lost.text,
+                                   arrivalsText(late));
     out["arrivals"] = std::move(late);
     return ToolResult::ok(std::move(out), std::move(text));
 }
@@ -1986,7 +2123,8 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                         {"hashBefore", schema::string("The scene document's hash before")},
                         {"hashAfter", schema::string("Its hash after (equal to hashBefore on a dry run)")},
                         {"predictedHash", schema::string("dryRun: the hash of the patched document as sent")},
-                        {"warnings", schema::array(schema::string("warning"), "What the patch wrote that will not show")},
+                        {"warnings", schema::array(schema::string("warning"), "What the patch wrote that will not show, and set values that were lost though the patch "
+                                                     "did not remove what they belong to")},
                         {"changed", schema::array(anything("{op, path}: a JSON pointer that changed"),
                                                   "What changed in the scene document (scene patches)")},
                         {"blocks", schema::array(anything("{key, changed: [{op, path}]}: a project block this patch changed"),
