@@ -786,6 +786,7 @@ void Engine::installController(std::unique_ptr<scene::SceneController> controlle
                                                             .softMax = 4.0f});
     }
     registerMeterParameters(); // ADR-896
+    syncResponseControls(); // ADR-3357: before anything puts saved values back or looks for what a route is aimed at
     if (params_.find("post/bloom/intensity") == nullptr) {
         scene::PostSettings keep = post_;
         postParams_ = scene::registerPostParameters(params_, keep);
