@@ -201,6 +201,17 @@ key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
 finished document with `document.validate`, or `project.validate` for the project.
 
+## A character that sets off
+
+`gait.firstStep: true` on an entity keeps its feet from sliding when it begins to walk from standing: the planted foot stays
+where it is, and the other is lifted and put down. Characters you add have it; older ones do not until you set it. Leave it
+off for something that should glide or that has not two legs. A crowd cannot have it, and a character that stops still ends
+its walk as its clip does.
+
+A character with it needs a moment to gain its speed (`gait.accel`, metres per second each second). A `motionScript` makes up
+for that and still arrives when you wrote. When a walk is too short or too fast for that, the patch's answer lists the new
+time in `arrivals`: move the cut or the cue that waits for it, start the walk earlier, or make it longer.
+
 ## Ask what touched what
 
 The scene knows what its characters and moving objects touch: feet on ground, bodies against plants and each other, things

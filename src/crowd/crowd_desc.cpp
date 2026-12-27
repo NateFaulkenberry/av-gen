@@ -178,6 +178,10 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
             if (!gait) {
                 return fail("crowd: group '{}': gait: {}", group.name, gait.error().message);
             }
+            if (gait->firstStep) {
+                return fail("crowd: group '{}': gait: 'firstStep' is for single characters; a crowd's walkers start as their clip starts",
+                            group.name);
+            }
             group.gait = *gait;
         }
         if (g.contains("clips")) {

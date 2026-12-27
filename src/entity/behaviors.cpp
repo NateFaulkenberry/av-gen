@@ -10,6 +10,7 @@
 #include "entity/decision.hpp"
 #include "entity/mind.hpp"
 #include "entity/nav_grid.hpp"
+#include "entity/script_walk.hpp"
 
 #include <fmt/format.h>
 
@@ -4601,17 +4602,9 @@ std::vector<std::string_view> behaviorKinds() {
 class MotionScript final : public CheckpointedBehavior<MotionScript> {
 public:
     explicit MotionScript(const nlohmann::json* s) {
-        if (s != nullptr && s->contains("segments") && (*s)["segments"].is_array()) {
-            for (const auto& seg : (*s)["segments"]) {
-                Segment g;
-                g.seconds = std::max(readFloat(&seg, "seconds", 1.0f), 0.0f);
-                g.speed = readFloat(&seg, "speed", 0.0f);
-                g.turn = readFloat(&seg, "turn", 0.0f);
-                g.strafe = readFloat(&seg, "strafe", 0.0f) * 0.0174532925f;
-                segments_.push_back(g);
-            }
+        if (s != nullptr) {
+            segments_ = scriptSegments(*s, loop_);
         }
-        loop_ = s != nullptr && s->contains("loop") && (*s)["loop"].is_boolean() && (*s)["loop"].get<bool>();
         runSpeed_ = readFloat(s, "runSpeed", 4.0f);
     }
     [[nodiscard]] std::string_view kind() const override { return "motionScript"; }
@@ -4630,8 +4623,12 @@ public:
             facing_ = state.yaw;
             started_ = true;
         }
+        if (ctx.gait != nullptr && ctx.gait->firstStep) {
+            walk(ctx, state);
+            return;
+        }
         double total = 0.0;
-        for (const Segment& g : segments_) {
+        for (const ScriptSegment& g : segments_) {
             total += g.seconds;
         }
         // **On the timeline, from zero**, not from the first update this body happened to get: a
@@ -4641,9 +4638,9 @@ public:
         if (loop_ && total > 0.0) {
             t = std::fmod(t, total);
         }
-        const Segment* seg = &segments_.back();
+        const ScriptSegment* seg = &segments_.back();
         double at = 0.0;
-        for (const Segment& g : segments_) {
+        for (const ScriptSegment& g : segments_) {
             if (t < at + g.seconds) {
                 seg = &g;
                 break;
@@ -4656,6 +4653,59 @@ public:
         const float strafe = finished ? 0.0f : seg->strafe;
         const auto dt = static_cast<float>(ctx.dt);
         facing_ += turn * dt;
+        go(ctx, state, speed, turn, strafe, dt);
+    }
+
+private:
+    // ADR-3253: the same script with a walk that gains its speed. The path is the one written: a turn is made with the
+    // distance, so the body is where the script puts it at the end of every segment.
+    void walk(const BehaviorContext& ctx, EntityState& state) {
+        if (legs_.empty()) {
+            legs_ = scriptLegs(segments_, loop_, *ctx.gait);
+        }
+        const double total = legs_.back().start + legs_.back().seconds;
+        const auto legAt = [&](double t) {
+            std::size_t i = 0;
+            while (i + 1 < legs_.size() && t >= legs_[i + 1].start) {
+                ++i;
+            }
+            return i;
+        };
+        const auto wrap = [&](double t) { return loop_ && total > 0.0 ? std::fmod(t, total) : t; };
+        const double now = wrap(ctx.time);
+        const double before = wrap(std::max(ctx.time - ctx.dt, 0.0));
+        const std::size_t to = legAt(now);
+        // What was gone, and turned, since the step before: over a segment's end when it lies between the two.
+        std::size_t i = legAt(before);
+        double from = before - legs_[i].start;
+        for (std::size_t n = 0; n <= legs_.size(); ++n) {
+            const ScriptLeg& leg = legs_[i];
+            const ScriptSegment& seg = segments_[i];
+            const bool last = i == to && (n > 0 || now >= before); // round the end of a loop, it is the second time here
+            const double until = last ? now - leg.start : leg.seconds;
+            const auto metres = static_cast<float>(leg.distance(until) - leg.distance(from));
+            const double seconds = std::max(std::min(until, leg.seconds) - from, 0.0);
+            // A segment that walks turns as far in all as it was written to.
+            const float turned = std::abs(seg.speed) > 0.05f ? seg.turn * metres / seg.speed
+                                                             : seg.turn * static_cast<float>(seconds);
+            facing_ += turned;
+            const float yaw = facing_ + seg.strafe;
+            state.travel.x += std::sin(yaw) * metres;
+            state.travel.z += std::cos(yaw) * metres;
+            if (last) {
+                break;
+            }
+            i = (i + 1) % legs_.size();
+            from = 0.0;
+        }
+        const bool finished = !loop_ && now >= total;
+        const ScriptSegment& seg = segments_[to];
+        const float speed = finished ? 0.0f : legs_[to].speed(now - legs_[to].start);
+        const float turn = finished ? 0.0f : std::abs(seg.speed) > 0.05f ? seg.turn * speed / seg.speed : seg.turn;
+        go(ctx, state, speed, turn, finished ? 0.0f : seg.strafe, 0.0f); // it has gone already
+    }
+
+    void go(const BehaviorContext& ctx, EntityState& state, float speed, float turn, float strafe, float dt) {
         const float travelYaw = facing_ + strafe;
         const glm::vec2 direction(std::sin(travelYaw), std::cos(travelYaw));
         state.travel.x += direction.x * speed * dt;
@@ -4677,14 +4727,8 @@ public:
         }
     }
 
-private:
-    struct Segment {
-        float seconds = 1.0f;
-        float speed = 0.0f;
-        float turn = 0.0f;
-        float strafe = 0.0f; // radians
-    };
-    std::vector<Segment> segments_;
+    std::vector<ScriptSegment> segments_;
+    std::vector<ScriptLeg> legs_; // of the segments, on a character that gains its speed; from the authored data alone
     bool loop_ = false;
     float runSpeed_ = 4.0f;
     float facing_ = 0.0f;
