@@ -78,6 +78,7 @@ struct LiveProfileOptions {
     int abFrames = 12;            // --ab-frames: consecutive frames captured per arm (after 10 settling frames)
     std::optional<std::filesystem::path> abDir; // --ab-dir: where the ORIGINAL/OPTIMIZED frames are kept
     bool abCritic = false;        // --ab-critic: also ask the Creative Critic (optional; ADR-1112)
+    std::filesystem::path progressFile; // --progress-file: the number of measured runs finished (Studio's picture)
 };
 
 // Splits a command line into the profiler's own flags and everything else, which the ordinary parser then reads

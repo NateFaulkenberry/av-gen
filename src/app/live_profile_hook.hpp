@@ -8,16 +8,22 @@
 #include "ai/tool_context.hpp"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace avgen::app {
+
+class ProfilePause;
 
 // The child's command line for one request (tested without a GPU).
 [[nodiscard]] std::vector<std::string> liveProfileCommand(const std::filesystem::path& executable,
                                                           const std::filesystem::path& project,
                                                           const std::filesystem::path& json,
                                                           const ai::ProfileRequest& request);
-[[nodiscard]] ai::ProfileHook makeProfileHook(std::filesystem::path executable, std::filesystem::path scratchDir);
+// `pause` is Studio's: it stops drawing the world while a run is on (app/profile_pause.hpp). Without one the answer
+// always says the numbers were shared.
+[[nodiscard]] ai::ProfileHook makeProfileHook(std::filesystem::path executable, std::filesystem::path scratchDir,
+                                              std::shared_ptr<ProfilePause> pause = {});
 
 } // namespace avgen::app

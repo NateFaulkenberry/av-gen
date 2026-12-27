@@ -264,6 +264,10 @@ LiveProfileArgs parseLiveProfileArgs(const std::vector<std::string>& argv) {
             std::string p;
             if (!text(i, "--ab-dir", p)) return out;
             o.abDir = p;
+        } else if (a == "--progress-file") {
+            std::string path;
+            if (!text(i, "--progress-file", path)) return out;
+            o.progressFile = path;
         } else if (a == "--ab-critic") {
             o.abCritic = true;
         } else if (a == "--verify-candidates") {

@@ -658,6 +658,9 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
         left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
     }
+    if (frame.pausedForSpeed) {
+        left.push_back({"Paused while measuring speed", p.processing, 0, 2});
+    }
     left.push_back({frame.playhead, frame.playing ? p.text : p.textMuted, 0, 5, true});
     if (!frame.message.empty()) {
         left.push_back({frame.message, p.textMuted, 0, 7});

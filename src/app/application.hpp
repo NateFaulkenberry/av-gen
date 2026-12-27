@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/profile_pause.hpp"
 #include "gpu/pipeline_compile.hpp"
 
 // Application lifecycle: window + GPU + engine + UI in live mode, or a headless deterministic
@@ -1134,6 +1135,13 @@ private:
     // The user's choice. Editor by default -- navigating the view is not an edit to the film -- and
     // session state: it is never written to a project, which is what makes a render immune to it.
     scene::ViewportView viewportView_{scene::ViewportCamera::Editor, scene::kNoCamera};
+    // The world is not drawn while a speed measurement runs (app/profile_pause.hpp).
+    std::shared_ptr<ProfilePause> profilePause_ = std::make_shared<ProfilePause>();
+    bool profilePaused_ = false;
+    bool profileCameraMoved_ = false;
+    bool profilePausedBefore_ = false;
+    scene::ViewportView profileView_; // the viewpoint chosen when the run began
+    std::uint64_t profilePictures_ = 0; // measured runs already answered with a picture
     // Puts the camera in free mode, because position and target are ignored in orbit mode and a
     // gesture that silently moves nothing is indistinguishable from a dead input.
     // `deliberate` is whether the user asked for the camera in words rather than by moving the

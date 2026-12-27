@@ -372,6 +372,9 @@ std::uint64_t Driver::worldFramesDrawn() const { return app_.worldFramesDrawn_; 
 bool Driver::worldUnwatched() const { return app_.viewportWasUnwatched_; }
 bool Driver::renderJobInLoop() const { return app_.host_ != nullptr && app_.host_->jobInLoop(); }
 bool Driver::worldSuspended() const { return app_.viewportSuspended_; }
+bool Driver::speedRunning() const { return app_.profilePause_->running(); }
+bool Driver::worldPausedForSpeed() const { return app_.profilePaused_; }
+bool Driver::lastSpeedRunShared() const { return app_.profilePause_->lastShared(); }
 bool Driver::sceneHasNode(const std::string& name) {
     return app_.engine_ != nullptr && app_.engine_->composition() != nullptr &&
            app_.engine_->composition()->findNode(name) != nullptr;

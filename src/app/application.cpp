@@ -1648,7 +1648,7 @@ void Application::initControlPlane(api::SessionOptions session) {
     ai_->setTransactionSink(aiEditSink_.get());
     // ADR-1106/1113: the performance tools run this executable's --live-profile on a scratch copy. Installed in every
     // session (a headless --ai-script run too), so the tools are reachable wherever the control plane is.
-    ai_->setProfileHook(makeProfileHook(executablePath_, std::filesystem::temp_directory_path() / "avgen-liveprofile"));
+    ai_->setProfileHook(makeProfileHook(executablePath_, std::filesystem::temp_directory_path() / "avgen-liveprofile", profilePause_));
     // U-20: the assistant is Claude Code, which reaches this engine through the attach endpoint and the relay this
     // executable runs (`avgen mcp --attach`).
     {
@@ -3607,6 +3607,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     facts.playhead = panel_->transport.format(snapshot, snapshot.positionSeconds);
     facts.playing = snapshot.playing();
     facts.message = panel_->statusMessage();
+    facts.pausedForSpeed = profilePaused_;
     shell_.draw(host, facts);
     if (perform_ != nullptr) {
         perform_->drawSheets(); // the Go-live sheet and the end-of-show question; never over Perform itself
@@ -6580,6 +6581,9 @@ void Application::setViewportPose(const CameraPose& pose) {
     if (engine_ == nullptr) {
         return;
     }
+    // Every gesture that moves the camera ends here, so a person looking around during a speed measurement gets the
+    // picture back.
+    profileCameraMoved_ = profileCameraMoved_ || profilePause_->running();
     const scene::ViewportView view = effectiveViewportView();
     if (scene::Composition* comp = editorViewpointOwner(engine_.get(), view)) {
         // **Not `camera/*`.** This is the whole of ADR-391 in three lines: a navigation gesture
@@ -9100,6 +9104,34 @@ int Application::runLive() {
                 ++viewportFramesUnwatched_;
             }
         }
+        // A speed measurement has the GPU: the world is not drawn, except one picture between the runs of a long one.
+        bool profilePicture = false;
+        profilePaused_ = false;
+        if (!profilePause_->running()) {
+            profileCameraMoved_ = false;
+            profilePictures_ = 0;
+            profileView_ = viewportView_;
+        } else {
+            profileCameraMoved_ = profileCameraMoved_ || !(viewportView_ == profileView_);
+            const ViewportUse use{.show = currentShowState().active ||
+                                          (store_ != nullptr && (store_->show.active || store_->show.performanceMode)),
+                                  .outputOpen = outputs_.openCount() > 0,
+                                  .sharing = share_.isOpen(),
+                                  .projecting = projection_.active(),
+                                  .movedCamera = profileCameraMoved_};
+            if (viewportPolicy.drawWorld && pausesForProfile(true, use)) {
+                const std::uint64_t measured = profilePause_->measuredRuns();
+                profilePicture = measured != profilePictures_;
+                profilePictures_ = measured;
+                profilePaused_ = true;
+                viewportPolicy.drawWorld = profilePicture;
+            }
+        }
+        if (profilePaused_ != profilePausedBefore_ || profilePicture) {
+            profilePausedBefore_ = profilePaused_;
+            renderer_->resetTemporalHistory(); // its history is of the frame drawn before the gap
+            ++heldFrameViewVersion_;           // and the Draft view's held frame is not this frame's picture
+        }
         // ADR-364 (amended): while a render nobody at the editor started runs, the world is drawn at the reduced
         // cadence. A frame that is not due leaves the last picture on the canvas, as a suspended one does, and is not
         // counted as suspended.
@@ -9236,6 +9268,9 @@ int Application::runLive() {
             // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
             ++worldFramesDrawn_;
+            if (profilePause_->running() && !profilePicture) {
+                profilePause_->drewWhileMeasuring();
+            }
             const double recordMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordStart).count();
             prof.add(kPhRecord, recordMs);
