@@ -7,6 +7,7 @@
 //   - the author: an iteration's results say Orchestrator; others say who the job feed says started them.
 
 #include "ui/workspace/create_results_logic.hpp"
+#include "ui/workspace/render_logic.hpp"
 
 #include "ui/workspace/create_logic.hpp"
 
@@ -377,4 +378,51 @@ TEST_CASE("Grouping 500 results: a frame that changes nothing costs next to noth
     WARN(fmt::format("500 cards, per frame: {:.3f} ms regrouping every frame, {:.4f} ms with the cache", perFrameBefore,
                      perFrameAfter));
     CHECK(cache.regroups() == 1);
+}
+
+TEST_CASE("Create looks for new outputs every 15 s only on screen, and asks nothing during a show", "[create][results][adr3362]") {
+    using Clock = std::chrono::steady_clock;
+    ResultsPoll poll;
+    ResultsPoll::Facts f;
+    f.generation = 1;
+    f.visible = true;
+    Clock::time_point now{} ;
+    now += std::chrono::hours(1);
+    const auto asks = [&](std::chrono::seconds span) {
+        int n = 0;
+        for (const auto end = now + span; now < end; now += std::chrono::milliseconds(33)) {
+            n += poll.due(f, now) ? 1 : 0;
+        }
+        return n;
+    };
+    CHECK(poll.due(f, now)); // a project opened
+    f.known = true;
+    CHECK(asks(std::chrono::seconds(61)) == 4); // on screen: every 15 s
+
+    f.visible = false; // another workspace: only when something happened
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.unfinishedJobs = 1;
+    CHECK(asks(std::chrono::seconds(20)) == 0);
+    f.unfinishedJobs = 0;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // a job finished
+
+    f.show = true; // a show, whichever workspace is up
+    f.visible = true;
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.unfinishedJobs = 1;
+    CHECK(asks(std::chrono::seconds(5)) == 0);
+    f.unfinishedJobs = 0;
+    f.outcomes = 1;
+    CHECK(asks(std::chrono::seconds(120)) == 0);
+    f.visible = false;
+    f.show = false;
+    CHECK(asks(std::chrono::seconds(120)) == 1); // what came due meanwhile, once
+}
+
+TEST_CASE("a result whose standing is not known is neither current nor older", "[create][results][adr3362]") {
+    const auto parsed = parseOutputs(nlohmann::json::parse(R"({"outputs": [{"job": "job-1", "kind": "capture", "manifest": "/p/a.png.avgen-render.json",
+        "current": null, "provenance": {"render": {"tier": "offline", "history": "play"}}, "files": [{"path": "/p/a.png", "present": true}]}]})"));
+    REQUIRE(parsed.size() == 1);
+    CHECK_FALSE(parsed[0].currentKnown);
+    CHECK(standingOf(parsed[0]) == OutputStanding::Unknown);
 }

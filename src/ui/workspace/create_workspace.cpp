@@ -1029,24 +1029,19 @@ void CreateWorkspace::refreshResults(std::chrono::steady_clock::time_point now) 
     if (client == nullptr || store == nullptr || !store->session.projectOpen() || outputsPending_) {
         return;
     }
-    std::size_t outcomes = 0;
+    ResultsPoll::Facts facts;
+    facts.generation = store->session.generation;
     for (const Iteration& it : model_.log().iterations()) {
-        outcomes += it.outcome ? 1 : 0;
+        facts.outcomes += it.outcome ? 1 : 0;
     }
-    const std::size_t iterations = model_.log().iterations().size();
-    const std::size_t unfinished = store->jobs.unfinished;
-    // Asked again when another project opens, an iteration starts or ends, a job finishes, and every 15 s.
-    const bool due = !outputsKnown_ || outputsGeneration_ != store->session.generation ||
-                     outputsIterations_ != iterations || outputsOutcomes_ != outcomes ||
-                     unfinished < outputsUnfinishedJobs_ || now - outputsAt_ > std::chrono::seconds(15);
-    outputsUnfinishedJobs_ = unfinished;
-    if (!due) {
+    facts.iterations = model_.log().iterations().size();
+    facts.unfinishedJobs = store->jobs.unfinished;
+    facts.known = outputsKnown_;
+    facts.visible = store->workspace.current == shell::WorkspaceId::Create;
+    facts.show = store->show.active || store->show.performanceMode;
+    if (!resultsPoll_.due(facts, now)) {
         return;
     }
-    outputsAt_ = now;
-    outputsGeneration_ = store->session.generation;
-    outputsIterations_ = iterations;
-    outputsOutcomes_ = outcomes;
     if (const session::Gate g = store->availability.gate(session::tool::output_list); !g.enabled()) {
         outputsKnown_ = true;
         outputsError_ = g.reason.empty() ? std::string("Results are not available") : g.reason;

@@ -163,6 +163,11 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
     const std::size_t unfinished = store_->jobs.unfinished;
     const bool due = !outputsKnown_ || outputsDirty_ || unfinished < outputsUnfinished_ ||
                      now - outputsAt_ > std::chrono::seconds(15);
+    if (store_->show.active || store_->show.performanceMode) {
+        outputsDirty_ = outputsDirty_ || unfinished < outputsUnfinished_; // asked when the show is over
+        outputsUnfinished_ = unfinished;
+        return;
+    }
     outputsUnfinished_ = unfinished;
     if (!due || outputsPending_) {
         return;

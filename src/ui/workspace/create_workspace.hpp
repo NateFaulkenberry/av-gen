@@ -333,11 +333,7 @@ private:
     std::string outputsError_;
     bool outputsPending_ = false;
     bool outputsKnown_ = false;
-    std::uint64_t outputsGeneration_ = 0;
-    std::size_t outputsIterations_ = 0;
-    std::size_t outputsOutcomes_ = 0;
-    std::size_t outputsUnfinishedJobs_ = 0;
-    std::chrono::steady_clock::time_point outputsAt_{};
+    ResultsPoll resultsPoll_;
 
     // The header region (the dock node above the two regions), kept to its content: the banner comes and goes.
     ImGuiID headerNode_ = 0;

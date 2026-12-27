@@ -301,6 +301,18 @@ public:
     [[nodiscard]] const EvaluationHook& evaluationHook() const { return evaluationHook_; }
     void setProfileHook(ProfileHook hook) { profileHook_ = std::move(hook); } // ADR-1106
     [[nodiscard]] const ProfileHook& profileHook() const { return profileHook_; }
+    // ADR-3362: the part of a read that needs no engine (walking folders, parsing files). The body does what needs the
+    // host thread, hands the rest here and returns; `Session::call` runs it on the caller's thread and its answer is the
+    // call's. False (a bare context): the body runs it itself.
+    [[nodiscard]] bool finishElsewhere(std::function<ToolResult()> rest) {
+        if (!canFinishElsewhere_) {
+            return false;
+        }
+        rest_ = std::move(rest);
+        return true;
+    }
+    void setCanFinishElsewhere(bool can) { canFinishElsewhere_ = can; }
+    [[nodiscard]] std::function<ToolResult()> takeRest() { return std::exchange(rest_, {}); }
     void deferResult(std::shared_ptr<DeferredResult> handle) { deferredResult_ = std::move(handle); }
     [[nodiscard]] const std::shared_ptr<DeferredResult>& deferredResult() const { return deferredResult_; }
     // The last observation this task's watch returned (its `observation` object), attached to a plan
@@ -372,6 +384,8 @@ private:
     EvaluationHook evaluationHook_;
     ProfileHook profileHook_;
     std::shared_ptr<DeferredResult> deferredResult_;
+    bool canFinishElsewhere_ = false;
+    std::function<ToolResult()> rest_; // ADR-3362
     nlohmann::json observation_;
     ChangeLog changes_;
     std::optional<Proposal> proposal_;

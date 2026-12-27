@@ -829,6 +829,29 @@ void findManifests(const fs::path& dir, int depth, std::vector<fs::path>& out) {
     }
 }
 
+// The open scene's document hash, from any thread: the host thread hands the document over (or says it is not known during
+// a show) and the serialising to text and the hashing happen here. Null: no scene, or not known now.
+json openSceneHash(Host* host, const ai::CancelToken& cancel) {
+    if (host == nullptr) {
+        return nullptr;
+    }
+    Host::SceneHashAnswer answer;
+    if (!host->queue().run([&] { answer = host->sceneHash(); }, cancel)) {
+        return nullptr;
+    }
+    if (answer.document.is_null()) {
+        return answer.hash.empty() ? json(nullptr) : json(answer.hash);
+    }
+    const std::string hash = documentHash(answer.document);
+    answer.document = nullptr;
+    (void)host->queue().run([&] { host->rememberSceneHash(answer, hash); }, cancel);
+    return hash;
+}
+
+ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+                        const std::function<json()>& sceneHash);
+
+// ADR-3362: the host thread only says which folder and which scene; the walk and the parsing are the caller's.
 ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     fs::path under;
     if (args.contains("under")) {
@@ -847,6 +870,20 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     const std::string onlyJob = args.value("job", std::string{});
     const bool verify = args.value("verify", false);
     const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(1, args.value("limit", std::int64_t{200})));
+    if (ctx.session() == nullptr) {
+        app::Engine& engine = ctx.engine();
+        return outputsUnder(under, onlyJob, verify, limit, [&] {
+            return engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
+        });
+    }
+    auto rest = [under, onlyJob, verify, limit, host = &ctx.session()->host(), cancel = ctx.cancel()] {
+        return outputsUnder(under, onlyJob, verify, limit, [host, &cancel] { return openSceneHash(host, cancel); });
+    };
+    return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
+}
+
+ToolResult outputsUnder(const fs::path& under, const std::string& onlyJob, bool verify, std::size_t limit,
+                        const std::function<json()>& sceneHash) {
     std::vector<fs::path> manifests;
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
@@ -854,9 +891,7 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
     } else {
         findManifests(under, 6, manifests);
     }
-    app::Engine& engine = ctx.engine();
-    const json currentScene =
-        engine.composition() != nullptr ? json(documentHash(engine.composition()->toJson())) : json(nullptr);
+    std::optional<json> currentScene; // asked for once, and only when a manifest names the scene it was made from
     std::vector<json> found;
     for (const fs::path& m : manifests) {
         std::ifstream in(m);
@@ -893,6 +928,13 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
         }
         const json documents = provenance.value("documents", json::object());
         const json scene = documents.value("scene", json(nullptr));
+        json current = false;
+        if (!scene.is_null()) {
+            if (!currentScene) {
+                currentScene = sceneHash();
+            }
+            current = currentScene->is_null() ? json(nullptr) : json(scene == *currentScene);
+        }
         found.push_back(json{{"manifest", m.string()},
                              {"job", doc.value("id", std::string{})},
                              {"tool", doc.value("tool", std::string{})},
@@ -901,7 +943,7 @@ ToolResult listOutputs(const json& args, ai::ToolContext& ctx) {
                              {"created", doc.value("created", json(nullptr))},
                              {"finished", doc.value("finished", json(nullptr))},
                              {"provenance", provenance},
-                             {"current", !scene.is_null() && scene == currentScene},
+                             {"current", std::move(current)},
                              {"files", std::move(files)}});
         if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
             found.back()["lightSteps"] = *steps; // ADR-3206
@@ -1225,7 +1267,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"created", anything("UTC, ISO 8601")},
                                                        {"finished", anything("UTC, ISO 8601")},
                                                        {"provenance", anything("As the job record's")},
-                                                       {"current", schema::boolean("Its scene hash is the open scene's")},
+                                                       {"current", anything("true or false: made from the scene as it is now. null: not known "
+                                                                             "(no scene is open, or it was edited during the show that is running)")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
                                                                                         "present, matches?}"),
                                                                                "Its files")},
