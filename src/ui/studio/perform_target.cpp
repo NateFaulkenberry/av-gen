@@ -1,4 +1,4 @@
-#include "ui/studio/perform_preview.hpp"
+#include "ui/studio/perform_target.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,15 +22,7 @@ CostSummary summarise(std::vector<double> samples) {
     return s;
 }
 
-PreviewDecision decidePreview(bool pictureReady) {
-    return {pictureReady ? PreviewMode::Live : PreviewMode::Waiting};
-}
-
-std::string previewPlaceholder(const PreviewDecision& d) {
-    return d.mode == PreviewMode::Waiting ? std::string("waiting for a frame") : std::string();
-}
-
-PreviewSize performTargetSize(PreviewSize frame, double panelWidth, double panelHeight, bool published) {
+TargetSize performTargetSize(TargetSize frame, double panelWidth, double panelHeight, bool published) {
     if (frame.width == 0 || frame.height == 0) {
         return {};
     }
@@ -47,7 +39,7 @@ PreviewSize performTargetSize(PreviewSize frame, double panelWidth, double panel
     return {side(frame.width), side(frame.height)};
 }
 
-bool sameShape(PreviewSize a, PreviewSize b) {
+bool sameShape(TargetSize a, TargetSize b) {
     if (a.width == 0 || a.height == 0 || b.width == 0 || b.height == 0) {
         return false;
     }
@@ -56,7 +48,7 @@ bool sameShape(PreviewSize a, PreviewSize b) {
     return std::llabs(x - y) <= static_cast<std::int64_t>(std::max({a.width, a.height, b.width, b.height}));
 }
 
-bool keepTarget(PreviewSize current, PreviewSize wanted) {
+bool keepTarget(TargetSize current, TargetSize wanted) {
     return sameShape(current, wanted) && current.width + 2 >= wanted.width &&
            current.width <= wanted.width + wanted.width / 4;
 }

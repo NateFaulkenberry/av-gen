@@ -15,7 +15,7 @@ inline bool projectionButton(bool active, const ImVec2& size) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, mixColour(base, IM_COL32_WHITE, 0.15f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, mixColour(base, IM_COL32_BLACK, 0.15f));
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
-    // Two ids: the release of a held Stop must not press the Start that takes its place.
+    // Two ids: the click that stops must not also press the Start that takes its place.
     const bool clicked = ImGui::Button(active ? "Stop projection##projection" : "Start projection##projection", size);
     ImGui::PopStyleColor(4);
     return clicked;

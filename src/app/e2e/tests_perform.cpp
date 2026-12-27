@@ -102,6 +102,15 @@ std::string where(const Driver::Pose& p) { return fmt::format("({:.2f}, {:.2f}, 
 
 
 // A toast with these words was raised.
+// The live target has the frame's shape.
+std::optional<std::string> shapeOf(std::array<std::uint32_t, 2> target, std::array<std::uint32_t, 2> frame) {
+    if (target[0] == 0 || target[1] == 0 || frame[1] == 0 ||
+        std::abs(static_cast<double>(target[0]) / target[1] - static_cast<double>(frame[0]) / frame[1]) > 0.01) {
+        return fmt::format("the picture is drawn {}x{}; wanted the shape of {}x{}", target[0], target[1], frame[0], frame[1]);
+    }
+    return std::nullopt;
+}
+
 bool toasted(Driver& d, std::string_view words) {
     const auto& notes = d.store().notifications.history;
     return std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
@@ -239,9 +248,9 @@ void addPerformTests(std::vector<TestDef>& out) {
     out.push_back(
         T("perform.shows-the-film", "perform", "A show draws the film's camera at the output's shape, and gives the viewpoint back")
             .screen("Perform")
-            .component("camera, Output picture")
+            .component("camera, live picture")
             .expect("with the editor viewpoint moved away, going live draws the film's camera from the first picture, at "
-                    "the project's output shape, sharp at the size shown; leaving puts the viewpoint back where it was")
+                    "the project's output shape; leaving puts the viewpoint back where it was")
             .tag("real-input")
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
@@ -276,8 +285,8 @@ void addPerformTests(std::vector<TestDef>& out) {
                 if (d.workspace() != "perform") {
                     return StepResult::running("waiting for Perform");
                 }
-                if (!d.outputPicture().shown) {
-                    return StepResult::running("waiting for the Output picture");
+                if (d.worldUnwatched()) {
+                    return StepResult::running("waiting for the show to be drawn");
                 }
                 if (!same(d.drawnPose(), kept(d, "film"))) {
                     return StepResult::fail(fmt::format("Output shows the camera at {}, the film's is at {}",
@@ -293,23 +302,8 @@ void addPerformTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
-            .check("the output's shape, sharp", [](Driver& d) -> std::optional<std::string> {
-                const auto p = d.outputPicture();
-                const auto frame = d.outputFrame();
-                if (!p.shown) {
-                    return std::string("no Output picture");
-                }
-                const double aspect = static_cast<double>(p.width) / p.height;
-                const double wanted = static_cast<double>(frame[0]) / frame[1];
-                if (std::abs(aspect - wanted) > 0.01) {
-                    return fmt::format("the picture is {}x{}; the output frame is {}x{}", p.width, p.height, frame[0],
-                                       frame[1]);
-                }
-                const double need = std::min(static_cast<double>(p.pixelsWide), static_cast<double>(frame[0]));
-                if (static_cast<double>(p.width) < need - 4.0) {
-                    return fmt::format("{} pixels of picture are stretched over {:.0f} on screen", p.width, p.pixelsWide);
-                }
-                return std::nullopt;
+            .check("the output's shape", [](Driver& d) -> std::optional<std::string> {
+                return shapeOf(d.liveTarget(), d.outputFrame());
             })
             .capture("perform-output")
             .click("leave", in(kPerform, "Leave Perform"))
@@ -355,15 +349,6 @@ void addPerformTests(std::vector<TestDef>& out) {
             d.note(fmt::format("longest frame {}: {:.1f} ms", what, d.worstFrameMs()));
             return StepResult::done(fmt::format("{:.1f} ms", d.worstFrameMs()));
         };
-    };
-    const auto holdStop = [](Driver& d) {
-        const Item* stop = d.find(in(kPerform, "Stop projection"));
-        if (stop == nullptr) {
-            return d.projecting() ? StepResult::fail("no Stop projection button") : StepResult::done();
-        }
-        const float x = (stop->rect.x0 + stop->rect.x1) * 0.5f;
-        const float y = (stop->rect.y0 + stop->rect.y1) * 0.5f;
-        return d.drag(x, y, x, y, 120);
     };
     const auto leaveShow = [](Driver& d) {
         if (d.anyModal()) {
@@ -434,8 +419,8 @@ void addPerformTests(std::vector<TestDef>& out) {
         T("perform.projection", "perform", "The projection starts and stops from inside a show, and the show goes on")
             .screen("Perform")
             .component("Start projection")
-            .expect("Start opens the projection Show setup opens; a tap on Stop does nothing and holding it closes the "
-                    "window; the show stays on, the camera is the film's and the Output picture returns; Show setup "
+            .expect("Start opens the projection Show setup opens; one tap on Stop closes the "
+                    "window; the show stays on, the camera is the film's and the picture keeps the output's shape; Show setup "
                     "shows the same state; holding the leave chord works from the projection window")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -444,8 +429,18 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return StepResult::done();
             })
             .step("go live", goLive)
-            .waitFor("in Perform with a picture", [](Driver& d) { return d.outputPicture().shown; }, "the Output picture")
+            .waitFor("in Perform with the show drawn", [](Driver& d) { return d.workspace() == "perform" && !d.worldUnwatched(); },
+                     "the show")
             .frames("settle", 20)
+            .step("note the frames drawn", [](Driver& d) {
+                d.setNum("drawn", static_cast<double>(d.worldFramesDrawn()));
+                return StepResult::done();
+            })
+            .frames("run", 10)
+            .check("drawn with nothing shown it", [](Driver& d) -> std::optional<std::string> {
+                return static_cast<double>(d.worldFramesDrawn()) > d.num("drawn") ? std::nullopt
+                    : std::optional<std::string>("the show is not being drawn without a projection");
+            })
             .step("note the camera", [](Driver& d) {
                 keep(d, "show", d.drawnPose());
                 return StepResult::done();
@@ -460,28 +455,25 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return same(d.drawnPose(), kept(d, "show")) ? std::nullopt
                                                            : std::optional<std::string>("the camera changed");
             })
-            .check("the performer still sees the picture", [](Driver& d) -> std::optional<std::string> {
-                const auto p = d.outputPicture();
-                if (!p.shown) {
-                    return std::string("Output shows no picture while projecting");
-                }
-                return p.width > 0 && p.height > 0 ? std::nullopt : std::optional<std::string>("an empty picture");
+            .check("the projection is given its window's pixels", [](Driver& d) -> std::optional<std::string> {
+                const auto target = d.liveTarget();
+                return target[0] >= 640 ? shapeOf(target, {640, 360})
+                                        : std::optional<std::string>(fmt::format("{}x{}", target[0], target[1]));
             })
             .capture("perform-projecting")
-            .click("tap Stop", in(kPerform, "Stop projection"))
-            .frames("settle", 20)
-            .check("a tap does not stop it", [](Driver& d) -> std::optional<std::string> {
-                return d.projecting() ? std::nullopt : std::optional<std::string>("a single click stopped the projection");
-            })
             .step("time the closing", watchFrames)
-            .step("hold Stop", holdStop)
-            .frames("closed", 30)
-            .step("the closing", worstFrame("closing the projection"))
-            .check("it stopped", [](Driver& d) -> std::optional<std::string> {
-                return d.projecting() ? std::optional<std::string>("holding Stop left the projection open") : std::nullopt;
+            .click("tap Stop", in(kPerform, "Stop projection"))
+            .frames("closed", 10)
+            .check("one tap stopped it", [](Driver& d) -> std::optional<std::string> {
+                return d.projecting() ? std::optional<std::string>("a click on Stop left the projection open") : std::nullopt;
             })
+            .frames("after", 20)
+            .step("the closing", worstFrame("closing the projection"))
             .check("the show is still on", stillOn)
-            .waitFor("the Output picture is back", [](Driver& d) { return d.outputPicture().shown; }, "the Output picture")
+            .check("the show is drawn at the output's shape again", [](Driver& d) -> std::optional<std::string> {
+                return d.worldUnwatched() ? std::optional<std::string>("the show is not being drawn")
+                                          : shapeOf(d.liveTarget(), d.outputFrame());
+            })
             .check("the same camera", [](Driver& d) -> std::optional<std::string> {
                 return same(d.drawnPose(), kept(d, "show")) ? std::nullopt
                                                            : std::optional<std::string>("the camera changed");
@@ -560,7 +552,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                            ? std::nullopt
                            : std::optional<std::string>("Perform does not show the projection Show setup started");
             })
-            .step("hold Stop there", holdStop)
+            .click("stop it there", in(kPerform, "Stop projection"))
             .frames("closed", 10)
             .check("stopped", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() ? std::optional<std::string>("still projecting") : std::nullopt;

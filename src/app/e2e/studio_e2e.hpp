@@ -276,13 +276,8 @@ public:
     [[nodiscard]] Pose viewportPose() const;
     // The camera the newest frame was drawn through, whatever chose it.
     [[nodiscard]] Pose drawnPose() const;
-    // Perform's Output picture: its texels and the pixels it covers on screen; shown false for a placeholder.
-    struct OutputPicture {
-        bool shown = false;
-        std::uint32_t width = 0, height = 0;
-        float pixelsWide = 0.0f, pixelsHigh = 0.0f;
-    };
-    [[nodiscard]] OutputPicture outputPicture() const;
+    // The picture the world is drawn into, in texels: what outputs and the projector are given.
+    [[nodiscard]] std::array<std::uint32_t, 2> liveTarget() const;
     [[nodiscard]] bool projecting() const;
     // Arranging this machine's choice (scratch settings): a 640x360 window on this screen, as with one display.
     void chooseWindowedProjection();

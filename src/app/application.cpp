@@ -3,7 +3,7 @@
 #include "ui/studio/playing_line.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/session/tool_ids.gen.hpp"
-#include "ui/studio/perform_preview.hpp"
+#include "ui/studio/perform_target.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
 #include "app/demo_driver.hpp" // ADR-2520: ~Application destroys the demo driver
@@ -2193,7 +2193,12 @@ void Application::initPerformWorkspace() {
     h.modals = &shell_.modals();
     h.stopTask = [this](bool keep) { return ai_ != nullptr && ai_->stopCurrentTask(keep); };
     h.monitorInputs = [this] { return performMonitorInputs(); };
-    h.preview = [this](float w, float hgt) { return performPreviewView(w, hgt); };
+    h.liveRoom = [this](float w, float hgt) {
+        const float scale = std::max(window_->pixelScale(), 1e-3f);
+        performRoomPixels_ = {static_cast<std::uint32_t>(std::max(0.0f, w * scale)),
+                              static_cast<std::uint32_t>(std::max(0.0f, hgt * scale))};
+        performDrawing_ = true;
+    };
     h.projecting = [this] { return projection_.active(); };
     h.canProject = [this] {
         return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
@@ -2296,32 +2301,6 @@ void Application::initShowSetup() {
                 ui::shell::workspaceAvailability(ui::shell::WorkspaceId::Setup, ctx);
             return a.enabled ? ui::session::Gate::ok() : ui::session::Gate{ui::session::GateState::Disabled, a.reason, {}};
         });
-}
-
-// ADR-3343. Asked while Perform draws its body: the Output picture is the live target itself.
-ui::studio::PreviewView Application::performPreviewView(float maxWidth, float maxHeight) {
-    const float scale = std::max(window_->pixelScale(), 1e-3f);
-    performPanelPixels_ = {static_cast<std::uint32_t>(std::max(0.0f, maxWidth * scale)),
-                           static_cast<std::uint32_t>(std::max(0.0f, maxHeight * scale))};
-    previewArmed_ = true;
-    ui::studio::PreviewView v;
-    const RenderSettings& frame = engine_->renderSettings();
-    v.frame = {frame.width, frame.height};
-    // While projecting, the target has the projection window's shape: show the picture at that shape.
-    const bool projecting = projection_.state() == Projection::State::Running;
-    if (projecting && finalWidth_ > 0 && finalHeight_ > 0) {
-        v.frame = {finalWidth_, finalHeight_};
-    }
-    // The same texture the outputs are given, drawn once more as a panel image: nothing is rendered or copied for it.
-    v.decision = ui::studio::decidePreview(
-        drawnFilm_ && finalView_ &&
-        (options_.canvasSize || ui::studio::sameShape({finalWidth_, finalHeight_}, v.frame)));
-    if (v.decision.mode == ui::studio::PreviewMode::Live) {
-        v.texture = reinterpret_cast<std::uint64_t>(finalView_.Get());
-        v.width = finalWidth_;
-        v.height = finalHeight_;
-    }
-    return v;
 }
 
 bool Application::showInProgress() const {
@@ -8781,13 +8760,13 @@ int Application::runLive() {
             ch = previewExtent.height;
         }
         // ADR-3343: in Perform the live target is what the audience is shown: the project's output frame shape, at the
-        // Output picture's pixels, or the whole frame when an output or a share takes it.
+        // size Perform's room asks for, or the whole frame when an output or a share takes it.
         if (store_ != nullptr && store_->workspace.current == ui::shell::WorkspaceId::Perform) {
             const RenderSettings& frame = engine_->renderSettings();
             const bool published = share_.isOpen() || outputs_.openCount() > 0;
-            const ui::studio::PreviewSize wanted = ui::studio::performTargetSize(
-                {frame.width, frame.height}, performPanelPixels_.width, performPanelPixels_.height, published);
-            const ui::studio::PreviewSize current{renderWidth_, renderHeight_};
+            const ui::studio::TargetSize wanted = ui::studio::performTargetSize(
+                {frame.width, frame.height}, performRoomPixels_.width, performRoomPixels_.height, published);
+            const ui::studio::TargetSize current{renderWidth_, renderHeight_};
             if (wanted.width > 0 && !(published ? current == wanted : ui::studio::keepTarget(current, wanted))) {
                 cw = wanted.width;
                 ch = wanted.height;
@@ -9173,7 +9152,6 @@ int Application::runLive() {
         // `update`, so a mode pushed after it would be one frame late -- which is exactly long
         // enough for a click to be picked against the previous frame's camera.
         applyViewportView();
-        appliedFilm_ = effectiveViewportView().showsFilm();
         {
             const std::uint64_t allocsBefore = core::allocCounters().allocations;
             const auto updateStart = std::chrono::steady_clock::now();
@@ -9298,12 +9276,12 @@ int Application::runLive() {
             buildUi();
         }
         // ADR-3063: the UI is laid out, so it is known whether anything shows the world this frame: a canvas (any
-        // workspace that draws one), Perform's preview, an output, the projector or a share. Overview and Home show none,
+        // workspace that draws one), Perform (its show runs with or without a projection), an output, the projector or a share. Overview and Home show none,
         // and Neon Dreams opened into Overview drew its world at Ultra into a texture nobody saw. AVGEN_UNWATCHED_DRAW=1
         // is the A/B arm (draw it anyway, as before).
         if (panel_ != nullptr) {
             static const bool drawUnwatched = std::getenv("AVGEN_UNWATCHED_DRAW") != nullptr;
-            const bool watched = drawUnwatched || panel_->canvasDrawnThisFrame() || previewArmed_ ||
+            const bool watched = drawUnwatched || panel_->canvasDrawnThisFrame() || performDrawing_ ||
                                  outputs_.openCount() > 0 || share_.isOpen() || projection_.active();
             viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched);
             if (viewportPolicy.drawWorld == viewportWasUnwatched_ && !viewportSuspended_) {
@@ -9484,7 +9462,6 @@ int Application::runLive() {
             }
             // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
-            drawnFilm_ = appliedFilm_;
             ++worldFramesDrawn_;
             if (profilePause_->running() && !profilePicture) {
                 profilePause_->drewWhileMeasuring();
@@ -9550,7 +9527,7 @@ int Application::runLive() {
         // ADR-1609: this frame's start -> submit, with the newest landed GPU span (the readback lags a frame or two).
         liveLead_.add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameWake).count(),
                       renderer_->timeline().frameMs());
-        previewArmed_ = false;
+        performDrawing_ = false;
         // The editor, as a picture. After Submit so Dear ImGui's draw has actually happened, and
         // before `present()` because the swapchain texture is only ours until then. This is the one
         // capture that contains the interface: `--capture` re-renders the scene and shows the world
