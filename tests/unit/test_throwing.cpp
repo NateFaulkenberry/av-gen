@@ -353,12 +353,14 @@ TEST_CASE("a thing that was let go sinks in water and is brought to rest on a sl
         slope["rotation"] = {0.0, 0.0, -38.0}; // steeper than it can lie on
         s.nodes = json::array({slope});
         Show show(s);
-        show.playTo(7.5);
+        show.playTo(4.0);
         INFO(all(show.report()));
         REQUIRE(show.report().flight.flies);
         CHECK(says(show.report().notes, "it is brought to rest little by little"));
+        CHECK(show.report().flight.rests < kGone + 9.0);
+        show.playTo(show.report().flight.rests + 0.1);
         const scene::Transform rests = show.place();
-        show.playTo(7.9);
+        show.playTo(show.report().flight.rests + 0.5);
         CHECK(same(show.place(), rests));
     }
 }
