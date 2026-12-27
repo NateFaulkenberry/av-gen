@@ -288,8 +288,16 @@ private:
 
 struct LogTap {
     std::shared_ptr<LogCapture> sink = std::make_shared<LogCapture>();
-    LogTap() { spdlog::default_logger()->sinks().push_back(sink); }
-    ~LogTap() { std::erase(spdlog::default_logger()->sinks(), spdlog::sink_ptr(sink)); }
+    // The process-wide level is whatever the last test left; the lines read here are info lines.
+    const spdlog::level::level_enum level = spdlog::get_level();
+    LogTap() {
+        spdlog::set_level(spdlog::level::info);
+        spdlog::default_logger()->sinks().push_back(sink);
+    }
+    ~LogTap() {
+        std::erase(spdlog::default_logger()->sinks(), spdlog::sink_ptr(sink));
+        spdlog::set_level(level);
+    }
     LogTap(const LogTap&) = delete;
     LogTap& operator=(const LogTap&) = delete;
 };
