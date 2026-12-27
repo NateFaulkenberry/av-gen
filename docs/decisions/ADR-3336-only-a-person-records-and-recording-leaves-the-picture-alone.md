@@ -31,6 +31,9 @@ played, and when) stays readable, so an agent can still use a take. Three things
 
 AV Gen's own tools refuse the file through their path policy.
 
+The guard costs one short process per `Read`, `Glob` or `Grep`: 25 to 50 ms measured on the development Mac, a
+`Grep` of a 2,000-file folder included.
+
 What is not covered:
 
 - A copy or hard link the person makes elsewhere is an ordinary audio file: every guard knows a take by its place.
