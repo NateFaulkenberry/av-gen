@@ -10523,7 +10523,6 @@ void Composition::update(const FrameTime& time) {
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
     if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited() || carryTracksEdited()) {
-        contactsStale_ = contactsStale_ || carryTracksEdited();
         prepareContacts();
         contactsSettled_ = true;
         if (carriedSerial_ != carriesSerial_ && !carryRetry_) { // ADR-3254: what is carried is known only now; the frame is made again with it

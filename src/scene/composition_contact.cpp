@@ -120,6 +120,7 @@ void Composition::setPlannedContacts(std::vector<contact::Plan> plans) {
         return; // the same plans on other key tracks: `carryTracksEdited` notices
     }
     plannedContacts_ = std::move(plans);
+    plansCarry_ = std::any_of(plannedContacts_.begin(), plannedContacts_.end(), [](const contact::Plan& p) { return p.carry.is; });
     contactsStale_ = true; // another list is another log, and no checkpoint of the old one fits it
 }
 
@@ -183,12 +184,13 @@ void Composition::prepareContacts() {
         return; // a jump or a loop during a show: with the things where they were
     }
     const AsAuthored authored(params_);
+    contactsStale_ = contactsStale_ || carryTracksEdited();
     if (contactsStale_) { // the scene was made again, which counts as edits and is no drag: the next edit is looked at at once
         placeEditsLast_ = placeEdits_->load(std::memory_order_relaxed);
         placeEditsRest_ = 1000;
     }
     if (contacts_ == nullptr) {
-        if (!contactsWanted_ && !contactResponses_) {
+        if (!contactsWanted_ && !contactResponses_ && !plansCarry_) {
             contactsStale_ = false;
             contactsMatter_ = false;
             return;
@@ -353,6 +355,13 @@ void Composition::refreshContacts() {
     }
     const Transform root = rootFold();
 
+    std::set<std::string_view> carried; // ADR-3254
+    for (const contact::Plan& p : plannedContacts_) {
+        if (p.carry.is) {
+            carried.insert(p.with.node);
+        }
+    }
+
     // ---- which nodes move ----
     std::vector<const AnimationSink*> sinkOf(nodes_.size(), nullptr);
     std::vector<std::uint8_t> moves(nodes_.size(), 0);
@@ -386,8 +395,8 @@ void Composition::refreshContacts() {
              (node.scaleParam != nullptr && automation->transformDelta(*node.scaleParam, 0.0, delta)))) {
             moves[i] = 1;
         }
-        if (std::any_of(plannedContacts_.begin(), plannedContacts_.end(), [&](const contact::Plan& p) { return p.carry.is && p.with.node == node.name; })) {
-            moves[i] = 1; // ADR-3254
+        if (carried.contains(node.name)) {
+            moves[i] = 1;
         }
     }
     const auto movingRoot = [&](std::size_t i) { // the nearest of itself and its ancestors that moves, or -1

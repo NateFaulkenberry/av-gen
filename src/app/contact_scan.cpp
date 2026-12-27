@@ -129,6 +129,7 @@ Result<std::shared_ptr<const ContactScan>> scanContacts(const std::filesystem::p
         }
         scan->crowdSurfaces = composition->crowdSurfaces();
         scan->responder = composition->contactResponder();
+        scan->carries = composition->carryReports();
         const contact::Recorder& recorder = *composition->contacts();
         scan->log = recorder.log();
         for (const auto& entity : composition->entityWorld().entities()) {

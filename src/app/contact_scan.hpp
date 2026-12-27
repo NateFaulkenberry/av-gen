@@ -56,6 +56,7 @@ struct ContactScan {
     std::vector<std::string> crowdGroups;   // by person
     std::vector<std::string> crowdSurfaces; // as a crowd's footfalls index them
     contact::Responder responder;           // the scene's rules (ADR-3238)
+    std::vector<scene::Composition::CarryReport> carries; // ADR-3254
     // Everything the rules made of the contacts that began in [from, to], oldest first, with what was held back and
     // why. It names things in this scan, which must outlive it.
     [[nodiscard]] std::vector<contact::Answer> answers(double from, double to) const;

@@ -919,10 +919,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), std::nullopt, std::nullopt);
                     break;
                 }
@@ -935,7 +935,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::quat parentRotation(1.0f, 0.0f, 0.0f, 0.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            parentRotation = composition->nodeWorldTransform(*parent).rotation;
+                            parentRotation = composition->nodeUncarriedWorldTransform(*parent).rotation;
                         }
                     }
                     const glm::quat localDelta =
@@ -949,10 +949,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), turnedDegrees, std::nullopt);
                     break;
                 }
@@ -964,10 +964,10 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                     glm::mat4 frame(1.0f);
                     if (!node->parent.empty()) {
                         if (const scene::CompositionNode* parent = composition->findNode(node->parent)) {
-                            frame = composition->nodeWorldTransform(*parent).matrix();
+                            frame = composition->nodeUncarriedWorldTransform(*parent).matrix();
                         }
                     }
-                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world, 1.0f);
+                    const glm::vec4 local = glm::inverse(frame) * glm::vec4(world + start.placedApart, 1.0f);
                     writeNode(start, glm::vec3(local), std::nullopt, scaled);
                     break;
                 }
@@ -1005,6 +1005,7 @@ void WorldEditor::updateGizmo(app::Engine& engine, const scene::Camera& camera, 
                 start.rotation = eulerOf(*composition, name);
                 start.scale = node->scaleParam != nullptr ? node->scaleParam->base() : node->transform.scale;
                 start.worldPosition = composition->nodeWorldTransform(*node).position;
+                start.placedApart = composition->nodeUncarriedWorldTransform(*node).position - start.worldPosition;
                 startTransforms_.push_back(std::move(start));
             }
             collectSelectedLights(engine, startLights_);

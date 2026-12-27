@@ -1087,8 +1087,10 @@ public:
     // What came of each plan that carries, in the order they begin. Where a carried thing is, is worked out from the second
     // that is drawn and written nowhere: its parameters keep the place it was authored at.
     struct CarryReport {
-        std::string who;   // the node
+        std::string who;    // the node
+        std::string entity; // what the record of contacts calls it
         std::string joint;
+        std::string part;   // and that
         std::string thing;
         double from = 0.0;
         double to = 0.0;
@@ -2704,11 +2706,12 @@ private:
     std::uint64_t carriedSerial_ = 0; // of the carries `carriedNow_` was worked out from
     std::uint64_t carryTracks_ = 0;   // the key tracks they were worked out from
     bool carryRetry_ = false;
+    bool plansCarry_ = false;
+    std::vector<CarryReport> carrySaid_; // what was last logged, while it is worked out again
     [[nodiscard]] std::optional<Place> handAt(const contact::PlannedSide& who, const contact::Carrying& clip, double seconds, const Transform& body) const;
     [[nodiscard]] Transform carrierAt(const CompositionNode& node, double seconds, const world::HistoryAutomation& automation) const;
     [[nodiscard]] const Carry* carryOf(const std::string& thing, double seconds) const;
     [[nodiscard]] static Transform putAt(Transform own, const Place& world, const Transform& parent);
-    [[nodiscard]] bool carriesAnything() const;
     [[nodiscard]] bool carryTracksEdited() const;
     void resolveCarries(const world::HistoryAutomation* automation);
     void measurePutDowns(const world::HistoryAutomation* automation);
