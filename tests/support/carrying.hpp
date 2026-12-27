@@ -57,6 +57,8 @@ struct Scene {
     json cue;                    // merged over the cue
     json then;                   // another cue
     json box;                    // merged over the box's node
+    json body;                   // merged over the figure's node
+    json clouds;                 // the scene's "clouds"
     json nodes = json::array();
     json actors = json::array();
     json lights = json::array();
@@ -73,6 +75,12 @@ inline json document(const Scene& s) {
     json out{{"format", "avgen-scene"}, {"version", 1}, {"name", "carrying"}, {"entities", json::array()}, {"nodes", s.nodes}};
     out["nodes"].push_back({{"name", "one"}, {"kind", "gltf"}, {"asset", figure().string()}, {"position", {kStands.x, kStands.y, kStands.z}},
                             {"rotation", {0.0, kFaces, 0.0}}, {"animation", {{"state", "idle"}, {"blend", 0.1}, {"cullDistance", 0.0}}}});
+    if (!s.body.is_null()) {
+        out["nodes"].back().merge_patch(s.body);
+    }
+    if (!s.clouds.is_null()) {
+        out["clouds"] = s.clouds;
+    }
     if (!s.rules.is_null()) {
         out["contacts"] = {{"rules", s.rules}};
     }

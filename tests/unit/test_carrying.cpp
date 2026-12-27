@@ -315,6 +315,39 @@ TEST_CASE("a thing that cannot be carried says why, and stays", "[contact][seq][
           }).find("a signal drives") != std::string::npos);
 }
 
+TEST_CASE("nothing is carried by, from or on what floats by itself", "[contact][seq][adr3254]") {
+    // So little that the hand is still at the box: what is wrong is not the reach, but that where the thing is taken and
+    // left would depend on the second at which it was worked out.
+    Scene s;
+    s.clouds = {{"bobs", json::array({{{"name", "isle"}, {"amplitude", {0.0, 0.004, 0.0}}, {"period", 3.0}}})}};
+    const json raft{{"name", "raft"}, {"kind", "group"}, {"bob", "isle"}};
+    std::string who;
+    SECTION("the thing") {
+        s.box = {{"bob", "isle"}};
+        who = "it floats";
+    }
+    SECTION("what the thing hangs from") {
+        s.nodes = json::array({raft});
+        s.box = {{"parent", "raft"}};
+        who = "it hangs from raft, which floats";
+    }
+    SECTION("the character") {
+        s.body = {{"bob", "isle"}};
+        who = "the character floats";
+    }
+    SECTION("what the character hangs from") {
+        s.nodes = json::array({raft});
+        s.body = {{"parent", "raft"}};
+        who = "the character hangs from raft, which floats";
+    }
+    Show show(s);
+    show.playTo(4.0);
+    INFO(show.report().why);
+    CHECK_FALSE(show.report().carried);
+    CHECK(show.report().why.find(who) != std::string::npos);
+    CHECK(same(show.place(), show.comp().nodeUncarriedWorldTransform(*show.comp().findNode("box"))));
+}
+
 TEST_CASE("what is unusual about a carry is said", "[contact][seq][adr3254]") {
     SECTION("the thing has keys of its own") {
         Scene s;
