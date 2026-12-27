@@ -25,8 +25,8 @@ worked out as it was.
 - A slender thing that comes down on its end is given a very small turn, because nobody lets go that true.
 - The same from every build: fixed steps, one thread, no library sine or exponential (a compiler works some out by itself, with another last digit; this was measured). The pieces are
   identical with and without optimisation, given the same answers from the ground.
-- It is worked out again when anything it hangs on changes: the ground, a wall, the clip, the walk, the thing's size, the release. A way whose shape, release and surroundings are the same
-  is kept. During a show nothing is worked out (ADR-3251), and an edit is looked at when the show is over.
+- It is worked out again when anything it hangs on changes: the ground, a wall, the clip, the walk, the thing's size, the release. A way is kept while its shape,
+  its release and what stands where it asked are the same, so a post moved elsewhere in the scene costs it nothing. During a show nothing is worked out (ADR-3251), and an edit is looked at when the show is over.
 
 ## Its landings
 
@@ -44,8 +44,16 @@ Things that knock others over, break, roll on, or float; characters who get out 
 
 ## Cost
 
-COST
+It is worked out when the contacts are set up: when a scene is loaded, and a few frames after an edit has come to rest. Both are on the frame thread, and never happen during a show.
+Three stones over the ground of a large valley scene (100 nodes, a real terrain with water): about 13 ms more in the first frame when dropped and about 23 ms more when thrown, which
+is aimed first, on top of the 223 ms which that frame takes without them (least of six runs each, on a machine that was not quiet). Afterwards a place is looked up in a list. An edit that
+does not touch its way costs the reading of the thing's shape and a comparison.
 
 ## Checked
 
-CHECKED
+- `tests/unit/test_contact_flight.cpp` (the way by itself) and `test_throwing.cpp` (in a scene). Each part was switched off once and its tests failed: the way itself, the edit, the reuse,
+  the speed at the release, the landings.
+- The way's own tests give the same pieces when built with no optimisation and with each level of it, and from six threads at once.
+- Three films (a stone dropped, a crate thrown, an orb tossed from one hand to another): at three seconds of each, a play and a jump have the same contacts and everything in the same place.
+- 39 films of scenes without `release`, every body and light of every frame: none is changed by this. The three carrying films are the same pixel for pixel.
+- Not tried in a live window, or during a real show.
