@@ -5663,6 +5663,27 @@ Transform Composition::automatedWorldTransform(const CompositionNode& node, cons
     return world;
 }
 
+Composition::LightPlace Composition::authoredLightPlace(std::size_t index) const {
+    LightPlace place;
+    const AuthoredLight& a = authoredLights_[index];
+    const bool applied = index < authoredLightParams_.size() && authoredLightParams_[index].position != nullptr;
+    place.local = applied ? authoredLightParams_[index].position->value() : a.light.position;
+    place.position = place.local;
+    if (a.node.empty()) {
+        return place;
+    }
+    for (std::size_t n = 0; n < nodes_.size(); ++n) {
+        if (nodes_[n]->name != a.node) {
+            continue;
+        }
+        // as the frame was last flattened; before the first flatten, from the parent chain
+        place.frame = n < ranges_.size() && ranges_[n].worldValid ? ranges_[n].world : nodeWorldTransform(*nodes_[n]);
+        place.position = transformPoint(place.frame, place.local);
+        break;
+    }
+    return place;
+}
+
 Transform Composition::nodeWorldTransform(const CompositionNode& node) const {
     Transform world = nodeTransform(node);
     const CompositionNode* current = &node;
@@ -12842,7 +12863,7 @@ void Composition::applyParameters() {
         // ADR-3355: from the values just applied above, in the node's frame, so a route or a key on a riding light
         // still moves it; the authored ones only where there is no parameter to have applied.
         const bool applied = i < authoredLightParams_.size();
-        light.position = transformPoint(world, applied ? light.position : a.light.position);
+        light.position = authoredLightPlace(i).position;
         light.direction = transformDirection(world, applied ? light.direction : a.light.direction);
         light.up = transformDirection(world, a.light.up);
         // A hidden node's light goes out with it, which is what hiding a lamp means -- the same

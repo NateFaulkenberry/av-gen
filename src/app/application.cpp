@@ -7412,26 +7412,7 @@ void Application::frameSelectionNow(bool all) {
         bounds = ui::selectionBounds(comp, roots);
     } else {
         bounds = ui::selectionBounds(comp, panel_->editor.selection.nodes());
-        // A light or a camera has no mesh: frame the place it stands, a couple of metres across.
-        const auto point = [&bounds](glm::vec3 p) {
-            bounds.include(p - glm::vec3(1.0f));
-            bounds.include(p + glm::vec3(1.0f));
-        };
-        for (const ui::SelectionRef& ref : panel_->editor.selection.refs()) {
-            if (ref.kind == ui::SelectionRef::Kind::Light) {
-                for (const scene::Composition::AuthoredLight& a : comp.authoredLights()) {
-                    if (a.light.name == ref.name) {
-                        point(a.light.position);
-                    }
-                }
-            } else if (ref.kind == ui::SelectionRef::Kind::Camera) {
-                for (const scene::CameraRig& rig : comp.cameraDirection().cameras) {
-                    if (rig.name == ref.name) {
-                        point(rig.position);
-                    }
-                }
-            }
-        }
+        ui::includeSelectedPoints(bounds, comp, panel_->editor.selection.refs());
     }
     if (!bounds.valid) {
         return;
@@ -8180,19 +8161,13 @@ void Application::serviceViewportPick() {
     // not the tree; clicking two centimetres away selects the tree.
     if (panel_ != nullptr && engine_->composition() != nullptr) {
         const scene::Composition& comp = *engine_->composition();
-        std::vector<glm::vec3> positions;
-        std::vector<std::string> names;
-        for (const scene::Composition::AuthoredLight& a : comp.authoredLights()) {
-            positions.push_back(a.light.position);
-            names.push_back(a.light.name);
-        }
         const glm::vec2 ndc(
             (static_cast<float>(viewportPickPixel_.x) / static_cast<float>(std::max(pw, 1u))) * 2.0f - 1.0f,
             1.0f - (static_cast<float>(viewportPickPixel_.y) / static_cast<float>(std::max(ph, 1u))) * 2.0f);
-        const int hit =
-            ui::pickProjectedPoint(positions, camera, aspect, ndc, ui::kHelperPickRadius);
+        const int hit = ui::pickLightMarker(comp, camera, aspect, ndc);
         if (hit >= 0) {
-            const ui::SelectionRef ref{ui::SelectionRef::Kind::Light, names[static_cast<std::size_t>(hit)]};
+            const ui::SelectionRef ref{ui::SelectionRef::Kind::Light,
+                                       comp.authoredLights()[static_cast<std::size_t>(hit)].light.name};
             if (viewportPickAdditive_) {
                 panel_->editor.selection.toggle(ref);
             } else {
