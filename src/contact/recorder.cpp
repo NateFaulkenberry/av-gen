@@ -122,6 +122,7 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
         things[among.ground] ^= among.groundShape;
     }
     const Fingerprints before = std::exchange(things_, std::move(things));
+    const Fingerprints plannedBefore = std::exchange(plannedThings_, among.planned);
     const PlantField plantsBefore = std::exchange(plants_, std::move(plants));
     bones_ = std::move(bones);
     others_ = among.others;
@@ -159,14 +160,19 @@ void Recorder::configure(std::vector<Body> bodies, PlantField plants, SolidMeshe
         b.skins.clear();
     }
     if (goesOn) {
-        carryOn(before, plantsBefore);
+        carryOn(before, plannedBefore, plantsBefore);
     } else {
         reset();
     }
 }
 
-void Recorder::carryOn(const Fingerprints& before, const PlantField& plantsBefore) {
+void Recorder::carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore) {
     const auto stays = [&](const Record& r) {
+        if (r.origin == Origin::Authored && r.other != kNoName) {
+            const auto was = plannedBefore.find(log_.name(r.other));
+            const auto is = plannedThings_.find(log_.name(r.other));
+            return is == plannedThings_.end() || (was != plannedBefore.end() && was->second == is->second); // no thing: another body
+        }
         if (r.other == kNoName || r.with == With::Character || r.with == With::Object) {
             return true; // nothing, or another body: those are the same
         }
@@ -271,7 +277,7 @@ Recorder::Shape Recorder::shapeOf(std::size_t i, const glm::mat4& world) const {
     return out;
 }
 
-void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground) {
+void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface) {
     if (now <= last_ || bodies.size() != bodies_.size()) {
         return;
     }
@@ -304,7 +310,7 @@ void Recorder::step(double now, std::span<const BodyStep> bodies, const GroundFn
         samplePath(i, now, shapes_[i], ground);
     }
     stepBodies(now, bodies);
-    stepPlans(now, bodies);
+    stepPlans(now, bodies, surface);
     for (std::size_t i = 0; i < n; ++i) {
         memory_[i].seen = bodies[i].active;
         memory_[i].world = bodies[i].world;

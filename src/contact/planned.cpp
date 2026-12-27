@@ -8,7 +8,37 @@
 
 namespace avgen::contact {
 
+namespace {
+
+constexpr const char* kHandWords[] = {"hand", "wrist", "palm", "finger", "thumb", "index", "middle", "ring", "pinky"};
+
+// Two bodies are planned by their hands. What meets a thing may be the back on a wall or the hips on a seat.
+Kind kindOf(const Plan& plan) {
+    if (!plan.thing.is) {
+        return Kind::Hand;
+    }
+    const std::string part = partName(plan.who.joint);
+    const bool hand = std::any_of(std::begin(kHandWords), std::end(kHandWords), [&](const char* w) { return part.find(w) != std::string::npos; });
+    return hand ? Kind::Hand : Kind::Body;
+}
+
+} // namespace
+
 float plannedReach(float height) { return std::max(0.005f, 0.005f * height); }
+
+float surfaceReach(float height) { return std::max(0.01f, 0.01f * height); }
+
+float surfaceGap(const Surface& surface, const glm::vec3& from, bool placed, float height) {
+    const glm::vec3 apart = from - surface.point;
+    const float away = glm::length(apart);
+    const float hand = 0.05f * height;
+    const float out = glm::dot(apart, surface.normal);
+    if (placed) { // the place is a mark on a surface: a hand beside it, on the same surface, is on it
+        const float beside = glm::length(apart - out * surface.normal);
+        return beside > hand || out < -hand ? away : out;
+    }
+    return out < 0.0f && away <= hand ? -away : away;
+}
 
 float plannedHeight(const scene::Skeleton& skeleton) { return bodySize(skeleton).height; }
 
@@ -27,7 +57,7 @@ std::optional<glm::vec3> plannedPoint(const scene::Skeleton& skeleton, const sce
     return glm::vec3(model * glm::vec4(side.point, 1.0f));
 }
 
-void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
+void Recorder::stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface) {
     if (plans_.empty()) {
         return;
     }
@@ -44,7 +74,7 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
             continue;
         }
         const int who = bodyOf(plan.who.node);
-        const int with = bodyOf(plan.with.node);
+        const int with = plan.thing.is ? -1 : bodyOf(plan.with.node);
         const bool here = who >= 0 && bodies[static_cast<std::size_t>(who)].active;
         const bool there = with >= 0 && bodies[static_cast<std::size_t>(with)].active;
         if (begins && !here) { // a planned touch leaves a record whoever is missing
@@ -53,9 +83,9 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
             r.entity = log_.intern(plan.who.node);
             r.part = log_.intern(plan.part.empty() ? partName(plan.who.joint) : plan.part);
             r.other = log_.intern(plan.with.node);
-            r.kind = Kind::Hand;
+            r.kind = kindOf(plan);
             r.origin = Origin::Authored;
-            r.with = With::Character;
+            r.with = plan.thing.is ? With::Object : With::Character;
             r.state = State::AttemptFailed;
             r.reason = Reason::NotThere;
             if (there) {
@@ -95,12 +125,40 @@ void Recorder::stepPlans(double now, std::span<const BodyStep> bodies) {
             r.other = log_.intern(there ? bodies_[static_cast<std::size_t>(with)].name : plan.with.node);
             r.direction = shapes_[a].facing;
             r.normal = -r.direction;
-            r.kind = Kind::Hand;
+            r.kind = kindOf(plan);
             r.origin = Origin::Authored;
-            r.with = With::Character;
+            r.with = plan.thing.is ? With::Object : With::Character;
             const std::optional<glm::vec3> mine = at(a, plan.who, back);
             r.point = mine.value_or(shapes_[a].base + glm::vec3(0.0f, 0.5f * shapes_[a].height, 0.0f));
-            if (!there) {
+            if (plan.thing.is) {
+                const float height = shapes_[a].height;
+                const Surface on = surface && mine ? surface(plan, *mine) : Surface{};
+                const auto fail = [&](Reason why) {
+                    r.state = State::AttemptFailed;
+                    r.reason = why;
+                };
+                if (on.found) {
+                    r.point = on.point;
+                    r.with = on.with;
+                    r.surface = log_.intern(on.material);
+                    r.instance = on.instance;
+                }
+                if (surface && mine && !on.there) {
+                    fail(Reason::NotThere);
+                } else if (!plan.exact || !mine || !on.found) {
+                    fail(Reason::NotMeasured);
+                } else {
+                    r.gap = surfaceGap(on, *mine, plan.thing.placed && plan.thing.normal != glm::vec3(0.0f), height);
+                    r.normal = on.normal;
+                    constexpr double kBefore = 1.0 / 60.0;
+                    const glm::vec3 closing = *mine - at(a, plan.who, back + kBefore).value_or(*mine);
+                    r.speed = glm::length(closing) / static_cast<float>(kBefore);
+                    r.intensity = impactIntensity(r.speed, height);
+                    if (r.gap > surfaceReach(height)) {
+                        fail(Reason::OutOfReach);
+                    }
+                }
+            } else if (!there) {
                 r.state = State::AttemptFailed;
                 r.reason = Reason::NotThere;
             } else {

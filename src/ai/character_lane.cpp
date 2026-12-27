@@ -866,11 +866,12 @@ Measured measureTake(const Project& project, const Take& take, const std::string
             moments.push_back({{"at", std::round(x.at * 1000.0) / 1000.0}, {"apartMm", std::round(x.apart * 10000.0f) / 10.0f}, {"insideMm", std::round(x.inside * 10000.0f) / 10.0f}});
         }
         seen.push_back({{"meet", meeting}, {"with", other}, {"allowedMm", std::round(reach * 10000.0f) / 10.0f}, {"moments", std::move(moments)}});
+        const auto point = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
         if (thing) {
             seen.back()["movedMm"] = std::round(slid->moved * 10000.0f) / 10.0f;
-            continue; // the scene's contact log records touches between characters
+            out.contacts.push_back({{"from", from}, {"to", to}, {"thing", other}, {"joint", palms[0].joint}, {"point", point(met->first)}}); // ADR-3250
+            continue;
         }
-        const auto point = [](const glm::vec3& v) { return json::array({v.x, v.y, v.z}); };
         out.contacts.push_back({{"from", from}, {"to", to}, {"first", whose[0]}, {"second", whose[1]}, {"joint", palms[0].joint}, {"point", point(met->first)},
                                 {"otherJoint", palms[1].joint}, {"otherPoint", point(met->second)}});
     }
@@ -1265,7 +1266,7 @@ api::CallResult publish(const json& args, const Project& project, const Characte
 }
 
 api::CallResult actor(const json& args, const Project& project) {
-    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners"});
+    onlyKeys(args, {"character", "name", "take", "node", "start", "position", "heading", "scale", "speed", "blend", "id", "partners", "things"});
     const std::string who = plainName(args, "character");
     const std::string name = plainName(args, "name");
     int number = takeArgument(args);
@@ -1328,7 +1329,23 @@ api::CallResult actor(const json& args, const Project& project) {
     cue.playback = take.spec.value("loop", false) ? seq::ClipPlayback::Loop : seq::ClipPlayback::Once;
     cue.adjust = seq::PoseAdjust::Final;
     json partners = json::object(); // who else must be there, for the caller
+    std::vector<std::string> unnamed;
     for (const json& c : measureTake(project, take, who, name).contacts) { // ADR-3284: on the cue of the one named first
+        const auto vec = [](const json& v) { return glm::vec3(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()); };
+        if (c.contains("thing")) { // ADR-3250: the scene has its own wall there, and only the caller knows its name
+            const std::string thing = c.at("thing").get<std::string>();
+            const json named = args.value("things", json::object());
+            if (named.is_object() && named.contains(thing)) {
+                if (!named.at(thing).is_string() || named.at(thing).get_ref<const std::string&>().empty()) {
+                    bad(fmt::format("`things.{}` is not the name of a node", thing));
+                }
+                cue.contacts.push_back({.from = c.at("from").get<double>(), .to = c.at("to").get<double>(), .joint = c.at("joint").get<std::string>(),
+                                        .point = vec(c.at("point")), .withNode = named.at(thing).get<std::string>()});
+            } else {
+                unnamed.push_back(thing);
+            }
+            continue;
+        }
         const std::string first = c.at("first").get<std::string>();
         const std::string second = c.at("second").get<std::string>();
         const std::string& other = first == who ? second : first;
@@ -1347,7 +1364,6 @@ api::CallResult actor(const json& args, const Project& project) {
         if (first != who) {
             continue;
         }
-        const auto vec = [](const json& v) { return glm::vec3(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()); };
         cue.contacts.push_back({.from = c.at("from").get<double>(), .to = c.at("to").get<double>(), .joint = c.at("joint").get<std::string>(),
                                 .point = vec(c.at("point")), .part = {}, .withActor = id, .withJoint = c.at("otherJoint").get<std::string>(),
                                 .withPoint = vec(c.at("otherPoint"))});
@@ -1378,7 +1394,8 @@ api::CallResult actor(const json& args, const Project& project) {
             there[thing] = {{"middle", {at.x, at.y, at.z}}, {"size", {size.x, size.y, size.z}}, {"heading", b.turn + heading}};
         }
         out["things"] = there;
-        out["thingsNote"] = "the hands are right only where the scene has a surface where these boxes have theirs";
+        out["thingsNote"] = std::string("the hands are right only where the scene has a surface where these boxes have theirs") +
+                            (unnamed.empty() ? "" : "; ask again with `things` naming the scene's node for each, so that the scene knows of the touch and can answer it");
     }
     if (!partners.empty()) {
         out["partners"] = partners;
@@ -1480,6 +1497,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"speed", schema::number("How fast it plays (default 1)", 0.25, 4.0)},
                                               {"blend", schema::number("Seconds it takes to come out of what the character did before (default 0.3; 0 for one that begins at second 0)", 0.0, 5.0)},
                                               {"id", schema::string("The actor's name in the sequence (default <character>_<name>)")},
+                                              {"things", json{{"type", "object"}, {"description", "For a performance whose hands rest on things: the scene's node that is there, {\"wall\": \"<node>\"}. The scene then records each touch, and light, sound or particles can answer it"}}},
                                               {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},
     };

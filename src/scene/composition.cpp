@@ -8013,6 +8013,7 @@ void Composition::registerNodeParameters(CompositionNode& node) {
     if (node.kind == NodeKind::Scene && node.child) {
         node.child->attach(*params_, *modulator_, base);
     }
+    countPlaceEdits(node);
 }
 
 namespace {
@@ -10574,7 +10575,7 @@ void Composition::update(const FrameTime& time) {
     updateFloaters(time.renderTime);
     updateCharacters(time);
     // ADR-3231: once every body and clip is where this frame has it. The first frame finishes building the scene.
-    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun())) {
+    if (contactsStale_ || !contactsSettled_ || (contacts_ != nullptr && !contacts_->begun()) || placesEdited()) {
         prepareContacts();
         contactsSettled_ = true;
     }

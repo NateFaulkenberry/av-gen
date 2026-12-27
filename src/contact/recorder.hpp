@@ -51,6 +51,7 @@ struct Among {
     std::string ground;            // the name contacts give the terrain
     std::uint64_t groundShape = 0; // another number when it is another terrain
     std::uint64_t others = 0;      // another number when the log must begin again whatever the bodies are
+    Fingerprints planned;          // the things that plans name (ADR-3250)
 };
 
 struct Playing {
@@ -83,7 +84,8 @@ public:
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
     // playhead draws the same second again and again.
-    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground);
+    // `surface` answers for the things that plans name.
+    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface = {});
 
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
@@ -158,11 +160,11 @@ private:
                   const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
-    void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
+    void stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
-    void carryOn(const Fingerprints& before, const PlantField& plantsBefore);
+    void carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore);
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
@@ -173,6 +175,7 @@ private:
     SolidMeshes solids_;
     std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
     Fingerprints things_;
+    Fingerprints plannedThings_;
     std::uint64_t others_ = 0;
     FootLibrary feet_;
     ContactLog log_;

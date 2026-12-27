@@ -215,6 +215,8 @@ public:
     // U-4, a task Held for a show: resume (after the show ended; false while it still runs) lets its writes through
     // again, and tells the model which were refused if it had already ended its turn; stop works from any hold, keeping
     // what was done or undoing it. A task Held for a decision resumes by `answerDecision`, not by this.
+    // Stop also works on a task that is still working: it is asked to end, keeping or undoing, and finishes a little
+    // later (watch the task). A proposal awaiting approval is declined. False only with no task, or a finished one.
     bool resumeCurrentTask();
     bool stopCurrentTask(bool keepChanges);
     // ---- U-4: decisions and holds (ADR-2391) ---------------------------------------------------------------------

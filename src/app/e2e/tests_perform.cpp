@@ -4,6 +4,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/engine.hpp"
+#include "scene/composition.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -107,7 +108,49 @@ bool toasted(Driver& d, std::string_view words) {
 
 } // namespace
 
+// The sheet's two Stop buttons on a task that is still working.
+TestDef stopFromSheet(const char* id, const char* title, const char* request, const char* node, const char* button,
+                      bool kept) {
+    const auto there = [node](Driver& d) {
+        return d.engine() != nullptr && d.engine()->composition() != nullptr &&
+               d.engine()->composition()->findNode(node) != nullptr;
+    };
+    return T(id, "perform", title)
+        .screen("Create, Go live sheet")
+        .component("Stop and keep, Stop and undo")
+        .expect("with the assistant still working, the button stops it, and what it made is kept or undone as asked")
+        .tag("real-input")
+        .step("project", needProject, 20.0)
+        .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+        .frames("settle", 6)
+        .type("the request", byId("###create.thread", "##message"), request)
+        .click("Send", exactly("###create.thread", "Send"))
+        .waitFor("the assistant has made something and is still working",
+                 [there](Driver& d) { return there(d) && d.store().agents.writer() != nullptr; },
+                 "the marker, with the task running", 60.0)
+        .key("go live", "Cmd+Shift+L")
+        .frames("the sheet", 6)
+        .click("stop", exactly(kGoLive, button))
+        .waitFor("the assistant has stopped", [](Driver& d) { return d.store().agents.writer() == nullptr; },
+                 "no task holding the writer", 60.0)
+        .frames("the sheet again", 6)
+        .check("what it made is kept or undone, as asked",
+               [there, kept](Driver& d) -> std::optional<std::string> {
+                   if (there(d) != kept) {
+                       return std::string(kept ? "the marker is gone" : "the marker is still there");
+                   }
+                   return d.workspace() == "perform" ? std::optional<std::string>("the show started by itself")
+                                                     : std::nullopt;
+               })
+        .click("close the sheet", exactly(kGoLive, "Cancel"))
+        .take();
+}
+
 void addPerformTests(std::vector<TestDef>& out) {
+    out.push_back(stopFromSheet("perform.go-live-stops-and-keeps", "Stop and keep on the Go live sheet stops a working task",
+                                "GOLIVE-KEEP take your time", "e2e_golive_kept", "Stop and keep", true));
+    out.push_back(stopFromSheet("perform.go-live-stops-and-undoes", "Stop and undo on the Go live sheet stops a working task",
+                                "GOLIVE-UNDO take your time", "e2e_golive_undone", "Stop and undo", false));
     out.push_back(
         T("perform.save-is-refused-aloud", "perform", "Cmd+S during a show says that nothing was saved")
             .screen("Perform")
