@@ -1906,11 +1906,11 @@ struct Engine::PendingSave {
 
 bool Engine::saveWritten() const { return pendingSave_ != nullptr && pendingSave_->done.load(); }
 
-std::shared_ptr<const Engine::SaveTicket> Engine::pendingSaveTicket() const {
+std::shared_ptr<const SaveTicket> Engine::pendingSaveTicket() const {
     return pendingSave_ != nullptr ? pendingSave_->ticket : nullptr;
 }
 
-Result<std::shared_ptr<const Engine::SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
+Result<std::shared_ptr<const SaveTicket>> Engine::beginSave(const std::filesystem::path& path) {
     finishSave();
     const auto sceneFile = sceneFileForSave(path, false);
     if (!sceneFile.empty()) {
@@ -1936,7 +1936,7 @@ Result<std::shared_ptr<const Engine::SaveTicket>> Engine::beginSave(const std::f
     }
     const std::lock_guard files(fileGuard_->mutex);
     ++fileGuard_->writes; // an autosave in flight is now older than what is being saved
-    auto save = std::make_unique<PendingSave>();
+    auto save = std::make_shared<PendingSave>();
     save->guard = fileGuard_;
     save->hold = beforeSaveRenameForTest;
     save->project = path;
@@ -1979,7 +1979,7 @@ void Engine::finishSave() {
     if (pendingSave_ == nullptr) {
         return;
     }
-    const std::unique_ptr<PendingSave> save = std::move(pendingSave_);
+    const std::shared_ptr<PendingSave> save = std::move(pendingSave_);
     save->thread.join();
     if (!save->error.empty()) {
         log::error("save project: {}", save->error);

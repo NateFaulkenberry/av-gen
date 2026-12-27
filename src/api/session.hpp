@@ -268,9 +268,6 @@ public:
     void setWatchHook(ai::WatchHook hook) { watch_ = std::move(hook); }
     void setEvaluationHook(ai::EvaluationHook hook) { evaluation_ = std::move(hook); }
     void setProfileHook(ai::ProfileHook hook) { profile_ = std::move(hook); }
-    // The next `project.save` of a Studio session is written off the frame (the person's Cmd+S). Any other session
-    // ignores it: an agent's or the CLI's save answers when the files are there.
-    void deferNextSave() { deferSave_ = true; }
     // G-9 D6: Studio installs its own director state (the one its Camera menu acts on); a host with none (`avgen serve`,
     // a test) acts on a state of its own, so the director tools work everywhere there is a scene.
     void setDirectorSeam(ai::DirectorSeam seam) { director_ = std::move(seam); }
@@ -304,7 +301,6 @@ private:
     ai::WatchHook watch_;
     ai::EvaluationHook evaluation_;
     ai::ProfileHook profile_;
-    bool deferSave_ = false;
     app::DirectorState ownDirector_;
     ai::DirectorSeam ownSeam_{&ownDirector_, {}, {}};
     ai::DirectorSeam director_;
@@ -343,6 +339,9 @@ struct ToolAvailability {
 
 class Session {
 public:
+    // The next `project.save` of a Studio session is written off the frame (the person's Cmd+S). Any other session
+    // ignores it: an agent's or the CLI's save answers when the files are there.
+    void deferNextSave() { deferSave_ = true; }
     // Builds the per-session state. Does not open a project or touch the GPU. Fails when the permissions
     // name a relative root (a root must not depend on the working directory either).
     [[nodiscard]] static Result<std::unique_ptr<Session>> create(SessionOptions options, Host& host);
@@ -445,6 +444,7 @@ public:
     [[nodiscard]] Actor effectiveActor(const CallOptions& options) const;
 
 private:
+    bool deferSave_ = false; // deferNextSave
     Session(SessionOptions options, Host& host);
 
     struct OpenTransaction {

@@ -118,6 +118,7 @@ struct Held {
 std::shared_ptr<const app::SaveTicket> begin(Rig& rig) {
     auto ticket = rig.engine.beginSave(rig.project());
     REQUIRE(ticket.has_value());
+    REQUIRE(*ticket != nullptr); // written off the frame, not at once
     return *ticket;
 }
 
@@ -142,7 +143,7 @@ void sameAsSave(const std::string& name, const std::function<void(Rig&)>& change
     CHECK(read(off.project()) == read(today.project()));
     CHECK(read(off.scene()) == read(today.scene()));
     CHECK_FALSE(off.engine.revisions().dirty());
-    CHECK_FALSE(off.engine.compareWithSaved(app::UnrecordedChange::Keep).differs);
+    CHECK_FALSE(off.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
 }
 
 } // namespace

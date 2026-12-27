@@ -2168,7 +2168,7 @@ private:
     // with the folder its relative paths resolve against (`assets.scene.base`), instead of by its stale file.
     // With `live`, the scene comparison is left to the caller: its live side is put there and no scene file is read.
     struct PendingSave;
-    std::unique_ptr<PendingSave> pendingSave_;
+    std::shared_ptr<PendingSave> pendingSave_;
     // saveComposition with the writing given to `write`: the same rebasing and the same adoption either way.
     [[nodiscard]] Result<void> saveCompositionThrough(const std::filesystem::path& path,
                                                       const std::function<Result<void>(const scene::Composition&)>& write);
