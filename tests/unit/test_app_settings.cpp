@@ -347,3 +347,21 @@ TEST_CASE("Studio's project settings are remembered", "[settings][studio]") {
     REQUIRE(fromWrong.has_value());
     CHECK_FALSE(fromWrong->studio.manualOnly);
 }
+
+TEST_CASE("autosave is on by default, and its switch and interval are kept", "[app][settings][autosave]") {
+    app::AppSettings settings;
+    CHECK(settings.studio.autosave);
+    CHECK(settings.studio.autosaveMinutes == 5);
+    nlohmann::json older = settings.toJson(); // a file from before the setting existed
+    older["studio"].erase("autosave");
+    older["studio"].erase("autosaveMinutes");
+    const auto upgraded = app::AppSettings::fromJson(older);
+    REQUIRE(upgraded.has_value());
+    CHECK(upgraded->studio.autosave);
+    settings.studio.autosave = false;
+    settings.studio.autosaveMinutes = 12;
+    const auto loaded = app::AppSettings::fromJson(settings.toJson());
+    REQUIRE(loaded.has_value());
+    CHECK_FALSE(loaded->studio.autosave);
+    CHECK(loaded->studio.autosaveMinutes == 12);
+}

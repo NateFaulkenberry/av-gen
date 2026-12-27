@@ -41,7 +41,6 @@
 
 #include <spawn.h>
 #include <sys/wait.h>
-#include <unistd.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
@@ -1528,6 +1527,10 @@ Application::~Application() {
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
     saveMidiRig(true); // ADR-1705: an edit made in the last second
+    if (autosaver_ != nullptr) {
+        autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
+        autosaver_.reset();   // before the engine it watches
+    }
     e2e_.reset();      // ADR-2690: it holds hooks on the window and the ImGui layer
     // ADR-2268: the operator's client first (its runner thread is joined; a call still queued is withdrawn), then its
     // session (an open gesture is rolled back while the host queue still runs), all before the control plane.
@@ -3609,7 +3612,35 @@ void Application::initProjectExperience() {
         rememberProject(path);
         refreshWindowTitle();
     };
-    hooks.beforeWrite = [this] { storeOutputsToProject(); };
+    hooks.beforeWrite = [this] {
+        // ADR-3351: before Studio's own save at the end of a request, the person's last save is kept.
+        if (std::exchange(requestSavePending_, false) && autosaver_ != nullptr) {
+            autosaver_->keepBeforeRequestSave();
+        }
+        storeOutputsToProject();
+    };
+    // ADR-3351: the recovery copy of a run that ended early.
+    hooks.recoveryFor = [this](const std::filesystem::path& file) -> std::filesystem::path {
+        const std::filesystem::path elsewhere = settingsPath_.parent_path() / "recovery";
+        for (const bool beside : {true, false}) {
+            const std::filesystem::path copy = autosave::recoveryFile(file, beside, elsewhere);
+            if (autosave::offerRecovery(copy, file)) {
+                return copy;
+            }
+        }
+        return {};
+    };
+    hooks.adoptRecovered = [this](const std::filesystem::path& project) { engine_->adoptRecovered(project); };
+    hooks.setAside = [](const std::filesystem::path& project, const std::filesystem::path& copy) {
+        // Kept with the earlier versions, so passing it over loses nothing.
+        if (auto kept = autosave::keepVersion(project.parent_path(), autosave::Kind::Autosave, {copy})) {
+            std::error_code ec;
+            std::filesystem::remove(copy, ec);
+            autosave::prune(project.parent_path());
+        } else {
+            log::warn("autosave: {}", kept.error().message);
+        }
+    };
     // ADR-2662: the folder the person chose in New Project's (or Save As's) native chooser becomes writable for the
     // person's session, and only theirs.
     hooks.allowFolder = [this](const std::filesystem::path& folder) -> std::string {
@@ -3751,6 +3782,16 @@ void Application::initProjectExperience() {
     // Open Recent, the Examples menu and Go to Anything's recent projects open through the controller.
     panel_->onOpenRecent = [this](const std::filesystem::path& path) { (void)projectUi_->openRecent(path); };
     panel_->onOpenExample = [this](const ExampleInfo& ex) { (void)projectUi_->open(ex.file, true); };
+    panel_->earlierVersions = [this] {
+        std::vector<std::string> names;
+        if (!engine_->projectPath().empty()) {
+            for (const autosave::Version& v : autosave::versions(engine_->projectPath().parent_path())) {
+                names.push_back(v.name);
+            }
+        }
+        return names;
+    };
+    panel_->onRestoreVersion = [this](const std::string& name) { restoreVersion(name); };
 
     panel_->settings.onManualOnlyChanged = [this](bool on) {
         if (projectUi_ != nullptr) {
@@ -3798,6 +3839,106 @@ void Application::drawProjectExperience() {
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
 }
 
+void Application::restoreVersion(const std::string& name) {
+    const std::filesystem::path file = engine_->projectPath();
+    if (file.empty()) {
+        return;
+    }
+    requestClose(
+        ui::CloseIntent::OpenProject,
+        [this, file, name] {
+            if (autosaver_ != nullptr) {
+                autosaver_->flush();
+            }
+            const std::filesystem::path folder = file.parent_path();
+            const std::filesystem::path scene = folder / (file.stem().string() + ".scene.json");
+            std::string failed = "that version is no longer there";
+            for (const autosave::Version& v : autosave::versions(folder)) {
+                if (v.name != name) {
+                    continue;
+                }
+                const std::lock_guard files(engine_->fileGuard()->mutex);
+                ++engine_->fileGuard()->writes;
+                // What is there now is kept first, so this can be undone the same way.
+                auto kept = autosave::keepVersion(folder, autosave::Kind::Saved, {file, scene});
+                if (!kept) {
+                    failed = kept.error().message;
+                } else if (auto r = autosave::restore(folder, v); !r) {
+                    failed = r.error().message;
+                } else {
+                    failed.clear();
+                }
+                break;
+            }
+            if (failed.empty()) {
+                beginOpen(file);
+            } else if (panel_ != nullptr) {
+                panel_->setStatus(failed);
+            }
+        },
+        file);
+}
+
+void Application::serviceAutosave() {
+    const bool scripted = options_.frames >= 0 || !options_.uiScript.empty() || options_.captureUi ||
+                          !options_.uiAb.empty() || options_.liveProfile.enabled || options_.headless;
+    if (engine_ == nullptr || window_ == nullptr || settingsPath_.empty() || (scripted && !autosaveInScripted_)) {
+        return;
+    }
+    if (autosaver_ == nullptr) {
+        autosaver_ = std::make_unique<Autosaver>(*engine_, settingsPath_.parent_path() / "recovery");
+    }
+    Autosaver::Conditions c;
+    c.enabled = settings_.studio.autosave;
+    c.intervalSeconds =
+        autosaveSecondsForTest_ > 0.0 ? autosaveSecondsForTest_ : settings_.studio.autosaveMinutes * 60.0;
+    c.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const std::shared_ptr<ai::AgentTask> task = ai_ != nullptr ? ai_->currentTask() : nullptr;
+    c.request = task != nullptr && !task->finished();
+    // The live answer: the store's copy of the show state trails it by a frame.
+    c.show = (host_ != nullptr ? host_->local().showState() : currentShowState()).active ||
+             (store_ != nullptr && store_->show.performanceMode);
+    c.gesture = ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
+    // A due write waits for a quiet moment (nothing playing, no input for two seconds), for a bounded time.
+    const ImGuiIO& io = ImGui::GetIO();
+    bool input = c.gesture || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
+                 io.MouseWheelH != 0.0f || !io.InputQueueCharacters.empty();
+    for (int key = ImGuiKey_NamedKey_BEGIN; !input && key < ImGuiKey_NamedKey_END; ++key) {
+        input = ImGui::IsKeyDown(static_cast<ImGuiKey>(key));
+    }
+    if (input) {
+        lastInputSeconds_ = c.now;
+    }
+    c.busy = engine_->isPlaying() || c.now - lastInputSeconds_ < 2.0;
+    const std::filesystem::path file = engine_->projectPath();
+    if (!file.empty()) {
+        c.writable = ::access(file.parent_path().c_str(), W_OK) == 0;
+        const std::filesystem::path normal = file.lexically_normal();
+        for (const std::filesystem::path& folder : autosaveAppContent_) {
+            const std::filesystem::path under = normal.lexically_relative(folder);
+            c.example = c.example || (!under.empty() && *under.begin() != "..");
+        }
+    }
+    if (!neverSavedOffered_ && projectUi_ != nullptr && file.empty()) {
+        neverSavedOffered_ = true;
+        // Moved aside first: this run writes a copy of its own under the first name.
+        const std::filesystem::path folder = settingsPath_.parent_path() / "recovery";
+        const std::filesystem::path previous = folder / "untitled-previous.recovery.json";
+        std::error_code ec;
+        std::filesystem::rename(autosave::recoveryFile({}, false, folder), previous, ec);
+        if (!ec) {
+            (void)projectUi_->offerNeverSaved(previous);
+        }
+    }
+    autosaver_->service(c);
+    if (std::optional<std::string> notice = autosaver_->takeNotice()) {
+        log::warn("autosave: {}", *notice);
+        if (store_ != nullptr) {
+            store_->notify({.severity = ui::studio::Severity::Warning, .title = *notice, .source = "Project"}, std::chrono::steady_clock::now());
+        }
+    }
+}
+
 void Application::serviceIterationAutosave() {
     if (ai_ == nullptr || projectUi_ == nullptr || store_ == nullptr) {
         return;
@@ -3824,7 +3965,12 @@ void Application::serviceIterationAutosave() {
         autosavePending_ = false; // nothing unsaved (the engine's answer: the store's follows it a poll later)
         return;
     }
-    switch (projectUi_->autosave()) {
+    requestSavePending_ = true;
+    const ui::studio::ProjectController::Autosave asked = projectUi_->autosave();
+    if (asked != ui::studio::ProjectController::Autosave::Started) {
+        requestSavePending_ = false;
+    }
+    switch (asked) {
     case ui::studio::ProjectController::Autosave::Started:
     case ui::studio::ProjectController::Autosave::Never:
         autosavePending_ = false;
@@ -4468,6 +4614,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             // examples and its source tree's assets/ are NOT among them (the owner's decision of 2026-12-19, ADR-3101
             // amendment): agents are offered nothing that ships with the app, in a listing, a search or a read. The
             // engine still loads whatever an open scene references; the person's own session keeps them.
+            autosaveAppContent_ = appContentFolders(executablePath);
             std::vector<std::filesystem::path> appContent = appContentFolders(executablePath);
             std::vector<std::filesystem::path> roots;
             std::filesystem::path desktop;
@@ -5676,6 +5823,11 @@ void Application::serviceCloseGate() {
     }
     const ui::UnsavedAnswer answer = ui::drawUnsavedChangesModal(closeGate_, name, &answered);
     if (answered) {
+        if (answer == ui::UnsavedAnswer::Discard && autosaver_ != nullptr) {
+            if (auto r = autosaver_->discard(); !r) {
+                log::error("autosave: your last save could not be put back: {}", r.error().message);
+            }
+        }
         closeGate_.answer(answer);
         if (closeGate_.state() == ui::UnsavedChangesGate::State::AwaitingSave) {
             if (engine_->projectPath().empty()) {
@@ -9044,6 +9196,7 @@ int Application::runLive() {
             projectUi_->service(); // ADR-2272
             serviceIterationAutosave();
         }
+        serviceAutosave();
 
         // ADR-186's limits in the viewport. Set every frame rather than on the checkbox's edge:
         // loading a project rebuilds the composition, and a policy applied once at the click would

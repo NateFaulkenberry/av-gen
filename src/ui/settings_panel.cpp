@@ -151,6 +151,20 @@ void SettingsPanel::drawGeneral() {
         }
         hint("Create leaves the workspace bar, and new projects open in Inspect.");
     }
+    // ADR-3351.
+    if (settings != nullptr) {
+        sectionHeading("Saving", "Autosave");
+        if (ImGui::Checkbox("Save automatically", &settings->studio.autosave) && onChanged) {
+            onChanged();
+        }
+        propertyLabel("Every (minutes)");
+        if (ImGui::InputInt("##autosave-minutes", &settings->studio.autosaveMinutes)) {
+            settings->studio.autosaveMinutes = std::clamp(settings->studio.autosaveMinutes, 1, 60);
+            if (onChanged) {
+                onChanged();
+            }
+        }
+    }
     sectionHeading("Workspace", "Editor layout");
     // ADR-3010: the timeline's track height for projects that have not chosen their own.
     if (settings != nullptr) {
