@@ -3939,6 +3939,28 @@ void Engine::noteAgentCall() {
 }
 
 bool Engine::playingHeard() const {
+    if (!performance_.active()) {
+        return false;
+    }
+    if (performance_.holding()) {
+        return true;
+    }
+    for (signals::SignalId id = 0; id < bus_.size(); ++id) {
+        const std::string_view name = bus_.info(id).name;
+        if (name.starts_with("control.")) {
+            const control::ChannelRest* rest = controlHub_.map().restFor(name.substr(8));
+            if (std::abs(bus_.value(id) - (rest != nullptr ? rest->rest : 0.0f)) > 1.0e-3f) {
+                return true;
+            }
+        } else if (liveSonic() && ((name == "response.level" && bus_.value(id) > 1.0e-3f) ||
+                                   (name == "notes.active" && bus_.value(id) > 0.5f))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Engine::liveReachesPiece() const {
     return performance_.active() &&
            (!performance_.empty() || controlHub_.messagesApplied() > 0 || (input_ != nullptr && liveSonic()));
 }
@@ -3995,7 +4017,7 @@ std::optional<std::shared_future<void>> Engine::takeSeenPending() {
 }
 
 Engine& Engine::seenByAgent() {
-    if (!playingHeard()) {
+    if (personReading_ || !playingHeard()) {
         return *this;
     }
     if (!seen_) {
@@ -6318,7 +6340,7 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
         const auto step = [&] {
             states_.update(time.renderTime, time.deltaTime, bus_, beat, params_, presets_, &runWrites_);
         };
-        if (!states_.empty() && playingHeard()) {
+        if (!states_.empty() && liveReachesPiece()) {
             // ADR-3342: a state a live signal brings on changes the picture, not the project.
             std::vector<std::string> paths;
             for (const SceneState& state : states_.states) {

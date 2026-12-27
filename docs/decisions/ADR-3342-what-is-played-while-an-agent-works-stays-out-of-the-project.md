@@ -56,3 +56,11 @@ A recording of a performance (ADR-3336, ADR-3338) takes its input before the lay
 - A simulation or character that live playing has moved is shown as a fresh evaluation has it, not as the screen does.
 - A smoothed knob gliding on a parameter while a key holds it is let go with the key.
 - One base written during agent work, by anyone, keeps a knob's position on that parameter from being kept.
+
+## Amendment, 27 December 2026: who waits for the copy
+
+A person's own reads never use the second evaluation: what they play is theirs to see, and their panels must not be
+told to ask again. An agent's read uses it only while something is held or moved: a key or a pedalled note, a knob
+left turned (on a parameter or on a control channel), a state a live signal brought on, or live input making sound.
+Messages that have been and gone, and a live input in silence, are not that. What a scene state may write to the
+project is decided as before.

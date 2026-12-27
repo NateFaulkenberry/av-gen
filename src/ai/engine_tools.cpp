@@ -262,6 +262,11 @@ const params::IParameter* seenParam(ToolContext& ctx, const std::string& path) {
     return ctx.engine().seenByAgent().params().find(path);
 }
 
+// What is played, for a reader it is kept from: an agent. Null for a person's own read.
+const params::PerformanceLayer* playedFor(ToolContext& ctx) {
+    return ctx.engine().personReading() ? nullptr : &ctx.engine().performance();
+}
+
 // ADR-3342: what an agent is told instead of a value the person is playing.
 constexpr const char* kHeldBack = "held back: live input";
 
@@ -4159,7 +4164,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             json list = json::array();
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
-                list.push_back(paramJson(*matches[i], false, &ctx.engine().performance(), seenParam(ctx, matches[i]->path())));
+                list.push_back(paramJson(*matches[i], false, playedFor(ctx), seenParam(ctx, matches[i]->path())));
             }
             const std::size_t returned = list.size();
             json out;
@@ -4191,7 +4196,7 @@ void registerParameterTools(ToolRegistry& registry) {
                     missing.push_back(path);
                     continue;
                 }
-                json j = paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path()));
+                json j = paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path()));
                 const auto notes = overridesFor(ctx.engine(), path, -1);
                 if (!notes.empty()) {
                     j["overridden"] = notes;
@@ -5117,7 +5122,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
             json absent = json::array();
             for (const char* path : kEnvironmentPaths) {
                 if (const params::IParameter* p = ctx.engine().params().find(path)) {
-                    present[path] = paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path()));
+                    present[path] = paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path()));
                 } else {
                     absent.push_back(path);
                 }
@@ -5301,7 +5306,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
                 }
                 ++matched;
                 if (list.size() < limit) {
-                    list.push_back(paramJson(*p, true, &ctx.engine().performance(), seenParam(ctx, p->path())));
+                    list.push_back(paramJson(*p, true, playedFor(ctx), seenParam(ctx, p->path())));
                 }
             }
             json out;
@@ -6024,7 +6029,7 @@ void registerAudioTools(ToolRegistry& registry) {
                             entry = signalJson(seen.signals(), *other);
                         }
                     }
-                    if (engine.playingApart() && fromLiveInput(info.name, engine.liveSonic())) {
+                    if (engine.playingApart() && !engine.personReading() && fromLiveInput(info.name, engine.liveSonic())) {
                         entry["value"] = kHeldBack; // ADR-3342
                         entry.erase("fired");
                     }

@@ -1368,3 +1368,91 @@ TEST_CASE("a read while playing never loads a project on the frame thread", "[li
     CHECK(rig.ok("camera.get").is_object()); // asked again until the copy is ready
     CHECK(app::Engine::projectLoadsOnThisThread() == loads);
 }
+
+// ---- ADR-3342, as amended: who waits for the copy -----------------------------------------------------------------
+
+TEST_CASE("an agent's read waits for nothing when past messages hold nothing now", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.cc(1, 127); // played and put back before the assistant arrives
+    rig.cc(1, 0);
+    rig.ok("midi.add_mapping", {{"number", 2}, {"control", "intensity"}});
+    rig.cc(2, 127);
+    rig.cc(2, 0);
+    rig.finish();
+    const api::CallResult r = rig.s->call("parameter.get", {{"paths", json::array({"macros/drive"})}});
+    INFO((r.error ? r.error->message : std::string("ok")));
+    CHECK(r.success);
+    CHECK_FALSE(rig.engine.playingHeard());
+}
+
+TEST_CASE("an agent's read waits for nothing while live input runs in silence", "[live-tools][adr3342]") {
+    Apart rig;
+    rig.ok("project.set_live_mode", {{"live", true}});
+    REQUIRE(rig.engine.liveSonic());
+    rig.cc(1, 64); // a message has been applied, and put back below
+    rig.cc(1, 0);
+    rig.finish();
+    rig.frames(30);
+    const api::CallResult r = rig.s->call("signal.list", {{"query", "macro."}});
+    INFO((r.error ? r.error->message : std::string("ok")));
+    CHECK(r.success);
+}
+
+TEST_CASE("a held key, a knob left turned and a pedalled note are heard until they are let go",
+          "[live-tools][adr3342]") {
+    Apart rig;
+    rig.ok("midi.add_mapping", {{"number", 2}, {"control", "intensity"}});
+    rig.ok("project.set_live_mode", {{"live", true}});
+    rig.finish();
+    rig.look();
+    CHECK_FALSE(rig.engine.playingHeard());
+    down(rig, 60);
+    rig.frames();
+    CHECK(rig.engine.playingHeard());
+    up(rig, 60);
+    rig.frames(120);
+    CHECK_FALSE(rig.engine.playingHeard());
+    rig.cc(2, 127); // moved and left, on a control channel
+    CHECK(rig.engine.playingHeard());
+    rig.cc(2, 0);
+    rig.frames();
+    CHECK_FALSE(rig.engine.playingHeard());
+    rig.cc(64, 127); // the pedal keeps a note sounding after its key is up
+    down(rig, 72);
+    up(rig, 72);
+    rig.frames(30);
+    CHECK(rig.engine.playingHeard());
+    rig.cc(64, 0);
+    rig.frames(240);
+    CHECK_FALSE(rig.engine.playingHeard());
+    rig.cc(1, 127); // moved and left, on a parameter
+    CHECK(rig.engine.playingHeard());
+}
+
+TEST_CASE("a person's own reads never wait for the copy, and show what is played", "[live-tools][adr3342]") {
+    Rig rig(app::EngineMode::Live, api::HostPolicy::Authoring, api::ClientKind::Studio, true);
+    rig.ok("midi.add_mapping", {{"number", 1}, {"parameter", "macros/drive"}, {"curve", "linear"}});
+    rig.ok("midi.add_mapping", {{"number", 2}, {"control", "intensity"}});
+    rig.engine.noteAgentCall(); // an assistant is at work; these calls are the person's
+    rig.cc(1, 127);
+    rig.cc(2, 127);
+    REQUIRE(rig.engine.playingApart());
+    REQUIRE(rig.engine.playingHeard());
+    const std::uint64_t copies = rig.engine.seenCopiesStarted();
+    for (const char* tool : {"parameter.get", "parameter.search", "signal.list", "camera.get", "lighting.list",
+                             "scene.get_summary"}) {
+        json args = json::object();
+        if (std::string(tool) == "parameter.get") {
+            args = {{"paths", json::array({"macros/drive"})}};
+        } else if (std::string(tool) == "parameter.search") {
+            args = {{"query", "macros/drive"}};
+        } else if (std::string(tool) == "signal.list") {
+            args = {{"query", "control.intensity"}};
+        }
+        const api::CallResult r = rig.s->call(tool, args);
+        INFO(tool << ": " << (r.error ? r.error->message : r.result.dump()));
+        CHECK(r.success);
+        CHECK(r.result.dump().find("held back") == std::string::npos);
+    }
+    CHECK(rig.engine.seenCopiesStarted() == copies);
+}

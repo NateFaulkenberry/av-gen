@@ -900,7 +900,11 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
             // The rollback point just taken has the scene as it is; a transaction that was open already does not.
             sceneEdit.emplace(engine, implicit ? implicitSink.sceneAtBegin() : nullptr);
         }
-        return ai::ToolRegistry::run(tool, args, ctx);
+        const bool before = engine.personReading();
+        engine.setPersonReading(actor.role == "person"); // ADR-3342
+        ai::ToolResult result = ai::ToolRegistry::run(tool, args, ctx);
+        engine.setPersonReading(before);
+        return result;
     }();
     if (offload != nullptr && r.success && !a.mutatesProject) {
         *offload = ctx.takeOffload();

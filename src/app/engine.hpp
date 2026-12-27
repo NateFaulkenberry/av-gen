@@ -535,8 +535,13 @@ public:
     void setAgentQuietSeconds(double seconds) { agentQuietSeconds_ = seconds; }
     void servicePlayingApart(); // once a frame, before live control
     [[nodiscard]] bool playingApart() const { return performance_.active(); }
-    // Apart, and something live has reached the picture: what is evaluated here is not what the project holds.
+    // Apart, and something is held or moved now: what is evaluated here is not what the project holds. Past messages
+    // and a live input in silence are not that.
     [[nodiscard]] bool playingHeard() const;
+    // A person's own read: what they play is theirs to see, so nothing is held back from it and it never waits for
+    // the copy. Set by the session around the call.
+    void setPersonReading(bool on) { personReading_ = on; }
+    [[nodiscard]] bool personReading() const { return personReading_; }
     // What an agent may look at: this engine, or while live playing is heard, a second evaluation of the project as it
     // stands, with no live input (kept for a couple of seconds, or until the project changes).
     [[nodiscard]] Engine& seenByAgent();
@@ -2224,6 +2229,10 @@ private:
     params::PerformanceLayer performance_; // ADR-3342
     PlayedApart playedApart_;
     std::unique_ptr<SeenCopy> seen_;
+    bool personReading_ = false;
+    // Apart, and anything live has ever reached the engine. Wider than playingHeard: it decides what a scene state
+    // may write to the project, where a one-frame trigger counts.
+    [[nodiscard]] bool liveReachesPiece() const;
     std::optional<std::shared_future<void>> seenPending_;
     std::optional<std::uint64_t> seenOwedSince_;
     void startSeenCopy(bool current);

@@ -131,6 +131,15 @@ public:
     // Nothing has been played on a parameter since it began.
     [[nodiscard]] bool empty() const { return entries_.empty() && piece_.empty(); }
 
+    // Something played is over the project now: a key or a pedalled note held, a knob left turned, or what a live
+    // signal made the piece do. A key played and let go leaves its entry and holds nothing.
+    [[nodiscard]] bool holding() const {
+        return !piece_.empty() || std::any_of(entries_.begin(), entries_.end(), [](const auto& e) {
+            return std::any_of(e.second.components.begin(), e.second.components.end(),
+                               [](const Component& c) { return c.key || c.knob; });
+        });
+    }
+
     // Runs one step of the piece (its scene states) while somebody plays it. `update` sees and writes bases; what it
     // writes of its own accord (`byItself` afterwards) stays here and the bases go back to the project's.
     template <class Update, class ByItself>
