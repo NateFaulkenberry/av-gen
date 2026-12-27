@@ -15659,7 +15659,7 @@
             "type": "string"
           },
           "carry": {
-            "description": "For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}}"
+            "description": "For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}"
           },
           "detail": {
             "description": "The answer in a sentence",

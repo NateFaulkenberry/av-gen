@@ -349,7 +349,7 @@ TEST_CASE("a thing that was let go sinks in water and is brought to rest on a sl
     SECTION("a slope") {
         Scene s = falling(0.8);
         s.floor.reset();
-        json slope = block("slope", {kGoes.x, -0.6f, kGoes.z}, {20.0f, 0.1f, 20.0f});
+        json slope = block("slope", {kGoes.x, -0.6f, kGoes.z}, {60.0f, 0.1f, 60.0f});
         slope["rotation"] = {0.0, 0.0, -38.0}; // steeper than it can lie on
         s.nodes = json::array({slope});
         Show show(s);
