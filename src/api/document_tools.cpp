@@ -394,13 +394,14 @@ void nodeAssetFindings(const json& doc, const assets::AssetRegistry& registry, s
 }
 
 // Builds a composition from `doc` on a private Offline engine whose registry resolves exactly as
-// `like`'s does. Appends `scene.parse` on refusal. Returns the private engine's parameter paths, or
-// nothing when the parse failed.
+// `like`'s does and shares the models `like` has loaded. Appends `scene.parse` on refusal. Returns the private engine's
+// parameter paths, or nothing when the parse failed.
 std::optional<std::set<std::string>> privateSceneParse(const json& doc, const assets::AssetRegistry& like,
                                                       std::vector<Finding>& out) {
     app::Engine scratch(app::EngineMode::Offline);
     scratch.setLiveControl(false);
     scratch.assets().setBaseDirectory(like.baseDirectory());
+    scratch.assets().adopt(like); // ADR-3358: the models the open project has, as the edit itself would find them
     if (auto r = scratch.setCompositionJson(doc); !r) {
         out.push_back(sceneParseFinding(r.error().message));
         return std::nullopt;

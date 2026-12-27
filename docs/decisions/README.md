@@ -1568,3 +1568,4 @@ confirm the citation you are about to change is your own.
 | [3353](ADR-3353-the-screen-saver-is-blocked-only-during-a-show.md) | The screen saver is blocked only during a show; renders and requests keep the system, not the display, awake, and MIDI played on a device counts as the person being there. |
 | [3354](ADR-3354-a-render-is-positioned-on-a-thread-of-its-own.md) | In Studio a render's replay before its first frame runs on a worker thread: the window goes on drawing, a cancel stops it at once, a show holds it, and the job says how far it is. | Accepted |
 | [3355](ADR-3355-a-light-is-drawn-with-its-parameters-final-values.md) | The drawn light takes its parameters' final values: a riding light keeps its routes, and `enabled` and the shadow switches follow theirs. |
+| [3358](ADR-3358-a-dry-run-shares-the-loaded-models.md) | A dry run of a scene edit uses the models the open project has loaded instead of reading and decoding them again. | Accepted |
