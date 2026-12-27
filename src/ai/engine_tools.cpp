@@ -3713,7 +3713,7 @@ void registerParameterTools(ToolRegistry& registry) {
             spec.replayWindow = api::previewReplayWindow(*at, api::kExactStillSeconds); // ADR-3352
             spec.viewWidth = pixelWidth > 0 ? static_cast<std::uint32_t>(pixelWidth) : 0;
             spec.viewHeight = pixelHeight > 0 ? static_cast<std::uint32_t>(pixelHeight) : 0;
-            ctx.offload([snapshot, spec, probeFrame](app::OfflineEnv& env) mutable -> ToolResult {
+            return ctx.look([snapshot, spec, probeFrame](app::OfflineEnv& env) mutable -> ToolResult {
                 spec.text = app::Engine::snapshotText(std::move(*snapshot));
                 *snapshot = {};
                 auto engine = env.views.acquire(spec, env.control);
@@ -3723,7 +3723,6 @@ void registerParameterTools(ToolRegistry& registry) {
                 }
                 return probeFrame(**engine);
             });
-            return ToolResult::ok(json::object(), "looking at the project");
         });
 
     // ---- making and unmaking objects ---------------------------------------------------------------

@@ -190,6 +190,7 @@ private:
         bool pickPending = false;
         std::string pickWhy;    // why nothing was snapped
         session::CallHandle probe;
+        std::string pickKey; // ADR-3356: this field's looks replace one another
         ResultView target;      // the result a pane note is on
     };
     // A node answer for a note already added (the field closed before the answer came).

@@ -234,6 +234,7 @@ CallHandle SessionClient::call(const ToolId& tool, nlohmann::json args, CallSpec
             toRun_.push_back(s);
         }
     }
+    wake_.notify_all();
     return CallHandle(s);
 }
 

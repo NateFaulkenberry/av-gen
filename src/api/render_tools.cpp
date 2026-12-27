@@ -760,7 +760,7 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
     spec.fps = fps;
     const double window = previewReplayWindow(seconds, kExactStillSeconds); // ADR-3352
     spec.replayWindow = window;
-    ctx.offload([document, spec, renderer, window, key](app::OfflineEnv& env) mutable -> ToolResult {
+    return ctx.look([document, spec, renderer, window, key](app::OfflineEnv& env) mutable -> ToolResult {
         spec.text = app::Engine::snapshotText(std::move(*document));
         *document = {};
         auto fresh = env.views.acquire(spec, env.control);
@@ -801,7 +801,6 @@ ToolResult coverageAt(const json& args, ai::ToolContext& ctx) {
                                                       renderer, t.renderTime, rows, notFull,
                                                       snapshot.empty() ? "; nothing the tracer can see" : ""));
     });
-    return ToolResult::ok(json::object(), "tracing the project");
 }
 
 // ---- ADR-2163: output.list ---------------------------------------------------------------------------------------

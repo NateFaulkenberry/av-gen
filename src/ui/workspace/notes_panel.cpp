@@ -111,6 +111,8 @@ void NotesController::update() {
 
 void NotesController::beginField(NoteDraft draft, Surface surface, const ResultView* target) {
     Field next;
+    static std::uint64_t fieldSerial = 0;
+    next.pickKey = fmt::format("notes.pick.{}", ++fieldSerial);
     next.surface = surface;
     if (target != nullptr) {
         next.target = *target;
@@ -217,9 +219,18 @@ void NotesController::startPick() {
             aspect = static_cast<float>(img.sourceWidth) / static_cast<float>(img.sourceHeight);
         }
     }
+    // ADR-3356: finding the node builds a private copy of the project and replays it to that moment: seconds on a large
+    // project. The field is drawn at once; the node arrives when it is found (the call is the looks runner's, not the
+    // frame's), and a newer pick from this field replaces an older one. While a show runs the look is not made.
+    if (model != nullptr && model->store != nullptr && model->store->show.active) {
+        f.pickWhy = "The note is not snapped to a node while a show is running.";
+        return;
+    }
     f.pickPending = true;
+    session::CallSpec spec;
+    spec.supersedeKey = f.pickKey;
     f.probe = client->call(session::tool::render_probe,
-                           nlohmann::json{{"time", *target.time}, {"aspect", aspect}, {"limit", 200}});
+                           nlohmann::json{{"time", *target.time}, {"aspect", aspect}, {"limit", 200}}, std::move(spec));
 }
 
 void NotesController::viewportPicked(const std::string& node, bool hit) {

@@ -309,6 +309,19 @@ public:
     // meanwhile. Only for a tool that changes nothing: its answer arrives with an empty `changes`.
     using OffloadFn = std::function<ToolResult(app::OfflineEnv&)>;
     void offload(OffloadFn fn) { offload_ = std::move(fn); }
+    // The session that calls the tool says it will run an offered look off the host thread (`Session::call`). Without
+    // it (a bare context, a test) `look` runs the work here, on a private worker state, and returns its answer.
+    void setCanOffload(bool on) { canOffload_ = on; }
+    [[nodiscard]] ToolResult look(OffloadFn fn) {
+        if (canOffload_) {
+            offload_ = std::move(fn);
+            return ToolResult::ok(nlohmann::json::object(), "looking at the project");
+        }
+        core::ReplayControl control;
+        app::OfflineViews views;
+        app::OfflineEnv env{control, views};
+        return fn(env);
+    }
     [[nodiscard]] OffloadFn takeOffload() { return std::exchange(offload_, nullptr); }
     void deferResult(std::shared_ptr<DeferredResult> handle) { deferredResult_ = std::move(handle); }
     [[nodiscard]] const std::shared_ptr<DeferredResult>& deferredResult() const { return deferredResult_; }
@@ -382,6 +395,7 @@ private:
     ProfileHook profileHook_;
     std::shared_ptr<DeferredResult> deferredResult_;
     OffloadFn offload_;
+    bool canOffload_ = false;
     nlohmann::json observation_;
     ChangeLog changes_;
     std::optional<Proposal> proposal_;

@@ -628,17 +628,11 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
                    "audience is hearing and watching",
                    "reads stay available; retry when the show stops", std::move(details));
     }
-    // The kind never changes. ADR-2412 (E5): the assistant (`StudioAgent`) is under the policy like an external client;
-    // only the person's operator session is exempt, and only it may approve a call (`showApproved`).
-    if (policy_ != HostPolicy::Live || exemptFromLivePolicy(client_.kind) ||
-        (showApproved && maySetShowApproved(client_.kind))) {
-        return std::nullopt;
-    }
     // ADR-3356: a look at the project at another moment builds a private copy of it and replays it, which competes with
     // the show's frames for the machine. The untimed look (the camera the last frame used) is a read and stays Safe;
     // this depends on the arguments, so it is not a tier. Refused before anything is copied.
     if (args != nullptr && tool.definition.name == "render.probe" && args->is_object() &&
-        (args->contains("time") || args->contains("frame")) && host_->showRunning()) {
+        (args->contains("time") || args->contains("frame")) && host_->showRunning() && !exemptFromLivePolicy(client_.kind)) {
         json details{{"field", "policy"}};
         if (const auto remaining = host_->showRemainingSeconds(); remaining && *remaining > 0.0) {
             details["retryAfterMs"] = static_cast<std::int64_t>(std::ceil(*remaining * 1000.0));
@@ -648,6 +642,12 @@ std::optional<ai::ToolError> Session::livePolicyRefusal(const ai::Tool& tool, co
                    "the project, which competes with the show for the machine",
                    "ask without time or frame (the camera the last frame used), or retry when the show stops",
                    std::move(details));
+    }
+    // The kind never changes. ADR-2412 (E5): the assistant (`StudioAgent`) is under the policy like an external client;
+    // only the person's operator session is exempt, and only it may approve a call (`showApproved`).
+    if (policy_ != HostPolicy::Live || exemptFromLivePolicy(client_.kind) ||
+        (showApproved && maySetShowApproved(client_.kind))) {
+        return std::nullopt;
     }
     // ADR-2411 (E6): the tier is the tool's own, published in the catalogue. A tool nobody classified is held back as
     // `Never` (the sweep test keeps that from shipping).
@@ -849,6 +849,7 @@ CallResult Session::runOnHost(const ai::Tool& tool, const json& args, const Call
     ai::ToolContext ctx(engine);
     prepareContext(ctx, pathsNow());
     ctx.setCancelToken(options.cancel);
+    ctx.setCanOffload(offload != nullptr); // ADR-3356: `Session::call` finishes a look on the caller's thread
     const Actor actor = effectiveActor(options);
     ctx.setActor(actor.toJson());
     ctx.onProgress = options.onProgress;
