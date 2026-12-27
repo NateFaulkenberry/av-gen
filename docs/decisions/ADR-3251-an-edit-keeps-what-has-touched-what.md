@@ -24,8 +24,11 @@ that one is still there: see the limits.
 
 - **A thing moved or reshaped in place is noticed in the next drawn frame.** A drag, a typed number and a tool that sets a
   parameter do not build the scene again, so the contacts went on with the thing where it had been until something else did.
-  Now the authored values that place and shape things are compared after any parameter was edited; a frame without an edit
-  costs one comparison. While a thing is being dragged it is looked at when the drag begins and when it rests.
+  Now the parameters that place and shape things count their edits, on a counter the composition shares with them. It keeps
+  no pointer to them, since they are taken away and made again by edits that build nothing. No other parameter counts, so a
+  fader on a glow costs nothing here. While a thing is being dragged it is looked at when the drag begins and
+  again once it has rested for twelve frames, because that look is dear: 42 ms in a scene of 1,301 things and 8 ms in one of
+  95, measured on a busy machine.
 
 ## Consequences
 
@@ -39,6 +42,7 @@ that one is still there: see the limits.
 
 - What touched a thing before it was moved is forgotten, and not worked out again until the next scrub. What touches it after
   the move is the same played, scrubbed and rendered.
+- A thing whose own place is set in every frame, by a fader that never rests, is found where it was when that began.
 - What moves the whole scene (its root's scale and turning) is not among those values.
 - An edit of one copy forgets the contacts of every copy under the same name until the next scrub or replay.
 - Another model is told apart by how much there is of it and a thousand of its corners, not by every one.

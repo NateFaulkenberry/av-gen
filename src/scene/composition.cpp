@@ -7936,6 +7936,7 @@ void Composition::registerNodeParameters(CompositionNode& node) {
     if (node.kind == NodeKind::Scene && node.child) {
         node.child->attach(*params_, *modulator_, base);
     }
+    countPlaceEdits(node);
 }
 
 namespace {

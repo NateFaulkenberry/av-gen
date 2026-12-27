@@ -75,6 +75,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <chrono>
@@ -1077,6 +1078,7 @@ public:
     // Whether the scene answers what is touched. On, except where only the record is wanted.
     void setContactResponses(bool on);
     [[nodiscard]] const contact::Recorder* contacts() const; // null while off
+    [[nodiscard]] std::uint64_t contactSetUps() const { return contactSetUps_; } // how often what could be touched was looked over
     // ADR-3284: the contacts the sequence's performances were made to make. Recorded with the others, at their planned seconds.
     void setPlannedContacts(std::vector<contact::Plan> plans);
     // ---- ADR-3238: what answers a contact ----
@@ -2662,12 +2664,12 @@ private:
     std::uint64_t contactKey_ = 0; // what the recorder was set up for, and part of a checkpoint's key
     bool contactsStale_ = true;    // the scene was flattened again
     bool contactsMatter_ = false;  // somebody could touch something, or somebody asked
-    // What places and shapes the scene's things, which a person may set without the scene being flattened (ADR-3251).
-    std::vector<params::IParameter*> placing_;
-    std::uint64_t placedAs_ = 0;   // their values when the contacts were set up
-    std::uint64_t placedLast_ = 0; // and in the last frame
-    std::uint64_t editsSeen_ = 0;
-    bool placesMoving_ = false;    // they had changed in the last frame
+    // Edits of what places and shapes the scene's things, which a person may set without the scene being flattened (ADR-3251).
+    params::BaseEdits placeEdits_ = std::make_shared<std::atomic<std::uint64_t>>(0);
+    std::uint64_t placeEditsSetUp_ = 0; // how many there were when the contacts were set up
+    std::uint64_t placeEditsLast_ = 0;  // and in the last frame
+    int placeEditsRest_ = 1000;         // frames since the last
+    std::uint64_t contactSetUps_ = 0;
     std::string contactTerrain_;   // the terrain node's name
     std::vector<std::string> contactTerrainSurfaces_; // one for each biome
     contact::RuleSet contactRules_;
@@ -2701,10 +2703,10 @@ private:
     void syncCrowdFeet();
     void prepareContacts(); // sets up, or puts away, what the scene as it is now needs
     void refreshContacts();
-    // Whether what places and shapes the things is not what the contacts were set up for. While it goes on changing, as it
-    // does under a drag, only the first frame of it says so, and then the first in which it rests.
+    // Whether what places and shapes the things was edited since the contacts were set up. While that goes on, as it
+    // does under a drag or a fader, only the first frame of it says so, and then one after it has rested.
     [[nodiscard]] bool placesEdited();
-    [[nodiscard]] std::uint64_t placesPrint() const;
+    void countPlaceEdits(CompositionNode& node);
     void pressPlants(const FrameTime& time);
     // Whether the scene shows `node` at `now`, wherever the camera is: what is out of a shot is still there to be touched.
     // With `within`, only the part below that node counts.

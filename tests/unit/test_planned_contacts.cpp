@@ -634,6 +634,64 @@ TEST_CASE("a wall moved in place is where the hand finds it, played on, scrubbed
     }
 }
 
+// Its parameters are taken away and made again, and nothing else is told: a new wind body, and one taken off.
+TEST_CASE("a wall whose parameters were made again is still found where it is moved to", "[contact][seq][adr3251]") {
+    for (const bool removed : {false, true}) {
+        INFO((removed ? "another node removed" : "its parameters made again"));
+        WallShow show(Wall{});
+        scene::Composition& comp = *show.engine.composition();
+        REQUIRE(comp.addNode([] {
+            scene::CompositionNode n;
+            n.name = "spare";
+            n.kind = scene::NodeKind::Group;
+            return n;
+        }()).has_value());
+        show.playTo(0.5);
+        for (const bool on : {true, false, true}) {
+            REQUIRE(comp.setNodeWindBody("wall", on));
+            show.draw(show.next);
+        }
+        if (removed) {
+            REQUIRE(comp.removeNode("spare"));
+        }
+        params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+        params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+        REQUIRE((place != nullptr && glow != nullptr));
+        glow->setBaseComponent(0, 0.5f);
+        show.draw(show.next);
+        place->setBaseComponent(2, place->baseComponent(2) + 0.3f);
+        show.playTo(3.0);
+        CHECK(show.hand().reason == contact::Reason::OutOfReach);
+        CHECK(std::abs(show.hand().gap - 0.3f) < 2e-3f);
+    }
+}
+
+TEST_CASE("what can be touched is looked over when a thing is moved, not when anything else is", "[contact][seq][adr3251]") {
+    WallShow show(Wall{});
+    show.playTo(0.5);
+    const scene::Composition& comp = *show.engine.composition();
+    params::IParameter* const place = show.engine.params().find("nodes/wall/position");
+    params::IParameter* const glow = show.engine.params().find("nodes/wall/emissiveBoost");
+    REQUIRE((place != nullptr && glow != nullptr));
+    const std::uint64_t before = comp.contactSetUps();
+    for (int i = 0; i < 20; ++i) { // a fader
+        glow->setBaseComponent(0, 0.01f * static_cast<float>(i + 1));
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before);
+    for (int i = 0; i < 60; ++i) { // a drag, or a fader whose messages come in every third frame
+        if (i < 30 || i % 3 == 0) {
+            place->setBaseComponent(2, place->baseComponent(2) + 0.005f);
+        }
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 1);
+    for (int i = 0; i < 30; ++i) {
+        show.draw(show.next);
+    }
+    CHECK(comp.contactSetUps() == before + 2);
+}
+
 TEST_CASE("contact.explain says how far a hand was from a thing", "[contact][api][tools][seq][adr3250]") {
     Wall w;
     w.past = 0.05;

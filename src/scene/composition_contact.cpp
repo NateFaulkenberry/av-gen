@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <deque>
+#include <initializer_list>
 #include <limits>
 #include <set>
 
@@ -173,8 +174,9 @@ private:
 
 void Composition::prepareContacts() {
     const AsAuthored authored(params_);
-    if (contactsStale_) {
-        placing_.clear();
+    if (contactsStale_) { // the scene was made again, which counts as edits and is no drag: the next edit is looked at at once
+        placeEditsLast_ = placeEdits_->load(std::memory_order_relaxed);
+        placeEditsRest_ = 1000;
     }
     if (contacts_ == nullptr) {
         if (!contactsWanted_ && !contactResponses_) {
@@ -192,52 +194,36 @@ void Composition::prepareContacts() {
         contactSlots_.clear();
         contactBodies_.clear();
     }
-    if (contactsMatter_) {
-        if (placing_.empty()) {
-            for (const auto& node : nodes_) {
-                for (params::IParameter* p : std::initializer_list<params::IParameter*>{node->positionParam, node->rotationParam, node->scaleParam, node->visibleParam}) {
-                    if (p != nullptr) {
-                        placing_.push_back(p);
-                    }
-                }
-                for (params::IParameter* p : node->proceduralParams.all) {
-                    const std::string_view path = std::string_view(p->path()).substr(std::min(node->proceduralParams.prefix.size(), p->path().size()));
-                    if (!path.starts_with("material/") && !path.starts_with("toon/") && !path.starts_with("wire/")) { // looks
-                        placing_.push_back(p);
-                    }
-                }
-            }
-        }
-        placedAs_ = placedLast_ = placesPrint();
-    }
-    editsSeen_ = params::baseEdits();
-    placesMoving_ = false;
+    placeEditsSetUp_ = placeEdits_->load(std::memory_order_relaxed);
+    ++contactSetUps_;
 }
 
-std::uint64_t Composition::placesPrint() const {
-    std::uint64_t h = 0xcbf29ce484222325ull;
-    for (const params::IParameter* p : placing_) {
-        for (std::size_t i = 0; i < p->componentCount(); ++i) {
-            h = (h ^ std::bit_cast<std::uint32_t>(p->baseComponent(i))) * 0x100000001b3ull;
-            h ^= h >> 32;
+// At every registration, so a parameter that is made again counts like the one before it.
+void Composition::countPlaceEdits(CompositionNode& node) {
+    for (params::IParameter* p : std::initializer_list<params::IParameter*>{node.positionParam, node.rotationParam, node.scaleParam, node.visibleParam}) {
+        p->countEdits(placeEdits_);
+    }
+    const std::string& prefix = node.proceduralParams.prefix;
+    for (params::IParameter* p : node.proceduralParams.all) {
+        const std::string_view path = std::string_view(p->path()).substr(std::min(prefix.size(), p->path().size()));
+        if (!path.starts_with("material/") && !path.starts_with("toon/") && !path.starts_with("wire/")) { // looks
+            p->countEdits(placeEdits_);
         }
     }
-    return h;
+    for (params::IParameter* p : node.splineParams.all) { // what copies lie along
+        p->countEdits(placeEdits_);
+    }
+    placeEdits_->fetch_add(1, std::memory_order_relaxed);
 }
 
 bool Composition::placesEdited() {
-    if (!contactsMatter_) {
-        return false;
+    constexpr int kRest = 12; // frames: setting the contacts up is dear, and a fader's messages do not come in every frame
+    const std::uint64_t edits = placeEdits_->load(std::memory_order_relaxed);
+    if (std::exchange(placeEditsLast_, edits) != edits) {
+        return std::exchange(placeEditsRest_, 0) >= kRest && contactsMatter_;
     }
-    bool changed = false;
-    if (const std::uint64_t edits = params::baseEdits(); edits != editsSeen_) {
-        editsSeen_ = edits;
-        const std::uint64_t now = placesPrint();
-        changed = now != placedLast_;
-        placedLast_ = now;
-    }
-    const bool wasMoving = std::exchange(placesMoving_, changed);
-    return placedLast_ != placedAs_ && (!changed || !wasMoving);
+    placeEditsRest_ = std::min(placeEditsRest_ + 1, 1000);
+    return contactsMatter_ && edits != placeEditsSetUp_ && placeEditsRest_ >= kRest;
 }
 
 const contact::Recorder* Composition::contacts() const { return contacts_.get(); }

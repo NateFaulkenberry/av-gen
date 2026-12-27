@@ -8,8 +8,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace avgen::params {
 
@@ -21,12 +23,8 @@ struct ParamFlags {
     bool serialized = true;  // saved in project files
 };
 
-namespace detail {
-inline std::atomic<std::uint64_t> baseEdits{0};
-}
-// Another number whenever the base of any parameter of the process has become another value: what tells a frame in which
-// nobody edited anything without looking at every parameter (ADR-3251).
-[[nodiscard]] inline std::uint64_t baseEdits() { return detail::baseEdits.load(std::memory_order_relaxed); }
+// Counts how often the bases of the parameters that share it have become other values (ADR-3251).
+using BaseEdits = std::shared_ptr<std::atomic<std::uint64_t>>;
 
 // Backend-agnostic view of a parameter as N float components. This is what the modulator, the
 // UI and the serializer use; the typed Parameter<T> is what scene code uses.
@@ -53,6 +51,20 @@ public:
 
     virtual void resetToDefault() = 0;
     virtual void resetFinal() = 0; // final = base
+
+    // From now on this parameter's edits are counted there. It holds the counter, and nobody holds the parameter: either
+    // may go first.
+    void countEdits(BaseEdits edits) { edits_ = std::move(edits); }
+
+protected:
+    void edited() const {
+        if (edits_ != nullptr) {
+            edits_->fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+private:
+    BaseEdits edits_;
 };
 
 namespace detail {
@@ -132,7 +144,7 @@ public:
         const float was = Comp::get(base_, i);
         Comp::set(base_, i, clampComponent(i, v));
         if (Comp::get(base_, i) != was) {
-            detail::baseEdits.fetch_add(1, std::memory_order_relaxed);
+            edited();
         }
     }
     [[nodiscard]] float finalComponent(std::size_t i) const override { return Comp::get(final_, i); }
@@ -146,7 +158,7 @@ public:
     void resetToDefault() override {
         base_ = desc_.defaultValue;
         final_ = base_;
-        detail::baseEdits.fetch_add(1, std::memory_order_relaxed);
+        edited();
     }
     void resetFinal() override { final_ = base_; }
 
