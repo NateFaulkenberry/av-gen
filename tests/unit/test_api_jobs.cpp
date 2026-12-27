@@ -1817,7 +1817,7 @@ TEST_CASE("job ids are unique beyond the session and the process; another sessio
 TEST_CASE("output.list reads the manifests on the caller's thread, and a show's frames never pay for the scene's hash",
           "[api][jobs][adr3362]") {
     Rig rig("list_offhost");
-    const std::string first = rig.start(json{{"frame", 1}, {"range", "0:0.2"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
+    const std::string first = rig.start(json{{"range", "0:0.2"}, {"fps", 8}, {"output", "png"}, {"path", "renders/a"}});
     REQUIRE(rig.wait(first).at("state") == "succeeded");
     // Many large manifests, as a project worked on for weeks has.
     json m = json::parse(std::ifstream(rig.root / "proj" / "renders" / "a" / "avgen-render.json"));

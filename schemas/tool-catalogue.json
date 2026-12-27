@@ -7686,7 +7686,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, draw calls, triangles, visible and culled instances, light count and per-pass GPU time. Read this before and after any change made under a frame-rate constraint. If no renderer is attached to this session the result says so rather than reporting zeros.",
+      "description": "Frame cost and what it is spent on: frame time, GPU time where the device can measure it, draw calls, triangles, visible and culled instances, light count and per-pass GPU time. In a show, `pictures` says how evenly the pictures were on the display: `evenPercent`, and how many were held too long, too short or missed, over the last 10 seconds and in total. A low evenPercent is visible judder even when fps is on target. Read this before and after any change made under a frame-rate constraint. If no renderer is attached to this session the result says so rather than reporting zeros.",
       "domain": "performance",
       "inputSchema": {
         "additionalProperties": false,
@@ -12702,8 +12702,7 @@
                   "description": "UTC, ISO 8601"
                 },
                 "current": {
-                  "description": "Its scene hash is the open scene's",
-                  "type": "boolean"
+                  "description": "true or false: made from the scene as it is now. null: not known (no scene is open, or it was edited during the show that is running)"
                 },
                 "files": {
                   "description": "Its files",
