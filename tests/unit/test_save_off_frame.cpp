@@ -4,6 +4,8 @@
 #include "api/session.hpp"
 #include "app/autosaver.hpp"
 #include "app/engine.hpp"
+#include "core/time.hpp"
+#include "params/parameter_set.hpp"
 #include "scene/composition.hpp"
 #include "world/hero.hpp"
 
@@ -320,4 +322,75 @@ TEST_CASE("only the person's Studio session saves off the frame", "[save-off-fra
     held.release();
     rig.engine.finishSave();
     CHECK_FALSE(rig.engine.revisions().dirty());
+}
+
+// ADR-3342 with a Save off the frame: what is played is never what is written.
+TEST_CASE("a Save off the frame started while notes are played writes the person's values", "[save-off-frame][engine]") {
+    Rig rig("played");
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.5}});
+    params::IParameter* lens = rig.engine.params().find("camera/lens/focalLength");
+    REQUIRE(lens != nullptr);
+    FixedStepClock clock(60.0);
+    rig.engine.setAgentWriter(true); // an agent works: the notes play over the project
+    rig.engine.performance().keyDown(*lens);
+    rig.engine.performance().write(*lens, 0, 87.25f);
+    rig.engine.update(rig.engine.tick(clock));
+    REQUIRE(lens->finalComponent(0) == 87.25f);
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    REQUIRE(ticket != nullptr);
+    rig.engine.performance().write(*lens, 0, 93.75f); // played on while the file is written
+    rig.engine.update(rig.engine.tick(clock));
+    held.release();
+    rig.engine.finishSave();
+    CHECK(ticket->error.empty());
+    const std::string written = read(rig.project());
+    CHECK(written.find("61.5") != std::string::npos);
+    CHECK(written.find("87.25") == std::string::npos);
+    CHECK(written.find("93.75") == std::string::npos);
+    CHECK(lens->baseComponent(0) == 61.5f);
+    CHECK_FALSE(rig.engine.revisions().dirty());
+}
+
+TEST_CASE("a Save off the frame started while a key holds a value writes what the person set", "[save-off-frame][engine]") {
+    Rig rig("keyheld");
+    rig.ok("parameter.set", {{"path", "camera/lens/focalLength"}, {"value", 61.5}});
+    params::IParameter* lens = rig.engine.params().find("camera/lens/focalLength");
+    REQUIRE(lens != nullptr);
+    rig.engine.keyWrites().keyDown(*lens);
+    lens->setBaseComponent(0, 87.25f);
+    rig.engine.keyWrites().keyWrote(*lens);
+    const auto ticket = begin(rig);
+    REQUIRE(ticket != nullptr);
+    rig.engine.finishSave();
+    CHECK(ticket->error.empty());
+    CHECK(read(rig.project()).find("61.5") != std::string::npos);
+    CHECK(read(rig.project()).find("87.25") == std::string::npos);
+    CHECK(lens->baseComponent(0) == 87.25f); // still held
+}
+
+// A render's or a look's copy taken during the write: the scene file on disk is still the old one, and the engine
+// already counts the edit as saved.
+TEST_CASE("a copy taken while a Save is being written holds what is being saved", "[save-off-frame][engine]") {
+    Rig rig("copy");
+    const api::CallResult edited = rig.s->call(
+        "document.patch",
+        {{"document", "scene"}, {"patch", json::array({{{"op", "add"}, {"path", "/name"}, {"value", "renamed"}}})}});
+    INFO(edited.toWire().dump());
+    REQUIRE(edited.success);
+    Held held(rig.engine);
+    const auto ticket = begin(rig);
+    REQUIRE(ticket != nullptr);
+    const fs::path copy = rig.root / "show" / "copy.json";
+    REQUIRE(rig.engine.writeProjectCopy(copy).has_value());
+    app::Engine loaded(app::EngineMode::Offline);
+    REQUIRE(loaded.loadProject(copy).has_value());
+    REQUIRE(loaded.composition() != nullptr);
+    CHECK(loaded.composition()->toJson().value("name", std::string()) == "renamed");
+    const fs::path recovered = rig.root / "show" / "recovered.json";
+    std::ofstream(recovered) << app::Engine::snapshotText(rig.engine.recoveryDocument(recovered));
+    app::Engine again(app::EngineMode::Offline);
+    REQUIRE(again.loadProject(recovered).has_value());
+    REQUIRE(again.composition() != nullptr);
+    CHECK(again.composition()->toJson().value("name", std::string()) == "renamed");
 }
