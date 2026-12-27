@@ -10,8 +10,14 @@
 #include "core/time.hpp"
 #include "scene/composition.hpp"
 #include "seq/sequence.hpp"
-#include "support/made_up_take.hpp"
+#include "support/carrying.hpp"
+#include "app/edit_system.hpp"
+#include "ui/edit/gizmo_session.hpp"
+#include "ui/gizmo.hpp"
+#include "ui/session/operator_session.hpp"
+#include "ui/session/tool_ids.gen.hpp"
 #include "ui/world_edit.hpp"
+#include "ui/world_editor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -28,172 +34,10 @@
 
 using namespace avgen;
 using namespace avgen::testsupport;
-namespace fs = std::filesystem;
-using nlohmann::json;
+using namespace avgen::testsupport::carrying;
 using Down = scene::Composition::CarryReport::Down;
 
 namespace {
-
-constexpr double kStart = 0.5137; // the cue: never on a frame
-constexpr double kTake = 1.0;     // of the clip
-constexpr double kLet = 2.6;
-constexpr double kLong = 3.0;
-
-std::vector<scene::Transform> turning(double t) {
-    Stander s;
-    const auto x = static_cast<float>(std::clamp((t - kTake) / (kLet - kTake), 0.0, 1.0));
-    s.yaw = 1.2f * x * x * (3.0f - 2.0f * x);
-    s.hips.y = 0.86f - 0.1f * x;
-    return stand(s);
-}
-
-fs::path figure() {
-    static const fs::path file =
-        writeRigGlb("carrying", biped::joints(), {clipOf("take", turning, 91), clipOf("idle", [](double t) { return atEase(t); }, 61)});
-    return file;
-}
-
-const glm::vec3 kStands{0.4f, 0.0f, -0.3f};
-constexpr float kFaces = 30.0f; // degrees
-const glm::vec3 kGoes{1.9f, 0.0f, 0.8f};
-constexpr float kFacesThen = 75.0f;
-
-glm::quat aboutUp(float degrees) { return glm::angleAxis(glm::radians(degrees), glm::vec3(0.0f, 1.0f, 0.0f)); }
-
-struct Scene {
-    double past = 0.0;           // metres the box is further than the hand
-    std::optional<double> floor; // metres the ground is under where the box is let go
-    std::string joint = "hand.r";
-    json contact;                // merged over the contact
-    json cue;                    // merged over the cue
-    json then;                   // another cue
-    json box;                    // merged over the box's node
-    json nodes = json::array();
-    json actors = json::array();
-    json lights = json::array();
-    bool entity = false;
-    bool carry = true;
-    double from = kTake;
-    double to = kLet;
-};
-
-glm::vec3 handThen() { return kStands + aboutUp(kFaces) * placesOf(turning(kTake))[biped::HandR]; }
-
-json document(const Scene& s) {
-    json out{{"format", "avgen-scene"}, {"version", 1}, {"name", "carrying"}, {"entities", json::array()}, {"nodes", s.nodes}};
-    out["nodes"].push_back({{"name", "one"}, {"kind", "gltf"}, {"asset", figure().string()}, {"position", {kStands.x, kStands.y, kStands.z}},
-                            {"rotation", {0.0, kFaces, 0.0}}, {"animation", {{"state", "idle"}, {"blend", 0.1}, {"cullDistance", 0.0}}}});
-    if (!s.lights.empty()) {
-        out["lights"] = s.lights;
-    }
-    if (s.entity) {
-        out["entities"].push_back({{"name", "one_body"}, {"node", "one"}, {"clips", {{"idle", "idle"}}}});
-    }
-    const glm::vec3 at = handThen() + aboutUp(kFaces) * glm::vec3(0.0f, 0.0f, 0.1f + static_cast<float>(s.past)); // 0.2 deep
-    json box{{"name", "box"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"position", {at.x, at.y, at.z}}, {"rotation", {0.0, kFaces, 0.0}},
-             {"procedural", {{"source", {{"kind", "box"}, {"size", {0.2, 0.2, 0.2}}}}, {"distribution", {{"kind", "single"}}}}}};
-    if (!s.box.is_null()) {
-        box.merge_patch(s.box);
-    }
-    if (s.floor) {
-        const double top = static_cast<double>(at.y) - 0.1 - 0.1 - *s.floor; // the hips have gone down by a tenth, and the box is 0.2 high
-        out["nodes"].push_back({{"name", "floor"}, {"kind", "procedural"}, {"tags", {"solid"}}, {"position", {0.0, top - 0.05, 0.0}},
-                                {"procedural", {{"source", {{"kind", "box"}, {"size", {12.0, 0.1, 12.0}}}}, {"distribution", {{"kind", "single"}}}}}});
-    }
-    out["nodes"].push_back(box); // last
-    return out;
-}
-
-seq::Sequence piece(const Scene& s) {
-    json contact{{"from", s.from}, {"to", s.to}, {"joint", s.joint}, {"with", {{"node", "box"}}}};
-    if (s.carry) {
-        contact["carry"] = true;
-    }
-    if (!s.contact.is_null()) {
-        contact.merge_patch(s.contact);
-    }
-    json cue{{"time", kStart}, {"clip", "take"}, {"blend", 0.1}, {"playback", "once"}, {"adjust", "final"}, {"contacts", json::array({contact})}};
-    if (!s.cue.is_null()) {
-        cue.merge_patch(s.cue);
-    }
-    json clips = json::array({cue});
-    if (!s.then.is_null()) {
-        clips.push_back(s.then);
-    }
-    json keys = json::array();
-    const auto key = [&](double t, const glm::vec3& at, float faces) {
-        keys.push_back({{"time", t}, {"position", {at.x, at.y, at.z}}, {"rotation", {0.0, faces, 0.0}}, {"interp", "linear"}});
-    };
-    key(0.0, kStands, kFaces);
-    key(1.8, kStands, kFaces);
-    key(4.5, kGoes, kFacesThen); // still walking as it lets go
-    key(9.0, kGoes, kFacesThen);
-    json actors = s.actors;
-    actors.push_back({{"id", "A"}, {"node", "one"}, {"clips", clips}, {"keys", keys}});
-    auto made = seq::Sequence::fromJson(json{{"duration", 8.0}, {"actors", actors}});
-    INFO((made ? std::string{} : made.error().message));
-    REQUIRE(made.has_value());
-    return *made;
-}
-
-struct Show {
-    app::Engine engine{app::EngineMode::Offline};
-    double fps;
-    explicit Show(const Scene& s, double rate = 60.0) : fps(rate) {
-        const auto set = engine.setCompositionJson(document(s));
-        INFO((set ? std::string{} : set.error().message));
-        REQUIRE(set.has_value());
-        REQUIRE(engine.setSequence(piece(s)).has_value());
-        engine.setDetailLimits(scene::DetailLimits::offlineDefault());
-        engine.setSeekFrameRate(fps);
-        engine.composition()->setContactRecording(true);
-    }
-    void draw(long long f, bool landing = false) {
-        engine.update(FrameTime{static_cast<double>(f) / fps, f == 0 || landing ? 0.0 : 1.0 / fps, static_cast<std::uint64_t>(f)});
-        next = f + 1;
-    }
-    void playTo(double seconds) {
-        while (next <= std::llround(seconds * fps)) {
-            draw(next);
-        }
-    }
-    void seekTo(double seconds) {
-        engine.seekSeconds(static_cast<double>(std::llround(seconds * fps)) / fps);
-        draw(std::llround(seconds * fps), true);
-    }
-    [[nodiscard]] scene::Composition& comp() { return *engine.composition(); }
-    [[nodiscard]] scene::Transform place(const std::string& node = "box") {
-        const scene::CompositionNode* const n = comp().findNode(node);
-        REQUIRE(n != nullptr);
-        return comp().nodeWorldTransform(*n);
-    }
-    // Where the figure's joint is drawn, from the pose the rig was given.
-    [[nodiscard]] glm::mat4 drawn(int joint, const std::string& node = "one") {
-        const scene::CompositionNode* const n = comp().findNode(node);
-        REQUIRE((n != nullptr && !n->rigs.empty()));
-        const scene::SkinnedRig& rig = comp().scene().rigs[n->rigs.front()];
-        std::vector<glm::mat4> model;
-        scene::poseToModel(rig.skeleton, rig.pose, model);
-        return comp().nodeWorldTransform(*n).matrix() * model[static_cast<std::size_t>(joint)];
-    }
-    [[nodiscard]] const scene::Composition::CarryReport& report(std::size_t i = 0) {
-        REQUIRE(comp().carryReports().size() > i);
-        return comp().carryReports()[i];
-    }
-    long long next = 0;
-};
-
-float apart(const glm::mat4& a, const glm::mat4& b) {
-    float most = 0.0f;
-    for (int c = 0; c < 4; ++c) {
-        for (int r = 0; r < 4; ++r) {
-            most = std::max(most, std::abs(a[c][r] - b[c][r]));
-        }
-    }
-    return most;
-}
-
-bool same(const scene::Transform& a, const scene::Transform& b) { return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale; }
 
 // The first thing two records of contacts do not agree on, in words.
 std::string unlike(const contact::ContactLog& a, const contact::ContactLog& b) {
@@ -719,4 +563,129 @@ TEST_CASE("carry in the file", "[contact][seq][adr3254]") {
         INFO(one.dump());
         CHECK_FALSE(seq::plannedContactsFromJson(json::array({one})).has_value());
     }
+}
+
+TEST_CASE("a person who drags a carried thing moves its own place, by what they dragged", "[contact][seq][ui][editor][gizmo][adr3254]") {
+    const Scene s;
+    Show show(s);
+    show.draw(0);
+    const scene::Transform authored = show.place();
+    show.playTo(2.3);
+    const long long now = show.next - 1;
+    const scene::Transform held = show.place();
+    REQUIRE(glm::length(held.position - authored.position) > 0.2f);
+
+    app::EditSystem edits;
+    ui::Selection selection;
+    ui::WorldEditor editor{selection};
+    editor.attachEdits(edits);
+    api::LocalHost host{show.engine};
+    edits.attach(&show.engine);
+    auto made = ui::session::OperatorSession::create(host, show.engine, edits, ui::session::operatorSessionOptions({}));
+    REQUIRE(made.has_value());
+    (*made)->session().pump();
+    ui::session::SessionClient client((*made)->session());
+    ui::session::AvailabilityCache availability((*made)->session());
+    ui::edit::GizmoSession gizmo(client, availability);
+    editor.attachGizmoSession(gizmo);
+    editor.gizmoMode = ui::GizmoMode::Move;
+    editor.selection.set("box");
+    const auto frame = [&] { // as Studio draws while the film is paused
+        (*made)->session().pump();
+        client.beginFrame();
+        show.draw(now, true);
+    };
+
+    scene::Camera camera;
+    camera.target = held.position;
+    camera.position = held.position + glm::vec3(0.0f, 1.0f, 4.0f);
+    camera.lens.useExplicitFov = true;
+    camera.fovYRadians = 0.87f;
+    constexpr float kAspect = 16.0f / 9.0f;
+    ui::EditorInput input;
+    input.overCanvas = true;
+    editor.update(show.engine, nullptr, camera, kAspect, input);
+    REQUIRE(editor.visuals().showGizmo);
+    CHECK(glm::length(editor.visuals().gizmo.origin - held.position) < 0.2f); // the handles are on it, in the hand
+    const auto [from, to] = ui::axisSegment(editor.visuals().gizmo, ui::GizmoHandle::AxisX);
+    const auto along = [&, a = from, b = to](float t) { return ui::projectPoint(camera, kAspect, a + (b - a) * t).ndc; };
+    float grab = 0.0f;
+    for (float t = 0.3f; t < 0.9f && grab == 0.0f; t += 0.04f) {
+        grab = ui::pickHandle(camera, kAspect, editor.visuals().gizmo, ui::GizmoMode::Move, along(t), ui::kHandlePickRadius) == ui::GizmoHandle::AxisX ? t : 0.0f;
+    }
+    REQUIRE(grab > 0.0f);
+    input.ndc = along(grab);
+    input.leftPressed = input.leftDown = true;
+    editor.update(show.engine, nullptr, camera, kAspect, input);
+    REQUIRE(gizmo.dragging());
+    input.leftPressed = false;
+    const float arm = glm::length(to - from);
+    for (int i = 1; i <= 8; ++i) {
+        input.ndc = along(grab + 0.05f * static_cast<float>(i));
+        editor.update(show.engine, nullptr, camera, kAspect, input);
+        frame();
+    }
+    input.leftDown = false;
+    input.leftReleased = true;
+    editor.update(show.engine, nullptr, camera, kAspect, input);
+    frame();
+    input.leftReleased = false;
+    for (int i = 0; i < 40; ++i) { // and at rest
+        editor.update(show.engine, nullptr, camera, kAspect, input);
+        frame();
+    }
+
+    const params::IParameter* const place = show.engine.params().find("nodes/box/position");
+    REQUIRE(place != nullptr);
+    const glm::vec3 own(place->baseComponent(0), place->baseComponent(1), place->baseComponent(2));
+    INFO("dragged by " << 0.4f * arm << ", its own place went by " << own.x - authored.position.x);
+    CHECK(std::abs(own.x - authored.position.x - 0.4f * arm) < 0.02f);
+    CHECK(std::abs(own.y - authored.position.y) < 1e-4f);
+    CHECK(std::abs(own.z - authored.position.z) < 1e-4f);
+    // It is out of the hand's reach there, so it is not taken any more: it is seen where it was put, and the reason is there to read.
+    CHECK_FALSE(show.report().carried);
+    CHECK(show.report().why.find("cm from it") != std::string::npos);
+    CHECK(glm::length(show.place().position - own) < 1e-5f);
+    // The file has that place and no other.
+    const fs::path file = fs::temp_directory_path() / "avgen_carrying_dragged.json";
+    REQUIRE(show.engine.writeProjectCopy(file).has_value());
+    Show again(s);
+    REQUIRE(again.engine.loadProject(file).has_value());
+    const params::IParameter* const read = again.engine.params().find("nodes/box/position");
+    REQUIRE(read != nullptr);
+    CHECK(glm::length(glm::vec3(read->baseComponent(0), read->baseComponent(1), read->baseComponent(2)) - own) < 1e-5f);
+    fs::remove(file);
+    // One undo, and the hand has it again.
+    REQUIRE(edits.history().undoSize() == 1);
+    REQUIRE(edits.execute(app::EditAction::Undo, show.engine));
+    for (int i = 0; i < 40; ++i) {
+        frame();
+    }
+    CHECK(show.report().carried);
+    CHECK(glm::length(show.place().position - held.position) < 1e-5f);
+}
+
+TEST_CASE("a thing that was carried leaves its mark where it is set down", "[contact][seek][seq][adr3246][adr3254]") {
+    Scene s;
+    s.floor = 0.0;
+    s.rules = json::parse(R"([{"name": "dent", "when": {"kind": ["landing", "object"]}, "do": [{"mark": {"depth": 0.05}}]}])");
+    Show play(s);
+    Show seek(s);
+    const auto near = [](Show& show) {
+        std::size_t under = 0;
+        const glm::vec3 at = show.place().position;
+        for (const scene::ContactMark& m : show.comp().scene().answers.marks) {
+            under += glm::length(glm::vec2(m.at.x - at.x, m.at.z - at.z)) < 0.12f && at.y - m.at.y > 0.05f ? 1 : 0;
+        }
+        return under;
+    };
+    play.playTo(2.4);
+    CHECK(near(play) == 0);
+    play.playTo(4.0);
+    CHECK(near(play) == 1);
+    seek.seekTo(4.0);
+    CHECK(near(seek) == 1);
+    CHECK(play.comp().scene().answers.marks.size() == seek.comp().scene().answers.marks.size());
+    seek.seekTo(2.4);
+    CHECK(near(seek) == 0);
 }
