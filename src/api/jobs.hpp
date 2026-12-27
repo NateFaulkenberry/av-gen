@@ -275,6 +275,13 @@ public:
     // ADR-2341: a show started. CPU work the job runs between steps (a hybrid frame's trace) stops at its next check,
     // as for a cancel, and is redone from the start of the frame when the job is next stepped. Nothing else changes.
     virtual void interrupt() {}
+    // ADR-3354: the job's start runs on a worker thread of its own (its engine is played forward to the start). `replaying`
+    // is true while it does; a cancelled job is kept until it is false and is then destroyed on the host's thread.
+    // `interrupt` holds it, and the next `startSlice` lets it go on. `scope` runs around the work on that thread, before
+    // the first `startSlice`. `startPhase` says what the start is doing, for the job's status; empty: nothing to say.
+    [[nodiscard]] virtual bool replaying() const { return false; }
+    virtual void setReplayScope(std::function<void(const std::function<void()>&)> /*scope*/) {}
+    [[nodiscard]] virtual std::string startPhase() const { return {}; }
     [[nodiscard]] virtual GpuJobProgress progress() const = 0;
     [[nodiscard]] virtual GpuJobOutcome outcome() const = 0;
     // Why it was refused or stopped, when that has an answer of its own; empty for any other failure.

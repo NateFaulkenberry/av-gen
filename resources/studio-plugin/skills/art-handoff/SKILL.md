@@ -96,6 +96,9 @@ sun leaves them in shadow. It reads as depth, but the model's outline stays the 
 Errors a `blender.run` script often hits. Call `avgen_help()` to list the prelude's helpers; `inspect.getsource(helper)`
 shows how one works.
 
+- **A second UV map in a Cycles material can crash Blender.** A material that reads another UV map through a
+  UV Map node can crash it while rendering or baking (a crash, not a Python error), also on a mesh without that map.
+  Store the same data as two `FLOAT` attributes on the `CORNER` domain instead, and read them with Attribute nodes.
 - **bmesh:** call `bm.verts.ensure_lookup_table()` (and `edges`, `faces`) before indexing them, and again after adding or
   removing elements.
 - **`result` must be JSON-serialisable:** turn a Vector, Color, Matrix or Euler into a list (`list(v)`, `[list(r) for r in m]`).

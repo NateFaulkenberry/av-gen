@@ -251,6 +251,7 @@ std::vector<TestDef> allTests() {
     addArtTests(out);
     addDesignerTests(out);
     addPainterTests(out);
+    addFilmedTakesTests(out);
     addUiBatchTests(out);
     addUiBatchThreadTests(out);
     addUiBatchTransportTests(out);

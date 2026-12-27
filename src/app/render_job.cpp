@@ -113,6 +113,10 @@ RenderJob::RenderJob(gpu::Context& context, gpu::ShaderLibrary& shaders, std::un
 
 RenderJob::~RenderJob() {
     cancelled_ = true;
+    replay_.stop();
+    while (replay_.working()) { // it stops at its next step; everything it touches is this job's
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     {
         std::lock_guard lock(mutex_);
         stopEncoders_ = true;
@@ -200,6 +204,7 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
     if (!yielding_) {
         return avgen::fail("render job: startSlice is for a yielding job");
     }
+    replay_.hold(false);
     const auto begin = std::chrono::steady_clock::now();
     const auto spent = [&] {
         return budgetSeconds > 0.0 &&
@@ -263,7 +268,12 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::WarmEngine;
             break;
         case StartStage::WarmEngine:
-            if (auto r = startWarmEngine(); !r) {
+            if (auto r = replay_.run(*engine_, [this] { return startWarmEngine(); }); !r) {
+                return std::unexpected(r.error());
+            } else if (!*r) {
+                return false; // the window's frames go on meanwhile
+            }
+            if (auto r = startWarmTarget(); !r) {
                 return std::unexpected(r.error());
             }
             stage_ = StartStage::WarmSubmit;
@@ -351,8 +361,10 @@ Result<bool> RenderJob::startSlice(double budgetSeconds) {
             stage_ = StartStage::Position;
             break;
         case StartStage::Position:
-            if (auto r = startPosition(); !r) {
+            if (auto r = replay_.run(*engine_, [this] { return startPosition(); }); !r) {
                 return std::unexpected(r.error());
+            } else if (!*r) {
+                return false;
             }
             startEncoders();
             stage_ = StartStage::Started;
@@ -376,6 +388,10 @@ Result<void> RenderJob::startWarmEngine() {
     warmTime_ = engine_->tick(warmClock);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(warmTime_);
+    return replay_.control().stop ? Result<void>(avgen::fail("render: cancelled")) : Result<void>{};
+}
+
+Result<void> RenderJob::startWarmTarget() {
     wgpu::TextureDescriptor desc{};
     desc.label = "render-job-warm-up";
     desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc; // renderToImage's target
@@ -529,7 +545,7 @@ Result<void> RenderJob::startSetup() {
     // chains, the entities and the signal pipeline all integrate per step, and a 60 Hz replay ahead of a 30 fps play
     // landed an attack/decay route up to an LSB off (Integration Lab e01, bit-exact at --fps 60).
     engine_->setSeekFrameRate(settings_.fps);
-    engine_->setReplayStop(&cancelled_);
+    engine_->setReplayControl(&replay_.control());
     if (windowed()) { // ADR-3352: before the first seek, the warm-up's
         engine_->setReplayWindow(replayWindow_);
         log::warn("this frame is {:.0f} seconds in, so it was drawn from the last {:.0f} seconds only: its particles look "
@@ -903,7 +919,7 @@ Result<void> RenderJob::startPosition() {
         }
     }
 
-    return {};
+    return replay_.control().stop ? Result<void>(avgen::fail("render: cancelled")) : Result<void>{};
 }
 
 void RenderJob::startEncoders() {
@@ -1575,8 +1591,9 @@ Result<void> RenderJob::applySpawnBase(double atSeconds) {
     engine_->seekSeconds(0.0);
     const scene::Composition* comp = light ? engine_->composition() : nullptr;
     scene::ParticleSystem driven;
+    replay_.control().begin(last + 1);
     for (std::uint64_t k = 0; k <= last; ++k) {
-        if (cancelled_) {
+        if (!replay_.control().proceed()) {
             return avgen::fail("render: cancelled");
         }
         const FrameTime time = engine_->tick(clock);
@@ -2446,11 +2463,21 @@ Result<void> RenderJob::run() {
 
 void RenderJob::cancel() {
     cancelled_ = true;
+    replay_.stop();
     spaceCv_.notify_all();
+}
+
+std::string RenderJob::startPhase() const {
+    return replay_.started() && !started_ ? replay_.describe(settings_.startSeconds) : std::string{};
 }
 
 RenderProgress RenderJob::progress() const {
     RenderProgress p;
+    if (replay_.started()) { // the rest is the worker's to write
+        p.framesTotal = total_;
+        p.cancelled = cancelled_;
+        return p;
+    }
     p.framesRendered = rendered_;
     p.framesReadBack = readBack_;
     p.framesTotal = total_;

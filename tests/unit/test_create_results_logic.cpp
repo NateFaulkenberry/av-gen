@@ -15,6 +15,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <fmt/format.h>
+
 #include <filesystem>
 #include <fstream>
 
@@ -268,4 +270,111 @@ TEST_CASE("a render of one picture is a still, however it was asked for", "[ui][
     };
     CHECK(jobsOf(ResultFilter::Stills) == std::vector<std::string>{"gone", "one"});
     CHECK(jobsOf(ResultFilter::Clips) == std::vector<std::string>{"both", "two", "video"});
+}
+
+namespace {
+
+json manyOutputs(int count) {
+    json outs = json::array();
+    for (int i = 0; i < count; ++i) {
+        const int day = 1 + (i % 27);
+        const int sec = i % 60;
+        outs.push_back(output(fmt::format("job-{:04d}", i), "capture",
+                              fmt::format("2026-11-{:02d}T10:{:02d}:{:02d}Z", day, (i / 60) % 60, sec),
+                              json::array({file(fmt::format("/p/renders/job-{}.png", i))})));
+    }
+    return json{{"outputs", std::move(outs)}};
+}
+
+} // namespace
+
+TEST_CASE("The Results groups are made again only when something they are made from changes",
+          "[ui][create][results][cache]") {
+    const json result = manyOutputs(40);
+    const auto windows = iterationWindows(logOf({{"it-1", 1, "2026-11-01T00:00:00Z", "2026-11-15T00:00:00Z"},
+                                                 {"it-2", 2, "2026-11-15T00:00:00Z", std::nullopt}}));
+    const std::map<std::string, std::string> sources{{"job-0001", "Assistant"}};
+    const std::map<std::string, ResultAttachment> attached;
+    const std::vector<ResultCard> agentCards;
+    int parsed = 0;
+    const auto cards = [&] {
+        ++parsed;
+        return parseOutputs(result);
+    };
+    ResultGroupCache cache;
+    ResultGroupCache::Inputs in;
+    in.outputsRevision = 1;
+    in.windows = &windows;
+    in.sources = &sources;
+    in.attached = &attached;
+    in.agentCards = &agentCards;
+    in.now = std::chrono::system_clock::time_point{} + std::chrono::hours{24 * 20000};
+
+    const std::vector<ResultGroup> expected = groupResults(parseOutputs(result), windows, ResultFilter::Everything, sources);
+    for (int frame = 0; frame < 120; ++frame) { // two seconds of frames, nothing changing
+        in.now += std::chrono::milliseconds{16};
+        const auto& g = cache.get(in, cards);
+        REQUIRE(g.size() == expected.size());
+        for (std::size_t i = 0; i < g.size(); ++i) {
+            CHECK(g[i].title == expected[i].title);
+            REQUIRE(g[i].cards.size() == expected[i].cards.size());
+            for (std::size_t c = 0; c < g[i].cards.size(); ++c) {
+                CHECK(g[i].cards[c].job == expected[i].cards[c].job);
+            }
+        }
+    }
+    CHECK(cache.regroups() == 1);
+    CHECK(parsed == 1);
+
+    in.filter = ResultFilter::Stills; // the filter
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 2);
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 2);
+
+    in.outputsRevision = 2; // the outputs
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 3);
+
+    const std::map<std::string, std::string> moreSources{{"job-0001", "You"}}; // who started a job
+    in.sources = &moreSources;
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 4);
+
+    in.now += std::chrono::hours{26}; // the calendar day rolls over
+    (void)cache.get(in, cards);
+    CHECK(cache.regroups() == 5);
+}
+
+TEST_CASE("Grouping 500 results: a frame that changes nothing costs next to nothing",
+          "[ui][create][results][cache]") {
+    const json result = manyOutputs(500);
+    const auto windows = iterationWindows(logOf({{"it-1", 1, "2026-11-01T00:00:00Z", "2026-11-15T00:00:00Z"},
+                                                 {"it-2", 2, "2026-11-15T00:00:00Z", std::nullopt}}));
+    const std::map<std::string, std::string> sources;
+    const std::map<std::string, ResultAttachment> attached;
+    const std::vector<ResultCard> agentCards;
+    ResultGroupCache cache;
+    ResultGroupCache::Inputs in;
+    in.windows = &windows;
+    in.sources = &sources;
+    in.attached = &attached;
+    in.agentCards = &agentCards;
+    in.now = std::chrono::system_clock::time_point{} + std::chrono::hours{24 * 20000};
+    const auto cards = [&] { return parseOutputs(result); };
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    for (int i = 0; i < 100; ++i) {
+        (void)groupResults(parseOutputs(result), windows, ResultFilter::Everything, sources, attached, agentCards);
+    }
+    const auto t1 = clock::now();
+    for (int i = 0; i < 100; ++i) {
+        (void)cache.get(in, cards);
+    }
+    const auto t2 = clock::now();
+    const double perFrameBefore = std::chrono::duration<double, std::milli>(t1 - t0).count() / 100;
+    const double perFrameAfter = std::chrono::duration<double, std::milli>(t2 - t1).count() / 100;
+    WARN(fmt::format("500 cards, per frame: {:.3f} ms regrouping every frame, {:.4f} ms with the cache", perFrameBefore,
+                     perFrameAfter));
+    CHECK(cache.regroups() == 1);
 }

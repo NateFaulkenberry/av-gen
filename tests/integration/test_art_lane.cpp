@@ -1753,6 +1753,43 @@ TEST_CASE("A blender.run past its limit is stopped with its whole group and the 
     fs::remove_all(root);
 }
 
+// A crash of Blender itself is not the script's error: the answer says so, names the signal and gives the crash report's
+// useful lines.
+TEST_CASE("blender.run says that Blender itself crashed, with the signal and the crash report's lines", "[ai][art][crash]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("crash");
+    const fs::path project = root / "proj";
+    fs::create_directories(project);
+    ai::ArtLane lane;
+    lane.configure(fakeConfig(realHome(), root));
+    lane.setProject(project);
+    const auto run = [&](const std::string& code) {
+        return lane.call("blender.run", json{{"code", code}}, [] { return false; });
+    };
+    const api::CallResult crashed = run("crash 11\n");
+    INFO(crashed.toWire().dump());
+    REQUIRE_FALSE(crashed.success);
+    const std::string message = crashed.error->message;
+    CHECK(message.find("Blender itself crashed") != std::string::npos);
+    CHECK(message.find("SIGSEGV") != std::string::npos);
+    CHECK(message.find("bpy.ops.object.bake(type='EMIT')") != std::string::npos);
+    CHECK(message.find("ccl::svm_node_attr_surface") != std::string::npos);
+    CHECK(message.find("result.json") == std::string::npos);
+    CHECK(message.find("sig_handle_crash") == std::string::npos);
+    CHECK(crashed.error->recovery.find("fix the script and run it again") == std::string::npos);
+    // With no report of its own, the last run's is not given as this one's.
+    const api::CallResult bare = run("crash 6 nofile\n");
+    INFO(bare.toWire().dump());
+    REQUIRE_FALSE(bare.success);
+    CHECK(bare.error->message.find("Blender itself crashed") != std::string::npos);
+    CHECK(bare.error->message.find("SIGABRT") != std::string::npos);
+    CHECK(bare.error->message.find("svm_node_attr_surface") == std::string::npos);
+    lane.stop();
+    fs::remove_all(root);
+}
+
 TEST_CASE("Negative: Studio never follows a link a Blender run leaves for it, in place of its result, its source or the "
           "source folder",
           "[ai][art][adr3155][security]") {

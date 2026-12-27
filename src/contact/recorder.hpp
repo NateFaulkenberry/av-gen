@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,8 +41,17 @@ struct Body {
     // A character: its skeleton and the joints that are its feet.
     const scene::Skeleton* skeleton = nullptr;
     std::vector<std::string> feet;
+    std::vector<const scene::MeshData*> skins; // its meshes, for the shape of its soles; read by `configure` and not kept
     // A thing: its box, in its own space.
     glm::vec3 lo{0.0f}, hi{0.0f};
+};
+
+// What else a log was written among. One that is the same but for the ground and the plants goes on.
+struct Among {
+    std::string ground;            // the name contacts give the terrain
+    std::uint64_t groundShape = 0; // another number when it is another terrain
+    std::uint64_t others = 0;      // another number when the log must begin again whatever the bodies are
+    Fingerprints planned;          // the things that plans name (ADR-3250)
 };
 
 struct Playing {
@@ -50,6 +60,8 @@ struct Playing {
     std::size_t clip = 0;
     float time = 0.0f; // clip seconds
     float rate = 1.0f; // clip seconds in a second
+    bool settled = true; // none of another clip is still in the picture
+    double settledAt = -1.0; // the second it became so, where that is known
     float played = 0.0f; // clip seconds since it began: before that there was no earlier turn of a loop
 };
 
@@ -64,12 +76,16 @@ class Recorder {
 public:
     void clear();
     // `plans` name bodies by their `name` (ADR-3284).
-    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {});
+    // Among the same bodies, with the same plans, what has happened stays: an edit of a prop is not another piece. Only what
+    // touched a thing that has changed since is forgotten, as its record would name a copy that is now another, or lie on
+    // ground that is no longer there.
+    void configure(std::vector<Body> bodies, PlantField plants, SolidMeshes solids, std::vector<Plan> plans = {}, const Among& among = {});
     // Back to nothing having happened.
     void reset();
     // One step, to `now`. Steps at or before the last instant seen say nothing new and are ignored: a paused
     // playhead draws the same second again and again.
-    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground);
+    // `surface` answers for the things that plans name.
+    void step(double now, std::span<const BodyStep> bodies, const GroundFn& ground, const SurfaceFn& surface = {});
 
     // After `step`: how far the feet of `body` that are down were drawn from the ground, given where their joints were
     // drawn and which legs were straight. `out` is by record; each keeps the nearest its foot came.
@@ -91,7 +107,11 @@ public:
     struct FootMemory {
         bool down = false;
         bool recorded = false;
+        bool waits = false;   // it has been down in a pose that was half another clip's, and is where it stands only after that
+        bool printed = false; // since it came down, or since that
         std::uint32_t record = 0;
+        glm::vec3 last{0.0f}; // where its print is, once this contact has one
+        bool any = false;
         [[nodiscard]] bool operator==(const FootMemory&) const = default;
     };
     struct Touching {
@@ -106,6 +126,7 @@ public:
         std::vector<Touching> plants; // ascending
         std::vector<Touching> bodies; // ascending; those later in the list than this one
         bool resting = false;
+        bool anew = false; // what it rested on has changed: to be asked again, though it has not moved
         std::uint32_t restingRecord = 0;
         float gap = 0.0f; // a thing's, last step
         glm::vec3 lastSample{0.0f};
@@ -135,19 +156,27 @@ private:
     };
     [[nodiscard]] Shape shapeOf(std::size_t body, const glm::mat4& world) const;
     void stepFeet(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
+    void layPrint(std::size_t body, double now, const BodyStep& in, FootMemory& foot, const FootSpan& span, float elapsed,
+                  const Shape& shape, const GroundFn& ground);
     void stepPlants(std::size_t body, double now, const Shape& from, const Shape& to);
     void stepBodies(double now, std::span<const BodyStep> bodies);
-    void stepPlans(double now, std::span<const BodyStep> bodies); // planned.cpp
+    void stepPlans(double now, std::span<const BodyStep> bodies, const SurfaceFn& surface); // planned.cpp
     void stepThing(std::size_t body, double now, const BodyStep& in, const Shape& shape, const GroundFn& ground);
     void samplePath(std::size_t body, double now, const Shape& shape, const GroundFn& ground);
     void leave(std::size_t body, double now);
+    void carryOn(const Fingerprints& before, const Fingerprints& plannedBefore, const PlantField& plantsBefore);
 
     std::vector<Body> bodies_;
     std::vector<BodySize> sizes_;
+    std::vector<std::shared_ptr<const Soles>> soles_; // copies of a model share them
     std::vector<const scene::Skeleton*> shape_; // the first body's of its kind: copies of a model share what is known of its clips
     std::vector<std::vector<std::string>> parts_;
     PlantField plants_;
     SolidMeshes solids_;
+    std::vector<std::uint64_t> bones_; // of each body: its skeleton may be gone when the next ones are given
+    Fingerprints things_;
+    Fingerprints plannedThings_;
+    std::uint64_t others_ = 0;
     FootLibrary feet_;
     ContactLog log_;
     std::vector<BodyMemory> memory_;

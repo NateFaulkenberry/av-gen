@@ -2,7 +2,7 @@
 import math
 import bpy
 import numpy as np
-from mathutils import Quaternion
+from mathutils import Quaternion, Vector
 from rig import SIDES, curves, new_action, write_curve
 
 
@@ -142,9 +142,36 @@ def exaggerate(char, action, name, amount):
     return write(char, name, out)
 
 
-def smooth(char, action, name, hz):
+def soft_step(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def no_leaps(q, most, over):
+    """One picture in which the reader changes its mind: a limb is somewhere else from one frame to the next, with calm on both sides, and stays there.
+    The two sides are led to each other over `over` frames before and after."""
+    q = q.copy()
+    step = np.diff(q, axis=0)
+    size = np.linalg.norm(step, axis=1)
+    for i in np.flatnonzero(size > most):
+        beside = np.concatenate([size[max(0, i - 2):i], size[i + 1:i + 3]])
+        if len(beside) < 2 or size[i] < 3 * beside.max():
+            continue
+        near = [step[j] for j in (i - 1, i + 1) if 0 <= j < len(step)]
+        leap = (step[i] - np.mean(near, axis=0)) / 2
+        for k in range(over):
+            w = 1 - soft_step((k + 0.5) / over)
+            if i - k >= 0:
+                q[i - k] += leap * w
+            if i + 1 + k < len(q):
+                q[i + 1 + k] -= leap * w
+    return q
+
+
+def smooth(char, action, name, hz, accents=False):
     """Takes the shake off a filmed or captured clip and leaves its timing: what goes to and fro faster than `hz` times a second goes, forwards and
-    back alike, so nothing arrives late. `hz` is one number or {part: number}. A place that is wild for a frame or two is mended first."""
+    back alike, so nothing arrives late. `hz` is one number or {part: number}. A place that is wild for a frame or two is mended first. With
+    `accents` a leap from one frame to the next is too, and a part is smoothed less while it moves fast: shake shows on a body that is still, and a clap or a turn of the head keeps its edge."""
     from acting import of_part
     out = {}
     for p, v in table(action).items():
@@ -169,11 +196,24 @@ def smooth(char, action, name, hz):
                 for i in range(a, z):
                     u = (i - a + 1) / (z - a + 1)
                     q[i] = q[a - 1] * (1 - u) + q[z] * u
-        r = min(int(math.ceil(1.6 * char.fps / f)), len(q) - 1)
-        t = np.arange(-r, r + 1)
-        k = np.sinc(2 * f / char.fps * t) * np.blackman(2 * r + 3)[1:-1]
-        k /= k.sum()
-        q = np.stack([np.convolve(pad(q, r)[:, i], k, "valid") for i in range(q.shape[1])], 1)
+
+        if accents:
+            q = no_leaps(q, 0.2 if "quaternion" in p else 0.12 * char.arm_len, max(2, round(0.2 * char.fps)))
+
+        def calm(f):
+            r = min(int(math.ceil(1.6 * char.fps / f)), len(q) - 1)
+            t = np.arange(-r, r + 1)
+            k = np.sinc(2 * f / char.fps * t) * np.blackman(2 * r + 3)[1:-1]
+            k /= k.sum()
+            return np.stack([np.convolve(pad(q, r)[:, i], k, "valid") for i in range(q.shape[1])], 1)
+        slow = calm(f)
+        if accents and f < 0.4 * char.fps:
+            v = np.linalg.norm(np.gradient(slow, axis=0), axis=1) * char.fps
+            a, z = (0.6, 2.0) if "quaternion" in p else (0.8 * char.arm_len, 2.5 * char.arm_len)  # half radians, metres a second
+            k = np.exp(-0.5 * (np.arange(-6, 7) / 2.0) ** 2)
+            w = np.convolve(np.pad(soft_step((v - a) / (z - a)), 6, mode="edge"), k / k.sum(), "valid")[:, None]
+            slow = slow * (1 - w) + calm(min(2.2 * f, 0.4 * char.fps)) * w
+        q = slow
         out[p] = q / np.linalg.norm(q, axis=1, keepdims=True) if "quaternion" in p else q
     return write(char, name, out)
 
@@ -211,6 +251,78 @@ def ground(char, action, name):
         up = np.zeros((len(d), 3))
         up[:, 2] = d
         out[p] = tab[p] - up @ np.array(char.rest[p.split('"')[1]].to_3x3())
+    return write(char, name, out)
+
+
+def wrists(char, action, name, most):
+    """No hand bends further from its forearm than `most` degrees: what a camera cannot see of a hand comes out as one bent back too far. The arm stays
+    where it is, the bend goes smoothly into the limit and the hand's turn about the forearm is left."""
+    tab = table(action)
+    out, knee = dict(tab), 0.7 * most
+    for s, _ in SIDES:
+        at, turn, pole, collar = ('pose.bones["%s.%s"].%s' % (b, s, w) for b, w in (
+            ("ik_hand", "location"), ("ik_hand", "rotation_quaternion"), ("pole_elbow", "location"), ("shoulder", "rotation_quaternion")))
+        if any(p not in tab for p in (at, turn, pole)):
+            continue
+        rest, far = char.rest["ik_hand." + s], char.rest["pole_elbow." + s]
+        rq, cq = rest.to_quaternion(), char.rest["shoulder." + s].to_quaternion()
+        root, tip = char.J["shoulder." + s], char.J["upperarm." + s]
+        upper, fore = (char.J["forearm." + s] - tip).length, (char.J["hand." + s] - char.J["forearm." + s]).length
+        new = []
+        for i, q in enumerate(tab[turn]):
+            sh = tip if collar not in tab else root + (cq @ Quaternion(tab[collar][i]) @ cq.inverted()) @ (tip - root)
+            wr = rest @ Vector(tab[at][i])
+            ax = wr - sh
+            d = min(max(ax.length, abs(upper - fore) + 1e-4), upper + fore - 1e-4)
+            ax.normalize()
+            side = far @ Vector(tab[pole][i]) - sh
+            side = (side - ax * side.dot(ax)).normalized()
+            x = (d * d + upper * upper - fore * fore) / (2 * d)
+            arm = (wr - (sh + ax * x + side * math.sqrt(max(upper * upper - x * x, 0.0)))).normalized()
+            Q = rq @ Quaternion(q)
+            hand = Q @ Vector((0, 1, 0))
+            bend = math.degrees(hand.angle(arm))
+            if bend > knee:
+                less = knee + (most - knee) * math.tanh((bend - knee) / (most - knee))
+                about = hand.cross(arm)
+                if about.length > 1e-6:
+                    Q = Quaternion(about.normalized(), math.radians(bend - less)) @ Q
+            r = np.array((rq.inverted() @ Q)[:])
+            new.append(-r if new and r @ new[-1] < 0 else r)
+        out[turn] = np.array(new)
+    return write(char, name, out)
+
+
+def air(char, action, name, spans):
+    """Lifts hips and feet off the ground and lets them fall as a thrown thing does: [(first frame, last frame, how high)]. One camera reads the shape
+    of a jump and not that the body leaves the floor."""
+    tab = table(action)
+    n = len(next(iter(tab.values())))
+    up = np.zeros((n, 3))
+    for a, z, high in spans:
+        u = np.clip((np.arange(n) - a) / max(z - a, 1e-6), 0.0, 1.0)
+        up[:, 2] = np.maximum(up[:, 2], 4 * high * u * (1 - u))
+    for p in GROUND:
+        if p in tab:
+            tab[p] = tab[p] + up @ np.array(char.rest[p.split('"')[1]].to_3x3())
+    return write(char, name, tab)
+
+
+def loop(char, action, name, first, length, speed, over):
+    """The clip from frame `first`, `length` frames long, made to repeat: over its last `over` frames it goes into what the clip did just before its
+    first frame, so the end runs into the beginning at the pace it has there."""
+    i = np.arange(length + 1, dtype=float)
+    a, b = (table(retime(char, action, name + s, first + np.maximum(i - back, -first / speed) * speed)) for s, back in ((".here", 0), (".before", length)))
+    w = soft_step((i - (length - over)) / over)[:, None]
+    out = {}
+    for p, v in a.items():
+        u = b[p]
+        if "quaternion" in p:
+            u = np.where((u * v).sum(1, keepdims=True) < 0, -u, u)
+            q = v * (1 - w) + u * w
+            out[p] = q / np.linalg.norm(q, axis=1, keepdims=True)
+        else:
+            out[p] = v * (1 - w) + u * w
     return write(char, name, out)
 
 

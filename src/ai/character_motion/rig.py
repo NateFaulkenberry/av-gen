@@ -466,6 +466,7 @@ class Character:
     cleared = {}  # {side: how far its hand was moved on each frame}
     rough = False  # a pass that only looks where everybody is: `clear` waits for the last
     clear = ()  # [(first second, last)]: a clip's hands and forearms are kept out of the body there
+    filmed = ()  # [(first second, last)] of the clips read from a film: their feet are laid down flat, and a hand in the head counts for more
     lead_root = False  # a clip that goes somewhere with no path beside it: its own hips say where the body goes
 
     def _carry(self):
@@ -485,6 +486,8 @@ class Character:
         """Feet that stand are held where they stand, the hips come down as far as the legs need to reach them, and the legs are solved again."""
         S, L = self.S, {}
         want = {}
+        for s, _ in SIDES if self.filmed else ():
+            self._lay(s)
         for s, _ in SIDES:
             F = S["foot." + s][:, :3, 3]
             target = S["ik_foot." + s][:, :3, 3]
@@ -537,6 +540,32 @@ class Character:
                 F[f, :3, 3] = an2
             if "toe." + s in S:
                 S["toe." + s][:, :3, 3] += F[:, :3, 3] - before
+
+    def _lay(self, s, most=0.045):
+        """A foot that stands on its heel with the ball a little off the floor is laid down: a camera reads the tilt of a foot badly, and one that seems
+        to stand then turns about its heel. A ball that is clearly up (`most`, metres) is meant."""
+        F, T = self.S["foot." + s], self.S.get("toe." + s)
+        if T is None:
+            return
+        n, rest = len(F), self.J["foot." + s].z
+        reach = T[:, :3, 3] - F[:, :3, 3]
+        flat = np.maximum(np.linalg.norm(reach[:, :2], axis=1), 1e-4)
+        up = T[:, 2, 3] - self.J["toe." + s].z
+        v = np.linalg.norm(np.gradient(F[:, :2, 3], axis=0), axis=1) * self.fps
+        t = np.arange(n) / self.fps
+        sure = np.zeros(n)
+        for a, b in self.filmed:
+            sure[(t >= a) & (t <= b)] = 1.0
+        for x, whole, none in ((up * self.unit, 0.6 * most, most), (np.abs(F[:, 2, 3] - rest) * self.unit, 0.02, 0.04), (v * self.unit, 0.4, 0.8)):
+            sure *= np.clip((none - x) / (none - whole), 0, 1)
+        k = np.exp(-0.5 * (np.arange(-6, 7) / 2.5) ** 2)
+        a = np.convolve(np.pad(np.arctan2(np.maximum(up, 0) * sure, flat), 6, mode="edge"), k / k.sum(), "valid")
+        for f in np.flatnonzero(a > 1e-4):
+            axis = Vector((reach[f, 0], reach[f, 1], 0)).cross(Vector((0, 0, -1))).normalized()
+            Q = np.array(Quaternion(axis, float(a[f])).to_matrix())
+            F[f, :3, :3] = Q @ F[f, :3, :3]
+            T[f, :3, :3] = Q @ T[f, :3, :3]
+            T[f, :3, 3] = F[f, :3, 3] + Q @ reach[f]
 
     def _soles(self, part):
         """{side: the resting skin of the "foot" or of the "toe"s}, as points that go with the joint, and how low it may go."""
@@ -679,6 +708,13 @@ class Character:
                 if w > got[f]:
                     got[f], ref = w, min(max(f, a), b)
                     D[f, :2] = (h - p[ref, :2]) * w
+        # a filmed take that is cut as a foot begins to slide off, or before one has slid to its place: too short for a step, so the foot stands there all along
+        if spans and self.filmed:
+            a, b = spans[0][0], spans[-1][1]
+            if 0 < a <= 12 and p[:a, 2].max() < z0 + low:
+                D[:a, :2] = hold[0] - p[:a, :2]
+            if 0 < n - 1 - b <= 12 and p[b:, 2].max() < z0 + low:
+                D[b:, :2] = hold[-1] - p[b:, :2]
         # between two stands the correction goes over from one to the other: a foot let go for three frames does not dart to where the source has it and back
         for i, ((_, a), (b, _)) in enumerate(zip(spans, spans[1:])):
             if 1 < b - a <= 1.5 * self.fps:
@@ -702,7 +738,7 @@ class Character:
                 gone = xy @ along
                 u = np.maximum.accumulate(np.clip(gone / far, 0, 1))
                 D[a:b + 1, :2] += ((u * far) - gone)[:, None] * along
-            arc = z0 + min(0.11, 0.3 * far) * np.clip(4 * u * (1 - u), 0, 1) ** 0.75
+            arc = z0 + min(0.11, max(0.3 * far, 0.03 / self.unit if self.filmed else 0.0)) * np.clip(4 * u * (1 - u), 0, 1) ** 0.75
             low_by = arc - p[a:b + 1, 2]
             low_by[[0, -1]] = 0
             D[a:b + 1, 2] = np.maximum(D[a:b + 1, 2], low_by)
@@ -749,12 +785,13 @@ class Character:
                 else:
                     hands[s][r] = few(half, 10 if r.startswith("hand") else 1)
             keep = lambda d: {s: {r: v for r, v in a.items() if v} for s, a in d.items()}
+            self.thighs = {s: [v for f in body.get("thigh." + s, []) for v in f] for s, _ in SIDES}
             self.carried = keep(hands), keep(elbows), trees
         return self.carried
 
-    def _in_body(self, points, every=2):
+    def _in_body(self, points, every=2, only=None):
         """[(frame, the points of these groups there, the share of a list of places that is in the body)] of the frames where a clip was asked to keep clear of it."""
-        n, trees = len(self.S["hips"]), self._parts()[2]
+        n, trees = len(self.S["hips"]), {r: t for r, t in self._parts()[2].items() if only is None or r in only}
         still = lambda r: self.S[r] @ np.array((self.ctl.matrix_world @ self.rest[r]).inverted())
         rest, move = {r: still(r) for r in trees}, [(still(r), v) for group in points.values() for r, v in group.items()]
         ways = [Vector(v).normalized() for v in ((0.3, -1, 0.2), (-0.9, 0.2, 0.5), (0.4, 0.8, 0.45))]
@@ -783,6 +820,28 @@ class Character:
                 return votes >= 2
             yield i, [Matrix(m[i]) @ Vector(p) for m, v in move for p in v], lambda ps: sum(map(within, ps)) / len(ps)
 
+    def _behind(self, s):
+        """On a frame, how much of a list of places is behind this side's thigh or between it and the other: where a hand that hangs beside a thinner leg ends
+        up on a body with thicker ones. Behind is as the knee sees it."""
+        k = 1.0 if s == "L" else -1.0
+        hip, knee, other = (self.S[r][:, :3, 3] for r in ("thigh." + s, "shin." + s, "thigh." + ("R" if s == "L" else "L")))
+        a = self.ctl.data.bones["thigh." + s].head_local
+        d = self.ctl.data.bones["thigh." + s].tail_local - a
+        side = Vector((k, 0, 0))
+        wide = sorted((Vector(p) - a).dot(side) for p in self.thighs[s] if 0.3 < (Vector(p) - a).dot(d) / d.length_squared < 0.9)
+        wide = wide[int(0.95 * (len(wide) - 1))] if wide else 0.15 * d.length
+
+        def share(i, places):
+            down = knee[i] - hip[i]
+            long = np.linalg.norm(down)
+            down = down / long
+            out = hip[i] - other[i]
+            out = out - down * (out @ down)
+            out /= np.linalg.norm(out)
+            v = np.array([p[:] for p in places]) - hip[i]
+            return float(((v @ down > 0.1 * long) & (v @ np.cross(out, down) * k > 0) & (v @ out < wide)).mean())
+        return share
+
     def _easiest(self, frames, inside, moved, far, step):
         """The cheapest way through: which of the choices each frame takes, when being in the body costs, moving far costs and changing fast costs."""
         change = ((np.linalg.norm(moved[:, None] - moved[None], axis=2) / step) ** 2)
@@ -803,7 +862,7 @@ class Character:
         """Moves the wrist, where a clip was asked to keep clear, by as little as brings the hand out of the body, and the same way all the while: the
         source had other proportions."""
         ways = [Vector((x, y, z)).normalized() for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)]
-        moved = [Vector()] + [w * d / self.unit for d in (0.02, 0.04, 0.07, 0.10, 0.14) for w in ways]
+        moved = [Vector()] + [w * d / self.unit for d in (0.02, 0.04, 0.07, 0.10, 0.14) + ((0.18, 0.22) if self.filmed else ()) for w in ways]
         hand, elbow, _ = self._parts()
         rest = {r: self.ctl.data.bones[r] for r in ("upperarm." + s, "forearm." + s)}
         few = sum(map(len, hand[s].values()))
@@ -821,6 +880,13 @@ class Character:
                     row[k] = both([p + m * w for p, w in zip(pts, goes)])
             frames.append(i)
             inside.append(row)
+        for row, (_, pts, share) in zip(inside, self._in_body({"hand": hand[s]}, only=("head",)) if self.filmed else ()):  # a hand goes to a face in many a take, and it shows
+            if share(pts) > 0:
+                row += [2 * share([p + m * w for p, w in zip(pts, goes)]) for m in moved]
+        if self.filmed:
+            behind = self._behind(s)
+            for i, row, (_, pts, _) in zip(frames, inside, self._in_body({"hand": hand[s]}, only=())):
+                row += [behind(i, [p + m for p in pts]) for m in moved]
         if not frames or max(r[0] for r in inside) == 0:
             return False
         at = np.array([m[:] for m in moved])

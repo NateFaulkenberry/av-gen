@@ -248,8 +248,8 @@ struct HostFlags {
 // For an in-process caller (the tests) that must get its own stdout back.
 void restoreStdout(int protocolFd);
 
-// `avgen call ...` (api/cli_call.cpp). Returns the exit code: 0 success, 1 a tool failed (its envelope is still
-// printed), 2 usage, 7 internal or host failure. `renderBackend` is the GPU half (ADR-2159); empty: CPU only.
+// `avgen call ...` (api/cli_call.cpp). Returns the exit code: 0 success, 1 a tool or a job it started failed (the
+// envelope is still printed), 2 usage, 7 internal or host failure, 130 stopped by Ctrl-C. `renderBackend` is the GPU half (ADR-2159); empty: CPU only.
 [[nodiscard]] int runCallCommand(int argc, char** argv, RenderBackendFactory renderBackend = {},
                                  music::SongProviders songProviders = {});
 [[nodiscard]] const char* callUsage();

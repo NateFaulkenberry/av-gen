@@ -79,7 +79,9 @@ json AppSettings::toJson() const {
         {"titleSafe", preview.guides.safe.titleFraction},
         {"toolbar", preview.toolbar},
     };
-    doc["studio"] = json{{"manualOnly", studio.manualOnly}};
+    doc["studio"] = json{{"manualOnly", studio.manualOnly},
+                         {"autosave", studio.autosave},
+                         {"autosaveMinutes", studio.autosaveMinutes}};
     doc["live"] = json{{"audioInput", live.audioInput}, {"midiInput", live.midiInput}, {"smoothing", live.smoothing}};
     if (!live.midiDisabled.empty()) {
         doc["live"]["midiDisabled"] = live.midiDisabled; // ADR-1704
@@ -208,6 +210,12 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
         // ADR-2660: `projectsLocation` (the old default folder for new projects) is ignored, not an error.
         if (const auto manual = st->find("manualOnly"); manual != st->end() && manual->is_boolean()) {
             out.studio.manualOnly = manual->get<bool>();
+        }
+        if (const auto on = st->find("autosave"); on != st->end() && on->is_boolean()) {
+            out.studio.autosave = on->get<bool>();
+        }
+        if (const auto minutes = st->find("autosaveMinutes"); minutes != st->end() && minutes->is_number_integer()) {
+            out.studio.autosaveMinutes = std::clamp(minutes->get<int>(), 1, 60);
         }
     }
     if (const auto lv = doc.find("live"); lv != doc.end() && lv->is_object()) {

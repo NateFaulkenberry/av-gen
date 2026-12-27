@@ -197,6 +197,11 @@ static json showInfoJson(Host& host) {
     return out;
 }
 
+void LocalHost::setPerformanceMode(bool on) {
+    performanceMode_ = on;
+    engine_->setPerforming(on);
+}
+
 ShowState LocalHost::showState() {
     ShowState s = show_ ? show_() : ShowState{};
     if (performanceMode_) {
@@ -251,6 +256,7 @@ void registerAllTools(ai::ToolRegistry& registry) {
     registerRenderTools(registry);
     registerAssetTools(registry);
     registerReferenceTools(registry);
+    registerFootageTools(registry);
     registerViewTools(registry);
     registerNavTools(registry);
     registerCrowdTools(registry);

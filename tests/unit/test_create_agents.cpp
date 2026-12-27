@@ -443,13 +443,17 @@ TEST_CASE("A result is authored by provenance.actor, and an agent's previews are
                   d.state = "completed";
                   d.at = o.at;
                   d.produced = {{"art/preview/obelisk.png", 10, "abc"}, {"art/out/obelisk.glb", 20, "def"},
-                                {"art/scratch/notes.png", 5, "ghi"}};
+                                {"art/scratch/notes.png", 5, "ghi"}, {"art/preview/wave.mp4", 9, "jkl"}, {"art/out/wave.mp4", 9, "mno"}};
                   return line(app::iterationRecord(it)) + line(app::delegationRecord(d)) + line(app::outcomeRecord(o));
               }()),
               "s-2");
     const std::vector<ResultCard> previews =
-        agentPreviewCards(log, "/project", [](const std::filesystem::path& f) { return f.filename() == "obelisk.png"; });
-    REQUIRE(previews.size() == 1); // only the PNG under a preview folder
+        agentPreviewCards(log, "/project", [](const std::filesystem::path& f) { return f.filename() != "gone.png"; });
+    REQUIRE(previews.size() == 2); // only the picture and the film under a preview folder
+    CHECK(previews[1].kind == ResultKind::Clip);
+    CHECK(previews[1].video == "/project/art/preview/wave.mp4");
+    CHECK(previews[1].image.empty());
+    CHECK(previews[1].present);
     CHECK(previews[0].author == "Art agent");
     CHECK(previews[0].art);
     CHECK(previews[0].image == "/project/art/preview/obelisk.png");

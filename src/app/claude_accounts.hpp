@@ -90,6 +90,8 @@ struct AgentSettings {
     std::string designer;   // Substance 3D Designer's .app bundle ("" = /Applications; ADR-3093)
     std::string painter;    // Substance 3D Painter's .app bundle ("" = /Applications; ADR-3130)
     std::string materialLibrary; // a folder of Substance materials the person fills (absolute path; "" = none)
+    std::string filmReader;      // ADR-3296: where the reader of filmed takes is installed ("" = not set up)
+    bool filmReaderAgreed = false; // a person agreed to its licences, in Settings; without it filmReader is not used
     int painterVramMb = 2048; // Painter's --vram-budget, in MB (512..65536)
     friend bool operator==(const AgentSettings&, const AgentSettings&) = default;
 };

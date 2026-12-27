@@ -604,6 +604,8 @@ struct Entity {
         [[nodiscard]] bool operator==(const Press&) const = default;
     };
     Press press;
+    // ADR-3247: contacts leave no marks on it: a character, a plant or a thing that moves. Set where `press` is.
+    bool unmarked = false;
     // ADR-376: what the tree does when it is not moving. Shares `wind`'s origin/height/radius --
     // one body, one frame, so the two cannot disagree about where the tree is. Both intensities
     // default to 0, which is the state of every entity in every scene that has not asked.

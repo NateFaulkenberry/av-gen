@@ -37,7 +37,8 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
   round it.
 - **Move things.** `scene.set_node_transform`, `scene.set_parent`, `scene.set_node_visible`, `scene.delete_node`.
-- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component). If a route or
+- **Set values.** `parameter.set` writes a base value (a number, or an array with one entry per component); to set
+  several, make one `environment.set {values: {path: value}}` call, which takes any parameter path. If a route or
   a timeline track overwrites it every frame, the result says so.
 - **Make it react.** `modulation.create` connects a signal to a parameter: `source` (from `signal.list`), `target` (a
   path from `parameter.search`), `amount` (-8 to 8; negative inverts), `op` (add, multiply, replace, min, max) and an
@@ -168,7 +169,8 @@ with `auto: true` puts them under folded "Parameters" and "Routes" groups, by th
 A value that already has a parameter is a `parameter.set` or `environment.set`, not a patch. A patch is for structure:
 adding a light, clouds, a node, volumetric light. Before you patch a block you have not written in this conversation:
 
-1. `document.get {document: scene}` for what is there.
+1. `document.read {pointers: ["/lights", "/environment"]}` for what is there now (several pointers in one call;
+   go deeper with a longer pointer). `document.get {document: scene}` is the whole document.
 2. `document.schema {pointer: ...}` for the keys that block takes: their types, ranges, defaults, which are required, and a
    minimal example the engine accepts. `""` is the top level, and its example is a basic test scene. Start from the
    example rather than from memory.
@@ -198,6 +200,17 @@ A refused patch changes nothing and says how to fix it. Read the finding in `err
 key you meant), `elsewhere` (where that key is read instead), `validKeys`, and `shape` and `example` (a value the engine
 accepts, with the pointer to put it at). Apply that in the next patch; do not try variations of your guess. Check a
 finished document with `document.validate`, or `project.validate` for the project.
+
+## A character that sets off
+
+`gait.firstStep: true` on an entity keeps its feet from sliding when it begins to walk from standing: the planted foot stays
+where it is, and the other is lifted and put down. Characters you add have it; older ones do not until you set it. Leave it
+off for something that should glide or that has not two legs. A crowd cannot have it, and a character that stops still ends
+its walk as its clip does.
+
+A character with it needs a moment to gain its speed (`gait.accel`, metres per second each second). A `motionScript` makes up
+for that and still arrives when you wrote. When a walk is too short or too fast for that, the patch's answer lists the new
+time in `arrivals`: move the cut or the cue that waits for it, start the walk earlier, or make it longer.
 
 ## Ask what touched what
 
@@ -229,10 +242,16 @@ crowd and shot; do not key lights or particles to single steps by hand.
 
 - `contact.set_rule` adds one: `{"name": "footlights", "when": {"kind": "foot", "surface": "moss"}, "do": [{"glow":
   {"color": [0.2, 1, 0.8]}}, {"burst": {"look": "spores"}}]}`. `do` can hold `glow` (the ground lights up and fades),
-  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `sound`, `signal`
-  and `pulse`.
+  `burst` (spores, dust, splash, sparks or petals), `ripple` (rings, where water is touched), `mark` (a print that stays),
+  `sound`, `signal` and `pulse`.
 - Look at `contact.summary` first: a rule can only answer surfaces and names that are there. If moss is called "ground",
   name it with `contact.set_surface`: `{"name": "moss", "match": {"node": "forest floor"}}`.
+- `mark` leaves a print in the ground until the piece ends, or for `seconds`. The rule's `surface` chooses where, so give snow,
+  sand and mud a rule each; a floor called "ground" needs `contact.set_surface` first. It never shows on water, characters or
+  plants. Snow: `{"depth": 0.06, "rim": 0.012}`. Wet sand: `{"depth": 0.018, "rim": 0.004, "wet": 0.8, "dries": 40}`. Mud:
+  `{"depth": 0.035, "rim": 0.012, "wet": 1, "dries": 240}`. Snow carried onto a floor: `{"depth": 0, "stain": 0.7, "color":
+  [0.8, 0.85, 0.92]}`. Grass trodden flat: `{"shape": "trail", "depth": 0, "flatten": 0.8}`. What lands leaves a round dent. A
+  crowd wears the ground by itself. Prints need a low light from the side to be seen; under a high or flat one they vanish.
 - A `signal` works wherever a beat does: `{"signal": {"name": "contact.landing"}}` can drive a route or start an effect.
   Do not let a character's own reactions listen to one. A `pulse` moves a parameter for a moment, and `{other}` in its path
   is what was touched: `{"pulse": {"parameter": "nodes/{other}/emissive", "amount": 2}}`. It cannot move things.
@@ -247,6 +266,16 @@ crowd and shot; do not key lights or particles to single steps by hand.
 - Start faint. A walker takes two steps a second, so glows overlap; a dark scene needs an intensity near 1, not 10. A crowd
   asks for hundreds: give it a glow with a short `fade` and keep bursts for the leads.
 - One frame does not show motion: capture several close together, over a few steps, and compare them in order.
+- A hand on a thing is a contact too, when the clip was made for it. `performance.actor` with `things` writes it; for any other
+  clip, add to the actor's clip cue (with `"adjust": "final"`): `"contacts": [{"from": 1.2, "to": 3, "joint": "hand.R", "point": [0, 0.08, 0],
+  "with": {"node": "mushroom"}}]`, in seconds of the clip, the point in the joint's own space. The hips on a seat or a back on a wall go
+  the same way. The nearest of the thing's surface counts; `"point"` and `"normal"` (out of it) in the node's space name one place.
+  Rules answer it: `{"name": "wakes", "when": {"kind": "hand", "with": "plant"}, "do": [{"pulse": {"parameter": "nodes/{other}/emissiveBoost",
+  "amount": 2}}, {"burst": {"look": "spores"}}]}`. It does not move the hand: when it did not touch, `contact.explain` with the
+  character and the `target` says how many centimetres were missing, and where. Move one of the two by that much.
+- Not supported, so say so instead of trying: a character that reaches or climbs by itself (make a performance that does), real
+  physics, and prints that change the ground's shape. Contact sounds are not heard in a live show, a glow does not light the
+  things near it, and a path-traced picture has no marks, glows, bursts or rings.
 
 ## Route audio to ideas, not to everything
 
