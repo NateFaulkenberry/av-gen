@@ -13,7 +13,7 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - **The place is worked out, never stored.** The hand's place at a second follows from the body's place and its clip at that second. What the hand holds follows from both places at `from`,
   and where it is left from the hand at `to`. So play, seek, scrub, a loop and a render from part-way have the thing in one place, and a jump past the end needs nothing played.
 - **A seek has a keyed thing at the key's own value**, as a play does. It used to add the key's distance from the authored value to that value, a rounding away, and the two records of
-  contacts then differed in their last bits.
+  contacts then differed in their last bits. The value is held to the parameter's limits, as setting it does (`params/limited.hpp`): a size keyed to 0 is a thousandth in both.
 - **Nothing is written to a parameter.** The one function that says where a node is answers with the carried place; saves, undo steps and presets hold the authored one. What edits a
   place (the gizmo, a move, grouping) starts from the authored place as well.
 - **It needs the touch.** The gap is measured as ADR-3250 does, at the planned second. A hand that stopped short takes nothing.
@@ -43,8 +43,13 @@ and keys, saves and undo steps would then hold a place that is only a consequenc
 - A carried thing presses plants aside as any moving body does (ADR-3235), and a wide blade under its middle can be pulled into a sheet. Any
   body with keys does it: `kenney/grass_large.glb` at scale 1.25 in a 44 by 56 grid 0.24 m apart (middle at z 3, seed 5, position 0.12, turn 3.14, scale 0.35), and a solid box
   0.19 by 0.44 by 0.19 m at (-0.3, 0.22, 0.34) with keys that lift it from second 1. The blade shows at once, and not without the keys.
+- Contacts on ground that floats by itself (a cloud formation's `bob`) are wrong, played or after a jump: a jump works the float out at the second it starts from, and contacts take
+  such ground to be where it was when they were set up. Older than carrying. A box keyed along a deck, both with the same `bob` (1 m, 7 s), has five contacts in a play to 8.3 s and
+  four after a jump there; without `bob` it has the same two.
+- Whether a thing keyed to no size should touch anything is open. It does, as the speck it is drawn as.
 - An edit during a show is looked for when the show is over (ADR-3251), so a carry edited then is worked out again only afterwards.
 
 ## Tests
 
-`tests/unit/test_carrying.cpp`, `[adr3254]`.
+`[adr3254]`: `tests/unit/test_carrying.cpp` (place, seek, saves, every reader, refusals and notes, put-downs, hand to hand, a person's drag, marks, hips and backs),
+`tests/unit/test_character_lane.cpp` (`carry` of `performance.actor`) and `tests/rendering/test_carrying_gpu.cpp` (a click, off screen).
