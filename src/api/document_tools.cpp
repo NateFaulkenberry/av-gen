@@ -1082,7 +1082,26 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                                 parse.front().pointer, findingsJson(parse),
                                 "fix the patch from the finding's shape and example; nothing was changed");
         }
-        auto [appeared, disappeared] = diffPaths(*paths);
+        // ADR-3357: the private engine holds the scene alone, not the project's sources, layers or live input. What the
+        // edit adds and removes is what two scenes read there differ by, so what is not the scene's is not in it.
+        std::vector<Finding> asItIs;
+        const auto now = privateSceneParse(before, engine.assetRegistry(), asItIs);
+        std::set<std::string> predicted = pathsBefore;
+        if (now) {
+            for (const std::string& p : *now) {
+                if (!paths->contains(p)) {
+                    predicted.erase(p);
+                }
+            }
+            for (const std::string& p : *paths) {
+                if (!now->contains(p)) {
+                    predicted.insert(p);
+                }
+            }
+        } else {
+            predicted = *paths; // the open scene does not read by itself: all there is to compare with is the session
+        }
+        auto [appeared, disappeared] = diffPaths(predicted);
         json out{{"dryRun", true},
                  {"applied", false},
                  {"hashBefore", hashBefore},

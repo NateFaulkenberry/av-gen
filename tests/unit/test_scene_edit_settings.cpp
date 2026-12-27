@@ -405,6 +405,10 @@ TEST_CASE("Every setting the engine has is there, with its value, after the scen
     const std::size_t routes = engine.modulator().routes().size();
 
     const json rename = json::array({{{"op", "add"}, {"path", "/name"}, {"value", "renamed"}}});
+    const auto dry = rig.patch(rename, true);
+    REQUIRE(dry.success);
+    CHECK(dry.result.at("parametersRemoved") == json::array());
+    CHECK(dry.result.at("parametersAdded") == json::array());
     const auto r = rig.patch(rename);
     INFO(code(r));
     REQUIRE(r.success);
@@ -442,4 +446,21 @@ TEST_CASE("A scene edit warns of a set value it lost for no reason of its own", 
     CHECK(r.summary.find("test/forgotten") != std::string::npos);
     REQUIRE(r.result.contains("warnings"));
     CHECK(r.result.at("warnings").dump().find("test/forgotten") != std::string::npos);
+}
+
+TEST_CASE("A dry run predicts the settings the edit then adds and removes", "[scene-edit-settings]") {
+    Rig rig("dry");
+    rig.setResponse();
+    const json lamp{{"name", "lamp"}, {"type", "point"}, {"position", {0.0, 3.0, 0.0}}, {"intensity", 5.0}};
+    const json ops = json::array({{{"op", "remove"}, {"path", rig.nodePath("floor")}},
+                                  {{"op", "add"}, {"path", "/lights"}, {"value", json::array({lamp})}}});
+    const auto dry = rig.patch(ops, true);
+    INFO(code(dry));
+    REQUIRE(dry.success);
+    const auto real = rig.patch(ops);
+    REQUIRE(real.success);
+    CHECK(dry.result.at("parametersRemoved") == real.result.at("parametersRemoved"));
+    CHECK(dry.result.at("parametersAdded") == real.result.at("parametersAdded"));
+    CHECK(contains(real.result.at("parametersRemoved"), "nodes/floor/scale"));
+    CHECK(contains(real.result.at("parametersAdded"), "lights/lamp/intensity"));
 }
